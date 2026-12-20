@@ -1,0 +1,136 @@
+{
+  "libclang-tool.so": {
+    "soname": null,
+    "needed": [
+      "libc.so",
+      "libclang-cpp.so",
+      "libtvm.so",
+      "libtcxx.so"
+    ],
+    "align": 16384,
+    "aligned16k": true,
+    "original": "clang-21",
+    "size": 125944,
+    "sha256": "f6e44020d64160db2f824ea6b555dba5aa838da191453ff983d014eaa2b1baa5"
+  },
+  "libtcxx.so": {
+    "soname": "libtcxx.so",
+    "needed": [
+      "libc.so",
+      "libm.so",
+      "libdl.so"
+    ],
+    "align": 16384,
+    "aligned16k": true,
+    "original": "libc++_shared.so",
+    "size": 1390752,
+    "sha256": "b20fcfac932b345c93ab71f5f5f10fed80d08105cb38ba6f8b9a9b2b5c3e8bfe"
+  },
+  "libclang-cpp.so": {
+    "soname": "libclang-cpp.so",
+    "needed": [
+      "libc.so",
+      "libtvm.so",
+      "libtcxx.so",
+      "libm.so"
+    ],
+    "align": 16384,
+    "aligned16k": true,
+    "original": "libclang-cpp.so",
+    "size": 64847320,
+    "sha256": "e8f382634b06271b0bc8bb6f9e9456ebf99dc5f0efc8067ba44228952bebbbe4"
+  },
+  "libtf.so": {
+    "soname": "libtf.so",
+    "needed": [
+      "libdl.so",
+      "libc.so"
+    ],
+    "align": 16384,
+    "aligned16k": true,
+    "original": "libffi.so",
+    "size": 55248,
+    "sha256": "e5e5a10568f3a488fe8b53acf8451a0a3bade0042aae70003ee87a042491dc7c"
+  },
+  "libtconv.so": {
+    "soname": "libtconv.so",
+    "needed": [
+      "libc.so"
+    ],
+    "align": 16384,
+    "aligned16k": true,
+    "original": "libiconv.so",
+    "size": 1086168,
+    "sha256": "c2f1767d2ce7b9b0f5de8d78096d691764d42571d4b384a914d22f70b03c0530"
+  },
+  "libtvm.so": {
+    "soname": "libtvm.so",
+    "needed": [
+      "libtf.so",
+      "libdl.so",
+      "libc.so",
+      "libm.so",
+      "libtz.so",
+      "libtzstd.so",
+      "libtxml2.so",
+      "libtcxx.so"
+    ],
+    "align": 16384,
+    "aligned16k": true,
+    "original": "libLLVM.so",
+    "size": 139862864,
+    "sha256": "b9f3770cca93c2459026b8f9c5de2d12b924c7db5d73a61c124ff2f5b9922416"
+  },
+  "libtxml2.so": {
+    "soname": "libtxml2.so",
+    "needed": [
+      "libm.so",
+      "libtz.so",
+      "libtconv.so",
+      "libdl.so",
+      "libc.so"
+    ],
+    "align": 16384,
+    "aligned16k": true,
+    "original": "libxml2.so.16.1.4",
+    "size": 1069056,
+    "sha256": "ab4f1e922a3b7f807030465f1571f48e5323ec9d1b6aa73d695e68ab3b393151"
+  },
+  "libtz.so": {
+    "soname": "libtz.so",
+    "needed": [
+      "libc.so"
+    ],
+    "align": 16384,
+    "aligned16k": true,
+    "original": "libz.so.1.4",
+    "size": 82824,
+    "sha256": "95a1b25cf4c92cff9c3c0f7cfa610f8dcd347f211de5de9af5ad39360e562614"
+  },
+  "libtzstd.so": {
+    "soname": "libtzstd.so",
+    "needed": [
+      "libc.so"
+    ],
+    "align": 16384,
+    "aligned16k": true,
+    "original": "libzstd.so.1.6.0",
+    "size": 767432,
+    "sha256": "8d33093d94fb9f5403f21527da4acf35eef7e1c19d67b357448579d536fded06"
+  },
+  "liblld-tool.so": {
+    "soname": null,
+    "needed": [
+      "libc.so",
+      "libtz.so",
+      "libtzstd.so",
+      "libtvm.so",
+      "libtcxx.so"
+    ],
+    "align": 16384,
+    "aligned16k": true,
+    "original": "lld",
+    "size": 6272488,
+    "sha256": "68915b010b42626720bcb0e60a98d6e55942a0965676fde3186a301cbe11d00f"
+  }
+}

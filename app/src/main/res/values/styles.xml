@@ -1,0 +1,17 @@
+<resources>
+    <style name="Studio" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0F1118</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#B8A1FF</item>
+        <item name="android:alertDialogTheme">@style/StudioDialog</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+    <style name="StudioDialog" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#C3ACFF</item>
+        <item name="android:textColorPrimary">#F0F2FA</item>
+        <item name="android:textColorSecondary">#C0C8DE</item>
+        <item name="android:windowBackground">@drawable/dialog_bg</item>
+    </style>
+</resources>

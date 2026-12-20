@@ -1,0 +1,213 @@
+package dev.vklab.lab;
+
+import android.content.Context;
+import android.os.SystemClock;
+import android.system.Os;
+import java.io.BufferedInputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.FileVisitResult;
+import java.nio.file.LinkOption;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+/** One instance per build. Only APK-installed tools are started as processes. */
+final class LocalClang {
+    private final Context context;
+    private final Path work;
+    private volatile boolean cancelled;
+    private volatile Process active;
+
+    LocalClang(Context context) {
+        this.context = context.getApplicationContext();
+        work = this.context.getFilesDir().toPath().resolve("native-build");
+    }
+
+    void cancel() {
+        cancelled = true;
+        Process child = active;
+        if (child != null) child.destroyForcibly();
+    }
+
+    private void check() {
+        if (cancelled || Thread.currentThread().isInterrupted())
+            throw new CancellationException("已停止编译");
+    }
+
+    File build(Project project, Consumer<String> log) throws Exception {
+        // One clean directory for each build. Unlink previous objects instead of mutating a
+        // previously mapped library. The runner only receives a read-only descriptor.
+        synchronized (LocalClang.class) {
+            check();
+            if (!project.onDevice())
+                throw new IOException("请先迁移旧版源码");
+            project.check();
+            resetDirectory();
+            Path elf = work.resolve("libstudio_user.so");
+            ArrayList<String> units = new ArrayList<>();
+            for (var entry : project.files.entrySet()) {
+                check();
+                String file = entry.getKey();
+                // Keep compiler arguments and generated names separate from project filenames.
+                if (!Project.deviceFileName(file)) throw new IOException("文件名无效 · " + file);
+                if (NativeAssets.image(file)) continue;
+                Files.write(work.resolve(file), entry.getValue().toString().getBytes(UTF_8));
+                if (file.matches(".*[.](cpp|cc|cxx)")) units.add(file);
+            }
+            if (units.isEmpty()) throw new IOException("工程需要 C++ 源文件");
+            try (InputStream input = context.getAssets().open("toolchain/studio_input.hpp")) {
+                Files.copy(input, work.resolve("studio_input.hpp"));
+            }
+            String machine = System.getProperty("os.arch", "");
+            boolean arm = machine.equals("aarch64") || machine.equals("arm64");
+            if (!arm && !machine.equals("x86_64") && !machine.equals("amd64"))
+                throw new IOException("不支持的架构 " + machine);
+            String abi = arm ? "arm64-v8a" : "x86_64";
+            String triple = (arm ? "aarch64" : "x86_64") + "-linux-android";
+            log.accept("C++17 · " + abi + " · NDK API 35 · uid=" + android.os.Process.myUid()
+                    + "\nmain.cpp SHA-256 " + sha256(work.resolve("main.cpp")) + "\n");
+            boolean assets = NativeAssets.generate(work, project.files, log, this::check);
+            Path sdk = prepareSdk(log);
+            String inc = sdk.resolve("include").toString();
+            String libs = sdk.resolve("lib/" + abi).toString();
+            String target = "--target=" + triple + "35";
+            ArrayList<String> objects = new ArrayList<>();
+            for (String file : units) {
+                String object = file + ".o";
+                run(log, "Clang " + file, "libclang-tool.so",
+                        "--driver-mode=g++", target, "--sysroot=" + sdk,
+                        "-resource-dir", sdk.toString(), "-std=c++17", "-O1", "-fPIC",
+                        "-fno-color-diagnostics", "-ferror-limit=12", "-nostdinc",
+                        "-iquote", ".", "-isystem", inc + "/c++/v1", "-isystem", sdk + "/builtin",
+                        "-isystem", inc + "/" + triple, "-isystem", inc,
+                        "-c", file, "-o", object);
+                objects.add(object);
+            }
+            if (assets) {
+                run(log, "Clang assets", "libclang-tool.so", "--driver-mode=g++", target,
+                        "-x", "assembler", "-c", "studio-assets.s", "-o", "studio-assets.o");
+                objects.add("studio-assets.o");
+            }
+            ArrayList<String> link = new ArrayList<>();
+            Collections.addAll(link, "-flavor", "gnu", "-m", arm ? "aarch64linux" : "elf_x86_64",
+                    "-shared", "-z", "now", "-z", "relro", "-z", "max-page-size=16384",
+                    "--hash-style=gnu", "--eh-frame-hdr", "--no-undefined",
+                    "-o", elf.getFileName().toString(), libs + "/crtbegin_so.o", "-L" + libs);
+            link.addAll(objects);
+            Collections.addAll(link, "-lvulkan", "-landroid", "-llog", "-lnativewindow",
+                    "--start-group", "-lc++_static", "-lc++abi", libs + "/builtins.a",
+                    "-lunwind", "-latomic", "-lcompiler_rt-extras", "--end-group",
+                    "-lm", "-ldl", "-lc", libs + "/crtend_so.o");
+            run(log, "LLD", "liblld-tool.so", link.toArray(new String[0]));
+            Os.chmod(elf.toString(), 0444);
+            log.accept("ELF " + Files.size(elf) + " B · SHA-256 " + sha256(elf) + "\n");
+            check();
+            return elf.toFile();
+        }
+    }
+
+    private void resetDirectory() throws IOException {
+        // walkFileTree does not follow symbolic links, including the root itself.
+        if (Files.exists(work, LinkOption.NOFOLLOW_LINKS)) {
+            Files.walkFileTree(work, new SimpleFileVisitor<Path>() {
+                @Override public FileVisitResult visitFile(Path file, BasicFileAttributes attributes)
+                        throws IOException {
+                    check();
+                    Files.delete(file);
+                    return FileVisitResult.CONTINUE;
+                }
+                @Override public FileVisitResult postVisitDirectory(Path directory, IOException error)
+                        throws IOException {
+                    if (error != null) throw error;
+                    Files.delete(directory);
+                    return FileVisitResult.CONTINUE;
+                }
+            });
+        }
+        Files.createDirectory(work);
+    }
+
+    private Path prepareSdk(Consumer<String> log) throws IOException {
+        String version;
+        try (InputStream in = context.getAssets().open("sdk.version")) {
+            version = new String(in.readAllBytes(), UTF_8).trim();
+        }
+        if (!version.matches("[0-9a-f]{64}")) throw new IOException("SDK 版本无效");
+        Path sdk = context.getFilesDir().toPath().resolve("sdk-" + version);
+        Path ready = sdk.resolve(".ready");
+        if (Files.isRegularFile(ready)) return sdk;
+        log.accept("正在解压包内 NDK 头文件和链接库…\n");
+        try (ZipInputStream zip = new ZipInputStream(new BufferedInputStream(
+                context.getAssets().open("sdk.zip")))) {
+            for (ZipEntry e; (e = zip.getNextEntry()) != null;) {
+                check();
+                Path dest = sdk.resolve(e.getName()).normalize();
+                if (!dest.startsWith(sdk)) throw new IOException("SDK 路径无效");
+                if (e.isDirectory()) continue;
+                Files.createDirectories(dest.getParent());
+                try (java.io.OutputStream out = Files.newOutputStream(dest)) {
+                    zip.transferTo(out);
+                }
+            }
+        }
+        Files.createFile(ready);
+        return sdk;
+    }
+
+    private void run(Consumer<String> log, String stage, String tool, String... args)
+            throws IOException, InterruptedException {
+        check();
+        long start = SystemClock.elapsedRealtime();
+        File bin = new File(context.getApplicationInfo().nativeLibraryDir, tool);
+        ArrayList<String> command = new ArrayList<>();
+        command.add(bin.getAbsolutePath());
+        Collections.addAll(command, args);
+        Path diagnostics = work.resolve(stage + ".log");
+        ProcessBuilder builder = new ProcessBuilder(command).directory(work.toFile())
+                .redirectErrorStream(true).redirectOutput(diagnostics.toFile());
+        builder.environment().put("TMPDIR", work.toString());
+        log.accept(stage + "…\n");
+        Process child = builder.start();
+        active = child;
+        try {
+            check();
+            child.getOutputStream().close();
+            if (!child.waitFor(60, TimeUnit.SECONDS)) throw new IOException(stage + " 超时");
+            check();
+            try (InputStream in = Files.newInputStream(diagnostics)) {
+                byte[] bytes = in.readNBytes(32768);
+                if (bytes.length > 0) log.accept(new String(bytes, UTF_8)
+                        + (in.read() >= 0 ? "\n[诊断已截断]\n" : "\n"));
+            }
+            log.accept(stage + " exit=" + child.exitValue() + " · "
+                    + (SystemClock.elapsedRealtime() - start) + " ms\n");
+            if (child.exitValue() != 0) throw new IOException(stage + " 失败");
+        } finally {
+            if (child.isAlive()) child.destroyForcibly().waitFor();
+            active = null;
+        }
+    }
+
+    private static String sha256(Path path) throws Exception {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        try (InputStream in = Files.newInputStream(path)) {
+            byte[] block = new byte[65536];
+            for (int n; (n = in.read(block)) >= 0;) digest.update(block, 0, n);
+        }
+        StringBuilder hex = new StringBuilder(64);
+        for (byte b : digest.digest()) hex.append(String.format("%02x", b & 255));
+        return hex.toString();
+    }
+}

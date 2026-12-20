@@ -1,0 +1,181 @@
+package dev.vklab.lab;
+
+import android.app.Service;
+import android.content.Intent;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.Message;
+import android.os.Messenger;
+import android.os.ParcelFileDescriptor;
+import android.os.Process;
+import android.os.RemoteException;
+import android.os.SystemClock;
+import android.view.Surface;
+
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * One run per service process. Graphics is a separate explicit same-UID opt-in. The controller must bind with a
+ * fresh instance name, observe Binder death and unbind on all terminal paths.
+ * RUN carries "elf" (read-only PFD), optionally "surface" and "timeoutMs".
+ * replyTo receives OUTPUT (arg1 1/2), ERROR ("text"), then EXIT (arg1 status).
+ */
+public class NativeRunService extends Service {
+    public static final class Graphics extends NativeRunService {}
+
+    private boolean allowedProcess() {
+        if (this instanceof Graphics) {
+            return !Process.isIsolated() && android.app.Application.getProcessName()
+                    .equals(getPackageName() + ":graphics");
+        }
+        return Process.isIsolated();
+    }
+    public static final int RUN = 1, STOP = 2, OUTPUT = 3, EXIT = 4, ERROR = 5, STARTED = 6, TOUCH = 7;
+    private static final int MAX_CHARS = 65536;
+    private final Handler main = new Handler(Looper.getMainLooper(), this::receive);
+    private final Messenger inbox = new Messenger(main);
+    private final AtomicBoolean finished = new AtomicBoolean();
+    private volatile Messenger reply;
+    private int owner = -1, emitted;
+
+    private static native int runLibrary(int elf, Surface surface, int out, int err, byte[] input);
+    private static native void touch(int x, int y, boolean down);
+
+    @Override public IBinder onBind(Intent intent) {
+        // A missing manifest flag must never turn this into in-process execution.
+        return allowedProcess() ? inbox.getBinder() : null;
+    }
+
+    private void terminate() {
+        if (allowedProcess()) Process.killProcess(Process.myPid());
+    }
+
+    @Override public boolean onUnbind(Intent intent) {
+        terminate();
+        return false;
+    }
+
+    @Override public void onDestroy() {
+        terminate();
+        super.onDestroy();
+    }
+
+    private boolean receive(Message msg) {
+        if (!allowedProcess()) return true;
+        if (msg.what == STOP && (owner == -1 || msg.sendingUid == owner)) {
+            if (reply == null) terminate();
+            else complete(130, null, 100);
+            return true;
+        }
+        if (msg.what == TOUCH && this instanceof Graphics && msg.sendingUid == owner && !finished.get()) {
+            touch(msg.arg1 & 65535, msg.arg2 & 65535, msg.arg1 >= 0);
+            return true;
+        }
+        if (msg.what != RUN || msg.replyTo == null || reply != null || finished.get()) return true;
+        owner = msg.sendingUid;
+        reply = msg.replyTo;
+        try {
+            reply.getBinder().linkToDeath(this::terminate, 0);
+            Bundle data = msg.getData();
+            ParcelFileDescriptor elf = data.getParcelable("elf", ParcelFileDescriptor.class);
+            Surface surface = data.getParcelable("surface", Surface.class);
+            int timeout = Math.max(1000, Math.min(300000, data.getInt("timeoutMs", 60000)));
+            if (elf == null) {
+                complete(126, "缺少程序文件描述符", 1500);
+                return true;
+            }
+            main.postDelayed(() -> complete(124, "程序运行超时", 100), timeout);
+            byte[] input = data.getByteArray("stdin");
+            if (input != null && input.length > 16384) throw new IllegalArgumentException();
+            System.loadLibrary("native_runner");
+            post(STARTED, Process.myPid(), (Process.isIsolated() ? "isolated" : "graphics") + " uid=" + Process.myUid() + " pid=" + Process.myPid());
+            new Thread(() -> execute(elf, surface, input), "Native-entry").start();
+        } catch (RemoteException e) {
+            terminate();
+        } catch (RuntimeException | LinkageError e) {
+            complete(126, "运行参数无效", 1500);
+        }
+        return true;
+    }
+
+    private void execute(ParcelFileDescriptor elf, Surface surface, byte[] input) {
+        int status = 126;
+        String error = null;
+        Thread stdout = null, stderr = null;
+        try (ParcelFileDescriptor program = elf) {
+            if (surface != null && !surface.isValid()) throw new IllegalArgumentException("画面已失效");
+            ParcelFileDescriptor[] out = ParcelFileDescriptor.createPipe();
+            try (ParcelFileDescriptor outWriter = out[1]) {
+                stdout = pump(out[0], 1);
+                ParcelFileDescriptor[] err = ParcelFileDescriptor.createPipe();
+                try (ParcelFileDescriptor errWriter = err[1]) {
+                    stderr = pump(err[0], 2);
+                    status = runLibrary(program.getFd(), surface, outWriter.getFd(), errWriter.getFd(), input);
+                }
+            }
+        } catch (IllegalArgumentException e) {
+            error = "无法运行原生程序\n" + e.getMessage();
+        } catch (IOException e) {
+            error = "无法建立原生输出管道";
+        } catch (LinkageError | RuntimeException e) {
+            error = "无法初始化原生运行器，请检查 ABI 和安装包\n" + e;
+        } finally {
+            // A program may keep duplicate descriptors. Never wait indefinitely for EOF.
+            try {
+                if (stdout != null) stdout.join(600);
+                if (stderr != null) stderr.join(600);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            if (surface != null) surface.release();
+            complete(status, error, 1500);
+        }
+    }
+
+    private Thread pump(ParcelFileDescriptor reader, int stream) {
+        Thread t = new Thread(() -> {
+            try (InputStreamReader input = new InputStreamReader(
+                    new ParcelFileDescriptor.AutoCloseInputStream(reader), StandardCharsets.UTF_8)) {
+                char[] chars = new char[2048];
+                for (int count; (count = input.read(chars)) >= 0;) {
+                    if (finished.get()) return;
+                    if (output(stream, chars, count) && !input.ready()) SystemClock.sleep(16);
+                }
+            } catch (IOException ignored) {
+                // The isolated process closes both pipes during teardown.
+            }
+        }, "Native-fd-" + stream);
+        t.start();
+        return t;
+    }
+
+    private synchronized boolean output(int stream, char[] chars, int count) {
+        if (finished.get() || count == 0 || emitted >= MAX_CHARS) return false;
+        int send = Math.min(count, MAX_CHARS - emitted);
+        emitted += send;
+        String text = new String(chars, 0, send);
+        if (emitted >= MAX_CHARS) text += "\n[输出已截断]\n";
+        post(OUTPUT, stream, text);
+        return true;
+    }
+
+    private synchronized void complete(int code, String error, int graceMs) {
+        if (!finished.compareAndSet(false, true)) return;
+        if (error != null) post(ERROR, 0, error);
+        post(EXIT, code, null);
+        // Usually the controller unbinds first. Do not leave a loaded ELF in a cached process.
+        main.postDelayed(this::terminate, graceMs);
+    }
+
+    private void post(int what, int arg, String text) {
+        Message message = Message.obtain(null, what, arg, 0);
+        if (text != null) message.getData().putString("text", text);
+        try { reply.send(message); }
+        catch (RemoteException e) { terminate(); }
+    }
+}

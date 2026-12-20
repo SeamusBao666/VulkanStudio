@@ -1,0 +1,139 @@
+"""Exercise Studio through the API 36 emulator's UI and a separate file-sharing app."""
+import base64
+import hashlib
+import io
+import json
+from pathlib import Path
+import re
+import subprocess as sp
+import sys
+import xml.etree.ElementTree as ET
+from zipfile import ZipFile
+from PIL import Image
+
+root = Path(__file__).resolve().parents[1]
+dest = root / 'dist/VulkanStudio-0.6'
+qa = dest / 'qa'
+qa.mkdir(exist_ok=True, parents=True)
+lab = 'dev.vklab.lab'
+helper = 'dev.vklab.sharetest'
+device = 'emulator-5566'
+
+
+def adb(*args, data=None):
+    return sp.check_output(['adb', '-s', device, *args], input=data, timeout=55)
+
+
+def shell(command):
+    return adb('shell', command).decode('utf8', 'replace').replace('\r', '').strip()
+
+
+def verify():
+    assert adb('emu', 'avd', 'name').splitlines()[0].strip() == b'VulkanStudio_API36'
+    for key, value in [('getprop ro.build.version.sdk', '36'), ('getprop ro.product.cpu.abi', 'x86_64'),
+                       ('getenforce', 'Enforcing'), ('settings get global airplane_mode_on', '1')]:
+        assert shell(key) == value, key
+
+
+def project():
+    folder = root / 'native/OnDevice/cube'
+    files = {name: (folder / name).read_text(encoding='utf8')
+             for name in ['main.cpp', 'mesh.hpp', 'mesh.cpp', 'main.vert', 'main.frag']}
+    files['texture.png'] = base64.b64encode((folder / 'texture.png').read_bytes()).decode()
+    return dict(format='vkstudio', version=1, name='Studio Cube', mode='cpp', files=files)
+
+
+def share(name, data):
+    assert re.fullmatch(r'[A-Za-z0-9_-]+\.vkstudio', name)
+    shell(f'run-as {helper} mkdir -p files')
+    adb('shell', '-T', f"run-as {helper} sh -c 'cat > files/{name}'", data=data)
+    assert hashlib.sha256(data).hexdigest() in shell(f'run-as {helper} sha256sum files/{name}')
+    shell(f'am start -n {helper}/.Send --es file {name}')
+
+
+def export():
+    data = adb('exec-out', 'run-as', helper, 'cat', 'files/received.vkstudio')
+    (qa / 'received.vkstudio').write_bytes(data)
+    p = json.loads(data)
+    assert p['mode'] == 'cpp'
+    edited = json.loads(adb('exec-out', 'run-as', lab, 'cat', 'files/work.json'))
+    assert p['files'] == edited['files'], 'share must preserve every character in the editor'
+    expect = project()['files']
+    assert expect.keys() == p['files'].keys()
+    for name, text in expect.items():
+        got = p['files'][name]
+        if name == 'main.frag':
+            # Gboard may add one space when confirming the replacement from its suggestions.
+            assert text.replace('vec4(rgb, 1)', 'vec4(rgb.bgr, 1)') == got.replace('rgb.bgr ,', 'rgb.bgr,')
+            (qa / 'received.frag').write_text(got, encoding='utf8')
+        else:
+            assert text == got, name
+    print('PASS · six files including byte-identical texture, edited fragment')
+    return data
+
+
+def dump():
+    out = adb('exec-out', 'uiautomator', 'dump', '/dev/tty')
+    root = ET.fromstring(out[out.index(b'<?xml'):out.index(b'</hierarchy>') + 12])
+    rows = []
+    for v in root.iter('node'):
+        a = v.attrib
+        bounds = list(map(int, re.findall(r'\d+', a['bounds'])))
+        text = a.get('text') or a.get('content-desc')
+        if text:
+            x1, y1, x2, y2 = bounds
+            rows.append((text, (x1+x2)//2, (y1+y2)//2))
+    return rows
+
+
+def record(name):
+    png = adb('exec-out', 'screencap', '-p')
+    (qa / (name+'.png')).write_bytes(png)
+    screen = Image.open(io.BytesIO(png))
+    screen.thumbnail((450, 950))
+    screen.save(qa / 'latest.png')
+    rows = dump()
+    (qa / (name+'.txt')).write_text('\n'.join(str(x)+' '+str(y)+' '+s for s,x,y in rows), encoding='utf8')
+    for s,x,y in rows:
+        print(x, y, s[:48].replace('\n',' '), '…'+s[-160:] if len(s)>48 and 'Clang ' in s else '')
+
+
+def package_check(apk):
+    with ZipFile(apk) as z:
+        for abi, arch in [('x86_64', 'x86_64'), ('arm64-v8a', 'aarch64')]:
+            meta = root / 'native/Experiment/toolchain' / f'manifest-{arch}.json'
+            for name, item in json.loads(meta.read_text(encoding='utf8')).items():
+                assert hashlib.sha256(z.read(f'lib/{abi}/{name}')).hexdigest() == item['sha256'], name
+            for name in ('native_runner', 'studio'):
+                assert z.getinfo(f'lib/{abi}/lib{name}.so').file_size > 0
+            print(abi, 'checked', len(json.loads(meta.read_text(encoding='utf8'))), 'tool binaries')
+        assert z.read('assets/sdk.version').decode() == hashlib.sha256(z.read('assets/sdk.zip')).hexdigest()
+        for name in project()['files']:
+            assert z.read('assets/ondevice/cube/'+name) == (root/'native/OnDevice/cube'/name).read_bytes()
+    print(apk.name, apk.stat().st_size, hashlib.sha256(apk.read_bytes()).hexdigest())
+
+
+if __name__ == '__main__':
+    task = sys.argv[1]
+    if task == 'apk':
+        package_check(Path(sys.argv[2]))
+        sys.exit()
+    verify()
+    if task == 'cube':
+        source = project()
+        data = json.dumps(source, ensure_ascii=False).encode()
+        (dest/'Studio-Cube.vkstudio').write_bytes(data)
+        share('Cube.vkstudio', data)
+    elif task == 'roundtrip':
+        share('Edited.vkstudio', export())
+    elif task == 'record':
+        record(sys.argv[2])
+    elif task == 'cpp':
+        code = '#include <iostream>\nint main(){ int a=0,b=0; std::cin >> a >> b; std::cout<<"STUDIO "<< a+b <<std::endl; }\n'
+        share('Cpp.vkstudio', json.dumps(dict(version=1, name='Native IO', mode='cpp', files={'main.cpp':code})).encode())
+    elif task == 'error':
+        source = project()
+        source['files']['main.frag'] = source['files']['main.frag'].replace('vec4(rgb, 1)', 'vec4(bad, 1)')
+        share('Error.vkstudio', json.dumps(source).encode())
+    else:
+        raise ValueError(task)

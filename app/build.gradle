@@ -1,0 +1,77 @@
+apply plugin: 'com.android.application'
+
+android {
+    namespace 'dev.vklab.lab'
+    compileSdk 36
+    ndkVersion '27.2.12479018'
+    defaultConfig {
+        applicationId 'dev.vklab.lab'
+        minSdk 36
+        targetSdk 36
+        testInstrumentationRunner "dev.vklab.lab.StudioAiChecks"
+        versionCode 9
+        versionName '0.6.0-preview'
+        ndk { abiFilters 'arm64-v8a', 'x86_64' }
+        externalNativeBuild {
+            cmake { arguments '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', '-DANDROID_STL=c++_static' }
+        }
+    }
+    externalNativeBuild {
+        cmake { path file('src/main/cpp/CMakeLists.txt'); version '3.22.1' }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    androidResources { noCompress += ['zip'] }
+    sourceSets.main.jniLibs.srcDir(rootProject.file('native/Experiment/toolchain/jniLibs'))
+    packagingOptions {
+        jniLibs {
+            useLegacyPackaging true
+            keepDebugSymbols += ['**/libclang*.so', '**/liblld-tool.so', '**/libt*.so']
+        }
+    }
+    sourceSets.main.assets.setSrcDirs([layout.buildDirectory.dir('generated/device'), layout.buildDirectory.dir('generated/courses')])
+    sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/lessons'))
+}
+
+def copyLessons = tasks.register('copyLessons', Sync) {
+    from(rootProject.file('native/Experiment/hello.cpp')) { into 'ondevice/hello'; rename { 'main.cpp' } }
+    from(rootProject.file('native/OnDevice/probes.cpp')) { into 'ondevice/probes'; rename { 'main.cpp' } }
+    from(rootProject.file('native/OnDevice')) {
+        include '*/*.cpp','*/*.hpp','*/*.frag','*/*.vert','*/*.comp','*/*.png'
+        into 'ondevice'
+    }
+    from(rootProject.file('samples/input.cpp')) { into 'ondevice/input'; rename { 'main.cpp' } }
+    from(rootProject.file('samples/score.cpp')) { into 'ondevice/score'; rename { 'main.cpp' } }
+    from(rootProject.file('samples')) { include 'score.hpp','sum.cpp'; into 'ondevice/score' }
+    from(file('src/main/assets')) { include 'examples.tsv','toolchain/studio_input.hpp' }
+    from(rootProject.file('licenses')) { include 'shaderc-ndk.txt','LLVM.txt','libcxx*.txt','compiler-rt.txt'; into 'licenses' }
+    into layout.buildDirectory.dir('generated/lessons')
+}
+def courses = tasks.register('courses', Exec) {
+    workingDir rootDir
+    inputs.files(rootProject.file('tools/native_lessons.py'),rootProject.file('native/Course/main.cpp'))
+    outputs.dir layout.buildDirectory.dir('generated/courses')
+    commandLine 'python','-B','tools/native_lessons.py'
+}
+def deviceSdk = tasks.register('deviceSdk', Exec) {
+    workingDir rootDir
+    inputs.files(rootProject.file('tools/prepare_native.py'),
+                 rootProject.fileTree('native/Experiment/toolchain') { include 'manifest-*.json','jniLibs/**/*.so' })
+    inputs.property('ndk', android.ndkVersion)
+    outputs.dir layout.buildDirectory.dir('generated/device')
+    commandLine 'python', '-B', 'tools/prepare_native.py'
+}
+tasks.named('preBuild').configure { dependsOn copyLessons, courses, deviceSdk }
+
+def shaderc = tasks.register('buildShaderc', Exec) {
+    workingDir rootDir
+    inputs.file(rootProject.file('tools/build_shaderc.py'))
+    inputs.property('ndk', android.ndkVersion)
+    outputs.files(['arm64-v8a','x86_64'].collect { file("build/shaderc/libs/c++_static/${it}/libshaderc.a") })
+    commandLine 'python', 'tools/build_shaderc.py', '--ndk', android.ndkDirectory.absolutePath
+}
+tasks.configureEach {
+    if (name.startsWith('buildCMake') || name.startsWith('configureCMake') || name=='preBuild') dependsOn shaderc
+}

@@ -1,0 +1,56 @@
+package dev.vklab.lab;
+
+import android.content.*;
+import android.database.*;
+import android.net.Uri;
+import android.os.ParcelFileDescriptor;
+import android.provider.OpenableColumns;
+import java.io.*;
+import java.util.*;
+
+public final class ShareProvider extends ContentProvider {
+    static final String AUTH="dev.vklab.lab.share";
+    private static final long DAY=86400000L;
+    private static File directory(Context c){return new File(c.getCacheDir(),"outbox");}
+
+    static Uri create(Context c,String name,byte[] content)throws IOException {
+        File dir=directory(c);
+        dir.mkdirs();
+        File[] old=dir.listFiles();
+        if(old!=null)for(File f:old)if(f.lastModified()<System.currentTimeMillis()-DAY)f.delete();
+        String key=UUID.randomUUID()+"-"+name.replaceAll("[\\p{Cntrl}\\\\/:*?\"<>|]","_");
+        try(FileOutputStream out=new FileOutputStream(new File(dir,key))){out.write(content);}
+        return new Uri.Builder().scheme("content").authority(AUTH).appendPath(key).build();
+    }
+    private File find(Uri uri){
+        String key=uri.getLastPathSegment();
+        if(!AUTH.equals(uri.getAuthority())||uri.getPathSegments().size()!=1||key==null||
+            !key.matches("[0-9a-f-]{36}-[^/\\\\]+\\.(txt|vkstudio)"))return null;
+        File file=new File(directory(getContext()),key);
+        return file.isFile() && file.lastModified()>System.currentTimeMillis()-DAY?file:null;
+    }
+    @Override public boolean onCreate(){return true;}
+    @Override public String getType(Uri uri){return uri.getLastPathSegment()!=null&&uri.getLastPathSegment().endsWith(".txt")?"text/plain":"application/octet-stream";}
+    @Override public ParcelFileDescriptor openFile(Uri uri,String mode)throws FileNotFoundException {
+        File f=find(uri);
+        if(f==null||!"r".equals(mode))throw new FileNotFoundException();
+        return ParcelFileDescriptor.open(f,ParcelFileDescriptor.MODE_READ_ONLY);
+    }
+    @Override public Cursor query(Uri uri,String[] fields,String selection,String[] args,String sort) {
+        File f=find(uri);
+        String[] columns=fields==null?new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE}:fields;
+        MatrixCursor result=new MatrixCursor(columns);
+        if(f!=null) {
+            MatrixCursor.RowBuilder row=result.newRow();
+            for(String col:columns)row.add(switch(col){
+                case OpenableColumns.DISPLAY_NAME -> f.getName().substring(37);
+                case OpenableColumns.SIZE -> f.length();
+                default -> null;
+            });
+        }
+        return result;
+    }
+    @Override public Uri insert(Uri u,ContentValues v){throw new UnsupportedOperationException();}
+    @Override public int delete(Uri u,String s,String[] a){throw new UnsupportedOperationException();}
+    @Override public int update(Uri u,ContentValues v,String s,String[] a){throw new UnsupportedOperationException();}
+}

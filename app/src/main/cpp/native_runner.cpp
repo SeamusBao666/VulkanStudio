@@ -1,0 +1,201 @@
+// One-shot host. The Java service verifies its dedicated process before loading this
+// module. The only program input is a read-only FD sent over Binder.
+#include <android/dlext.h>
+#include <android/native_window_jni.h>
+#include <dlfcn.h>
+#include <elf.h>
+#include <fcntl.h>
+#include <jni.h>
+#include <sys/stat.h>
+#include <sys/mman.h>
+#include <sys/sendfile.h>
+#include <cerrno>
+#include <cstring>
+#include <unistd.h>
+
+#include <cstdint>
+#include <atomic>
+#include <cstdio>
+#include <memory>
+
+namespace {
+std::atomic<uint64_t> pointerState{0};
+// Keep a tap observable even when both Android events arrive between two frames.
+constexpr uint64_t unreadDown = uint64_t(1) << 33;
+constexpr uint64_t pressed = uint64_t(1) << 32;
+uint64_t readTouch() {
+    const uint64_t bits = pointerState.fetch_and(~unreadDown, std::memory_order_relaxed);
+    return (bits & ~unreadDown) | ((bits & unreadDown) ? pressed : 0);
+}
+#if defined(__aarch64__)
+constexpr uint16_t machine = EM_AARCH64;
+#elif defined(__x86_64__)
+constexpr uint16_t machine = EM_X86_64;
+#else
+#error Native runner supports arm64-v8a and x86_64.
+#endif
+
+// Reject incompatible input before the platform linker runs library constructors.
+// The linker remains responsible for the detailed ELF and dependency checks.
+constexpr int seals = F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL;
+
+struct Program {
+    int fd = -1;
+    ~Program() { if (fd >= 0) close(fd); }
+
+    // The isolated UID can read a Binder FD but cannot map app-data code.
+    // Give the system linker a private immutable snapshot, never a writable mapping.
+    const char* snapshot(int input) {
+        int flags = fcntl(input, F_GETFL);
+        struct stat st{};
+        if (flags < 0 || (flags & O_ACCMODE) != O_RDONLY || fstat(input, &st) ||
+            !S_ISREG(st.st_mode) || st.st_size < static_cast<off_t>(sizeof(Elf64_Ehdr)) ||
+            st.st_size > 128 * 1024 * 1024) return "Expected a bounded read-only ELF";
+        fd = memfd_create("studio-program", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+        if (fd < 0) return strerror(errno);
+        off_t offset = 0;
+        while (offset < st.st_size) {
+            ssize_t n = TEMP_FAILURE_RETRY(sendfile(fd, input, &offset, st.st_size - offset));
+            if (n < 0) return strerror(errno);
+            if (!n) return "Incomplete ELF";
+        }
+        if (fcntl(fd, F_ADD_SEALS, seals) < 0 || lseek(fd, 0, SEEK_SET) != 0)
+            return strerror(errno);
+        return nullptr;
+    }
+};
+
+const char* validate(int fd) {
+    int mask = fcntl(fd, F_GET_SEALS);
+    struct stat info{};
+    if (mask < 0 || (mask & seals) != seals || fstat(fd, &info) || !S_ISREG(info.st_mode))
+        return "Expected a sealed read-only snapshot";
+    if (info.st_size < static_cast<off_t>(sizeof(Elf64_Ehdr)) || info.st_size > 128 * 1024 * 1024)
+        return "Invalid ELF file size";
+    const auto size = static_cast<uint64_t>(info.st_size);
+    Elf64_Ehdr h{};
+    if (pread(fd, &h, sizeof h, 0) != sizeof h || h.e_ident[EI_MAG0] != ELFMAG0 ||
+        h.e_ident[EI_MAG1] != ELFMAG1 || h.e_ident[EI_MAG2] != ELFMAG2 ||
+        h.e_ident[EI_MAG3] != ELFMAG3 || h.e_ident[EI_CLASS] != ELFCLASS64 ||
+        h.e_ident[EI_DATA] != ELFDATA2LSB || h.e_ident[EI_VERSION] != EV_CURRENT ||
+        h.e_type != ET_DYN || h.e_machine != machine || h.e_version != EV_CURRENT)
+        return "Expected an ELF64 shared library matching the device ABI";
+    if (h.e_ehsize != sizeof h || !h.e_phnum || h.e_phnum > 256 ||
+        h.e_phentsize != sizeof(Elf64_Phdr) || h.e_phoff > size ||
+        h.e_phnum * sizeof(Elf64_Phdr) > size - h.e_phoff)
+        return "Invalid ELF program header table";
+    bool executable = false, dynamic = false;
+    for (uint16_t i = 0; i < h.e_phnum; i++) {
+        Elf64_Phdr p{};
+        if (pread(fd, &p, sizeof p, static_cast<off_t>(h.e_phoff + i * sizeof p)) != sizeof p)
+            return "Unreadable ELF program header";
+        if (p.p_type == PT_INTERP) return "Build a shared library with -fPIC -shared";
+        if (p.p_type == PT_DYNAMIC) dynamic = true;
+        if (p.p_type != PT_LOAD) continue;
+        if (p.p_offset > size || p.p_filesz > size - p.p_offset || p.p_filesz > p.p_memsz)
+            return "Invalid ELF segment range";
+        if ((p.p_flags & PF_X) && (p.p_flags & PF_W)) return "Writable executable segment rejected";
+        if (p.p_flags & PF_X) executable = true;
+    }
+    return executable && dynamic ? nullptr : "Missing executable or dynamic ELF segment";
+}
+
+// Redirect before dlopen so global constructors can print diagnostics too.
+struct Capture {
+    int out = -1, err = -1;
+    bool start(int stdoutPipe, int stderrPipe) {
+        out = fcntl(STDOUT_FILENO, F_DUPFD_CLOEXEC, 3);
+        err = fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, 3);
+        if (out < 0 || err < 0 || dup2(stdoutPipe, STDOUT_FILENO) < 0 ||
+            dup2(stderrPipe, STDERR_FILENO) < 0) return false;
+        setvbuf(stdout, nullptr, _IONBF, 0);
+        setvbuf(stderr, nullptr, _IONBF, 0);
+        return true;
+    }
+    ~Capture() {
+        fflush(stdout);
+        fflush(stderr);
+        if (out >= 0) { dup2(out, STDOUT_FILENO); close(out); }
+        if (err >= 0) { dup2(err, STDERR_FILENO); close(err); }
+    }
+};
+
+jint fail(JNIEnv* env, const char* reason) {
+    // The linker can include bytes from an ELF string table in its diagnostics.
+    // Limit untrusted text and pass valid modified UTF-8 to ThrowNew.
+    char text[768]{};
+    if (!reason) reason = "Unknown native loader error";
+    for (size_t i = 0; i + 1 < sizeof text && reason[i]; ++i) {
+        unsigned char ch = reason[i];
+        text[i] = ch >= 32 && ch < 127 ? static_cast<char>(ch) : '?';
+    }
+    jclass type = env->FindClass("java/lang/IllegalArgumentException");
+    if (type) env->ThrowNew(type, text);
+    return 126;
+}
+} // namespace
+
+extern "C" JNIEXPORT void JNICALL
+Java_dev_vklab_lab_NativeRunService_touch(JNIEnv*, jclass, jint x, jint y, jboolean down) {
+    const uint64_t point = uint64_t(x & 0xffff) | (uint64_t(y & 0xffff) << 16);
+    if (down) pointerState.store(point | pressed | unreadDown, std::memory_order_relaxed);
+    else {
+        uint64_t old = pointerState.load(std::memory_order_relaxed);
+        while (!pointerState.compare_exchange_weak(old, point | (old & unreadDown), std::memory_order_relaxed)) {}
+    }
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_dev_vklab_lab_NativeRunService_runLibrary(JNIEnv* env, jclass, jint fd, jobject surface,
+                                               jint outPipe, jint errPipe, jbyteArray input) {
+    // The service is single use. Provide EOF immediately after the supplied input.
+    Program data;
+    data.fd = memfd_create("studio-stdin", MFD_CLOEXEC);
+    if (data.fd < 0) return fail(env, "Cannot prepare stdin");
+    if (input && env->GetArrayLength(input)) {
+        jsize n = env->GetArrayLength(input);
+        if (n > 16384) return fail(env, "Input too large");
+        jbyte bytes[16384];
+        env->GetByteArrayRegion(input, 0, n, bytes);
+        if (env->ExceptionCheck()) return 126;
+        if (TEMP_FAILURE_RETRY(write(data.fd, bytes, n)) != n || lseek(data.fd, 0, SEEK_SET))
+            return fail(env, "Cannot write stdin");
+    }
+    if (dup2(data.fd, STDIN_FILENO) < 0) return fail(env, "Cannot redirect stdin");
+    clearerr(stdin);
+    Program program;
+    if (const char* issue = program.snapshot(fd)) return fail(env, issue);
+    if (const char* issue = validate(program.fd)) return fail(env, issue);
+    using Window = std::unique_ptr<ANativeWindow, decltype(&ANativeWindow_release)>;
+    Window window(surface ? ANativeWindow_fromSurface(env, surface) : nullptr, ANativeWindow_release);
+    if (env->ExceptionCheck()) return 126;
+    if (surface && !window) return fail(env, "Cannot acquire native window");
+    Capture capture;
+    if (!capture.start(outPipe, errPipe)) return fail(env, "Cannot capture stdout/stderr");
+    android_dlextinfo info{};
+    info.flags = ANDROID_DLEXT_USE_LIBRARY_FD;
+    info.library_fd = program.fd;
+    try {
+        // The name identifies this module. No path is supplied by the user.
+        void* handle = android_dlopen_ext("libstudio_user.so", RTLD_NOW | RTLD_LOCAL, &info);
+        if (!handle) return fail(env, dlerror());
+        // Keep the mapping until process death. A returned entry may leave worker
+        // threads or TLS destructors, making dlclose unsafe in a one-shot process.
+        using Render = int (*)(ANativeWindow*);
+        using Console = int (*)();
+        auto render = reinterpret_cast<Render>(dlsym(handle, "studio_main"));
+        if (window) {
+            if (!render) return fail(env, "Missing exported studio_main(ANativeWindow*)");
+            using BindInput = void (*)(uint64_t (*)());
+            auto bind = reinterpret_cast<BindInput>(dlsym(handle, "studio_bind_input"));
+            if (bind) bind(readTouch);
+            return render(window.get());
+        }
+        auto console = reinterpret_cast<Console>(dlsym(handle, "main"));
+        if (console) return console();
+        if (render) return fail(env, "studio_main requires a Surface");
+        return fail(env, "Missing exported studio_main(ANativeWindow*) or main()");
+    } catch (...) {
+        return fail(env, "Unhandled C++ exception");
+    }
+}

@@ -1,0 +1,26 @@
+纹理立方体	cube	拖动旋转 · 网格、贴图与深度测试
+第一个三角形	triangle	从创建设备到 vkQueuePresentKHR
+Hello World	hello	int main() · 输出一行文字
+极光	fullscreen	全屏片元着色器 · 触摸改变波形
+霓虹弹球	neon	拖动挡板、反弹与碎砖
+星轨跑酷	vk_run	轻触起跳 · 越过障碍收集星币
+星港	arcade	驾驶飞船 · 拾取能晶并躲避地雷
+触摸小球	touch	拖动画面 · 单指输入与平滑跟随
+移动靶	target	点中移动圆靶得分
+旋转风车	vk_draw	命令录制 · vkCmdDraw
+标准输入与输出	input	scanf · stdout · stderr
+多文件计分	score	拆分头文件、源文件并链接
+Vulkan 资源自检	probes	枚举 GPU · 缓冲与图像读回
+顶点缓冲	lesson01	渐变三角 · vkCmdBindVertexBuffers
+暂存缓冲	lesson02	风车 · vkCmdCopyBuffer
+索引绘制	lesson03	四个顶点 · vkCmdDrawIndexed
+统一缓冲与变换	lesson04	旋转圆环 · MVP 矩阵
+纹理图像	lesson05	日落山峦 · vkCmdCopyBufferToImage
+深度测试	lesson06	旋转立方体 · 深度附件
+加载模型	lesson07	内嵌 OBJ · 正二十面体
+多级纹理	lesson08	棋盘 · vkCmdBlitImage
+多重采样	lesson09	齿轮边缘 · MSAA
+计算着色器	lesson10	粒子旋涡 · vkCmdDispatch
+绘制多个对象	lesson11	实例化绘制 · 十三颗星
+多线程录制	lesson12	双环叶片 · vkCmdExecuteCommands
+现代资产格式	lesson13	内嵌 glTF 几何与 KTX2 纹理

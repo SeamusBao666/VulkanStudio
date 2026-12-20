@@ -1,0 +1,79 @@
+[
+  {
+    "Package": "clang",
+    "Filename": "pool/main/c/clang/clang_21.1.8-3_x86_64.deb",
+    "SHA256": "923616704b12bce7679b6b41b7c4a6655823fc67cc99c020ddf9ea5721ac4ee0",
+    "Version": "21.1.8-3",
+    "Size": "33150040"
+  },
+  {
+    "Package": "libllvm",
+    "Filename": "pool/main/libl/libllvm/libllvm_21.1.8-3_x86_64.deb",
+    "SHA256": "4b3bc509e727fc41c45682795129f29922b6f931e7391b6b287bd4c14bccdd7a",
+    "Version": "21.1.8-3",
+    "Size": "33795588"
+  },
+  {
+    "Package": "lld",
+    "Filename": "pool/main/l/lld/lld_21.1.8-3_x86_64.deb",
+    "SHA256": "970ea37e44d0b398dca785ef276bbf35a6e0993ef6700e11f15df599c06358cd",
+    "Version": "21.1.8-3",
+    "Size": "3091428"
+  },
+  {
+    "Package": "libc++",
+    "Filename": "pool/main/libc/libc++/libc++_30_x86_64.deb",
+    "SHA256": "c9bcd9a8067a19c9c0e4893a72d314a2e37d6b67ce8dd05c67b9bbacad044b4f",
+    "Version": "30",
+    "Size": "367792"
+  },
+  {
+    "Package": "libxml2",
+    "Filename": "pool/main/libx/libxml2/libxml2_2.15.4-1_x86_64.deb",
+    "SHA256": "b25b5b18185b4d9f61fc63d2d8ec11fadb5755b42e01c6afef9f5ad2abd6fb78",
+    "Version": "2.15.4-1",
+    "Size": "470380"
+  },
+  {
+    "Package": "libffi",
+    "Filename": "pool/main/libf/libffi/libffi_3.8.3_x86_64.deb",
+    "SHA256": "b75e943f172715eaea431536a82993fcb5faecbcd35594155191ba99f371e473",
+    "Version": "3.8.3",
+    "Size": "41644"
+  },
+  {
+    "Package": "ncurses",
+    "Filename": "pool/main/n/ncurses/ncurses_6.6.20260307+really6.5.20250830_x86_64.deb",
+    "SHA256": "3f30f53c6a41c8450d146d4d42611a44be6ba0a8de1e8bb4dc903109a5fc3ff1",
+    "Version": "6.6.20260307+really6.5.20250830",
+    "Size": "570036"
+  },
+  {
+    "Package": "zstd",
+    "Filename": "pool/main/z/zstd/zstd_1.6.0_x86_64.deb",
+    "SHA256": "ca9b36002f306ce1f442867f778276eb9c3b7ce81e5f9ef61c6e03efbaf6b041",
+    "Version": "1.6.0",
+    "Size": "392920"
+  },
+  {
+    "Package": "libandroid-glob",
+    "Filename": "pool/main/liba/libandroid-glob/libandroid-glob_0.6-3_x86_64.deb",
+    "SHA256": "33b5d2ce934e89d50363e7ea267cea697da937d14de9fcea78cc7271956ef86e",
+    "Version": "0.6-3",
+    "Size": "7256"
+  },
+  {
+    "Package": "libiconv",
+    "Filename": "pool/main/libi/libiconv/libiconv_1.19.1_x86_64.deb",
+    "SHA256": "3eb0c454676ad24d26c79601721b2eb3f9485c611ad0179fb86b17229344f46d",
+    "Version": "1.19.1",
+    "Size": "564832"
+  },
+  {
+    "Package": "zlib",
+    "Filename": "pool/main/z/zlib/zlib_1.4_x86_64.deb",
+    "SHA256": "55ab8f16e492d6ed03c2e2bf701af52cf54a313442dd7adedd3d6f3e3eba2e4f",
+    "Size": "74188",
+    "Version": "1.4"
+  }
+]

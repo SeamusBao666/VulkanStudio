@@ -1,0 +1,29 @@
+cmake_minimum_required(VERSION 3.22.1)
+# r27c's newest native sysroot is API 35. Use its symbol set even on API 36.
+# The minimum OS for installation remains 36 in the application manifest.
+if(ANDROID_PLATFORM STREQUAL "android-36" OR ANDROID_PLATFORM STREQUAL "36")
+    set(ANDROID_PLATFORM latest CACHE STRING "NDK sysroot" FORCE)
+endif()
+project(VulkanStudio LANGUAGES CXX)
+
+get_filename_component(STUDIO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../.." ABSOLUTE)
+add_library(native_runner SHARED native_runner.cpp)
+target_compile_features(native_runner PRIVATE cxx_std_17)
+target_compile_options(native_runner PRIVATE -fvisibility=hidden)
+target_link_libraries(native_runner PRIVATE android dl log)
+target_link_options(native_runner PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,-z,common-page-size=16384")
+add_library(studio SHARED capabilities.cpp native_glsl.cpp)
+target_compile_features(studio PRIVATE cxx_std_17)
+target_compile_options(studio PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
+target_compile_definitions(studio PRIVATE VK_USE_PLATFORM_ANDROID_KHR)
+set(SHADERC "${CMAKE_ANDROID_NDK}/sources/third_party/shaderc")
+set(SPVTOOLS "${SHADERC}/third_party/spirv-tools")
+target_include_directories(studio SYSTEM PRIVATE
+    "${SHADERC}/libshaderc/include"
+    "${SPVTOOLS}/include"
+    "${SPVTOOLS}/external/spirv-headers/include")
+target_link_libraries(studio PRIVATE
+    "${STUDIO_ROOT}/app/build/shaderc/libs/c++_static/${ANDROID_ABI}/libshaderc.a"
+    android vulkan log atomic)
+target_link_options(studio PRIVATE "-Wl,--exclude-libs,libshaderc.a")
+target_link_options(studio PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,-z,common-page-size=16384")

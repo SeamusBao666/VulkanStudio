@@ -1,0 +1,38 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-feature android:name="android.hardware.vulkan.version" android:version="0x00401000" android:required="false"/>
+    <application android:theme="@style/Studio" android:label="Vulkan Studio" android:icon="@drawable/ic_studio"
+        android:extractNativeLibs="true" android:allowBackup="false" android:usesCleartextTraffic="false" android:hardwareAccelerated="true">
+        <service android:name=".NativeRunService" android:exported="false" android:isolatedProcess="true"/>
+        <service android:name=".NativeRunService$Graphics" android:exported="false" android:process=":graphics"/>
+        <provider android:name=".ShareProvider" android:authorities="dev.vklab.lab.share"
+            android:grantUriPermissions="true" android:exported="false"/>
+        <activity android:name=".StudioActivity" android:exported="true" android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden|screenLayout"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="text/*"/>
+                <data android:mimeType="application/json"/>
+                <data android:mimeType="application/zip"/>
+                <data android:mimeType="application/octet-stream"/>
+                <data android:mimeType="application/vnd.vulkanstudio"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="content"/>
+                <data android:mimeType="text/*"/>
+                <data android:mimeType="application/json"/>
+                <data android:mimeType="application/zip"/>
+                <data android:mimeType="application/octet-stream"/>
+                <data android:mimeType="application/vnd.vulkanstudio"/>
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

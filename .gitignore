@@ -1,0 +1,17 @@
+**/.gradle/
+/.idea/
+**/build/
+**/.cxx/
+local.properties
+*.iml
+*.jks
+*.keystore
+.venv/
+node_modules/
+dist/
+artifacts/
+__pycache__/
+app/src/main/assets/compiler/
+*.log
+
+/LOCAL-ENV.md

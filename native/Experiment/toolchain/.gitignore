@@ -1,0 +1,8 @@
+/raw/
+/downloads/
+/fixtures/
+/jniLibs/
+/Packages-*.gz
+/*.so
+/*.tar
+!/probe.log
