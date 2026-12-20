@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include <errno.h>
 #include <cmath>
 #include "src/mesh.hpp"
 #include "studio_assets.hpp"
@@ -341,18 +342,16 @@ struct Cube {
         return 0;
     }
 
-    int makeTargets() {
+    int makeTargets(int width, int height) {
         // 6. 选择表面支持的图像尺寸、颜色格式与透明度模式，使用 FIFO 呈现。
         VkSurfaceCapabilitiesKHR caps{};
         CHECK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu, surface, &caps));
-        size = caps.currentExtent;
-        if (size.width == UINT32_MAX) {
-            auto clamp = [](int n, uint32_t lo, uint32_t hi) {
-                return n < int(lo) ? lo : (n > int(hi) ? hi : uint32_t(n));
-            };
-            size.width = clamp(ANativeWindow_getWidth(window), caps.minImageExtent.width, caps.maxImageExtent.width);
-            size.height = clamp(ANativeWindow_getHeight(window), caps.minImageExtent.height, caps.maxImageExtent.height);
-        }
+        // Android 窗口可能仍报告上一张缓冲区的尺寸。依据 Surface 的像素大小重新选择。
+        auto clamp = [](int n, uint32_t lo, uint32_t hi) {
+            return uint32_t(n) < lo ? lo : (uint32_t(n) > hi ? hi : uint32_t(n));
+        };
+        size.width = clamp(width, caps.minImageExtent.width, caps.maxImageExtent.width);
+        size.height = clamp(height, caps.minImageExtent.height, caps.maxImageExtent.height);
         if (!size.width || !size.height) { printf("Empty surface\n"); return 4; }
         uint32_t count = 0;
         std::vector<VkSurfaceFormatKHR> formats;
@@ -522,7 +521,7 @@ struct Cube {
         CHECK(vkWaitForFences(device, 1, &submitted, VK_TRUE, timeout));
         uint32_t index{};
         VkResult acquired = vkAcquireNextImageKHR(device, swapchain, timeout, available, VK_NULL_HANDLE, &index);
-        if (acquired == VK_ERROR_OUT_OF_DATE_KHR) return resize();
+        if (acquired == VK_ERROR_OUT_OF_DATE_KHR) return VK_ERROR_OUT_OF_DATE_KHR;
         if (acquired != VK_SUCCESS && acquired != VK_SUBOPTIMAL_KHR) CHECK(acquired);
         Target& target = targets[index];
 
@@ -567,16 +566,15 @@ struct Cube {
         present.pSwapchains = &swapchain;
         present.pImageIndices = &index;
         VkResult shown = vkQueuePresentKHR(queue, &present);
-        if (shown == VK_ERROR_OUT_OF_DATE_KHR) return resize();
+        if (shown == VK_ERROR_OUT_OF_DATE_KHR) return VK_ERROR_OUT_OF_DATE_KHR;
         if (shown != VK_SUCCESS && shown != VK_SUBOPTIMAL_KHR) CHECK(shown);
+        studio::frame_presented();
         if (++frames == 1) {
             printf("frame=1 vkCmdDrawIndexed=%u acquire=%d vkQueueSubmit=0 vkQueuePresentKHR=%d\n",
                    indexCount, acquired, shown);
             fflush(stdout);
         }
-        if ((shown == VK_SUBOPTIMAL_KHR || acquired == VK_SUBOPTIMAL_KHR) &&
-            (ANativeWindow_getWidth(window) != int(size.width) ||
-             ANativeWindow_getHeight(window) != int(size.height))) return resize();
+        // VK_SUBOPTIMAL_KHR 仍可呈现。下一帧使用宿主报告的尺寸判断是否重建。
         return 0;
     }
 
@@ -585,12 +583,33 @@ struct Cube {
         CHECK(initialize());
         CHECK(upload());
         CHECK(descriptors());
-        CHECK(makeTargets());
-        double start = now(), previous = start;
+        int width = 0, height = 0, retries = 0;
+        double previous = now(), deadline = previous, elapsed = 0;
         bool dragging = false, logged = false;
         float lastX = 0, lastY = 0;
-        while (duration <= 0 || now() - start < duration) {
+        while (duration <= 0 || elapsed < duration) {
+            auto bounds = studio::window_size();
+            if (bounds.width <= 0 || bounds.height <= 0) {
+                timespec wait{0, 16000000};
+                nanosleep(&wait, nullptr);
+                previous = deadline = now();
+                continue;
+            }
+            // 只换窗口相关对象，保留场景、计时和交互状态。
+            bool changed = width != bounds.width || height != bounds.height;
+            if (changed) retries = 0; // 连续调整窗口时，不把不同尺寸的过期次数相加
+            if (changed || retries) {
+                width = bounds.width;
+                height = bounds.height;
+                int rebuilt = resize(width, height);
+                if (rebuilt == VK_ERROR_OUT_OF_DATE_KHR && ++retries <= 4) continue;
+                CHECK(rebuilt);
+                previous = deadline = now();
+            }
             double t = now();
+            float dt = t - previous > .1 ? 0.f : float(t - previous); // 暂停期间不推进动画
+            elapsed += dt;
+            previous = t;
             auto point = studio::touch();
             if (point.down) {
                 if (dragging) {
@@ -606,19 +625,30 @@ struct Cube {
                 lastX = point.x;
                 lastY = point.y;
             } else {
-                camera.yaw += float(t - previous) * spin;
+                camera.yaw += dt * spin;
             }
-            previous = t;
             dragging = point.down;
-            CHECK(draw());
-            // 每帧读取窗口的目标帧率，扣除已用的绘制时间。
-            double rest = 1.0 / studio::target_fps() - (now() - t);
-            if (rest > 0) {
-                timespec pause{0, long(rest * 1e9)};
-                nanosleep(&pause, nullptr);
+            int result = draw();
+            if (result == VK_ERROR_OUT_OF_DATE_KHR && ++retries <= 4) continue;
+            CHECK(result);
+            if ((changed || retries) && frames > 1) {
+                printf("resize frame=%u size=%ux%u presented\n", frames, size.width, size.height);
+                fflush(stdout);
+            }
+
+            retries = 0;
+            // 从上次计划时间累加，睡眠误差不带入下一帧。长时间落后则重新对齐。
+            double rest = 1.0 / studio::target_fps();
+            deadline += rest;
+            double end = now();
+            if (deadline < end - rest) deadline = end;
+            if (deadline > end) {
+                time_t sec = time_t(deadline);
+                timespec wake{sec, long((deadline - sec) * 1e9)};
+                while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &wake, nullptr) == EINTR) {}
             }
         }
-        printf("elapsed=%.2fs yaw=%.3f pitch=%.3f\n", now() - start, camera.yaw, camera.pitch);
+        printf("elapsed=%.2fs yaw=%.3f pitch=%.3f\n", elapsed, camera.yaw, camera.pitch);
         return frames ? 0 : VK_ERROR_OUT_OF_DATE_KHR;
     }
 
@@ -638,10 +668,12 @@ struct Cube {
         swapchain = VK_NULL_HANDLE;
     }
 
-    int resize() {
-        CHECK(vkDeviceWaitIdle(device));
-        releaseTargets();
-        return makeTargets();
+    int resize(int width, int height) {
+        if (swapchain) {
+            CHECK(vkDeviceWaitIdle(device));
+            releaseTargets();
+        }
+        return makeTargets(width, height);
     }
 
     int finish() {

@@ -26,13 +26,21 @@ final class StudioAi {
     void cancel(){cancelled=true;connection.cancel();}
     String modelName(){return connection.modelName();}
 
-    Result ask(ChatGptAuth auth,String prompt,String context,String screenshotDataUrl)throws Exception{
+    java.util.List<ChatGptResponses.Model> models(ChatGptAuth auth,boolean image)throws Exception{
+        if(cancelled)throw new IOException("已取消");
+        String token=auth.accessToken();
+        if(cancelled)throw new IOException("已取消");
+        return connection.models(token,image);
+    }
+
+    Result ask(ChatGptAuth auth,String prompt,String context,String screenshotDataUrl,
+               ChatGptResponses.Selection choice)throws Exception{
         String request=obj("需求",prompt,"工程上下文",context).toString();
         if(request.length()>450000)throw new IOException("上下文过长，请缩小工程或取消附带日志。");
         if(cancelled)throw new IOException("已取消");
         String token=auth.accessToken();
         if(cancelled)throw new IOException("已取消");
-        String response=connection.generate(token,INSTRUCTIONS,request,screenshotDataUrl);
+        String response=connection.generate(token,INSTRUCTIONS,request,screenshotDataUrl,choice);
         if(cancelled)throw new IOException("已取消");
         return decode(response,context);
     }

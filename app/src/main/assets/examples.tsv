@@ -5,7 +5,7 @@ Hello World	hello	int main() · 输出一行文字
 霓虹弹球	neon	拖动挡板、反弹与碎砖
 星轨跑酷	vk_run	轻触起跳 · 越过障碍收集星币
 星港	arcade	驾驶飞船 · 拾取能晶并躲避地雷
-触摸小球	touch	拖动画面 · 单指输入与平滑跟随
+触摸小球	touch	双指同时拖动两颗小球 · 独立跟踪触点
 移动靶	target	点中移动圆靶得分
 旋转风车	vk_draw	命令录制 · vkCmdDraw
 标准输入与输出	input	scanf · stdout · stderr

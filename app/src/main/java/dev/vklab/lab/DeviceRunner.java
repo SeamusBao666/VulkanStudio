@@ -14,30 +14,53 @@ import static dev.vklab.lab.Protocol.obj;
 import static dev.vklab.lab.StudioUi.*;
 
 /** One immutable editor snapshot per build. All UI and binder events are serialized on main. */
-final class DeviceRunner {
+final class DeviceRunner implements SurfaceHolder.Callback {
     private static final Pattern ERROR = Pattern.compile(
         "(?m)^([^:\\r\\n]+):(\\d+):(?:(\\d+):)?[ \\t]*(?:fatal )?error:?[ \\t]*([^\\r\\n]*)");
     private final StudioActivity host;
     private final StudioUi ui;
     private final Handler main = new Handler(Looper.getMainLooper());
     private Task current;
-    private TextureView screen;
-    private boolean frame;
-
-    DeviceRunner(StudioActivity host, StudioUi ui) { this.host = host; this.ui = ui;
-        ui.canvas.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> fit());
-    }
-    // A Vulkan swapchain can keep the original buffer extent across layout changes.
-    // Keep the window stable and fit the buffer uniformly, including after process exit.
-    private void fit() {
-        if (screen == null || screen.getWidth() == 0 || screen.getHeight() == 0) return;
-        float scale = Math.min((float) ui.canvas.getWidth() / screen.getWidth(),
-                               (float) ui.canvas.getHeight() / screen.getHeight());
-        if (scale > 0) {
-            screen.setScaleX(scale);
-            screen.setScaleY(scale);
+    private SurfaceView screen;
+    // Keep the Vulkan producer alive when Android destroys just the host window on Home.
+    // The SurfaceView-owned parent is valid only between surfaceCreated and surfaceDestroyed.
+    private SurfaceControl layer;
+    private Surface buffer;
+    private boolean attached;
+    @Override public void surfaceCreated(SurfaceHolder holder) {}
+    @Override public void surfaceChanged(SurfaceHolder holder,int format,int w,int h){
+        if(screen==null||holder!=screen.getHolder()||w<1||h<1)return;
+        SurfaceControl parent=screen.getSurfaceControl();
+        if(parent==null||!parent.isValid())return;
+        try{
+            if(layer==null){
+                layer=new SurfaceControl.Builder().setName("Studio Vulkan").setParent(parent)
+                    .setBufferSize(w,h).setHidden(false).build();
+                buffer=new Surface(layer);
+            }
+            try(var transaction=new SurfaceControl.Transaction()){
+                transaction.reparent(layer,parent).setLayer(layer,1).setBufferSize(layer,w,h).apply();
+            }
+            attached=true;
+        }catch(RuntimeException error){
+            if(current!=null)current.finish(126,"无法连接图形窗口 · "+error.getMessage());
+            return;
         }
+        if(current!=null&&current.graphics)current.resize(w,h);
     }
+    @Override public void surfaceDestroyed(SurfaceHolder holder){
+        if(screen==null||holder!=screen.getHolder())return;
+        if(running())current.pause();
+        detachLayer();
+    }
+    private void detachLayer(){
+        if(attached&&layer!=null&&layer.isValid()){
+            try(var transaction=new SurfaceControl.Transaction()){transaction.reparent(layer,null).apply();}
+        }
+        attached=false;
+    }
+
+    DeviceRunner(StudioActivity host, StudioUi ui) { this.host = host; this.ui = ui; }
     boolean active() { return current != null; }
     boolean running() { return current!=null && current.started; }
     boolean paused() { return running() && current.pausedAt!=0; }
@@ -52,23 +75,33 @@ final class DeviceRunner {
             current.resume();
         } else current.pause();
     }
-    Bitmap snapshot() { return frame && screen != null && screen.isAvailable() ? screen.getBitmap() : null; }
-    Bitmap snapshot(int longest) {
-        if(!frame||screen==null||!screen.isAvailable())return null;
-        int width=screen.getWidth(),height=screen.getHeight();
-        if(width==0||height==0)return null;
-        float ratio=Math.min(1f,(float)longest/Math.max(width,height));
-        return screen.getBitmap(Math.max(1,Math.round(width*ratio)),Math.max(1,Math.round(height*ratio)));
+    // Only copy a buffer on explicit request. A late callback must not attach another project's image.
+    void snapshot(int longest,Consumer<Bitmap> sink) {
+        SurfaceView source=screen;
+        if(source==null||!attached||buffer==null||!buffer.isValid()){sink.accept(null);return;}
+        int width=source.getWidth(),height=source.getHeight();
+        if(width<1||height<1){sink.accept(null);return;}
+        float ratio=longest<=0?1f:Math.min(1f,(float)longest/Math.max(width,height));
+        Bitmap bitmap=Bitmap.createBitmap(Math.max(1,Math.round(width*ratio)),
+            Math.max(1,Math.round(height*ratio)),Bitmap.Config.ARGB_8888);
+        try{
+            PixelCopy.request(buffer,bitmap,result->{
+                if(result==PixelCopy.SUCCESS&&source==screen&&!host.isDestroyed())sink.accept(bitmap);
+                else {bitmap.recycle();sink.accept(null);}
+            },main);
+        }catch(IllegalArgumentException e){bitmap.recycle();sink.accept(null);}
     }
     void reset() {
         stop();
         if (screen != null) {
-            screen.setSurfaceTextureListener(null);
             screen.setOnTouchListener(null);
+            screen.getHolder().removeCallback(this);
+            detachLayer();
+            if(buffer!=null){buffer.release();buffer=null;}
+            if(layer!=null){layer.release();layer=null;}
             ui.canvas.removeView(screen);
             screen = null;
         }
-        frame = false;
     }
     void rateChanged(){
         if(current==null||!current.graphics||screen==null)return;
@@ -102,7 +135,7 @@ final class DeviceRunner {
         new Thread(task::build, "Studio-Clang").start();
     }
 
-    private final class Task implements ServiceConnection, TextureView.SurfaceTextureListener {
+    private final class Task implements ServiceConnection {
         final Project p;
         boolean graphics;
         android.app.AlertDialog permission;
@@ -125,6 +158,7 @@ final class DeviceRunner {
         void pause(){
             if(wantPause||!started)return;
             wantPause=true;
+            pointers.reset();
             requestRate();
             ui.paused(true);
             ui.device.setText("正在暂停");
@@ -138,13 +172,17 @@ final class DeviceRunner {
             try{runner.send(Message.obtain(null,NativeRunService.RESUME));}
             catch(RemoteException e){lost();}
         }
-        int sentRate, updates;
-        long sampleStart, lastStamp;
+        final TouchPacket pointers=new TouchPacket(host);
+        int sentRate,width,height,lastCount;
+        long sampleStart;
+        String metric="";
         void requestRate(){
             if(screen==null)return;
-            int preference=host.ratePreference();
-            screen.setRequestedFrameRate(preference==0||wantPause?
-                View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT:preference);
+            Surface surface=buffer;
+            if(surface!=null&&surface.isValid()){
+                try { surface.setFrameRate(wantPause?0:host.ratePreference(),Surface.FRAME_RATE_COMPATIBILITY_DEFAULT); }
+                catch(IllegalStateException | IllegalArgumentException ignored){}
+            }
         }
         void syncRate(){
             if(!graphics||runner==null)return;
@@ -155,9 +193,15 @@ final class DeviceRunner {
                 sentRate=fps;
             }catch(RemoteException e){lost();}
         }
-        void resetSample(){
-            sampleStart=SystemClock.elapsedRealtime();
-            updates=0;
+        void resetSample(){sampleStart=0;metric="";}
+        void sample(int count){
+            if(wantPause||pausedAt!=0){resetSample();return;}
+            long now=SystemClock.elapsedRealtime();
+            if(sampleStart!=0&&count>0&&now>sampleStart){
+                metric=String.format(java.util.Locale.ROOT,"\n提交 %.1f FPS",(count-lastCount)*1000.0/(now-sampleStart));
+            }
+            lastCount=count;
+            sampleStart=now;
         }
         final Runnable timer=this::tick;
         void tick(){
@@ -170,10 +214,7 @@ final class DeviceRunner {
             if(graphics&&started&&!wantPause&&pausedAt==0){
                 syncRate();
                 if(current!=this)return;
-                long ms=now-sampleStart;
-                if(frame&&sampleStart>0&&ms>=500)
-                    status+="\n"+String.format(java.util.Locale.ROOT,"预览 %.1f FPS",updates*1000.0/ms);
-                resetSample();
+                status+=metric;
             }
             ui.device.setText(status);
             if(pausedAt==0)main.postDelayed(timer,1000);
@@ -225,15 +266,16 @@ final class DeviceRunner {
             }
             if(!window){bind();return;}
             ui.canvas.removeAllViews();
-            screen=new TextureView(host);
-            requestRate();
+            screen=new SurfaceView(host);
+            // Keep the producer connected across temporary hiding, including collapse and app background.
+            screen.setSurfaceLifecycle(SurfaceView.SURFACE_LIFECYCLE_FOLLOWS_ATTACHMENT);
             screen.setContentDescription("Vulkan 画面");
-            screen.setSurfaceTextureListener(this);
+            screen.getHolder().addCallback(DeviceRunner.this);
             screen.setOnTouchListener(this::touch);
             ui.canvas.addView(screen);
         }
         void bind() {
-            if (current != this || bound || program == null || (graphics && !screen.isAvailable())) return;
+            if (current != this || bound || program == null || (graphics && !attached)) return;
             try {
                 int flags = Context.BIND_AUTO_CREATE;
                 bound = graphics
@@ -246,7 +288,6 @@ final class DeviceRunner {
         @Override public void onServiceConnected(ComponentName name, IBinder binder) {
             if (current != this || sent) return;
             sent = true;
-            Surface surface = null;
             try (ParcelFileDescriptor elf = ParcelFileDescriptor.open(program, ParcelFileDescriptor.MODE_READ_ONLY)) {
                 binder.linkToDeath(death, 0);
                 runner = new Messenger(binder);
@@ -257,12 +298,12 @@ final class DeviceRunner {
                 if (graphics) {
                     sentRate=host.targetFps();
                     m.getData().putInt("targetFps",sentRate);
-                    surface = new Surface(screen.getSurfaceTexture());
-                    m.getData().putParcelable("surface", surface);
+                    m.getData().putInt("width",width);
+                    m.getData().putInt("height",height);
+                    m.getData().putParcelable("surface",buffer);
                 }
                 runner.send(m);
             } catch (Exception e) { finish(126, e.toString()); }
-            finally { if (surface != null) surface.release(); }
         }
         boolean receive(Message m) {
             if (current != this) return true;
@@ -278,7 +319,8 @@ final class DeviceRunner {
                     ui.playing();
                     ui.device.setTextColor(MINT);
                     ui.report("运行中", "", MINT);
-                    ui.idle.setText(graphics ? "等待 Vulkan 首帧…" : "控制台 · 运行中");
+                    if(graphics)ui.idle.setVisibility(View.GONE);
+                    else ui.idle.setText("控制台 · 运行中");
                 }
                 case NativeRunService.PAUSED -> {
                     if(wantPause&&pausedAt==0){
@@ -305,6 +347,7 @@ final class DeviceRunner {
                 case NativeRunService.OUTPUT -> {
                     if(m.arg2==outputEpoch)ui.streamText(text, m.arg1 == 2 ? RED : INK);
                 }
+                case NativeRunService.FRAMES -> sample(m.arg1);
                 case NativeRunService.ERROR -> failure = text;
                 case NativeRunService.EXIT -> finish(m.arg1, failure);
             }
@@ -312,11 +355,9 @@ final class DeviceRunner {
         }
         boolean touch(View view, MotionEvent e) {
             if (current != this || !started || wantPause || pausedAt!=0) return false;
-            int x = Math.max(0, Math.min(65535, Math.round(65535f * e.getX() / view.getWidth())));
-            int y = Math.max(0, Math.min(65535, Math.round(65535f * e.getY() / view.getHeight())));
-            if (e.getActionMasked() == MotionEvent.ACTION_UP || e.getActionMasked() == MotionEvent.ACTION_CANCEL)
-                x |= Integer.MIN_VALUE;
-            try { runner.send(Message.obtain(null, NativeRunService.TOUCH, x, y)); }
+            Message message=Message.obtain(null,NativeRunService.TOUCH);
+            message.getData().putLongArray("p",pointers.encode(e,view.getWidth(),view.getHeight()));
+            try { runner.send(message); }
             catch (RemoteException ignored) { lost(); }
             return true;
         }
@@ -324,26 +365,14 @@ final class DeviceRunner {
         @Override public void onServiceDisconnected(ComponentName name) { lost(); }
         @Override public void onBindingDied(ComponentName name) { lost(); }
         @Override public void onNullBinding(ComponentName name) { finish(126, "运行服务拒绝连接"); }
-        @Override public void onSurfaceTextureAvailable(SurfaceTexture s, int w, int h) {
-            if (current != this || w < 1 || h < 1) return;
-            screen.setLayoutParams(new android.widget.FrameLayout.LayoutParams(w, h, Gravity.CENTER));
-            bind();
-        }
-        @Override public void onSurfaceTextureSizeChanged(SurfaceTexture s, int w, int h) {}
-        @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture s) {
-            if (current == this) finish(130, null);
-            return true;
-        }
-        @Override public void onSurfaceTextureUpdated(SurfaceTexture s) {
-            if (screen == null || s != screen.getSurfaceTexture()) return;
-            long stamp=s.getTimestamp();
-            if(stamp!=lastStamp){
-                lastStamp=stamp;
-                if(!wantPause&&pausedAt==0)updates++;
-            }
-            if(frame)return;
-            frame = true;
-            ui.idle.setVisibility(View.GONE);
+        void resize(int w,int h){
+            if(current!=this||w<1||h<1||(w==width&&h==height))return;
+            width=w;height=h;
+            pointers.reset();
+            requestRate();
+            if(runner==null)bind();
+            else try{runner.send(Message.obtain(null,NativeRunService.RESIZE,w,h));}
+            catch(RemoteException e){lost();}
         }
         void finish(int code, String issue) {
             if (current != this) return;
@@ -359,7 +388,8 @@ final class DeviceRunner {
             if (bound) host.unbindService(this);
             if (screen != null){
                 screen.setOnTouchListener(null);
-                screen.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT);
+                wantPause=true;
+                requestRate();
             }
             long now = SystemClock.elapsedRealtime();
             long ms = (compiled == 0 ? now : compiled) - start;
@@ -388,7 +418,10 @@ final class DeviceRunner {
             ui.report(result, issue == null ? "" : issue, color);
             ui.device.setTextColor(color);
             ui.device.setText(ok ? "已结束" : stopped ? "已停止" : "查看报错");
-            if (!frame) ui.idle.setText(graphics && ok ? "程序结束 · 尚未收到画面" : result);
+            if(!started||!graphics||issue!=null){
+                ui.idle.setText(result);
+                ui.idle.setVisibility(View.VISIBLE);
+            }
             done.accept(obj("status", ok ? "ok" : stopped ? "stopped" : "error", "backend", "native",
                 "mode", p.mode, "compileMs", ms, "runMs", runMs,
                 "exitCode", code, "diagnostics", errors));

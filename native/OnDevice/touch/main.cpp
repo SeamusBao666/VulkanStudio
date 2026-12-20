@@ -1,4 +1,4 @@
-// 触摸小球 · 拖动指尖，观察小球追上触点。修改 radius 或 follow 改变半径和跟随速度。
+// 双指小球 · 同时拖动两个指尖，松开其中一个，另一个仍能单独控制自己的小球。
 // 修改参数、管线配置或着色器，点击「运行」即可在设备上重新编译。
 #ifndef VK_USE_PLATFORM_ANDROID_KHR
 #define VK_USE_PLATFORM_ANDROID_KHR
@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include <errno.h>
 #include <cmath>
 #include <vector>
 #include "studio_assets.hpp"
@@ -25,12 +26,16 @@ double now() {
 }
 
 // 推送常量由 vkCmdPushConstants 写入，成员顺序与着色器相同。
+struct Ball {
+    float x, y, goalX, goalY; // 归一化坐标，左上角为原点
+    float radius = 0.084f, pressed = 0;
+};
 struct Push {
     float width{}, height{}, time{};
     int32_t srgbTarget{};
-    float x = 0.5f, y = 0.5f, radius = 0.08f;
-    float goalX = 0.5f, goalY = 0.5f, pressed{};
+    Ball balls[2]{{.31f,.53f,.31f,.53f}, {.69f,.47f,.69f,.47f}};
 };
+static_assert(sizeof(Push) == 64);
 struct Target { VkImageView view{}; VkFramebuffer fb{}; VkSemaphore rendered{}; };
 
 #define CHECK(call) do { \
@@ -65,22 +70,57 @@ struct TouchBall {
     Push pc;
     uint32_t frames{};
 
+    int owner[2]{-1, -1}; // 触点 ID 不随列表顺序变化
+
     void advance(float elapsed, float dt) {
         pc.time = elapsed;
-        auto finger = studio::touch();
-        if (finger.down) {
-            if (!pc.pressed) printf("touch x=%.3f y=%.3f\n", finger.x, finger.y);
-            pc.goalX = finger.x;
-            pc.goalY = finger.y;
-        } else if (pc.pressed) {
-            printf("release x=%.3f y=%.3f\n", pc.goalX, pc.goalY);
+        auto fingers = studio::touches();
+        // 某个手指抬起后，另一个手指仍然控制原来的球。丢失的触点也应释放。
+        for (int i = 0; i < 2; ++i) {
+            if (owner[i] < 0) continue;
+            bool active = false;
+            for (auto& p : fingers) {
+                if (p.id != owner[i]) continue;
+                if (p.released) {
+                    pc.balls[i].goalX = p.x;
+                    pc.balls[i].goalY = p.y;
+                }
+                active = p.down;
+            }
+            if (!active) {
+                printf("release id=%d ball=%d\n", owner[i], i);
+                owner[i] = -1;
+            }
         }
-        pc.pressed = finger.down ? 1.0f : 0.0f;
-        // 指数平滑使跟随速度与帧率无关，松手后仍然抵达最后的触点。
-        constexpr float follow = 10.0f;
+        // 首次按下选最近的空闲球。短按即使在两帧间完成也能留下目标点。
+        for (auto& p : fingers) {
+            if (p.tapped) printf("tap id=%d x=%.3f y=%.3f\n", p.id, p.x, p.y);
+            if (!p.down && !p.pressed) continue; // 已处理的抬起事件不能重新绑定小球
+            int i = owner[0] == p.id ? 0 : owner[1] == p.id ? 1 : -1;
+            if (i < 0) {
+                float nearest = INFINITY;
+                for (int j = 0; j < 2; ++j) {
+                    if (owner[j] >= 0) continue;
+                    const auto& ball = pc.balls[j];
+                    float d = hypotf((p.x - ball.x) * pc.width, (p.y - ball.y) * pc.height);
+                    if (d < nearest) { nearest = d; i = j; }
+                }
+                if (i < 0) continue; // 已有两个手指在拖动
+                owner[i] = p.id;
+                printf("touch x=%.3f y=%.3f id=%d ball=%d active=%d\n", p.x, p.y, p.id, i,
+                       int(owner[0] >= 0) + int(owner[1] >= 0));
+            }
+            pc.balls[i].goalX = p.x;
+            pc.balls[i].goalY = p.y;
+        }
+        constexpr float follow = 12.0f;
         float weight = 1.0f - expf(-follow * dt);
-        pc.x += (pc.goalX - pc.x) * weight;
-        pc.y += (pc.goalY - pc.y) * weight;
+        for (int i = 0; i < 2; ++i) {
+            auto& b = pc.balls[i];
+            b.pressed = owner[i] >= 0 ? 1.f : 0.f;
+            b.x += (b.goalX - b.x) * weight;
+            b.y += (b.goalY - b.y) * weight;
+        }
     }
 
     int initialize() {
@@ -202,18 +242,16 @@ struct TouchBall {
         return 0;
     }
 
-    int makeTargets() {
+    int makeTargets(int width, int height) {
         // 4. 选择表面支持的图像尺寸、颜色格式与透明度模式，使用 FIFO 呈现。
         VkSurfaceCapabilitiesKHR caps{};
         CHECK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu, surface, &caps));
-        size = caps.currentExtent;
-        if (size.width == UINT32_MAX) {
-            auto clamp = [](int n, uint32_t lo, uint32_t hi) {
-                return n < int(lo) ? lo : (n > int(hi) ? hi : uint32_t(n));
-            };
-            size.width = clamp(ANativeWindow_getWidth(window), caps.minImageExtent.width, caps.maxImageExtent.width);
-            size.height = clamp(ANativeWindow_getHeight(window), caps.minImageExtent.height, caps.maxImageExtent.height);
-        }
+        // Android 窗口可能仍报告上一张缓冲区的尺寸。依据 Surface 的像素大小重新选择。
+        auto clamp = [](int n, uint32_t lo, uint32_t hi) {
+            return uint32_t(n) < lo ? lo : (uint32_t(n) > hi ? hi : uint32_t(n));
+        };
+        size.width = clamp(width, caps.minImageExtent.width, caps.maxImageExtent.width);
+        size.height = clamp(height, caps.minImageExtent.height, caps.maxImageExtent.height);
         if (!size.width || !size.height) { printf("Empty surface\n"); return 4; }
         uint32_t count = 0;
         std::vector<VkSurfaceFormatKHR> formats;
@@ -353,7 +391,7 @@ struct TouchBall {
         CHECK(vkWaitForFences(device, 1, &submitted, VK_TRUE, timeout));
         uint32_t index{};
         VkResult acquired = vkAcquireNextImageKHR(device, swapchain, timeout, available, VK_NULL_HANDLE, &index);
-        if (acquired == VK_ERROR_OUT_OF_DATE_KHR) return resize();
+        if (acquired == VK_ERROR_OUT_OF_DATE_KHR) return VK_ERROR_OUT_OF_DATE_KHR;
         if (acquired != VK_SUCCESS && acquired != VK_SUBOPTIMAL_KHR) CHECK(acquired);
         Target& target = targets[index];
 
@@ -392,16 +430,15 @@ struct TouchBall {
         present.pSwapchains = &swapchain;
         present.pImageIndices = &index;
         VkResult shown = vkQueuePresentKHR(queue, &present);
-        if (shown == VK_ERROR_OUT_OF_DATE_KHR) return resize();
+        if (shown == VK_ERROR_OUT_OF_DATE_KHR) return VK_ERROR_OUT_OF_DATE_KHR;
         if (shown != VK_SUCCESS && shown != VK_SUBOPTIMAL_KHR) CHECK(shown);
+        studio::frame_presented();
         if (++frames == 1) {
             printf("frame=1 vkCmdDraw=3 acquire=%d vkQueueSubmit=0 vkQueuePresentKHR=%d\n",
                    acquired, shown);
             fflush(stdout);
         }
-        if ((shown == VK_SUBOPTIMAL_KHR || acquired == VK_SUBOPTIMAL_KHR) &&
-            (ANativeWindow_getWidth(window) != int(size.width) ||
-             ANativeWindow_getHeight(window) != int(size.height))) return resize();
+        // VK_SUBOPTIMAL_KHR 仍可呈现。下一帧使用宿主报告的尺寸判断是否重建。
         return 0;
     }
 
@@ -409,22 +446,53 @@ struct TouchBall {
     int run() {
         CHECK(initialize());
         CHECK(makeShaders());
-        CHECK(makeTargets());
-        double start = now(), previous = start;
-        for (;;) {
+        int width = 0, height = 0, retries = 0;
+        double previous = now(), deadline = previous, elapsed = 0;
+        while (duration <= 0 || elapsed < duration) {
+            auto bounds = studio::window_size();
+            if (bounds.width <= 0 || bounds.height <= 0) {
+                timespec wait{0, 16000000};
+                nanosleep(&wait, nullptr);
+                previous = deadline = now();
+                continue;
+            }
+            // 只换窗口相关对象，保留场景、计时和交互状态。
+            bool changed = width != bounds.width || height != bounds.height;
+            if (changed) retries = 0; // 连续调整窗口时，不把不同尺寸的过期次数相加
+            if (changed || retries) {
+                width = bounds.width;
+                height = bounds.height;
+                int rebuilt = resize(width, height);
+                if (rebuilt == VK_ERROR_OUT_OF_DATE_KHR && ++retries <= 4) continue;
+                CHECK(rebuilt);
+                previous = deadline = now();
+            }
             double t = now();
-            if (duration > 0 && t - start >= duration) break;
-            advance(float(t - start), float(t - previous));
+            float dt = t - previous > .1 ? 0.f : float(t - previous); // 暂停期间不推进动画
+            elapsed += dt;
             previous = t;
-            CHECK(draw());
-            // 每帧读取窗口的目标帧率，扣除已用的绘制时间。
-            double rest = 1.0 / studio::target_fps() - (now() - t);
-            if (rest > 0) {
-                timespec pause{0, long(rest * 1e9)};
-                nanosleep(&pause, nullptr);
+            advance(float(elapsed), dt);
+            int result = draw();
+            if (result == VK_ERROR_OUT_OF_DATE_KHR && ++retries <= 4) continue;
+            CHECK(result);
+            if ((changed || retries) && frames > 1) {
+                printf("resize frame=%u size=%ux%u presented\n", frames, size.width, size.height);
+                fflush(stdout);
+            }
+
+            retries = 0;
+            // 从上次计划时间累加，睡眠误差不带入下一帧。长时间落后则重新对齐。
+            double rest = 1.0 / studio::target_fps();
+            deadline += rest;
+            double end = now();
+            if (deadline < end - rest) deadline = end;
+            if (deadline > end) {
+                time_t sec = time_t(deadline);
+                timespec wake{sec, long((deadline - sec) * 1e9)};
+                while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &wake, nullptr) == EINTR) {}
             }
         }
-        printf("elapsed=%.2fs\n", now() - start);
+        printf("elapsed=%.2fs\n", elapsed);
         return frames ? 0 : VK_ERROR_OUT_OF_DATE_KHR;
     }
 
@@ -443,10 +511,12 @@ struct TouchBall {
         swapchain = VK_NULL_HANDLE;
     }
 
-    int resize() {
-        CHECK(vkDeviceWaitIdle(device));
-        releaseTargets();
-        return makeTargets();
+    int resize(int width, int height) {
+        if (swapchain) {
+            CHECK(vkDeviceWaitIdle(device));
+            releaseTargets();
+        }
+        return makeTargets(width, height);
     }
 
     int finish() {

@@ -57,6 +57,7 @@ final class ProjectPanel {
         TextView share=button("分享","share",MINT,()->a.share(active,true));
         share.setBackground(ui.touch(0xff23454b,9));
         actions.addView(share,ui.weight(true,1));
+        actions.addView(saved.discard,ui.params(53,ui.match));
         current.addView(actions,ui.params(ui.match,40));
         content.addView(current,ui.params(ui.match,ui.wrap));
         LinearLayout section=ui.box(false,PANEL);
@@ -101,6 +102,7 @@ final class ProjectPanel {
     private record Saved(String key,String name,String description){}
     private final class SavedList implements View.OnAttachStateChangeListener {
         final TextView state=ui.label("",12,MINT,true);
+        final TextView discard=button("丢弃","",RED,this::confirmDiscard);
         final LinearLayout rows=ui.box(true,PANEL);
         final Tags tags=new Tags(a,ui,"projects");
         List<Saved> items;
@@ -113,6 +115,7 @@ final class ProjectPanel {
         }
         void refresh(){
             state.setText(a.unsaved()?"正在编辑 · 未保存":"正在编辑");
+            discard.setVisibility(a.unsaved()?View.VISIBLE:View.GONE);
             if(reader!=null)reader.interrupt();
             if(items==null)display();
             reader=new Thread(()->{
@@ -157,10 +160,24 @@ final class ProjectPanel {
             menu.getMenu().add("删除工程…").setOnMenuItemClickListener(v->{confirmDelete(item);return true;});
             menu.show();
         }
+        void confirmDiscard(){
+            if(!a.unsaved())return;
+            Project draft=a.current();
+            String effect=a.getFileStreamPath(draft.key()).isFile()?
+                "将恢复上次保存的版本，本地存档不会被删除。":
+                "将返回上一个工作区。没有可恢复的内容时，会打开空白工作区。";
+            AlertDialog dialog=new AlertDialog.Builder(a).setTitle("丢弃未保存的更改？")
+                .setMessage("「"+draft.name+"」\n\n"+effect+"当前未保存的更改无法找回。")
+                .setNegativeButton("取消",null)
+                .setPositiveButton("丢弃",(d,i)->{
+                    if(rows.isAttachedToWindow()&&a.current()==draft)a.discardDraft();
+                }).show();
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(RED);
+        }
         void confirmDelete(Saved item){
             boolean current=a.current().key().equals(item.key);
             String effect="将删除本地存档和该工程的标签关联，无法撤销。";
-            if(current)effect+="\n\n编辑区的内容会保留为草稿，可再次保存。";
+            if(current)effect+="\n\n编辑区的内容会保留为草稿，可再次保存或点「丢弃」。";
             AlertDialog dialog=new AlertDialog.Builder(a).setTitle("删除本地工程？")
                 .setMessage("「"+item.name+"」\n\n"+effect)
                 .setNegativeButton("取消",null)
@@ -184,7 +201,6 @@ final class ProjectPanel {
             String labels=tags.display(item.key);
             name.addView(ui.label(labels.isEmpty()?item.description:labels,12,MUTED,false),ui.params(ui.match,21));
             name.setOnClickListener(v->use(item,false));
-            name.setOnLongClickListener(v->{tags.edit(item.key,item.name);return true;});
             name.setContentDescription("打开 "+item.name);
             row.addView(name,ui.weight(true,1));
             row.addView(tags.button(item.key,item.name),ui.params(52,46));

@@ -23,7 +23,7 @@ final class AiScreenshot {
     private final Runnable changed;
     private Bitmap frame;
     private int revision;
-    private boolean picking,updating;
+    private boolean picking,updating,capturing;
 
     AiScreenshot(StudioActivity activity,StudioUi views,CheckBox toggle,LinearLayout parent,Runnable changed){
         this.a=activity;this.ui=views;this.toggle=toggle;this.changed=changed;
@@ -51,7 +51,19 @@ final class AiScreenshot {
         });
     }
     private void capture(){
-        Bitmap current=a.currentFrame();
+        int request=++revision;
+        capturing=true;
+        a.currentFrame(image->{
+            if(request==revision)capturing=false;
+            if(request!=revision||a.isDestroyed()||!toggle.isEnabled()){
+                if(image!=null)image.recycle();
+                if(request==revision&&frame==null)clear();
+                return;
+            }
+            captured(image);
+        });
+    }
+    private void captured(Bitmap current){
         if(current==null){
             if(frame!=null){a.hint("没有可截取的画面，保留原图");return;}
             clear();
@@ -60,12 +72,12 @@ final class AiScreenshot {
                 .setPositiveButton("选择图片",(d,i)->pick()).setNegativeButton("取消",null).show();
         }else select(current,"已截取 "+android.text.format.DateFormat.format("HH:mm:ss",System.currentTimeMillis()));
     }
-    Bitmap selected(){return toggle.isChecked()?frame:null;}
+    Bitmap selected(){return toggle.isChecked()&&!capturing?frame:null;}
     void enabled(boolean enable){
         toggle.setEnabled(enable);change.setEnabled(enable);retake.setEnabled(enable);
     }
     void clear(){
-        revision++;picking=false;frame=null;thumb.setImageDrawable(null);
+        revision++;picking=false;capturing=false;frame=null;thumb.setImageDrawable(null);
         updating=true;toggle.setChecked(false);updating=false;
         preview.setVisibility(View.GONE);changed.run();
     }
@@ -89,6 +101,7 @@ final class AiScreenshot {
             .setPositiveButton("返回",null).show();
     }
     private void pick(){
+        revision++;capturing=false;
         picking=true;
         try{a.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
             .setType("image/*").addCategory(Intent.CATEGORY_OPENABLE),PICK);}

@@ -45,32 +45,65 @@ extern "C" int studio_main(ANativeWindow* window) {
     if (!window) return 1;
     try {
         using Clock = std::chrono::steady_clock;
-        const auto start = Clock::now();
+        auto previous = Clock::now(), deadline = previous;
+        double seconds = 0;
         constexpr float duration = 0.f; // 0 表示持续运行，也可指定秒数
         unsigned frames = 0;
         std::unique_ptr<Scene> scene;
-        int rebuilds = 0;
-        while (true) {
-            auto now = Clock::now();
-            float seconds = std::chrono::duration<float>(now-start).count();
-            if (duration > 0 && seconds >= duration) break;
-            if (!scene) {
-                scene = std::make_unique<Scene>();
-                scene->open(window);
+        int rebuilds = 0, width = 0, height = 0;
+        bool resized = false, rebuild = false;
+        while (duration <= 0 || seconds < duration) {
+            auto bounds = studio::window_size();
+            if (bounds.width <= 0 || bounds.height <= 0) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(16));
+                previous = deadline = Clock::now();
+                continue;
             }
+            bool changed = width != bounds.width || height != bounds.height;
+            if (changed) rebuilds = 0; // 每个新尺寸单独计算重试次数
+            if (!scene || changed || rebuild) {
+                width = bounds.width;
+                height = bounds.height;
+                VkExtent2D requested{uint32_t(width), uint32_t(height)};
+                if (scene) {
+                    scene->resize(window, requested);
+                } else {
+                    scene = std::make_unique<Scene>();
+                    scene->open(window, requested);
+                }
+                rebuild = false;
+                resized = frames > 0;
+                previous = deadline = Clock::now();
+            }
+            auto now = Clock::now();
+            double dt = std::chrono::duration<double>(now - previous).count();
+            if (dt <= .1) seconds += dt; // 恢复后跳过暂停时间
+            previous = now;
             auto point = studio::touch();
-            VkResult r = scene->draw(seconds, point.x, point.y, point.down ? 1.f : 0.f);
+            VkResult r = scene->draw(float(seconds), point.x, point.y, point.down ? 1.f : 0.f);
             if (r == VK_TIMEOUT || r == VK_NOT_READY) continue;
             if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR) {
                 if (++rebuilds > 4) check(r,"rebuild");
-                scene.reset();
+                if (r == VK_ERROR_SURFACE_LOST_KHR) scene.reset();
+                rebuild = true;
                 continue;
             }
             if (r != VK_SUBOPTIMAL_KHR) check(r,"draw");
+            studio::frame_presented();
             rebuilds = 0;
-            if (++frames % 300 == 1)
+            ++frames;
+            if (resized) {
+                LOG("resize frame=%u size=%ux%u presented", frames, scene->extent.width, scene->extent.height);
+                resized = false;
+            } else if (frames % 300 == 1) {
                 LOG("frame=%u vkQueueSubmit=0 vkQueuePresentKHR=%d", frames, int(r));
-            std::this_thread::sleep_until(now + std::chrono::nanoseconds(1000000000LL / studio::target_fps()));
+            }
+            // 绝对时间表避免睡眠误差逐帧累积。长时间中断后从当前时刻继续。
+            auto interval = std::chrono::nanoseconds(1000000000LL / studio::target_fps());
+            deadline += interval;
+            auto end = Clock::now();
+            if (deadline + interval < end) deadline = end;
+            else std::this_thread::sleep_until(deadline);
         }
         LOG("frames=%u", frames);
         return frames ? 0 : 2;
@@ -146,7 +179,7 @@ def generate(n):
     cpp = span(cpp, '#define LOG', 'void check', r'''#define LOG(...) do { std::printf(__VA_ARGS__); std::puts(""); std::fflush(stdout); } while(0)
 ''')
     cpp = span(cpp, '    int stage;', '    string warning;')
-    cpp = span(cpp, '    void open(', '        VkApplicationInfo', '    void open(ANativeWindow* window) {\n')
+    cpp = span(cpp, '    void open(', '        VkApplicationInfo', '    void open(ANativeWindow* window, VkExtent2D requested) {\n')
     cpp = cpp.replace('Course', 'Scene').replace('stage,properties', f'{n},properties')
     cpp = cpp.replace('float(stage)', '0').replace('x, y, stage, reserved', 'x, y, padding, reserved')
     cpp = span(cpp, '    void geometry()', '    // [04]', geometry(n))
@@ -223,7 +256,7 @@ def generate(n):
             cpp = span(cpp, '        if (samples>1) {', '        VkSubpassDependency')
     else:
         cpp = cpp.replace('if (stage==9) {', '{')
-    cpp = span(cpp, '        vs=camera()', '        VkPipelineShaderStageCreateInfo stages', '''        vs=module(studio::main_vert);
+    cpp = span(cpp, '        vs=camera()', '        makeGraphics();', '''        vs=module(studio::main_vert);
         fs=module(studio::main_frag);
 ''')
     if compute:
@@ -303,7 +336,7 @@ def check(files):
     ndk = Path(os.environ['ANDROID_HOME']) / 'ndk/27.2.12479018'
     glslc = ndk / 'shader-tools/windows-x86_64/glslc.exe'
     clang = ndk / 'toolchains/llvm/prebuilt/windows-x86_64/bin/clang++.exe'
-    header = '#include <stdint.h>\nnamespace studio { struct Point {float x,y; bool down;}; Point touch(); unsigned target_fps();\n'
+    header = '#include <stdint.h>\nnamespace studio { struct Point {float x,y; bool down;}; Point touch(); unsigned target_fps(); struct WindowSize { int width,height; }; WindowSize window_size(); void frame_presented();\n'
     for name, data in files.items():
         if name == 'main.cpp':
             continue

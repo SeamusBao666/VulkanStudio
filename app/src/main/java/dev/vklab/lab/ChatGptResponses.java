@@ -14,6 +14,8 @@ import java.io.OutputStream;
 import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.nio.charset.CharacterCodingException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Base64;
 import java.util.Locale;
 import java.util.concurrent.ScheduledFuture;
@@ -60,7 +62,14 @@ final class ChatGptResponses {
         Failure(String message) { this(message,0,"","","",""); }
     }
 
+    record Model(String slug,String title,List<String> efforts,String defaultEffort) {}
+    record Selection(String slug,String effort) {
+        static final Selection AUTO=new Selection("","");
+    }
     static final class Turn {
+        final List<Model> choices=new ArrayList<>();
+        Selection selection=Selection.AUTO;
+        boolean listing;
         boolean image;
         volatile HttpsURLConnection active;
         String modelName="";
@@ -92,19 +101,40 @@ final class ChatGptResponses {
     }
 
     String generate(String accessToken, String instructions, String userText, String screenshotDataUrl) throws Exception {
+        return generate(accessToken,instructions,userText,screenshotDataUrl,Selection.AUTO);
+    }
+
+    List<Model> models(String token,boolean image) throws Exception {
+        Turn turn=new Turn();
+        turn.listing=true;
+        turn.image=image;
+        execute(turn,token,null,null,null);
+        return List.copyOf(turn.choices);
+    }
+
+    String generate(String token,String instructions,String text,String image,Selection selection) throws Exception {
+        Turn turn=new Turn();
+        turn.image=image!=null&&!image.isEmpty();
+        turn.selection=selection;
+        return execute(turn,token,instructions,text,image);
+    }
+
+    private String execute(Turn turn,String accessToken,String instructions,String userText,String screenshotDataUrl)
+            throws Exception {
         if (accessToken == null || accessToken.isEmpty() || accessToken.length() > 65536 ||
                 !accessToken.chars().allMatch(ch -> ch >= 33 && ch < 127))
             throw new Failure("请重新确认 ChatGPT 登录授权");
-        if (userText == null || userText.isBlank()) throw new Failure("请先输入需求");
-        Turn turn = new Turn();
-        turn.image = screenshotDataUrl != null && !screenshotDataUrl.isEmpty();
+        if (!turn.listing && (userText == null || userText.isBlank())) throw new Failure("请先输入需求");
         if (!current.compareAndSet(null,turn)) throw new Failure("上一条请求尚未结束");
         modelName="";
         ScheduledFuture<?> timer = TIMER.schedule(() -> turn.stop("请求超时，请稍后重试"),180,TimeUnit.SECONDS);
         try {
             String model = request(turn,accessToken,null);
             turn.check();
+            if (turn.listing) return "";
             JSONObject body = requestBody(model,instructions,userText,screenshotDataUrl);
+            if (!turn.selection.effort().isEmpty())
+                body.put("reasoning",new JSONObject().put("effort",turn.selection.effort()));
             String result = request(turn,accessToken,body.toString().getBytes(UTF_8));
             turn.check();
             modelName=turn.modelName.isEmpty()?model:turn.modelName;
@@ -213,7 +243,8 @@ final class ChatGptResponses {
     // text model in service order, and show its actual name on the result.
     static String select(Turn turn, JSONObject catalog) throws Failure {
         JSONArray models = catalog.optJSONArray("models");
-        JSONObject chosen = null;
+        turn.choices.clear();
+        Model chosen = null;
         int best = -1;
         for (int i=0; models != null && i<models.length(); i++) {
             JSONObject m = models.optJSONObject(i);
@@ -227,16 +258,38 @@ final class ChatGptResponses {
             if (name.matches(".*(audio|realtime|image|embedding|moderation|transcri|whisper|tts|sora).*")) continue;
             // Prefer explicit image support over absent metadata when a screenshot is attached.
             int score = (turn.image && inputs != null ? 2 : 0) + (name.contains("codex") ? 1 : 0);
-            if (score > best) { chosen=m; best=score; }
+            String title=m.optString("display_name","").strip();
+            if(title.isBlank()||title.length()>80||title.chars().anyMatch(Character::isISOControl))title=slug;
+            Model choice=new Model(slug,title,efforts(m),identifier(m.opt("default_reasoning_level")));
+            turn.choices.add(choice);
+            if (!turn.selection.slug().isEmpty() && !slug.equals(turn.selection.slug())) continue;
+            if (score > best) { chosen=choice; best=score; }
         }
         if (chosen != null) {
-            String slug = identifier(chosen.opt("slug"));
-            String title=chosen.optString("display_name","").strip();
-            turn.modelName=title.isBlank()||title.length()>80||title.chars().anyMatch(Character::isISOControl)?slug:title;
-            return slug;
+            if(!turn.selection.effort().isEmpty() && !chosen.efforts().contains(turn.selection.effort()))
+                throw new Failure("思考深度已不可用，请重新选择模型和深度");
+            turn.modelName=chosen.title();
+            return chosen.slug();
         }
+        if(!turn.selection.slug().isEmpty())
+            throw new Failure(turn.image?"所选模型不可用或不支持截图，请重选或取消附图":"所选模型已不可用，请重新选择");
         if (turn.image) throw new Failure("当前没有可接收截图的文本模型，请取消附图后再试");
         throw new Failure("当前 ChatGPT 账户没有可用的文本模型，请检查账户和授权");
+    }
+
+    // Optional metadata varies between accounts. Never guess reasoning support from a model name.
+    private static List<String> efforts(JSONObject model) {
+        List<String> result=new ArrayList<>();
+        for(String key:List.of("supported_reasoning_levels","supported_reasoning_efforts")){
+            JSONArray levels=model.optJSONArray(key);
+            if(levels==null)continue;
+            for(int i=0;i<levels.length();i++){
+                Object entry=levels.opt(i);
+                String value=identifier(entry instanceof JSONObject o?o.opt("effort"):entry);
+                if(value.matches("[a-z][a-z0-9_-]{0,19}")&&!result.contains(value))result.add(value);
+            }
+        }
+        return List.copyOf(result);
     }
 
     private static boolean accepts(JSONArray modes, String kind) {

@@ -1,0 +1,53 @@
+package dev.vklab.lab;
+
+import android.content.Context;
+import android.view.MotionEvent;
+import android.view.ViewConfiguration;
+
+/** One packet per Android event. Pointer positions in the event array may change on every dispatch. */
+final class TouchPacket {
+    private final long[] start=new long[32];
+    private final float[] x=new float[32], y=new float[32];
+    private final int slop;
+    private int tracked;
+
+    TouchPacket(Context context){ slop=ViewConfiguration.get(context).getScaledTouchSlop(); }
+    void reset(){ tracked=0; }
+
+    long[] encode(MotionEvent event,int width,int height){
+        int action=event.getActionMasked(),changed=event.getActionIndex();
+        if(action==MotionEvent.ACTION_DOWN)reset();
+        if(action==MotionEvent.ACTION_CANCEL||width<=0||height<=0){reset();return new long[0];}
+        long[] points=new long[event.getPointerCount()];
+        for(int i=0;i<points.length;i++){
+            int id=event.getPointerId(i);
+            if(id<0||id>=32){reset();return new long[0];}
+            float px=event.getX(i),py=event.getY(i);
+            boolean press=i==changed&&(action==MotionEvent.ACTION_DOWN||action==MotionEvent.ACTION_POINTER_DOWN);
+            boolean release=i==changed&&(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_POINTER_UP);
+            if(press){
+                start[id]=event.getEventTime();
+                x[id]=px;y[id]=py;
+                tracked|=1<<id;
+            }
+            for(int h=0;h<event.getHistorySize();h++)
+                moved(id,event.getHistoricalX(i,h),event.getHistoricalY(i,h));
+            moved(id,px,py);
+            boolean tap=release&&(tracked&(1<<id))!=0&&(event.getFlags()&MotionEvent.FLAG_CANCELED)==0
+                &&event.getEventTime()-start[id]<=300;
+            if(release)tracked&=~(1<<id);
+            // See studio_input.hpp. A lifted point keeps its last position and an edge, never 'down'.
+            int flags=(release?4:1)|(press?2:0)|(tap?8:0);
+            points[i]=unit(px,width)|(unit(py,height)<<16)|((long)id<<32)|((long)flags<<37);
+        }
+        return points;
+    }
+
+    private void moved(int id,float px,float py){
+        float dx=x[id]-px,dy=y[id]-py;
+        if(dx*dx+dy*dy>slop*slop)tracked&=~(1<<id);
+    }
+    private static long unit(float value,int size){
+        return Math.max(0,Math.min(65535,Math.round(65535f*value/size)));
+    }
+}

@@ -36,7 +36,7 @@ public class NativeRunService extends Service {
         return Process.isIsolated();
     }
     public static final int RUN = 1, STOP = 2, OUTPUT = 3, EXIT = 4, ERROR = 5, STARTED = 6, TOUCH = 7;
-    static final int PAUSE=8, RESUME=9, PAUSED=10, RESUMED=11, CLEAR_OUTPUT=12, FRAME_RATE=13;
+    static final int PAUSE=8, RESUME=9, PAUSED=10, RESUMED=11, CLEAR_OUTPUT=12, FRAME_RATE=13, RESIZE=14, FRAMES=15;
     private static final int MAX_CHARS = 65536;
     private final Handler main = new Handler(Looper.getMainLooper(), this::receive);
     private final Messenger inbox = new Messenger(main);
@@ -56,7 +56,16 @@ public class NativeRunService extends Service {
             else main.postDelayed(this,40);
         }
     };
-    private static native void touch(int x, int y, boolean down);
+    private static native void touch(long[] packet);
+    private static native void resizeWindow(int width,int height);
+    private static native int frameCount();
+    private final Runnable frames=new Runnable(){
+        @Override public void run(){
+            if(finished.get())return;
+            post(FRAMES,frameCount(),null);
+            main.postDelayed(this,1000);
+        }
+    };
 
     @Override public IBinder onBind(Intent intent) {
         // A missing manifest flag must never turn this into in-process execution.
@@ -102,7 +111,11 @@ public class NativeRunService extends Service {
             return true;
         }
         if (msg.what == TOUCH && this instanceof Graphics && msg.sendingUid == owner && !finished.get()) {
-            touch(msg.arg1 & 65535, msg.arg2 & 65535, msg.arg1 >= 0);
+            touch(msg.getData().getLongArray("p"));
+            return true;
+        }
+        if(msg.what==RESIZE && this instanceof Graphics && msg.sendingUid==owner && !finished.get()){
+            resizeWindow(msg.arg1,msg.arg2);
             return true;
         }
         if (msg.what != RUN || msg.replyTo == null || reply != null || finished.get()) return true;
@@ -120,7 +133,11 @@ public class NativeRunService extends Service {
             byte[] input = data.getByteArray("stdin");
             if (input != null && input.length > 16384) throw new IllegalArgumentException();
             System.loadLibrary("native_runner");
-            if(surface!=null)setTargetFps(data.getInt("targetFps",60));
+            if(surface!=null){
+                setTargetFps(data.getInt("targetFps",60));
+                resizeWindow(data.getInt("width"),data.getInt("height"));
+                main.postDelayed(frames,1000);
+            }
             post(STARTED, Process.myPid(), (Process.isIsolated() ? "isolated" : "graphics") + " uid=" + Process.myUid() + " pid=" + Process.myPid());
             new Thread(() -> execute(elf, surface, input), "Native-entry").start();
         } catch (RemoteException e) {

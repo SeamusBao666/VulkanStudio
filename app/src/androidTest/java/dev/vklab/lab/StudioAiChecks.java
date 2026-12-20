@@ -24,12 +24,13 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 /** Run on a disposable emulator only. Never sign in or access an external provider during checks. */
 public final class StudioAiChecks extends Instrumentation {
-    private boolean exercise,treeOnly;
+    private boolean exercise,treeOnly,windowOnly;
     @Override public void onCreate(Bundle extras){
         super.onCreate(extras);
         String mode=extras==null?null:extras.getString("exercise");
         treeOnly="tree".equals(mode);
-        exercise=treeOnly||"true".equals(mode);
+        windowOnly="window".equals(mode);
+        exercise=treeOnly||windowOnly||"true".equals(mode);
         start();
     }
     static void check(boolean ok,String what){if(!ok)throw new AssertionError(what);}
@@ -236,6 +237,7 @@ public final class StudioAiChecks extends Instrumentation {
             status.putString("responses","PASS · text, image, SSE, JSON and failure handling");
             status.putString("catalog","PASS · 26 projects, JSON, ZIP, AI instructions, entry points, invalid files");
             sendStatus(1,status);
+            if(windowOnly)rows=Arrays.stream(rows).filter(s->s.contains("\ttouch\t")).toArray(String[]::new);
             if(exercise)exerciseCatalog(ctx,treeOnly?new String[0]:rows,tree);
             finish(Activity.RESULT_OK,status);
         }catch(Throwable e){
@@ -244,6 +246,9 @@ public final class StudioAiChecks extends Instrumentation {
         }
     }
     private void checkSavedProjects(StudioActivity a){
+        check(StudioActivity.Approval.DEFAULT.prompt(false)&&!StudioActivity.Approval.DEFAULT.prompt(true)
+            &&StudioActivity.Approval.ASK.prompt(true)&&!StudioActivity.Approval.PROJECT.prompt(false)
+            &&!StudioActivity.Approval.ALL.prompt(false),"approval levels");
         String name="QA-"+java.util.UUID.randomUUID();
         Project sample=Project.sample(a,"ondevice/hello",name);
         String key=sample.key();
@@ -255,6 +260,12 @@ public final class StudioAiChecks extends Instrumentation {
         draft.files.put(Project.ENTRY,draft.source()+"\n// local edit\n");
         a.open(draft);
         check(a.unsaved(),"same name, different content");
+        check(a.discardDraft()&&!a.unsaved()&&a.current().id().equals(sample.id()),"restore save");
+        check(!a.discardDraft(),"clean workspace");
+        a.example("ondevice/hello","Copy Test","");
+        check(a.unsaved()&&!a.getFileStreamPath(a.current().key()).exists(),"unsaved example copy");
+        check(a.discardDraft()&&!a.unsaved()&&a.current().name.equals(name),"restore after copy discard");
+        a.open(draft);
         check(!a.deleteSaved("work.json")&&!a.deleteSaved("before.json"),"workspace guard");
         check(a.deleteSaved(key)&&!a.deleteSaved(key),"delete only once");
         check(Project.load(a,key)==null&&a.unsaved(),"save removed");
@@ -265,6 +276,171 @@ public final class StudioAiChecks extends Instrumentation {
         check(!a.unsaved()&&Project.load(a,key).id().equals(draft.id()),"save again");
         a.open(Project.sample(a,"ondevice/hello","Hello World"));
         check(a.deleteSaved(key)&&a.current().name.equals("Hello World"),"delete inactive save");
+        a.open(sample);
+        check(a.discardDraft()&&a.current().name.equals("Hello World"),"undo draft switch");
+        if(a.unsaved()){
+            check(a.discardDraft()&&!a.unsaved()&&a.current().source().isEmpty(),"empty fallback");
+            check(!a.getFileStreamPath(a.current().key()).exists(),"empty draft wrote a named save");
+        }
+    }
+
+    private void inputEvent(long t,int action,int[] ids,float... positions){
+        var properties=new android.view.MotionEvent.PointerProperties[ids.length];
+        var coords=new android.view.MotionEvent.PointerCoords[ids.length];
+        for(int i=0;i<ids.length;i++){
+            var pointer=properties[i]=new android.view.MotionEvent.PointerProperties();
+            pointer.id=ids[i];pointer.toolType=android.view.MotionEvent.TOOL_TYPE_FINGER;
+            var point=coords[i]=new android.view.MotionEvent.PointerCoords();
+            point.x=positions[2*i];point.y=positions[2*i+1];point.size=.2f;point.pressure=1;
+        }
+        var event=android.view.MotionEvent.obtain(t,android.os.SystemClock.uptimeMillis(),action,ids.length,
+            properties,coords,0,0,1,1,0,0,android.view.InputDevice.SOURCE_TOUCHSCREEN,0);
+        try{sendPointerSync(event);}finally{event.recycle();}
+    }
+    private String waitLog(StudioUi ui,String text)throws Exception{
+        String[] log={""};
+        for(int i=0;i<90;i++){
+            runOnMainSync(()->log[0]=ui.console.getText().toString());
+            if(log[0].contains(text))return log[0];
+            Thread.sleep(80);
+        }
+        throw new AssertionError(text+" missing: "+log[0].substring(Math.max(0,log[0].length()-400)));
+    }
+    private void saveScreen(StudioActivity a,java.io.File folder,String name)throws Exception{
+        var bitmap=screenCopy(a,true);
+        check(bitmap!=null,"copy "+name);
+        try(var file=new java.io.FileOutputStream(new java.io.File(folder,name+".png"))){
+            bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,file);
+        }
+        bitmap.recycle();
+    }
+    private void verifyWindow(StudioActivity a,StudioUi ui,java.io.File folder)throws Exception{
+        int[] pos=new int[2],small=new int[2],large=new int[2];
+        runOnMainSync(()->{
+            check(ui.canvas.getChildAt(0) instanceof android.view.SurfaceView,"SurfaceView");
+            ui.canvas.getLocationOnScreen(pos);
+            small[0]=ui.canvas.getWidth();small[1]=ui.canvas.getHeight();
+        });
+        float l=pos[0]+small[0]*.18f,r=pos[0]+small[0]*.82f,y=pos[1]+small[1]*.5f;
+        long t=android.os.SystemClock.uptimeMillis();
+        inputEvent(t,0,new int[]{7},l,y);
+        waitLog(ui,"id=7 ball=");
+        inputEvent(t,5|(1<<8),new int[]{7,2},l,y,r,y);
+        waitLog(ui,"active=2");
+        inputEvent(t,2,new int[]{7,2},l,y-110,r,y+110);
+        Thread.sleep(320);
+        saveScreen(a,folder,"dual-touch");
+        inputEvent(t,6,new int[]{7,2},l,y-110,r,y+110);
+        String after=waitLog(ui,"release id=7");
+        check(!after.contains("release id=2"),"remaining finger prematurely released");
+        inputEvent(t,2,new int[]{2},r,y-100);
+        Thread.sleep(150);
+        inputEvent(t,1,new int[]{2},r,y-100);
+        waitLog(ui,"release id=2");
+        t=android.os.SystemClock.uptimeMillis();
+        inputEvent(t,0,new int[]{5},l,y);
+        inputEvent(t,1,new int[]{5},l,y);
+        waitLog(ui,"tap id=5");
+        t=android.os.SystemClock.uptimeMillis();
+        inputEvent(t,0,new int[]{9},r,y);
+        waitLog(ui,"id=9 ball=");
+        inputEvent(t,3,new int[]{9},r,y);
+        waitLog(ui,"release id=9");
+        runOnMainSync(()->a.full(true));
+        Thread.sleep(900);
+        runOnMainSync(()->{large[0]=ui.canvas.getWidth();large[1]=ui.canvas.getHeight();});
+        check(large[1]>small[1],"unexpected full size");
+        String full=large[0]+"x"+large[1],preview=small[0]+"x"+small[1];
+        waitLog(ui,"size="+full+" presented");
+        saveScreen(a,folder,"resized-full");
+        runOnMainSync(()->a.full(false));
+        String result=waitLog(ui,"size="+preview+" presented");
+        check(result.lastIndexOf("size="+preview+" presented")>result.indexOf("size="+full+" presented"),"resize back");
+        saveScreen(a,folder,"resized-back");
+        runOnMainSync(a::toggleViewport);
+        Thread.sleep(550);
+        runOnMainSync(()->{
+            check(a.deviceActive()&&ui.collapsed&&ui.device.getText().toString().contains("已暂停"),"hidden pause");
+            a.playback();
+        });
+        Thread.sleep(650);
+        runOnMainSync(()->check(a.deviceActive()&&!ui.collapsed&&ui.device.getText().toString().contains("运行中"),"resume"));
+        saveScreen(a,folder,"resumed");
+        Bundle report=new Bundle();
+        report.putString("window","PASS · two fingers 7+2, release 7 before 2, brief tap 5, cancel 9, "+
+            preview+" > "+full+" > "+preview+", collapse, resume, PixelCopy");
+        sendStatus(3,report);
+    }
+
+    private static Object field(Object owner,String name)throws Exception{
+        var f=owner.getClass().getDeclaredField(name);
+        f.setAccessible(true);
+        return f.get(owner);
+    }
+    private void checkModelUi(StudioActivity a)throws Exception{
+        // Test the real dialogs with an in-memory catalog. No query, login or inference is issued.
+        var codex=(CodexPanel)field(field(a,"assistant"),"codex");
+        var choose=CodexPanel.class.getDeclaredMethod("chooseModel",List.class,boolean.class);
+        choose.setAccessible(true);
+        var prefs=a.getPreferences(0);
+        boolean external=prefs.getBoolean("external-ai",false);
+        try{
+            prefs.edit().putBoolean("external-ai",false).apply();
+            runOnMainSync(a::ai);
+            waitForIdleSync();
+            var picker=(android.widget.TextView)field(codex,"modelPicker");
+            check(picker.isShown(),"model selector");
+            var model=new ChatGptResponses.Model("test-example","Test Example",List.of("low","high"),"low");
+            runOnMainSync(()->{
+                try{choose.invoke(codex,List.of(model),false);}
+                catch(Exception e){throw new AssertionError(e);}
+            });
+            for(int index:new int[]{1,2}){
+                waitForIdleSync();
+                var dialog=(AlertDialog)field(codex,"popup");
+                runOnMainSync(()->{
+                    var list=dialog.getListView();
+                    list.performItemClick(list.getChildAt(index),index,list.getItemIdAtPosition(index));
+                });
+            }
+            waitForIdleSync();
+            check(picker.getText().toString().contains("Test Example / 高"),"choice not shown");
+            var button=(android.widget.TextView)field(codex,"account");
+            runOnMainSync(button::performClick);
+            waitForIdleSync();
+            var dialog=(AlertDialog)field(codex,"popup");
+            runOnMainSync(()->dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick());
+            waitForIdleSync();
+            check(!new ChatGptAuth(a).signedIn(),"logout");
+            runOnMainSync(a::codePage);
+        }finally{
+            prefs.edit().putBoolean("external-ai",external).apply();
+        }
+    }
+    private void fixtureLogin(Context ctx,boolean rotate)throws Exception{
+        var auth=new ChatGptAuth(ctx);
+        var write=ChatGptAuth.class.getDeclaredMethod("write",JSONObject.class);
+        write.setAccessible(true);
+        String marker=rotate?"test-rotation":"test-login";
+        write.invoke(auth,new JSONObject().put("access",marker).put("scope","chatgpt.tokens.use.direct")
+            .put("expires",System.currentTimeMillis()/1000+600));
+        check(auth.signedIn()&&auth.planGranted()&&marker.equals(new ChatGptAuth(ctx).accessToken()),"local test session");
+        var file=new java.io.File(ctx.getNoBackupFilesDir(),"chatgpt.session");
+        check(file.exists()!=rotate&&auth.temporary()==rotate,"unexpected session storage");
+        if(rotate){
+            try{checkModelUi((StudioActivity)ctx);}
+            finally{if(auth.signedIn())auth.deleteAccount();}
+            check(!auth.signedIn()&&!auth.temporary(),"remove local test session");
+        }
+    }
+
+    private android.graphics.Bitmap screenCopy(StudioActivity a,boolean ai)throws Exception{
+        var result=new java.util.concurrent.CompletableFuture<android.graphics.Bitmap>();
+        runOnMainSync(()->{
+            if(ai)a.currentFrame(result::complete);
+            else a.capture(result::complete);
+        });
+        return result.get(3,TimeUnit.SECONDS);
     }
 
     // Only the dedicated 1080x2280 API 36 AVD. Tap the actual confirmation dialog
@@ -278,7 +454,7 @@ public final class StudioAiChecks extends Instrumentation {
         StudioUi ui=(StudioUi)field.get(a);
         runOnMainSync(()->checkSavedProjects(a));
         Bundle saved=new Bundle();
-        saved.putString("saves","PASS · delete active and inactive saves, retain drafts, save again");
+        saved.putString("saves","PASS · discard copy, restore named and previous workspace, delete and re-save");
         sendStatus(2,saved);
         java.io.File folder=new java.io.File(ctx.getCacheDir(),"qa06");
         folder.mkdirs();
@@ -288,6 +464,7 @@ public final class StudioAiChecks extends Instrumentation {
             String[] cols=tree?new String[]{fixture.name,"tree"}:rows[i].split("\t");
             String id=cols[1];
             Project p=tree?fixture:Project.sample(ctx,"ondevice/"+id,cols[0]);
+            if(id.equals("touch"))fixtureLogin(ctx,false);
             runOnMainSync(()->{
                 if(tree){
                     a.open(p.copy());
@@ -323,31 +500,39 @@ public final class StudioAiChecks extends Instrumentation {
                 });
             }while(!done[0]&&!presented[0]&&android.os.SystemClock.uptimeMillis()<end);
             Thread.sleep(240);
-            android.graphics.Bitmap[] image={null};
-            runOnMainSync(()->{
-                output[0]=ui.console.getText().toString();
-                a.capture(b->image[0]=b);
-                if(id.equals("cube")&&presented[0]){
+            if(id.equals("touch")){
+                check(presented[0],"touch did not present: "+output[0]);
+                var auth=new ChatGptAuth(ctx);
+                check(auth.signedIn()&&auth.temporary()&&"test-login".equals(auth.accessToken()),"login lost during execution");
+                check(!new java.io.File(ctx.getNoBackupFilesDir(),"chatgpt.session").exists(),"credential file retained");
+                verifyWindow(a,ui,folder);
+                fixtureLogin(a,true);
+                Bundle session=new Bundle();
+                session.putString("session","PASS · local signed-in fixture, no disk token during run, rotation in RAM, model picker + high, sign out");
+                sendStatus(4,session);
+            }
+            runOnMainSync(()->output[0]=ui.console.getText().toString());
+            var capture=screenCopy(a,false);
+            if(id.equals("cube")&&presented[0]){
+                runOnMainSync(()->{
                     a.projects();
                     check(ui.onPage(StudioUi.Page.PROJECTS)&&a.deviceActive(),"projects interrupted viewport");
                     a.samples();
                     check(ui.onPage(StudioUi.Page.SAMPLES)&&a.deviceActive(),"samples interrupted viewport");
                     a.ai();
                     check(ui.onPage(StudioUi.Page.AI)&&a.deviceActive(),"AI interrupted viewport");
-                    var frame=a.currentFrame();
-                    check(frame!=null&&Math.max(frame.getWidth(),frame.getHeight())<=1280,"AI screenshot");
-                    try{
-                        String png=AiScreenshot.dataUrl(frame);
-                        ChatGptResponses.requestBody("example","","test",png);
-                    }catch(Exception e){throw new AssertionError(e);}
-                    frame.recycle();
-                    a.codePage();
-                }
-                a.stopButton();
-            });
+                });
+                var frame=screenCopy(a,true);
+                check(frame!=null&&Math.max(frame.getWidth(),frame.getHeight())<=1280,"AI screenshot");
+                String png=AiScreenshot.dataUrl(frame);
+                ChatGptResponses.requestBody("example","","test",png);
+                frame.recycle();
+                runOnMainSync(a::codePage);
+            }
+            runOnMainSync(a::stopButton);
             java.nio.file.Files.write(new java.io.File(folder,id+".txt").toPath(),output[0].getBytes(UTF_8));
             boolean visible=false;
-            var bmp=image[0];
+            var bmp=capture;
             if(bmp!=null){
                 int bg=bmp.getPixel(0,0);
                 for(int y=0;y<bmp.getHeight()&&!visible;y+=4)

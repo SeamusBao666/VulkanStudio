@@ -223,7 +223,7 @@ struct Course {
     VkPipeline graphics{}, simulation{};
     VkShaderModule vs{}, fs{}, cs{};
 
-    void open(ANativeWindow* window, int selected) {
+    void open(ANativeWindow* window, int selected, VkExtent2D requested = {}) {
         stage = selected;
         if (stage < 1 || stage > 13) throw std::runtime_error("课程编号应为 1 到 13");
         VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
@@ -239,7 +239,7 @@ struct Course {
         si.window = window;
         VK(vkCreateAndroidSurfaceKHR(instance,&si,nullptr,&surface));
         chooseDevice();
-        makeSwapchain(window);
+        makeSwapchain(window,requested);
         commands();
         geometry();
         if (textured()) uploadTexture();
@@ -291,10 +291,15 @@ struct Course {
         vkGetDeviceQueue(device,family,0,&queue);
     }
 
-    void makeSwapchain(ANativeWindow* window) {
+    void makeSwapchain(ANativeWindow* window, VkExtent2D requested) {
         VkSurfaceCapabilitiesKHR caps{};
         VK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu,surface,&caps));
+        // Android 的现有缓冲区可能仍是旧尺寸，优先使用窗口传来的新像素大小。
         extent = caps.currentExtent;
+        if (requested.width && requested.height) {
+            extent.width = std::clamp(requested.width,caps.minImageExtent.width,caps.maxImageExtent.width);
+            extent.height = std::clamp(requested.height,caps.minImageExtent.height,caps.maxImageExtent.height);
+        }
         if (extent.width == UINT32_MAX) {
             extent.width = std::clamp(uint32_t(ANativeWindow_getWidth(window)),caps.minImageExtent.width,caps.maxImageExtent.width);
             extent.height = std::clamp(uint32_t(ANativeWindow_getHeight(window)),caps.minImageExtent.height,caps.maxImageExtent.height);
@@ -892,6 +897,7 @@ f 10 9 2
             VkImageFormatProperties props{};
             VK(vkGetPhysicalDeviceImageFormatProperties(gpu,format,VK_IMAGE_TYPE_2D,VK_IMAGE_TILING_OPTIMAL,
                 VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,0,&props));
+            samples=VK_SAMPLE_COUNT_1_BIT;
             auto supported=props.sampleCounts & properties.limits.framebufferColorSampleCounts;
             if (supported & VK_SAMPLE_COUNT_4_BIT) samples=VK_SAMPLE_COUNT_4_BIT;
             else if (supported & VK_SAMPLE_COUNT_2_BIT) samples=VK_SAMPLE_COUNT_2_BIT;
@@ -998,6 +1004,10 @@ f 10 9 2
 
         vs=camera() ? module(cameraSPV) : module(basicSPV);
         fs=textured() ? module(sampleSPV) : module(colorSPV);
+        makeGraphics();
+    }
+
+    void makeGraphics() {
         VkPipelineShaderStageCreateInfo stages[]={
             {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_VERTEX_BIT,vs,"main"},
             {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_FRAGMENT_BIT,fs,"main"}
@@ -1170,7 +1180,35 @@ f 10 9 2
         vkDestroyImageView(device,im.view,nullptr);
         vkDestroyImage(device,im.handle,nullptr);
         vkFreeMemory(device,im.memory,nullptr);
+        im={};
     }
+
+    // 改变尺寸时保留设备、命令池、顶点、纹理、描述符和计算管线。
+    void releaseTargets() {
+        for (const Frame& f:frames) {
+            vkDestroyFramebuffer(device,f.framebuffer,nullptr);
+            vkDestroyImageView(device,f.view,nullptr);
+            vkDestroySemaphore(device,f.rendered,nullptr);
+        }
+        frames.clear();
+        vkDestroyPipeline(device,graphics,nullptr);
+        vkDestroyRenderPass(device,pass,nullptr);
+        destroy(zBuffer);
+        destroy(msaa);
+        vkDestroySwapchainKHR(device,swapchain,nullptr);
+        graphics=VK_NULL_HANDLE;
+        pass=VK_NULL_HANDLE;
+        swapchain=VK_NULL_HANDLE;
+    }
+
+    void resize(ANativeWindow* window, VkExtent2D requested) {
+        VK(vkDeviceWaitIdle(device));
+        releaseTargets();
+        makeSwapchain(window,requested);
+        renderTargets();
+        makeGraphics();
+    }
+
     ~Course() {
         if (device) {
             vkDeviceWaitIdle(device);
@@ -1178,24 +1216,17 @@ f 10 9 2
             for (auto p:threadPools) if (p) vkDestroyCommandPool(device,p,nullptr);
             vkDestroyFence(device,fence,nullptr);
             vkDestroySemaphore(device,acquired,nullptr);
-            for (const Frame& f:frames) {
-                vkDestroyFramebuffer(device,f.framebuffer,nullptr);
-                vkDestroyImageView(device,f.view,nullptr);
-                vkDestroySemaphore(device,f.rendered,nullptr);
-            }
+            releaseTargets();
             vkDestroyPipeline(device,simulation,nullptr);
-            vkDestroyPipeline(device,graphics,nullptr);
             vkDestroyPipelineLayout(device,layout,nullptr);
             vkDestroyDescriptorPool(device,descriptorPool,nullptr);
             vkDestroyDescriptorSetLayout(device,setLayout,nullptr);
             vkDestroyShaderModule(device,vs,nullptr);
             vkDestroyShaderModule(device,fs,nullptr);
             vkDestroyShaderModule(device,cs,nullptr);
-            vkDestroyRenderPass(device,pass,nullptr);
             vkDestroySampler(device,sampler,nullptr);
-            destroy(picture); destroy(zBuffer); destroy(msaa);
+            destroy(picture);
             destroy(vertices); destroy(indices); destroy(staging); destroy(uniform);
-            vkDestroySwapchainKHR(device,swapchain,nullptr);
             vkDestroyDevice(device,nullptr);
         }
         if (surface) vkDestroySurfaceKHR(instance,surface,nullptr);

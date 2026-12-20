@@ -17,9 +17,36 @@
 #include <atomic>
 #include <cstdio>
 #include <memory>
+#include <mutex>
 
 namespace {
 std::atomic<uint64_t> pointerState{0};
+std::atomic<uint64_t> windowSize{0};
+uint64_t readWindow() { return windowSize.load(std::memory_order_acquire); }
+std::atomic<unsigned> presentations{0};
+void presented() { presentations.fetch_add(1, std::memory_order_relaxed); }
+
+// Host and project exchange fixed-width values, never C++ objects across their ABI boundary.
+std::mutex pointsLock;
+uint64_t points[32]{};
+int primaryId = -1;
+constexpr uint64_t heldBit = 1ULL << 37, edges = 14ULL << 37;
+void clearPoints() {
+    std::lock_guard<std::mutex> lock(pointsLock);
+    primaryId = -1;
+    memset(points, 0, sizeof(points));
+    pointerState.store(0, std::memory_order_relaxed);
+}
+int readPoints(uint64_t* out, int limit) {
+    std::lock_guard<std::mutex> lock(pointsLock);
+    int count = 0;
+    for (auto& point : points) {
+        if (!point || count >= limit) continue;
+        out[count++] = point;
+        point = (point & heldBit) ? point & ~edges : 0;
+    }
+    return count;
+}
 std::atomic<unsigned> targetFps{60};
 unsigned readFps() { return targetFps.load(std::memory_order_relaxed); }
 // Shared with the instrumented user module only in this one-shot process.
@@ -146,7 +173,7 @@ Java_dev_vklab_lab_NativeRunService_setTargetFps(JNIEnv*, jclass, jint fps) {
 }
 extern "C" JNIEXPORT void JNICALL
 Java_dev_vklab_lab_NativeRunService_requestPause(JNIEnv*, jclass, jboolean pause) {
-    pointerState.store(0, std::memory_order_relaxed);
+    clearPoints();
     __atomic_store_n(&pauseState, pause ? 1U : 0U, __ATOMIC_RELEASE);
 }
 extern "C" JNIEXPORT jboolean JNICALL
@@ -154,8 +181,41 @@ Java_dev_vklab_lab_NativeRunService_reachedPause(JNIEnv*, jclass) {
     return __atomic_load_n(&pauseState, __ATOMIC_ACQUIRE) == 2U;
 }
 extern "C" JNIEXPORT void JNICALL
-Java_dev_vklab_lab_NativeRunService_touch(JNIEnv*, jclass, jint x, jint y, jboolean down) {
-    const uint64_t point = uint64_t(x & 0xffff) | (uint64_t(y & 0xffff) << 16);
+Java_dev_vklab_lab_NativeRunService_resizeWindow(JNIEnv*, jclass, jint width, jint height) {
+    clearPoints();
+    windowSize.store((uint64_t(width) << 32) | uint32_t(height), std::memory_order_release);
+}
+extern "C" JNIEXPORT jint JNICALL
+Java_dev_vklab_lab_NativeRunService_frameCount(JNIEnv*, jclass) {
+    return jint(presentations.load(std::memory_order_relaxed));
+}
+extern "C" JNIEXPORT void JNICALL
+Java_dev_vklab_lab_NativeRunService_touch(JNIEnv* env, jclass, jlongArray packet) {
+    int count = packet ? env->GetArrayLength(packet) : 0;
+    if (count <= 0 || count > 32) { clearPoints(); return; }
+    jlong values[32];
+    env->GetLongArrayRegion(packet, 0, count, values);
+    if (env->ExceptionCheck()) return;
+    std::lock_guard<std::mutex> lock(pointsLock);
+    // Old single-touch programs track just the first finger until it lifts. Never
+    // promote another finger in the same gesture (that would jump across the screen).
+    if (count == 1 && (values[0] & (1ULL << 38))) primaryId = (values[0] >> 32) & 31;
+    uint64_t primary = 0;
+    bool down = false;
+    uint32_t present = 0;
+    for (int i = 0; i < count; ++i) {
+        uint64_t bits = uint64_t(values[i]);
+        unsigned id = (bits >> 32) & 31;
+        present |= 1U << id;
+        points[id] = bits | (points[id] & edges);
+        if (int(id) == primaryId) { primary = bits; down = (bits & heldBit) != 0; }
+    }
+    for (unsigned id = 0; id < 32; ++id)
+        if (!(present & (1U << id)) && (points[id] & heldBit)) points[id] = 0;
+    // Preserve the single-contact interface for existing projects.
+    if (primaryId < 0) return;
+    if (!down) primaryId = -1;
+    uint64_t point = primary & 0xffffffffULL;
     if (down) pointerState.store(point | pressed | unreadDown, std::memory_order_relaxed);
     else {
         uint64_t old = pointerState.load(std::memory_order_relaxed);
@@ -214,6 +274,9 @@ Java_dev_vklab_lab_NativeRunService_runLibrary(JNIEnv* env, jclass, jint fd, job
             using BindRate = void (*)(unsigned (*)());
             auto bindRate = reinterpret_cast<BindRate>(dlsym(handle, "studio_bind_rate"));
             if (bindRate) bindRate(readFps);
+            using BindWindow = void (*)(uint64_t (*)(), int (*)(uint64_t*, int), void (*)());
+            auto bindWindow = reinterpret_cast<BindWindow>(dlsym(handle, "studio_bind_window"));
+            if (bindWindow) bindWindow(readWindow, readPoints, presented);
             return render(window.get());
         }
         auto console = reinterpret_cast<Console>(dlsym(handle, "main"));

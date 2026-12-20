@@ -79,8 +79,6 @@ final class Tags {
         chips.removeAllViews();
         chip("",selected.isEmpty());
         for(String name:labels())chip(name,selected.contains(name));
-        TextView tip=ui.label("长按条目加标签",11.5f,MUTED,false);
-        ui.pad(tip,6,0,0,0);chips.addView(tip,ui.params(ui.wrap,43));
     }
     private void chip(String name,boolean active){
         boolean all=name.isEmpty();

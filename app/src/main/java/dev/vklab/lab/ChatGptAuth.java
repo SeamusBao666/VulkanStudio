@@ -82,6 +82,10 @@ final class ChatGptAuth {
     private static long generation;
     private static volatile int flags = -1;
     private static String masked;
+    // A same-UID graphics process must not inherit access to a persistent session file.
+    // Keep this mode through token rotation and activity recreation until explicit logout.
+    private static String memoryRecord;
+    private static native boolean limitInspection();
     private final AtomicFile file;
     private final Context app;
 
@@ -94,6 +98,7 @@ final class ChatGptAuth {
     private int status() {
         if (flags >= 0) return flags;
         synchronized (STORE) {
+            if (flags >= 0) return flags;
             try (InputStream stream = file.openRead()) {
                 int version = stream.read(), bits = stream.read();
                 flags = version == 1 && bits >= 0 ? bits : 0;
@@ -103,6 +108,28 @@ final class ChatGptAuth {
     }
 
     boolean signedIn() { return (status() & 1) != 0; }
+    boolean temporary() { synchronized (STORE) { return memoryRecord != null; } }
+
+    boolean prepareForExecution() {
+        synchronized (STORE) {
+            if (current != null) return false;
+            try {
+                File base = file.getBaseFile();
+                File backup = new File(base.getPath() + ".bak"), staging = new File(base.getPath() + ".new");
+                if (memoryRecord == null && !signedIn() && !base.exists() && !backup.exists() && !staging.exists())
+                    return true;
+                JSONObject account = read();
+                if (!account.has("access") && !signedIn() && !backup.exists() && !staging.exists()) return true;
+                if (!account.has("access")) return false;
+                System.loadLibrary("studio");
+                if (!limitInspection()) return false;
+                memoryRecord = account.toString();
+                file.delete();
+                return !base.exists() && !backup.exists() && !staging.exists();
+            } catch (Exception | LinkageError failure) { return false; }
+        }
+    }
+
     boolean planGranted() { return (status() & 3) == 3; }
 
     String label() {
@@ -384,18 +411,17 @@ final class ChatGptAuth {
         return next;
     }
 
-    void signOut() { logout(false); }
-    void deleteAccount() { logout(true); }
-
-    private void logout(boolean forget) {
+    void deleteAccount() {
         JSONObject old;
         synchronized (STORE) {
             cancel();
             ++generation;
             try {
                 old = read();
-                write(registration(old, forget));
+                memoryRecord = null;
+                write(registration(old, true));
             } catch (Exception e) {
+                memoryRecord = null;
                 file.delete();
                 flags = 0;
                 masked = null;
@@ -648,7 +674,9 @@ final class ChatGptAuth {
     // One authenticated record per installation. No plaintext token files or recoverable backups.
     private JSONObject read() throws Problem {
         try {
-            if (!file.getBaseFile().exists()) return new JSONObject();
+            if (memoryRecord != null) return new JSONObject(memoryRecord);
+            if (!file.getBaseFile().exists() && !new File(file.getBaseFile().getPath()+".bak").exists())
+                return new JSONObject();
             byte[] record = file.readFully();
             if (record.length < 30 || record[0] != 1) throw new Problem(STORAGE);
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
@@ -664,6 +692,12 @@ final class ChatGptAuth {
         FileOutputStream out = null;
         try {
             int bits = data.has("access") ? (granted(data) ? 3 : 1) : 0;
+            if (memoryRecord != null) {
+                memoryRecord = bits == 0 ? null : data.toString();
+                masked = bits == 0 ? null : mask(data);
+                flags = bits;
+                return;
+            }
             byte[] header = {1, (byte)bits};
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.ENCRYPT_MODE, key(true));

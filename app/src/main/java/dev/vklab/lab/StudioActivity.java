@@ -23,6 +23,17 @@ public final class StudioActivity extends Activity {
     private StudioUi ui;
     private DeviceRunner deviceRunner;
     private String approved="";
+    enum Approval {
+        DEFAULT("默认 · 修改后询问"), ASK("请求审批 · 每次询问"),
+        PROJECT("自动审批 · 本工程"), ALL("完全放行 · 本次前台");
+        final String title;
+        Approval(String title){this.title=title;}
+        boolean prompt(boolean unchanged){
+            return this==ASK||this==DEFAULT&&!unchanged;
+        }
+    }
+    private Approval approval=Approval.DEFAULT;
+    private int foregroundEpoch;
     private Assistant assistant;
     private boolean foreground,dirty,changing;
     private final Map<String,Integer> positions=new HashMap<>(),scroll=new HashMap<>();
@@ -86,6 +97,7 @@ public final class StudioActivity extends Activity {
     }
     private void load(Project p){
         stop();deviceRunner.reset();approved="";dirty=false;recent=null;
+        if(approval==Approval.PROJECT)approval=Approval.DEFAULT;
         clearLog();
         hideKeyboard();
         ui.collapsed=false;
@@ -112,6 +124,7 @@ public final class StudioActivity extends Activity {
         Project saved=Project.load(this,draft.key());
         dirty=saved==null||!saved.mode.equals(draft.mode)||!saved.files.equals(draft.files)
             ||!saved.folders.equals(draft.folders);
+        if(saved==null&&emptyDraft(draft))dirty=false;
         ui.labelProject(project,dirty);
     }
     void open(Project p){
@@ -146,6 +159,53 @@ public final class StudioActivity extends Activity {
         showFile(name);
     }
     boolean unsaved(){return dirty;}
+    private static boolean emptyDraft(Project p){
+        return p.onDevice()&&p.name.matches("未命名(?: [0-9]+)?")&&p.folders.isEmpty()
+            &&p.files.size()==1&&"".equals(p.source());
+    }
+    private Project blankWorkspace(){
+        String name="未命名";
+        for(int i=2;getFileStreamPath(Project.key(name)).exists();i++)name="未命名 "+i;
+        return new Project(name,"cpp",Map.of(Project.ENTRY,""));
+    }
+    // Do not call open()/backup(): the discarded contents must not become the recovery copy.
+    boolean discardDraft(){
+        if(!dirty)return false;
+        Project discarded=current();
+        Project saved=Project.load(this,discarded.key());
+        if(saved==null&&getFileStreamPath(discarded.key()).exists()){
+            hint("无法读取本地存档，已保留当前草稿");
+            return false;
+        }
+        Project previous=Project.load(this,"before.json");
+        boolean duplicate=previous!=null&&previous.name.equals(discarded.name)
+            &&previous.mode.equals(discarded.mode)&&previous.files.equals(discarded.files)
+            &&previous.folders.equals(discarded.folders);
+        Project next=saved;
+        if(saved==null&&previous!=null&&!duplicate){
+            // Consume the previous workspace in the same atomic operation as restoring it.
+            try{
+                java.nio.file.Files.move(getFileStreamPath("before.json").toPath(),
+                    getFileStreamPath("work.json").toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }catch(IOException e){
+                hint("无法恢复上一个工作区，已保留当前草稿");
+                return false;
+            }
+            next=previous;
+        }else{
+            if(duplicate&&!deleteFile("before.json")){
+                hint("无法清除重复草稿，已保留当前工作区");
+                return false;
+            }
+            if(next==null)next=blankWorkspace();
+            if(!store(next,"work.json"))return false;
+        }
+        main.removeCallbacks(autosave);
+        if(saved!=null)load(saved);else loadDraft(next);
+        hint(saved!=null?"已恢复保存的版本":"已丢弃草稿");
+        return true;
+    }
     boolean deleteSaved(String key){
         // Only named saves may be removed. The editor and previous workspace are separate.
         if(!key.matches("saved-[a-f0-9]{64}\\.json")||!deleteFile(key))return false;
@@ -215,7 +275,7 @@ public final class StudioActivity extends Activity {
         LinearLayout header=ui.box(true,0);
         ui.pad(header,22,16,18,6);
         header.addView(ui.label("目标帧率 · 屏幕 "+Math.round(getDisplay().getRefreshRate())+" Hz",17,INK,true));
-        TextView note=ui.label("内置动态示例会跟随档位。预览 FPS 表示窗口更新速度。自写循环可读取 studio::target_fps()。",12,MUTED,false);
+        TextView note=ui.label("内置动态示例会跟随档位。提交 FPS 统计工程报告的成功呈现次数，实际显示帧率可能更低。",12,MUTED,false);
         note.setSingleLine(false);ui.pad(note,0,6,0,0);header.addView(note);
         new AlertDialog.Builder(this).setCustomTitle(header)
             .setSingleChoiceItems(labels,RATES.indexOf(rate),(dialog,index)->{
@@ -311,6 +371,7 @@ public final class StudioActivity extends Activity {
     boolean modify(Project p,String name){
         try{p.check();}catch(IOException e){hint(e.getMessage());return false;}
         boolean keep=ui.collapsed;
+        if(approval==Approval.PROJECT&&!p.key().equals(project.key()))approval=Approval.DEFAULT;
         stop();deviceRunner.reset();approved="";recent=null;project=p;dirty=true;
         clearLog();ui.showProject(p);
         if(keep&&ui.graphics)ui.setCollapsed(true);
@@ -320,12 +381,13 @@ public final class StudioActivity extends Activity {
         return true;
     }
     void options(){
-        menu("Vulkan Studio · 0.8.1",List.of("查看本次诊断","Vulkan 兼容性","查找与替换","载入纹理立方体"),i->{
+        menu("Vulkan Studio · 0.9.0",List.of("查看本次诊断","Vulkan 兼容性","查找与替换","载入纹理立方体","运行权限 · "+approval.title.split(" · ")[0]),i->{
             switch(i){
                 case 0 -> inspect();
                 case 1 -> capabilities();
                 case 2 -> findText();
                 case 3 -> example("ondevice/cube","纹理立方体","");
+                case 4 -> permissions();
             }
         });
     }
@@ -488,7 +550,9 @@ public final class StudioActivity extends Activity {
     }
     void applyCodex(Project p){
         if(!foreground||!backup())return;
+        boolean keep=approval==Approval.PROJECT&&project.key().equals(p.key());
         load(p);
+        if(keep)approval=Approval.PROJECT;
         dirty=true;
         ui.labelProject(p,true);
         persist();
@@ -517,7 +581,8 @@ public final class StudioActivity extends Activity {
         assistant.resumePage();
     }
     @Override protected void onPause(){
-        foreground=false;approved="";
+        foreground=false;approved="";foregroundEpoch++;
+        if(approval==Approval.ALL||approval==Approval.PROJECT)approval=Approval.DEFAULT;
         if(!deviceRunner.running())deviceRunner.stop();
         assistant.onPause();
         persist();
@@ -543,27 +608,58 @@ public final class StudioActivity extends Activity {
         ui.main.requestFocus();
     }
     boolean deviceActive(){return deviceRunner.active();}
-    private void runDevice(){
+    private void permissions(){
+        String[] choices=Arrays.stream(Approval.values()).map(v->v.title).toArray(String[]::new);
+        new AlertDialog.Builder(this).setTitle("本机编译与运行")
+            .setSingleChoiceItems(choices,approval.ordinal(),(dialog,index)->{
+                dialog.dismiss();
+                Approval mode=Approval.values()[index];
+                if(mode==Approval.DEFAULT||mode==Approval.ASK){
+                    approval=mode;approved="";
+                    hint(mode.title);
+                    return;
+                }
+                int epoch=foregroundEpoch;
+                String key=project.key();
+                String scope=mode==Approval.PROJECT?"当前工程（含后续修改），切换工程后失效":"所有工程，包括新导入的代码";
+                new AlertDialog.Builder(this).setTitle(mode.title)
+                    .setMessage(scope+"。\n\n图形代码可读写应用文件、使用网络。只对可信代码开启。仍需手动点运行，离开前台即恢复默认。不会自动发送数据给 AI 或应用改动。")
+                    .setPositiveButton("确认开启",(d,i)->{
+                        if(!foreground||epoch!=foregroundEpoch||!key.equals(project.key()))return;
+                        approval=mode;approved="";hint(mode.title);
+                    }).setNegativeButton("取消",null).show();
+            }).setNegativeButton("返回",null).show();
+    }
+
+    private void runDevice(){runDevice(null);}
+    private void runDevice(String consent){
         if(!foreground)return;
-        if(assistant.busy()||new ChatGptAuth(this).signedIn()){
-            hint("为保护授权信息，请先结束 AI 会话并退出内置 ChatGPT 账号");
+        if(assistant.busy()){
+            hint("请等 AI 请求或登录结束，或先取消请求，无需退出账号");
             return;
         }
         Project snapshot=current().copy();
         try{snapshot.check();}catch(IOException e){hint(e.getMessage());return;}
         String revision=snapshot.id();
-        if(!revision.equals(approved)){
+        ChatGptAuth auth=new ChatGptAuth(this);
+        boolean temporaryLogin=auth.signedIn()&&!auth.temporary();
+        if(consent==null&&(temporaryLogin||approval.prompt(revision.equals(approved)))){
+            int epoch=foregroundEpoch;
+            String note=temporaryLogin?"本次登录将只保留在内存中，应用进程结束后要重新登录。":
+                approval==Approval.ASK?"每次运行都需确认。":"改动代码或切到后台后需重新确认。";
             new AlertDialog.Builder(this).setTitle(snapshot.graphics()?"运行原生 Vulkan 工程？":"编译原生 C++ 工程？")
                 .setMessage(snapshot.name+" · "+snapshot.files.size()+" 个文件\n\n"+
                     (snapshot.graphics()?"图形程序在独立进程运行，拥有本应用的文件和网络权限，能读取或修改工程。":
                     "程序将在隔离进程运行。编译器有权读取应用文件。")+
-                    "只运行你已检查并信任的代码。\n\n改动代码或切到后台后需重新确认。")
+                    "只运行你已检查并信任的代码。\n\n"+note)
                 .setPositiveButton("信任并运行",(d,i)->{
-                    if(!foreground||!revision.equals(current().id()))return;
-                    approved=revision;runDevice();
+                    if(foreground&&epoch==foregroundEpoch)runDevice(revision);
                 }).setNegativeButton("取消",null).show();
             return;
         }
+        if(consent!=null&&!revision.equals(consent)){hint("工程已变化，请重新运行");return;}
+        if(!auth.prepareForExecution()){hint("无法保护本机账号，已取消运行。请检查账号设置");return;}
+        approved=revision;
         if(!ui.onPage(Page.CODE))codePage();
         stop();clearLog();
         loggedProject=revision;
@@ -630,12 +726,12 @@ public final class StudioActivity extends Activity {
         runDevice();
     }
     void stop(){deviceRunner.stop();}
-    Bitmap currentFrame(){
-        if(!ui.graphics||ui.collapsed)return null;
-        return deviceRunner.snapshot(1280);
+    void currentFrame(Consumer<Bitmap> sink){
+        if(!ui.graphics||ui.collapsed){sink.accept(null);return;}
+        deviceRunner.snapshot(1280,sink);
     }
     void capture(Consumer<Bitmap> sink){
-        if(ui.graphics){sink.accept(deviceRunner.snapshot());return;}
+        if(ui.graphics){deviceRunner.snapshot(0,sink);return;}
         int w=ui.terminal.getWidth(),h=ui.terminal.getHeight();
         if(!ui.consolePage||w<1||h<1){sink.accept(null);return;}
         Bitmap image=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);

@@ -9,8 +9,8 @@ android {
         minSdk 36
         targetSdk 36
         testInstrumentationRunner "dev.vklab.lab.StudioAiChecks"
-        versionCode 12
-        versionName '0.8.1-preview'
+        versionCode 13
+        versionName '0.9.0-preview'
         ndk { abiFilters 'arm64-v8a', 'x86_64' }
         externalNativeBuild {
             cmake { arguments '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', '-DANDROID_STL=c++_static' }

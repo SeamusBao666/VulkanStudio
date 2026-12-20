@@ -1,5 +1,6 @@
 // Called synchronously on Renderer.gpu. No surface, logical device or preview state is needed.
 #include <jni.h>
+#include <sys/prctl.h>
 #include <vulkan/vulkan.h>
 
 #include <algorithm>
@@ -8,6 +9,13 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+// Additional barrier against peer-process inspection, not a sandbox for same-UID code.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_dev_vklab_lab_ChatGptAuth_limitInspection(JNIEnv*, jclass) {
+    return prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) == 0 &&
+           prctl(PR_GET_DUMPABLE, 0, 0, 0, 0) == 0;
+}
 
 namespace {
 using std::string;

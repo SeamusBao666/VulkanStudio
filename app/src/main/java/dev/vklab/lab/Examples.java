@@ -134,12 +134,6 @@ final class Examples {
         list.setOnItemClickListener((parent,v,i,id)->{
             if(parent.getItemAtPosition(i) instanceof Item it)a.example(it.stem,it.title,"");
         });
-        list.setOnItemLongClickListener((parent,v,i,id)->{
-            if(!(parent.getItemAtPosition(i) instanceof Item it))return false;
-            a.hideKeyboard();
-            tags.edit(it.stem,it.title);
-            return true;
-        });
         list.setOnScrollListener(new AbsListView.OnScrollListener(){
             public void onScrollStateChanged(AbsListView view,int state){
                 if(state==SCROLL_STATE_TOUCH_SCROLL&&filter.hasFocus())a.hideKeyboard();

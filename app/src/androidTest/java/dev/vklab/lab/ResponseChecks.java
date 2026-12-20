@@ -80,7 +80,19 @@ final class ResponseChecks {
         check("codex-text".equals(select(turn,catalog)),"text selection");
         turn.image=true;
         check("vision".equals(select(turn,catalog)),"prefer declared image support");
+        JSONObject vision=catalog.getJSONArray("models").getJSONObject(2);
+        vision.put("supported_reasoning_levels",new JSONArray("[{\"effort\":\"low\"},{\"effort\":\"high\"}]"));
+        turn.selection=new Selection("vision","high");
+        check("vision".equals(select(turn,catalog))&&turn.choices.size()==2&&
+              turn.choices.get(1).efforts().equals(java.util.List.of("low","high")),"visible effort choices");
+        turn.selection=new Selection("vision","unknown");
+        reject("unknown effort",()->select(turn,catalog));
+        turn.selection=new Selection("codex-text","");
+        reject("manual text-only with image",()->select(turn,catalog));
+        turn.selection=new Selection("vision","high");
         catalog.getJSONArray("models").remove(2);
+        reject("stale model",()->select(turn,catalog));
+        turn.selection=Selection.AUTO;
         check("codex-unknown".equals(select(turn,catalog)),"missing modalities");
         catalog.getJSONArray("models").remove(1);
         reject("no text-only fallback",()->select(turn,catalog));

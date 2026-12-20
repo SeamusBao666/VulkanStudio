@@ -12,7 +12,7 @@ from zipfile import ZipFile
 from PIL import Image
 
 root = Path(__file__).resolve().parents[1]
-dest = root / 'dist/VulkanStudio-0.8.1'
+dest = root / 'dist/VulkanStudio-0.9'
 qa = dest / 'qa'
 qa.mkdir(exist_ok=True, parents=True)
 lab = 'dev.vklab.lab'
