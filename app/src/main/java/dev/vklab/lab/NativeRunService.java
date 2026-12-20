@@ -36,13 +36,13 @@ public class NativeRunService extends Service {
         return Process.isIsolated();
     }
     public static final int RUN = 1, STOP = 2, OUTPUT = 3, EXIT = 4, ERROR = 5, STARTED = 6, TOUCH = 7;
-    static final int PAUSE=8, RESUME=9, PAUSED=10, RESUMED=11;
+    static final int PAUSE=8, RESUME=9, PAUSED=10, RESUMED=11, CLEAR_OUTPUT=12;
     private static final int MAX_CHARS = 65536;
     private final Handler main = new Handler(Looper.getMainLooper(), this::receive);
     private final Messenger inbox = new Messenger(main);
     private final AtomicBoolean finished = new AtomicBoolean();
     private volatile Messenger reply;
-    private int owner = -1, emitted;
+    private int owner = -1, emitted, outputEpoch;
 
     private static native int runLibrary(int elf, Surface surface, int out, int err, byte[] input);
     private static native void requestPause(boolean pause);
@@ -81,6 +81,11 @@ public class NativeRunService extends Service {
         if (msg.what == STOP && (owner == -1 || msg.sendingUid == owner)) {
             if (reply == null) terminate();
             else complete(130, null, 100);
+            return true;
+        }
+        if (msg.what==CLEAR_OUTPUT && msg.sendingUid==owner && !finished.get()){
+            // Serialize with both pipe readers. Discard the previous output budget as well.
+            synchronized(this){ emitted=0; outputEpoch=msg.arg1; }
             return true;
         }
         if ((msg.what==PAUSE||msg.what==RESUME) && msg.sendingUid==owner && !finished.get()){
@@ -176,7 +181,7 @@ public class NativeRunService extends Service {
         int send = Math.min(count, MAX_CHARS - emitted);
         emitted += send;
         String text = new String(chars, 0, send);
-        if (emitted >= MAX_CHARS) text += "\n[输出已截断]\n";
+        if (emitted >= MAX_CHARS) text += "\n[输出已截断，点「清空日志」继续接收新输出]\n";
         post(OUTPUT, stream, text);
         return true;
     }
@@ -190,7 +195,7 @@ public class NativeRunService extends Service {
     }
 
     private void post(int what, int arg, String text) {
-        Message message = Message.obtain(null, what, arg, 0);
+        Message message = Message.obtain(null, what, arg, what==OUTPUT?outputEpoch:0);
         if (text != null) message.getData().putString("text", text);
         try { reply.send(message); }
         catch (RemoteException e) { terminate(); }

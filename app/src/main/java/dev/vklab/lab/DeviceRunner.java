@@ -53,6 +53,13 @@ final class DeviceRunner {
         } else current.pause();
     }
     Bitmap snapshot() { return frame && screen != null && screen.isAvailable() ? screen.getBitmap() : null; }
+    Bitmap snapshot(int longest) {
+        if(!frame||screen==null||!screen.isAvailable())return null;
+        int width=screen.getWidth(),height=screen.getHeight();
+        if(width==0||height==0)return null;
+        float ratio=Math.min(1f,(float)longest/Math.max(width,height));
+        return screen.getBitmap(Math.max(1,Math.round(width*ratio)),Math.max(1,Math.round(height*ratio)));
+    }
     void reset() {
         stop();
         if (screen != null) {
@@ -62,6 +69,15 @@ final class DeviceRunner {
             screen = null;
         }
         frame = false;
+    }
+    void clearOutput() {
+        Task task=current;
+        if(task==null)return;
+        task.diagnostics.setLength(0);
+        if(task.runner!=null){
+            try{task.runner.send(Message.obtain(null,NativeRunService.CLEAR_OUTPUT,++task.outputEpoch,0));}
+            catch(RemoteException e){task.lost();}
+        }
     }
     void stop() {
         if (current != null) current.finish(130, null);
@@ -94,6 +110,7 @@ final class DeviceRunner {
         final Messenger inbox = new Messenger(new Handler(Looper.getMainLooper(), this::receive));
         Messenger runner;
         boolean bound, sent, started;
+        int outputEpoch;
         long compiled,runStart,pausedAt,pausedMs;
         boolean wantPause;
         long executionTime(long now){
@@ -243,7 +260,9 @@ final class DeviceRunner {
                         ui.report("运行中","",MINT);
                     }
                 }
-                case NativeRunService.OUTPUT -> ui.streamText(text, m.arg1 == 2 ? RED : INK);
+                case NativeRunService.OUTPUT -> {
+                    if(m.arg2==outputEpoch)ui.streamText(text, m.arg1 == 2 ? RED : INK);
+                }
                 case NativeRunService.ERROR -> failure = text;
                 case NativeRunService.EXIT -> finish(m.arg1, failure);
             }

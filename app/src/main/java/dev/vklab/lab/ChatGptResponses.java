@@ -3,6 +3,7 @@ package dev.vklab.lab;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
+import org.json.JSONTokener;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
@@ -12,6 +13,8 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.SocketTimeoutException;
 import java.net.URL;
+import java.nio.charset.CharacterCodingException;
+import java.util.Base64;
 import java.util.Locale;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
@@ -26,6 +29,8 @@ final class ChatGptResponses {
     private static final String MODELS = "https://api.openai.com/v1/models";
     private static final String RESPONSES = "https://api.openai.com/v1/responses";
     private static final int MAX_TEXT = 1024 * 1024;
+    private static final String PNG = "data:image/png;base64,";
+    private static final int MAX_PNG = 8 * 1024 * 1024;
     private static final ScheduledThreadPoolExecutor TIMER = new ScheduledThreadPoolExecutor(1, task -> {
         Thread thread = new Thread(task,"ChatGPT deadline");
         thread.setDaemon(true);
@@ -42,17 +47,21 @@ final class ChatGptResponses {
         final int httpStatus;
         final String code, param, requestId, bodyShape;
         Failure(String message, int status, String code, String param, String requestId, String shape) {
-            super(message);
+            super(description(message,status,safeRequestId(requestId)));
             this.httpStatus = status;
             this.code = code;
             this.param = param;
-            this.requestId = requestId;
+            this.requestId = safeRequestId(requestId);
             this.bodyShape = shape;
+        }
+        private static String description(String message,int status,String id) {
+            return status==0 ? message : message + "（HTTP " + status + (id.isEmpty() ? "" : "，ID " + id) + "）";
         }
         Failure(String message) { this(message,0,"","","",""); }
     }
 
-    private static final class Turn {
+    static final class Turn {
+        boolean image;
         volatile HttpsURLConnection active;
         String modelName="";
         volatile String stopped;
@@ -79,21 +88,23 @@ final class ChatGptResponses {
 
     /** Blocking, for use on an I/O executor only. No retry or billing fallback. */
     String generate(String accessToken, String instructions, String userText) throws Exception {
+        return generate(accessToken,instructions,userText,null);
+    }
+
+    String generate(String accessToken, String instructions, String userText, String screenshotDataUrl) throws Exception {
         if (accessToken == null || accessToken.isEmpty() || accessToken.length() > 65536 ||
                 !accessToken.chars().allMatch(ch -> ch >= 33 && ch < 127))
             throw new Failure("请重新确认 ChatGPT 登录授权");
         if (userText == null || userText.isBlank()) throw new Failure("请先输入需求");
         Turn turn = new Turn();
+        turn.image = screenshotDataUrl != null && !screenshotDataUrl.isEmpty();
         if (!current.compareAndSet(null,turn)) throw new Failure("上一条请求尚未结束");
         modelName="";
         ScheduledFuture<?> timer = TIMER.schedule(() -> turn.stop("请求超时，请稍后重试"),180,TimeUnit.SECONDS);
         try {
             String model = request(turn,accessToken,null);
             turn.check();
-            JSONObject input = new JSONObject().put("role","user").put("content",userText);
-            JSONObject body = new JSONObject().put("model",model)
-                .put("input",new JSONArray().put(input)).put("stream",true).put("store",false);
-            if (instructions != null && !instructions.isBlank()) body.put("instructions",instructions);
+            JSONObject body = requestBody(model,instructions,userText,screenshotDataUrl);
             String result = request(turn,accessToken,body.toString().getBytes(UTF_8));
             turn.check();
             modelName=turn.modelName.isEmpty()?model:turn.modelName;
@@ -110,6 +121,37 @@ final class ChatGptResponses {
             timer.cancel(false);
             current.compareAndSet(turn,null);
         }
+    }
+
+    // Keep the original string content for text-only turns. Image data is a separate input
+    // part and is never interpolated into the prompt or sent to the model catalog.
+    static JSONObject requestBody(String model, String instructions, String text, String screenshot)
+            throws JSONException, Failure {
+        Object content = text;
+        if (screenshot != null && !screenshot.isEmpty()) {
+            validatePng(screenshot);
+            content = new JSONArray()
+                .put(new JSONObject().put("type","input_text").put("text",text))
+                .put(new JSONObject().put("type","input_image").put("image_url",screenshot));
+        }
+        JSONObject input = new JSONObject().put("role","user").put("content",content);
+        JSONObject body = new JSONObject().put("model",model)
+            .put("input",new JSONArray().put(input)).put("stream",true).put("store",false);
+        if (instructions != null && !instructions.isBlank()) body.put("instructions",instructions);
+        return body;
+    }
+
+    private static void validatePng(String url) throws Failure {
+        if (!url.startsWith(PNG)) throw new Failure("截图必须是 PNG 图片");
+        if (url.length()-PNG.length() > 4*((MAX_PNG + 2)/3))
+            throw new Failure("截图超过 8 MiB，请缩小画面");
+        byte[] data;
+        try { data = Base64.getDecoder().decode(url.substring(PNG.length())); }
+        catch (IllegalArgumentException e) { throw new Failure("截图编码无效，请重新截取"); }
+        if (data.length > MAX_PNG || data.length < 33 || data[0] != (byte)0x89 || data[1] != 'P' ||
+            data[2] != 'N' || data[3] != 'G' || data[4] != 13 || data[5] != 10 ||
+            data[6] != 26 || data[7] != 10)
+            throw new Failure("截图格式无效，请重新截取");
     }
 
     private static String request(Turn turn, String token, byte[] body) throws IOException, JSONException {
@@ -138,7 +180,7 @@ final class ChatGptResponses {
             }
             turn.check();
             int status = h.getResponseCode();
-            String id = identifier(h.getHeaderField("x-request-id"));
+            String id = h.getHeaderField("x-request-id");
             if (status != 200) {
                 JSONObject error = null;
                 try (InputStream in = h.getErrorStream()) {
@@ -148,10 +190,7 @@ final class ChatGptResponses {
             }
             try (InputStream in = h.getInputStream()) {
                 if (!inference) return select(turn,new JSONObject(read(in,8*MAX_TEXT)));
-                String type = h.getContentType();
-                if (type == null || !"text/event-stream".equalsIgnoreCase(type.split(";",2)[0].trim()))
-                    throw new Failure("ChatGPT 未返回流式响应",status,"","",id,"unexpected");
-                return stream(turn,in,id);
+                return parse(turn,in,h.getContentType(),id);
             }
         } finally {
             turn.active = null;
@@ -172,19 +211,23 @@ final class ChatGptResponses {
 
     // Prefer a listed coding model if offered. Otherwise use the first eligible
     // text model in service order, and show its actual name on the result.
-    private static String select(Turn turn, JSONObject catalog) throws Failure {
+    static String select(Turn turn, JSONObject catalog) throws Failure {
         JSONArray models = catalog.optJSONArray("models");
         JSONObject chosen = null;
+        int best = -1;
         for (int i=0; models != null && i<models.length(); i++) {
             JSONObject m = models.optJSONObject(i);
             if (m == null || !"list".equals(m.opt("visibility"))) continue;
             String slug = identifier(m.opt("slug"));
-            if (slug.isEmpty() || !acceptsText(m.optJSONArray("input_modalities")) ||
-                    !acceptsText(m.optJSONArray("output_modalities"))) continue;
+            JSONArray inputs = m.optJSONArray("input_modalities");
+            if (slug.isEmpty() || !accepts(inputs,"text") ||
+                    !accepts(m.optJSONArray("output_modalities"),"text") ||
+                    (turn.image && !accepts(inputs,"image"))) continue;
             String name = slug.toLowerCase(Locale.ROOT);
             if (name.matches(".*(audio|realtime|image|embedding|moderation|transcri|whisper|tts|sora).*")) continue;
-            if (chosen == null) chosen = m;
-            if (name.contains("codex")) { chosen=m; break; }
+            // Prefer explicit image support over absent metadata when a screenshot is attached.
+            int score = (turn.image && inputs != null ? 2 : 0) + (name.contains("codex") ? 1 : 0);
+            if (score > best) { chosen=m; best=score; }
         }
         if (chosen != null) {
             String slug = identifier(chosen.opt("slug"));
@@ -192,31 +235,105 @@ final class ChatGptResponses {
             turn.modelName=title.isBlank()||title.length()>80||title.chars().anyMatch(Character::isISOControl)?slug:title;
             return slug;
         }
+        if (turn.image) throw new Failure("当前没有可接收截图的文本模型，请取消附图后再试");
         throw new Failure("当前 ChatGPT 账户没有可用的文本模型，请检查账户和授权");
     }
 
-    private static boolean acceptsText(JSONArray modes) {
+    private static boolean accepts(JSONArray modes, String kind) {
         if (modes == null) return true;
-        for (int i=0;i<modes.length();i++) if ("text".equals(modes.opt(i))) return true;
+        for (int i=0;i<modes.length();i++) if (kind.equals(modes.opt(i))) return true;
         return false;
     }
 
-    private static String stream(Turn turn, InputStream in, String id) throws IOException, JSONException {
+    // Some intermediaries replace or omit Content-Type. Identify the framing from the
+    // decoded response before reading events. Never replay an accepted POST.
+    static String parse(Turn turn, InputStream in, String type, String id) throws Failure {
         BufferedReader reader = new BufferedReader(new InputStreamReader(in,UTF_8.newDecoder()));
+        try {
+            turn.check();
+            int first;
+            int skipped=0;
+            do {
+                reader.mark(1);
+                first=reader.read();
+                if (++skipped>8192) throw unexpected(type,id,false);
+            } while (first==0xfeff || first==' ' || first=='\r' || first=='\n' || first=='\t');
+            if (first<0) throw new Failure("ChatGPT 返回了空响应",200,"empty","",id,"empty");
+            reader.reset();
+            if (first=='{') {
+                char[] block=new char[8192];
+                StringBuilder body=new StringBuilder();
+                for (int n; (n=reader.read(block))!=-1;) {
+                    turn.check();
+                    if (body.length()+n>4*MAX_TEXT) throw new Failure("ChatGPT 响应过大",200,"limit","",id,"json");
+                    body.append(block,0,n);
+                }
+                JSONObject root=object(body.toString());
+                String kind=root.optString("type","");
+                if (!root.isNull("error") || "error".equals(kind) || root.has("detail"))
+                    throw apiError(200,id,root);
+                JSONObject response=root;
+                if (kind.startsWith("response.")) {
+                    response=root.optJSONObject("response");
+                    if ("response.failed".equals(kind)) throw apiError(200,id,response==null?root:response);
+                    if (!"response.completed".equals(kind) || response==null) throw incomplete(id,"json");
+                }
+                if (!response.isNull("error") || "failed".equals(response.opt("status")))
+                    throw apiError(200,id,response);
+                if (!"completed".equals(response.opt("status")) ||
+                        !"response".equals(response.optString("object","response")) ||
+                        response.optJSONArray("output")==null) throw incomplete(id,"json");
+                return completed(turn,response,null,id);
+            }
+            if (first==':' || first=='d' || first=='e' || first=='i' || first=='r')
+                return stream(turn,reader,id);
+            throw unexpected(type,id,first=='<');
+        } catch (Failure e) {
+            throw e;
+        } catch (SocketTimeoutException e) {
+            throw new Failure("ChatGPT 连接超时，未收到完整回复",200,"timeout","",id,"interrupted");
+        } catch (JSONException | CharacterCodingException e) {
+            throw new Failure("ChatGPT 响应格式无效或内容被截断",200,"malformed","",id,"invalid");
+        } catch (IOException e) {
+            turn.check();
+            throw new Failure("ChatGPT 连接中断，未收到完整回复",200,"interrupted","",id,"interrupted");
+        }
+    }
+
+    private static Failure unexpected(String type,String id,boolean html) {
+        String mime=type==null?"":type.split(";",2)[0].trim();
+        String reason=html || "text/html".equalsIgnoreCase(mime)
+                ? "收到网页内容，未收到 ChatGPT 回复，请检查网络或代理设置"
+                : mime.isEmpty() ? "ChatGPT 响应缺少内容类型，且无法识别内容"
+                : "无法识别 ChatGPT 响应格式，请检查网络或代理设置";
+        return new Failure(reason,200,"unexpected","",id,html?"html":"unexpected");
+    }
+
+    private static JSONObject object(String text) throws JSONException {
+        JSONTokener tokener=new JSONTokener(text);
+        JSONObject value=new JSONObject(tokener);
+        if (tokener.nextClean()!=0 || text.indexOf('\0')>=0) throw new JSONException("trailing data");
+        return value;
+    }
+
+    private static Failure incomplete(String id,String shape) {
+        return new Failure("ChatGPT 未完成回复，请缩小任务范围再试",200,"response.incomplete","",id,shape);
+    }
+
+    private static String stream(Turn turn, BufferedReader reader, String id) throws IOException, JSONException {
         StringBuilder data = new StringBuilder(), text = new StringBuilder();
         String event = "";
         long total = 0;
-        boolean first = true;
-        // Bound each line before materializing it. SSE joins multiple data
-        // fields with LF and commits one event only at a blank line.
+        // A clean EOF can end the last field and event, but is never itself a completion.
         StringBuilder line = new StringBuilder();
         while (true) {
             turn.check();
             int ch = reader.read();
-            if (ch < 0) break;
+            if (ch < 0) {
+                if (line.length()==0 && data.length()==0) break;
+                ch='\n';
+            }
             if (++total > 24L*MAX_TEXT) throw new Failure("ChatGPT 响应流过长");
-            if (first && ch == 0xfeff) { first=false; continue; }
-            first=false;
             if (ch != '\r' && ch != '\n') {
                 if (line.length() >= 4*MAX_TEXT) throw new Failure("ChatGPT 单条事件过大");
                 line.append((char)ch);
@@ -244,67 +361,91 @@ final class ChatGptResponses {
             String payload = data.toString().trim();
             data.setLength(0);
             if ("[DONE]".equals(payload)) break;
-            JSONObject msg = new JSONObject(payload);
-            String type = msg.optString("type",event);
+            if (payload.isEmpty()) { event=""; continue; }
+            JSONObject msg = object(payload);
+            String kind = msg.optString("type",event);
             event = "";
             JSONObject response = msg.optJSONObject("response");
-            switch (type) {
+            if (!msg.isNull("error")) throw apiError(200,id,msg);
+            switch (kind) {
                 case "response.output_text.delta":
-                    text.append(msg.getString("delta"));
+                    if (!(msg.opt("delta") instanceof String part)) throw new JSONException("delta");
+                    text.append(part);
                     if (text.length()>MAX_TEXT) throw new Failure("ChatGPT 回复过长，请缩小任务范围");
                     break;
                 case "response.failed":
                 case "error":
                     throw apiError(200,id,response == null ? msg : response);
                 case "response.incomplete":
-                    throw new Failure("ChatGPT 未完成回复，请缩小任务范围再试",200,type,"",id,"event");
+                    throw incomplete(id,"event");
                 case "response.completed":
-                    if (response != null && (response.optJSONObject("error") != null ||
-                            !"completed".equals(response.optString("status","completed"))))
-                        throw apiError(200,id,response);
-                    String answer = finalText(response,text);
-                    if(response!=null){
-                        String served=identifier(response.opt("model"));
-                        if(!served.isEmpty()&&!served.equalsIgnoreCase(turn.modelName))turn.modelName=served;
-                    }
-                    if (answer.isBlank()) throw new Failure("ChatGPT 本次没有返回可用文本");
-                    if (answer.length()>MAX_TEXT) throw new Failure("ChatGPT 回复过长，请缩小任务范围");
-                    return answer;
+                    if (msg.has("response") && response==null) throw incomplete(id,"event");
+                    if (msg.has("status") && !"completed".equals(msg.opt("status"))) throw incomplete(id,"event");
+                    return completed(turn,response,text,id);
             }
         }
         throw new Failure("ChatGPT 连接中断，未收到完整回复",200,"interrupted","",id,"event");
     }
 
-    private static String finalText(JSONObject response, StringBuilder deltas) throws Failure {
-        JSONArray items = response == null ? null : response.optJSONArray("output");
-        if (items == null || items.length() == 0) return deltas.toString();
-        StringBuilder answer = new StringBuilder();
-        for (int i=0;i<items.length();i++) {
-            JSONObject item = items.optJSONObject(i);
-            if (item == null || !"message".equals(item.opt("type")) ||
-                    !"assistant".equals(item.optString("role","assistant")) ||
-                    "commentary".equals(item.opt("phase"))) continue;
-            JSONArray parts = item.optJSONArray("content");
-            for (int j=0;parts != null && j<parts.length();j++) {
-                JSONObject part = parts.optJSONObject(j);
-                if (part == null) continue;
-                if ("refusal".equals(part.opt("type"))) throw new Failure("ChatGPT 未能完成这次请求");
-                if ("output_text".equals(part.opt("type"))) answer.append(part.optString("text",""));
+    private static String completed(Turn turn, JSONObject response, StringBuilder deltas, String id)
+            throws Failure {
+        String shape=deltas==null?"json":"event";
+        if (response!=null) {
+            if (!response.isNull("error")) throw apiError(200,id,response);
+            if ((response.has("status") && !"completed".equals(response.opt("status"))) ||
+                    !response.isNull("incomplete_details")) throw incomplete(id,shape);
+            String served=identifier(response.opt("model"));
+            if (!served.isEmpty()) turn.modelName=served;
+        }
+        StringBuilder answer=new StringBuilder();
+        if (response==null || !response.has("output")) {
+            if (deltas==null) throw incomplete(id,shape);
+            answer.append(deltas);
+        } else {
+            JSONArray items=response.optJSONArray("output");
+            if (items==null) throw incomplete(id,shape);
+            for (int i=0;i<items.length();i++) {
+                JSONObject item=items.optJSONObject(i);
+                if (item==null || !"message".equals(item.opt("type")) ||
+                        !"assistant".equals(item.optString("role","assistant")) ||
+                        "commentary".equals(item.opt("phase"))) continue;
+                if (item.has("status") && !"completed".equals(item.opt("status"))) throw incomplete(id,shape);
+                JSONArray parts=item.optJSONArray("content");
+                if (parts==null) throw incomplete(id,shape);
+                for (int j=0;j<parts.length();j++) {
+                    JSONObject part=parts.optJSONObject(j);
+                    if (part==null) throw incomplete(id,shape);
+                    if ("refusal".equals(part.opt("type"))) throw new Failure("ChatGPT 未能完成这次请求",200,"refusal","",id,shape);
+                    if ("output_text".equals(part.opt("type"))) {
+                        if (!(part.opt("text") instanceof String value)) throw incomplete(id,shape);
+                        answer.append(value);
+                    }
+                }
             }
         }
-        return answer.toString();
+        if (answer.length()>MAX_TEXT) throw new Failure("ChatGPT 回复过长，请缩小任务范围",200,"limit","",id,shape);
+        String result=answer.toString();
+        if (result.isBlank()) throw new Failure("ChatGPT 本次没有返回可用文本",200,"empty","",id,shape);
+        return result;
+    }
+
+    private static String safeRequestId(String raw) {
+        if (raw==null || raw.length()>84 || !raw.matches("req_[a-zA-Z0-9_-]{3,80}")) return "";
+        return raw.length()<=12 ? raw : raw.substring(0,8)+"…"+raw.substring(raw.length()-4);
     }
 
     private static String identifier(Object value) {
         return value instanceof String s && s.matches("[A-Za-z0-9_.:\\[\\]-]{1,160}") ? s : "";
     }
 
-    private static Failure apiError(int status, String id, JSONObject raw) {
+    static Failure apiError(int status, String id, JSONObject raw) {
         JSONObject err = raw == null ? null : raw.optJSONObject("error");
         String shape = err != null ? "error" : raw == null ? "other" : raw.has("detail") ? "detail" : "object";
         if (err == null) err=raw;
         String code = err == null ? "" : identifier(err.opt("code"));
         String param = err == null ? "" : identifier(err.opt("param"));
+        if (!code.matches("[a-z][a-z0-9_]{0,95}")) code="";
+        if (!param.matches("input|model|instructions|stream|store|tools|reasoning|text")) param="";
         String reason = switch (code) {
             case "subscription_sharing_usage_limit_exceeded" -> "本次 ChatGPT 用量已达限制，请查看 ChatGPT 设置中的用量";
             case "subscription_sharing_usage_unavailable", "subscription_sharing_user_unavailable" ->

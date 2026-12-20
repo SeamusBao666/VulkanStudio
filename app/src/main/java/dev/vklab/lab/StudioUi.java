@@ -13,6 +13,9 @@ final class StudioUi {
     static final int BG=0xff0d111a,PANEL=0xff181f2c,INK=0xffedf3ff,MUTED=0xffa3b1c6,
         LINE=0xff2a3344,MINT=0xff70e5ca,LILAC=0xffadbdff,RED=0xffff9696;
     final StudioActivity a;
+    enum Page { PROJECTS, SAMPLES, CODE, AI }
+    private final FrameLayout pages;
+    private Page page=Page.CODE;
     final FrameLayout root,viewport,canvas;
     final FileExplorer explorer;
     final LinearLayout main,bar,body,monitor,workspace,info,tools,output,projectRow;
@@ -20,7 +23,7 @@ final class StudioUi {
     final TextView result,run,stop,bridge,indicator,device,exit,expand,console,heading,activeTab,title;
     final ScrollView terminal;
     final TextView consoleTab,stdin,code,undo,collapse,idle,fullRun;
-    private final TextView save,fullStop;
+    private final TextView save,fullStop,brand;
     boolean consolePage,collapsed;
     private boolean error;
     private String activeFile=Project.ENTRY;
@@ -43,7 +46,7 @@ final class StudioUi {
         icon.setClipToOutline(true);
         icon.setBackground(round(PANEL,8));
         bar.addView(icon,params(30,30));
-        TextView brand=label("Vulkan Studio",18,INK,true);
+        brand=label("Vulkan Studio",18,INK,true);
         pad(brand,9,0,0,0);
         brand.setLetterSpacing(-.025f);
         bar.addView(brand,weight(true,1));
@@ -106,12 +109,9 @@ final class StudioUi {
         info.addView(stdin,params(56,match));
         TextView repair=action("AI 排错",LILAC,"",v->a.repair());
         info.addView(repair,params(70,match));
-        TextView moreLog=action("清空",MUTED,"",v->a.clearLog());
+        TextView moreLog=action("清空日志",LILAC,"",v->{a.clearLog();a.hint("日志已清空");});
         moreLog.setTextSize(12);
-        info.addView(moreLog,params(45,match));
-        TextView logMenu=action("控制台操作",MUTED,"more",v->
-            a.menu("控制台",List.of("AI 排错","清空日志"),i->{if(i==0)a.repair();else a.clearLog();}));
-        info.addView(logMenu,params(36,match));
+        info.addView(moreLog,params(70,match));
         terminal=new ScrollView(a);
         terminal.setBackgroundColor(0xff0b1019);
         console=label("",13,INK,false);
@@ -124,7 +124,10 @@ final class StudioUi {
         terminal.addView(console,new ScrollView.LayoutParams(match,wrap));
 
         workspace=box(false,PANEL);
-        body.addView(workspace);
+        pages=new FrameLayout(a);
+        pages.setBackgroundColor(PANEL);
+        body.addView(pages);
+        pages.addView(workspace,new FrameLayout.LayoutParams(match,match));
         explorer=new FileExplorer(a,this);
         workspace.addView(explorer.panel,params(36,match));
         View divider=new View(a);divider.setBackgroundColor(LINE);
@@ -150,10 +153,14 @@ final class StudioUi {
         for(TextView item:List.of(consoleTab,undo,save))tabBar.addView(item,params(40,40));
         right.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
             if(r-l==or-ol)return;
-            boolean compact=r-l<dp(310);
-            repair.setVisibility(compact?View.GONE:View.VISIBLE);
-            moreLog.setVisibility(compact?View.GONE:View.VISIBLE);
-            logMenu.setVisibility(compact?View.VISIBLE:View.GONE);
+            boolean compact=r-l<dp(265);
+            output.setVisibility(compact?View.GONE:View.VISIBLE);
+            moreLog.setText(compact?"清空":"清空日志");
+            moreLog.setLayoutParams(params(compact?45:70,match));
+            repair.setText(compact?"AI":"AI 排错");
+            repair.setLayoutParams(params(compact?40:70,match));
+            stdin.setLayoutParams(params(compact?40:56,match));
+            info.setGravity(Gravity.CENTER_VERTICAL|Gravity.END);
             int width=r-l<dp(195)?32:r-l<dp(260)?36:42;
             for(TextView item:List.of(consoleTab,undo,save)){
                 if(item.getLayoutParams().width==dp(width))continue;
@@ -173,6 +180,7 @@ final class StudioUi {
         code=nav("代码","code",v->a.showCode());
         nav("AI","ai",v->a.ai());
         main.addView(tools,params(match,58));
+        showPage(Page.CODE,null);
         fullRun=new RunButton(a);fullRun.setTextColor(MINT);fullRun.setGravity(Gravity.CENTER);fullRun.setOnClickListener(v->a.playback());
         fullRun.setTextSize(12);
         fullRun.setBackground(touch(0xb0262b3a,12));
@@ -222,6 +230,23 @@ final class StudioUi {
         tools.addView(t,weight(true,1));
         return t;
     }
+    boolean onPage(Page id){return page==id;}
+    void showPage(Page id,View pane){
+        if(pages.getChildCount()>1)pages.removeViewAt(1);
+        page=id;
+        workspace.setVisibility(id==Page.CODE?View.VISIBLE:View.GONE);
+        if(pane!=null)pages.addView(pane,new FrameLayout.LayoutParams(match,match));
+        for(int i=0;i<tools.getChildCount();i++){
+            TextView item=(TextView)tools.getChildAt(i);
+            boolean active=i==id.ordinal();
+            int tint=active?MINT:MUTED;
+            item.setSelected(active);
+            item.setTextColor(tint);
+            Glyph icon=(Glyph)item.getCompoundDrawables()[1];
+            icon.ink.setColor(tint);icon.invalidateSelf();
+            item.setBackground(touch(active?0xff14292c:BG,12));
+        }
+    }
     void setCollapsed(boolean on){
         if(on==collapsed)return;
         collapsed=on;
@@ -230,15 +255,25 @@ final class StudioUi {
     void layout(){
         wide=a.getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;
         boolean hide=collapsed&&!full;
-        boolean sideBySide=wide&&!hide;
-        body.setOrientation(sideBySide?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
-        bar.setVisibility(full?View.GONE:View.VISIBLE);
+        boolean compact=wide&&a.getResources().getConfiguration().screenWidthDp>=560;
+        if(compact&&projectRow.getParent()==monitor){
+            monitor.removeView(projectRow);
+            bar.addView(projectRow,bar.indexOfChild(brand)+1,weight(true,1));
+        }else if(!compact&&projectRow.getParent()==bar){
+            bar.removeView(projectRow);
+            monitor.addView(projectRow,0,params(match,38));
+        }
+        brand.setVisibility(compact?View.GONE:View.VISIBLE);
+        bar.setLayoutParams(params(match,wide?44:54));
+        tools.setLayoutParams(params(match,wide?48:58));
+        bar.setVisibility(full||(wide&&ime)?View.GONE:View.VISIBLE);
+        ((FrameLayout.LayoutParams)idle.getLayoutParams()).bottomMargin=dp(wide&&ime?2:11);
         projectRow.setVisibility(full?View.GONE:View.VISIBLE);
         fullRun.setVisibility(full&&graphics?View.VISIBLE:View.GONE);
         fullStop.setVisibility(full&&stop.isEnabled()?View.VISIBLE:View.GONE);
         exit.setVisibility(full?View.VISIBLE:View.GONE);
         tools.setVisibility(full||(ime&&wide)?View.GONE:View.VISIBLE);
-        workspace.setVisibility(full?View.GONE:View.VISIBLE);
+        pages.setVisibility(full?View.GONE:View.VISIBLE);
         expand.setVisibility(hasGraphics()&&!hide?View.VISIBLE:View.GONE);
         collapse.setText(hide?"展开":"收起");
         collapse.setContentDescription(hide?"展开视窗":"收起视窗");
@@ -246,11 +281,10 @@ final class StudioUi {
         stdin.setVisibility(hasGraphics()?View.GONE:View.VISIBLE);
         collapse.setVisibility(graphics?View.VISIBLE:View.GONE);
         device.setMaxWidth(dp(103));
-        code.setSelected(true);
         code.setStateDescription(consolePage?"返回代码":"编辑代码");
-        float amount=full?1f:sideBySide?.46f:ime?.29f:.415f;
-        monitor.setLayoutParams(hide?params(match,38):weight(sideBySide,amount));
-        workspace.setLayoutParams(weight(sideBySide,hide?1:1-amount));
+        float amount=full?1f:ime?.26f:wide?.35f:.415f;
+        monitor.setLayoutParams(hide?params(match,compact?0:38):weight(false,amount));
+        pages.setLayoutParams(weight(false,hide?1:1-amount));
         explorer.resize();
     }
     void showProject(Project p){
@@ -274,13 +308,21 @@ final class StudioUi {
             thumbnail.setScaleType(ImageView.ScaleType.CENTER_CROP);
             thumbnail.setBackground(round(PANEL,11));thumbnail.setClipToOutline(true);
             splash.addView(thumbnail,params(59,59));
-            splash.addView(new Space(a),params(1,10));
+            Space gap=new Space(a);
+            splash.addView(gap,params(1,10));
             TextView name=label(p.name,17,INK,true);name.setGravity(Gravity.CENTER);
             splash.addView(name,params(match,28));
             TextView desc=label("C++17   ·   "+p.files.size()+" 个文件"+
                 (stages>0?"   ·   "+stages+" 个着色器":"")+(images>0?"   ·   "+images+" 张贴图":""),12,MUTED,false);
             desc.setGravity(Gravity.CENTER);
             splash.addView(desc,params(match,25));
+            splash.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+                boolean compact=b-t<dp(155);
+                gap.setVisibility(compact?View.GONE:View.VISIBLE);
+                name.setVisibility(compact?View.GONE:View.VISIBLE);
+                desc.setVisibility(compact?View.GONE:View.VISIBLE);
+                thumbnail.setVisibility(b-t<dp(60)?View.GONE:View.VISIBLE);
+            });
             canvas.addView(splash,new FrameLayout.LayoutParams(match,match));
         }
         canvas.setVisibility(graphics?View.VISIBLE:View.GONE);
@@ -329,7 +371,15 @@ final class StudioUi {
         consoleTab.setStateDescription(error?"有错误，查看诊断":null);
     }
     boolean hasError(){return error&&console.length()>0;}
-    void consoleClear(){console.setText("");}
+    void consoleClear(){
+        console.setText("");
+        terminal.scrollTo(0,0);
+        if(error){
+            report("日志已清空","",MUTED);
+            device.setText("已结束");device.setTextColor(MUTED);
+            if(graphics)idle.setText("点运行  ·  重新编译");
+        }
+    }
     void note(String s,int color){
         if(s==null||s.isBlank())return;
         String text=s.endsWith("\n")?s:s+"\n";
@@ -343,7 +393,9 @@ final class StudioUi {
             CharSequence t=console.getText();
             console.setText(t.subSequence(Math.max(0,t.length()-20000),t.length()));
         }
+        boolean first=console.length()==0;
         console.append(line);
+        if(first)a.logStarted();
         if(end)terminal.post(()->terminal.scrollTo(0,console.getHeight()));
     }
     private void outline(int glow){

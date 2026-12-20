@@ -232,6 +232,8 @@ public final class StudioAiChecks extends Instrumentation {
                 check(p.id().equals(Project.read(p.archive()).id()),"ZIP "+cols[1]);
                 check(p.id().equals(Project.read(p.shareData().toString().getBytes(UTF_8)).id()),"JSON "+cols[1]);
             }
+            ResponseChecks.run();
+            status.putString("responses","PASS · text, image, SSE, JSON and failure handling");
             status.putString("catalog","PASS · 26 projects, JSON, ZIP, AI instructions, entry points, invalid files");
             sendStatus(1,status);
             if(exercise)exerciseCatalog(ctx,treeOnly?new String[0]:rows,tree);
@@ -266,6 +268,10 @@ public final class StudioAiChecks extends Instrumentation {
                     a.select(Project.ENTRY);
                 }else a.example("ondevice/"+id,cols[0],"");
                 check(a.current().id().equals(p.id()),"unexpected editor contents");
+                if(!tree){
+                    check(a.current().name.startsWith(p.name+" · 副本"),"example must open as a copy");
+                    check(!a.getFileStreamPath(a.current().key()).exists(),"copy overwrites a save");
+                }
                 a.runCurrent();
             });
             waitForIdleSync();
@@ -293,6 +299,22 @@ public final class StudioAiChecks extends Instrumentation {
             runOnMainSync(()->{
                 output[0]=ui.console.getText().toString();
                 a.capture(b->image[0]=b);
+                if(id.equals("cube")&&presented[0]){
+                    a.projects();
+                    check(ui.onPage(StudioUi.Page.PROJECTS)&&a.deviceActive(),"projects interrupted viewport");
+                    a.samples();
+                    check(ui.onPage(StudioUi.Page.SAMPLES)&&a.deviceActive(),"samples interrupted viewport");
+                    a.ai();
+                    check(ui.onPage(StudioUi.Page.AI)&&a.deviceActive(),"AI interrupted viewport");
+                    var frame=a.currentFrame();
+                    check(frame!=null&&Math.max(frame.getWidth(),frame.getHeight())<=1280,"AI screenshot");
+                    try{
+                        String png=AiScreenshot.dataUrl(frame);
+                        ChatGptResponses.requestBody("example","","test",png);
+                    }catch(Exception e){throw new AssertionError(e);}
+                    frame.recycle();
+                    a.codePage();
+                }
                 a.stopButton();
             });
             java.nio.file.Files.write(new java.io.File(folder,id+".txt").toPath(),output[0].getBytes(UTF_8));
@@ -311,6 +333,11 @@ public final class StudioAiChecks extends Instrumentation {
             boolean ok=output[0].contains("LLD exit=0")&&
                 (p.graphics()?presented[0]&&visible:done[0]&&a.report().optInt("exitCode",-1)==0);
             if(tree)ok&=output[0].contains("TREE answer=42 GLB=glTF bytes=48 sum=3067");
+            if(id.equals("hello"))runOnMainSync(()->{
+                check(a.hasLog(),"missing output");
+                a.clearLog();
+                check(!a.hasLog()&&a.debugText().isEmpty()&&ui.console.length()==0,"clear log");
+            });
             Bundle progress=new Bundle();
             progress.putString("sample",id+" "+(ok?"PASS":"FAIL")+" "+(android.os.SystemClock.uptimeMillis()-t)+"ms"+
                 (ok?"":" "+output[0].substring(Math.max(0,output[0].length()-260))));

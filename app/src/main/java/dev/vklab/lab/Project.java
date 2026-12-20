@@ -108,7 +108,8 @@ final class Project {
         if(!all.equals(folders)){folders.clear();folders.addAll(all);}
     }
     String source(){return files.get(ENTRY);}
-    String key(){return "saved-"+hash(name)+".json";}
+    String key(){return key(name);}
+    static String key(String name){return "saved-"+hash(name)+".json";}
     String id(){
         var sorted=new TreeMap<>(files);
         // Avoid quoting multi-megabyte models when obtaining the current revision.

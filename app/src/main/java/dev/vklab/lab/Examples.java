@@ -1,7 +1,7 @@
 package dev.vklab.lab;
 
-import android.app.*;
 import android.view.*;
+import android.view.inputmethod.EditorInfo;
 import android.widget.*;
 import android.text.*;
 import android.graphics.Typeface;
@@ -11,89 +11,147 @@ import static dev.vklab.lab.StudioUi.*;
 final class Examples {
     private final StudioActivity a;
     private final StudioUi ui;
-    private final List<Item> items=new ArrayList<>(),group=new ArrayList<>();
+    private final List<Item> items=new ArrayList<>();
     private Item active;
-    private record Item(String title,String stem,String subtitle){}
+    private record Item(int number,String title,String stem,String subtitle){}
+
     Examples(StudioActivity host,StudioUi ui){
-        a=host;this.ui=ui;
+        a=host;
+        this.ui=ui;
         for(String line:Project.asset(a,"examples.tsv").split("\n")){
             String[] f=line.strip().split("\t");
-            if(f.length==3)items.add(new Item(f[0],"ondevice/"+f[1],f[2]));
+            if(f.length==3)items.add(new Item(items.size()+1,f[0],"ondevice/"+f[1],f[2]));
         }
+    }
+    private static final String COPY=" · 副本";
+    Project copy(String stem,String title){
+        String base=title+COPY;
+        String name=base;
+        for(int i=2;a.getFileStreamPath(Project.key(name)).exists();i++)name=base+" "+i;
+        return Project.sample(a,stem,name);
     }
     void restore(Project p){
         active=null;
-        for(Item it:items)if(it.title.equals(p.name)){active=it;break;}
+        for(Item it:items)if(it.title.equals(p.name)||p.name.startsWith(it.title+COPY)){active=it;break;}
     }
-    void show(){
+
+    View page(){
         LinearLayout panel=ui.box(true,PANEL);
-        ui.pad(panel,10,10,10,7);
+        ui.pad(panel,10,0,10,0);
+        panel.setFocusableInTouchMode(true);
+        panel.setDescendantFocusability(ViewGroup.FOCUS_BEFORE_DESCENDANTS);
         LinearLayout head=ui.box(false,PANEL);
-        TextView title=ui.label("示例",20,INK,true);
-        ui.pad(title,9,0,0,0);
-        head.addView(title,ui.weight(true,1));
-        TextView gpu=ui.action("设备兼容性  ›",MINT,"",null);
-        head.addView(gpu,ui.params(110,42));
-        panel.addView(head,ui.params(ui.match,44));
+        TextView title=ui.label("示例",17,INK,true);
+        ui.pad(title,5,0,0,0);
+        head.addView(title,ui.params(53,ui.match));
         EditText filter=new EditText(a);
-        filter.setSingleLine();filter.setHint("搜索示例、标签或 API");
-        filter.setTextSize(14);filter.setBackground(ui.round(BG,10));filter.setTextColor(INK);filter.setHintTextColor(MUTED);
-        ui.pad(filter,14,0,8,0);panel.addView(filter,ui.params(ui.match,42));
-        panel.setFocusableInTouchMode(true);panel.requestFocus();
-        ListView list=new ListView(a);list.setDividerHeight(0);
-        AlertDialog d=new AlertDialog.Builder(a).setView(panel).create();
-        gpu.setOnClickListener(v->{d.dismiss();a.capabilities();});
+        filter.setSingleLine();
+        filter.setHint("搜索示例、标签或 API");
+        filter.setTextSize(13.5f);
+        filter.setBackground(ui.round(BG,9));
+        filter.setTextColor(INK);
+        filter.setHintTextColor(MUTED);
+        filter.setImeOptions(EditorInfo.IME_ACTION_SEARCH|EditorInfo.IME_FLAG_NO_EXTRACT_UI|EditorInfo.IME_FLAG_NO_FULLSCREEN);
+        filter.setOnEditorActionListener((v,id,event)->{a.hideKeyboard();return true;});
+        ui.pad(filter,11,0,8,0);
+        head.addView(filter,new LinearLayout.LayoutParams(0,ui.dp(38),1));
+        TextView gpu=ui.action("设备兼容性  ›",MINT,"",v->{a.hideKeyboard();a.capabilities();});
+        gpu.setTextSize(13);
+        head.addView(gpu,ui.params(100,44));
+        head.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->
+            title.setVisibility(r-l<ui.dp(320)?View.GONE:View.VISIBLE));
+        panel.addView(head,ui.params(ui.match,50));
+
+        ListView list=new ListView(a);
+        list.setDividerHeight(0);
+        panel.addView(list,ui.weight(false,1));
         Tags tags=new Tags(a,ui,"examples");
+        List<Item> group=new ArrayList<>();
         BaseAdapter adapter=new BaseAdapter(){
-            public int getCount(){return group.size();}
-            public Item getItem(int i){return group.get(i);}
+            public int getCount(){return Math.max(1,group.size());}
+            public Item getItem(int i){return group.isEmpty()?null:group.get(i);}
             public long getItemId(int i){return i;}
+            public boolean areAllItemsEnabled(){return false;}
+            public boolean isEnabled(int i){return !group.isEmpty();}
             public View getView(int i,View v,ViewGroup parent){
                 Item it=getItem(i);
+                if(it==null){
+                    TextView empty=ui.label("无匹配示例，请修改搜索词或标签",13,MUTED,false);
+                    ui.pad(empty,6,12,0,12);
+                    return empty;
+                }
                 boolean chosen=it==active;
                 LinearLayout row=ui.box(false,PANEL);
                 row.setBackground(ui.touch(chosen?0xff20343e:PANEL,10));
-                ui.pad(row,7,7,8,7);
-                TextView number=ui.label(String.format(Locale.ROOT,"%02d",items.indexOf(it)+1),12,chosen?MINT:LILAC,true);
-                number.setGravity(Gravity.CENTER);number.setTypeface(Typeface.MONOSPACE);
-                row.addView(number,ui.params(34,40));
-                LinearLayout lines=ui.box(true,0x00000000);
-                ui.pad(lines,8,0,3,0);
-                lines.addView(ui.label(it.title,15,chosen?MINT:INK,true),ui.params(ui.match,25));
-                lines.addView(ui.label(it.subtitle,11.8f,MUTED,false),ui.params(ui.match,22));
-                row.addView(lines,new LinearLayout.LayoutParams(0,ui.wrap,1));
+                ui.pad(row,4,6,4,6);
+                TextView number=ui.label(String.format(Locale.ROOT,"%02d",it.number),12,chosen?MINT:LILAC,true);
+                number.setGravity(Gravity.CENTER);
+                number.setTypeface(Typeface.MONOSPACE);
+                row.addView(number,ui.params(32,40));
+                LinearLayout lines=ui.box(true,0);
+                ui.pad(lines,6,0,3,0);
+                lines.addView(ui.label(it.title,15,chosen?MINT:INK,true),ui.params(ui.match,24));
+                lines.addView(ui.label(it.subtitle,11.8f,MUTED,false),ui.params(ui.match,21));
                 String text=tags.display(it.stem);
                 if(!text.isEmpty())lines.addView(ui.label(text,11.5f,MINT,false),ui.params(ui.match,20));
-                row.addView(tags.button(it.stem,it.title),ui.params(48,43));return row;
+                row.addView(lines,new LinearLayout.LayoutParams(0,ui.wrap,1));
+                row.addView(tags.button(it.stem,it.title),ui.params(51,44));
+                return row;
             }
         };
-        list.setAdapter(adapter);
-        list.setOnItemClickListener((parent,v,i,id)->{
-            Item it=group.get(i);d.dismiss();a.example(it.stem,it.title,"");
-        });
-        list.setOnItemLongClickListener((parent,v,i,id)->{
-            Item it=group.get(i);tags.edit(it.stem,it.title);return true;
-        });
         Runnable reload=()->{
             String query=filter.getText().toString().trim().toLowerCase(Locale.ROOT);
             group.clear();
             for(Item item:items)if(tags.matches(item.stem)&&
                 (item.title+" "+item.subtitle+" "+item.stem+" "+tags.display(item.stem)).toLowerCase(Locale.ROOT).contains(query))
                 group.add(item);
-            title.setText(group.isEmpty()?"无匹配示例":group.size()==items.size()?"示例":"示例 · "+group.size());
-            adapter.notifyDataSetChanged();list.setSelection(0);
+            adapter.notifyDataSetChanged();
+            list.setSelection(0);
         };
-        tags.mount(panel,reload);panel.addView(list,new LinearLayout.LayoutParams(ui.match,0,1));
+
+        // Scroll the chips with results to leave room for rows above a landscape keyboard.
+        LinearLayout chips=ui.box(true,PANEL);
+        LinearLayout bar=ui.box(true,PANEL);
+        tags.mount(bar,reload);
+        chips.addView(bar,ui.params(ui.match,43));
+        panel.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+            boolean side=r-l>=ui.dp(670)&&b-t<ui.dp(360);
+            if(side==(bar.getParent()==head))return;
+            if(side){
+                chips.removeView(bar);
+                head.addView(bar,head.indexOfChild(gpu),ui.params(300,43));
+            }else{
+                head.removeView(bar);
+                chips.addView(bar,0,ui.params(ui.match,43));
+            }
+            panel.post(panel::requestLayout);
+        });
+        TextView hint=ui.label("示例只读  ·  点开创建副本，保存后可在工程中找到",12,MUTED,false);
+        ui.pad(hint,5,0,0,0);
+        chips.addView(hint,ui.params(ui.match,27));
+        list.addHeaderView(chips,null,false);
+        list.setAdapter(adapter);
+        list.setOnItemClickListener((parent,v,i,id)->{
+            if(parent.getItemAtPosition(i) instanceof Item it)a.example(it.stem,it.title,"");
+        });
+        list.setOnItemLongClickListener((parent,v,i,id)->{
+            if(!(parent.getItemAtPosition(i) instanceof Item it))return false;
+            a.hideKeyboard();
+            tags.edit(it.stem,it.title);
+            return true;
+        });
+        list.setOnScrollListener(new AbsListView.OnScrollListener(){
+            public void onScrollStateChanged(AbsListView view,int state){
+                if(state==SCROLL_STATE_TOUCH_SCROLL&&filter.hasFocus())a.hideKeyboard();
+            }
+            public void onScroll(AbsListView view,int first,int visible,int total){}
+        });
         reload.run();
         filter.addTextChangedListener(new TextWatcher(){
             public void beforeTextChanged(CharSequence s,int start,int count,int after){}
             public void onTextChanged(CharSequence s,int start,int before,int count){}
             public void afterTextChanged(Editable e){reload.run();}
         });
-        d.show();
-        Window w=d.getWindow();
-        w.setBackgroundDrawable(ui.round(PANEL,19));
-        w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        w.setLayout(Math.min(ui.dp(525),ui.root.getWidth()-ui.dp(24)),Math.min(ui.dp(690),(int)(ui.root.getHeight()*.87)));
+        return panel;
     }
 }

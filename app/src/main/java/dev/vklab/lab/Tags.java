@@ -9,6 +9,7 @@ import static dev.vklab.lab.StudioUi.*;
 
 /** Personal metadata only. Never serialized with project files, prompts, or logs. */
 final class Tags {
+    private static final String LESSONS="Vulkan 教程", GAMES="小游戏";
     private final StudioActivity host;
     private final StudioUi ui;
     private final SharedPreferences store;
@@ -24,9 +25,23 @@ final class Tags {
         selectionKey="filter:"+collection;
         chips=ui.box(false,PANEL);
         if(!store.contains("catalog")){
-            var edit=store.edit().putStringSet("catalog",Set.of("小游戏"));
+            var edit=store.edit().putStringSet("catalog",Set.of(GAMES));
             for(String id:List.of("neon","vk_run","arcade","target"))
-                edit.putStringSet("item:ondevice/"+id,Set.of("小游戏"));
+                edit.putStringSet("item:ondevice/"+id,Set.of(GAMES));
+            edit.apply();
+        }
+        // Merge once for existing installations. Respect later user renames and removals.
+        if(!store.contains("lessons-v1")){
+            var catalog=new HashSet<>(values("catalog"));
+            String tag=catalog.stream().filter(LESSONS::equalsIgnoreCase).findFirst().orElse(LESSONS);
+            catalog.add(tag);
+            var edit=store.edit().putStringSet("catalog",catalog).putStringSet("lessons-v1",Set.of());
+            for(int i=1;i<=13;i++){
+                String key=String.format(Locale.ROOT,"item:ondevice/lesson%02d",i);
+                var labels=new HashSet<>(values(key));
+                labels.add(tag);
+                edit.putStringSet(key,labels);
+            }
             edit.apply();
         }
         selected.addAll(values(selectionKey));
@@ -68,6 +83,10 @@ final class Tags {
         TextView t=ui.action(all?"全部":"#"+name,active?MINT:MUTED,"",v->{
             if(all)selected.clear();
             else if(!selected.add(name))selected.remove(name);
+            else if(selectionKey.equals("filter:examples")){
+                if(name.equalsIgnoreCase(LESSONS))selected.remove(GAMES);
+                if(name.equals(GAMES))selected.removeIf(LESSONS::equalsIgnoreCase);
+            }
             refresh();
         });
         if(!all)t.setOnLongClickListener(v->{manage(name);return true;});

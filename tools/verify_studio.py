@@ -12,7 +12,7 @@ from zipfile import ZipFile
 from PIL import Image
 
 root = Path(__file__).resolve().parents[1]
-dest = root / 'dist/VulkanStudio-0.7'
+dest = root / 'dist/VulkanStudio-0.8'
 qa = dest / 'qa'
 qa.mkdir(exist_ok=True, parents=True)
 lab = 'dev.vklab.lab'
@@ -128,6 +128,9 @@ if __name__ == '__main__':
         share('Edited.vkstudio', export())
     elif task == 'record':
         record(sys.argv[2])
+    elif task == 'flood':
+        code = '#include <cstdio>\n#include <unistd.h>\nint main(){for(int i=0;i<700;i++) printf("%099d\\n",i);for(int i=1;;++i){printf("NEXT %d\\n",i);usleep(500000);}}\n'
+        share('Flood.vkstudio', json.dumps(dict(version=1, name='Log reset', mode='cpp', files={'main.cpp':code})).encode())
     elif task == 'timer':
         code = '#include <cstdio>\n#include <unistd.h>\nint main(){for(int i=1;;++i){printf("TICK %d\\n",i);usleep(500000);}}\n'
         share('Counter.vkstudio', json.dumps(dict(version=1, name='Timer', mode='cpp', files={'main.cpp':code})).encode())

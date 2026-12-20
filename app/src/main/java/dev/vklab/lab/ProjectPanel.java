@@ -1,6 +1,6 @@
 package dev.vklab.lab;
 
-import android.app.AlertDialog;
+import android.view.View;
 import android.widget.*;
 import java.io.File;
 import java.util.*;
@@ -10,97 +10,161 @@ import static dev.vklab.lab.StudioUi.*;
 final class ProjectPanel {
     private final StudioActivity a;
     private final StudioUi ui;
-    private final AlertDialog dialog;
-    private final LinearLayout panel;
+
     ProjectPanel(StudioActivity host,StudioUi ui){
         a=host;
         this.ui=ui;
-        panel=ui.box(true,PANEL);
-        ui.pad(panel,15,13,15,10);
-        ScrollView scroll=new ScrollView(a);
-        scroll.addView(panel);
-        dialog=new AlertDialog.Builder(a).setView(scroll).create();
     }
     private TextView button(String text,String icon,int color,Runnable action){
-        return ui.action(text,color,icon,v->{dialog.dismiss();action.run();});
+        return ui.action(text,color,icon,v->action.run());
     }
     private String describe(Project p){
-        String type=p.onDevice()?"C++17":"旧版源码";
-        return type+"  ·  "+p.files.size()+" 个文件";
+        return (p.onDevice()?"C++17":"旧版源码")+"  ·  "+p.files.size()+" 个文件";
     }
-    void show(){
-        Project active=a.current().copy();
+
+    View page(){
+        LinearLayout page=ui.box(true,PANEL);
+        ui.pad(page,12,0,12,0);
         LinearLayout head=ui.box(false,PANEL);
-        TextView title=ui.label("我的工程",20,INK,true);
-        ui.pad(title,6,0,0,0);
+        TextView title=ui.label("我的工程",18,INK,true);
+        ui.pad(title,5,0,0,0);
         head.addView(title,ui.weight(true,1));
         head.addView(button("导入","",LILAC,a::pick),ui.params(62,44));
         TextView create=button("＋ 新建","",0xff0e2a26,a::newProject);
-        create.setBackground(ui.touch(MINT,10));
-        head.addView(create,ui.params(79,37));
-        panel.addView(head,ui.params(ui.match,48));
-        panel.addView(new Space(a),ui.params(1,9));
+        create.setBackground(ui.touch(MINT,9));
+        head.addView(create,ui.params(79,35));
+        page.addView(head,ui.params(ui.match,48));
 
+        ScrollView scroll=new ScrollView(a);
+        LinearLayout content=ui.box(true,PANEL);
+        ui.pad(content,0,2,0,10);
+        scroll.addView(content,new ScrollView.LayoutParams(ui.match,ui.wrap));
+        page.addView(scroll,ui.weight(false,1));
+        SavedList saved=new SavedList();
+        Project active=a.current().copy();
         LinearLayout current=ui.box(true,0);
-        current.setBackground(ui.round(0xff202e40,13));
-        ui.pad(current,12,10,12,8);
-        current.addView(ui.label("正在编辑",12,MINT,true),ui.params(ui.match,22));
-        current.addView(ui.label(active.name,17,INK,true),ui.params(ui.match,30));
-        current.addView(ui.label(describe(active),12,MUTED,false),ui.params(ui.match,23));
+        current.setBackground(ui.round(0xff202e40,12));
+        ui.pad(current,10,6,10,6);
+        LinearLayout meta=ui.box(false,0);
+        meta.addView(ui.label("正在编辑",12,MINT,true),ui.weight(true,1));
+        meta.addView(ui.label(describe(active),12,MUTED,false),ui.params(ui.wrap,22));
+        current.addView(meta,ui.params(ui.match,22));
+        current.addView(ui.label(active.name,16,INK,true),ui.params(ui.match,27));
         LinearLayout actions=ui.box(false,0);
-        actions.addView(button("保存","save",INK,a::save),ui.weight(true,1));
+        actions.addView(button("保存","save",INK,()->{a.save();saved.refresh();}),ui.weight(true,1));
         actions.addView(button("另存为","",LILAC,()->a.named(null)),ui.weight(true,1));
         TextView share=button("分享","share",MINT,()->a.share(active,true));
-        share.setBackground(ui.touch(0xff23454b,10));
+        share.setBackground(ui.touch(0xff23454b,9));
         actions.addView(share,ui.weight(true,1));
-        current.addView(new Space(a),ui.params(1,5));
         current.addView(actions,ui.params(ui.match,40));
-        panel.addView(current,ui.params(ui.match,ui.wrap));
-        TextView section=ui.label("本地工程",13,LILAC,true);
-        ui.pad(section,6,7,0,0);
-        panel.addView(section,ui.params(ui.match,43));
-        File[] files=a.getFilesDir().listFiles(f->f.getName().matches("saved-[a-f0-9]{64}\\.json"));
-        List<Project> savedItems=new ArrayList<>();
-        if(files!=null){
-            Arrays.sort(files,Comparator.comparingLong(File::lastModified).reversed());
-            for(File file:files){
-                Project saved=Project.load(a,file.getName());
-                if(saved==null)continue;
-                savedItems.add(saved);
+        content.addView(current,ui.params(ui.match,ui.wrap));
+        LinearLayout section=ui.box(false,PANEL);
+        ui.pad(section,5,4,0,0);
+        section.addView(ui.label("本地工程",13,LILAC,true),ui.weight(true,1));
+        if(a.getFileStreamPath("before.json").isFile()){
+            TextView restore=button("恢复上一个工作区","",MUTED,a::restoreWorkspace);
+            restore.setTextSize(12);
+            section.addView(restore,ui.params(122,38));
+        }
+        content.addView(section,ui.params(ui.match,42));
+        saved.tags.mount(content,saved::display);
+        content.addView(saved.rows,ui.params(ui.match,ui.wrap));
+        // Use the available width to keep the saved projects in sight on short screens.
+        LinearLayout left=ui.box(true,PANEL);
+        ui.pad(left,0,0,12,0);
+        page.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+            boolean side=r-l>=ui.dp(640)&&b-t>=ui.dp(154)&&b-t<ui.dp(350);
+            if(side==(left.getParent()==page))return;
+            if(side){
+                page.removeView(head);
+                content.removeView(current);
+                page.setOrientation(LinearLayout.HORIZONTAL);
+                page.addView(left,0,ui.params(302,ui.match));
+                left.addView(head,ui.params(ui.match,48));
+                left.addView(current,ui.params(ui.match,ui.wrap));
+            }else{
+                left.removeAllViews();
+                page.removeView(left);
+                page.setOrientation(LinearLayout.VERTICAL);
+                page.addView(head,0,ui.params(ui.match,48));
+                content.addView(current,0,ui.params(ui.match,ui.wrap));
+            }
+            scroll.setLayoutParams(ui.weight(side,1));
+            page.post(page::requestLayout);
+        });
+        page.addOnAttachStateChangeListener(saved);
+        return page;
+    }
+
+    // Keep only metadata between taps. A single saved file can contain several MiB of assets.
+    private record Saved(String key,String name,String description){}
+    private final class SavedList implements View.OnAttachStateChangeListener {
+        final LinearLayout rows=ui.box(true,PANEL);
+        final Tags tags=new Tags(a,ui,"projects");
+        List<Saved> items;
+        Thread reader;
+
+        @Override public void onViewAttachedToWindow(View view){refresh();}
+        @Override public void onViewDetachedFromWindow(View view){
+            if(reader!=null)reader.interrupt();
+            reader=null;
+        }
+        void refresh(){
+            if(reader!=null)reader.interrupt();
+            if(items==null)display();
+            reader=new Thread(()->{
+                Thread self=Thread.currentThread();
+                File[] files=a.getFilesDir().listFiles(f->f.getName().matches("saved-[a-f0-9]{64}\\.json"));
+                List<Saved> result=new ArrayList<>();
+                if(files!=null){
+                    Arrays.sort(files,Comparator.comparingLong(File::lastModified).reversed());
+                    for(File file:files){
+                        if(self.isInterrupted())return;
+                        Project p=Project.load(a,file.getName());
+                        if(p!=null)result.add(new Saved(file.getName(),p.name,describe(p)));
+                    }
+                }
+                rows.post(()->{
+                    if(reader!=self||!rows.isAttachedToWindow())return;
+                    reader=null;
+                    items=result;
+                    display();
+                });
+            },"Studio-Projects");
+            reader.start();
+        }
+        void display(){
+            rows.removeAllViews();
+            if(items!=null)for(Saved saved:items)if(tags.matches(saved.key))addProject(saved);
+            if(rows.getChildCount()==0){
+                String text=items==null?"正在读取工程…":items.isEmpty()?"保存后的工程会列在这里":"没有匹配工程，点「全部」清除筛选";
+                TextView empty=ui.label(text,13,MUTED,false);
+                ui.pad(empty,5,0,0,5);
+                rows.addView(empty,ui.params(ui.match,39));
             }
         }
-        Tags tags=new Tags(a,ui,"projects");
-        LinearLayout rows=ui.box(true,PANEL);
-        Runnable reload=()->{
-            rows.removeAllViews();
-            for(Project saved:savedItems)if(tags.matches(saved.key()))addProject(saved,rows,tags);
-            if(rows.getChildCount()==0){
-                TextView empty=ui.label(savedItems.isEmpty()?"保存后的工程会列在这里":"没有匹配工程，点「全部」清除筛选",13,MUTED,false);
-                ui.pad(empty,6,0,0,5);rows.addView(empty,ui.params(ui.match,35));
-            }
-        };
-        tags.mount(panel,reload);panel.addView(rows,ui.params(ui.match,ui.wrap));reload.run();
-        if(a.getFileStreamPath("before.json").isFile())
-            panel.addView(button("恢复上一个工作区","",MUTED,a::restoreWorkspace),ui.params(ui.match,46));
-        dialog.show();
-        dialog.getWindow().setBackgroundDrawable(ui.round(PANEL,18));
-        dialog.getWindow().setLayout(Math.min(ui.dp(460),ui.root.getWidth()-ui.dp(28)),ui.wrap);
-    }
-    private void addProject(Project saved,LinearLayout rows,Tags tags){
-        LinearLayout row=ui.box(false,PANEL);
-        LinearLayout name=ui.box(true,PANEL);
-        ui.pad(name,7,6,6,6);
-        name.setBackground(ui.touch(PANEL,9));
-        name.addView(ui.label(saved.name,15,INK,true),ui.params(ui.match,26));
-        name.addView(ui.label(tags.display(saved.key()).isEmpty()?describe(saved):tags.display(saved.key()),12,MUTED,false),ui.params(ui.match,21));
-        name.setOnClickListener(v->{dialog.dismiss();a.open(saved);});
-        name.setOnLongClickListener(v->{tags.edit(saved.key(),saved.name);return true;});
-        name.setContentDescription("打开 "+saved.name);
-        row.addView(name,ui.weight(true,1));
-        TextView share=button("分享","share",LILAC,()->a.share(saved,false));
-        share.setContentDescription("分享 "+saved.name);
-        row.addView(tags.button(saved.key(),saved.name),ui.params(52,46));
-        row.addView(share,ui.params(69,46));
-        rows.addView(row,ui.params(ui.match,60));
+        void use(Saved item,boolean share){
+            Project p=Project.load(a,item.key);
+            if(p==null){a.hint("无法读取工程 · "+item.name);refresh();return;}
+            if(share)a.share(p,false);else a.open(p);
+        }
+        void addProject(Saved item){
+            LinearLayout row=ui.box(false,PANEL);
+            LinearLayout name=ui.box(true,PANEL);
+            ui.pad(name,5,5,6,5);
+            name.setBackground(ui.touch(PANEL,9));
+            name.addView(ui.label(item.name,15,INK,true),ui.params(ui.match,25));
+            String labels=tags.display(item.key);
+            name.addView(ui.label(labels.isEmpty()?item.description:labels,12,MUTED,false),ui.params(ui.match,21));
+            name.setOnClickListener(v->use(item,false));
+            name.setOnLongClickListener(v->{tags.edit(item.key,item.name);return true;});
+            name.setContentDescription("打开 "+item.name);
+            row.addView(name,ui.weight(true,1));
+            TextView share=button("分享","share",LILAC,()->use(item,true));
+            share.setContentDescription("分享 "+item.name);
+            row.addView(tags.button(item.key,item.name),ui.params(52,46));
+            row.addView(share,ui.params(69,46));
+            rows.addView(row,ui.params(ui.match,56));
+        }
     }
 }
