@@ -1,4 +1,4 @@
-// 纹理立方体 · 在画面里拖动旋转。修改 mesh.cpp 的圆角或 main.frag 的方向光后重跑。
+// 纹理立方体 · 在画面里拖动旋转。修改 src/mesh.cpp 的圆角或 shaders/main.frag 的方向光后重跑。
 // 宿主只提供窗口、输入和资源数据。全部 Vulkan 对象、同步与绘制都在这里。
 #ifndef VK_USE_PLATFORM_ANDROID_KHR
 #define VK_USE_PLATFORM_ANDROID_KHR
@@ -10,11 +10,11 @@
 #include <string.h>
 #include <time.h>
 #include <cmath>
-#include "mesh.hpp"
+#include "src/mesh.hpp"
 #include "studio_assets.hpp"
 
 namespace {
-constexpr double duration = 30.0;
+constexpr double duration = 0.0; // 0 表示持续运行，也可指定秒数
 constexpr float spin = -0.32f;      // 每秒旋转的弧度
 constexpr float focal = 2.9f;       // 增大可拉近立方体
 constexpr uint64_t timeout = 3000000000ULL;
@@ -250,9 +250,9 @@ struct Cube {
                      mesh.vertices.size() * sizeof(Vertex)));
         CHECK(buffer(indices, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, mesh.indices.data(),
                      indexCount * sizeof(uint16_t)));
-        VkExtent2D pixels{studio::texture_png_width, studio::texture_png_height};
-        CHECK(buffer(staging, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, studio::texture_png,
-                     sizeof(studio::texture_png)));
+        VkExtent2D pixels{studio::assets_images_texture_png_width, studio::assets_images_texture_png_height};
+        CHECK(buffer(staging, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, studio::assets_images_texture_png,
+                     sizeof(studio::assets_images_texture_png)));
         CHECK(image(texture, pixels, VK_FORMAT_R8G8B8A8_UNORM,
                     VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                     VK_IMAGE_ASPECT_COLOR_BIT));
@@ -332,11 +332,11 @@ struct Cube {
         li.pPushConstantRanges = &range;
         CHECK(vkCreatePipelineLayout(device, &li, nullptr, &layout));
         VkShaderModuleCreateInfo sh{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-        sh.codeSize = sizeof(studio::main_vert);
-        sh.pCode = studio::main_vert;
+        sh.codeSize = sizeof(studio::shaders_main_vert);
+        sh.pCode = studio::shaders_main_vert;
         CHECK(vkCreateShaderModule(device, &sh, nullptr, &vert));
-        sh.codeSize = sizeof(studio::main_frag);
-        sh.pCode = studio::main_frag;
+        sh.codeSize = sizeof(studio::shaders_main_frag);
+        sh.pCode = studio::shaders_main_frag;
         CHECK(vkCreateShaderModule(device, &sh, nullptr, &frag));
         return 0;
     }
@@ -589,7 +589,7 @@ struct Cube {
         double start = now(), previous = start;
         bool dragging = false, logged = false;
         float lastX = 0, lastY = 0;
-        while (now() - start < duration) {
+        while (duration <= 0 || now() - start < duration) {
             double t = now();
             auto point = studio::touch();
             if (point.down) {

@@ -9,6 +9,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.FileVisitResult;
+import java.nio.file.InvalidPathException;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.LinkOption;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -16,6 +18,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.TreeSet;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -26,13 +29,16 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 /** One instance per build. Only APK-installed tools are started as processes. */
 final class LocalClang {
     private final Context context;
-    private final Path work;
+    private final Path work, sources, headers;
+    private int commandIndex;
     private volatile boolean cancelled;
     private volatile Process active;
 
     LocalClang(Context context) {
         this.context = context.getApplicationContext();
         work = this.context.getFilesDir().toPath().resolve("native-build");
+        sources = work.resolve("project");
+        headers = work.resolve("headers");
     }
 
     void cancel() {
@@ -55,6 +61,14 @@ final class LocalClang {
                 throw new IOException("请先迁移旧版源码");
             project.check();
             resetDirectory();
+            Files.createDirectory(sources);
+            Files.createDirectory(headers);
+            // check() adds every implicit parent. Sorted prefixes create parents first, even
+            // for empty folders. CREATE_NEW below never overwrites an existing file or link.
+            for (String folder : new TreeSet<>(project.folders)) {
+                check();
+                Files.createDirectory(sourcePath(folder));
+            }
             Path elf = work.resolve("libstudio_user.so");
             ArrayList<String> units = new ArrayList<>();
             for (var entry : project.files.entrySet()) {
@@ -62,13 +76,13 @@ final class LocalClang {
                 String file = entry.getKey();
                 // Keep compiler arguments and generated names separate from project filenames.
                 if (!Project.deviceFileName(file)) throw new IOException("文件名无效 · " + file);
-                if (NativeAssets.image(file)) continue;
-                Files.write(work.resolve(file), entry.getValue().toString().getBytes(UTF_8));
+                if (Project.binaryFile(file)) continue;
+                Files.write(sourcePath(file), entry.getValue().getBytes(UTF_8), StandardOpenOption.CREATE_NEW);
                 if (file.matches(".*[.](cpp|cc|cxx)")) units.add(file);
             }
             if (units.isEmpty()) throw new IOException("工程需要 C++ 源文件");
             try (InputStream input = context.getAssets().open("toolchain/studio_input.hpp")) {
-                Files.copy(input, work.resolve("studio_input.hpp"));
+                Files.copy(input, headers.resolve("studio_input.hpp"));
             }
             String machine = System.getProperty("os.arch", "");
             boolean arm = machine.equals("aarch64") || machine.equals("arm64");
@@ -77,26 +91,37 @@ final class LocalClang {
             String abi = arm ? "arm64-v8a" : "x86_64";
             String triple = (arm ? "aarch64" : "x86_64") + "-linux-android";
             log.accept("C++17 · " + abi + " · NDK API 35 · uid=" + android.os.Process.myUid()
-                    + "\nmain.cpp SHA-256 " + sha256(work.resolve("main.cpp")) + "\n");
-            boolean assets = NativeAssets.generate(work, project.files, log, this::check);
+                    + "\nmain.cpp SHA-256 " + sha256(sources.resolve(Project.ENTRY)) + "\n");
+            boolean assets = NativeAssets.generate(work, headers, project.files, log, this::check);
             Path sdk = prepareSdk(log);
             String inc = sdk.resolve("include").toString();
             String libs = sdk.resolve("lib/" + abi).toString();
             String target = "--target=" + triple + "35";
             ArrayList<String> objects = new ArrayList<>();
+            try(InputStream in=context.getAssets().open("toolchain/studio_pause.c")){
+                Files.copy(in,work.resolve("studio_pause.c"));
+            }
+            run(work,log,"Clang lifecycle","libclang-tool.so",target,"--sysroot="+sdk,
+                "-resource-dir",sdk.toString(),"-O2","-fPIC","-nostdinc","-isystem",sdk+"/builtin",
+                "-isystem",inc+"/"+triple,"-isystem",inc,"-c","studio_pause.c","-o","lifecycle.o");
+            objects.add("lifecycle.o");
             for (String file : units) {
-                String object = file + ".o";
-                run(log, "Clang " + file, "libclang-tool.so",
+                String object = "unit-" + objects.size() + ".o";
+                // Resolve quoted includes beside the current file, then from the project root.
+                // Keep the compiler's working directory here so diagnostics use project paths.
+                run(sources, log, "Clang " + file, "libclang-tool.so",
                         "--driver-mode=g++", target, "--sysroot=" + sdk,
                         "-resource-dir", sdk.toString(), "-std=c++17", "-O1", "-fPIC",
+                        "-fsanitize-coverage=trace-pc,no-prune",
                         "-fno-color-diagnostics", "-ferror-limit=12", "-nostdinc",
-                        "-iquote", ".", "-isystem", inc + "/c++/v1", "-isystem", sdk + "/builtin",
+                        "-iquote", ".", "-iquote", headers.toString(), "-I", "include",
+                        "-isystem", inc + "/c++/v1", "-isystem", sdk + "/builtin",
                         "-isystem", inc + "/" + triple, "-isystem", inc,
-                        "-c", file, "-o", object);
+                        "-c", file, "-o", work.resolve(object).toString());
                 objects.add(object);
             }
             if (assets) {
-                run(log, "Clang assets", "libclang-tool.so", "--driver-mode=g++", target,
+                run(work, log, "Clang assets", "libclang-tool.so", "--driver-mode=g++", target,
                         "-x", "assembler", "-c", "studio-assets.s", "-o", "studio-assets.o");
                 objects.add("studio-assets.o");
             }
@@ -110,12 +135,30 @@ final class LocalClang {
                     "--start-group", "-lc++_static", "-lc++abi", libs + "/builtins.a",
                     "-lunwind", "-latomic", "-lcompiler_rt-extras", "--end-group",
                     "-lm", "-ldl", "-lc", libs + "/crtend_so.o");
-            run(log, "LLD", "liblld-tool.so", link.toArray(new String[0]));
+            run(work, log, "LLD", "liblld-tool.so", link.toArray(new String[0]));
             Os.chmod(elf.toString(), 0444);
             log.accept("ELF " + Files.size(elf) + " B · SHA-256 " + sha256(elf) + "\n");
             check();
             return elf.toFile();
         }
+    }
+
+    private Path sourcePath(String name) throws IOException {
+        Path path = sources.resolve(name);
+        if (!path.startsWith(sources) || !path.equals(path.normalize()))
+            throw new IOException("无效工程路径 · " + name);
+        return path;
+    }
+
+    // Clang can report ./src/../include/a.hpp. Never guess by basename: it may occur twice.
+    String diagnosticPath(String reported) {
+        try {
+            Path file = sources.resolve(reported).normalize();
+            if (file.startsWith(sources)) return sources.relativize(file).toString();
+        } catch (InvalidPathException ignored) {
+            // A #line directive can provide arbitrary text instead of a file path.
+        }
+        return null;
     }
 
     private void resetDirectory() throws IOException {
@@ -166,7 +209,7 @@ final class LocalClang {
         return sdk;
     }
 
-    private void run(Consumer<String> log, String stage, String tool, String... args)
+    private void run(Path cwd, Consumer<String> log, String stage, String tool, String... args)
             throws IOException, InterruptedException {
         check();
         long start = SystemClock.elapsedRealtime();
@@ -174,8 +217,8 @@ final class LocalClang {
         ArrayList<String> command = new ArrayList<>();
         command.add(bin.getAbsolutePath());
         Collections.addAll(command, args);
-        Path diagnostics = work.resolve(stage + ".log");
-        ProcessBuilder builder = new ProcessBuilder(command).directory(work.toFile())
+        Path diagnostics = work.resolve("command-" + (++commandIndex) + ".log");
+        ProcessBuilder builder = new ProcessBuilder(command).directory(cwd.toFile())
                 .redirectErrorStream(true).redirectOutput(diagnostics.toFile());
         builder.environment().put("TMPDIR", work.toString());
         log.accept(stage + "…\n");

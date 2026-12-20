@@ -12,19 +12,27 @@ import static dev.vklab.lab.Protocol.*;
 
 final class Project {
     static final String ENTRY="main.cpp", VERT="main.vert", FRAG="main.frag";
-    static final int ARCHIVE_LIMIT=5*1024*1024, ZIP_LIMIT=2*1024*1024, IMAGE_LIMIT=1024*1024;
+    // JSON can escape every '/' in Base64. Bound both the ZIP itself and its inflated data.
+    static final int ARCHIVE_LIMIT=28*1024*1024, ZIP_LIMIT=12*1024*1024;
+    static final int IMAGE_LIMIT=1024*1024, MODEL_LIMIT=8*1024*1024;
+    private static final int MAX_FILES=32, MAX_FOLDERS=256, MAX_DEPTH=8;
     static final List<String> NATIVE=List.of("device.hpp",ENTRY,"triangle.vert","triangle.frag","CMakeLists.txt",
         "AndroidManifest.xml","build.gradle","settings.gradle","gradle.properties","README.md");
     private static final List<String> WRAPPER=List.of("gradlew","gradlew.bat","gradle/wrapper/gradle-wrapper.jar",
         "gradle/wrapper/gradle-wrapper.properties");
     final String name,mode;
     final LinkedHashMap<String,String> files;
+    final LinkedHashSet<String> folders;
     Project(String name,String mode,Map<String,String> files){
+        this(name,mode,files,List.of());
+    }
+    Project(String name,String mode,Map<String,String> files,Collection<String> folders){
         this.name=name;
         this.mode=Set.of("console","vulkan","cpp").contains(mode)?"cpp":mode;
         this.files=new LinkedHashMap<>(files);
+        this.folders=new LinkedHashSet<>(folders);
     }
-    Project copy(){return new Project(name,mode,files);}
+    Project copy(){return new Project(name,mode,files,folders);}
     boolean onDevice(){return "cpp".equals(mode);}
     // A window is needed only for the Android entry point. Ignore examples in comments and strings.
     private static final java.util.regex.Pattern COMMENTS=java.util.regex.Pattern.compile(
@@ -39,17 +47,81 @@ final class Project {
         }
         return false;
     }
-    static boolean imageFile(String n){return n.endsWith(".png")||n.endsWith(".jpg")||n.endsWith(".jpeg");}
-    static boolean deviceFileName(String n){
-        return n.length()<=64&&!n.contains("..")&&!n.equals("studio.hpp")&&!n.matches("studio_.*[.](h|hh|hpp)")&&
-            n.matches("[A-Za-z0-9_][A-Za-z0-9_.-]*[.](cpp|cc|cxx|h|hh|hpp|vert|frag|comp|png|jpg|jpeg)");
+    static boolean imageFile(String path){
+        String p=path.toLowerCase(Locale.ROOT);
+        return p.endsWith(".png")||p.endsWith(".jpg")||p.endsWith(".jpeg");
+    }
+    static boolean modelFile(String path){
+        String p=path.toLowerCase(Locale.ROOT);
+        return p.endsWith(".glb")||p.endsWith(".gltf")||p.endsWith(".bin")||p.endsWith(".ktx")||p.endsWith(".ktx2");
+    }
+    static boolean binaryFile(String path){return imageFile(path)||modelFile(path);}
+
+    // Slash-delimited relative paths only. Directories and model names allow Chinese characters.
+    private static boolean segment(String s){
+        if(s.isEmpty()||s.length()>64||s.contains("..")||s.endsWith(".")||s.endsWith(" "))return false;
+        String lower=s.toLowerCase(Locale.ROOT);
+        if(lower.equals("project.json")||lower.equals("studio.hpp")||lower.matches("studio_.*[.](h|hh|hpp)"))
+            return false;
+        return s.matches("[a-zA-Z0-9_\u3400-\u9fff][a-zA-Z0-9_\u3400-\u9fff. -]*");
+    }
+    static boolean folderName(String path){
+        if(path==null||path.isEmpty()||path.length()>200)return false;
+        String[] parts=path.split("/",-1);
+        if(parts.length>MAX_DEPTH)return false;
+        for(String s:parts)if(!segment(s))return false;
+        return true;
+    }
+    static boolean deviceFileName(String path){
+        if(path==null||path.isEmpty()||path.length()>200)return false;
+        int slash=path.lastIndexOf('/');
+        if(slash>=0&&!folderName(path.substring(0,slash)))return false;
+        String file=path.substring(slash+1);
+        return segment(file)&&(modelFile(file)||
+            file.matches("[A-Za-z0-9_][A-Za-z0-9_.-]*[.](cpp|cc|cxx|h|hh|hpp|vert|frag|comp|(?i:png|jpg|jpeg))"));
+    }
+    static String assetSymbol(String path){
+        StringBuilder id=new StringBuilder();
+        if(Character.isDigit(path.charAt(0)))id.append("asset_");
+        for(int i=0;i<path.length();i++){
+            char c=path.charAt(i);
+            if(c>127)id.append('u').append(Integer.toHexString(c));
+            else id.append(Character.isLetterOrDigit(c)?c:'_');
+        }
+        return id.toString();
+    }
+    private static void addParents(Set<String> dirs,String path){
+        for(int i=path.indexOf('/');i>=0;i=path.indexOf('/',i+1))dirs.add(path.substring(0,i));
+    }
+    // Include implicit parents, and catch file/directory collisions independently of import order.
+    private void checkFolders()throws IOException{
+        if(folders.size()>MAX_FOLDERS)throw new IOException("文件夹最多 "+MAX_FOLDERS+" 个");
+        LinkedHashSet<String> all=new LinkedHashSet<>();
+        for(String path:folders){
+            if(!folderName(path))throw new IOException("无效的文件夹路径 · "+path);
+            addParents(all,path);
+            all.add(path);
+        }
+        for(String file:files.keySet())addParents(all,file);
+        if(all.size()>MAX_FOLDERS)throw new IOException("文件夹最多 "+MAX_FOLDERS+" 个");
+        for(String dir:all)if(files.containsKey(dir))throw new IOException("路径同时用作文件和目录 · "+dir);
+        if(!all.equals(folders)){folders.clear();folders.addAll(all);}
     }
     String source(){return files.get(ENTRY);}
     String key(){return "saved-"+hash(name)+".json";}
-    String id(){return hash(new JSONObject(new TreeMap<>(files)).toString()+mode);}
-    JSONObject json(){return obj("name",name,"mode",mode,"files",new JSONObject(files));}
+    String id(){
+        var sorted=new TreeMap<>(files);
+        // Avoid quoting multi-megabyte models when obtaining the current revision.
+        sorted.replaceAll((path,data)->modelFile(path)?hash(data):data);
+        String dirs=folders.isEmpty()?"":new JSONArray(new TreeSet<>(folders)).toString();
+        return hash(new JSONObject(sorted).toString()+mode+dirs);
+    }
+    JSONObject json(){
+        return obj("name",name,"mode",mode,"files",new JSONObject(files),"folders",new JSONArray(folders));
+    }
     JSONObject shareData(){
-        return obj("format","vkstudio","version",1,"name",name,"mode",mode,"files",new JSONObject(files));
+        return obj("format","vkstudio","version",1,"name",name,"mode",mode,
+            "files",new JSONObject(files),"folders",new JSONArray(folders));
     }
     static String asset(Context c,String filename) {
         try(InputStream in=c.getAssets().open(filename)){return new String(in.readAllBytes(),UTF_8);}
@@ -59,48 +131,67 @@ final class Project {
         var files=new LinkedHashMap<String,String>();
         try{
             files.put(ENTRY,asset(c,stem+"/"+ENTRY));
-            String[] entries=c.getAssets().list(stem);
-            if(entries==null)throw new IOException(stem);
-            for(String n:entries){
-                if(n.equals(ENTRY))continue;
-                try(InputStream in=c.getAssets().open(stem+"/"+n)){
-                    byte[] b=in.readAllBytes();
-                    files.put(n,imageFile(n)?Base64.getEncoder().encodeToString(b):text(b));
-                }
-            }
+            sampleFiles(c,stem,"",files);
             return new Project(label,"cpp",files).check();
         }catch(IOException e){throw new IllegalStateException(stem,e);}
+    }
+    private static void sampleFiles(Context c,String stem,String prefix,Map<String,String> files)throws IOException{
+        String[] entries=c.getAssets().list(stem);
+        if(entries==null)throw new IOException(stem);
+        for(String name:entries){
+            String path=prefix+name;
+            if(path.equals(ENTRY))continue;
+            String asset=stem+"/"+name;
+            String[] children=c.getAssets().list(asset);
+            if(children!=null&&children.length>0){
+                if(!folderName(path))throw new IOException(path);
+                sampleFiles(c,asset,path+"/",files);
+            }else try(InputStream in=c.getAssets().open(asset)){
+                byte[] b=in.readAllBytes();
+                files.put(path,binaryFile(path)?Base64.getEncoder().encodeToString(b):text(b));
+            }
+        }
     }
     static boolean validFile(String f) {
         return f.length()<=64&&!f.contains("..")&&!f.equals("studio.hpp")&&
             f.matches("[A-Za-z0-9_][A-Za-z0-9_.-]*[.](cpp|cc|cxx|h|hh|hpp)");
+    }
+    static byte[] decodeBinary(String path,String data,int limit)throws IOException{
+        if(data.length()>4*((limit+2)/3))throw new IOException("资源超过大小限制 · "+path);
+        try{
+            byte[] bytes=Base64.getDecoder().decode(data);
+            if(bytes.length==0||bytes.length>limit)throw new IOException("资源为空或过大 · "+path);
+            return bytes;
+        }catch(IllegalArgumentException e){throw new IOException("资源 Base64 格式无效 · "+path);}
     }
     Project check()throws IOException {
         if(name.isBlank()||name.length()>40||name.matches("(?s).*[\\p{Cntrl}/\\\\].*"))
             throw new IOException("工程名为 1 至 40 字符，不能含路径或控制符");
         if(!onDevice()&&!Set.of("single","course","game","android").contains(mode))
             throw new IOException("未知工程类型");
-        if(!files.containsKey(ENTRY)||files.size()>32)throw new IOException("工程需要 main.cpp，总文件数最多 32");
-        int total=0,pixels=0,imageBytes=0;
+        if(!files.containsKey(ENTRY)||files.size()>MAX_FILES)throw new IOException("工程需要 main.cpp，总文件数最多 32");
+        int total=0,pixels=0,imageBytes=0,modelBytes=0;
         Set<String> symbols=new HashSet<>();
         for(var e:files.entrySet()){
             String n=e.getKey(),s=e.getValue();
+            if(n==null||s==null)throw new IOException("文件名或内容无效");
             if(onDevice()){
                 if(!deviceFileName(n))throw new IOException("不支持的文件名或保留名 · "+n);
-                if(!validFile(n)){
-                    String id=n.replace('.','_').replace('-','_');
-                    if(Character.isDigit(id.charAt(0)))id="asset_"+id;
-                    if(!symbols.add(id))throw new IOException("资源名重复 · "+n);
+                if(binaryFile(n)||n.matches(".*[.](vert|frag|comp)")){
+                    if(!symbols.add(assetSymbol(n)))throw new IOException("资源名重复 · "+n);
+                }
+                if(modelFile(n)){
+                    modelBytes+=decodeBinary(n,s,MODEL_LIMIT).length;
+                    if(modelBytes>MODEL_LIMIT)throw new IOException("模型合计最多 8 MiB");
+                    continue;
                 }
                 if(imageFile(n)){
-                    if(s.length()>1398104)throw new IOException("单张图片最多 1 MiB");
-                    byte[] b;
-                    try{b=Base64.getDecoder().decode(s);}catch(IllegalArgumentException ex){throw new IOException("图片 Base64 格式无效 · "+n);}
-                    if(b.length>IMAGE_LIMIT||(imageBytes+=b.length)>1572864)throw new IOException("单张图片最多 1 MiB，合计最多 1.5 MiB");
+                    byte[] b=decodeBinary(n,s,IMAGE_LIMIT);
+                    if((imageBytes+=b.length)>1572864)throw new IOException("图片合计最多 1.5 MiB");
                     android.graphics.BitmapFactory.Options o=new android.graphics.BitmapFactory.Options();
                     o.inJustDecodeBounds=true;
                     android.graphics.BitmapFactory.decodeByteArray(b,0,b.length,o);
-                    if(!(n.endsWith(".png")?"image/png":"image/jpeg").equals(o.outMimeType)||o.outWidth<1||o.outHeight<1)
+                    if(!(n.toLowerCase(Locale.ROOT).endsWith(".png")?"image/png":"image/jpeg").equals(o.outMimeType)||o.outWidth<1||o.outHeight<1)
                         throw new IOException("图片无效或后缀不符 · "+n);
                     if(o.outWidth>1024||o.outHeight>1024||(pixels+=o.outWidth*o.outHeight)>1500000)
                         throw new IOException("图片单边最多 1024，合计最多 150 万像素");
@@ -109,25 +200,39 @@ final class Project {
             }
             int bytes=s.getBytes(UTF_8).length;
             if(s.indexOf(0)>=0||!UTF_8.newEncoder().canEncode(s))throw new IOException("仅支持 UTF-8 源文件");
-            if(!onDevice()&&!deviceFileName(n)&&!NATIVE.contains(n)&&!validFile(n))throw new IOException("不支持的文件名 · "+n);
+            if(!onDevice()&&!NATIVE.contains(n)&&!validFile(n)&&!(deviceFileName(n)&&!binaryFile(n)))
+                throw new IOException("不支持的旧版文件名 · "+n);
             if(onDevice()||!n.equals(VERT)&&!n.equals(FRAG))total+=bytes;
             else if(bytes>16384)throw new IOException("旧版着色器超过 16 KiB");
         }
         if(total>LIMIT)throw new IOException("工程源码总量超过 256 KiB");
+        checkFolders();
         return this;
+    }
+    private static LinkedHashSet<String> directories(JSONObject data)throws IOException{
+        var dirs=new LinkedHashSet<String>();
+        if(!data.has("folders"))return dirs;
+        JSONArray paths=data.optJSONArray("folders");
+        if(paths==null||paths.length()>MAX_FOLDERS)throw new IOException("folders 需要文件夹路径数组");
+        for(int i=0;i<paths.length();i++){
+            Object value=paths.opt(i);
+            if(!(value instanceof String)||!folderName((String)value)||!dirs.add((String)value))
+                throw new IOException("文件夹路径无效或重复");
+        }
+        return dirs;
     }
     static Project from(JSONObject data)throws IOException{
         var map=new LinkedHashMap<String,String>();
         JSONObject o=data.optJSONObject("files");
         String mode=data.optString("mode","cpp");
-        if(o==null||!o.has(ENTRY)||o.length()>32)throw new IOException("需要 files 和 main.cpp");
+        if(o==null||!o.has(ENTRY)||o.length()>MAX_FILES)throw new IOException("需要 files 和 main.cpp");
         map.put(ENTRY,"");
         for(Iterator<String> it=o.keys();it.hasNext();){
             String key=it.next();
             if(!(o.opt(key) instanceof String))throw new IOException("文件内容必须为文本");
             map.put(key,o.optString(key));
         }
-        return new Project(data.optString("name","新工程"),mode,map).check();
+        return new Project(data.optString("name","新工程"),mode,map,directories(data)).check();
     }
     void store(Context c,String file)throws IOException {
         check();
@@ -143,8 +248,10 @@ final class Project {
         check();
         ByteArrayOutputStream b=new ByteArrayOutputStream();
         try(ZipOutputStream z=new ZipOutputStream(b)){
-            write(z,"project.json",obj("format","vkstudio","version",1,"mode",mode,"name",name).toString().getBytes(UTF_8));
-            for(var e:files.entrySet())write(z,e.getKey(),onDevice()&&imageFile(e.getKey())
+            write(z,"project.json",obj("format","vkstudio","version",1,"mode",mode,"name",name,
+                "folders",new JSONArray(folders)).toString().getBytes(UTF_8));
+            for(String path:folders)write(z,path+"/",new byte[0]);
+            for(var e:files.entrySet())write(z,e.getKey(),binaryFile(e.getKey())
                 ?Base64.getDecoder().decode(e.getValue()):e.getValue().getBytes(UTF_8));
         }
         return b.toByteArray();
@@ -182,27 +289,38 @@ final class Project {
         }
         var map=new LinkedHashMap<String,String>();
         var seen=new HashSet<String>();
+        var dirs=new LinkedHashSet<String>();
         JSONObject manifest=null;
-        if(b.length>ZIP_LIMIT)throw new IOException("ZIP 最大 2 MiB");
+        if(b.length>ZIP_LIMIT)throw new IOException("ZIP 最大 12 MiB");
         int left=ZIP_LIMIT;
         try(ZipInputStream z=new ZipInputStream(new ByteArrayInputStream(b))){
             for(ZipEntry entry;(entry=z.getNextEntry())!=null;){
                 String n=entry.getName();
-                if(!seen.add(n)||seen.size()>37)throw new IOException("文件重复或过多");
+                if(!seen.add(n)||seen.size()>MAX_FOLDERS+MAX_FILES+WRAPPER.size()+1)
+                    throw new IOException("文件重复或过多");
+                if(entry.isDirectory()){
+                    String dir=n.substring(0,n.length()-1);
+                    if(!folderName(dir)||!dirs.add(dir)||dirs.size()>MAX_FOLDERS||z.read()!=-1)
+                        throw new IOException("ZIP 目录无效");
+                    continue;
+                }
                 if(!WRAPPER.contains(n)&&!NATIVE.contains(n)&&!n.equals("project.json")&&
                     !deviceFileName(n)&&!validFile(n))throw new IOException("工程路径或文件类型有误");
-                int cap=imageFile(n)?IMAGE_LIMIT:LIMIT;
+                int cap=imageFile(n)?IMAGE_LIMIT:modelFile(n)?MODEL_LIMIT:LIMIT;
                 byte[] data=z.readNBytes(Math.min(left,cap)+1);
                 if(data.length>cap||(left-=data.length)<0)throw new IOException("工程过大");
                 if(WRAPPER.contains(n))continue;
                 if(n.equals("project.json"))manifest=decode(text(data));
-                else map.put(n,imageFile(n)?Base64.getEncoder().encodeToString(data):text(data));
+                else map.put(n,binaryFile(n)?Base64.getEncoder().encodeToString(data):
+                    UTF_8.newDecoder().decode(ByteBuffer.wrap(data)).toString());
             }
         }
         if(manifest==null||manifest.optInt("version")!=1||!List.of("studiolab","vkstudio").contains(manifest.optString("format")))
             throw new IOException("请选择 Vulkan Studio 工程");
         if(manifest.optString("mode").equals("lesson"))throw new IOException("旧版单帧课程请用 Vulkan Studio 0.2 打开");
         if(Set.of("single","course").contains(manifest.optString("mode")))map.keySet().retainAll(Set.of(ENTRY));
-        return from(obj("mode",manifest.optString("mode"),"name",manifest.optString("name"),"files",new JSONObject(map)));
+        dirs.addAll(directories(manifest));
+        return from(obj("mode",manifest.optString("mode"),"name",manifest.optString("name"),
+            "files",new JSONObject(map),"folders",new JSONArray(dirs)));
     }
 }

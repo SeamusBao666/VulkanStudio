@@ -14,18 +14,17 @@ final class StudioUi {
         LINE=0xff2a3344,MINT=0xff70e5ca,LILAC=0xffadbdff,RED=0xffff9696;
     final StudioActivity a;
     final FrameLayout root,viewport,canvas;
-    final LinearLayout main,bar,body,monitor,workspace,info,tools,output,tabRow,projectRow;
+    final FileExplorer explorer;
+    final LinearLayout main,bar,body,monitor,workspace,info,tools,output,projectRow;
     final CodeEditor editor;
-    final TextView result,run,stop,bridge,indicator,device,exit,expand,console,heading,kind,title;
+    final TextView result,run,stop,bridge,indicator,device,exit,expand,console,heading,activeTab,title;
     final ScrollView terminal;
     final TextView consoleTab,stdin,code,undo,collapse,idle,fullRun;
-    final Space tabSpace;
+    private final TextView save,fullStop;
     boolean consolePage,collapsed;
     private boolean error;
     private String activeFile=Project.ENTRY;
     boolean hasGraphics(){return graphics;}
-    final HorizontalScrollView strip;
-    final Map<String,TextView> tabs=new HashMap<>();
     boolean wide,ime,full,graphics;
     final int wrap=ViewGroup.LayoutParams.WRAP_CONTENT, match=ViewGroup.LayoutParams.MATCH_PARENT;
     StudioUi(StudioActivity host){
@@ -52,7 +51,7 @@ final class StudioUi {
         bar.addView(indicator,params(wrap,match));
         stop=action("停止",MUTED,"stop",v->a.stopButton());
         bar.addView(stop,params(43,42));
-        run=action("运行",0xff0e2a26,"run",v->a.runCurrent());
+        run=new RunButton(a);run.setGravity(Gravity.CENTER);run.setOnClickListener(v->a.playback());run.setCompoundDrawablePadding(dp(4));
         run.setBackground(touch(MINT,10));
         bar.addView(run,params(82,36));
         bridge=action("工作区工具",INK,"more",v->a.options());
@@ -105,10 +104,14 @@ final class StudioUi {
         stdin=action("输入",LILAC,"",v->a.input());
         stdin.setTextSize(12.5f);
         info.addView(stdin,params(56,match));
-        info.addView(action("AI 排错",LILAC,"",v->a.repair()),params(70,match));
+        TextView repair=action("AI 排错",LILAC,"",v->a.repair());
+        info.addView(repair,params(70,match));
         TextView moreLog=action("清空",MUTED,"",v->a.clearLog());
         moreLog.setTextSize(12);
         info.addView(moreLog,params(45,match));
+        TextView logMenu=action("控制台操作",MUTED,"more",v->
+            a.menu("控制台",List.of("AI 排错","清空日志"),i->{if(i==0)a.repair();else a.clearLog();}));
+        info.addView(logMenu,params(36,match));
         terminal=new ScrollView(a);
         terminal.setBackgroundColor(0xff0b1019);
         console=label("",13,INK,false);
@@ -120,32 +123,48 @@ final class StudioUi {
         console.setGravity(Gravity.TOP|Gravity.START);
         terminal.addView(console,new ScrollView.LayoutParams(match,wrap));
 
-        workspace=box(true,PANEL);
+        workspace=box(false,PANEL);
         body.addView(workspace);
+        explorer=new FileExplorer(a,this);
+        workspace.addView(explorer.panel,params(36,match));
+        View divider=new View(a);divider.setBackgroundColor(LINE);
+        workspace.addView(divider,params(1,match));
+        LinearLayout right=box(true,PANEL);
+        workspace.addView(right,weight(true,1));
         LinearLayout tabBar=box(false,PANEL);
-        workspace.addView(tabBar,params(match,41));
-        strip=new HorizontalScrollView(a);
-        strip.setHorizontalScrollBarEnabled(false);
-        tabRow=box(false,PANEL);
-        pad(tabRow,6,0,5,0);
-        strip.addView(tabRow,new HorizontalScrollView.LayoutParams(wrap,match));
-        tabBar.addView(strip,weight(true,1));
-        consoleTab=action("控制台",MUTED,"",v->a.openConsole());
-        consoleTab.setTextSize(12.5f);
-        tabBar.addView(consoleTab,params(64,32));
-        tabSpace=new Space(a);
-        tabBar.addView(tabSpace,weight(true,1));
-        kind=action("文件",LILAC,"",v->a.files());
-        kind.setTextSize(12.5f);
-        pad(kind,9,0,9,0);
-        tabBar.addView(kind,params(48,match));
-        undo=action("撤销",MUTED,"undo",v->editorUndo());
-        tabBar.addView(undo,params(38,40));
-        tabBar.addView(action("保存",INK,"save",v->a.save()),params(66,40));
+        pad(tabBar,4,0,4,0);
+        right.addView(tabBar,params(match,41));
+        activeTab=action(Project.ENTRY,LILAC,"",v->a.select(activeFile));
+        activeTab.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+        activeTab.setOnLongClickListener(v->{a.files();return true;});
+        activeTab.setTypeface(Typeface.MONOSPACE);
+        activeTab.setTextSize(12.5f);
+        activeTab.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        pad(activeTab,8,0,4,0);
+        LinearLayout.LayoutParams activeSize=weight(true,1);
+        activeSize.height=dp(32);
+        tabBar.addView(activeTab,activeSize);
+        consoleTab=toolbar("控制台","terminal",MUTED,v->a.openConsole());
+        undo=toolbar("撤销","undo",MUTED,v->editorUndo());
+        save=toolbar("保存","save",INK,v->a.save());
+        for(TextView item:List.of(consoleTab,undo,save))tabBar.addView(item,params(40,40));
+        right.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+            if(r-l==or-ol)return;
+            boolean compact=r-l<dp(310);
+            repair.setVisibility(compact?View.GONE:View.VISIBLE);
+            moreLog.setVisibility(compact?View.GONE:View.VISIBLE);
+            logMenu.setVisibility(compact?View.VISIBLE:View.GONE);
+            int width=r-l<dp(195)?32:r-l<dp(260)?36:42;
+            for(TextView item:List.of(consoleTab,undo,save)){
+                if(item.getLayoutParams().width==dp(width))continue;
+                item.setLayoutParams(params(width,40));
+                pad(item,(width-19)/2,0,0,0);
+            }
+        });
         editor=new CodeEditor(a);
-        workspace.addView(editor,weight(false,1));
-        workspace.addView(info,params(match,39));
-        workspace.addView(terminal,weight(false,1));
+        right.addView(editor,weight(false,1));
+        right.addView(info,params(match,39));
+        right.addView(terminal,weight(false,1));
 
         tools=box(false,BG);
         pad(tools,5,3,5,3);
@@ -154,13 +173,18 @@ final class StudioUi {
         code=nav("代码","code",v->a.showCode());
         nav("AI","ai",v->a.ai());
         main.addView(tools,params(match,58));
-        fullRun=action("全屏运行",MINT,"",v->a.runCurrent());
+        fullRun=new RunButton(a);fullRun.setTextColor(MINT);fullRun.setGravity(Gravity.CENTER);fullRun.setOnClickListener(v->a.playback());
         fullRun.setTextSize(12);
         fullRun.setBackground(touch(0xb0262b3a,12));
         fullRun.setVisibility(View.GONE);
         FrameLayout.LayoutParams fullBox=new FrameLayout.LayoutParams(dp(82),dp(36),Gravity.START|Gravity.TOP);
         fullBox.setMargins(dp(12),dp(9),0,0);
         root.addView(fullRun,fullBox);
+        fullStop=action("停止",RED,"stop",v->a.stopButton());
+        fullStop.setBackground(touch(0xb0262b3a,10));
+        FrameLayout.LayoutParams stopBox=new FrameLayout.LayoutParams(dp(43),dp(36),Gravity.START|Gravity.TOP);
+        stopBox.setMargins(dp(101),dp(9),0,0);root.addView(fullStop,stopBox);
+        fullStop.setVisibility(View.GONE);
         exit=action("退出全屏",INK,"",v->a.full(false));
         exit.setTextSize(12);
         exit.setBackground(touch(0xb0262b3a,12));
@@ -171,12 +195,21 @@ final class StudioUi {
         root.setOnApplyWindowInsetsListener((v,win)->{
             Insets sys=win.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
             main.setPadding(sys.left,sys.top,sys.right,sys.bottom);
+            fullStop.setTranslationY(sys.top);fullStop.setTranslationX(sys.left);
             fullRun.setTranslationY(sys.top);fullRun.setTranslationX(sys.left);
             exit.setTranslationY(sys.top);exit.setTranslationX(-sys.right);
             boolean now=win.isVisible(WindowInsets.Type.ime());
             if(ime!=now){ime=now;layout();}
             return win;
         });
+    }
+    private TextView toolbar(String label,String icon,int color,View.OnClickListener click){
+        TextView t=action(label,color,"",click);
+        t.setText("");t.setTooltipText(label);
+        Glyph glyph=new Glyph(icon,color);
+        glyph.setBounds(0,0,dp(19),dp(19));
+        t.setCompoundDrawables(glyph,null,null,null);pad(t,10,0,0,0);
+        return t;
     }
     private TextView nav(String label,String icon,View.OnClickListener click){
         int color=icon.equals("code")?MINT:INK;
@@ -202,6 +235,7 @@ final class StudioUi {
         bar.setVisibility(full?View.GONE:View.VISIBLE);
         projectRow.setVisibility(full?View.GONE:View.VISIBLE);
         fullRun.setVisibility(full&&graphics?View.VISIBLE:View.GONE);
+        fullStop.setVisibility(full&&stop.isEnabled()?View.VISIBLE:View.GONE);
         exit.setVisibility(full?View.VISIBLE:View.GONE);
         tools.setVisibility(full||(ime&&wide)?View.GONE:View.VISIBLE);
         workspace.setVisibility(full?View.GONE:View.VISIBLE);
@@ -217,9 +251,10 @@ final class StudioUi {
         float amount=full?1f:sideBySide?.46f:ime?.29f:.415f;
         monitor.setLayoutParams(hide?params(match,38):weight(sideBySide,amount));
         workspace.setLayoutParams(weight(sideBySide,hide?1:1-amount));
-        sizeTabs();
+        explorer.resize();
     }
     void showProject(Project p){
+        explorer.bind(p);
         graphics=p.graphics();
         canvas.removeAllViews();
         if(graphics){
@@ -253,33 +288,21 @@ final class StudioUi {
         stdin.setText("输入");
         idle.setVisibility(graphics?View.VISIBLE:View.GONE);
         idle.setText("点运行  ·  本机离线编译");
-        kind.setVisibility(View.VISIBLE);
         heading.setText(p.onDevice()?"C++17":"旧版源码");
         device.setTextColor(MINT);device.setText("");
         console.setText("");
         collapsed=!graphics;
-        tabRow.removeAllViews();tabs.clear();
-        for(String s:p.files.keySet()){
-            TextView t=action(s,MUTED,"",v->a.select(s));
-            t.setOnLongClickListener(v->{a.fileOptions(s);return true;});
-            t.setTypeface(Typeface.MONOSPACE);
-            t.setTextSize(12.3f);
-            pad(t,12,0,12,0);
-            tabs.put(s,t);
-            tabRow.addView(t,params(wrap,32));
-        }
         setConsolePage(false);
         layout();busy(false);
-    }
-    private void sizeTabs(){
-        boolean singleTab=tabs.size()==1;
-        strip.setLayoutParams(singleTab?params(101,match):weight(true,1));
-        tabSpace.setVisibility(singleTab?View.VISIBLE:View.GONE);
     }
     void labelProject(Project p,boolean dirty){title.setText(p.name+(dirty?"  •":"  ▾"));}
     void highlight(Project p,String active,boolean dirty){
         labelProject(p,dirty);
         activeFile=active;
+        activeTab.setText(FileExplorer.leaf(active));
+        activeTab.setContentDescription(active);
+        activeTab.setTooltipText(active);
+        explorer.highlight(active);
         editor.setContentDescription("编辑 "+active);
         setConsolePage(false);
     }
@@ -292,18 +315,16 @@ final class StudioUi {
         undo.setEnabled(!show);
         undo.setAlpha(show?.35f:1);
         updateConsoleTab();
-        tabs.forEach((name,t)->{
-            boolean selected=!show&&name.equals(activeFile);
-            t.setSelected(selected);
-            t.setTextColor(selected?LILAC:MUTED);
-            t.setBackground(touch(selected?0xff293350:Color.TRANSPARENT,7));
-            if(selected)strip.post(()->strip.smoothScrollTo(Math.max(0,t.getLeft()-dp(15)),0));
-        });
+        activeTab.setSelected(!show);
+        activeTab.setTextColor(show?MUTED:LILAC);
+        activeTab.setBackground(touch(show?Color.TRANSPARENT:0xff202b40,6));
         if(show)terminal.post(()->terminal.scrollTo(0,console.getHeight()));
     }
     private void updateConsoleTab(){
         consoleTab.setSelected(consolePage);
-        consoleTab.setTextColor(error?RED:consolePage?MINT:MUTED);
+        int tint=error?RED:consolePage?MINT:MUTED;
+        Glyph terminalIcon=(Glyph)consoleTab.getCompoundDrawables()[0];
+        terminalIcon.ink.setColor(tint);terminalIcon.invalidateSelf();
         consoleTab.setBackground(touch(consolePage?0xff153332:Color.TRANSPARENT,7));
         consoleTab.setStateDescription(error?"有错误，查看诊断":null);
     }
@@ -325,17 +346,42 @@ final class StudioUi {
         console.append(line);
         if(end)terminal.post(()->terminal.scrollTo(0,console.getHeight()));
     }
+    private void outline(int glow){
+        ((RunButton)run).setGlow(glow);((RunButton)fullRun).setGlow(glow);
+        int tint=glow==0?0xff0e2a26:glow;
+        run.setBackground(touch(glow==0?MINT:glow==MINT?0xff143f3c:0xff2c3051,10));
+        run.setTextColor(tint);
+        Glyph icon=new Glyph(glow==MINT?"pause":"run",tint);
+        icon.setBounds(0,0,dp(17),dp(17));
+        run.setCompoundDrawables(icon,null,null,null);pad(run,10,0,2,0);
+        run.setStateDescription(null);
+        run.setContentDescription(run.getText());
+        fullRun.setContentDescription(fullRun.getText());
+    }
     void playing(){
-        fullRun.setEnabled(true);fullRun.setText("全屏重跑");
-        run.setText("重启");
+        fullRun.setEnabled(true);fullRun.setText("暂停");
+        run.setText("暂停");run.setEnabled(true);
+        run.setTextSize(13.5f);
+        root.setKeepScreenOn(true);
+        outline(MINT);
         stop.setEnabled(true);stop.setAlpha(1);
+    }
+    void paused(boolean waiting){
+        root.setKeepScreenOn(false);
+        run.setText("继续");fullRun.setText("继续");
+        outline(0);
+        run.setStateDescription(waiting?"正在暂停":"已暂停");
+        if(waiting)report("正在暂停","等待程序返回到工程代码",LILAC);
     }
     void busy(boolean on){
         fullRun.setText(on?"编译中":"全屏运行");
         fullRun.setEnabled(!on);
         run.setText(on?"编译中":"运行");
-        run.setTextSize(on?12:13.5f);
+        run.setTextSize(on?12:13.5f);run.setEnabled(!on);
+        root.setKeepScreenOn(false);
+        outline(on?LILAC:0);
         stop.setEnabled(on);stop.setAlpha(on?1f:.45f);
+        fullStop.setVisibility(full&&on?View.VISIBLE:View.GONE);
     }
     void report(String status,String message,int color) {
         if(error!=(color==RED)){
@@ -406,10 +452,12 @@ final class StudioUi {
         t.setOnClickListener(click);
         return t;
     }
-    private static final class Glyph extends Drawable {
+    static final class Glyph extends Drawable {
         final String type;
         final Paint ink=new Paint(Paint.ANTI_ALIAS_FLAG);
         Glyph(String type,int color) {this.type=type; ink.setColor(color);}
+        public int getIntrinsicWidth(){return 24;}
+        public int getIntrinsicHeight(){return 24;}
         public void draw(Canvas c) {
             c.save();
             c.translate(getBounds().left,getBounds().top);
@@ -422,6 +470,20 @@ final class StudioUi {
             ink.setStyle(Paint.Style.STROKE);
             ink.setStrokeWidth(1.8f);
             switch(type) {
+                case "left","right","down" -> {
+                    if(type.equals("left"))c.rotate(180,12,12);
+                    if(type.equals("down"))c.rotate(90,12,12);
+                    p.moveTo(9,6);p.lineTo(15,12);p.lineTo(9,18);c.drawPath(p,ink);
+                }
+                case "plus" -> {c.drawLine(5,12,19,12,ink);c.drawLine(12,5,12,19,ink);}
+                case "pic" -> {
+                    c.drawRoundRect(3,4,21,20,2,2,ink);c.drawCircle(8,9,1.5f,ink);
+                    p.moveTo(4,18);p.lineTo(10,13);p.lineTo(13,16);p.lineTo(17,11);p.lineTo(21,16);c.drawPath(p,ink);
+                }
+                case "model" -> {
+                    p.moveTo(12,2);p.lineTo(21,7);p.lineTo(21,17);p.lineTo(12,22);p.lineTo(3,17);p.lineTo(3,7);p.close();
+                    p.moveTo(3,7);p.lineTo(12,12);p.lineTo(21,7);p.moveTo(12,12);p.lineTo(12,22);c.drawPath(p,ink);
+                }
                 case "project" -> {
                     p.moveTo(4,5);p.lineTo(9,5);p.lineTo(11.5f,7.5f);p.lineTo(20,7.5f);
                     p.quadTo(22,7.5f,22,10);p.lineTo(22,18);p.quadTo(22,20,20,20);
@@ -447,8 +509,17 @@ final class StudioUi {
                     c.drawLine(7.7f,10.6f,15.3f,6.4f,ink);c.drawLine(7.7f,13.4f,15.3f,17.6f,ink);
                 }
                 case "run" -> {ink.setStyle(Paint.Style.FILL);p.moveTo(5,3);p.lineTo(21,12);p.lineTo(5,21);p.close();c.drawPath(p,ink);}
+                case "pause" -> {
+                    ink.setStyle(Paint.Style.FILL);
+                    c.drawRoundRect(5,4,10,20,1,1,ink);c.drawRoundRect(14,4,19,20,1,1,ink);
+                }
                 case "stop" -> {ink.setStyle(Paint.Style.FILL);c.drawRoundRect(5,5,19,19,3,3,ink);}
                 case "more" -> {ink.setStyle(Paint.Style.FILL);for(int i=5;i<21;i+=7)c.drawCircle(12,i,1.9f,ink);}
+                case "terminal" -> {
+                    c.drawRoundRect(2,4,22,20,2.5f,2.5f,ink);
+                    p.moveTo(6,9);p.lineTo(9,12);p.lineTo(6,15);c.drawPath(p,ink);
+                    c.drawLine(12,15,17,15,ink);
+                }
                 case "undo" -> {
                     ink.setStyle(Paint.Style.STROKE);
                     p.moveTo(8,4);p.lineTo(3,9);p.lineTo(8,14);

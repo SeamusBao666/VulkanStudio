@@ -39,7 +39,8 @@ def check(apk):
                            'vkCreateDevice(', 'vkCreateSwapchainKHR(', 'vkCreateGraphicsPipelines(',
                            'vkAllocateCommandBuffers(', 'vkQueueSubmit(', 'vkQueuePresentKHR('):
                 assert symbol in cpp, (name,symbol)
-            assert 'main.vert' in sources and 'main.frag' in sources, name
+            shader_dir = 'shaders/' if name == 'cube' else ''
+            assert all(shader_dir + 'main.' + stage in sources for stage in ['vert', 'frag']), name
         for abi in ('arm64-v8a','x86_64'):
             for lib in ('studio','native_runner','clang-tool','lld-tool'):
                 assert z.read(f'lib/{abi}/lib{lib}.so')[:4] == b'\x7fELF'

@@ -385,6 +385,10 @@ final class CodexPanel {
         ui.pad(file,10,0,10,0);
         files.addView(file,ui.params(ui.match,38));
         TextView content=ui.label("",12,INK,false);
+        if(Project.binaryFile(name)){
+            content.setText("二进制资源 · studio::"+Project.assetSymbol(name));
+            ui.pad(content,10,0,10,4);files.addView(content,ui.params(ui.match,34));return;
+        }
         content.setSingleLine(false);
         content.setEllipsize(null);
         content.setTypeface(Typeface.MONOSPACE);

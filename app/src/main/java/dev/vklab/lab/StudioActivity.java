@@ -21,8 +21,6 @@ public final class StudioActivity extends Activity {
     private StudioUi ui;
     private DeviceRunner deviceRunner;
     private String approved="";
-    private String pendingImage;
-    private Project imageTarget;
     private Assistant assistant;
     private boolean foreground,dirty,changing;
     private final Map<String,Integer> positions=new HashMap<>(),scroll=new HashMap<>();
@@ -59,6 +57,7 @@ public final class StudioActivity extends Activity {
         }
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT,()->{
             if(ui.full)full(false);
+            else if(ui.explorer.visible())ui.explorer.close();
             else if(ui.consolePage)ui.setConsolePage(false);
             else if(ui.graphics&&ui.collapsed)toggleViewport();
             else moveTaskToBack(true);
@@ -88,6 +87,7 @@ public final class StudioActivity extends Activity {
         clearLog();
         hideKeyboard();
         ui.collapsed=false;
+        ui.explorer.reset();
         project=p;
         standardInput="";
         examples.restore(p);
@@ -118,7 +118,7 @@ public final class StudioActivity extends Activity {
     }
     void select(String name){
         if(!project.files.containsKey(name))return;
-        if(project.onDevice()&&Project.imageFile(name)){picture(name);return;}
+        if(project.onDevice()&&Project.binaryFile(name)){ui.explorer.details(name);return;}
         if(tab.equals(name)){
             if(ui.consolePage)ui.setConsolePage(false);
             return;
@@ -147,7 +147,7 @@ public final class StudioActivity extends Activity {
     void named(String stem){
         ask(stem==null?"另存为":"新建工程",stem==null?project.name+" 副本":"我的工程",name->{
             Project base=stem==null?current():Project.sample(this,stem,"Hello");
-            Project p=new Project(name,base.mode,base.files);
+            Project p=new Project(name,base.mode,base.files,base.folders);
             try{p.check();}catch(IOException e){hint(e.getMessage());return;}
             if(getFileStreamPath(p.key()).exists()){hint("已有同名工程");return;}
             if(backup()){load(p);save();}
@@ -172,10 +172,12 @@ public final class StudioActivity extends Activity {
     }
     void toggleViewport(){
         hideKeyboard();
+        if(!ui.collapsed&&ui.graphics&&deviceRunner.running())deviceRunner.visibilityLost();
         ui.setCollapsed(!ui.collapsed);
     }
     void showCode(){
         if(ui.consolePage){ui.setConsolePage(false);return;}
+        if(ui.explorer.visible()){ui.explorer.close();return;}
         if(ui.ime){hideKeyboard();return;}
         ui.editor.requestFocus();
         WindowInsetsController controller=getWindow().getInsetsController();
@@ -240,58 +242,28 @@ public final class StudioActivity extends Activity {
         dialog.show();
     }
     void files(){
-        var list=new ArrayList<>(project.files.keySet());
-        if(project.onDevice())list.add("＋ 新建源文件");
-        if(project.onDevice())list.add("＋ 导入纹理图片");
-        menu("工程文件 · 长按标签可管理",list,i->{
-            if(i==project.files.size())newFile();
-            else if(i>project.files.size())pickImage(null);
-            else select(list.get(i));
-        });
+        hideKeyboard();
+        ui.explorer.toggle();
     }
-    void newFile(){rename(null);}
-    private void rename(String orig){
-        ask(orig==null?(project.onDevice()?"新建源文件、头文件或着色器":"添加 .cpp 或头文件"):"重命名",orig==null?"module.cpp":orig,name->{
-            if(project.onDevice()){
-                if(!Project.deviceFileName(name)||Project.imageFile(name)!=(orig!=null&&Project.imageFile(orig))){
-                    hint("请输入有效的英文文件名和对应后缀");return;
-                }
-            }else if(!Project.validFile(name)){hint("使用英文文件名，以 .cpp 或 .hpp 等结尾");return;}
-            if(project.files.containsKey(name)){hint("文件已存在");return;}
-            Project next=current().copy();
-            String text=orig==null?"":next.files.remove(orig);
-            next.files.put(name,text);
-            modify(next,Project.imageFile(name)?tab:name);
-        });
-    }
-    void fileOptions(String name){
-        if(!project.onDevice()||name.equals(Project.ENTRY)||!Project.deviceFileName(name)){
-            hint("此文件由工程入口保留");return;
-        }
-        menu(name,List.of("重命名","删除…"),i->{
-            if(i==0)rename(name);
-            else new AlertDialog.Builder(this).setTitle("删除 "+name+"？").setNegativeButton("取消",null)
-                .setPositiveButton("删除",(d,k)->{
-                    Project next=current().copy();
-                    next.files.remove(name);
-                    modify(next,Project.ENTRY);
-                }).show();
-        });
-    }
-    private void modify(Project p,String name){
-        try{p.check();}catch(IOException e){hint(e.getMessage());return;}
+    String activePath(){return tab;}
+    boolean modify(Project p,String name){
+        try{p.check();}catch(IOException e){hint(e.getMessage());return false;}
+        boolean keep=ui.collapsed;
         stop();deviceRunner.reset();approved="";recent=null;project=p;dirty=true;
-        clearLog();ui.showProject(p);showFile(name);persist();
-        ui.report("已修改 · "+p.files.size()+" 个文件","更新相关的 #include 后重新编译",LILAC);
+        clearLog();ui.showProject(p);
+        if(keep&&ui.graphics)ui.setCollapsed(true);
+        showFile(name);persist();
+        ui.device.setText("待编译");
+        ui.report("已修改 · "+p.files.size()+" 个文件","运行时重新编译工程",LILAC);
+        return true;
     }
     void options(){
-        menu("Vulkan Studio · 0.6.0",List.of("查看本次诊断","Vulkan 兼容性","工程文件","查找与替换","载入纹理立方体"),i->{
+        menu("Vulkan Studio · 0.7.0",List.of("查看本次诊断","Vulkan 兼容性","查找与替换","载入纹理立方体"),i->{
             switch(i){
                 case 0 -> inspect();
                 case 1 -> capabilities();
-                case 2 -> files();
-                case 3 -> findText();
-                case 4 -> example("ondevice/cube","纹理立方体","");
+                case 2 -> findText();
+                case 3 -> example("ondevice/cube","纹理立方体","");
             }
         });
     }
@@ -384,13 +356,15 @@ public final class StudioActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==AssetImport.PICK){
+            ui.explorer.importer.receive(result==RESULT_OK?data:null);
+            return;
+        }
         if(result!=RESULT_OK||data==null||data.getData()==null){
-            if(request==3)imageTarget=null;
             if(request==2||request==4){exporting=null;exportText=null;}return;
         }
         Uri uri=data.getData();
         if(request==1)read(uri,null);
-        if(request==3&&imageTarget==project)readImage(uri);
         if((request==2||request==4)&&exporting!=null&&"content".equals(uri.getScheme())){
             Project p=exporting;String text=exportText;exporting=null;exportText=null;
             new Thread(()->{
@@ -452,6 +426,7 @@ public final class StudioActivity extends Activity {
     boolean foreground(){return foreground;}
     void full(boolean on){
         hideKeyboard();
+        if(on)ui.explorer.close();
         ui.full=on;
         ui.layout();
         WindowInsetsController c=getWindow().getInsetsController();
@@ -467,10 +442,15 @@ public final class StudioActivity extends Activity {
         foreground=true;
     }
     @Override protected void onPause(){
-        foreground=false;approved="";deviceRunner.stop();
+        foreground=false;approved="";
+        if(!deviceRunner.running())deviceRunner.stop();
         assistant.onPause();
         persist();
         super.onPause();
+    }
+    @Override protected void onStop(){
+        deviceRunner.visibilityLost();
+        super.onStop();
     }
     @Override protected void onDestroy(){
         deviceRunner.reset();assistant.destroy();
@@ -482,7 +462,7 @@ public final class StudioActivity extends Activity {
         ui.layout();
         ui.root.requestApplyInsets();
     }
-    private void hideKeyboard(){
+    void hideKeyboard(){
         WindowInsetsController c=getWindow().getInsetsController();
         if(c!=null)c.hide(WindowInsets.Type.ime());
         ui.main.requestFocus();
@@ -514,7 +494,7 @@ public final class StudioActivity extends Activity {
         persist();
         deviceRunner.start(snapshot,standardInput,result->{recent=result;loggedResult=result;});
     }
-    private void findText(){
+    void findText(){
         if(ui.consolePage)ui.setConsolePage(false);
         LinearLayout box=ui.box(true,PANEL);ui.pad(box,20,4,20,4);
         EditText needle=new EditText(this),replacement=new EditText(this);
@@ -551,53 +531,9 @@ public final class StudioActivity extends Activity {
         });
         d.show();
     }
-    private void picture(String name){
-        byte[] b=android.util.Base64.decode(project.files.get(name),android.util.Base64.DEFAULT);
-        Bitmap bmp=BitmapFactory.decodeByteArray(b,0,b.length);
-        if(bmp==null){hint("无法解码图片");return;}
-        ImageView view=new ImageView(this);view.setImageBitmap(bmp);
-        view.setAdjustViewBounds(true);view.setMaxHeight(ui.dp(320));view.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        new AlertDialog.Builder(this).setTitle(name+"  ·  "+bmp.getWidth()+" × "+bmp.getHeight())
-            .setView(view).setPositiveButton("替换图片",(d,i)->pickImage(name)).setNegativeButton("关闭",null).show();
-    }
-    private void pickImage(String name){
-        pendingImage=name;imageTarget=project;
-        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*")
-            .putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"image/jpeg","image/png"})
-            .addCategory(Intent.CATEGORY_OPENABLE),3);
-    }
-    private void readImage(Uri uri){
-        Project target=imageTarget;imageTarget=null;
-        String original=pendingImage;pendingImage=null;
-        if(!"content".equals(uri.getScheme()))return;
-        new Thread(()->{
-            try(InputStream in=getContentResolver().openInputStream(uri)){
-                byte[] b=in.readNBytes(1048577);
-                if(b.length>1048576)throw new IOException("图片超过 1 MiB");
-                BitmapFactory.Options opt=new BitmapFactory.Options();opt.inJustDecodeBounds=true;
-                BitmapFactory.decodeByteArray(b,0,b.length,opt);
-                boolean png="image/png".equals(opt.outMimeType);
-                if(!png&&!"image/jpeg".equals(opt.outMimeType))throw new IOException("请选择 PNG 或 JPEG");
-                String ext=png?".png":".jpg";
-                String encoded=android.util.Base64.encodeToString(b,android.util.Base64.NO_WRAP);
-                main.post(()->{
-                    if(isDestroyed()||target!=project)return;
-                    Consumer<String> add=name->{
-                        if(target!=project||!Project.imageFile(name)||!Project.deviceFileName(name)){
-                            hint("请使用英文文件名");return;
-                        }
-                        if(!name.equals(original)&&project.files.containsKey(name)){hint("图片已存在");return;}
-                        Project next=current().copy();
-                        if(original!=null)next.files.remove(original);
-                        next.files.put(name,encoded);
-                        modify(next,tab);
-                    };
-                    if(original!=null&&(original.endsWith(ext)||!png&&original.endsWith(".jpeg")))add.accept(original);
-                    else ask("图片文件名 · "+opt.outWidth+" × "+opt.outHeight,
-                        (original==null?"texture":original.substring(0,original.lastIndexOf('.')))+ext,add);
-                });
-            }catch(Exception e){main.post(()->hint("导入图片失败 · "+e.getMessage()));}
-        },"Import-Image").start();
+    void playback(){
+        if(deviceRunner.running())deviceRunner.toggle();
+        else runCurrent();
     }
     void runCurrent(){
         hideKeyboard();
@@ -631,6 +567,6 @@ public final class StudioActivity extends Activity {
     }
     JSONObject status(){
         return obj("status","ok","name",project.name,"mode",project.mode,"foreground",foreground,
-            "backend","native","running",deviceRunner.active(),"diagnostics",new JSONArray());
+            "backend","native","running",deviceRunner.active()&&!deviceRunner.paused(),"paused",deviceRunner.paused(),"diagnostics",new JSONArray());
     }
 }

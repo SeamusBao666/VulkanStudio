@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * One run per service process. Graphics is a separate explicit same-UID opt-in. The controller must bind with a
  * fresh instance name, observe Binder death and unbind on all terminal paths.
- * RUN carries "elf" (read-only PFD), optionally "surface" and "timeoutMs".
+ * RUN carries "elf" (read-only PFD), optionally "surface". The foreground binding owns the run lifetime.
  * replyTo receives OUTPUT (arg1 1/2), ERROR ("text"), then EXIT (arg1 status).
  */
 public class NativeRunService extends Service {
@@ -36,6 +36,7 @@ public class NativeRunService extends Service {
         return Process.isIsolated();
     }
     public static final int RUN = 1, STOP = 2, OUTPUT = 3, EXIT = 4, ERROR = 5, STARTED = 6, TOUCH = 7;
+    static final int PAUSE=8, RESUME=9, PAUSED=10, RESUMED=11;
     private static final int MAX_CHARS = 65536;
     private final Handler main = new Handler(Looper.getMainLooper(), this::receive);
     private final Messenger inbox = new Messenger(main);
@@ -44,6 +45,16 @@ public class NativeRunService extends Service {
     private int owner = -1, emitted;
 
     private static native int runLibrary(int elf, Surface surface, int out, int err, byte[] input);
+    private static native void requestPause(boolean pause);
+    private static native boolean reachedPause();
+    private boolean pausePending;
+    private final Runnable confirmPause=new Runnable(){
+        @Override public void run(){
+            if(!pausePending||finished.get())return;
+            if(reachedPause()){pausePending=false;post(PAUSED,0,null);}
+            else main.postDelayed(this,40);
+        }
+    };
     private static native void touch(int x, int y, boolean down);
 
     @Override public IBinder onBind(Intent intent) {
@@ -72,6 +83,14 @@ public class NativeRunService extends Service {
             else complete(130, null, 100);
             return true;
         }
+        if ((msg.what==PAUSE||msg.what==RESUME) && msg.sendingUid==owner && !finished.get()){
+            main.removeCallbacks(confirmPause);
+            pausePending=msg.what==PAUSE;
+            requestPause(pausePending);
+            if(pausePending)confirmPause.run();
+            else post(RESUMED,0,null);
+            return true;
+        }
         if (msg.what == TOUCH && this instanceof Graphics && msg.sendingUid == owner && !finished.get()) {
             touch(msg.arg1 & 65535, msg.arg2 & 65535, msg.arg1 >= 0);
             return true;
@@ -84,12 +103,10 @@ public class NativeRunService extends Service {
             Bundle data = msg.getData();
             ParcelFileDescriptor elf = data.getParcelable("elf", ParcelFileDescriptor.class);
             Surface surface = data.getParcelable("surface", Surface.class);
-            int timeout = Math.max(1000, Math.min(300000, data.getInt("timeoutMs", 60000)));
             if (elf == null) {
                 complete(126, "缺少程序文件描述符", 1500);
                 return true;
             }
-            main.postDelayed(() -> complete(124, "程序运行超时", 100), timeout);
             byte[] input = data.getByteArray("stdin");
             if (input != null && input.length > 16384) throw new IllegalArgumentException();
             System.loadLibrary("native_runner");

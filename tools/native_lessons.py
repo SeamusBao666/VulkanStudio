@@ -46,14 +46,14 @@ extern "C" int studio_main(ANativeWindow* window) {
     try {
         using Clock = std::chrono::steady_clock;
         const auto start = Clock::now();
-        constexpr float duration = 30.f;
+        constexpr float duration = 0.f; // 0 表示持续运行，也可指定秒数
         unsigned frames = 0;
         std::unique_ptr<Scene> scene;
         int rebuilds = 0;
         while (true) {
             auto now = Clock::now();
             float seconds = std::chrono::duration<float>(now-start).count();
-            if (seconds >= duration) break;
+            if (duration > 0 && seconds >= duration) break;
             if (!scene) {
                 scene = std::make_unique<Scene>();
                 scene->open(window);

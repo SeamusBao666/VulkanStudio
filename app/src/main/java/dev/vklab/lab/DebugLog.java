@@ -6,7 +6,7 @@ import org.json.JSONObject;
 /** Copy only this workspace's output and relevant diagnostics, never session credentials or logcat. */
 final class DebugLog {
     static String format(Project p,String compiler,String runId,JSONObject r,String visible){
-        StringBuilder out=new StringBuilder("Vulkan Studio 0.6.0  ·  ").append(p.name).append("  ·  ").append(p.mode).append('\n');
+        StringBuilder out=new StringBuilder("Vulkan Studio 0.7.0  ·  ").append(p.name).append("  ·  ").append(p.mode).append('\n');
         if(compiler!=null)out.append(compiler).append('\n');
         if(!runId.isEmpty()&&!runId.equals(p.id()))
             out.append("注意，运行后代码已修改，行列号对应上次运行时的源码。\n");

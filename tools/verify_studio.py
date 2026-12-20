@@ -12,7 +12,7 @@ from zipfile import ZipFile
 from PIL import Image
 
 root = Path(__file__).resolve().parents[1]
-dest = root / 'dist/VulkanStudio-0.6'
+dest = root / 'dist/VulkanStudio-0.7'
 qa = dest / 'qa'
 qa.mkdir(exist_ok=True, parents=True)
 lab = 'dev.vklab.lab'
@@ -38,8 +38,8 @@ def verify():
 def project():
     folder = root / 'native/OnDevice/cube'
     files = {name: (folder / name).read_text(encoding='utf8')
-             for name in ['main.cpp', 'mesh.hpp', 'mesh.cpp', 'main.vert', 'main.frag']}
-    files['texture.png'] = base64.b64encode((folder / 'texture.png').read_bytes()).decode()
+             for name in ['main.cpp', 'src/mesh.hpp', 'src/mesh.cpp', 'shaders/main.vert', 'shaders/main.frag']}
+    files['assets/images/texture.png'] = base64.b64encode((folder / 'assets/images/texture.png').read_bytes()).decode()
     return dict(format='vkstudio', version=1, name='Studio Cube', mode='cpp', files=files)
 
 
@@ -62,7 +62,7 @@ def export():
     assert expect.keys() == p['files'].keys()
     for name, text in expect.items():
         got = p['files'][name]
-        if name == 'main.frag':
+        if name == 'shaders/main.frag':
             # Gboard may add one space when confirming the replacement from its suggestions.
             assert text.replace('vec4(rgb, 1)', 'vec4(rgb.bgr, 1)') == got.replace('rgb.bgr ,', 'rgb.bgr,')
             (qa / 'received.frag').write_text(got, encoding='utf8')
@@ -128,12 +128,15 @@ if __name__ == '__main__':
         share('Edited.vkstudio', export())
     elif task == 'record':
         record(sys.argv[2])
+    elif task == 'timer':
+        code = '#include <cstdio>\n#include <unistd.h>\nint main(){for(int i=1;;++i){printf("TICK %d\\n",i);usleep(500000);}}\n'
+        share('Counter.vkstudio', json.dumps(dict(version=1, name='Timer', mode='cpp', files={'main.cpp':code})).encode())
     elif task == 'cpp':
         code = '#include <iostream>\nint main(){ int a=0,b=0; std::cin >> a >> b; std::cout<<"STUDIO "<< a+b <<std::endl; }\n'
         share('Cpp.vkstudio', json.dumps(dict(version=1, name='Native IO', mode='cpp', files={'main.cpp':code})).encode())
     elif task == 'error':
         source = project()
-        source['files']['main.frag'] = source['files']['main.frag'].replace('vec4(rgb, 1)', 'vec4(bad, 1)')
+        source['files']['shaders/main.frag'] = source['files']['shaders/main.frag'].replace('vec4(rgb, 1)', 'vec4(bad, 1)')
         share('Error.vkstudio', json.dumps(source).encode())
     else:
         raise ValueError(task)

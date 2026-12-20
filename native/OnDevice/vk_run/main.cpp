@@ -15,7 +15,7 @@
 #include "studio_assets.hpp"
 
 namespace {
-constexpr double duration = 88.0;
+constexpr double duration = 0.0; // 0 表示持续运行，也可指定秒数
 constexpr uint64_t timeout = 3000000000ULL;
 
 double now() {
@@ -30,7 +30,7 @@ struct Push {
     float lastGem,flash,grounded,best;
 };
 float clockTime;
-constexpr int target = 50; // 88 秒时限内可达
+constexpr int target = 50;
 constexpr float speed = 294, gravity = 1540, impulse = 650;
 constexpr float span = 680, left = -172, right = 392;
 enum Phase { Ready, Running, Crashed, Won };
@@ -490,7 +490,7 @@ struct StarRun {
         CHECK(makeTargets());
         double start = now(), previous = start;
         bool held = false, logged = false;
-        while (now() - start < duration) {
+        while (duration <= 0 || now() - start < duration) {
             double t = now();
             auto point = studio::touch();
             if (!logged && point.down) {

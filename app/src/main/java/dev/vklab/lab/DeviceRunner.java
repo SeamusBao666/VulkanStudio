@@ -16,7 +16,7 @@ import static dev.vklab.lab.StudioUi.*;
 /** One immutable editor snapshot per build. All UI and binder events are serialized on main. */
 final class DeviceRunner {
     private static final Pattern ERROR = Pattern.compile(
-        "([A-Za-z0-9_.-]+):(\\d+):(?:(\\d+):)?\\s*(?:fatal )?error:?\\s*([^\\n]*)");
+        "(?m)^([^:\\r\\n]+):(\\d+):(?:(\\d+):)?[ \\t]*(?:fatal )?error:?[ \\t]*([^\\r\\n]*)");
     private final StudioActivity host;
     private final StudioUi ui;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -39,6 +39,19 @@ final class DeviceRunner {
         }
     }
     boolean active() { return current != null; }
+    boolean running() { return current!=null && current.started; }
+    boolean paused() { return running() && current.pausedAt!=0; }
+    void visibilityLost() {
+        if (running()) current.pause();
+        else stop();
+    }
+    void toggle() {
+        if (!running()) return;
+        if (current.wantPause) {
+            if (current.graphics && ui.collapsed) ui.setCollapsed(false);
+            current.resume();
+        } else current.pause();
+    }
     Bitmap snapshot() { return frame && screen != null && screen.isAvailable() ? screen.getBitmap() : null; }
     void reset() {
         stop();
@@ -59,10 +72,11 @@ final class DeviceRunner {
         ui.setConsolePage(true);
         ui.busy(true);
         ui.report("正在编译", "", LILAC);
-        ui.device.setText("编译中");
+        ui.device.setTextColor(LILAC);
         ui.idle.setVisibility(View.VISIBLE);
         ui.idle.setText(task.graphics ? "正在编译 C++ 与图形资源…" : "正在编译 C++…");
         main.postDelayed(task.timeout, 180000);
+        task.tick();
         new Thread(task::build, "Studio-Clang").start();
     }
 
@@ -80,7 +94,35 @@ final class DeviceRunner {
         final Messenger inbox = new Messenger(new Handler(Looper.getMainLooper(), this::receive));
         Messenger runner;
         boolean bound, sent, started;
-        long compiled;
+        long compiled,runStart,pausedAt,pausedMs;
+        boolean wantPause;
+        long executionTime(long now){
+            return started?Math.max(0,(pausedAt==0?now:pausedAt)-runStart-pausedMs):0;
+        }
+        void pause(){
+            if(wantPause||!started)return;
+            wantPause=true;
+            ui.paused(true);
+            ui.device.setText("正在暂停");
+            try{runner.send(Message.obtain(null,NativeRunService.PAUSE));}
+            catch(RemoteException e){lost();}
+        }
+        void resume(){
+            if(!wantPause||!host.foreground())return;
+            wantPause=false;
+            try{runner.send(Message.obtain(null,NativeRunService.RESUME));}
+            catch(RemoteException e){lost();}
+        }
+        final Runnable timer=this::tick;
+        void tick(){
+            if(current!=this)return;
+            if(wantPause&&pausedAt==0)return;
+            long now=SystemClock.elapsedRealtime();
+            long elapsed=(started?executionTime(now):now-start)/1000;
+            String time=elapsed<60?elapsed+"s":(elapsed/60)+"m "+(elapsed%60)+"s";
+            ui.device.setText((pausedAt!=0?"已暂停  ":started?"运行中  ":compiled==0?"编译中  ":"启动中  ")+time);
+            if(pausedAt==0)main.postDelayed(timer,1000);
+        }
         File program;
         String failure;
 
@@ -156,7 +198,6 @@ final class DeviceRunner {
                 m.replyTo = inbox;
                 m.getData().putParcelable("elf", elf);
                 m.getData().putByteArray("stdin", input);
-                m.getData().putInt("timeoutMs", 120000);
                 if (graphics) {
                     surface = new Surface(screen.getSurfaceTexture());
                     m.getData().putParcelable("surface", surface);
@@ -171,13 +212,36 @@ final class DeviceRunner {
             switch (m.what) {
                 case NativeRunService.STARTED -> {
                     main.removeCallbacks(timeout);
-                    main.postDelayed(timeout, 125000);
                     started = true;
+                    runStart = SystemClock.elapsedRealtime();
+                    main.removeCallbacks(timer);
+                    tick();
                     ui.note(text, LILAC);
                     ui.playing();
+                    ui.device.setTextColor(MINT);
                     ui.report("运行中", "", MINT);
-                    ui.device.setText("运行中");
                     ui.idle.setText(graphics ? "等待 Vulkan 首帧…" : "控制台 · 运行中");
+                }
+                case NativeRunService.PAUSED -> {
+                    if(wantPause&&pausedAt==0){
+                        pausedAt=SystemClock.elapsedRealtime();
+                        main.removeCallbacks(timer);
+                        tick();
+                        ui.paused(false);
+                        ui.device.setTextColor(LILAC);
+                        ui.report("已暂停","",LILAC);
+                    }
+                }
+                case NativeRunService.RESUMED -> {
+                    if(!wantPause){
+                        if(pausedAt!=0)pausedMs+=SystemClock.elapsedRealtime()-pausedAt;
+                        pausedAt=0;
+                        main.removeCallbacks(timer);
+                        tick();
+                        ui.playing();
+                        ui.device.setTextColor(MINT);
+                        ui.report("运行中","",MINT);
+                    }
                 }
                 case NativeRunService.OUTPUT -> ui.streamText(text, m.arg1 == 2 ? RED : INK);
                 case NativeRunService.ERROR -> failure = text;
@@ -186,7 +250,7 @@ final class DeviceRunner {
             return true;
         }
         boolean touch(View view, MotionEvent e) {
-            if (current != this || !started) return false;
+            if (current != this || !started || wantPause || pausedAt!=0) return false;
             int x = Math.max(0, Math.min(65535, Math.round(65535f * e.getX() / view.getWidth())));
             int y = Math.max(0, Math.min(65535, Math.round(65535f * e.getY() / view.getHeight())));
             if (e.getActionMasked() == MotionEvent.ACTION_UP || e.getActionMasked() == MotionEvent.ACTION_CANCEL)
@@ -213,13 +277,13 @@ final class DeviceRunner {
             if (frame || screen == null || s != screen.getSurfaceTexture()) return;
             frame = true;
             ui.idle.setVisibility(View.GONE);
-            if (current == this) ui.device.setText("已呈现");
         }
         void finish(int code, String issue) {
             if (current != this) return;
             current = null;
             if(permission!=null)permission.dismiss();
             main.removeCallbacks(timeout);
+            main.removeCallbacks(timer);
             compiler.cancel();
             if (runner != null) {
                 try { runner.getBinder().unlinkToDeath(death, 0); } catch (RuntimeException ignored) {}
@@ -236,22 +300,27 @@ final class DeviceRunner {
             JSONArray errors = new JSONArray();
             if (!ok && !stopped) {
                 Matcher m = ERROR.matcher(diagnostics);
-                if (m.find() && p.files.containsKey(m.group(1))) {
-                    errors.put(obj("file", m.group(1), "line", m.group(2),
+                while (errors.length() < 12 && m.find()) {
+                    String path = compiler.diagnosticPath(m.group(1));
+                    if (path == null || !p.files.containsKey(path) || Project.binaryFile(path)) continue;
+                    if (errors.length() == 0) result = path + " 第 " + m.group(2) + " 行 ›";
+                    errors.put(obj("file", path, "line", m.group(2),
                         "column", m.group(3) == null ? "1" : m.group(3), "message", m.group(4)));
-                    result = m.group(1) + " 第 " + m.group(2) + " 行 ›";
                 }
                 if (ui.full) host.full(false);
                 ui.setConsolePage(true);
             }
-            String summary = "编译 " + ms + " ms" + (compiled == 0 ? "" : "  ·  exit=" + code);
+            long runMs=executionTime(now);
+            String summary = "编译 " + ms + " ms" + (started ? "  ·  运行 " + runMs + " ms" : "")
+                + (compiled == 0 ? "" : "  ·  exit=" + code);
             ui.busy(false);
             ui.note((ui.console.getText().toString().endsWith("\n") ? "" : "\n") + summary, color);
             ui.report(result, issue == null ? "" : issue, color);
-            ui.device.setText(ok ? ms + " ms" : stopped ? "已停止" : "查看报错");
+            ui.device.setTextColor(color);
+            ui.device.setText(ok ? "已结束" : stopped ? "已停止" : "查看报错");
             if (!frame) ui.idle.setText(graphics && ok ? "程序结束 · 尚未收到画面" : result);
             done.accept(obj("status", ok ? "ok" : stopped ? "stopped" : "error", "backend", "native",
-                "mode", p.mode, "compileMs", ms, "runMs", compiled == 0 ? 0 : now - compiled,
+                "mode", p.mode, "compileMs", ms, "runMs", runMs,
                 "exitCode", code, "diagnostics", errors));
         }
     }

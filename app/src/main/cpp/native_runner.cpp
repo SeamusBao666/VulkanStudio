@@ -20,6 +20,9 @@
 
 namespace {
 std::atomic<uint64_t> pointerState{0};
+// Shared with the instrumented user module only in this one-shot process.
+// 0 running, 1 pause requested, 2 a project thread reached a checkpoint.
+alignas(4) unsigned pauseState = 0;
 // Keep a tap observable even when both Android events arrive between two frames.
 constexpr uint64_t unreadDown = uint64_t(1) << 33;
 constexpr uint64_t pressed = uint64_t(1) << 32;
@@ -136,6 +139,15 @@ jint fail(JNIEnv* env, const char* reason) {
 } // namespace
 
 extern "C" JNIEXPORT void JNICALL
+Java_dev_vklab_lab_NativeRunService_requestPause(JNIEnv*, jclass, jboolean pause) {
+    pointerState.store(0, std::memory_order_relaxed);
+    __atomic_store_n(&pauseState, pause ? 1U : 0U, __ATOMIC_RELEASE);
+}
+extern "C" JNIEXPORT jboolean JNICALL
+Java_dev_vklab_lab_NativeRunService_reachedPause(JNIEnv*, jclass) {
+    return __atomic_load_n(&pauseState, __ATOMIC_ACQUIRE) == 2U;
+}
+extern "C" JNIEXPORT void JNICALL
 Java_dev_vklab_lab_NativeRunService_touch(JNIEnv*, jclass, jint x, jint y, jboolean down) {
     const uint64_t point = uint64_t(x & 0xffff) | (uint64_t(y & 0xffff) << 16);
     if (down) pointerState.store(point | pressed | unreadDown, std::memory_order_relaxed);
@@ -181,6 +193,10 @@ Java_dev_vklab_lab_NativeRunService_runLibrary(JNIEnv* env, jclass, jint fd, job
         if (!handle) return fail(env, dlerror());
         // Keep the mapping until process death. A returned entry may leave worker
         // threads or TLS destructors, making dlclose unsafe in a one-shot process.
+        using BindLifecycle = void (*)(unsigned*);
+        auto lifecycle = reinterpret_cast<BindLifecycle>(dlsym(handle, "studio_bind_lifecycle"));
+        if (!lifecycle) return fail(env, "Missing Studio lifecycle");
+        lifecycle(&pauseState);
         using Render = int (*)(ANativeWindow*);
         using Console = int (*)();
         auto render = reinterpret_cast<Render>(dlsym(handle, "studio_main"));

@@ -7,9 +7,9 @@ import android.os.SystemClock;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Locale;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
@@ -30,10 +30,6 @@ final class NativeAssets {
             TimeUnit.SECONDS, new ArrayBlockingQueue<>(1),
             task -> new Thread(null, task, "Studio-shaderc", 4 * 1024 * 1024));
 
-    static boolean image(String file) {
-        return file.endsWith(".png") || file.endsWith(".jpg") || file.endsWith(".jpeg");
-    }
-
     private static int stage(String file) {
         if (file.endsWith(".vert")) return 0;
         if (file.endsWith(".frag")) return 1;
@@ -46,31 +42,40 @@ final class NativeAssets {
     private final StringBuilder header = new StringBuilder(
             "#pragma once\n#include <stdint.h>\nnamespace studio {\n");
     private final StringBuilder assembly = new StringBuilder(".section .rodata\n");
-    private int pixels;
+    private int pixels, modelBytes;
 
     private NativeAssets(Consumer<String> log, Runnable check) {
         this.log = log;
         this.check = check;
     }
 
-    static boolean generate(Path work, Map<String, String> files, Consumer<String> log, Runnable check)
+    static boolean generate(Path work, Path headers, Map<String, String> files,
+                            Consumer<String> log, Runnable check)
             throws Exception {
-        return new NativeAssets(log, check).write(work, files);
+        return new NativeAssets(log, check).write(work, headers, files);
     }
 
-    private boolean write(Path work, Map<String, String> files) throws Exception {
+    private boolean write(Path work, Path headers, Map<String, String> files) throws Exception {
         Map<String, String> symbols = new HashMap<>();
         for (var entry : files.entrySet()) {
             check.run();
             String file = entry.getKey();
-            boolean texture = image(file);
-            if (!texture && stage(file) < 0) continue;
-            String id = file.replace('.', '_').replace('-', '_');
-            if (Character.isDigit(id.charAt(0))) id = "asset_" + id;
+            boolean binaryAsset = Project.binaryFile(file);
+            if (!binaryAsset && stage(file) < 0) continue;
+            String id = Project.assetSymbol(file);
+            if (!id.matches("[A-Za-z_][A-Za-z_0-9]*"))
+                throw new IOException("资源标识符无效 · " + file);
             String duplicate = symbols.putIfAbsent(id, file);
             if (duplicate != null)
                 throw new IOException("资源标识符冲突 · " + duplicate + " 和 " + file + " → studio::" + id);
-            byte[] data = texture ? rgba(file, id, entry.getValue()) : shader(file, entry.getValue());
+            byte[] data;
+            if (Project.imageFile(file)) data = rgba(file, id, entry.getValue());
+            else if (Project.modelFile(file)) {
+                // Preserve all original model bytes. Parsing is up to the user's C++.
+                data = Project.decodeBinary(file, entry.getValue(), Project.MODEL_LIMIT - modelBytes);
+                modelBytes += data.length;
+            }
+            else data = shader(file, entry.getValue());
             check.run();
             String symbol = "vs_asset_" + symbols.size();
             String binary = symbol + ".bin";
@@ -80,13 +85,13 @@ final class NativeAssets {
                     .append("\n.type ").append(symbol).append(",%object\n").append(symbol)
                     .append(":\n.incbin \"").append(binary).append("\"\n.size ").append(symbol)
                     .append(", .-").append(symbol).append('\n');
-            header.append("extern const ").append(texture ? "unsigned char " : "uint32_t ")
-                    .append(id).append('[').append(texture ? data.length : data.length / 4)
+            header.append("extern const ").append(binaryAsset ? "unsigned char " : "uint32_t ")
+                    .append(id).append('[').append(binaryAsset ? data.length : data.length / 4)
                     .append("] __asm__(\"").append(symbol).append("\");\n");
             log.accept(file + " → studio::" + id + " · " + data.length + " B\n");
         }
         header.append("}\n#include \"studio_input.hpp\"\n");
-        Files.write(work.resolve("studio_assets.hpp"), header.toString().getBytes(UTF_8));
+        Files.write(headers.resolve("studio_assets.hpp"), header.toString().getBytes(UTF_8));
         if (symbols.isEmpty()) return false;
         assembly.append(".section .note.GNU-stack,\"\",%progbits\n");
         Files.write(work.resolve("studio-assets.s"), assembly.toString().getBytes(UTF_8));
@@ -95,12 +100,14 @@ final class NativeAssets {
 
     private byte[] shader(String file, String text) throws Exception {
         log.accept("shaderc · " + file + "\n");
+        // JNI's filename field holds 64 ASCII bytes. A shaderc invocation has just one input.
+        String label = file.matches("[A-Za-z0-9_.-]{1,64}") ? file : "shader" + file.substring(file.lastIndexOf('.'));
         byte[][] diagnostics = new byte[1][];
         Future<byte[]> task;
         try {
             task = shaders.submit(() -> {
                 System.loadLibrary("studio");
-                return glsl(file, stage(file), text.getBytes(UTF_8), diagnostics);
+                return glsl(label, stage(file), text.getBytes(UTF_8), diagnostics);
             });
         } catch (RejectedExecutionException e) {
             throw new IOException("上一轮 shaderc 尚未退出，请稍后再试", e);
@@ -111,7 +118,10 @@ final class NativeAssets {
                 check.run();
                 try {
                     byte[] data = task.get(100, TimeUnit.MILLISECONDS);
-                    if (diagnostics[0] != null) log.accept(new String(diagnostics[0], UTF_8) + "\n");
+                    if (diagnostics[0] != null) {
+                        String message = new String(diagnostics[0], UTF_8);
+                        log.accept(message.replace(label + ":", file + ":") + "\n");
+                    }
                     if (data == null || data.length == 0 || data.length % 4 != 0)
                         throw new IOException(file + " GLSL 编译失败");
                     return data;
@@ -128,17 +138,12 @@ final class NativeAssets {
     }
 
     private byte[] rgba(String file, String id, String encoded) throws IOException {
-        byte[] raw;
-        try {
-            raw = Base64.getDecoder().decode(encoded);
-        } catch (IllegalArgumentException e) {
-            throw new IOException(file + " 需要有效的 Base64 图片", e);
-        }
+        byte[] raw = Project.decodeBinary(file, encoded, Project.IMAGE_LIMIT);
         BitmapFactory.Options opts = new BitmapFactory.Options();
         opts.inJustDecodeBounds = true;
         BitmapFactory.decodeByteArray(raw, 0, raw.length, opts);
         int width = opts.outWidth, height = opts.outHeight;
-        String expected = file.endsWith(".png") ? "image/png" : "image/jpeg";
+        String expected = file.toLowerCase(Locale.ROOT).endsWith(".png") ? "image/png" : "image/jpeg";
         if (!expected.equals(opts.outMimeType) || width < 1 || height < 1)
             throw new IOException(file + " 图片格式无效或与后缀不符");
         if (width > 1024 || height > 1024 || (pixels += width * height) > 1_500_000)

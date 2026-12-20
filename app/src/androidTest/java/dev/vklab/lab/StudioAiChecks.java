@@ -9,14 +9,27 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import org.json.JSONObject;
 import java.io.IOException;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 /** Run on a disposable emulator only. Never sign in or access an external provider during checks. */
 public final class StudioAiChecks extends Instrumentation {
-    private boolean exercise;
+    private boolean exercise,treeOnly;
     @Override public void onCreate(Bundle extras){
         super.onCreate(extras);
-        exercise=extras!=null&&"true".equals(extras.getString("exercise"));
+        String mode=extras==null?null:extras.getString("exercise");
+        treeOnly="tree".equals(mode);
+        exercise=treeOnly||"true".equals(mode);
         start();
     }
     static void check(boolean ok,String what){if(!ok)throw new AssertionError(what);}
@@ -61,6 +74,128 @@ public final class StudioAiChecks extends Instrumentation {
             check(message!=null&&message.contains("未完成")&&!auth.signedIn()&&!auth.planGranted(),"denial");
         }
     }
+    @FunctionalInterface interface CheckedRead { void run() throws IOException; }
+    static void invalid(String label,CheckedRead test)throws IOException{
+        try{test.run();}catch(IOException expected){return;}
+        throw new AssertionError("accepted "+label);
+    }
+
+    // A complete 48-byte GLB 2.0 with one JSON chunk, including its padding byte.
+    static final String BOX="Z2xURgIAAAAwAAAAHAAAAEpTT057ImFzc2V0Ijp7InZlcnNpb24iOiIyLjAifX0g";
+    private static Project treeFixture()throws IOException{
+        String main="""
+                #include <cstdio>
+                #include "include/math/answer.hpp"
+                #include "studio_assets.hpp"
+                int main(){
+                    const auto& model=studio::assets_box_glb;
+                    unsigned sum=0;
+                    for(unsigned char b:model) sum+=b;
+                    int n=answer();
+                    printf("TREE answer=%d GLB=%.4s bytes=%zu sum=%u\\n", n,
+                           reinterpret_cast<const char*>(model), sizeof(model), sum);
+                    return n==42 && sizeof(model)==48 && sum==3067 ? 0 : 1;
+                }
+                """;
+        return new Project("Tree","cpp",Map.of(
+            "main.cpp",main,
+            "include/math/answer.hpp","#pragma once\nint answer();\n",
+            "src/math/answer.cpp","#include \"include/math/answer.hpp\"\nint answer(){return 6*7;}\n",
+            "assets/box.glb",BOX),Set.of("empty/leaf")).check();
+    }
+
+    static void sameTree(Project expected,Project actual,String via){
+        check(expected.name.equals(actual.name)&&expected.mode.equals(actual.mode),"metadata "+via);
+        check(expected.files.equals(actual.files),"contents "+via);
+        check(expected.folders.equals(actual.folders),"folders "+via);
+        check(expected.id().equals(actual.id()),"identity "+via);
+    }
+
+    // Exercise ZIP names without using the exporter's own validator to construct bad examples.
+    static byte[] zipWith(String extra)throws IOException{
+        var bytes=new ByteArrayOutputStream();
+        try(var out=new ZipOutputStream(bytes)){
+            out.putNextEntry(new ZipEntry("project.json"));
+            out.write("{\"format\":\"vkstudio\",\"version\":1,\"mode\":\"cpp\",\"name\":\"Tree\"}".getBytes(UTF_8));
+            out.closeEntry();
+            out.putNextEntry(new ZipEntry("main.cpp"));
+            out.write("int main(){}".getBytes(UTF_8));
+            out.closeEntry();
+            out.putNextEntry(new ZipEntry(extra));
+            out.closeEntry();
+        }
+        return bytes.toByteArray();
+    }
+
+    static Project treeChecks(Project cube)throws Exception{
+        Project fixture=treeFixture();
+        check(!fixture.graphics()&&fixture.folders.equals(Set.of(
+            "src","src/math","include","include/math","assets","empty","empty/leaf")),"implicit parents");
+        check("assets_box_glb".equals(Project.assetSymbol("assets/box.glb")),"GLB symbol");
+        check("shaders_sky_day_vert".equals(Project.assetSymbol("shaders/sky-day.vert")),"shader symbol");
+        Project tree=fixture.copy();
+        tree.folders.add("素材/空 目录");
+        tree.files.put("素材/贴图/texture.png",cube.files.get("assets/images/texture.png"));
+        tree.files.put("shaders/sky-day.vert",cube.files.get("shaders/main.vert"));
+        tree.files.put("assets/组合/scene.gltf",Base64.getEncoder().encodeToString(
+            "{\"asset\":{\"version\":\"2.0\"}}".getBytes(UTF_8)));
+        // Opaque binary transport includes embedded zeros and bytes that are not UTF-8.
+        for(String suffix:List.of("bin","ktx","ktx2"))tree.files.put("assets/raw/data."+suffix,"AP8AgA==");
+        tree.check();
+        check(tree.folders.containsAll(Set.of("素材","素材/贴图","素材/空 目录","assets/组合","assets/raw","shaders")),"asset parents");
+        check(!fixture.folders.contains("素材")&&!fixture.files.containsKey("shaders/sky-day.vert"),"independent copy");
+        sameTree(tree,tree.copy(),"copy");
+        sameTree(tree,Project.from(tree.json()),"draft");
+        sameTree(tree,Project.read(tree.shareData().toString().getBytes(UTF_8)),"vkstudio");
+        byte[] archive=tree.archive();
+        sameTree(tree,Project.read(archive),"ZIP");
+        var entries=new HashSet<String>();
+        try(var zip=new ZipInputStream(new ByteArrayInputStream(archive))){
+            for(ZipEntry entry;(entry=zip.getNextEntry())!=null;){
+                String path=entry.getName();
+                check(entries.add(path),"duplicate ZIP entry "+path);
+                if(path.startsWith("assets/")&&!entry.isDirectory()||path.endsWith(".png"))
+                    check(Arrays.equals(zip.readAllBytes(),Base64.getDecoder().decode(tree.files.get(path))),
+                          "raw ZIP bytes "+path);
+            }
+        }
+        check(entries.containsAll(tree.files.keySet())&&entries.containsAll(Set.of("empty/leaf/","素材/空 目录/")),
+              "ZIP files and empty directories");
+
+        Project deep=fixture.copy();
+        String eight="a/b/c/d/e/f/g/h";
+        deep.files.put(eight+"/ok.hpp","");
+        check(deep.check().folders.contains(eight),"eight levels");
+        for(String name:List.of("/root.hpp","../x.hpp","x/../y.hpp","src/./x.hpp","src//x.hpp","a\\b.hpp",
+                "C:/bad.hpp","src/studio_assets.hpp","lib/studio.hpp","main.cpp/nested.hpp","assets_box.glb",
+                eight+"/i/deep.hpp","a".repeat(65)+"/x.hpp",("a".repeat(64)+"/").repeat(3)+"file.hpp")){
+            Project bad=fixture.copy();
+            bad.files.put(name,name.endsWith(".glb")?BOX:"");
+            invalid(name,bad::check);
+        }
+        for(String path:List.of("../unsafe","/bad","empty//sub","empty/../sub","bad\\folder",
+                "main.cpp","assets/box.glb","src/math/answer.cpp/sub",eight+"/i")){
+            Project bad=fixture.copy();
+            bad.folders.add(path);
+            invalid("folder "+path,bad::check);
+        }
+        for(String path:List.of("assets/box.glb","assets/sub/texture.ktx2","assets/bad.png")){
+            Project bad=fixture.copy();
+            bad.files.put(path,"not%base64!");
+            invalid("binary "+path,bad::check);
+        }
+        JSONObject badFolders=fixture.shareData().put("folders",new org.json.JSONArray().put("src/../../escape"));
+        invalid("JSON folder traversal",()->Project.read(badFolders.toString().getBytes(UTF_8)));
+        check(Project.read(zipWith("src/ok.hpp")).folders.contains("src"),"ZIP inferred parent");
+        for(String bad:List.of("src/../bad.hpp","src//file.hpp","main.cpp/child.hpp","../empty/")){
+            byte[] bytes=zipWith(bad);
+            invalid("ZIP "+bad,()->Project.read(bytes));
+        }
+        Project imported=Project.read(fixture.archive());
+        sameTree(fixture,imported,"console ZIP");
+        return imported;
+    }
+
     @Override public void onStart(){
         Bundle status=new Bundle();
         try{
@@ -86,6 +221,8 @@ public final class StudioAiChecks extends Instrumentation {
                 invalid.files.put(name,"broken");
                 try{invalid.check();throw new AssertionError("accepted "+name);}catch(IOException ok){}
             }
+            Project tree=treeChecks(cube);
+            status.putString("tree","PASS · nested paths, empty folders, image/model bytes, ZIP, JSON, conflicts");
             String[] rows=Project.asset(ctx,"examples.tsv").strip().split("\n");
             check(rows.length==26,"catalog size");
             for(String row:rows){
@@ -97,7 +234,7 @@ public final class StudioAiChecks extends Instrumentation {
             }
             status.putString("catalog","PASS · 26 projects, JSON, ZIP, AI instructions, entry points, invalid files");
             sendStatus(1,status);
-            if(exercise)exerciseCatalog(ctx,rows);
+            if(exercise)exerciseCatalog(ctx,treeOnly?new String[0]:rows,tree);
             finish(Activity.RESULT_OK,status);
         }catch(Throwable e){
             status.putString("failure",e.toString());
@@ -105,8 +242,8 @@ public final class StudioAiChecks extends Instrumentation {
         }
     }
     // Only the dedicated 1080x2280 API 36 AVD. Tap the actual confirmation dialog
-    // for each built-in example. Never run an incoming project or a saved draft.
-    private void exerciseCatalog(Context ctx,String[] rows)throws Exception{
+    // for each example and the fixed console fixture. Never run an incoming project or saved draft.
+    private void exerciseCatalog(Context ctx,String[] rows,Project fixture)throws Exception{
         var dm=ctx.getResources().getDisplayMetrics();
         check("x86_64".equals(android.os.Build.SUPPORTED_ABIS[0])&&dm.widthPixels==1080&&dm.densityDpi==420,"AVD");
         StudioActivity a=(StudioActivity)startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -116,12 +253,18 @@ public final class StudioAiChecks extends Instrumentation {
         java.io.File folder=new java.io.File(ctx.getCacheDir(),"qa06");
         folder.mkdirs();
         int passed=0;
-        for(String row:rows){
-            String[] cols=row.split("\t");
+        for(int i=0;i<=rows.length;i++){
+            boolean tree=i==rows.length;
+            String[] cols=tree?new String[]{fixture.name,"tree"}:rows[i].split("\t");
             String id=cols[1];
-            Project p=Project.sample(ctx,"ondevice/"+id,cols[0]);
+            Project p=tree?fixture:Project.sample(ctx,"ondevice/"+id,cols[0]);
             runOnMainSync(()->{
-                a.example("ondevice/"+id,cols[0],"");
+                if(tree){
+                    a.open(p.copy());
+                    a.select("src/math/answer.cpp");
+                    check(ui.editor.getText().toString().equals(p.files.get("src/math/answer.cpp")),"nested source tab");
+                    a.select(Project.ENTRY);
+                }else a.example("ondevice/"+id,cols[0],"");
                 check(a.current().id().equals(p.id()),"unexpected editor contents");
                 a.runCurrent();
             });
@@ -167,12 +310,13 @@ public final class StudioAiChecks extends Instrumentation {
             }
             boolean ok=output[0].contains("LLD exit=0")&&
                 (p.graphics()?presented[0]&&visible:done[0]&&a.report().optInt("exitCode",-1)==0);
+            if(tree)ok&=output[0].contains("TREE answer=42 GLB=glTF bytes=48 sum=3067");
             Bundle progress=new Bundle();
             progress.putString("sample",id+" "+(ok?"PASS":"FAIL")+" "+(android.os.SystemClock.uptimeMillis()-t)+"ms"+
                 (ok?"":" "+output[0].substring(Math.max(0,output[0].length()-260))));
             sendStatus(2,progress);
             if(ok)passed++;
         }
-        check(passed==rows.length,"passed "+passed+"/"+rows.length);
+        check(passed==rows.length+1,"passed "+passed+"/"+(rows.length+1));
     }
 }

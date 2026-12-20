@@ -15,7 +15,7 @@
 #include "studio_assets.hpp"
 
 namespace {
-constexpr double duration = 88.0;
+constexpr double duration = 0.0; // 0 表示持续运行，也可指定秒数
 constexpr uint64_t timeout = 3000000000ULL;
 
 double now() {
@@ -473,7 +473,7 @@ struct StarHarbor {
         CHECK(makeTargets());
         double start = now(), previous = start;
         bool held = false, logged = false;
-        while (now() - start < duration) {
+        while (duration <= 0 || now() - start < duration) {
             double t = now();
             auto point = studio::touch();
             if (!logged && point.down) {

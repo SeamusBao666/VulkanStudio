@@ -14,7 +14,7 @@
 #include "studio_assets.hpp"
 
 namespace {
-constexpr double duration = 60.0;
+constexpr double duration = 0.0; // 0 表示持续运行，也可指定秒数
 constexpr uint64_t timeout = 3000000000ULL;
 constexpr VkShaderStageFlags stagesUsed = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 
@@ -404,7 +404,7 @@ struct Aurora {
         double start = now(), previous = start;
         for (;;) {
             double t = now();
-            if (t - start >= duration) break;
+            if (duration > 0 && t - start >= duration) break;
             advance(float(t - start), float(t - previous));
             previous = t;
             CHECK(draw());
