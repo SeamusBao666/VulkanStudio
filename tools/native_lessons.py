@@ -70,7 +70,7 @@ extern "C" int studio_main(ANativeWindow* window) {
             rebuilds = 0;
             if (++frames % 300 == 1)
                 LOG("frame=%u vkQueueSubmit=0 vkQueuePresentKHR=%d", frames, int(r));
-            std::this_thread::sleep_until(now + std::chrono::microseconds(16667));
+            std::this_thread::sleep_until(now + std::chrono::nanoseconds(1000000000LL / studio::target_fps()));
         }
         LOG("frames=%u", frames);
         return frames ? 0 : 2;
@@ -303,7 +303,7 @@ def check(files):
     ndk = Path(os.environ['ANDROID_HOME']) / 'ndk/27.2.12479018'
     glslc = ndk / 'shader-tools/windows-x86_64/glslc.exe'
     clang = ndk / 'toolchains/llvm/prebuilt/windows-x86_64/bin/clang++.exe'
-    header = '#include <stdint.h>\nnamespace studio { struct Point {float x,y; bool down;}; Point touch();\n'
+    header = '#include <stdint.h>\nnamespace studio { struct Point {float x,y; bool down;}; Point touch(); unsigned target_fps();\n'
     for name, data in files.items():
         if name == 'main.cpp':
             continue

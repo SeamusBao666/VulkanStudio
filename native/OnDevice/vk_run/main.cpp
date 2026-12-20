@@ -502,7 +502,7 @@ struct StarRun {
             held = point.down;
             previous = t;
             CHECK(draw());
-            double rest = 1.0 / 60.0 - (now() - t);
+            double rest = 1.0 / studio::target_fps() - (now() - t);
             if (rest > 0) {
                 timespec pause{0, long(rest * 1e9)};
                 nanosleep(&pause, nullptr);

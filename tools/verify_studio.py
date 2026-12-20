@@ -12,7 +12,7 @@ from zipfile import ZipFile
 from PIL import Image
 
 root = Path(__file__).resolve().parents[1]
-dest = root / 'dist/VulkanStudio-0.8'
+dest = root / 'dist/VulkanStudio-0.8.1'
 qa = dest / 'qa'
 qa.mkdir(exist_ok=True, parents=True)
 lab = 'dev.vklab.lab'
@@ -128,6 +128,25 @@ if __name__ == '__main__':
         share('Edited.vkstudio', export())
     elif task == 'record':
         record(sys.argv[2])
+    elif task == 'fps':
+        data = project()
+        data['name'] = 'FPS Check'
+        src = data['files']['main.cpp']
+        anchor = '            double rest = 1.0 / studio::target_fps()'
+        assert src.count(anchor) == 1
+        data['files']['main.cpp'] = src.replace(anchor, """
+            static unsigned target = 0, first = 0;
+            static double since = 0;
+            static bool sampled = false;
+            if (target != studio::target_fps()) {
+                target = studio::target_fps(); first = frames; since = now(); sampled = false;
+                printf("target=%u frame=%u\\n", target, frames);
+            } else if (!sampled && now() - since >= 2) {
+                printf("target=%u loop=%.1f FPS\\n", target, (frames-first)/(now()-since));
+                sampled = true;
+            }
+""" + anchor)
+        share('Rate.vkstudio', json.dumps(data).encode())
     elif task == 'flood':
         code = '#include <cstdio>\n#include <unistd.h>\nint main(){for(int i=0;i<700;i++) printf("%099d\\n",i);for(int i=1;;++i){printf("NEXT %d\\n",i);usleep(500000);}}\n'
         share('Flood.vkstudio', json.dumps(dict(version=1, name='Log reset', mode='cpp', files={'main.cpp':code})).encode())

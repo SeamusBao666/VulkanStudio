@@ -20,6 +20,8 @@
 
 namespace {
 std::atomic<uint64_t> pointerState{0};
+std::atomic<unsigned> targetFps{60};
+unsigned readFps() { return targetFps.load(std::memory_order_relaxed); }
 // Shared with the instrumented user module only in this one-shot process.
 // 0 running, 1 pause requested, 2 a project thread reached a checkpoint.
 alignas(4) unsigned pauseState = 0;
@@ -139,6 +141,10 @@ jint fail(JNIEnv* env, const char* reason) {
 } // namespace
 
 extern "C" JNIEXPORT void JNICALL
+Java_dev_vklab_lab_NativeRunService_setTargetFps(JNIEnv*, jclass, jint fps) {
+    targetFps.store(fps > 0 ? static_cast<unsigned>(fps) : 60U, std::memory_order_relaxed);
+}
+extern "C" JNIEXPORT void JNICALL
 Java_dev_vklab_lab_NativeRunService_requestPause(JNIEnv*, jclass, jboolean pause) {
     pointerState.store(0, std::memory_order_relaxed);
     __atomic_store_n(&pauseState, pause ? 1U : 0U, __ATOMIC_RELEASE);
@@ -205,6 +211,9 @@ Java_dev_vklab_lab_NativeRunService_runLibrary(JNIEnv* env, jclass, jint fd, job
             using BindInput = void (*)(uint64_t (*)());
             auto bind = reinterpret_cast<BindInput>(dlsym(handle, "studio_bind_input"));
             if (bind) bind(readTouch);
+            using BindRate = void (*)(unsigned (*)());
+            auto bindRate = reinterpret_cast<BindRate>(dlsym(handle, "studio_bind_rate"));
+            if (bindRate) bindRate(readFps);
             return render(window.get());
         }
         auto console = reinterpret_cast<Console>(dlsym(handle, "main"));

@@ -18,6 +18,8 @@ import static dev.vklab.lab.StudioUi.*;
 
 public final class StudioActivity extends Activity {
     private final Handler main=new Handler(Looper.getMainLooper());
+    private static final List<Integer> RATES=List.of(30,60,90,120,0);
+    private int rate;
     private StudioUi ui;
     private DeviceRunner deviceRunner;
     private String approved="";
@@ -38,6 +40,9 @@ public final class StudioActivity extends Activity {
         ui=new StudioUi(this);
         setContentView(ui.root);
         deviceRunner=new DeviceRunner(this,ui);
+        int savedRate=getPreferences(0).getInt("fps",60);
+        rate=RATES.contains(savedRate)?savedRate:60;
+        ui.setRate(rate);
         examples=new Examples(this,ui);
         assistant=new Assistant(this,ui,main);
         ui.editor.edited=()->{
@@ -50,12 +55,7 @@ public final class StudioActivity extends Activity {
         };
         Project draft=Project.load(this,"work.json");
         if(draft==null)loadCopy("ondevice/cube","纹理立方体");
-        else{
-            load(draft);
-            Project saved=Project.load(this,draft.key());
-            dirty=saved==null||!saved.id().equals(draft.id());
-            ui.labelProject(project,dirty);
-        }
+        else loadDraft(draft);
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT,()->{
             if(ui.full)full(false);
             else if(!ui.onPage(Page.CODE))codePage();
@@ -107,7 +107,19 @@ public final class StudioActivity extends Activity {
             ui.report("旧版源码","可查看、保存、导出或交给 AI 迁移",LILAC);
         }
     }
+    private void loadDraft(Project draft){
+        load(draft);
+        Project saved=Project.load(this,draft.key());
+        dirty=saved==null||!saved.mode.equals(draft.mode)||!saved.files.equals(draft.files)
+            ||!saved.folders.equals(draft.folders);
+        ui.labelProject(project,dirty);
+    }
     void open(Project p){
+        if(!backup())return;
+        loadDraft(p);
+        persist();
+    }
+    void openSaved(Project p){
         if(!backup())return;
         load(p);
         persist();
@@ -132,6 +144,17 @@ public final class StudioActivity extends Activity {
         positions.put(tab,Math.max(0,ui.editor.getSelectionStart()));
         scroll.put(tab,ui.editor.getScrollY());
         showFile(name);
+    }
+    boolean unsaved(){return dirty;}
+    boolean deleteSaved(String key){
+        // Only named saves may be removed. The editor and previous workspace are separate.
+        if(!key.matches("saved-[a-f0-9]{64}\\.json")||!deleteFile(key))return false;
+        Tags.forgetProject(this,key);
+        if(project.key().equals(key)){
+            dirty=true;
+            ui.labelProject(project,true);
+        }
+        return true;
     }
     void save(){
         Project p=current();
@@ -175,6 +198,33 @@ public final class StudioActivity extends Activity {
         if(ui.consolePage)return;
         hideKeyboard();
         ui.setConsolePage(true);
+    }
+    int ratePreference(){return rate;}
+    int targetFps(){
+        if(rate>0)return rate;
+        int hz=Math.round(getDisplay().getRefreshRate());
+        return hz>0?hz:60;
+    }
+    void rates(){
+        hideKeyboard();
+        String[] labels=new String[RATES.size()];
+        for(int i=0;i<labels.length;i++){
+            int fps=RATES.get(i);
+            labels[i]=fps==0?"跟随屏幕刷新率":fps+" FPS";
+        }
+        LinearLayout header=ui.box(true,0);
+        ui.pad(header,22,16,18,6);
+        header.addView(ui.label("目标帧率 · 屏幕 "+Math.round(getDisplay().getRefreshRate())+" Hz",17,INK,true));
+        TextView note=ui.label("内置动态示例会跟随档位。预览 FPS 表示窗口更新速度。自写循环可读取 studio::target_fps()。",12,MUTED,false);
+        note.setSingleLine(false);ui.pad(note,0,6,0,0);header.addView(note);
+        new AlertDialog.Builder(this).setCustomTitle(header)
+            .setSingleChoiceItems(labels,RATES.indexOf(rate),(dialog,index)->{
+                rate=RATES.get(index);
+                getPreferences(0).edit().putInt("fps",rate).apply();
+                ui.setRate(rate);
+                deviceRunner.rateChanged();
+                dialog.dismiss();
+            }).setNegativeButton("取消",null).show();
     }
     void toggleViewport(){
         hideKeyboard();
@@ -270,7 +320,7 @@ public final class StudioActivity extends Activity {
         return true;
     }
     void options(){
-        menu("Vulkan Studio · 0.8.0",List.of("查看本次诊断","Vulkan 兼容性","查找与替换","载入纹理立方体"),i->{
+        menu("Vulkan Studio · 0.8.1",List.of("查看本次诊断","Vulkan 兼容性","查找与替换","载入纹理立方体"),i->{
             switch(i){
                 case 0 -> inspect();
                 case 1 -> capabilities();

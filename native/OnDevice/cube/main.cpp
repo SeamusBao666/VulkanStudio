@@ -611,8 +611,8 @@ struct Cube {
             previous = t;
             dragging = point.down;
             CHECK(draw());
-            // 部分设备的呈现队列并不阻塞，主动限制到约 60 帧每秒。
-            double rest = 1.0 / 60.0 - (now() - t);
+            // 每帧读取窗口的目标帧率，扣除已用的绘制时间。
+            double rest = 1.0 / studio::target_fps() - (now() - t);
             if (rest > 0) {
                 timespec pause{0, long(rest * 1e9)};
                 nanosleep(&pause, nullptr);

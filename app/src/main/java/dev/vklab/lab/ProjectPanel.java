@@ -1,5 +1,6 @@
 package dev.vklab.lab;
 
+import android.app.AlertDialog;
 import android.view.View;
 import android.widget.*;
 import java.io.File;
@@ -46,7 +47,7 @@ final class ProjectPanel {
         current.setBackground(ui.round(0xff202e40,12));
         ui.pad(current,10,6,10,6);
         LinearLayout meta=ui.box(false,0);
-        meta.addView(ui.label("正在编辑",12,MINT,true),ui.weight(true,1));
+        meta.addView(saved.state,ui.weight(true,1));
         meta.addView(ui.label(describe(active),12,MUTED,false),ui.params(ui.wrap,22));
         current.addView(meta,ui.params(ui.match,22));
         current.addView(ui.label(active.name,16,INK,true),ui.params(ui.match,27));
@@ -99,6 +100,7 @@ final class ProjectPanel {
     // Keep only metadata between taps. A single saved file can contain several MiB of assets.
     private record Saved(String key,String name,String description){}
     private final class SavedList implements View.OnAttachStateChangeListener {
+        final TextView state=ui.label("",12,MINT,true);
         final LinearLayout rows=ui.box(true,PANEL);
         final Tags tags=new Tags(a,ui,"projects");
         List<Saved> items;
@@ -110,6 +112,7 @@ final class ProjectPanel {
             reader=null;
         }
         void refresh(){
+            state.setText(a.unsaved()?"正在编辑 · 未保存":"正在编辑");
             if(reader!=null)reader.interrupt();
             if(items==null)display();
             reader=new Thread(()->{
@@ -146,7 +149,31 @@ final class ProjectPanel {
         void use(Saved item,boolean share){
             Project p=Project.load(a,item.key);
             if(p==null){a.hint("无法读取工程 · "+item.name);refresh();return;}
-            if(share)a.share(p,false);else a.open(p);
+            if(share)a.share(p,false);else a.openSaved(p);
+        }
+        void options(View anchor,Saved item){
+            PopupMenu menu=new PopupMenu(a,anchor);
+            menu.getMenu().add("分享工程").setOnMenuItemClickListener(v->{use(item,true);return true;});
+            menu.getMenu().add("删除工程…").setOnMenuItemClickListener(v->{confirmDelete(item);return true;});
+            menu.show();
+        }
+        void confirmDelete(Saved item){
+            boolean current=a.current().key().equals(item.key);
+            String effect="将删除本地存档和该工程的标签关联，无法撤销。";
+            if(current)effect+="\n\n编辑区的内容会保留为草稿，可再次保存。";
+            AlertDialog dialog=new AlertDialog.Builder(a).setTitle("删除本地工程？")
+                .setMessage("「"+item.name+"」\n\n"+effect)
+                .setNegativeButton("取消",null)
+                .setPositiveButton("删除",(d,i)->{
+                    if(!rows.isAttachedToWindow())return;
+                    if(a.deleteSaved(item.key)){
+                        items.remove(item);
+                        display();
+                        a.hint(current?"已删除存档，编辑内容已保留":"已删除 · "+item.name);
+                    }else a.hint("删除失败，正在刷新列表");
+                    refresh();
+                }).show();
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(RED);
         }
         void addProject(Saved item){
             LinearLayout row=ui.box(false,PANEL);
@@ -160,10 +187,11 @@ final class ProjectPanel {
             name.setOnLongClickListener(v->{tags.edit(item.key,item.name);return true;});
             name.setContentDescription("打开 "+item.name);
             row.addView(name,ui.weight(true,1));
-            TextView share=button("分享","share",LILAC,()->use(item,true));
-            share.setContentDescription("分享 "+item.name);
             row.addView(tags.button(item.key,item.name),ui.params(52,46));
-            row.addView(share,ui.params(69,46));
+            TextView more=ui.action("工程操作",INK,"more",v->options(v,item));
+            more.setContentDescription("分享或删除 "+item.name);
+            more.setTooltipText("分享或删除");
+            row.addView(more,ui.params(44,46));
             rows.addView(row,ui.params(ui.match,56));
         }
     }

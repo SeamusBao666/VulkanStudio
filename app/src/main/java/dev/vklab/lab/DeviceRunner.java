@@ -70,6 +70,12 @@ final class DeviceRunner {
         }
         frame = false;
     }
+    void rateChanged(){
+        if(current==null||!current.graphics||screen==null)return;
+        current.requestRate();
+        current.resetSample();
+        current.syncRate();
+    }
     void clearOutput() {
         Task task=current;
         if(task==null)return;
@@ -119,6 +125,7 @@ final class DeviceRunner {
         void pause(){
             if(wantPause||!started)return;
             wantPause=true;
+            requestRate();
             ui.paused(true);
             ui.device.setText("正在暂停");
             try{runner.send(Message.obtain(null,NativeRunService.PAUSE));}
@@ -127,8 +134,30 @@ final class DeviceRunner {
         void resume(){
             if(!wantPause||!host.foreground())return;
             wantPause=false;
+            requestRate();
             try{runner.send(Message.obtain(null,NativeRunService.RESUME));}
             catch(RemoteException e){lost();}
+        }
+        int sentRate, updates;
+        long sampleStart, lastStamp;
+        void requestRate(){
+            if(screen==null)return;
+            int preference=host.ratePreference();
+            screen.setRequestedFrameRate(preference==0||wantPause?
+                View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT:preference);
+        }
+        void syncRate(){
+            if(!graphics||runner==null)return;
+            int fps=host.targetFps();
+            if(sentRate==fps)return;
+            try{
+                runner.send(Message.obtain(null,NativeRunService.FRAME_RATE,fps,0));
+                sentRate=fps;
+            }catch(RemoteException e){lost();}
+        }
+        void resetSample(){
+            sampleStart=SystemClock.elapsedRealtime();
+            updates=0;
         }
         final Runnable timer=this::tick;
         void tick(){
@@ -137,7 +166,16 @@ final class DeviceRunner {
             long now=SystemClock.elapsedRealtime();
             long elapsed=(started?executionTime(now):now-start)/1000;
             String time=elapsed<60?elapsed+"s":(elapsed/60)+"m "+(elapsed%60)+"s";
-            ui.device.setText((pausedAt!=0?"已暂停  ":started?"运行中  ":compiled==0?"编译中  ":"启动中  ")+time);
+            String status=(pausedAt!=0?"已暂停  ":started?"运行中  ":compiled==0?"编译中  ":"启动中  ")+time;
+            if(graphics&&started&&!wantPause&&pausedAt==0){
+                syncRate();
+                if(current!=this)return;
+                long ms=now-sampleStart;
+                if(frame&&sampleStart>0&&ms>=500)
+                    status+="\n"+String.format(java.util.Locale.ROOT,"预览 %.1f FPS",updates*1000.0/ms);
+                resetSample();
+            }
+            ui.device.setText(status);
             if(pausedAt==0)main.postDelayed(timer,1000);
         }
         File program;
@@ -188,6 +226,7 @@ final class DeviceRunner {
             if(!window){bind();return;}
             ui.canvas.removeAllViews();
             screen=new TextureView(host);
+            requestRate();
             screen.setContentDescription("Vulkan 画面");
             screen.setSurfaceTextureListener(this);
             screen.setOnTouchListener(this::touch);
@@ -216,6 +255,8 @@ final class DeviceRunner {
                 m.getData().putParcelable("elf", elf);
                 m.getData().putByteArray("stdin", input);
                 if (graphics) {
+                    sentRate=host.targetFps();
+                    m.getData().putInt("targetFps",sentRate);
                     surface = new Surface(screen.getSurfaceTexture());
                     m.getData().putParcelable("surface", surface);
                 }
@@ -253,6 +294,7 @@ final class DeviceRunner {
                     if(!wantPause){
                         if(pausedAt!=0)pausedMs+=SystemClock.elapsedRealtime()-pausedAt;
                         pausedAt=0;
+                        resetSample();
                         main.removeCallbacks(timer);
                         tick();
                         ui.playing();
@@ -293,7 +335,13 @@ final class DeviceRunner {
             return true;
         }
         @Override public void onSurfaceTextureUpdated(SurfaceTexture s) {
-            if (frame || screen == null || s != screen.getSurfaceTexture()) return;
+            if (screen == null || s != screen.getSurfaceTexture()) return;
+            long stamp=s.getTimestamp();
+            if(stamp!=lastStamp){
+                lastStamp=stamp;
+                if(!wantPause&&pausedAt==0)updates++;
+            }
+            if(frame)return;
             frame = true;
             ui.idle.setVisibility(View.GONE);
         }
@@ -309,7 +357,10 @@ final class DeviceRunner {
             }
             // onUnbind terminates this one-shot process, even if main() is stuck.
             if (bound) host.unbindService(this);
-            if (screen != null) screen.setOnTouchListener(null);
+            if (screen != null){
+                screen.setOnTouchListener(null);
+                screen.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT);
+            }
             long now = SystemClock.elapsedRealtime();
             long ms = (compiled == 0 ? now : compiled) - start;
             boolean stopped = code == 130 && issue == null;

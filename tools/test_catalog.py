@@ -39,6 +39,8 @@ def check(apk):
                            'vkCreateDevice(', 'vkCreateSwapchainKHR(', 'vkCreateGraphicsPipelines(',
                            'vkAllocateCommandBuffers(', 'vkQueueSubmit(', 'vkQueuePresentKHR('):
                 assert symbol in cpp, (name,symbol)
+            if name != 'triangle':
+                assert 'studio::target_fps()' in cpp, name
             shader_dir = 'shaders/' if name == 'cube' else ''
             assert all(shader_dir + 'main.' + stage in sources for stage in ['vert', 'frag']), name
         for abi in ('arm64-v8a','x86_64'):

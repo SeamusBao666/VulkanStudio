@@ -23,7 +23,7 @@ final class StudioUi {
     final TextView result,run,stop,bridge,indicator,device,exit,expand,console,heading,activeTab,title;
     final ScrollView terminal;
     final TextView consoleTab,stdin,code,undo,collapse,idle,fullRun;
-    private final TextView save,fullStop,brand;
+    private final TextView save,fullStop,brand,rate,fullRate;
     boolean consolePage,collapsed;
     private boolean error;
     private String activeFile=Project.ENTRY;
@@ -75,7 +75,11 @@ final class StudioUi {
         projectRow.addView(heading,params(wrap,match));
         device=label("",11,MINT,false);
         pad(device,4,0,5,0);
+        device.setSingleLine(false);device.setMaxLines(2);device.setGravity(Gravity.CENTER);
         projectRow.addView(device,params(wrap,match));
+        rate=action("",LILAC,"",v->a.rates());
+        rate.setTextSize(12);
+        projectRow.addView(rate,params(68,match));
         expand=action("全屏",MUTED,"",v->a.full(true));
         expand.setTextSize(12);
         projectRow.addView(expand,params(41,match));
@@ -193,6 +197,13 @@ final class StudioUi {
         FrameLayout.LayoutParams stopBox=new FrameLayout.LayoutParams(dp(43),dp(36),Gravity.START|Gravity.TOP);
         stopBox.setMargins(dp(101),dp(9),0,0);root.addView(fullStop,stopBox);
         fullStop.setVisibility(View.GONE);
+        fullRate=action("",LILAC,"",v->a.rates());
+        fullRate.setTextSize(12);
+        fullRate.setBackground(touch(0xb0262b3a,10));
+        fullRate.setVisibility(View.GONE);
+        FrameLayout.LayoutParams rateBox=new FrameLayout.LayoutParams(dp(70),dp(36),Gravity.START|Gravity.TOP);
+        rateBox.setMargins(dp(151),dp(9),0,0);
+        root.addView(fullRate,rateBox);
         exit=action("退出全屏",INK,"",v->a.full(false));
         exit.setTextSize(12);
         exit.setBackground(touch(0xb0262b3a,12));
@@ -203,6 +214,7 @@ final class StudioUi {
         root.setOnApplyWindowInsetsListener((v,win)->{
             Insets sys=win.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
             main.setPadding(sys.left,sys.top,sys.right,sys.bottom);
+            fullRate.setTranslationY(sys.top);fullRate.setTranslationX(sys.left);
             fullStop.setTranslationY(sys.top);fullStop.setTranslationX(sys.left);
             fullRun.setTranslationY(sys.top);fullRun.setTranslationX(sys.left);
             exit.setTranslationY(sys.top);exit.setTranslationX(-sys.right);
@@ -247,6 +259,13 @@ final class StudioUi {
             item.setBackground(touch(active?0xff14292c:BG,12));
         }
     }
+    void setRate(int fps){
+        String text=fps==0?"跟屏 ▾":fps+" FPS ▾";
+        for(TextView control:List.of(rate,fullRate)){
+            control.setText(text);
+            control.setContentDescription(fps==0?"帧率跟随屏幕":"目标帧率 "+fps+" FPS");
+        }
+    }
     void setCollapsed(boolean on){
         if(on==collapsed)return;
         collapsed=on;
@@ -269,6 +288,9 @@ final class StudioUi {
         bar.setVisibility(full||(wide&&ime)?View.GONE:View.VISIBLE);
         ((FrameLayout.LayoutParams)idle.getLayoutParams()).bottomMargin=dp(wide&&ime?2:11);
         projectRow.setVisibility(full?View.GONE:View.VISIBLE);
+        heading.setVisibility(!graphics||a.getResources().getConfiguration().screenWidthDp>=500?View.VISIBLE:View.GONE);
+        rate.setVisibility(graphics?View.VISIBLE:View.GONE);
+        fullRate.setVisibility(full&&graphics?View.VISIBLE:View.GONE);
         fullRun.setVisibility(full&&graphics?View.VISIBLE:View.GONE);
         fullStop.setVisibility(full&&stop.isEnabled()?View.VISIBLE:View.GONE);
         exit.setVisibility(full?View.VISIBLE:View.GONE);

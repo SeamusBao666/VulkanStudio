@@ -9,6 +9,7 @@ import static dev.vklab.lab.StudioUi.*;
 
 /** Personal metadata only. Never serialized with project files, prompts, or logs. */
 final class Tags {
+    private static final String STORE="studio-tags";
     private static final String LESSONS="Vulkan 教程", GAMES="小游戏";
     private final StudioActivity host;
     private final StudioUi ui;
@@ -21,7 +22,7 @@ final class Tags {
     Tags(StudioActivity host,StudioUi ui,String collection){
         this.host=host;
         this.ui=ui;
-        store=host.getSharedPreferences("studio-tags",0);
+        store=host.getSharedPreferences(STORE,0);
         selectionKey="filter:"+collection;
         chips=ui.box(false,PANEL);
         if(!store.contains("catalog")){
@@ -52,6 +53,9 @@ final class Tags {
         var names=new ArrayList<>(values("catalog"));
         names.sort(String.CASE_INSENSITIVE_ORDER);
         return names;
+    }
+    static void forgetProject(StudioActivity host,String key){
+        host.getSharedPreferences(STORE,0).edit().remove("item:"+key).apply();
     }
     boolean matches(String key){return values("item:"+key).containsAll(selected);}
     String display(String key){

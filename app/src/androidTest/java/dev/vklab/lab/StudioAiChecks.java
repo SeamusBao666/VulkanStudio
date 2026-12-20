@@ -243,6 +243,30 @@ public final class StudioAiChecks extends Instrumentation {
             finish(Activity.RESULT_CANCELED,status);
         }
     }
+    private void checkSavedProjects(StudioActivity a){
+        String name="QA-"+java.util.UUID.randomUUID();
+        Project sample=Project.sample(a,"ondevice/hello",name);
+        String key=sample.key();
+        check(!a.getFileStreamPath(key).exists(),"unexpected test fixture collision");
+        a.open(sample);
+        a.save();
+        check(!a.unsaved()&&Project.load(a,key)!=null,"named save");
+        Project draft=sample.copy();
+        draft.files.put(Project.ENTRY,draft.source()+"\n// local edit\n");
+        a.open(draft);
+        check(a.unsaved(),"same name, different content");
+        check(!a.deleteSaved("work.json")&&!a.deleteSaved("before.json"),"workspace guard");
+        check(a.deleteSaved(key)&&!a.deleteSaved(key),"delete only once");
+        check(Project.load(a,key)==null&&a.unsaved(),"save removed");
+        check(a.current().id().equals(draft.id())&&Project.load(a,"work.json").id().equals(draft.id()),
+            "keep current draft");
+        check(Project.load(a,"before.json").id().equals(sample.id()),"keep previous workspace");
+        a.save();
+        check(!a.unsaved()&&Project.load(a,key).id().equals(draft.id()),"save again");
+        a.open(Project.sample(a,"ondevice/hello","Hello World"));
+        check(a.deleteSaved(key)&&a.current().name.equals("Hello World"),"delete inactive save");
+    }
+
     // Only the dedicated 1080x2280 API 36 AVD. Tap the actual confirmation dialog
     // for each example and the fixed console fixture. Never run an incoming project or saved draft.
     private void exerciseCatalog(Context ctx,String[] rows,Project fixture)throws Exception{
@@ -252,6 +276,10 @@ public final class StudioAiChecks extends Instrumentation {
         waitForIdleSync();
         var field=StudioActivity.class.getDeclaredField("ui");field.setAccessible(true);
         StudioUi ui=(StudioUi)field.get(a);
+        runOnMainSync(()->checkSavedProjects(a));
+        Bundle saved=new Bundle();
+        saved.putString("saves","PASS · delete active and inactive saves, retain drafts, save again");
+        sendStatus(2,saved);
         java.io.File folder=new java.io.File(ctx.getCacheDir(),"qa06");
         folder.mkdirs();
         int passed=0;

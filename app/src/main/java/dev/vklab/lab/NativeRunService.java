@@ -36,7 +36,7 @@ public class NativeRunService extends Service {
         return Process.isIsolated();
     }
     public static final int RUN = 1, STOP = 2, OUTPUT = 3, EXIT = 4, ERROR = 5, STARTED = 6, TOUCH = 7;
-    static final int PAUSE=8, RESUME=9, PAUSED=10, RESUMED=11, CLEAR_OUTPUT=12;
+    static final int PAUSE=8, RESUME=9, PAUSED=10, RESUMED=11, CLEAR_OUTPUT=12, FRAME_RATE=13;
     private static final int MAX_CHARS = 65536;
     private final Handler main = new Handler(Looper.getMainLooper(), this::receive);
     private final Messenger inbox = new Messenger(main);
@@ -45,6 +45,7 @@ public class NativeRunService extends Service {
     private int owner = -1, emitted, outputEpoch;
 
     private static native int runLibrary(int elf, Surface surface, int out, int err, byte[] input);
+    private static native void setTargetFps(int fps);
     private static native void requestPause(boolean pause);
     private static native boolean reachedPause();
     private boolean pausePending;
@@ -83,6 +84,10 @@ public class NativeRunService extends Service {
             else complete(130, null, 100);
             return true;
         }
+        if (msg.what==FRAME_RATE && this instanceof Graphics && msg.sendingUid==owner && !finished.get()){
+            setTargetFps(msg.arg1);
+            return true;
+        }
         if (msg.what==CLEAR_OUTPUT && msg.sendingUid==owner && !finished.get()){
             // Serialize with both pipe readers. Discard the previous output budget as well.
             synchronized(this){ emitted=0; outputEpoch=msg.arg1; }
@@ -115,6 +120,7 @@ public class NativeRunService extends Service {
             byte[] input = data.getByteArray("stdin");
             if (input != null && input.length > 16384) throw new IllegalArgumentException();
             System.loadLibrary("native_runner");
+            if(surface!=null)setTargetFps(data.getInt("targetFps",60));
             post(STARTED, Process.myPid(), (Process.isIsolated() ? "isolated" : "graphics") + " uid=" + Process.myUid() + " pid=" + Process.myPid());
             new Thread(() -> execute(elf, surface, input), "Native-entry").start();
         } catch (RemoteException e) {
