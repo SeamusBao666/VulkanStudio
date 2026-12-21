@@ -18,8 +18,8 @@ final class FileExplorer {
     private static final int TREE=0xff121925;
     private final StudioActivity a;
     private final StudioUi ui;
-    final LinearLayout panel;
-    private final LinearLayout rail,drawer,rows;
+    final FrameLayout panel;
+    private final LinearLayout drawer,rows;
     private final ScrollView scroll;
     private final TextView add,root;
     private final Set<String> expanded=new HashSet<>();
@@ -31,21 +31,15 @@ final class FileExplorer {
     FileExplorer(StudioActivity activity,StudioUi views){
         a=activity;ui=views;
         importer=new AssetImport(a,this);
-        panel=ui.box(true,TREE);
-        rail=ui.box(true,TREE);
-        rail.setGravity(Gravity.CENTER_HORIZONTAL);
-        rail.setBackground(ui.touch(TREE,0));
-        rail.setContentDescription("展开文件栏");
-        rail.setOnClickListener(v->a.files());
-        rail.addView(icon("project",LILAC,19),ui.params(36,41));
-        TextView caption=ui.label("文件",10.5f,MUTED,true);
-        caption.setGravity(Gravity.CENTER);
-        rail.addView(caption,ui.params(ui.match,18));
-        rail.addView(icon("right",MUTED,15),ui.params(36,24));
-        panel.addView(rail,ui.params(ui.match,ui.match));
-
+        // Overlay the editor without changing its text layout, cursor or scroll position.
+        panel=new FrameLayout(a);
+        panel.setBackgroundColor(0x66000000);
+        panel.setOnClickListener(v->close());
+        panel.setVisibility(View.GONE);
         drawer=ui.box(true,TREE);
-        panel.addView(drawer,ui.params(ui.match,ui.match));
+        drawer.setClickable(true);
+        drawer.setElevation(ui.dp(8));
+        panel.addView(drawer,new FrameLayout.LayoutParams(ui.dp(300),ui.match,Gravity.START|Gravity.BOTTOM));
         LinearLayout head=ui.box(false,0xff192233);
         TextView fold=ui.action("文件",INK,"left",v->close());
         fold.setContentDescription("收起文件栏");
@@ -63,9 +57,8 @@ final class FileExplorer {
         rows=ui.box(true,TREE);
         scroll.addView(rows,new ScrollView.LayoutParams(ui.match,ui.wrap));
         drawer.addView(scroll,ui.weight(false,1));
-        drawer.setVisibility(View.GONE);
         ui.workspace.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
-            if(r-l!=or-ol)resize();
+            if(r-l!=or-ol||b-t!=ob-ot)resize();
         });
     }
 
@@ -101,26 +94,32 @@ final class FileExplorer {
     void toggle(){
         if(open){close();return;}
         open=true;
-        drawer.setVisibility(View.VISIBLE);rail.setVisibility(View.GONE);
+        panel.setVisibility(View.VISIBLE);
+        drawer.animate().cancel();
+        drawer.setTranslationX(-ui.dp(40));
+        drawer.setTranslationY(ui.dp(24));
+        drawer.setAlpha(0f);
+        drawer.animate().translationX(0).translationY(0).alpha(1).setDuration(160).start();
         reveal(parent(active));resize();render();
         scrollTo(active);
     }
     void close(){
         open=false;
-        rail.setVisibility(View.VISIBLE);drawer.setVisibility(View.GONE);
-        resize();
+        panel.setVisibility(View.GONE);
     }
     void reset(){
         close();expanded.clear();focus="";active=Project.ENTRY;
         importer.cancel();rows.removeAllViews();scroll.scrollTo(0,0);
     }
     void resize(){
-        if(panel.getLayoutParams()==null)return;
-        int w=ui.workspace.getWidth();
-        int width=open?Math.min(ui.dp(246),Math.max(ui.dp(138),Math.round(.45f*w))):ui.dp(36);
-        if(panel.getLayoutParams().width!=width){
-            LinearLayout.LayoutParams params=ui.params(0,ui.match);
-            params.width=width;panel.setLayoutParams(params);
+        if(!open)return;
+        int w=ui.workspace.getWidth(),h=ui.workspace.getHeight();
+        var params=(FrameLayout.LayoutParams)drawer.getLayoutParams();
+        int width=Math.min(ui.dp(320),Math.round(w*.82f));
+        int margin=h>ui.dp(220)?ui.dp(41):0;
+        if(width>0&&(params.width!=width||params.topMargin!=margin)){
+            params.width=width;params.topMargin=margin;
+            drawer.setLayoutParams(params);
         }
     }
     void bind(Project p){
@@ -131,9 +130,16 @@ final class FileExplorer {
         root.setText(p.name);
         root.setContentDescription("根目录 "+p.name);
     }
+    void updateChanges(){
+        if(open)render();
+    }
     void highlight(String file){
         active=file;
         if(open){reveal(parent(active));render();scrollTo(active);}
+    }
+    void showFolder(String path){
+        if(!open)toggle();
+        reveal(path);render();scrollTo(path);
     }
     private void scrollTo(String path){
         scroll.post(()->{
@@ -144,6 +150,7 @@ final class FileExplorer {
     }
     private void render(){
         if(project==null||!open)return;
+        root.setText(StudioActivity.mark(project.name,a.unsaved()));
         root.setTextColor(focus.isEmpty()?MINT:MUTED);
         rows.removeAllViews();
         Map<String,List<String>> children=new HashMap<>();
@@ -181,17 +188,17 @@ final class FileExplorer {
             if(folderRow)row.addView(mark(down?"down":"right",MUTED,14),ui.params(14,ui.match));
             else row.addView(new Space(a),ui.params(14,ui.match));
             row.addView(mark(icon,tint,16),ui.params(20,ui.match));
-            TextView label=ui.label(leaf(path),12.5f,current?0xffbdd5ff:selected?MINT:INK,current||selected);
+            TextView label=ui.label(a.fileLabel(path,false),12.5f,current?0xffbdd5ff:selected?MINT:INK,current||selected);
             label.setEllipsize(TextUtils.TruncateAt.MIDDLE);
             ui.pad(label,5,0,2,0);row.addView(label,ui.weight(true,1));
-            row.setContentDescription((folderRow?(down?"折叠 ":"展开 "):"打开 ")+path);
+            row.setContentDescription((folderRow?(down?"折叠 ":"展开 "):"打开 ")+a.fileLabel(path,true));
             row.setOnClickListener(v->{
                 if(folderRow){
                     if(down){expanded.remove(path);focus=parent(path);}else reveal(path);
                     render();
                 }else{
                     a.hideKeyboard();a.select(path);
-                    if(!Project.binaryFile(path)){reveal(parent(path));render();}
+                    if(!Project.binaryFile(path))close();
                 }
             });
             row.setOnLongClickListener(v->{options(path,folderRow);return true;});
@@ -339,7 +346,7 @@ final class FileExplorer {
         body.setSingleLine(false);body.setTextIsSelectable(true);body.setLineSpacing(ui.dp(4),1);
         ui.pad(body,0,10,0,4);box.addView(body);
         ScrollView container=new ScrollView(a);container.addView(box);
-        AlertDialog.Builder d=new AlertDialog.Builder(a).setTitle(leaf(name)).setView(container).setNegativeButton("关闭",null);
+        AlertDialog.Builder d=new AlertDialog.Builder(a).setTitle(a.fileLabel(name,false)).setView(container).setNegativeButton("关闭",null);
         if(binary)d.setPositiveButton("替换文件",(dialog,i)->importer.pick(parent(name),name))
             .setNeutralButton("复制资源名",(dialog,i)->a.getSystemService(ClipboardManager.class)
                 .setPrimaryClip(ClipData.newPlainText("C++",symbol)));

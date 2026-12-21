@@ -1,6 +1,8 @@
 package dev.vklab.lab;
 
 import android.content.Context;
+import android.util.JsonReader;
+import android.util.JsonToken;
 import java.io.*;
 import java.nio.ByteBuffer;
 import java.nio.file.*;
@@ -108,6 +110,20 @@ final class Project {
         if(!all.equals(folders)){folders.clear();folders.addAll(all);}
     }
     String source(){return files.get(ENTRY);}
+    private boolean separateShader(String path){
+        return !onDevice()&&(path.equals(VERT)||path.equals(FRAG));
+    }
+    // Only the active file changes between tab switches. Account for other text files once.
+    int sourceBudget(String active){
+        if(separateShader(active))return 16384;
+        int remaining=LIMIT;
+        for(var e:files.entrySet()){
+            String path=e.getKey();
+            if(!path.equals(active)&&!binaryFile(path)&&!separateShader(path))
+                remaining-=e.getValue().getBytes(UTF_8).length;
+        }
+        return remaining;
+    }
     String key(){return key(name);}
     static String key(String name){return "saved-"+hash(name)+".json";}
     String id(){
@@ -166,7 +182,7 @@ final class Project {
         }catch(IllegalArgumentException e){throw new IOException("资源 Base64 格式无效 · "+path);}
     }
     Project check()throws IOException {
-        if(name.isBlank()||name.length()>40||name.matches("(?s).*[\\p{Cntrl}/\\\\].*"))
+        if(name.isBlank()||name.length()>40||!UTF_8.newEncoder().canEncode(name)||name.matches("(?s).*[\\p{Cntrl}/\\\\].*"))
             throw new IOException("工程名为 1 至 40 字符，不能含路径或控制符");
         if(!onDevice()&&!Set.of("single","course","game","android").contains(mode))
             throw new IOException("未知工程类型");
@@ -203,7 +219,7 @@ final class Project {
             if(s.indexOf(0)>=0||!UTF_8.newEncoder().canEncode(s))throw new IOException("仅支持 UTF-8 源文件");
             if(!onDevice()&&!NATIVE.contains(n)&&!validFile(n)&&!(deviceFileName(n)&&!binaryFile(n)))
                 throw new IOException("不支持的旧版文件名 · "+n);
-            if(onDevice()||!n.equals(VERT)&&!n.equals(FRAG))total+=bytes;
+            if(!separateShader(n))total+=bytes;
             else if(bytes>16384)throw new IOException("旧版着色器超过 16 KiB");
         }
         if(total>LIMIT)throw new IOException("工程源码总量超过 256 KiB");
@@ -261,17 +277,61 @@ final class Project {
         z.putNextEntry(new ZipEntry(f)); z.write(data); z.closeEntry();
     }
     static String text(byte[] b)throws IOException{return UTF_8.newDecoder().decode(ByteBuffer.wrap(b)).toString().replaceFirst("^\uFEFF","");}
-    private static Project shared(String text)throws IOException {
-        try{
-            JSONTokener tok=new JSONTokener(text);
-            JSONObject data=new JSONObject(tok);
-            if(tok.nextClean()!=0)throw new IOException("工程 JSON 后还有文字，请只保留工程内容");
-            if(data.has("format")&&!Set.of("vkstudio","studiolab").contains(data.optString("format"))||
-                data.has("version")&&data.optInt("version")!=1)throw new IOException("不支持的工程格式或版本");
-            if(data.has("template")&&!("triangle-v1".equals(data.optString("template"))&&"single".equals(data.optString("mode"))))
-                throw new IOException("未知工程模板");
-            return from(data);
-        }catch(JSONException e){throw new IOException("工程 JSON 有误，请检查双引号和换行转义");}
+    private static String string(JsonReader reader)throws IOException{
+        if(reader.peek()!=JsonToken.STRING)throw new IOException("工程字段或文件内容应为字符串");
+        return reader.nextString();
+    }
+    // JSONObject silently overwrites duplicate paths. Check keys and sizes while reading
+    // external data, before turning it into the same representation as a local project.
+    private static JSONObject readMetadata(String text,boolean zip)throws IOException{
+        JSONObject data=new JSONObject();
+        try(JsonReader reader=new JsonReader(new StringReader(text))){
+            reader.beginObject();
+            while(reader.hasNext()){
+                String key=reader.nextName();
+                if(data.has(key))throw new IOException("工程字段重复 · "+key);
+                switch(key){
+                    case "name","mode","format","template" -> data.put(key,string(reader));
+                    case "version" -> {
+                        if(reader.peek()!=JsonToken.NUMBER||!"1".equals(reader.nextString()))
+                            throw new IOException("不支持的工程版本");
+                        data.put(key,1);
+                    }
+                    case "files" -> {
+                        if(zip){reader.skipValue();break;}
+                        JSONObject files=new JSONObject();
+                        reader.beginObject();
+                        while(reader.hasNext()){
+                            String path=reader.nextName();
+                            if(files.length()>=MAX_FILES||files.has(path))throw new IOException("文件重复或过多");
+                            files.put(path,string(reader));
+                        }
+                        reader.endObject();
+                        data.put(key,files);
+                    }
+                    case "folders" -> {
+                        JSONArray dirs=new JSONArray();
+                        reader.beginArray();
+                        while(reader.hasNext()){
+                            if(dirs.length()>=MAX_FOLDERS)throw new IOException("文件夹过多");
+                            dirs.put(string(reader));
+                        }
+                        reader.endArray();
+                        data.put(key,dirs);
+                    }
+                    default -> reader.skipValue();
+                }
+            }
+            reader.endObject();
+            if(reader.peek()!=JsonToken.END_DOCUMENT)throw new IOException("工程 JSON 后还有文字");
+        }catch(JSONException|IllegalStateException|android.util.MalformedJsonException|EOFException e){
+            throw new IOException("工程 JSON 有误，请检查双引号和换行转义",e);
+        }
+        if((zip||data.has("format"))&&!Set.of("vkstudio","studiolab").contains(data.optString("format"))
+                ||zip&&!data.has("version"))throw new IOException("不支持的工程格式或版本");
+        if(!zip&&data.has("template")&&!("triangle-v1".equals(data.optString("template"))&&"single".equals(data.optString("mode"))))
+            throw new IOException("未知工程模板");
+        return data;
     }
     static Project read(byte[] b)throws IOException{
         if(b.length==0||b.length>ARCHIVE_LIMIT)throw new IOException("文件为空或过大");
@@ -282,7 +342,7 @@ final class Project {
                 s=stripped.substring(stripped.indexOf('\n')+1,stripped.length()-3).strip();
             }
             if(s.isBlank())throw new IOException("请复制工程 JSON 或 C++ 源码");
-            if(s.stripLeading().startsWith("{"))return shared(s);
+            if(s.stripLeading().startsWith("{"))return from(readMetadata(s,false));
             boolean single=s.contains("#ifndef __wasm32__")&&s.contains("vkCreateDevice(")&&s.contains("android_main(");
             if(single)s=s.replace("\r\n","\n");
             String mode=single?"single":s.contains("constexpr int lesson = ")&&s.contains("android_main(")?"course":"cpp";
@@ -311,13 +371,12 @@ final class Project {
                 byte[] data=z.readNBytes(Math.min(left,cap)+1);
                 if(data.length>cap||(left-=data.length)<0)throw new IOException("工程过大");
                 if(WRAPPER.contains(n))continue;
-                if(n.equals("project.json"))manifest=decode(text(data));
+                if(n.equals("project.json"))manifest=readMetadata(text(data),true);
                 else map.put(n,binaryFile(n)?Base64.getEncoder().encodeToString(data):
                     UTF_8.newDecoder().decode(ByteBuffer.wrap(data)).toString());
             }
         }
-        if(manifest==null||manifest.optInt("version")!=1||!List.of("studiolab","vkstudio").contains(manifest.optString("format")))
-            throw new IOException("请选择 Vulkan Studio 工程");
+        if(manifest==null)throw new IOException("请选择 Vulkan Studio 工程");
         if(manifest.optString("mode").equals("lesson"))throw new IOException("旧版单帧课程请用 Vulkan Studio 0.2 打开");
         if(Set.of("single","course").contains(manifest.optString("mode")))map.keySet().retainAll(Set.of(ENTRY));
         dirs.addAll(directories(manifest));

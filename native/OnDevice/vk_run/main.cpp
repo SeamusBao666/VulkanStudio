@@ -487,6 +487,7 @@ struct StarRun {
         CHECK(shaders());
         int width = 0, height = 0, retries = 0;
         double previous = now(), deadline = previous, elapsed = 0;
+        unsigned resumes = studio::resume_count();
         bool held = false, logged = false;
         while (duration <= 0 || elapsed < duration) {
             auto bounds = studio::window_size();
@@ -507,8 +508,11 @@ struct StarRun {
                 CHECK(rebuilt);
                 previous = deadline = now();
             }
+            unsigned generation = studio::resume_count();
             double t = now();
-            float dt = t - previous > .1 ? 0.f : float(t - previous); // 暂停期间不推进动画
+            // 只跳过跨越暂停的间隔，慢帧仍推进动画。
+            float dt = generation == resumes ? float(t - previous) : 0.f;
+            resumes = generation;
             elapsed += dt;
             previous = t;
             auto point = studio::touch();

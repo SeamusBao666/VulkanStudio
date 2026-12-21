@@ -55,9 +55,6 @@ final class Examples {
         filter.setOnEditorActionListener((v,id,event)->{a.hideKeyboard();return true;});
         ui.pad(filter,11,0,8,0);
         head.addView(filter,new LinearLayout.LayoutParams(0,ui.dp(38),1));
-        TextView gpu=ui.action("设备兼容性  ›",MINT,"",v->{a.hideKeyboard();a.capabilities();});
-        gpu.setTextSize(13);
-        head.addView(gpu,ui.params(100,44));
         head.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->
             title.setVisibility(r-l<ui.dp(320)?View.GONE:View.VISIBLE));
         panel.addView(head,ui.params(ui.match,50));
@@ -119,7 +116,7 @@ final class Examples {
             if(side==(bar.getParent()==head))return;
             if(side){
                 chips.removeView(bar);
-                head.addView(bar,head.indexOfChild(gpu),ui.params(300,43));
+                head.addView(bar,ui.params(300,43));
             }else{
                 head.removeView(bar);
                 chips.addView(bar,0,ui.params(ui.match,43));

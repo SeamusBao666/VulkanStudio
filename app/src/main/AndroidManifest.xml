@@ -1,8 +1,16 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x00401000" android:required="false"/>
     <application android:theme="@style/Studio" android:label="Vulkan Studio" android:icon="@drawable/ic_studio"
-        android:extractNativeLibs="true" android:allowBackup="false" android:usesCleartextTraffic="false" android:hardwareAccelerated="true">
+        android:extractNativeLibs="true" android:allowBackup="false" android:dataExtractionRules="@xml/data_extraction_rules"
+        android:usesCleartextTraffic="false" android:hardwareAccelerated="true">
+        <service android:name=".AiRequestService" android:exported="false"
+            android:foregroundServiceType="dataSync" android:stopWithTask="false"/>
         <service android:name=".NativeRunService" android:exported="false" android:isolatedProcess="true"/>
         <service android:name=".NativeRunService$Graphics" android:exported="false" android:process=":graphics"/>
         <provider android:name=".ShareProvider" android:authorities="dev.vklab.lab.share"

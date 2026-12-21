@@ -46,6 +46,7 @@ extern "C" int studio_main(ANativeWindow* window) {
     try {
         using Clock = std::chrono::steady_clock;
         auto previous = Clock::now(), deadline = previous;
+        unsigned resumes = studio::resume_count();
         double seconds = 0;
         constexpr float duration = 0.f; // 0 表示持续运行，也可指定秒数
         unsigned frames = 0;
@@ -75,9 +76,11 @@ extern "C" int studio_main(ANativeWindow* window) {
                 resized = frames > 0;
                 previous = deadline = Clock::now();
             }
+            unsigned generation = studio::resume_count();
             auto now = Clock::now();
-            double dt = std::chrono::duration<double>(now - previous).count();
-            if (dt <= .1) seconds += dt; // 恢复后跳过暂停时间
+            // 只跳过跨越暂停的间隔，低帧率时仍按实际耗时推进动画。
+            if (generation == resumes) seconds += std::chrono::duration<double>(now - previous).count();
+            resumes = generation;
             previous = now;
             auto point = studio::touch();
             VkResult r = scene->draw(float(seconds), point.x, point.y, point.down ? 1.f : 0.f);
@@ -336,7 +339,7 @@ def check(files):
     ndk = Path(os.environ['ANDROID_HOME']) / 'ndk/27.2.12479018'
     glslc = ndk / 'shader-tools/windows-x86_64/glslc.exe'
     clang = ndk / 'toolchains/llvm/prebuilt/windows-x86_64/bin/clang++.exe'
-    header = '#include <stdint.h>\nnamespace studio { struct Point {float x,y; bool down;}; Point touch(); unsigned target_fps(); struct WindowSize { int width,height; }; WindowSize window_size(); void frame_presented();\n'
+    header = '#include "studio_input.hpp"\nnamespace studio {\n'
     for name, data in files.items():
         if name == 'main.cpp':
             continue
@@ -346,6 +349,7 @@ def check(files):
     source = files['main.cpp'].replace('#include "studio_assets.hpp"', header+'}')
     for arch in ('x86_64', 'aarch64'):
         subprocess.run([clang, '--target='+arch+'-linux-android35', '-std=c++17', '-fPIC',
+                        '-I', ROOT / 'app/src/main/assets/toolchain',
                         '-fsyntax-only', '-x', 'c++', '-'], input=source.encode(), check=True)
 
 

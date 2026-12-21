@@ -16,17 +16,18 @@ final class StudioUi {
     enum Page { PROJECTS, SAMPLES, CODE, AI }
     private final FrameLayout pages;
     private Page page=Page.CODE;
-    final FrameLayout root,viewport,canvas;
+    final FrameLayout root,viewport,canvas,workspace;
     final FileExplorer explorer;
-    final LinearLayout main,bar,body,monitor,workspace,info,tools,output,projectRow;
+    final LinearLayout main,bar,body,monitor,info,tools,output,projectRow;
     final CodeEditor editor;
     final TextView result,run,stop,bridge,indicator,device,exit,expand,console,heading,activeTab,title;
     final ScrollView terminal;
-    final TextView consoleTab,stdin,code,undo,collapse,idle,fullRun;
+    final TextView consoleTab,stdin,code,undo,redo,collapse,idle,fullRun;
     private final TextView save,fullStop,brand,rate,fullRate;
     boolean consolePage,collapsed;
     private boolean error;
     private String activeFile=Project.ENTRY;
+    private TextView splashTitle;
     boolean hasGraphics(){return graphics;}
     boolean wide,ime,full,graphics;
     final int wrap=ViewGroup.LayoutParams.WRAP_CONTENT, match=ViewGroup.LayoutParams.MATCH_PARENT;
@@ -57,7 +58,7 @@ final class StudioUi {
         run=new RunButton(a);run.setGravity(Gravity.CENTER);run.setOnClickListener(v->a.playback());run.setCompoundDrawablePadding(dp(4));
         run.setBackground(touch(MINT,10));
         bar.addView(run,params(82,36));
-        bridge=action("工作区工具",INK,"more",v->a.options());
+        bridge=action("关于与设备兼容性",INK,"more",v->a.options());
         bar.addView(bridge,params(36,42));
 
         body=box(true,BG);
@@ -106,6 +107,7 @@ final class StudioUi {
         output.setGravity(Gravity.CENTER_VERTICAL);
         result=label("就绪",12,MUTED,false);
         output.addView(result,params(match,match));
+        output.setTooltipText("查看本次诊断");
         output.setOnClickListener(v->a.inspect());
         info.addView(output,weight(true,1));
         stdin=action("输入",LILAC,"",v->a.input());
@@ -127,20 +129,20 @@ final class StudioUi {
         console.setGravity(Gravity.TOP|Gravity.START);
         terminal.addView(console,new ScrollView.LayoutParams(match,wrap));
 
-        workspace=box(false,PANEL);
+        workspace=new FrameLayout(a);
         pages=new FrameLayout(a);
         pages.setBackgroundColor(PANEL);
         body.addView(pages);
         pages.addView(workspace,new FrameLayout.LayoutParams(match,match));
         explorer=new FileExplorer(a,this);
-        workspace.addView(explorer.panel,params(36,match));
-        View divider=new View(a);divider.setBackgroundColor(LINE);
-        workspace.addView(divider,params(1,match));
         LinearLayout right=box(true,PANEL);
-        workspace.addView(right,weight(true,1));
+        workspace.addView(right,new FrameLayout.LayoutParams(match,match));
+        workspace.addView(explorer.panel,new FrameLayout.LayoutParams(match,match));
         LinearLayout tabBar=box(false,PANEL);
         pad(tabBar,4,0,4,0);
         right.addView(tabBar,params(match,41));
+        TextView files=toolbar("文件管理","project",LILAC,v->a.files());
+        tabBar.addView(files,params(40,40));
         activeTab=action(Project.ENTRY,LILAC,"",v->a.select(activeFile));
         activeTab.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
         activeTab.setOnLongClickListener(v->{a.files();return true;});
@@ -151,10 +153,12 @@ final class StudioUi {
         LinearLayout.LayoutParams activeSize=weight(true,1);
         activeSize.height=dp(32);
         tabBar.addView(activeTab,activeSize);
+        TextView search=toolbar("搜索当前文件或整个工程","search",LILAC,v->a.findText());
         consoleTab=toolbar("控制台","terminal",MUTED,v->a.openConsole());
-        undo=toolbar("撤销","undo",MUTED,v->editorUndo());
+        undo=toolbar("撤销","undo",MUTED,v->editHistory(false));
+        redo=toolbar("重做","redo",MUTED,v->editHistory(true));
         save=toolbar("保存","save",INK,v->a.save());
-        for(TextView item:List.of(consoleTab,undo,save))tabBar.addView(item,params(40,40));
+        for(TextView item:List.of(search,consoleTab,undo,redo,save))tabBar.addView(item,params(40,40));
         right.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
             if(r-l==or-ol)return;
             boolean compact=r-l<dp(265);
@@ -165,8 +169,8 @@ final class StudioUi {
             repair.setLayoutParams(params(compact?40:70,match));
             stdin.setLayoutParams(params(compact?40:56,match));
             info.setGravity(Gravity.CENTER_VERTICAL|Gravity.END);
-            int width=r-l<dp(195)?32:r-l<dp(260)?36:42;
-            for(TextView item:List.of(consoleTab,undo,save)){
+            int width=r-l<dp(330)?32:r-l<dp(380)?36:40;
+            for(TextView item:List.of(files,search,consoleTab,undo,redo,save)){
                 if(item.getLayoutParams().width==dp(width))continue;
                 item.setLayoutParams(params(width,40));
                 pad(item,(width-19)/2,0,0,0);
@@ -244,6 +248,7 @@ final class StudioUi {
     }
     boolean onPage(Page id){return page==id;}
     void showPage(Page id,View pane){
+        if(id!=Page.CODE)explorer.close();
         if(pages.getChildCount()>1)pages.removeViewAt(1);
         page=id;
         workspace.setVisibility(id==Page.CODE?View.VISIBLE:View.GONE);
@@ -313,6 +318,7 @@ final class StudioUi {
         explorer.bind(p);
         graphics=p.graphics();
         canvas.removeAllViews();
+        splashTitle=null;
         if(graphics){
             LinearLayout splash=box(true,0);
             splash.setGravity(Gravity.CENTER);
@@ -332,7 +338,7 @@ final class StudioUi {
             splash.addView(thumbnail,params(59,59));
             Space gap=new Space(a);
             splash.addView(gap,params(1,10));
-            TextView name=label(p.name,17,INK,true);name.setGravity(Gravity.CENTER);
+            TextView name=splashTitle=label(p.name,17,INK,true);name.setGravity(Gravity.CENTER);
             splash.addView(name,params(match,28));
             TextView desc=label("C++17   ·   "+p.files.size()+" 个文件"+
                 (stages>0?"   ·   "+stages+" 个着色器":"")+(images>0?"   ·   "+images+" 张贴图":""),12,MUTED,false);
@@ -349,7 +355,6 @@ final class StudioUi {
         }
         canvas.setVisibility(graphics?View.VISIBLE:View.GONE);
         error=false;
-        stdin.setText("输入");
         idle.setVisibility(graphics?View.VISIBLE:View.GONE);
         idle.setText("点运行  ·  本机离线编译");
         heading.setText(p.onDevice()?"C++17":"旧版源码");
@@ -359,12 +364,16 @@ final class StudioUi {
         setConsolePage(false);
         layout();busy(false);
     }
-    void labelProject(Project p,boolean dirty){title.setText(p.name+(dirty?"  •":"  ▾"));}
+    void labelProject(Project p,boolean dirty){
+        String label=StudioActivity.mark(p.name,dirty);
+        title.setText(label+"  ▾");
+        if(splashTitle!=null)splashTitle.setText(label);
+        activeTab.setText(a.fileLabel(activeFile,false));
+        activeTab.setContentDescription(a.fileLabel(activeFile,true));
+    }
     void highlight(Project p,String active,boolean dirty){
-        labelProject(p,dirty);
         activeFile=active;
-        activeTab.setText(FileExplorer.leaf(active));
-        activeTab.setContentDescription(active);
+        labelProject(p,dirty);
         activeTab.setTooltipText(active);
         explorer.highlight(active);
         editor.setContentDescription("编辑 "+active);
@@ -376,8 +385,10 @@ final class StudioUi {
         editor.setVisibility(show?View.GONE:View.VISIBLE);
         info.setVisibility(show?View.VISIBLE:View.GONE);
         terminal.setVisibility(show?View.VISIBLE:View.GONE);
-        undo.setEnabled(!show);
-        undo.setAlpha(show?.35f:1);
+        for(TextView item:List.of(undo,redo)){
+            item.setEnabled(!show);
+            item.setAlpha(show?.35f:1);
+        }
         updateConsoleTab();
         activeTab.setSelected(!show);
         activeTab.setTextColor(show?MUTED:LILAC);
@@ -467,7 +478,10 @@ final class StudioUi {
         result.setText(status+(color==RED||!hasGraphics()||message.isEmpty()?"":"   "+message));
         if(color==RED)note(status+"  "+message,RED);
     }
-    void editorUndo() { editor.onTextContextMenuItem(android.R.id.undo); }
+    private void editHistory(boolean forward){
+        if(!editor.onTextContextMenuItem(forward?android.R.id.redo:android.R.id.undo))
+            a.hint(forward?"没有可重做的操作":"没有可撤销的操作");
+    }
     void debug(boolean on){indicator.setText(on?"已连接":"");bridge.setBackground(touch(on?0xff265043:BG,11));}
     int dp(int n) { return Math.round(n*a.getResources().getDisplayMetrics().density); }
     void pad(View v,int l,int t,int r,int b){v.setPadding(dp(l),dp(t),dp(r),dp(b));}
@@ -589,12 +603,17 @@ final class StudioUi {
                 }
                 case "stop" -> {ink.setStyle(Paint.Style.FILL);c.drawRoundRect(5,5,19,19,3,3,ink);}
                 case "more" -> {ink.setStyle(Paint.Style.FILL);for(int i=5;i<21;i+=7)c.drawCircle(12,i,1.9f,ink);}
+                case "search" -> {
+                    c.drawCircle(10,10,6.5f,ink);
+                    c.drawLine(15,15,21,21,ink);
+                }
                 case "terminal" -> {
                     c.drawRoundRect(2,4,22,20,2.5f,2.5f,ink);
                     p.moveTo(6,9);p.lineTo(9,12);p.lineTo(6,15);c.drawPath(p,ink);
                     c.drawLine(12,15,17,15,ink);
                 }
-                case "undo" -> {
+                case "undo","redo" -> {
+                    if(type.equals("redo"))c.scale(-1,1,12,12);
                     ink.setStyle(Paint.Style.STROKE);
                     p.moveTo(8,4);p.lineTo(3,9);p.lineTo(8,14);
                     p.moveTo(4,9);p.lineTo(14,9);p.cubicTo(23,9,23,20,15,20);p.lineTo(10,20);

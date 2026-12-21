@@ -12,9 +12,9 @@ from zipfile import ZipFile
 from PIL import Image
 
 root = Path(__file__).resolve().parents[1]
-dest = root / 'dist/VulkanStudio-0.9'
+version = re.search(r"versionName\s+'([\d.]+)-preview'", (root/'app/build.gradle').read_text(encoding='utf8'))
+dest = root / 'dist' / ('VulkanStudio-' + version.group(1) if version else 'VulkanStudio')
 qa = dest / 'qa'
-qa.mkdir(exist_ok=True, parents=True)
 lab = 'dev.vklab.lab'
 helper = 'dev.vklab.sharetest'
 device = 'emulator-5566'
@@ -119,6 +119,7 @@ if __name__ == '__main__':
         package_check(Path(sys.argv[2]))
         sys.exit()
     verify()
+    qa.mkdir(exist_ok=True, parents=True)
     if task == 'cube':
         source = project()
         data = json.dumps(source, ensure_ascii=False).encode()

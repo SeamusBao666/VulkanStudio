@@ -30,7 +30,10 @@ final class ProjectPanel {
         TextView title=ui.label("我的工程",18,INK,true);
         ui.pad(title,5,0,0,0);
         head.addView(title,ui.weight(true,1));
-        head.addView(button("导入","",LILAC,a::pick),ui.params(62,44));
+        var setup=button("运行前确认","",LILAC,a::configureRunConfirmation);
+        setup.setTextSize(12);
+        head.addView(setup,ui.params(76,44));
+        head.addView(button("导入","",LILAC,a::pick),ui.params(49,44));
         TextView create=button("＋ 新建","",0xff0e2a26,a::newProject);
         create.setBackground(ui.touch(MINT,9));
         head.addView(create,ui.params(79,35));
@@ -50,7 +53,7 @@ final class ProjectPanel {
         meta.addView(saved.state,ui.weight(true,1));
         meta.addView(ui.label(describe(active),12,MUTED,false),ui.params(ui.wrap,22));
         current.addView(meta,ui.params(ui.match,22));
-        current.addView(ui.label(active.name,16,INK,true),ui.params(ui.match,27));
+        current.addView(saved.editingName,ui.params(ui.match,27));
         LinearLayout actions=ui.box(false,0);
         actions.addView(button("保存","save",INK,()->{a.save();saved.refresh();}),ui.weight(true,1));
         actions.addView(button("另存为","",LILAC,()->a.named(null)),ui.weight(true,1));
@@ -101,7 +104,8 @@ final class ProjectPanel {
     // Keep only metadata between taps. A single saved file can contain several MiB of assets.
     private record Saved(String key,String name,String description){}
     private final class SavedList implements View.OnAttachStateChangeListener {
-        final TextView state=ui.label("",12,MINT,true);
+        final TextView state=ui.label("正在编辑",12,MINT,true);
+        final TextView editingName=ui.label("",16,INK,true);
         final TextView discard=button("丢弃","",RED,this::confirmDiscard);
         final LinearLayout rows=ui.box(true,PANEL);
         final Tags tags=new Tags(a,ui,"projects");
@@ -114,7 +118,7 @@ final class ProjectPanel {
             reader=null;
         }
         void refresh(){
-            state.setText(a.unsaved()?"正在编辑 · 未保存":"正在编辑");
+            editingName.setText(StudioActivity.mark(a.current().name,a.unsaved()));
             discard.setVisibility(a.unsaved()?View.VISIBLE:View.GONE);
             if(reader!=null)reader.interrupt();
             if(items==null)display();
@@ -166,8 +170,8 @@ final class ProjectPanel {
             String effect=a.getFileStreamPath(draft.key()).isFile()?
                 "将恢复上次保存的版本，本地存档不会被删除。":
                 "将返回上一个工作区。没有可恢复的内容时，会打开空白工作区。";
-            AlertDialog dialog=new AlertDialog.Builder(a).setTitle("丢弃未保存的更改？")
-                .setMessage("「"+draft.name+"」\n\n"+effect+"当前未保存的更改无法找回。")
+            AlertDialog dialog=new AlertDialog.Builder(a).setTitle("丢弃当前更改？")
+                .setMessage("「* "+draft.name+"」\n\n"+effect+"丢弃的内容无法找回。")
                 .setNegativeButton("取消",null)
                 .setPositiveButton("丢弃",(d,i)->{
                     if(rows.isAttachedToWindow()&&a.current()==draft)a.discardDraft();

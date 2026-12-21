@@ -49,6 +49,8 @@ int readPoints(uint64_t* out, int limit) {
 }
 std::atomic<unsigned> targetFps{60};
 unsigned readFps() { return targetFps.load(std::memory_order_relaxed); }
+std::atomic<unsigned> resumes{0};
+unsigned readResumes() { return resumes.load(std::memory_order_relaxed); }
 // Shared with the instrumented user module only in this one-shot process.
 // 0 running, 1 pause requested, 2 a project thread reached a checkpoint.
 alignas(4) unsigned pauseState = 0;
@@ -174,6 +176,9 @@ Java_dev_vklab_lab_NativeRunService_setTargetFps(JNIEnv*, jclass, jint fps) {
 extern "C" JNIEXPORT void JNICALL
 Java_dev_vklab_lab_NativeRunService_requestPause(JNIEnv*, jclass, jboolean pause) {
     clearPoints();
+    // Publish the generation before releasing project threads at the pause gate.
+    if (!pause && __atomic_load_n(&pauseState, __ATOMIC_ACQUIRE) != 0)
+        resumes.fetch_add(1, std::memory_order_relaxed);
     __atomic_store_n(&pauseState, pause ? 1U : 0U, __ATOMIC_RELEASE);
 }
 extern "C" JNIEXPORT jboolean JNICALL
@@ -274,6 +279,8 @@ Java_dev_vklab_lab_NativeRunService_runLibrary(JNIEnv* env, jclass, jint fd, job
             using BindRate = void (*)(unsigned (*)());
             auto bindRate = reinterpret_cast<BindRate>(dlsym(handle, "studio_bind_rate"));
             if (bindRate) bindRate(readFps);
+            auto bindResumes = reinterpret_cast<BindRate>(dlsym(handle, "studio_bind_resumes"));
+            if (bindResumes) bindResumes(readResumes);
             using BindWindow = void (*)(uint64_t (*)(), int (*)(uint64_t*, int), void (*)());
             auto bindWindow = reinterpret_cast<BindWindow>(dlsym(handle, "studio_bind_window"));
             if (bindWindow) bindWindow(readWindow, readPoints, presented);
