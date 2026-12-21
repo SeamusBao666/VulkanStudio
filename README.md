@@ -1,6 +1,70 @@
 # Vulkan Studio
 
-在 Android 16 手机上编辑、编译和运行 C++17 与 Vulkan 工程。预览版 **0.9.4** 提供 26 个原生示例。打开「纹理立方体」，可以直接读写网格数据、着色器和录制绘制命令的 C++，再点「运行」观察变化。首次运行会解压 SDK。安装完成后，编译和运行可以离线进行。
+在 Android 16 设备上编辑、编译和运行 C++17、Vulkan 与 OpenXR 工程。预览版 **0.10.8** 提供 27 个常规示例，并在检测到 OpenXR 时增加「星环立方体」。首次运行会解压 SDK。安装完成后，编译和运行可以离线进行。
+
+Studio 提供编译器、SDK、Android 窗口和运行控制。开发者和 AI 都可以从空工程写原生代码，自行管理 Vulkan 和 OpenXR 的初始化、渲染循环、输入与资源回收。每个内置示例都提供可编辑的完整工程。
+
+## 轰！· 漫画爆破
+
+从「示例」打开 [轰！· 漫画爆破](native/OnDevice/comic) 并运行。点击引爆粒子，长按慢放，拖动旋转视角。爆炸的时间轴、网格、着色器和纹理都在工程里，手机与头显的平面窗口均可运行。
+
+## 在头显上开发 OpenXR
+
+「运行」编译并启动工程。顶部播放／暂停按钮右侧的「VR」用来开关专用 Activity。灰色表示未进入，紫色亮点和环绕光效表示窗口已就绪。再次点击或按返回关闭 VR。帧率、全屏和收起属于平面预览窗口，进入全屏后也可使用浮动的 VR 按钮。即使没有运行工程、没有写回调，也可以开关这个窗口。此时没有 OpenXR 帧，能否看见普通 Android 窗口取决于头显系统。进出窗口不会触发编译、切换工程、暂停或重新启动主循环。
+
+### 游戏内开关
+
+平面图形工程可以把开关放进自己的 UI。它和工具栏共用一个 VR 窗口。调用是异步的，在点击事件里请求一次，用实际状态绘制按钮。普通手机上 `vr_available()` 返回 `false` 时隐藏按钮。示例见 [preview.cpp](native/OnDevice/openxr/preview.cpp) 和 [vr_button.frag](native/OnDevice/openxr/vr_button.frag)。
+
+```cpp
+#include <studio_vr.hpp>
+
+void onVrButtonClicked() {
+    if (!studio::vr_available()) return;
+    if (studio::vr_active()) studio::exit_vr();
+    else studio::enter_vr();
+}
+```
+
+### 窗口回调与播放
+
+在 [studio_vr.hpp](app/src/main/assets/toolchain/studio_vr.hpp) 中声明了两个可选回调。可以只写其中一个，也可以两个都不写。下面的代码可以直接加入已有的 `studio_main` 工程，不依赖 OpenXR。
+
+```cpp
+#include <studio_vr.hpp>
+#include <atomic>
+
+std::atomic<bool> inVr{false};
+extern "C" void studio_vr_enter(const StudioVrContext*) { inVr.store(true); }
+extern "C" void studio_vr_exit(const StudioVrContext*)  { inVr.store(false); }
+```
+
+- 保留 `mode="cpp"`。窗口主循环和回调在同一图形进程的不同线程运行，共享同一份全局状态。两个回调在同一工作线程依次执行，进入回调返回后仍可留在 VR。长循环要检查 `host->stop_requested()` 并及时返回，退出回调才能继续。调用 `host->request_exit()` 可主动关闭窗口。`host->activity` 只在本次访问期间有效，退出回调返回前应释放资源并结束引用它的线程。
+- `host->vm` 和 `host->activity` 可传给 `XrInstanceCreateInfoAndroidKHR`。`host->env` 只用于收到回调的线程。其他图形工程线程可通过 `studio::java_vm()` 获取 VM，附加线程后用 `studio::vr_activity(env)` 获取当前窗口的局部引用。检查空值，用完调用 `DeleteLocalRef`。不要把旧窗口的引用留到下一次访问。
+- 工程暂停时，Studio 在项目代码的检查点暂停执行。关闭窗口时允许 VR 回调完成清理。暂停期间开窗会等到继续运行才派发进入事件。终止会结束运行进程，若 VR 仍开着，Studio 尝试重建空窗口。重新运行时应获取新的 Activity 实例。
+- 只有回调的工程也可点「运行」先加载。普通控制台 `main()` 始终使用隔离进程。图形进程与应用共享 UID，能访问文件和网络，只运行可信工程。设备上查不到标准 OpenXR Broker 或服务时，隐藏 VR 控件和专用示例，双模式工程仍可平面运行。
+
+### 星环立方体
+
+从「示例」重新打开「星环立方体」并运行。已保存的副本保留原代码，升级应用不会替换副本。可从画面右上角的头显按钮进入，用顶部 VR 按钮退出，也可以反过来。两个按钮在窗口打开时都会变成紫色。
+
+- 在 2D 画面拖动橙色摇杆，沿头部朝向在水平面上平移，松手停止。可在 [settings.hpp](native/OnDevice/openxr/settings.hpp) 修改速度。窗口能否同时显示和接收触摸取决于头显系统。
+- [hands.hpp](native/OnDevice/openxr/hands.hpp) 按需启用标准 `XR_EXT_hand_tracking`，仅绘制有效关节。左手青绿，右手紫色，拇指和食指捏合会显示金色。追踪不可用时保留双目和摇杆。
+- 通用 APK 同时声明 [Android XR](https://developer.android.com/develop/xr/permissions) 的 `android.permission.HAND_TRACKING` 和 [PICO](https://developer.picoxr.com/zh/document/spatial-sdk/hand-tracking/) 的 `com.picovr.permission.HAND_TRACKING`。声明本身不会授予权限。Studio 和星环不会自动弹出授权请求。工程需要手部数据时，可通过 Activity 的 JNI 接口查询系统支持的权限，按需调用 `checkSelfPermission` 和 `requestPermissions`。系统是否提供手部数据取决于设备能力、授权和当前追踪状态。检查 `xrLocateHandJointsEXT` 的返回值及 `isActive`，再检查各关节的位置有效位。
+- [进入回调](native/OnDevice/openxr/main.cpp) 调用工程自己的 [xr_device.hpp](native/OnDevice/openxr/xr_device.hpp) 初始化 Khronos Loader。工程直接调用 `xrEndFrame`，可在 [exit_panel.hpp](native/OnDevice/openxr/exit_panel.hpp) 修改低头退出层。低头约 20° 对准按钮 1.5 秒可退出，移开取消。其他工程不会自动插入图层。旧工程若显式包含 `studio_xr.hpp` 仍可初始化 Loader，旧的面板参数不再改变帧提交，可使用 VR 按钮或返回键退出。
+- [示例](native/OnDevice/openxr/xr_device.hpp) 使用 `XR_KHR_android_create_instance` 和 `XR_KHR_vulkan_enable2` 创建实例、Vulkan 设备与会话。`XR_SESSION_STATE_STOPPING` 也可能来自短暂的焦点切换。示例调用 `xrEndSession` 后保留窗口并继续轮询，在 `READY` 恢复绘制。OpenXR 的 `xrRequestExitSession()` 请求结束会话，Studio 的 `host->request_exit()` 请求关闭本次 VR 窗口。
+
+### 真机日志
+
+`adb -s <序列号> logcat -s VS` 可同时查看编辑器和运行进程。标签 `[C]` 表示编译，`[O]` 表示标准输出，`[E]` 表示标准错误流，`[S]` 表示运行状态，`[XR]` 表示 VR 窗口状态。输出流只能说明消息来源。排查时结合 API 返回值、帧计数与生命周期，分别验证工程源码、Studio 框架和系统运行时。不要向控制台写入密钥或令牌。
+
+### 构建与复核
+
+Gradle 从 Maven Central 获取 Khronos `org.khronos.openxr:openxr_loader_for_android:1.1.65`，校验 AAR 摘要后将官方头文件打入端侧 SDK。离线构建也可用 `-PopenxrAar=本地AAR绝对路径`。参见 [OpenXR 许可](licenses/OpenXR.txt) 和 [Khronos hello_xr](https://github.com/KhronosGroup/OpenXR-SDK-Source/tree/release-1.1.65/src/tests/hello_xr)。
+
+手机和头显安装同一个 `dev.vklab.lab` APK。用 `gradlew.bat :app:assembleDebug` 构建，启动时自动检测 OpenXR。
+
+自动化测试仅在未登录的测试设备上安装配套的 Android 测试包。执行 `adb -s <序列号> shell am instrument -w -e exercise vr-events dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks` 检查空窗口、无 OpenXR 回调与主循环计数。在 Android 模拟器上用 `xr-sdk` 检查手部权限声明、从空工程直接链接标准 OpenXR、仅包含头文件及旧工程兼容性，用 `vr-switch` 检查画内与顶部开关交替操作，`vr-playback` 检查暂停、恢复、终止与 JNI 上下文，`xr-stick` 检查摇杆和模拟关节，`xr-flat` 检查平面显示，`xr-unavailable` 检查无运行时的回退。佩戴头显时用 `xr` 连续进入两次，每次 90 帧，或用 `xr-edit` 修改试验副本的距离后每次运行 24 帧。帧数上限只写入内存里的测试副本。
 
 ## 0.9.4 更新
 
@@ -22,7 +86,7 @@
 - PNG/JPEG 可预览。GLB、glTF、BIN、KTX 和 KTX2 可查看路径和大小、替换文件、复制 C++ 资源名，暂不提供三维预览。
 - 「运行」编译当前工程，紫色边光表示编译，绿色边光表示正在运行，旁边显示实际运行时长。点「暂停」保留状态，点「继续」恢复，点方形按钮结束当前进程。切后台或收起图形视窗时自动请求暂停，回到前台手动继续。修改代码、切换工程、系统回收进程或失去绘图表面会结束本次执行。
 - 点视窗标题栏或全屏左上角的 FPS 按钮，选择 30、60、90、120 FPS 或跟随屏幕刷新率。默认 60，自动记住上次选择。运行中可以直接切换。「提交 FPS」按工程调用 `studio::frame_presented()` 的次数统计，实际屏幕显示帧率可能更低。没有上报的旧工程只显示运行时间。
-- 21 个连续绘制示例会在自己的 C++ 循环中读取目标值。静态三角形在首次显示和窗口尺寸变化时绘制。旧工程不会被改写。自写或已有工程可包含 `studio_input.hpp` 或 `studio_assets.hpp`，每帧读取 `studio::target_fps()` 得到正整数，跟随模式返回屏幕刷新率的近似整数。建议使用单调时钟，按目标间隔累加下一帧的时间，避免逐帧累积睡眠误差。应用不拦截 Vulkan 调用，也不替工程驱动渲染循环。
+- 连续绘制的示例会在自己的 C++ 循环中读取目标值。静态三角形在首次显示和窗口尺寸变化时绘制。旧工程不会被改写。自写或已有工程可包含 `studio_input.hpp` 或 `studio_assets.hpp`，每帧读取 `studio::target_fps()` 得到正整数，跟随模式返回屏幕刷新率的近似整数。建议使用单调时钟，按目标间隔累加下一帧的时间，避免逐帧累积睡眠误差。应用不拦截 Vulkan 调用，也不替工程驱动渲染循环。
 - 在控制台点「清空日志」，可清除旧输出、诊断和 AI 页的日志勾选。程序继续运行，后续输出从空白控制台开始。即使程序已达到一轮 65,536 个字符的转发上限，清空后也能继续接收新输出。此前已截断的部分不会补发。
 - 执行期间保持屏幕常亮，前台不设运行时限。编译与进程启动仍有超时保护。程序可自行退出，结束时能保留最后画面。已有工程里的时间限制仍由自身代码决定。
 - 暂停通过 Clang 在工程代码中插入的检查点实现，不改写 Vulkan API。外部库、阻塞调用和已提交的 GPU 任务可能继续到返回。程序使用的系统时钟仍会前进，持续运行时请控制帧率。
@@ -33,7 +97,7 @@
 - 「＋ 新建」从 Hello World 控制台开始，隐藏图形视窗。需要窗口时可直接打开「示例 → 第一个三角形」的副本，或在当前工程写入图形入口再点「运行」。
 - 纯计算使用 `int main()`。运行前可填写标准输入，输出显示在控制台。
 - 图形工程定义 `VK_USE_PLATFORM_ANDROID_KHR`，包含 `<android/native_window.h>` 和 `<vulkan/vulkan.h>`，入口为 `extern "C" int studio_main(ANativeWindow* window)`。窗口由宿主管理，只在调用期间借用。工程自行创建、使用并销毁 instance、surface、device、swapchain、pipeline、command buffer 及同步对象。可在 `studio_input.hpp` 或 `studio_assets.hpp` 中使用窗口和输入接口。
-- 22 个窗口示例中包含三角形、可拖动的纹理立方体、霓虹弹球和 13 个 Vulkan 教学工程。其余 4 个工程使用 `main`，包括 Vulkan 资源读回。
+- 23 个常规窗口示例中包含三角形、可拖动的纹理立方体、霓虹弹球和 13 个 Vulkan 教学工程。另有一个支持平面窗口和 VR 的星环工程，以及 4 个使用 `main` 的工程，包括 Vulkan 资源读回。
 - 示例原件只读。点开就创建可编辑副本，点「保存」后出现在「工程」中。再打开同一示例会从原件开始，自动避开已保存的同名副本。切换前请保存想保留的改动。点「Vulkan 教程」筛出 13 节系列课，点「小游戏」切换到 4 款 Vulkan 小游戏。
 - 在「示例」或已保存的「工程」中，点条目旁的「＋标签」，输入 `work` 并保存。自定义标签可以叠加筛选，只列出同时匹配的条目。点「全部」清空筛选。长按顶部标签可重命名或删除。标签只保存在本机，两个列表分别记住筛选条件。
 - 点「工程 → 本地工程」中某一行右侧的「⋮」，可以分享或删除该存档。确认删除会一并移除它和标签的关联，保留标签、其他工程和内置示例。删除正在编辑的存档后，编辑内容仍为未保存的草稿，可以再次保存。工程名、文件名和包含改动的文件夹名前的 `*` 表示相对本地存档有变化。点当前工程卡片上的「丢弃」，可直接丢弃尚未保存的示例副本或修改。优先回到同名存档，其次恢复上一个工作区，均不可用时打开空白工程。草稿和「恢复上一个工作区」都不是回收站，请先导出要保留的版本。
@@ -153,7 +217,7 @@ python -B .\tools\test_catalog.py .\app\build\outputs\apk\debug\app-debug.apk
 
 ## 验证范围
 
-0.9.3 在开启飞行模式的 Android 16 x86_64 专用模拟器上，通过 26 个示例和一个嵌套目录工程的应用内编译与运行检查。22 个窗口工程均成功呈现并取得非单色截图。图形专项覆盖双指按放、轻点、取消、切换窗口尺寸、旋转、暂停和恢复。立方体与极光的测试副本插入了 130 毫秒慢帧，验证动画仍然前进。立方体从后台恢复时另行验证跳过暂停间隔。
+0.10.8 在开启飞行模式的 Android 16 x86_64 专用模拟器上，通过 28 个示例和一个嵌套目录工程的应用内编译与运行检查。星环在模拟器上验证平面渲染、两个 VR 开关、摇杆和模拟关节。真实双目输出与手部追踪需要在支持相应功能且已授权的头显上单独验证。
 
 对话检查使用合成账号、内存 HTTPS 与模拟网络状态，覆盖离线等待、传输计数、取消、流中断、本机状态恢复、切换工程与多轮预览。未请求线上模型，真实网络切换与系统身份验证仍待实测。ARM64 仅做打包和静态检查。支持的 Vulkan 功能取决于设备及驱动。
 

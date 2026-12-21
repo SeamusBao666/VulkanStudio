@@ -8,13 +8,14 @@ import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 
-/** Read the just-linked ELF64 dynamic symbols without loading the program into the editor.
+/** Inspect the linked ELF64 dynamic symbols without loading user code into the editor.
  * The source hint is for layout only. An unused header or disabled code must never
  * promote an ordinary main() to the app-UID graphics service.
  */
 final class ElfEntry {
-    private static final byte[] WINDOW="studio_main\0".getBytes(StandardCharsets.US_ASCII);
-    static boolean hasWindow(File file)throws IOException{
+    enum Entry { WINDOW, VR, VR_CONTEXT, LEGACY_XR, CONSOLE }
+    static java.util.EnumSet<Entry> read(File file)throws IOException{
+        var result=java.util.EnumSet.noneOf(Entry.class);
         try(FileInputStream stream=new FileInputStream(file)){
             FileChannel channel=stream.getChannel();
             long length=channel.size();
@@ -34,14 +35,27 @@ final class ElfEntry {
                 int str=sections+link*64;
                 long bytes=b.getLong(str+32);
                 int strings=offset(b.getLong(str+24),bytes,length);
-                entries: for(int at=start;at<start+size;at+=24){
+                for(int at=start;at<start+size;at+=24){
                     int name=b.getInt(at);
                     int binding=(b.get(at+4)&255)>>>4;
-                    if(name<0||(long)name+WINDOW.length>bytes||(binding!=1&&binding!=2)||b.getShort(at+6)==0)continue;
-                    for(int k=0;k<WINDOW.length;k++)if(b.get(strings+name+k)!=WINDOW[k])continue entries;
-                    return true;
+                    if(name<0||name>=bytes||(binding!=1&&binding!=2))continue;
+                    if(b.getShort(at+6)==0||(b.get(at+4)&15)!=2)continue; // defined STT_FUNC
+                    if(b.get(strings+name)!='s' && b.get(strings+name)!='m')continue;
+                    int lengthName=0;
+                    while(lengthName<=32 && (long)name+lengthName<bytes && b.get(strings+name+lengthName)!=0)lengthName++;
+                    if(lengthName>32||(long)name+lengthName>=bytes)continue;
+                    byte[] data=new byte[lengthName];
+                    b.get(strings+name,data);
+                    String symbol=new String(data,StandardCharsets.US_ASCII);
+                    switch(symbol){
+                        case "studio_main" -> result.add(Entry.WINDOW);
+                        case "studio_vr_enter","studio_vr_exit" -> result.add(Entry.VR);
+                        case "studio_bind_vr" -> result.add(Entry.VR_CONTEXT);
+                        case "studio_xr_main" -> result.add(Entry.LEGACY_XR);
+                        case "main" -> result.add(Entry.CONSOLE);
+                    }
                 }
-                return false;
+                return result;
             }
             throw new IOException("链接输出缺少动态符号表");
         }

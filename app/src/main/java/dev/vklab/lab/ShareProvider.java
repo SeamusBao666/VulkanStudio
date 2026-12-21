@@ -9,7 +9,7 @@ import java.io.*;
 import java.util.*;
 
 public final class ShareProvider extends ContentProvider {
-    static final String AUTH="dev.vklab.lab.share";
+    private static String authority(Context c){return c.getPackageName()+".share";}
     private static final long DAY=86400000L;
     private static File directory(Context c){return new File(c.getCacheDir(),"outbox");}
 
@@ -27,7 +27,7 @@ public final class ShareProvider extends ContentProvider {
         try(OutputStream out=new BufferedOutputStream(new FileOutputStream(target))){
             writer.write(out);
         }catch(IOException|RuntimeException e){target.delete();throw e;}
-        return new Uri.Builder().scheme("content").authority(AUTH).appendPath(key).build();
+        return new Uri.Builder().scheme("content").authority(authority(c)).appendPath(key).build();
     }
     static Intent send(Uri uri,String name,String mime,String caption){
         Intent send=new Intent(Intent.ACTION_SEND).setType(mime)
@@ -39,7 +39,7 @@ public final class ShareProvider extends ContentProvider {
     }
     private File find(Uri uri){
         String key=uri.getLastPathSegment();
-        if(!AUTH.equals(uri.getAuthority())||uri.getPathSegments().size()!=1||key==null||
+        if(!authority(getContext()).equals(uri.getAuthority())||uri.getPathSegments().size()!=1||key==null||
             !key.matches("[0-9a-f-]{36}-[^/\\\\]+\\.(txt|vkstudio|png|zip|json)"))return null;
         File file=new File(directory(getContext()),key);
         return file.isFile() && file.lastModified()>System.currentTimeMillis()-DAY?file:null;

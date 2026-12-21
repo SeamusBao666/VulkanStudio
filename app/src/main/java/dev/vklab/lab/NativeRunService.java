@@ -37,22 +37,48 @@ public class NativeRunService extends Service {
     }
     public static final int RUN = 1, STOP = 2, OUTPUT = 3, EXIT = 4, ERROR = 5, STARTED = 6, TOUCH = 7;
     static final int PAUSE=8, RESUME=9, PAUSED=10, RESUMED=11, CLEAR_OUTPUT=12, FRAME_RATE=13, RESIZE=14, FRAMES=15;
-    private static final int MAX_CHARS = 65536;
+    static final int VR_REQUEST=16, VR_STATE=17;
+    static final int MAX_CHARS = 65536;
     private final Handler main = new Handler(Looper.getMainLooper(), this::receive);
     private final Messenger inbox = new Messenger(main);
     private final AtomicBoolean finished = new AtomicBoolean();
     private volatile Messenger reply;
     private int owner = -1, emitted, outputEpoch;
 
-    private static native int runLibrary(int elf, Surface surface, int out, int err, byte[] input);
+    private native int runLibrary(int elf, Surface surface, int out, int err, byte[] input, boolean eventsOnly);
+    // Only the current bound graphics service can supply Activity callbacks.
+    private static volatile String loadedRun;
+    private String runId;
+    private boolean eventsOnly;
+    private final java.util.concurrent.CountDownLatch untilStop = new java.util.concurrent.CountDownLatch(1);
+    static boolean loaded(String id) { return id!=null && id.equals(loadedRun); }
+
+    // Called by the entry thread once dlsym and all input bindings have completed.
+    private void graphicsReady() {
+        loadedRun=runId;
+        started();
+        if(eventsOnly) {
+            try { untilStop.await(); }
+            catch(InterruptedException e) { Thread.currentThread().interrupt(); }
+        }
+    }
+    private void started(){
+        post(STARTED,Process.myPid(),(Process.isIsolated()?"isolated":"graphics")+" uid="+Process.myUid()+" pid="+Process.myPid());
+    }
     private static native void setTargetFps(int fps);
+    private static native void setVrWindowState(int state);
+    // Called from a project thread. Only the editor may start or close the Activity.
+    private void requestVrWindow(boolean open){
+        if(this instanceof Graphics && !finished.get())post(VR_REQUEST,open?1:0,null);
+    }
     private static native void requestPause(boolean pause);
     private static native boolean reachedPause();
     private boolean pausePending;
     private final Runnable confirmPause=new Runnable(){
         @Override public void run(){
             if(!pausePending||finished.get())return;
-            if(reachedPause()){pausePending=false;post(PAUSED,0,null);}
+            // Event-only projects wait on the service latch between visits.
+            if(eventsOnly||reachedPause()){pausePending=false;post(PAUSED,0,null);}
             else main.postDelayed(this,40);
         }
     };
@@ -89,6 +115,7 @@ public class NativeRunService extends Service {
     private boolean receive(Message msg) {
         if (!allowedProcess()) return true;
         if (msg.what == STOP && (owner == -1 || msg.sendingUid == owner)) {
+            untilStop.countDown();
             if (reply == null) terminate();
             else complete(130, null, 100);
             return true;
@@ -108,6 +135,10 @@ public class NativeRunService extends Service {
             requestPause(pausePending);
             if(pausePending)confirmPause.run();
             else post(RESUMED,0,null);
+            return true;
+        }
+        if(msg.what==VR_STATE && this instanceof Graphics && msg.sendingUid==owner && !finished.get()){
+            setVrWindowState(msg.arg1);
             return true;
         }
         if (msg.what == TOUCH && this instanceof Graphics && msg.sendingUid == owner && !finished.get()) {
@@ -138,8 +169,12 @@ public class NativeRunService extends Service {
                 resizeWindow(data.getInt("width"),data.getInt("height"));
                 main.postDelayed(frames,1000);
             }
-            post(STARTED, Process.myPid(), (Process.isIsolated() ? "isolated" : "graphics") + " uid=" + Process.myUid() + " pid=" + Process.myPid());
-            new Thread(() -> execute(elf, surface, input), "Native-entry").start();
+            if(this instanceof Graphics){
+                runId=data.getString("runId");
+                setVrWindowState(data.getInt("vrState"));
+                eventsOnly=surface==null;
+            } else started();
+            new Thread(() -> execute(elf,surface,input), "Native-entry").start();
         } catch (RemoteException e) {
             terminate();
         } catch (RuntimeException | LinkageError e) {
@@ -160,7 +195,7 @@ public class NativeRunService extends Service {
                 ParcelFileDescriptor[] err = ParcelFileDescriptor.createPipe();
                 try (ParcelFileDescriptor errWriter = err[1]) {
                     stderr = pump(err[0], 2);
-                    status = runLibrary(program.getFd(), surface, outWriter.getFd(), errWriter.getFd(), input);
+                    status = runLibrary(program.getFd(), surface, outWriter.getFd(), errWriter.getFd(), input, eventsOnly);
                 }
             }
         } catch (IllegalArgumentException e) {
@@ -178,7 +213,8 @@ public class NativeRunService extends Service {
                 Thread.currentThread().interrupt();
             }
             if (surface != null) surface.release();
-            complete(status, error, 1500);
+            loadedRun=null;
+            complete(status,error,1500);
         }
     }
 
@@ -188,7 +224,6 @@ public class NativeRunService extends Service {
                     new ParcelFileDescriptor.AutoCloseInputStream(reader), StandardCharsets.UTF_8)) {
                 char[] chars = new char[2048];
                 for (int count; (count = input.read(chars)) >= 0;) {
-                    if (finished.get()) return;
                     if (output(stream, chars, count) && !input.ready()) SystemClock.sleep(16);
                 }
             } catch (IOException ignored) {

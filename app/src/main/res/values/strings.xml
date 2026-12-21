@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name" translatable="false">Vulkan Studio</string>
+    <string name="xr_action">进入 VR 窗口</string>
+    <string name="xr_leave">退出 VR</string>
+    <string name="xr_cancel">取消进入 VR</string>
+    <string name="xr_off">2D 模式</string>
+    <string name="xr_entering">正在进入 VR</string>
+    <string name="xr_on">VR 模式已开启</string>
+    <string name="xr_leaving">正在退出 VR</string>
+</resources>

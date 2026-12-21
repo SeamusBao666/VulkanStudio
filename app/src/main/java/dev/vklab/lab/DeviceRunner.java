@@ -50,7 +50,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
     }
     @Override public void surfaceDestroyed(SurfaceHolder holder){
         if(screen==null||holder!=screen.getHolder())return;
-        if(running())current.pause();
+        if(running()&&!inXr())current.pause();
         detachLayer();
     }
     private void detachLayer(){
@@ -63,8 +63,97 @@ final class DeviceRunner implements SurfaceHolder.Callback {
     DeviceRunner(StudioActivity host, StudioUi ui) { this.host = host; this.ui = ui; }
     boolean active() { return current != null; }
     boolean running() { return current!=null && current.started; }
+    private Visit visit;
+    boolean inXr(){return visit!=null;}
+    private int vrWindowState(){
+        if(!ui.xrAvailable)return 0;
+        return visit!=null && visit.activity!=null ? 2 : 1;
+    }
+    void enterXr(){
+        if(inXr() || !host.foreground())return;
+        if(active()&&!running()){host.hint("请等待编译完成");return;}
+        visit=new Visit();
+        visit.open();
+    }
+    void exitXr(){if(inXr())visit.leave();}
+
+    // Unlike a Task, this object owns neither the compiler nor the program.
+    private final class Visit {
+        private final Messenger inbox=new Messenger(new Handler(Looper.getMainLooper(),this::receive));
+        private final IBinder.DeathRecipient death=()->main.post(this::disconnected);
+        private final Runnable timeout=()->closed("VR 窗口未就绪");
+        private Messenger activity;
+        private boolean cancelling,replacing;
+        private String attachedRun;
+        void open(){
+            ui.vrState(VrState.ENTERING);
+            Intent i=new Intent(host,XrRunActivity.class).setAction(Intent.ACTION_MAIN)
+                .addCategory(XrRunActivity.HMD).putExtra("editor",inbox);
+            main.postDelayed(timeout,120000);
+            try{host.startActivity(i);}
+            catch(RuntimeException e){closed("无法启动 VR 窗口 · "+e.getMessage());}
+        }
+        void attach(){
+            if(activity==null||cancelling||replacing||!running()||!current.events||
+                    current.wantPause||current.runId.equals(attachedRun))return;
+            Message m=Message.obtain(null,XrRunActivity.ATTACH);
+            m.getData().putString("runId",current.runId);
+            try{activity.send(m);attachedRun=current.runId;}
+            catch(RemoteException e){disconnected();}
+        }
+        // Stop always tears down the one-shot native process. Android also drops
+        // its Activity instance. Restore the window without running any code.
+        void disconnected(){
+            if(visit!=this)return;
+            if(!replacing||cancelling||host.isFinishing()||host.isDestroyed()){
+                closed(null);return;
+            }
+            main.removeCallbacks(timeout);
+            visit=new Visit();
+            visit.open();
+        }
+        boolean receive(Message m){
+            if(m.sendingUid!=android.os.Process.myUid()||m.replyTo==null)return true;
+            if(m.what==XrRunActivity.READY){
+                main.removeCallbacks(timeout);
+                activity=m.replyTo;
+                try{activity.getBinder().linkToDeath(death,0);}
+                catch(RemoteException e){closed(null);return true;}
+                if(visit!=this){leave();closed(null);}
+                else if(cancelling)leave();
+                else {
+                    ui.vrState(VrState.ACTIVE);
+                    if(current!=null)current.notifyVrWindow();
+                    attach();
+                }
+            } else if(m.what==XrRunActivity.CLOSED)closed(m.getData().getString("error"));
+            return true;
+        }
+        void leave(){
+            cancelling=true;
+            if(visit==this)ui.vrState(VrState.LEAVING);
+            if(activity==null){closed(null);return;}
+            try{activity.send(Message.obtain(null,XrRunActivity.LEAVE));}
+            catch(RemoteException e){closed(null);}
+        }
+        void closed(String issue){
+            main.removeCallbacks(timeout);
+            if(activity!=null){
+                try{activity.getBinder().unlinkToDeath(death,0);}
+                catch(RuntimeException ignored){}
+                activity=null;
+            }
+            if(visit!=this)return;
+            visit=null;
+            ui.vrState(VrState.IDLE);
+            if(current!=null)current.notifyVrWindow();
+            if(issue!=null&&!host.isDestroyed())host.hint(issue);
+            if(running())current.resetSample();
+        }
+    }
     boolean paused() { return running() && current.pausedAt!=0; }
     void visibilityLost() {
+        if (inXr()) return; // The XR Activity now owns the foreground lifecycle.
         if (running()) current.pause();
         else stop();
     }
@@ -137,13 +226,15 @@ final class DeviceRunner implements SurfaceHolder.Callback {
 
     private final class Task implements ServiceConnection {
         final Project p;
+        final String runId=UUID.randomUUID().toString();
+        boolean events;
         boolean graphics;
         android.app.AlertDialog permission;
         final byte[] input;
         final Consumer<JSONObject> done;
         final LocalClang compiler = new LocalClang(host);
         final long start = SystemClock.elapsedRealtime();
-        final Runnable timeout = () -> finish(124, "任务超时，已停止");
+        final Runnable timeout = () -> finish(124,"任务超时，已停止");
         final IBinder.DeathRecipient death = () -> main.post(this::lost);
         final StringBuilder diagnostics = new StringBuilder();
         final Messenger inbox = new Messenger(new Handler(Looper.getMainLooper(), this::receive));
@@ -166,7 +257,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             catch(RemoteException e){lost();}
         }
         void resume(){
-            if(!wantPause||!host.foreground())return;
+            if(!wantPause||(!host.foreground()&&!inXr()))return;
             wantPause=false;
             requestRate();
             try{runner.send(Message.obtain(null,NativeRunService.RESUME));}
@@ -233,19 +324,26 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                 File elf = compiler.build(p, text -> main.post(() -> {
                     if (current != this) return;
                     if (diagnostics.length() < 65536 || text.contains("error:")) diagnostics.append(text);
-                    ui.note(text, text.contains("error:") ? RED : MUTED);
+                    ui.note(text, text.contains("error:") ? RED : MUTED,"C");
                 }));
-                boolean window=ElfEntry.hasWindow(elf);
+                var entries=ElfEntry.read(elf);
+                boolean window=entries.contains(ElfEntry.Entry.WINDOW);
+                boolean callbacks=entries.contains(ElfEntry.Entry.VR)||entries.contains(ElfEntry.Entry.LEGACY_XR);
+                // A console entry always keeps its isolated UID. Only a window or
+                // a callback-only project may bind the trusted graphics service.
+                boolean eventOnly=callbacks&&!window&&!entries.contains(ElfEntry.Entry.CONSOLE);
+                if(eventOnly&&!ui.xrAvailable)throw new java.io.IOException("此工程仅提供 VR 回调，需要头显");
                 main.post(() -> {
                     if (current != this) return;
                     program = elf;
                     compiled = SystemClock.elapsedRealtime();
-                    if (window && !graphics) {
-                        permission = new android.app.AlertDialog.Builder(host).setTitle("发现窗口入口")
-                            .setMessage("程序导出了 studio_main。图形进程拥有本应用的文件和网络权限。仅继续运行你信任的代码。")
+                    events=eventOnly||window&&(callbacks||entries.contains(ElfEntry.Entry.VR_CONTEXT));
+                    if ((window && !graphics) || (eventOnly && !p.vr() && !graphics)) {
+                        permission = new android.app.AlertDialog.Builder(host).setTitle("发现图形或 VR 入口")
+                            .setMessage("图形进程拥有本应用的文件和网络权限。仅继续运行你信任的代码。")
                             .setNegativeButton("取消",(d,i)->finish(130,null))
                             .setOnCancelListener(d->finish(130,null))
-                            .setPositiveButton("信任并运行",(d,i)->prepare(true)).show();
+                            .setPositiveButton("信任并运行",(d,i)->prepare(window)).show();
                     } else prepare(window);
                 });
             } catch (Exception | LinkageError e) {
@@ -253,7 +351,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             }
         }
         void prepare(boolean window) {
-            if(current!=this||!host.foreground())return;
+            if(current!=this||(!host.foreground()&&!inXr()))return;
             main.removeCallbacks(timeout);
             main.postDelayed(timeout,15000);
             graphics=window;
@@ -278,7 +376,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             if (current != this || bound || program == null || (graphics && !attached)) return;
             try {
                 int flags = Context.BIND_AUTO_CREATE;
-                bound = graphics
+                bound = graphics || events
                     ? host.bindService(new Intent(host, NativeRunService.Graphics.class), flags, host.getMainExecutor(), this)
                     : host.bindIsolatedService(new Intent(host, NativeRunService.class), flags,
                         "run" + UUID.randomUUID().toString().replace("-", ""), host.getMainExecutor(), this);
@@ -295,6 +393,8 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                 m.replyTo = inbox;
                 m.getData().putParcelable("elf", elf);
                 m.getData().putByteArray("stdin", input);
+                if(graphics||events)m.getData().putInt("vrState",vrWindowState());
+                if(events)m.getData().putString("runId",runId);
                 if (graphics) {
                     sentRate=host.targetFps();
                     m.getData().putInt("targetFps",sentRate);
@@ -305,13 +405,27 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                 runner.send(m);
             } catch (Exception e) { finish(126, e.toString()); }
         }
+        void notifyVrWindow(){
+            if(runner==null||(!graphics&&!events))return;
+            try{runner.send(Message.obtain(null,NativeRunService.VR_STATE,vrWindowState(),0));}
+            catch(RemoteException e){lost();}
+        }
         boolean receive(Message m) {
             if (current != this) return true;
             String text = m.getData().getString("text", "");
             switch (m.what) {
+                case NativeRunService.VR_REQUEST -> {
+                    if(!started||wantPause||(!graphics&&!events)||!ui.xrAvailable||
+                            m.sendingUid!=android.os.Process.myUid())return true;
+                    boolean open=m.arg1!=0;
+                    if(open==inXr() || (open&&!host.foreground()))return true;
+                    android.util.Log.i("VS",open?"[XR] App enter":"[XR] App exit");
+                    if(open)enterXr();else exitXr();
+                }
                 case NativeRunService.STARTED -> {
                     main.removeCallbacks(timeout);
                     started = true;
+                    if(visit!=null)visit.attach();
                     runStart = SystemClock.elapsedRealtime();
                     main.removeCallbacks(timer);
                     tick();
@@ -320,6 +434,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                     ui.device.setTextColor(MINT);
                     ui.report("运行中", "", MINT);
                     if(graphics)ui.idle.setVisibility(View.GONE);
+                    else if(events)ui.note(inXr()?"VR 回调已就绪":"VR 回调已就绪，点 VR 打开窗口。", MINT);
                     else ui.idle.setText("控制台 · 运行中");
                 }
                 case NativeRunService.PAUSED -> {
@@ -329,11 +444,14 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                         tick();
                         ui.paused(false);
                         ui.device.setTextColor(LILAC);
+                        android.util.Log.i("VS","[S] paused");
                         ui.report("已暂停","",LILAC);
                     }
                 }
                 case NativeRunService.RESUMED -> {
                     if(!wantPause){
+                        android.util.Log.i("VS","[S] resumed");
+                        if(visit!=null)visit.attach();
                         if(pausedAt!=0)pausedMs+=SystemClock.elapsedRealtime()-pausedAt;
                         pausedAt=0;
                         resetSample();
@@ -345,7 +463,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                     }
                 }
                 case NativeRunService.OUTPUT -> {
-                    if(m.arg2==outputEpoch)ui.streamText(text, m.arg1 == 2 ? RED : INK);
+                    if(m.arg2==outputEpoch)ui.programOutput(text,m.arg1==2);
                 }
                 case NativeRunService.FRAMES -> sample(m.arg1);
                 case NativeRunService.ERROR -> failure = text;
@@ -385,7 +503,11 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                 try { runner.getBinder().unlinkToDeath(death, 0); } catch (RuntimeException ignored) {}
             }
             // onUnbind terminates this one-shot process, even if main() is stuck.
-            if (bound) host.unbindService(this);
+            if (bound) {
+                if(visit!=null && visit.activity!=null && (graphics||events) &&
+                        !visit.cancelling && (code==130||code==0))visit.replacing=true;
+                host.unbindService(this);
+            }
             if (screen != null){
                 screen.setOnTouchListener(null);
                 wantPause=true;

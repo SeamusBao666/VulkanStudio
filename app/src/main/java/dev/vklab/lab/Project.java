@@ -41,14 +41,23 @@ final class Project {
         "(?s)//[^\\n]*|/\\*.*?\\*/|\"(?:\\\\.|[^\"\\\\]++)*+\"");
     private static final java.util.regex.Pattern GRAPHICS=java.util.regex.Pattern.compile(
         "\\bstudio_main\\s*\\([^;{}]*\\)\\s*(?:noexcept\\s*)?\\{");
+    private static final java.util.regex.Pattern XR=java.util.regex.Pattern.compile("\\b(?:studio_xr_main|studio_init_openxr)\\s*\\(");
     private static final java.util.regex.Pattern PROGRAM=java.util.regex.Pattern.compile(
-        "\\b(?:main|studio_main|android_main)\\s*\\([^;{}]*\\)\\s*(?:noexcept\\s*)?(?:->\\s*int\\s*)?\\{");
+        "\\b(?:main|studio_main|studio_xr_main|studio_vr_enter|studio_vr_exit|android_main)\\s*\\([^;{}]*\\)\\s*(?:noexcept\\s*)?(?:->\\s*int\\s*)?\\{");
     private static final java.util.regex.Pattern FENCE=java.util.regex.Pattern.compile("(?m)^[ \\t]*```([^\\r\\n]*)");
-    boolean graphics(){
+    boolean graphics(){return contains(GRAPHICS);}
+    private static final java.util.regex.Pattern VR=java.util.regex.Pattern.compile("\\bstudio_vr_(?:enter|exit)\\s*\\(");
+    // UI hints only. Linkage and service selection depend on actual symbols.
+    boolean xr(){return contains(XR) || contains(OPENXR_INCLUDE,true);}
+    boolean vr(){return contains(VR) || contains(XR);}
+    private static final java.util.regex.Pattern OPENXR_INCLUDE=java.util.regex.Pattern.compile(
+        "(?m)^[ \\t]*#[ \\t]*include[ \\t]*<openxr/openxr(?:_platform)?\\.h>");
+    private boolean contains(java.util.regex.Pattern pattern){return contains(pattern,false);}
+    private boolean contains(java.util.regex.Pattern pattern,boolean headers){
         if(!onDevice())return false;
         for(var f:files.entrySet()){
-            if(!f.getKey().matches(".*[.](cpp|cc|cxx)"))continue;
-            if(GRAPHICS.matcher(COMMENTS.matcher(f.getValue()).replaceAll(" ")).find())return true;
+            if(!f.getKey().matches(headers?".*[.](cpp|cc|cxx|h|hh|hpp)":".*[.](cpp|cc|cxx)"))continue;
+            if(pattern.matcher(COMMENTS.matcher(f.getValue()).replaceAll(" ")).find())return true;
         }
         return false;
     }

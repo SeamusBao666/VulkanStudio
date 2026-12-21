@@ -6,6 +6,8 @@
 #include <elf.h>
 #include <fcntl.h>
 #include <jni.h>
+#include <condition_variable>
+#include "studio_vr.hpp"
 #include <sys/stat.h>
 #include <sys/mman.h>
 #include <sys/sendfile.h>
@@ -20,6 +22,43 @@
 #include <mutex>
 
 namespace {
+// The graphics service owns the library. A visit never loads or unloads it.
+std::atomic<void*> activeProject{nullptr};
+// One graphics project per process. The weak reference lets late user threads
+// drop requests after their service has been destroyed.
+JavaVM* graphicsVm=nullptr;
+jweak graphicsService=nullptr;
+jmethodID requestVrMethod=nullptr;
+std::atomic<int> vrWindowState{0};
+int readVrWindow(){return vrWindowState.load();}
+void requestVrWindow(bool open){
+    JNIEnv* env=nullptr;
+    jint state=graphicsVm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6);
+    if(state==JNI_EDETACHED){
+        if(graphicsVm->AttachCurrentThread(&env,nullptr)!=JNI_OK)return;
+    }else if(state!=JNI_OK || env->ExceptionCheck())return;
+    if(auto service=env->NewLocalRef(graphicsService)){
+        env->CallVoidMethod(service,requestVrMethod,open?JNI_TRUE:JNI_FALSE);
+        env->DeleteLocalRef(service);
+    }
+    if(state==JNI_EDETACHED)graphicsVm->DetachCurrentThread();
+}
+std::mutex vrMutex;
+std::condition_variable vrChanged;
+unsigned exitXr=0;
+jobject currentActivity=nullptr;
+jobject readActivity(JNIEnv* env) {
+    std::lock_guard<std::mutex> lock(vrMutex);
+    return currentActivity ? env->NewLocalRef(currentActivity) : nullptr;
+}
+void requestExit() {
+    {
+        std::lock_guard<std::mutex> lock(vrMutex);
+        __atomic_store_n(&exitXr,1U,__ATOMIC_RELEASE);
+    }
+    vrChanged.notify_all();
+}
+bool stopXr() { return __atomic_load_n(&exitXr,__ATOMIC_ACQUIRE)!=0; }
 std::atomic<uint64_t> pointerState{0};
 std::atomic<uint64_t> windowSize{0};
 uint64_t readWindow() { return windowSize.load(std::memory_order_acquire); }
@@ -228,9 +267,63 @@ Java_dev_vklab_lab_NativeRunService_touch(JNIEnv* env, jclass, jlongArray packet
     }
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_dev_vklab_lab_XrRunActivity_prepareVisit(JNIEnv*, jclass) {
+    __atomic_store_n(&exitXr,0U,__ATOMIC_RELEASE);
+    clearPoints();
+}
+extern "C" JNIEXPORT void JNICALL
+Java_dev_vklab_lab_NativeRunService_setVrWindowState(JNIEnv*,jclass,jint state){
+    vrWindowState.store(state);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_dev_vklab_lab_XrRunActivity_requestExit(JNIEnv*, jclass) {
+    requestExit();
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_dev_vklab_lab_XrRunActivity_visit(JNIEnv* env, jobject activity) {
+    void* handle = activeProject.load(std::memory_order_acquire);
+    if (!handle) return;
+    using Event = void (*)(const StudioVrContext*);
+    auto enter = reinterpret_cast<Event>(dlsym(handle, "studio_vr_enter"));
+    auto exit = reinterpret_cast<Event>(dlsym(handle, "studio_vr_exit"));
+    if (!enter && !exit) enter = reinterpret_cast<Event>(dlsym(handle, "studio_legacy_enter"));
+    StudioVrContext ctx{nullptr, nullptr, stopXr, requestExit, env};
+    if (env->GetJavaVM(&ctx.vm) != JNI_OK) { fail(env, "Missing JavaVM"); return; }
+    ctx.activity = env->NewGlobalRef(activity);
+    if (!ctx.activity) return;
+    auto markThread=reinterpret_cast<void (*)(unsigned*)>(dlsym(handle,"studio_visit_thread"));
+    if(markThread)markThread(&exitXr);
+    {
+        std::lock_guard<std::mutex> lock(vrMutex);
+        currentActivity=ctx.activity;
+    }
+    bool error = false;
+    try {
+        if (enter) enter(&ctx);
+        if (!env->ExceptionCheck()) {
+            std::unique_lock<std::mutex> lock(vrMutex);
+            vrChanged.wait(lock, stopXr);
+        }
+    } catch (...) { error = true; }
+    requestExit();
+    try {
+        if (exit && !env->ExceptionCheck()) exit(&ctx);
+    } catch (...) { error = true; }
+    {
+        std::lock_guard<std::mutex> lock(vrMutex);
+        currentActivity=nullptr;
+    }
+    if(markThread)markThread(nullptr);
+    env->DeleteGlobalRef(ctx.activity);
+    if (error && !env->ExceptionCheck()) fail(env, "Unhandled C++ exception in VR callback");
+}
+
 extern "C" JNIEXPORT jint JNICALL
-Java_dev_vklab_lab_NativeRunService_runLibrary(JNIEnv* env, jclass, jint fd, jobject surface,
-                                               jint outPipe, jint errPipe, jbyteArray input) {
+Java_dev_vklab_lab_NativeRunService_runLibrary(JNIEnv* env, jobject service, jint fd, jobject surface,
+                                               jint outPipe, jint errPipe, jbyteArray input, jboolean eventsOnly) {
     // The service is single use. Provide EOF immediately after the supplied input.
     Program data;
     data.fd = memfd_create("studio-stdin", MFD_CLOEXEC);
@@ -268,6 +361,29 @@ Java_dev_vklab_lab_NativeRunService_runLibrary(JNIEnv* env, jclass, jint fd, job
         auto lifecycle = reinterpret_cast<BindLifecycle>(dlsym(handle, "studio_bind_lifecycle"));
         if (!lifecycle) return fail(env, "Missing Studio lifecycle");
         lifecycle(&pauseState);
+        auto ready = [&] {
+            auto bindVr=reinterpret_cast<decltype(&studio_bind_vr)>(dlsym(handle,"studio_bind_vr"));
+            if(bindVr){
+                JavaVM* vm=nullptr;
+                if(env->GetJavaVM(&vm)!=JNI_OK){ fail(env,"Missing JavaVM");return false; }
+                bindVr(vm,readActivity);
+            }
+            auto bindWindow=reinterpret_cast<decltype(&studio_bind_vr_window)>(dlsym(handle,"studio_bind_vr_window"));
+            if(bindWindow){
+                if(env->GetJavaVM(&graphicsVm)!=JNI_OK){fail(env,"Missing JavaVM");return false;}
+                requestVrMethod=env->GetMethodID(env->GetObjectClass(service),"requestVrWindow","(Z)V");
+                if(!requestVrMethod)return false;
+                graphicsService=env->NewWeakGlobalRef(service);
+                if(!graphicsService)return false;
+                bindWindow(readVrWindow,requestVrWindow);
+            }
+            auto method = env->GetMethodID(env->GetObjectClass(service), "graphicsReady", "()V");
+            if (!method) return false;
+            activeProject.store(handle, std::memory_order_release);
+            env->CallVoidMethod(service, method);
+            return !env->ExceptionCheck();
+        };
+        if (eventsOnly) return ready() ? 0 : 126;
         using Render = int (*)(ANativeWindow*);
         using Console = int (*)();
         auto render = reinterpret_cast<Render>(dlsym(handle, "studio_main"));
@@ -284,6 +400,7 @@ Java_dev_vklab_lab_NativeRunService_runLibrary(JNIEnv* env, jclass, jint fd, job
             using BindWindow = void (*)(uint64_t (*)(), int (*)(uint64_t*, int), void (*)());
             auto bindWindow = reinterpret_cast<BindWindow>(dlsym(handle, "studio_bind_window"));
             if (bindWindow) bindWindow(readWindow, readPoints, presented);
+            if (!ready()) return 126;
             return render(window.get());
         }
         auto console = reinterpret_cast<Console>(dlsym(handle, "main"));

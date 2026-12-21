@@ -20,7 +20,8 @@ final class Examples {
         this.ui=ui;
         for(String line:Project.asset(a,"examples.tsv").split("\n")){
             String[] f=line.strip().split("\t");
-            if(f.length==3)items.add(new Item(items.size()+1,f[0],"ondevice/"+f[1],f[2]));
+            if(f.length==3 && (ui.xrAvailable||!f[1].equals("openxr")))
+                items.add(new Item(items.size()+1,f[0],"ondevice/"+f[1],f[2]));
         }
     }
     private static final String COPY=" · 副本";

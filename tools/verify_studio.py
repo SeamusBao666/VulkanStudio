@@ -104,10 +104,17 @@ def package_check(apk):
             meta = root / 'native/Experiment/toolchain' / f'manifest-{arch}.json'
             for name, item in json.loads(meta.read_text(encoding='utf8')).items():
                 assert hashlib.sha256(z.read(f'lib/{abi}/{name}')).hexdigest() == item['sha256'], name
-            for name in ('native_runner', 'studio'):
+            for name in ('native_runner', 'studio', 'openxr_loader'):
                 assert z.getinfo(f'lib/{abi}/lib{name}.so').file_size > 0
             print(abi, 'checked', len(json.loads(meta.read_text(encoding='utf8'))), 'tool binaries')
         assert z.read('assets/sdk.version').decode() == hashlib.sha256(z.read('assets/sdk.zip')).hexdigest()
+        with ZipFile(io.BytesIO(z.read('assets/sdk.zip'))) as sdk:
+            for header in ('openxr.h','openxr_platform.h','openxr_platform_defines.h'):
+                assert sdk.getinfo('include/openxr/'+header).file_size > 0
+            for header in ('studio_xr.hpp','studio_vr.hpp'):
+                assert sdk.read('include/'+header) == (root/'app/src/main/assets/toolchain'/header).read_bytes()
+            assert not any(name.endswith('xr_exit.o') for name in sdk.namelist())
+        assert z.getinfo('assets/licenses/OpenXR.txt').file_size > 0
         for name in project()['files']:
             assert z.read('assets/ondevice/cube/'+name) == (root/'native/OnDevice/cube'/name).read_bytes()
     print(apk.name, apk.stat().st_size, hashlib.sha256(apk.read_bytes()).hexdigest())

@@ -1,5 +1,28 @@
 apply plugin: 'com.android.application'
 
+// Use the very same Loader AAR for the installed libraries and the on-device C API.
+configurations { openxrSdk }
+def xrLoader = project.hasProperty("openxrAar") ? files(project.property("openxrAar")) :
+    'org.khronos.openxr:openxr_loader_for_android:1.1.65@aar'
+dependencies {
+    implementation xrLoader
+    openxrSdk xrLoader
+}
+def xrHeaders = tasks.register('extractOpenXR', Sync) {
+    from({ zipTree(configurations.openxrSdk.singleFile) }) {
+        include 'prefab/modules/headers/include/openxr/*.h'
+        eachFile { path = "openxr/$name" }
+        includeEmptyDirs = false
+    }
+    doFirst {
+        def sha = java.security.MessageDigest.getInstance('SHA-256')
+            .digest(configurations.openxrSdk.singleFile.bytes).encodeHex().toString()
+        if (sha != 'a298c326085b09181c85235fb04d37510939bd30938ed4322c093c09780e8643')
+            throw new GradleException('Unexpected OpenXR loader AAR')
+    }
+    into layout.buildDirectory.dir('generated/openxr')
+}
+
 android {
     namespace 'dev.vklab.lab'
     compileSdk 36
@@ -9,8 +32,8 @@ android {
         minSdk 36
         targetSdk 36
         testInstrumentationRunner "dev.vklab.lab.StudioAiChecks"
-        versionCode 17
-        versionName '0.9.4-preview'
+        versionCode 26
+        versionName '0.10.8-preview'
         ndk { abiFilters 'arm64-v8a', 'x86_64' }
         externalNativeBuild {
             cmake { arguments '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', '-DANDROID_STL=c++_static' }
@@ -46,7 +69,7 @@ def copyLessons = tasks.register('copyLessons', Sync) {
     from(rootProject.file('samples/score.cpp')) { into 'ondevice/score'; rename { 'main.cpp' } }
     from(rootProject.file('samples')) { include 'score.hpp','sum.cpp'; into 'ondevice/score' }
     from(file('src/main/assets')) { include 'examples.tsv','toolchain/studio_input.hpp','toolchain/studio_pause.c' }
-    from(rootProject.file('licenses')) { include 'shaderc-ndk.txt','LLVM.txt','libcxx*.txt','compiler-rt.txt'; into 'licenses' }
+    from(rootProject.file('licenses')) { include 'shaderc-ndk.txt','LLVM.txt','libcxx*.txt','compiler-rt.txt','OpenXR.txt'; into 'licenses' }
     into layout.buildDirectory.dir('generated/lessons')
 }
 def courses = tasks.register('courses', Exec) {
@@ -56,6 +79,10 @@ def courses = tasks.register('courses', Exec) {
     commandLine 'python','-B','tools/native_lessons.py'
 }
 def deviceSdk = tasks.register('deviceSdk', Exec) {
+    dependsOn xrHeaders
+    inputs.dir layout.buildDirectory.dir('generated/openxr')
+    inputs.file file('src/main/assets/toolchain/studio_vr.hpp')
+    inputs.file file('src/main/assets/toolchain/studio_xr.hpp')
     workingDir rootDir
     inputs.files(rootProject.file('tools/prepare_native.py'),
                  rootProject.fileTree('native/Experiment/toolchain') { include 'manifest-*.json','jniLibs/**/*.so' })
@@ -73,5 +100,5 @@ def shaderc = tasks.register('buildShaderc', Exec) {
     commandLine 'python', 'tools/build_shaderc.py', '--ndk', android.ndkDirectory.absolutePath
 }
 tasks.configureEach {
-    if (name.startsWith('buildCMake') || name.startsWith('configureCMake') || name=='preBuild') dependsOn shaderc
+    if (name.startsWith('buildCMake') || name.startsWith('configureCMake') || name=='preBuild') dependsOn shaderc, xrHeaders
 }

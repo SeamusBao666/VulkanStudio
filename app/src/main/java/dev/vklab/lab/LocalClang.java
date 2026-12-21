@@ -60,6 +60,7 @@ final class LocalClang {
             if (!project.onDevice())
                 throw new IOException("请先迁移旧版源码");
             project.check();
+            Path elf = work.resolve("libstudio_user.so");
             resetDirectory();
             Files.createDirectory(sources);
             Files.createDirectory(headers);
@@ -69,7 +70,6 @@ final class LocalClang {
                 check();
                 Files.createDirectory(sourcePath(folder));
             }
-            Path elf = work.resolve("libstudio_user.so");
             ArrayList<String> units = new ArrayList<>();
             for (var entry : project.files.entrySet()) {
                 check();
@@ -131,13 +131,17 @@ final class LocalClang {
                     "--hash-style=gnu", "--eh-frame-hdr", "--no-undefined",
                     "-o", elf.getFileName().toString(), libs + "/crtbegin_so.o", "-L" + libs);
             link.addAll(objects);
+            // No dependency on the XR loader for programs which don't call OpenXR.
+            Collections.addAll(link, "-L" + context.getApplicationInfo().nativeLibraryDir,
+                    "--as-needed", "-lopenxr_loader", "--no-as-needed");
             Collections.addAll(link, "-lvulkan", "-landroid", "-llog", "-lnativewindow",
                     "--start-group", "-lc++_static", "-lc++abi", libs + "/builtins.a",
                     "-lunwind", "-latomic", "-lcompiler_rt-extras", "--end-group",
                     "-lm", "-ldl", "-lc", libs + "/crtend_so.o");
             run(work, log, "LLD", "liblld-tool.so", link.toArray(new String[0]));
             Os.chmod(elf.toString(), 0444);
-            log.accept("ELF " + Files.size(elf) + " B · SHA-256 " + sha256(elf) + "\n");
+            String digest = sha256(elf);
+            log.accept("ELF " + Files.size(elf) + " B · SHA-256 " + digest + "\n");
             check();
             return elf.toFile();
         }

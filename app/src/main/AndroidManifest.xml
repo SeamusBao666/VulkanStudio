@@ -5,15 +5,26 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- Optional permissions. Projects decide when to ask the user for hand tracking. -->
+    <uses-permission android:name="android.permission.HAND_TRACKING"/>
+    <uses-permission android:name="com.picovr.permission.HAND_TRACKING"/>
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x00401000" android:required="false"/>
-    <application android:theme="@style/Studio" android:label="Vulkan Studio" android:icon="@drawable/ic_studio"
+    <application android:theme="@style/Studio" android:label="@string/app_name" android:icon="@drawable/ic_studio"
         android:extractNativeLibs="true" android:allowBackup="false" android:dataExtractionRules="@xml/data_extraction_rules"
         android:usesCleartextTraffic="false" android:hardwareAccelerated="true">
         <service android:name=".AiRequestService" android:exported="false"
             android:foregroundServiceType="dataSync" android:stopWithTask="false"/>
         <service android:name=".NativeRunService" android:exported="false" android:isolatedProcess="true"/>
         <service android:name=".NativeRunService$Graphics" android:exported="false" android:process=":graphics"/>
-        <provider android:name=".ShareProvider" android:authorities="dev.vklab.lab.share"
+        <activity android:name=".XrRunActivity" android:exported="false" android:process=":graphics"
+            android:configChanges="screenSize|screenLayout|orientation|keyboardHidden|keyboard|navigation|uiMode|density"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="org.khronos.openxr.intent.category.IMMERSIVE_HMD"/>
+            </intent-filter>
+        </activity>
+        <provider android:name=".ShareProvider" android:authorities="${applicationId}.share"
             android:grantUriPermissions="true" android:exported="false"/>
         <activity android:name=".StudioActivity" android:exported="true" android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden|screenLayout"

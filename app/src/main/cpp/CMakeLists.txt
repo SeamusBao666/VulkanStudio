@@ -8,6 +8,7 @@ project(VulkanStudio LANGUAGES CXX)
 
 get_filename_component(STUDIO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../.." ABSOLUTE)
 add_library(native_runner SHARED native_runner.cpp)
+target_include_directories(native_runner PRIVATE "../assets/toolchain")
 target_compile_features(native_runner PRIVATE cxx_std_17)
 target_compile_options(native_runner PRIVATE -fvisibility=hidden)
 target_link_libraries(native_runner PRIVATE android dl log)

@@ -81,7 +81,8 @@ public final class StudioActivity extends Activity {
         if(draft==null)loadCopy("ondevice/cube","纹理立方体");
         else loadDraft(draft);
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT,()->{
-            if(ui.full)full(false);
+            if(deviceRunner.inXr())deviceRunner.exitXr();
+            else if(ui.full)full(false);
             else if(!ui.onPage(Page.CODE))codePage();
             else if(ui.explorer.visible())ui.explorer.close();
             else if(ui.consolePage)ui.setConsolePage(false);
@@ -133,9 +134,10 @@ public final class StudioActivity extends Activity {
         ui.showProject(p);
         showFile(Project.ENTRY);
         if(p.onDevice()){
-            ui.report("本机编译",p.graphics()?"点运行启动 Vulkan":"点运行执行 main()",MINT);
+            ui.report("本机编译",p.vr()&&ui.xrAvailable?"先运行，再点 VR":p.graphics()?"点运行启动 Vulkan":"点运行执行 main()",MINT);
             ui.device.setText("待编译");
-            if(!p.graphics())ui.note("点「运行」执行 main()，可先点「输入」准备 stdin。",MUTED);
+            if(!p.graphics())ui.note(p.vr()?(ui.xrAvailable?"先点「运行」加载工程，再点「VR」打开窗口。":"此设备未发现 OpenXR 运行时，仍可编辑或分享源码。"):
+                "点「运行」执行 main()，可先点「输入」准备 stdin。",MUTED);
         }else{
             ui.device.setText("待迁移");
             ui.report("旧版源码","可查看、保存、导出或交给 AI 迁移",LILAC);
@@ -741,7 +743,7 @@ public final class StudioActivity extends Activity {
     }
     @Override protected void onPause(){
         foreground=false;resetRunConfirmation();foregroundEpoch++;
-        if(!deviceRunner.running())deviceRunner.stop();
+        if(!deviceRunner.running()&&!deviceRunner.inXr())deviceRunner.stop();
         assistant.onPause();
         persist();
         super.onPause();
@@ -752,7 +754,7 @@ public final class StudioActivity extends Activity {
     }
     @Override protected void onDestroy(){
         if(importDialog!=null)importDialog.dismiss();
-        deviceRunner.reset();assistant.destroy();
+        deviceRunner.exitXr();deviceRunner.reset();assistant.destroy();
         main.removeCallbacksAndMessages(null);
         super.onDestroy();
     }
@@ -817,7 +819,12 @@ public final class StudioActivity extends Activity {
             }).setNegativeButton("取消",null).show();
     }
 
-    private void runDevice(){runDevice(null);}
+    void runVr(){
+        hideKeyboard();
+        if(!ui.xrAvailable){hint("未发现 OpenXR 运行时");return;}
+        if(deviceRunner.inXr())deviceRunner.exitXr();
+        else deviceRunner.enterXr();
+    }
     private void runDevice(String consent){
         if(!foreground)return;
         if(assistant.busy()){
@@ -829,13 +836,15 @@ public final class StudioActivity extends Activity {
         String revision=snapshot.id();
         ChatGptAuth auth=new ChatGptAuth(this);
         boolean temporaryLogin=auth.signedIn()&&!auth.temporary()&&!auth.kept();
-        if(consent==null&&(temporaryLogin||confirmation.prompt(revision.equals(confirmedRevision)))){
+        String key="regular:"+revision;
+        if(consent==null&&(temporaryLogin||confirmation.prompt(key.equals(confirmedRevision)))){
             int epoch=foregroundEpoch;
             String note=temporaryLogin?"运行后，本次登录只在进程内有效。可在 AI 的账号设置中开启「保持登录」。":
                 confirmation==RunConfirmation.ALWAYS?"已设置为每次都确认。":"工程改动或切回应用后会再次确认。";
-            new AlertDialog.Builder(this).setTitle(snapshot.graphics()?"运行原生 Vulkan 工程？":"编译原生 C++ 工程？")
+            new AlertDialog.Builder(this).setTitle(snapshot.vr()?"运行含 VR 回调的工程？":snapshot.graphics()?"运行原生 Vulkan 工程？":"编译原生 C++ 工程？")
                 .setMessage(snapshot.name+" · "+snapshot.files.size()+" 个文件\n\n"+
-                    (snapshot.graphics()?"图形程序在独立进程运行，拥有本应用的文件和网络权限，能读取或修改工程。":
+                    (snapshot.vr()?"图形程序能读写本应用文件并联网。点 VR 时可执行工程的回调、使用头部追踪。退出 VR 后程序继续运行。":
+                    snapshot.graphics()?"图形程序在独立进程运行，拥有本应用的文件和网络权限，能读取或修改工程。":
                     "程序将在隔离进程运行。编译器有权读取应用文件。")+
                     "只运行你已检查并信任的代码。\n\n"+note)
                 .setPositiveButton("信任并运行",(d,i)->{
@@ -845,7 +854,7 @@ public final class StudioActivity extends Activity {
         }
         if(consent!=null&&!revision.equals(consent)){hint("工程已变化，请重新运行");return;}
         if(!auth.prepareForExecution()){hint("无法保护本机账号，已取消运行。请检查账号设置");return;}
-        confirmedRevision=revision;
+        confirmedRevision=key;
         if(!ui.onPage(Page.CODE))codePage();
         stop();clearLog();
         loggedProject=revision;
@@ -884,7 +893,7 @@ public final class StudioActivity extends Activity {
             ui.highlight(p,tab,dirty);
         }
         if(ui.graphics)ui.setCollapsed(false);
-        runDevice();
+        runDevice(null);
     }
     void stop(){deviceRunner.stop();}
     void currentFrame(Consumer<Bitmap> sink){

@@ -4,6 +4,7 @@ import android.content.res.*;
 import android.graphics.*;
 import android.graphics.drawable.*;
 import android.view.*;
+import android.util.Log;
 import android.widget.*;
 import android.text.*;
 import android.text.style.ForegroundColorSpan;
@@ -23,6 +24,11 @@ final class StudioUi {
     final TextView result,run,stop,bridge,indicator,device,exit,expand,console,heading,activeTab,title;
     final ScrollView terminal;
     final TextView consoleTab,stdin,code,undo,redo,collapse,idle,fullRun;
+    final RunButton vr,fullVr;
+    enum VrState { IDLE, ENTERING, ACTIVE, LEAVING }
+    private VrState vrState=VrState.IDLE;
+    private boolean compiling;
+    final boolean xrAvailable;
     private final TextView save,fullStop,brand,rate,fullRate;
     boolean consolePage,collapsed;
     private boolean error;
@@ -33,6 +39,7 @@ final class StudioUi {
     final int wrap=ViewGroup.LayoutParams.WRAP_CONTENT, match=ViewGroup.LayoutParams.MATCH_PARENT;
     StudioUi(StudioActivity host){
         a=host;
+        xrAvailable=XrRunActivity.available(a);
         root=new FrameLayout(a);
         main=box(true,BG);
         root.addView(main,new FrameLayout.LayoutParams(match,match));
@@ -58,6 +65,10 @@ final class StudioUi {
         run=new RunButton(a);run.setGravity(Gravity.CENTER);run.setOnClickListener(v->a.playback());run.setCompoundDrawablePadding(dp(4));
         run.setBackground(touch(MINT,10));
         bar.addView(run,params(82,36));
+        vr=vrButton();
+        var vrBox=params(54,36);
+        vrBox.setMarginStart(dp(8));
+        bar.addView(vr,vrBox);
         bridge=action("关于与设备兼容性",INK,"more",v->a.options());
         bar.addView(bridge,params(36,42));
 
@@ -196,6 +207,12 @@ final class StudioUi {
         FrameLayout.LayoutParams fullBox=new FrameLayout.LayoutParams(dp(82),dp(36),Gravity.START|Gravity.TOP);
         fullBox.setMargins(dp(12),dp(9),0,0);
         root.addView(fullRun,fullBox);
+        fullVr=vrButton();
+        fullVr.setVisibility(View.GONE);
+        var fullVrBox=new FrameLayout.LayoutParams(dp(54),dp(36),Gravity.START|Gravity.TOP);
+        fullVrBox.setMargins(dp(101),dp(9),0,0);
+        root.addView(fullVr,fullVrBox);
+        vrState(VrState.IDLE);
         fullStop=action("停止",RED,"stop",v->a.stopButton());
         fullStop.setBackground(touch(0xb0262b3a,10));
         FrameLayout.LayoutParams stopBox=new FrameLayout.LayoutParams(dp(43),dp(36),Gravity.START|Gravity.TOP);
@@ -218,14 +235,70 @@ final class StudioUi {
         root.setOnApplyWindowInsetsListener((v,win)->{
             Insets sys=win.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
             main.setPadding(sys.left,sys.top,sys.right,sys.bottom);
-            fullRate.setTranslationY(sys.top);fullRate.setTranslationX(sys.left);
-            fullStop.setTranslationY(sys.top);fullStop.setTranslationX(sys.left);
+            positionFullControls();
             fullRun.setTranslationY(sys.top);fullRun.setTranslationX(sys.left);
+            fullVr.setTranslationY(sys.top);fullVr.setTranslationX(sys.left);
             exit.setTranslationY(sys.top);exit.setTranslationX(-sys.right);
             boolean now=win.isVisible(WindowInsets.Type.ime());
             if(ime!=now){ime=now;layout();}
             return win;
         });
+        root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->positionFullControls());
+    }
+    private void positionFullControls(){
+        int left=main.getPaddingLeft(), extra=xrAvailable?dp(61):0;
+        int available=root.getWidth()-left-main.getPaddingRight();
+        boolean secondRow=available<dp(323)+extra;
+        fullStop.setTranslationX(left+extra);
+        fullStop.setTranslationY(main.getPaddingTop());
+        fullRate.setTranslationX(left+(secondRow?dp(12)-dp(151):extra));
+        fullRate.setTranslationY(main.getPaddingTop()+(secondRow?dp(43):0));
+    }
+    private RunButton vrButton(){
+        var button=new RunButton(a);
+        button.setGravity(Gravity.CENTER);
+        button.setTypeface(Typeface.DEFAULT_BOLD);
+        button.setTextSize(14);
+        button.setOnClickListener(v->a.runVr());
+        button.setVisibility(View.GONE);
+        return button;
+    }
+    // A running program and an open VR window are independent states.
+    void vrState(VrState state){
+        vrState=state;
+        boolean active=state==VrState.ACTIVE;
+        boolean pending=state==VrState.ENTERING||state==VrState.LEAVING;
+        int action=switch(state){
+            case IDLE -> R.string.xr_action;
+            case ENTERING -> R.string.xr_cancel;
+            case ACTIVE -> R.string.xr_leave;
+            case LEAVING -> R.string.xr_leaving;
+        };
+        for(RunButton button:List.of(vr,fullVr)){
+            button.setSelected(active);
+            button.setText(active?"● VR":pending?"VR…":"VR");
+            button.setTextColor(active?Color.WHITE:pending?LILAC:0xffbcc8da);
+            GradientDrawable fill=(GradientDrawable)round(active?0xff6341c1:0xff1b2332,10);
+            fill.setStroke(dp(1),active?0xffb9a7ff:0xff39455b);
+            button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x55b3acff),fill,round(Color.WHITE,10)));
+            button.setGlow(active?0xffd2baff:0);
+            button.setContentDescription(a.getString(action));
+            button.setTooltipText(a.getString(action));
+            button.setStateDescription(a.getString(switch(state){
+                case IDLE -> R.string.xr_off;
+                case ENTERING -> R.string.xr_entering;
+                case ACTIVE -> R.string.xr_on;
+                case LEAVING -> R.string.xr_leaving;
+            }));
+        }
+        updateVrEnabled();
+    }
+    private void updateVrEnabled(){
+        boolean enabled=(!compiling||vrState!=VrState.IDLE)&&vrState!=VrState.LEAVING;
+        for(RunButton button:List.of(vr,fullVr)){
+            button.setEnabled(enabled);
+            button.setAlpha(enabled?1f:.55f);
+        }
     }
     private TextView toolbar(String label,String icon,int color,View.OnClickListener click){
         TextView t=action(label,color,"",click);
@@ -279,7 +352,9 @@ final class StudioUi {
     void layout(){
         wide=a.getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;
         boolean hide=collapsed&&!full;
-        boolean compact=wide&&a.getResources().getConfiguration().screenWidthDp>=560;
+        int width=a.getResources().getConfiguration().screenWidthDp;
+        // Fullscreen and FPS belong to the window, including in landscape.
+        boolean compact=!graphics&&wide&&width>=560;
         if(compact&&projectRow.getParent()==monitor){
             monitor.removeView(projectRow);
             bar.addView(projectRow,bar.indexOfChild(brand)+1,weight(true,1));
@@ -288,15 +363,19 @@ final class StudioUi {
             monitor.addView(projectRow,0,params(match,38));
         }
         brand.setVisibility(compact?View.GONE:View.VISIBLE);
+        brand.setText(xrAvailable&&width<400?"Studio":"Vulkan Studio");
         bar.setLayoutParams(params(match,wide?44:54));
         tools.setLayoutParams(params(match,wide?48:58));
         bar.setVisibility(full||(wide&&ime)?View.GONE:View.VISIBLE);
         ((FrameLayout.LayoutParams)idle.getLayoutParams()).bottomMargin=dp(wide&&ime?2:11);
         projectRow.setVisibility(full?View.GONE:View.VISIBLE);
-        heading.setVisibility(!graphics||a.getResources().getConfiguration().screenWidthDp>=500?View.VISIBLE:View.GONE);
+        heading.setVisibility(!graphics||width>=500?View.VISIBLE:View.GONE);
         rate.setVisibility(graphics?View.VISIBLE:View.GONE);
         fullRate.setVisibility(full&&graphics?View.VISIBLE:View.GONE);
         fullRun.setVisibility(full&&graphics?View.VISIBLE:View.GONE);
+        vr.setVisibility(xrAvailable?View.VISIBLE:View.GONE);
+        fullVr.setVisibility(full&&graphics&&xrAvailable?View.VISIBLE:View.GONE);
+        if(full)positionFullControls();
         fullStop.setVisibility(full&&stop.isEnabled()?View.VISIBLE:View.GONE);
         exit.setVisibility(full?View.VISIBLE:View.GONE);
         tools.setVisibility(full||(ime&&wide)?View.GONE:View.VISIBLE);
@@ -309,7 +388,7 @@ final class StudioUi {
         collapse.setVisibility(graphics?View.VISIBLE:View.GONE);
         device.setMaxWidth(dp(103));
         code.setStateDescription(consolePage?"返回代码":"编辑代码");
-        float amount=full?1f:ime?.26f:wide?.35f:.415f;
+        float amount=full?1f:ime?.26f:wide?.42f:.415f;
         monitor.setLayoutParams(hide?params(match,compact?0:38):weight(false,amount));
         pages.setLayoutParams(weight(false,hide?1:1-amount));
         explorer.resize();
@@ -356,8 +435,8 @@ final class StudioUi {
         canvas.setVisibility(graphics?View.VISIBLE:View.GONE);
         error=false;
         idle.setVisibility(graphics?View.VISIBLE:View.GONE);
-        idle.setText("点运行  ·  本机离线编译");
-        heading.setText(p.onDevice()?"C++17":"旧版源码");
+        idle.setText(p.vr()&&xrAvailable?"先点运行  ·  再点 VR 切换窗口":"点运行  ·  本机离线编译");
+        heading.setText(p.xr()&&xrAvailable?"OpenXR":p.onDevice()?"C++17":"旧版源码");
         device.setTextColor(MINT);device.setText("");
         console.setText("");
         collapsed=!graphics;
@@ -413,12 +492,26 @@ final class StudioUi {
             if(graphics)idle.setText("点运行  ·  重新编译");
         }
     }
-    void note(String s,int color){
+    void note(String s,int color){note(s,color,"S");}
+    void note(String s,int color,String source){
         if(s==null||s.isBlank())return;
-        String text=s.endsWith("\n")?s:s+"\n";
-        streamText(text,color);
+        appendConsole(s.endsWith("\n")?s:s+"\n",color,source,color==RED?Log.ERROR:Log.INFO);
     }
-    void streamText(String text,int color){
+    void programOutput(String text,boolean stderr){
+        appendConsole(text,stderr?RED:INK,stderr?"E":"O",stderr?Log.WARN:Log.INFO);
+    }
+    private void appendConsole(String text,int color,String source,int priority){
+        // Android truncates long entries. Leave room for the prefix and UTF-8.
+        // Bound the number of writes even when a program prints thousands of newlines.
+        String prefix="["+source+"] ";
+        for(int start=0;start<text.length();){
+            int end=Math.min(text.length(),start+640);
+            if(end<text.length()&&Character.isHighSurrogate(text.charAt(end-1)))end--;
+            String part=text.substring(start,end);
+            if(part.endsWith("\n"))part=part.substring(0,part.length()-1);
+            if(!part.isEmpty())Log.println(priority,"VS",prefix+part.replace("\n","\n"+prefix));
+            start=end;
+        }
         SpannableString line=new SpannableString(text);
         line.setSpan(new ForegroundColorSpan(color),0,text.length(),0);
         boolean end=!terminal.canScrollVertically(1);
@@ -444,6 +537,8 @@ final class StudioUi {
         fullRun.setContentDescription(fullRun.getText());
     }
     void playing(){
+        compiling=false;
+        updateVrEnabled();
         fullRun.setEnabled(true);fullRun.setText("暂停");
         run.setText("暂停");run.setEnabled(true);
         run.setTextSize(13.5f);
@@ -459,6 +554,8 @@ final class StudioUi {
         if(waiting)report("正在暂停","等待程序返回到工程代码",LILAC);
     }
     void busy(boolean on){
+        compiling=on;
+        updateVrEnabled();
         fullRun.setText(on?"编译中":"全屏运行");
         fullRun.setEnabled(!on);
         run.setText(on?"编译中":"运行");
