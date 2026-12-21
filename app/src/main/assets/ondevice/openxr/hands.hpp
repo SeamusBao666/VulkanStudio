@@ -1,5 +1,6 @@
 #pragma once
 #include "xr_device.hpp"
+#include "sound.hpp"
 #include "scene.hpp"
 #include <algorithm>
 #include <cmath>
@@ -53,6 +54,7 @@ struct Hands {
             closed=dx*dx+dy*dy+dz*dz<limit*limit;
         }
         if(pinch[side]!=closed)printf("Pinch %s %d\n",side?"R":"L",int(closed));
+        if(closed&&!pinch[side])audio::reward(side?784:523,side?.6f:-.6f);
         pinch[side]=closed;
         auto link=[&](unsigned a,unsigned b,float radius,bool gold=false){
             if(!valid(a)||!valid(b))return;

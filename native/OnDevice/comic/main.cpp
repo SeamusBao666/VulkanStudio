@@ -13,6 +13,7 @@
 #include <cmath>
 #include "src/mesh.hpp"
 #include "studio_assets.hpp"
+#include "sound.hpp"
 
 namespace {
 constexpr float focal = 2.65f;
@@ -731,6 +732,7 @@ struct Cube {
             if(!down){active=-1;held=0;}
             else held+=dt;
             float speed=(down&&held>0.14f)?0.20f:1.0f;
+            float before=scene.age;
             if(trigger){
                 ++scene.seed;
                 scene.age=0.018f;
@@ -740,6 +742,12 @@ struct Cube {
                     scene.age=-chargeTime+fmodf(scene.age-cycleEnd,cycleEnd+chargeTime);
                     ++scene.seed;
                 }
+            }
+            if(trigger||(before<0&&scene.age>=0)){
+                float pan=trigger?lastX*1.6f-.8f:0;
+                audio::boom(pan);
+                audio::tone(1500,145,.109f,.19f,pan,0,.92f);
+                audio::tone(610,215,.21f,.105f,-pan,.12f,.82f);
             }
             scene.time+=dt*speed;
             if(scene.time>1800.0f)scene.time-=1800.0f;
@@ -814,6 +822,7 @@ struct Cube {
 
 extern "C" int studio_main(ANativeWindow* window) {
     if (!window) return 1;
+    audio::Player player;
     Cube cube;
     cube.window = window;
     int status = cube.run();

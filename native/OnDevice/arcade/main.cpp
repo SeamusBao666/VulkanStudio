@@ -14,6 +14,7 @@
 #include <vector>
 #include <algorithm>
 #include "studio_assets.hpp"
+#include "sound.hpp"
 
 namespace {
 constexpr double duration = 0.0; // 0 表示持续运行，也可指定秒数
@@ -66,7 +67,7 @@ void advance(studio::Touch input,bool pressed,float aspect,float dt) {
         if (gameOver > .5f && pressed) init();
         return;
     }
-    if (input.down) launched = true;
+    if (input.down && !launched) {launched=true;audio::tone(136,480,.32f,.15f,0,0,.15f);}
     if (!launched) {
         ship.y = .77f + .014f*sinf(phase*2);
         return;
@@ -85,10 +86,12 @@ void advance(studio::Touch input,bool pressed,float aspect,float dt) {
         if (hit && o.gem) {
             if (score < 999) ++score;
             sparkle = .33f;
+            audio::reward(745,2*ship.x-1);
             printf("crystal score=%d\n",score);
         }
         if (hit && !o.gem && impact<=0) {
             impact = 1.25f;
+            audio::boom(2*ship.x-1);
             printf("impact lives=%d\n", --lives);
             if (!lives) return;
         }
@@ -576,6 +579,7 @@ struct StarHarbor {
 
 extern "C" int studio_main(ANativeWindow* window) {
     if (!window) return 1;
+    audio::Player player;
     StarHarbor game;
     game.window = window;
     int status = game.run();

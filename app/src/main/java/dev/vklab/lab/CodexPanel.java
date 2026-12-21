@@ -328,12 +328,12 @@ final class CodexPanel {
         boolean hasImage=screenshot.selected()!=null;
         String info;
         if(external){
-            info="自动附上开发规范和交付说明。";
+            info="AI 创作包附带开发规范和交付说明。";
             if(code.isChecked()){
                 Project p=a.current();
-                info+="已选整个工程（"+p.files.size()+" 个文件）。"+
-                    (AiPackage.preferZip(p)?"建议使用 ZIP。":"");
-            }else info+="续写请勾选「当前工程」。";
+                info+="已附完整工程（"+p.files.size()+" 个文件）。"+
+                    (AiPackage.preferZip(p)?"建议使用 .zip。":"");
+            }else info+="未附工程，续写请勾选「当前工程」。";
             quickCopy.setText(hasImage?"仅复制文字（不含图片）":"复制文本");
             quickCopy.setContentDescription(quickCopy.getText());
             if(sharing!=null)sharing.imageChanged();
@@ -343,7 +343,7 @@ final class CodexPanel {
         else info=(history.enabled()?"本机加密保存问答，发送时附最近文字对话。":"本次不保存问答，也不附带历史。")+
             "仅发送本次勾选的附件。";
         if(log.isChecked())info+=" 日志可能含输入和报错处源码。";
-        if(!external&&code.isChecked())info+=" 代码含工程资源。";
+        if(!external&&code.isChecked())info+=" 优先附当前源码，资源只发送路径。";
         var active=AiRequestService.request();
         options.setVisibility(active==null?View.VISIBLE:View.GONE);
         if(active!=null){
@@ -676,7 +676,7 @@ final class CodexPanel {
         // A follow-up on a preview still describes the snapshot that produced it.
         // Editing the workspace in the meantime must not remove the replacement warning.
         String revision=includeCode&&draft!=null?replyRevision:current.id();
-        var request=new AiRequestService.Request(prompt,p,includeCode,logs,screenshot.selected(),selection,
+        var request=new AiRequestService.Request(prompt,p,includeCode,a.activePath(),logs,screenshot.selected(),selection,
             modelTitle,current.key(),revision,history.begin(current.key()));
         a.hideKeyboard();
         if(!AiRequestService.send(a,request)){

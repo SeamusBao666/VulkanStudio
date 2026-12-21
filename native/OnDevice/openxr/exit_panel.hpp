@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <cmath>
 
-// 星环自己的第二个合成层。删掉这个面板也可以用 VR 按钮或返回键退出。
+// 示例的第二个合成层。删掉这个面板也可以用 VR 按钮或返回键退出。
 // exit.png 是透明底图，白点、进度条和停留判定由本文件实现。
 #define TRY(call) do {auto status=(call);if(status!=0){ \
     printf("Exit panel %s returned %d\n",#call,int(status));return false;}}while(0)

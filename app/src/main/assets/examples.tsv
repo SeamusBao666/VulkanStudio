@@ -1,14 +1,16 @@
 星环立方体	openxr	OpenXR · 画内 VR 开关、3D 摇杆与手追踪
 轰！· 漫画爆破	comic	粒子爆炸 · 点击引爆，长按慢放，拖动旋转
+曙光号 · GLB 飞船	glb	OpenXR · 读取 GLB，拖动旋转，双眼立体观察
+超级玛丽 第一关	mario	左右移动、长按跳跃 · 8 位合成 BGM 与音效
 纹理立方体	cube	拖动旋转 · 网格、贴图与深度测试
 第一个三角形	triangle	从创建设备到 vkQueuePresentKHR
 Hello World	hello	int main() · 输出一行文字
-极光	fullscreen	全屏片元着色器 · 触摸改变波形
+极光	fullscreen	触摸改变波形与音高 · C++ 实时合成
 霓虹弹球	neon	拖动挡板、反弹与碎砖
 星轨跑酷	vk_run	轻触起跳 · 越过障碍收集星币
 星港	arcade	驾驶飞船 · 拾取能晶并躲避地雷
 触摸小球	touch	双指同时拖动两颗小球 · 独立跟踪触点
-移动靶	target	点中移动圆靶得分
+移动靶	target	点中得分 · 试听或替换 assets/click.wav
 旋转风车	vk_draw	命令录制 · vkCmdDraw
 标准输入与输出	input	scanf · stdout · stderr
 多文件计分	score	拆分头文件、源文件并链接

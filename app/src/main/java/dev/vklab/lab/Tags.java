@@ -38,6 +38,16 @@ final class Tags {
             addCategory("lessons-v1",LESSONS,lessons);
         }
         if(!store.contains("openxr-v1"))addCategory("openxr-v1",XR,List.of("openxr"));
+        if(!store.contains("openxr-v2")){
+            if(values("catalog").stream().anyMatch(XR::equalsIgnoreCase))addCategory("openxr-v2",XR,List.of("glb"));
+            else store.edit().putStringSet("openxr-v2",Set.of()).apply();
+        }
+        if(!store.contains("games-v2")){
+            if(values("catalog").stream().anyMatch(GAMES::equalsIgnoreCase))addCategory("games-v2",GAMES,List.of("mario"));
+            else store.edit().putStringSet("games-v2",Set.of()).apply();
+        }
+        if(!store.contains("audio-v1"))addCategory("audio-v1","音频",
+            List.of("mario","target","comic","fullscreen","neon","vk_run","arcade","touch","openxr","glb"));
         selected.addAll(values(selectionKey));
         selected.retainAll(values("catalog"));
     }

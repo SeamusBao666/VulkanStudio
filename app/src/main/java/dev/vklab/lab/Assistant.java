@@ -37,14 +37,6 @@ final class Assistant {
         CharSequence text=clip==null||clip.getItemCount()==0?null:clip.getItemAt(0).getText();
         a.pasteProject(text==null?null:text.toString());
     }
-    enum Format {
-        ZIP("ZIP","application/zip"),JSON("JSON","application/json"),
-        TEXT("纯文本","text/plain"),PHOTO("图文","image/png");
-        final String title,mime;
-        Format(String title,String mime){this.title=title;this.mime=mime;}
-        boolean file(){return this==ZIP||this==JSON;}
-        String caption(){return this==JSON?AiPackage.JSON_CAPTION:AiPackage.CAPTION;}
-    }
     private boolean preparing;
     boolean preparing(){return preparing;}
     private int exportId;
@@ -62,10 +54,10 @@ final class Assistant {
         else offerPackage(selection,"无法复制全部内容");
     }
     static Intent textIntent(String text){
-        return new Intent(Intent.ACTION_SEND).setType(Format.TEXT.mime).putExtra(Intent.EXTRA_TEXT,text);
+        return new Intent(Intent.ACTION_SEND).setType(ShareFormat.TEXT.mime).putExtra(Intent.EXTRA_TEXT,text);
     }
-    private void choose(Intent send,Format format,AiPackage selection){
-        Intent chooser=Intent.createChooser(send,"分享"+format.title);
+    private void choose(Intent send,ShareFormat format,AiPackage selection){
+        Intent chooser=Intent.createChooser(send,format.file()?"分享 AI 创作包 · "+format.title:"分享"+format.title);
         chooser.putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS,new ComponentName[]{a.getComponentName()});
         try{a.startActivity(chooser);}
         catch(RuntimeException e){
@@ -73,27 +65,27 @@ final class Assistant {
             else offerPackage(selection,"无法分享"+format.title);
         }
     }
-    void external(AiPackage selection,Format format,boolean save){
+    void external(AiPackage selection,ShareFormat format,boolean save){
         if(preparing){a.hint("正在打包，请稍候");return;}
         if(!a.foreground()||save&&!format.file())return;
         a.hideKeyboard();
-        boolean json=format==Format.JSON,photo=format==Format.PHOTO;
+        boolean photo=format==ShareFormat.PHOTO;
         if(photo&&selection.image()==null){a.hint("请先添加图片");return;}
         String caption;
         try{caption=format.file()?format.caption():selection.copyText();}
         catch(IOException e){a.hint(e.getMessage());return;}
         if(caption==null){offerPackage(selection,"内容过长，未截断或发送");return;}
-        if(format==Format.TEXT){choose(textIntent(caption),format,selection);return;}
+        if(format==ShareFormat.TEXT){choose(textIntent(caption),format,selection);return;}
         preparing=true;
         int id=++exportId;
         boolean onAi=ui.onPage(Page.AI);
-        String name=photo?"Vulkan-Studio.png":selection.filename(json);
+        String name=photo?"Vulkan-Studio.png":selection.filename(format);
         if(onAi)codex.preparing(true);
         new Thread(()->{
             try{
                 var uri=photo
                     ?ShareProvider.create(a,name,AiScreenshot.png(selection.image()))
-                    :ShareProvider.create(a,name,json?selection::writeJson:selection::write);
+                    :ShareProvider.create(a,name,out->format.writePackage(selection,out));
                 a.runOnUiThread(()->{
                     if(id!=exportId)return;
                     preparing=false;
@@ -137,7 +129,7 @@ final class Assistant {
                 if(local.port()==0)connect();else a.pending("C++17");
             }).create());
     }
-    private JSONObject project(){return a.current().json();}
+    private JSONObject project(){Project p=a.current();return p.needsZip()?p.context(true):p.shareData();}
     private JSONObject request(){
         return obj("requestId",id,"prompt",prompt,"mode","cpp","projectName",a.current().name,
             "language","C++17","api",SharePrompt.RULES);

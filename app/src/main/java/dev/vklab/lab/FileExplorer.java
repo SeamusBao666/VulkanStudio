@@ -24,6 +24,9 @@ final class FileExplorer {
     private final TextView add,root;
     private final Set<String> expanded=new HashSet<>();
     final AssetImport importer;
+    private AudioPreview audio;
+    void pauseAudio(){if(audio!=null)audio.pause();}
+    void closeAudio(){if(audio!=null){audio.close();audio=null;}}
     private Project project;
     private String focus="",active=Project.ENTRY;
     private boolean open;
@@ -177,10 +180,11 @@ final class FileExplorer {
             row.setSelected(current||selected);
             ui.pad(row,4+depth*8,0,4,0);
             String icon=folderRow?"project":Project.modelFile(path)?"model":Project.imageFile(path)?"pic":
-                path.matches(".*[.](vert|comp|frag)")?"samples":"code";
+                Project.audioFile(path)?"audio":path.matches(".*[.](vert|comp|frag)")?"samples":"code";
             int tint=switch(icon){
                 case "project"->0xffffce80;
                 case "pic"->MINT;
+                case "audio"->0xffffac79;
                 case "model"->0xffe2a6f8;
                 case "samples"->LILAC;
                 default->0xff7ebdff;
@@ -322,22 +326,31 @@ final class FileExplorer {
         String source=project.files.get(name);
         if(source==null)return;
         boolean binary=project.onDevice()&&Project.binaryFile(name);
-        byte[] b=binary?Base64.getDecoder().decode(source):source.getBytes(UTF_8);
+        long size;
+        try{size=binary?ProjectStorage.size(source):source.getBytes(UTF_8).length;}
+        catch(IOException e){a.hint("无法读取文件");return;}
         String type=ext(name).toUpperCase(Locale.ROOT);
         String extra="";
         LinearLayout box=ui.box(true,PANEL);ui.pad(box,20,10,20,6);
+        closeAudio();
+        if(binary&&Project.audioFile(name))audio=new AudioPreview(a,ui,box,source);
         if(binary&&Project.imageFile(name)){
-            Bitmap bmp=BitmapFactory.decodeByteArray(b,0,b.length);
+            BitmapFactory.Options bounds;
+            Bitmap bmp;
+            try{
+                bounds=ProjectStorage.bounds(name,source);
+                bmp=ProjectStorage.thumbnail(source,bounds,ui.dp(448));
+            }catch(IOException e){a.hint("无法读取图片");return;}
             if(bmp!=null){
                 ImageView preview=new ImageView(a);preview.setImageBitmap(bmp);
                 preview.setAdjustViewBounds(true);preview.setMaxHeight(ui.dp(176));
                 preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
                 box.addView(preview,ui.params(ui.match,ui.wrap));
-                extra="   ·   "+bmp.getWidth()+" × "+bmp.getHeight();
+                extra="   ·   "+bounds.outWidth+" × "+bounds.outHeight;
             }else extra="\n暂不支持预览";
-        }else if(binary)extra="\n暂不支持预览，文件按原始字节保存。";
+        }else if(binary)extra="\n按原始字节保存，可在 C++ 中读取。";
         String symbol="studio::"+Project.assetSymbol(name);
-        String info=type+"   ·   "+String.format(Locale.ROOT,"%,d",b.length)+" B"+extra+"\n"+name+
+        String info=type+"   ·   "+String.format(Locale.ROOT,"%,d",size)+" B"+extra+"\n"+name+
             (binary?"\n\nC++ 资源名\n"+symbol:"");
         TextView body=ui.label(info,14,INK,false);
         body.setSingleLine(false);body.setTextIsSelectable(true);body.setLineSpacing(ui.dp(4),1);
@@ -347,6 +360,8 @@ final class FileExplorer {
         if(binary)d.setPositiveButton("替换文件",(dialog,i)->importer.pick(parent(name),name))
             .setNeutralButton("复制资源名",(dialog,i)->a.getSystemService(ClipboardManager.class)
                 .setPrimaryClip(ClipData.newPlainText("C++",symbol)));
+        AudioPreview clip=audio;
+        if(clip!=null)d.setOnDismissListener(dialog->{if(audio==clip)closeAudio();});
         d.show();
     }
 }

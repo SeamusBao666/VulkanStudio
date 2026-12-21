@@ -400,11 +400,11 @@ public final class LocalBridge implements AutoCloseable {
                     reader.beginObject();
                     while (reader.hasNext()) {
                         String file = reader.nextName();
-                        if(files.length()>=32||files.has(file)||!Project.deviceFileName(file))
+                        if(files.length()>=Project.MAX_FILES||files.has(file)||!Project.deviceFileName(file))
                             throw new Problem(400, "文件名无效、保留或重复");
                         String content=string(reader);
                         total+=content.getBytes(UTF_8).length;
-                        if(total>Protocol.LIMIT)throw new Problem(413,"本机会话超过 256 KiB，请通过文件分享");
+                        if(total>Protocol.LIMIT)throw new Problem(413,"本机会话超过 16 MiB，请通过文件分享");
                         files.put(file, content);
                     }
                     reader.endObject();

@@ -84,6 +84,9 @@ final class LocalClang {
             try (InputStream input = context.getAssets().open("toolchain/studio_input.hpp")) {
                 Files.copy(input, headers.resolve("studio_input.hpp"));
             }
+            try (InputStream input = context.getAssets().open("toolchain/studio_mapped.hpp")) {
+                Files.copy(input, headers.resolve("studio_mapped.hpp"));
+            }
             String machine = System.getProperty("os.arch", "");
             boolean arm = machine.equals("aarch64") || machine.equals("arm64");
             if (!arm && !machine.equals("x86_64") && !machine.equals("amd64"))
@@ -131,9 +134,9 @@ final class LocalClang {
                     "--hash-style=gnu", "--eh-frame-hdr", "--no-undefined",
                     "-o", elf.getFileName().toString(), libs + "/crtbegin_so.o", "-L" + libs);
             link.addAll(objects);
-            // No dependency on the XR loader for programs which don't call OpenXR.
+            // Add each optional dependency only when the project uses its API.
             Collections.addAll(link, "-L" + context.getApplicationInfo().nativeLibraryDir,
-                    "--as-needed", "-lopenxr_loader", "--no-as-needed");
+                    "--as-needed", "-lopenxr_loader", "-laaudio", "--no-as-needed");
             Collections.addAll(link, "-lvulkan", "-landroid", "-llog", "-lnativewindow",
                     "--start-group", "-lc++_static", "-lc++abi", libs + "/builtins.a",
                     "-lunwind", "-latomic", "-lcompiler_rt-extras", "--end-group",

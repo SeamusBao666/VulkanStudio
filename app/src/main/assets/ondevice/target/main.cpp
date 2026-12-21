@@ -13,6 +13,7 @@
 #include <cmath>
 #include <vector>
 #include "studio_assets.hpp"
+#include "wav.hpp"
 
 namespace {
 constexpr double duration = 0.0; // 0 表示持续运行，也可指定秒数
@@ -81,10 +82,11 @@ struct MovingTarget {
             float r = pc.radius * fminf(pc.width, pc.height);
             if (dx*dx + dy*dy <= r*r) {
                 ++pc.score;
+                click::play(2*finger.x-1);
                 pc.flash = 1.0f;
                 printf("得分 %d\n", pc.score);
                 fflush(stdout);
-            }
+            }else audio::tone(196,120,.08f,.10f,2*finger.x-1);
         }
         previousTouch = finger;
         pc.x = 0.5f + 0.34f * sinf(1.7f * elapsed);
@@ -514,6 +516,7 @@ struct MovingTarget {
 
 extern "C" int studio_main(ANativeWindow* window) {
     if (!window) return 1;
+    audio::Player player;
     MovingTarget scene;
     scene.window = window;
     int status = scene.run();

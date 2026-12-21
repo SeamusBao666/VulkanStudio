@@ -6,7 +6,7 @@ import java.security.MessageDigest;
 import java.util.HexFormat;
 
 final class Protocol {
-    static final int LIMIT = 256 * 1024;
+    static final int LIMIT = 16 * 1024 * 1024;
 
     static JSONObject obj(Object... pairs) {
         JSONObject o = new JSONObject();

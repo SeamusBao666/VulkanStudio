@@ -15,7 +15,7 @@ final class StudioAi {
         只输出一个 JSON 对象，不要 Markdown。message 用用户的语言简洁回答或概括改动，未经运行不要宣称已运行。
         只问问题时返回 {"action":"answer","message":"回答"}。
         所有新工程只用 C++17。需要窗口的工程包括游戏均在自己的源码中直接创建 Vulkan 对象并绘制，不可使用游戏或渲染框架。
-        新建或迁移时返回 {"action":"cpp","name":"工程名","message":"改动与操作","files":[{"path":"main.cpp","source":"完整代码"}]}。可另含头文件、GLSL 和纹理。必须提供完整可编译的程序。
+        新建或迁移时返回 {"action":"cpp","name":"工程名","message":"改动与操作","files":[{"path":"main.cpp","source":"完整代码"}]}。可另含头文件、GLSL、纹理和音频资源。必须提供完整可编译的程序。
         编辑时返回 {"action":"edit","name":"工程名","message":"改动","edits":[{"path":"main.cpp","old":"唯一原文","new":"替换内容"}]}。
         edits 按顺序作用于已附的当前工程，原文必须唯一且缩进准确。
         只提供代码和日志而没有明确改动需求时先回答问题。使用标准 JSON 转义双引号和换行。
@@ -95,6 +95,21 @@ final class StudioAi {
         }
     }
 
+    static Project restoreFiles(JSONObject response,Project snapshot)throws IOException{
+        if(response.has("omitted")){
+            JSONObject files=response.optJSONObject("files");
+            if(files!=null&&!files.has(Project.ENTRY))try{files.put(Project.ENTRY,snapshot.source());}
+            catch(org.json.JSONException e){throw new IOException(e);}
+        }
+        Project result=Project.from(response);
+        // The edit decoder starts from the app's own snapshot. A new project never has these keys.
+        if(response.has("assets")||response.has("omitted")){
+            for(var entry:snapshot.files.entrySet())result.files.putIfAbsent(entry.getKey(),entry.getValue());
+            result.check();
+        }
+        return result;
+    }
+
     static Result decode(String raw,String context)throws IOException{
         String text=raw.strip();
         if(text.startsWith("```")&&text.endsWith("```")&&text.indexOf('\n')>=3&&text.length()>7)
@@ -119,7 +134,7 @@ final class StudioAi {
             }else if(action.equals("cpp")){
                 JSONArray list=data.getJSONArray("files");
                 JSONObject files=new JSONObject();
-                if(list.length()>32)throw new IOException("返回文件数超过上限。");
+                if(list.length()>Project.MAX_FILES)throw new IOException("返回文件数超过上限。");
                 for(int i=0;i<list.length();i++){
                     JSONObject row=list.getJSONObject(i);
                     String path=string(row,"path");
@@ -130,7 +145,7 @@ final class StudioAi {
                 project=obj("format","vkstudio","version",1,"name",name.isBlank()?"新工程":name,
                     "mode",action,"files",files);
             }else throw new IOException("无法识别返回操作，工程未更改。");
-            if(!project.getJSONObject("files").has(Project.ENTRY))throw new IOException("工程缺少 main.cpp。");
+            if(!project.has("omitted")&&!project.getJSONObject("files").has(Project.ENTRY))throw new IOException("工程缺少 main.cpp。");
             return new Result(message,project);
         }catch(org.json.JSONException e){throw new IOException("工程 JSON 不完整，请缩小需求后重试。");}
         catch(IOException e){throw e;}

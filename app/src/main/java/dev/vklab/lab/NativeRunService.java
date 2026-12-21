@@ -45,7 +45,7 @@ public class NativeRunService extends Service {
     private volatile Messenger reply;
     private int owner = -1, emitted, outputEpoch;
 
-    private native int runLibrary(int elf, Surface surface, int out, int err, byte[] input, boolean eventsOnly);
+    private native int runLibrary(int elf, int assets, Surface surface, int out, int err, byte[] input, boolean eventsOnly);
     // Only the current bound graphics service can supply Activity callbacks.
     private static volatile String loadedRun;
     private String runId;
@@ -156,6 +156,7 @@ public class NativeRunService extends Service {
             reply.getBinder().linkToDeath(this::terminate, 0);
             Bundle data = msg.getData();
             ParcelFileDescriptor elf = data.getParcelable("elf", ParcelFileDescriptor.class);
+            ParcelFileDescriptor assets = data.getParcelable("assets", ParcelFileDescriptor.class);
             Surface surface = data.getParcelable("surface", Surface.class);
             if (elf == null) {
                 complete(126, "缺少程序文件描述符", 1500);
@@ -174,7 +175,7 @@ public class NativeRunService extends Service {
                 setVrWindowState(data.getInt("vrState"));
                 eventsOnly=surface==null;
             } else started();
-            new Thread(() -> execute(elf,surface,input), "Native-entry").start();
+            new Thread(() -> execute(elf,assets,surface,input), "Native-entry").start();
         } catch (RemoteException e) {
             terminate();
         } catch (RuntimeException | LinkageError e) {
@@ -183,11 +184,11 @@ public class NativeRunService extends Service {
         return true;
     }
 
-    private void execute(ParcelFileDescriptor elf, Surface surface, byte[] input) {
+    private void execute(ParcelFileDescriptor elf, ParcelFileDescriptor assets, Surface surface, byte[] input) {
         int status = 126;
         String error = null;
         Thread stdout = null, stderr = null;
-        try (ParcelFileDescriptor program = elf) {
+        try (ParcelFileDescriptor program = elf; assets) {
             if (surface != null && !surface.isValid()) throw new IllegalArgumentException("画面已失效");
             ParcelFileDescriptor[] out = ParcelFileDescriptor.createPipe();
             try (ParcelFileDescriptor outWriter = out[1]) {
@@ -195,7 +196,7 @@ public class NativeRunService extends Service {
                 ParcelFileDescriptor[] err = ParcelFileDescriptor.createPipe();
                 try (ParcelFileDescriptor errWriter = err[1]) {
                     stderr = pump(err[0], 2);
-                    status = runLibrary(program.getFd(), surface, outWriter.getFd(), errWriter.getFd(), input, eventsOnly);
+                    status = runLibrary(program.getFd(), assets==null?-1:assets.getFd(), surface, outWriter.getFd(), errWriter.getFd(), input, eventsOnly);
                 }
             }
         } catch (IllegalArgumentException e) {

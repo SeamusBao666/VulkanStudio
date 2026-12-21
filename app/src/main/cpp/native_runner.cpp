@@ -1,5 +1,5 @@
 // One-shot host. The Java service verifies its dedicated process before loading this
-// module. The only program input is a read-only FD sent over Binder.
+// module. Program and optional resource pack arrive as read-only FDs over Binder.
 #include <android/dlext.h>
 #include <android/native_window_jni.h>
 #include <dlfcn.h>
@@ -13,6 +13,7 @@
 #include <sys/sendfile.h>
 #include <cerrno>
 #include <cstring>
+#include <cstdlib>
 #include <unistd.h>
 
 #include <cstdint>
@@ -322,7 +323,7 @@ Java_dev_vklab_lab_XrRunActivity_visit(JNIEnv* env, jobject activity) {
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_dev_vklab_lab_NativeRunService_runLibrary(JNIEnv* env, jobject service, jint fd, jobject surface,
+Java_dev_vklab_lab_NativeRunService_runLibrary(JNIEnv* env, jobject service, jint fd, jint assets, jobject surface,
                                                jint outPipe, jint errPipe, jbyteArray input, jboolean eventsOnly) {
     // The service is single use. Provide EOF immediately after the supplied input.
     Program data;
@@ -342,6 +343,12 @@ Java_dev_vklab_lab_NativeRunService_runLibrary(JNIEnv* env, jobject service, jin
     Program program;
     if (const char* issue = program.snapshot(fd)) return fail(env, issue);
     if (const char* issue = validate(program.fd)) return fail(env, issue);
+    if (assets >= 0) {
+        char value[24];
+        snprintf(value, sizeof(value), "%d", assets);
+        if ((fcntl(assets, F_GETFL) & O_ACCMODE) != O_RDONLY ||
+            setenv("VULKAN_STUDIO_ASSETS", value, 1) != 0) return fail(env, "Invalid asset descriptor");
+    }
     using Window = std::unique_ptr<ANativeWindow, decltype(&ANativeWindow_release)>;
     Window window(surface ? ANativeWindow_fromSurface(env, surface) : nullptr, ANativeWindow_release);
     if (env->ExceptionCheck()) return 126;

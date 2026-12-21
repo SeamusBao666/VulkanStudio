@@ -13,6 +13,7 @@
 #include <cmath>
 #include <vector>
 #include "studio_assets.hpp"
+#include "sound.hpp"
 
 namespace {
 constexpr double duration = 0.0; // 0 表示持续运行，也可指定秒数
@@ -107,6 +108,8 @@ struct TouchBall {
                 }
                 if (i < 0) continue; // 已有两个手指在拖动
                 owner[i] = p.id;
+                float pitch=(i?660.f:440.f)*(1.2f-.4f*p.y);
+                audio::tone(pitch*1.5f,pitch,.25f,.16f,2*p.x-1);
                 printf("touch x=%.3f y=%.3f id=%d ball=%d active=%d\n", p.x, p.y, p.id, i,
                        int(owner[0] >= 0) + int(owner[1] >= 0));
             }
@@ -546,6 +549,7 @@ struct TouchBall {
 
 extern "C" int studio_main(ANativeWindow* window) {
     if (!window) return 1;
+    audio::Player player;
     TouchBall scene;
     scene.window = window;
     int status = scene.run();

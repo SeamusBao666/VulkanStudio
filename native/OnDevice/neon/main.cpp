@@ -14,6 +14,7 @@
 #include <vector>
 #include <algorithm>
 #include "studio_assets.hpp"
+#include "sound.hpp"
 
 namespace {
 constexpr double duration = 0.0; // 0 表示持续运行，也可指定秒数
@@ -55,18 +56,20 @@ void advance(float dt,float aspect) {
         if(px<=0 || py<=0) continue;
         row&=~bit;
         score+=10*(5-i/8);
+        audio::tone(1047-110*(i/8),770,.14f,.18f,2*x-1);
         printf("brick=%d score=%d\n",i,score);
         if(px*aspect<py){x+=copysignf(px,dx); vx=copysignf(vx,dx);}
         else {y+=copysignf(py,dy); vy=copysignf(vy,dy);}
-        if(!--left){serve(); return;}
+        if(!--left){audio::win(); serve(); return;}
         break;
     }
     float top=.893f-.0125f-radius;
     if(vy>0 && y>=top && y<=.893f && fabsf(x-pad)<halfPad+rx){
         vx=std::clamp((x-pad)/halfPad,-1.f,1.f)*.50f;
         vy=-.78f; y=top;
+        audio::tone(228,412,.09f,.18f,2*x-1);
     }
-    if(y>1+radius){--lives; serve();}
+    if(y>1+radius){--lives; audio::tone(320,62,.45f,.22f); serve();}
 }
 
 void update(Push& p,studio::Touch touch,bool pressed,float dt) {
@@ -74,6 +77,7 @@ void update(Push& p,studio::Touch touch,bool pressed,float dt) {
         if(!left || !lives){
             score=0; lives=3; bricks[0]=~0u; bricks[1]=255; left=40;
         }
+        if(!flying)audio::tone(230,630,.15f,.14f);
         flying=true;
     }
     if(touch.down) pad=std::clamp(touch.x,halfPad,1-halfPad);
@@ -547,6 +551,7 @@ struct Neon {
 
 extern "C" int studio_main(ANativeWindow* window) {
     if (!window) return 1;
+    audio::Player player;
     Neon game;
     game.window = window;
     int status = game.run();

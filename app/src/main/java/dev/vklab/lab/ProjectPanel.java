@@ -162,7 +162,7 @@ final class ProjectPanel {
         }
         void options(View anchor,Saved item){
             PopupMenu menu=new PopupMenu(a,anchor);
-            menu.getMenu().add("分享工程").setOnMenuItemClickListener(v->{use(item,true);return true;});
+            menu.getMenu().add("分享工程文件").setOnMenuItemClickListener(v->{use(item,true);return true;});
             menu.getMenu().add("删除工程…").setOnMenuItemClickListener(v->{confirmDelete(item);return true;});
             menu.show();
         }

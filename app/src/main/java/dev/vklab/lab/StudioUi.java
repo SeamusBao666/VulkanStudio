@@ -447,14 +447,16 @@ final class StudioUi {
             splash.setGravity(Gravity.CENTER);
             ImageView thumbnail=new ImageView(a);
             thumbnail.setImageResource(R.drawable.ic_studio);
-            int stages=0,images=0;
+            int stages=0,images=0,clips=0;
             for(String path:p.files.keySet()){
                 if(Project.imageFile(path)){
                     if(images++==0){
-                        byte[] b=android.util.Base64.decode(p.files.get(path),android.util.Base64.DEFAULT);
-                        thumbnail.setImageBitmap(BitmapFactory.decodeByteArray(b,0,b.length));
+                        String value=p.files.get(path);
+                        try{thumbnail.setImageBitmap(ProjectStorage.thumbnail(value,ProjectStorage.bounds(path,value),dp(128)));}
+                        catch(java.io.IOException ignored){/* Keep app icon. */}
                     }
-                }else if(path.matches(".*[.](vert|frag|comp)"))stages++;
+                }else if(Project.audioFile(path))clips++;
+                else if(path.matches(".*[.](vert|frag|comp)"))stages++;
             }
             thumbnail.setScaleType(ImageView.ScaleType.CENTER_CROP);
             thumbnail.setBackground(round(PANEL,11));thumbnail.setClipToOutline(true);
@@ -464,7 +466,8 @@ final class StudioUi {
             TextView name=splashTitle=label(p.name,17,INK,true);name.setGravity(Gravity.CENTER);
             splash.addView(name,params(match,28));
             TextView desc=label("C++17   ·   "+p.files.size()+" 个文件"+
-                (stages>0?"   ·   "+stages+" 个着色器":"")+(images>0?"   ·   "+images+" 张贴图":""),12,MUTED,false);
+                (stages>0?"   ·   "+stages+" 个着色器":"")+(images>0?"   ·   "+images+" 张贴图":"")+
+                (clips>0?"   ·   "+clips+" 段音频":""),12,MUTED,false);
             desc.setGravity(Gravity.CENTER);
             splash.addView(desc,params(match,25));
             splash.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
@@ -761,6 +764,10 @@ final class StudioUi {
                 case "pic" -> {
                     c.drawRoundRect(3,4,21,20,2,2,ink);c.drawCircle(8,9,1.5f,ink);
                     p.moveTo(4,18);p.lineTo(10,13);p.lineTo(13,16);p.lineTo(17,11);p.lineTo(21,16);c.drawPath(p,ink);
+                }
+                case "audio" -> {
+                    p.moveTo(8,17);p.lineTo(8,6);p.lineTo(20,3);p.lineTo(20,14);c.drawPath(p,ink);
+                    ink.setStyle(Paint.Style.FILL);c.drawOval(2,15,9,21,ink);c.drawOval(14,12,21,18,ink);
                 }
                 case "model" -> {
                     p.moveTo(12,2);p.lineTo(21,7);p.lineTo(21,17);p.lineTo(12,22);p.lineTo(3,17);p.lineTo(3,7);p.close();

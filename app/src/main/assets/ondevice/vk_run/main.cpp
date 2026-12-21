@@ -14,6 +14,7 @@
 #include <vector>
 #include <algorithm>
 #include "studio_assets.hpp"
+#include "sound.hpp"
 
 namespace {
 constexpr double duration = 0.0; // 0 表示持续运行，也可指定秒数
@@ -64,6 +65,7 @@ void resetRun() {
 
 void finishRun(bool win) {
     phase = win ? Won : Crashed;
+    if(win)audio::win(); else audio::boom();
     if (score > best) best = score;
     rest = 0;
     printf("%s  星晶 %d  最佳 %d  /  点击重试\n", win ? "抵达终点！" : "脱离星轨", score, best);
@@ -73,6 +75,7 @@ void advance(float dt) {
     // 提前轻触会在落地时起跳，刚踏出平台边缘也有短暂宽限。
     if (queued > 0 && grace > 0) {
         vy = -impulse;
+        audio::tone(240,695,.19f,.15f);
         grounded = false;
         queued = grace = 0;
     }
@@ -98,6 +101,7 @@ void advance(float dt) {
         int id = 2 * i + j;
         if (id > lastGem && hypotf(travel - gemX(i,j), feet - 28 - gemY(i,j)) < 56) {
             lastGem = id;
+            audio::reward(j?880:660);
             flash = .28f;
             ++score;
             if (score == 1 || score % 10 == 0) printf("星晶 +1  /  %d\n", score);
@@ -593,6 +597,7 @@ struct StarRun {
 
 extern "C" int studio_main(ANativeWindow* window) {
     if (!window) return 1;
+    audio::Player player;
     StarRun game;
     game.window = window;
     int status = game.run();
