@@ -28,6 +28,7 @@
                 <data android:mimeType="text/*"/>
                 <data android:mimeType="application/json"/>
                 <data android:mimeType="application/zip"/>
+                <data android:mimeType="application/x-zip-compressed"/>
                 <data android:mimeType="application/octet-stream"/>
                 <data android:mimeType="application/vnd.vulkanstudio"/>
             </intent-filter>
@@ -38,6 +39,7 @@
                 <data android:mimeType="text/*"/>
                 <data android:mimeType="application/json"/>
                 <data android:mimeType="application/zip"/>
+                <data android:mimeType="application/x-zip-compressed"/>
                 <data android:mimeType="application/octet-stream"/>
                 <data android:mimeType="application/vnd.vulkanstudio"/>
             </intent-filter>

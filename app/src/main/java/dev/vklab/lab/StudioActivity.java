@@ -46,6 +46,10 @@ public final class StudioActivity extends Activity {
     private Project project,exporting,savedRevision;
     private final Set<String> changedPaths=new HashSet<>();
     private String exportText;
+    private static final int SAVE_AI_PACKAGE=9;
+    private Uri packageToSave;
+    private int readId;
+    private AlertDialog importDialog;
     private JSONObject loggedResult;
     private String loggedProject="";
     private String standardInput="";
@@ -53,6 +57,7 @@ public final class StudioActivity extends Activity {
     private JSONObject recent;
     @Override protected void onCreate(Bundle state){
         super.onCreate(state);
+        if(state!=null)packageToSave=state.getParcelable("ai-package",Uri.class);
         getWindow().setDecorFitsSystemWindows(false);
         ui=new StudioUi(this);
         setContentView(ui.root);
@@ -85,7 +90,12 @@ public final class StudioActivity extends Activity {
         });
         AiRequestService.restore(this);
         if(AiRequestService.available())ai();
-        onExternalIntent(getIntent());
+        if(state==null&&(getIntent().getFlags()&Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)==0)
+            onExternalIntent(getIntent());
+    }
+    @Override protected void onSaveInstanceState(Bundle state){
+        super.onSaveInstanceState(state);
+        if(packageToSave!=null)state.putParcelable("ai-package",packageToSave);
     }
     Project current(){
         project.files.put(tab,ui.editor.getText().toString());
@@ -488,8 +498,19 @@ public final class StudioActivity extends Activity {
         hideKeyboard();
         LinearLayout panel=ui.box(true,PANEL);
         ui.pad(panel,18,12,18,16);
-        AlertDialog dialog=new AlertDialog.Builder(this).setView(panel).create();
+        ScrollView scrollView=new ScrollView(this);
+        scrollView.addView(panel);
+        AlertDialog dialog=new AlertDialog.Builder(this).setView(scrollView).create();
         shareRow(panel,dialog,snapshot,false);
+        if(activeProject&&!ui.onPage(Page.AI)){
+            TextView ai=ui.action("用外部 AI 续写当前工程",MINT,"",v->{
+                dialog.dismiss();
+                ai();
+                assistant.continueProject();
+            });
+            ai.setBackground(ui.touch(0xff203c40,10));
+            panel.addView(ai,ui.params(ui.match,44));
+        }
         if(activeProject&&hasLog())shareRow(panel,dialog,snapshot,true);
         dialog.show();
         dialog.getWindow().setBackgroundDrawable(ui.round(PANEL,18));
@@ -529,10 +550,7 @@ public final class StudioActivity extends Activity {
                 Uri uri=ShareProvider.create(this,name,text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
                 main.post(()->{
                     if(!foreground||isDestroyed())return;
-                    Intent send=new Intent(Intent.ACTION_SEND).setType(log?"text/plain":"application/octet-stream")
-                        .putExtra(Intent.EXTRA_STREAM,uri).putExtra(Intent.EXTRA_TITLE,name)
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    send.setClipData(ClipData.newRawUri(name,uri));
+                    Intent send=ShareProvider.send(uri,name,log?"text/plain":"application/octet-stream",null);
                     try{startActivity(Intent.createChooser(send,log?"分享日志":"分享工程"));}
                     catch(ActivityNotFoundException e){hint("未找到可接收文件的应用");}
                 });
@@ -549,8 +567,29 @@ public final class StudioActivity extends Activity {
         startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
             .addCategory(Intent.CATEGORY_OPENABLE),1);
     }
+    void savePackage(Uri uri,String name,String mime){
+        packageToSave=uri;
+        try{
+            startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(mime).putExtra(Intent.EXTRA_TITLE,name),SAVE_AI_PACKAGE);
+        }catch(ActivityNotFoundException e){packageToSave=null;hint("未找到文件保存工具");}
+    }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==SAVE_AI_PACKAGE){
+            Uri src=packageToSave,dst=data==null?null:data.getData();
+            packageToSave=null;
+            if(result!=RESULT_OK)return;
+            if(src==null||dst==null||!"content".equals(dst.getScheme())){hint("请重新保存创作包");return;}
+            new Thread(()->{
+                try(InputStream in=getContentResolver().openInputStream(src);
+                    OutputStream out=getContentResolver().openOutputStream(dst,"wt")){
+                    in.transferTo(out);
+                }catch(Exception e){main.post(()->hint("无法保存创作包 · "+e.getMessage()));return;}
+                main.post(()->hint("创作包已保存，可在外部 AI 中添加附件"));
+            },"Save-AI-ZIP").start();
+            return;
+        }
         if(request==AiScreenshot.PICK){
             assistant.imagePicked(result==RESULT_OK&&data!=null?data.getData():null);
             return;
@@ -584,35 +623,91 @@ public final class StudioActivity extends Activity {
                 ai();
             }else if(Intent.ACTION_SEND.equals(i.getAction())){
                 Uri stream=i.getParcelableExtra(Intent.EXTRA_STREAM,Uri.class);
-                read(stream,i.getStringExtra(Intent.EXTRA_TEXT));
+                ClipData clip=i.getClipData();
+                if(stream==null&&clip!=null&&clip.getItemCount()==1)stream=clip.getItemAt(0).getUri();
+                CharSequence text=i.getCharSequenceExtra(Intent.EXTRA_TEXT);
+                if(stream==null&&text==null&&clip!=null&&clip.getItemCount()==1)text=clip.getItemAt(0).getText();
+                read(stream,stream==null&&text!=null?text.toString():null);
             }else if(Intent.ACTION_VIEW.equals(i.getAction()))read(i.getData(),null);
         }catch(RuntimeException e){hint("无法读取分享内容");}
     }
     void pasteProject(String text){
-        if(text==null||text.isBlank()){hint("请先复制 AI 返回的工程文本");return;}
-        String start=text.stripLeading();
-        if(!start.startsWith("{")&&!start.startsWith("```")&&!text.contains("#include")&&!text.contains("main(")){
-            hint("请只复制工程 JSON 或 C++ 代码");return;
-        }
+        if(text==null||text.isBlank()){hint("请先复制 AI 返回的片段 JSON、工程 JSON 或完整 C++ 程序");return;}
         read(null,text);
     }
     private void read(Uri uri,String text){
         if(uri==null&&text==null||uri!=null&&!"content".equals(uri.getScheme())){hint("需要授权的文件或文本");return;}
+        int id=++readId;
+        if(importDialog!=null)importDialog.dismiss();
+        Project base=current().copy();
         new Thread(()->{
             try{
                 byte[] data;
                 if(uri==null)data=text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
                 else try(InputStream in=getContentResolver().openInputStream(uri)){data=in.readNBytes(Project.ARCHIVE_LIMIT+1);}
-                Project p=Project.read(data);
+                Project.Incoming incoming=Project.incoming(data,base);
                 main.post(()->{
-                    if(isDestroyed()||isFinishing())return;
-                    String s=p.source();
-                    new AlertDialog.Builder(this).setTitle("导入 · "+p.name)
-                        .setMessage(p.files.size()+" 个文件，载入后请自行检查代码。\n"+(p.onDevice()?String.join(" · ",p.files.keySet())+"\n":"")+"\n"+s.substring(0,Math.min(1200,s.length())))
-                        .setPositiveButton("仅载入",(d,i)->open(p)).setNegativeButton("取消",null).show();
+                    if(isDestroyed()||isFinishing()||id!=readId)return;
+                    previewImport(incoming,base);
                 });
-            }catch(Exception e){main.post(()->hint("导入失败 · "+e.getMessage()));}
+            }catch(Exception e){main.post(()->{
+                if(isDestroyed()||isFinishing()||id!=readId)return;
+                importDialog=new AlertDialog.Builder(this).setTitle("未导入，当前工程已保留")
+                    .setMessage(e.getMessage()).setPositiveButton("选择文件",(d,i)->pick())
+                    .setNegativeButton("关闭",null).show();
+                importDialog.setOnDismissListener(dialog->{if(importDialog==dialog)importDialog=null;});
+            });}
         },"Import").start();
+    }
+    private boolean unchanged(Project base){
+        Project p=current();
+        return p.name.equals(base.name)&&p.mode.equals(base.mode)&&p.files.equals(base.files)&&p.folders.equals(base.folders);
+    }
+    private static String excerpt(String s,int count){
+        return s.length()<=count?s:s.substring(0,count)+"…";
+    }
+    static String previewEdit(String before,String after){
+        int start=0;
+        if(Math.max(before.length(),after.length())>480){
+            int common=0;
+            while(common<before.length()&&common<after.length()&&before.charAt(common)==after.charAt(common))common++;
+            // Keep context near the change even when the identifying prefix is very long.
+            start=Math.max(0,common-80);
+            if(start>0&&Character.isLowSurrogate(before.charAt(start)))start--;
+        }
+        String prefix=start==0?"":"…";
+        return "− "+prefix+excerpt(before.substring(start),480)+"\n+ "+prefix+excerpt(after.substring(start),480);
+    }
+    private void previewImport(Project.Incoming incoming,Project base){
+        if(!unchanged(base)){hint("工作区已更改，请重新导入");return;}
+        Project p=incoming.project();
+        JSONArray edits=incoming.edits();
+        StringBuilder report=new StringBuilder();
+        if(edits!=null){
+            report.append(edits.length()).append(" 处修改 · 已核对版本及原文\n");
+            for(int index=0;index<edits.length();index++){
+                JSONObject edit=edits.optJSONObject(index);
+                report.append("\n").append(edit.optString("path")).append('\n')
+                    .append(previewEdit(edit.optString("old"),edit.optString("new"))).append('\n');
+            }
+        }else{
+            report.append(p.files.size()).append(" 个文件 · 与当前「").append(base.name).append("」对比\n");
+            var missing=new ArrayList<>(base.files.keySet());
+            missing.removeAll(p.files.keySet());
+            if(!missing.isEmpty())report.append("\n返回工程缺少 ").append(missing.size()).append(" 个原文件\n")
+                .append(String.join("、",missing)).append('\n');
+            for(var file:p.files.entrySet()){
+                String path=file.getKey(),old=base.files.get(path);
+                report.append('\n').append(old==null?"新增  ":old.equals(file.getValue())?"相同  ":"修改  ").append(path);
+            }
+            report.append("\n\nmain.cpp\n").append(excerpt(p.source(),1200));
+        }
+        importDialog=new AlertDialog.Builder(this).setTitle((edits==null?"导入 · ":"应用片段 · ")+p.name)
+            .setMessage("确认后保留上一个工作区，不覆盖本地存档，不自动运行。\n\n"+report)
+            .setPositiveButton(edits==null?"仅载入":"应用修改",(d,i)->{
+                if(unchanged(base))open(p);else hint("工作区已更改，请重新导入");
+            }).setNegativeButton("取消",null).show();
+        importDialog.setOnDismissListener(dialog->{if(importDialog==dialog)importDialog=null;});
     }
     void applyCodex(Project p){
         if(!foreground||!backup())return;
@@ -656,6 +751,7 @@ public final class StudioActivity extends Activity {
         super.onStop();
     }
     @Override protected void onDestroy(){
+        if(importDialog!=null)importDialog.dismiss();
         deviceRunner.reset();assistant.destroy();
         main.removeCallbacksAndMessages(null);
         super.onDestroy();

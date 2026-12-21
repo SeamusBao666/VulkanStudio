@@ -151,6 +151,7 @@ public final class StudioAiChecks extends Instrumentation {
         // Opaque binary transport includes embedded zeros and bytes that are not UTF-8.
         for(String suffix:List.of("bin","ktx","ktx2"))tree.files.put("assets/raw/data."+suffix,"AP8AgA==");
         tree.check();
+        AiPackageChecks.run(tree);
         check(tree.folders.containsAll(Set.of("素材","素材/贴图","素材/空 目录","assets/组合","assets/raw","shaders")),"asset parents");
         check(!fixture.folders.contains("素材")&&!fixture.files.containsKey("shaders/sky-day.vert"),"independent copy");
         sameTree(tree,tree.copy(),"copy");
@@ -269,6 +270,7 @@ public final class StudioAiChecks extends Instrumentation {
                 try{invalid.check();throw new AssertionError("accepted "+name);}catch(IOException ok){}
             }
             Project tree=treeChecks(cube);
+            status.putString("external","PASS · verbatim prompt, selected ZIP contents, size fallback, checked edits and whole replies");
             status.putString("tree","PASS · nested paths, empty folders, image/model bytes, ZIP, JSON, conflicts");
             String[] rows=Project.asset(ctx,"examples.tsv").strip().split("\n");
             check(rows.length==26,"catalog size");

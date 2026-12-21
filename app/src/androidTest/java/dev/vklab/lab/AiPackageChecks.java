@@ -1,0 +1,116 @@
+package dev.vklab.lab;
+
+import android.graphics.Bitmap;
+import java.io.*;
+import java.util.*;
+import java.util.zip.*;
+import org.json.JSONArray;
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static dev.vklab.lab.Protocol.obj;
+import static dev.vklab.lab.StudioAiChecks.*;
+
+final class AiPackageChecks {
+    private static Map<String,byte[]> unzip(AiPackage request)throws Exception{
+        var out=new ByteArrayOutputStream();
+        request.write(out);
+        var items=new LinkedHashMap<String,byte[]>();
+        try(var zip=new ZipInputStream(new ByteArrayInputStream(out.toByteArray()))){
+            for(ZipEntry entry;(entry=zip.getNextEntry())!=null;)
+                check(items.put(entry.getName(),zip.readAllBytes())==null,"duplicate creation package path");
+        }
+        return items;
+    }
+    private static byte[] reply(Map<String,byte[]> items,String prefix)throws Exception{
+        var out=new ByteArrayOutputStream();
+        try(var zip=new ZipOutputStream(out)){
+            for(var entry:items.entrySet())if(entry.getKey().startsWith("project/"))
+                Project.write(zip,prefix+entry.getKey().substring(8),entry.getValue());
+        }
+        return out.toByteArray();
+    }
+    static void run(Project tree)throws Exception{
+        String prompt="  保持文件结构 🌙\n只改第二行。  ";
+        AiPackage blank=new AiPackage(prompt,null,"",null);
+        var bare=unzip(blank);
+        var jsonBytes=new ByteArrayOutputStream();
+        blank.writeJson(jsonBytes);
+        var json=new org.json.JSONObject(jsonBytes.toString(UTF_8));
+        check(prompt.equals(json.getString("prompt"))&&!json.has("project")&&!json.has("log")&&!json.has("screenshot"),"JSON opt-in");
+        check(bare.keySet().equals(Set.of("创作需求.txt","开发规范.md","交付说明.md","README.md")),"no source, log or image");
+        check(Arrays.equals(bare.get("创作需求.txt"),prompt.getBytes(UTF_8)),"verbatim request");
+        check(!blank.copyText().contains("\"base\"")&&!blank.copyText().contains("assets/box.glb\":"),"no accidental patch or source");
+        check(!AiPackage.preferZip(new Project("Small","cpp",Map.of("main.cpp","int main(){}"))),"small project");
+        var large=tree.copy();
+        byte[] model=new byte[310000];
+        new Random(5).nextBytes(model);
+        large.files.put("assets/模型/mesh.bin",Base64.getEncoder().encodeToString(model));
+        large.check();
+        var pixel=Bitmap.createBitmap(2,2,Bitmap.Config.ARGB_8888);
+        var request=new AiPackage(prompt,large,"test log",pixel);
+        check(AiPackage.preferZip(large)&&request.copyText()==null,"oversize switches to file without truncation");
+        var items=unzip(request);
+        jsonBytes.reset();
+        request.writeJson(jsonBytes);
+        json=new org.json.JSONObject(jsonBytes.toString(UTF_8));
+        sameTree(large,Project.from(json.getJSONObject("project")),"JSON fallback with resources");
+        check(prompt.equals(json.getString("prompt"))&&json.getString("log").equals("test log")&&
+            json.getString("screenshot").equals(AiScreenshot.dataUrl(pixel)),"JSON selected data");
+        check(Arrays.equals(items.get("screenshot.png"),AiScreenshot.png(pixel))&&
+            Arrays.equals(items.get("log.txt"),"test log".getBytes(UTF_8)),"selected attachments");
+        check(Arrays.equals(items.get("project/assets/模型/mesh.bin"),model),"raw model bytes");
+        check(new String(items.get("交付说明.md"),UTF_8).contains(AiPackage.revision(large)),"base in ZIP");
+        byte[] complete=reply(items,"");
+        sameTree(large,Project.read(complete),"root ZIP reply");
+        invalid("incomplete ZIP",()->Project.read(Arrays.copyOf(complete,complete.length-22)));
+        sameTree(large,Project.read(reply(items,"result/")),"wrapped ZIP reply");
+        byte[] unsafe=reply(items,"../");
+        invalid("wrapped traversal",()->Project.read(unsafe));
+        invalid("creation package as project",()->{
+            var bytes=new ByteArrayOutputStream();
+            request.write(bytes);
+            Project.read(bytes.toByteArray());
+        });
+        var small=new AiPackage(prompt,tree,"",null);
+        String base=AiPackage.revision(tree);
+        check(small.copyText().contains(base)&&small.copyText().contains("result.zip")&&
+            small.copyText().contains("result.vkstudio"),"adaptive copy");
+        String file="src/math/answer.cpp";
+        var edits=new JSONArray().put(obj("path",file,"old","6*7","new","21*2"))
+            .put(obj("path",file,"old","21*2","new","42"));
+        String edit=obj("action","edit","base",base,"edits",edits).toString();
+        var incoming=Project.incoming(("```json\n"+edit+"\n```").getBytes(UTF_8),tree);
+        check(incoming.edits().length()==2,"structured edit preview");
+        Project expected=tree.copy();
+        expected.files.put(file,expected.files.get(file).replace("6*7","42"));
+        sameTree(expected,incoming.project(),"sequential edits");
+        String replyText="已修改。\r\n```json\r\n"+edit+"\r\n```\r\n请确认。";
+        sameTree(expected,Project.incoming(replyText.getBytes(UTF_8),tree).project(),"prose around edit");
+        String program="#include <cstdio>\nint main(){ return 42; }";
+        String fenced="示例\n```cpp\n"+program+"\n```\n";
+        check(Project.incoming(fenced.getBytes(UTF_8),tree).project().source().equals(program),"prose around C++");
+        invalid("multiple blocks",()->Project.incoming((fenced+replyText).getBytes(UTF_8),tree));
+        invalid("partial block",()->Project.incoming(("```cpp\n"+program).getBytes(UTF_8),tree));
+        invalid("prose mentioning include",()->Project.incoming("请添加 #include <cstdio>".getBytes(UTF_8),tree));
+        invalid("paste outgoing request",()->Project.incoming(small.copyText().getBytes(UTF_8),tree));
+        String prefix="unchanged\n".repeat(100);
+        String preview=StudioActivity.previewEdit(prefix+"return 41;",prefix+"return 42;");
+        check(preview.contains("return 41;")&&preview.contains("return 42;"),"show late change");
+        invalid("stale patch",()->Project.incoming(edit.getBytes(UTF_8),expected));
+        var invalidChanges=List.of(
+            obj("path",file,"old","","new","x"),
+            obj("path",file,"old","n","new","x"),
+            obj("path",file,"old","6*0","new","x"),
+            obj("path","../main.cpp","old","int","new","x"),
+            obj("path","assets/box.glb","old",tree.files.get("assets/box.glb"),"new","YWI="),
+            obj("path",file,"old","21*2","new","大".repeat(92000)));
+        for(int i=0;i<invalidChanges.size();i++){
+            var rows=new JSONArray().put(edits.get(0)).put(invalidChanges.get(i));
+            byte[] bad=obj("action","edit","base",base,"edits",rows).toString().getBytes(UTF_8);
+            invalid("invalid edit "+i,()->Project.incoming(bad,tree));
+        }
+        invalid("missing base",()->Project.incoming(edit.replace(base,"").getBytes(UTF_8),tree));
+        String duplicate=edit.replace("\"path\":","\"path\":\"main.cpp\",\"path\":");
+        invalid("duplicate path field",()->Project.incoming(duplicate.getBytes(UTF_8),tree));
+        check(AiPackage.revision(tree).equals(base)&&tree.files.get(file).contains("6*7"),"original unchanged");
+    }
+}
