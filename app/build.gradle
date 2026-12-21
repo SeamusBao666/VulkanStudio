@@ -32,8 +32,8 @@ android {
         minSdk 36
         targetSdk 36
         testInstrumentationRunner "dev.vklab.lab.StudioAiChecks"
-        versionCode 29
-        versionName '0.11.0-preview'
+        versionCode 30
+        versionName '0.12.0-preview'
         ndk { abiFilters 'arm64-v8a', 'x86_64' }
         externalNativeBuild {
             cmake { arguments '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', '-DANDROID_STL=c++_static' }
@@ -62,8 +62,12 @@ def copyLessons = tasks.register('copyLessons', Sync) {
     from(rootProject.file('native/Experiment/hello.cpp')) { into 'ondevice/hello'; rename { 'main.cpp' } }
     from(rootProject.file('native/OnDevice/probes.cpp')) { into 'ondevice/probes'; rename { 'main.cpp' } }
     from(rootProject.file('native/OnDevice')) {
-        include '*/**/*.cpp','*/**/*.hpp','*/**/*.frag','*/**/*.vert','*/**/*.comp','*/**/*.png','*/**/*.glb'
+        include '*/**/*.cpp','*/**/*.hpp','*/**/*.frag','*/**/*.vert','*/**/*.comp','*/**/*.png','*/**/*.glb','*/**/*.wav'
         into 'ondevice'
+    }
+    // Each copy keeps the complete C++ audio source when exported or shared with AI.
+    ['openxr','glb','comic','fullscreen','neon','vk_run','arcade','touch','target','mario'].each { stem ->
+        from(rootProject.file('native/Audio/sound.hpp')) { into "ondevice/$stem" }
     }
     // Both examples export standalone editable copies of the same OpenXR plumbing.
     from(rootProject.file('native/OnDevice/openxr')) {

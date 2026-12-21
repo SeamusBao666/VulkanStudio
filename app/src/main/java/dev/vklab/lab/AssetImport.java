@@ -20,7 +20,8 @@ final class AssetImport {
     void pick(String folder,String replace){
         pending=new Request(a.current(),folder,replace);
         Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-            .setType(replace!=null&&Project.imageFile(replace)?"image/*":"*/*")
+            .setType(replace!=null&&Project.imageFile(replace)?"image/*":
+                     replace!=null&&Project.audioFile(replace)?"audio/*":"*/*")
             .putExtra(Intent.EXTRA_ALLOW_MULTIPLE,replace==null);
         try{a.startActivityForResult(pick,PICK);}
         catch(ActivityNotFoundException e){cancel();a.hint("未找到文件选择器");}

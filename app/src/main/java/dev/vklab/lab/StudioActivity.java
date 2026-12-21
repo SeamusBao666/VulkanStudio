@@ -756,10 +756,12 @@ public final class StudioActivity extends Activity {
         super.onPause();
     }
     @Override protected void onStop(){
+        ui.explorer.pauseAudio();
         deviceRunner.visibilityLost();
         super.onStop();
     }
     @Override protected void onDestroy(){
+        ui.explorer.closeAudio();
         if(importDialog!=null)importDialog.dismiss();
         deviceRunner.exitXr();deviceRunner.reset();assistant.destroy();
         main.removeCallbacksAndMessages(null);

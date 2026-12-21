@@ -26,7 +26,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 /** Run on a disposable emulator only. Never sign in or access an external provider during checks. */
 public final class StudioAiChecks extends Instrumentation {
     private boolean chat,slowChat,editorOnly,capabilitiesOnly,confirmationOnly;
-    private boolean exercise,glbOnly,largeOnly,treeOnly,windowOnly,framesOnly,layoutOnly;
+    private boolean exercise,glbOnly,largeOnly,treeOnly,windowOnly,framesOnly,layoutOnly,audioOnly;
     private int largeMiB;
     private String xrExercise;
     @Override public void onCreate(Bundle extras){
@@ -46,6 +46,7 @@ public final class StudioAiChecks extends Instrumentation {
         windowOnly="window".equals(mode);
         framesOnly="frames".equals(mode);
         layoutOnly="layout".equals(mode);
+        audioOnly="audio".equals(mode);
         exercise=glbOnly||treeOnly||windowOnly||framesOnly||"true".equals(mode);
         start();
     }
@@ -229,6 +230,12 @@ public final class StudioAiChecks extends Instrumentation {
         Bundle status=new Bundle();
         try{
             Context ctx=getTargetContext();
+            if(audioOnly){
+                verifyAudio(ctx);
+                status.putString("audio","PASS · preview, assets, raw PCM, AAudio, game pause and resume");
+                finish(Activity.RESULT_OK,status);
+                return;
+            }
             if(layoutOnly){
                 verifyLayout(ctx);
                 status.putString("layout","PASS · sample cover, rail, editor, files, console, projects, examples, AI, rotation, fullscreen");
@@ -299,7 +306,7 @@ public final class StudioAiChecks extends Instrumentation {
             status.putString("external","PASS · verbatim prompt, selected ZIP contents, size fallback, checked edits and whole replies");
             status.putString("tree","PASS · nested paths, empty folders, image/model bytes, ZIP, JSON, conflicts");
             String[] rows=Project.asset(ctx,"examples.tsv").strip().split("\n");
-            check(rows.length==29,"catalog size");
+            check(rows.length==30,"catalog size");
             for(String row:rows){
                 String[] cols=row.split("\t");
                 Project p=Project.sample(ctx,"ondevice/"+cols[1],cols[0]).check();
@@ -524,6 +531,101 @@ public final class StudioAiChecks extends Instrumentation {
         check(binary.contains("libopenxr_loader.so")==usesLoader,"unexpected loader linkage for "+entry);
     }
 
+    private void verifyAudio(Context ctx)throws Exception{
+        check("x86_64".equals(android.os.Build.SUPPORTED_ABIS[0])&&!new ChatGptAuth(ctx).signedIn(),"test AVD");
+        String wav="assets/click.wav";
+        Project target=Project.sample(ctx,"ondevice/target","音频测试");
+        check(ProjectStorage.size(target.files.get(wav))<8192,"compact WAV");
+        Project formats=target.copy();
+        // Opaque fixture bytes for storage only. Only the real PCM file goes to MediaPlayer.
+        byte[] large=new byte[72000];
+        new java.util.Random(10).nextBytes(large);
+        for(String suffix:List.of("MP3","ogg","FLAC","opus","aac","m4a")){
+            String path="素材/音轨."+suffix;
+            check(Project.audioFile(path)&&Project.deviceFileName(path),"audio extension "+suffix);
+            formats.files.put(path,Base64.getEncoder().encodeToString(large));
+        }
+        formats.check();
+        sameTree(formats,Project.read(formats.archive()),"audio ZIP");
+        ByteArrayOutputStream json=new ByteArrayOutputStream();
+        formats.writeDocument(json);
+        sameTree(formats,Project.read(json.toByteArray()),"audio JSON");
+        check(formats.context(true).getJSONArray("assets").length()==7,"AI inventory");
+        Project plain=Project.sample(ctx,"ondevice/hello","no audio");
+        var elf=new LocalClang(ctx).build(plain,s->{});
+        check(!new String(java.nio.file.Files.readAllBytes(elf.toPath()),java.nio.charset.StandardCharsets.ISO_8859_1)
+            .contains("libaaudio.so"),"unused audio dependency");
+        StudioActivity a=(StudioActivity)startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        StudioUi ui=(StudioUi)field(a,"ui");
+        DeviceRunner runner=(DeviceRunner)field(a,"deviceRunner");
+        try{
+            runOnMainSync(()->{a.open(target);a.codePage();ui.explorer.showFolder("assets");});
+            awaitUi(()->ui.explorer.panel.findViewWithTag(wav)!=null,"WAV tree row");
+            runOnMainSync(()->ui.explorer.panel.findViewWithTag(wav).performClick());
+            Object preview=field(ui.explorer,"audio");
+            check(preview!=null,"WAV details");
+            TextView toggle=(TextView)field(preview,"toggle");
+            awaitUi(toggle::isEnabled,"MediaPlayer prepare");
+            check((int)field(preview,"duration")>0,"WAV duration");
+            uiScreen("audio-preview");
+            for(int i=0;i<2;i++){
+                runOnMainSync(()->{toggle.performClick();check("暂停".contentEquals(toggle.getText()),"play");});
+                awaitUi(()->"试听".contentEquals(toggle.getText()),"WAV completion");
+            }
+            press("关闭");
+            check(field(preview,"player")==null,"preview release");
+            runOnMainSync(ui.explorer::close);
+            // Measure samples accepted by the actual stream in a private copy of the game.
+            Project game=Project.sample(ctx,"ondevice/mario","music");
+            game.files.put("sound.hpp",game.files.get("sound.hpp").replace("n+=written;","""
+                static int sent=0;
+                for(int i=2*n;i<2*(n+written);i++)
+                    if(std::abs(pcm[i])>.001f && ++sent%12000==0){puts("PCM active");fflush(stdout);}
+                n+=written;
+                """));
+            game.files.put("main.cpp",game.source().replace("#include \"music.hpp\"","""
+                #include "music.hpp"
+                #include "wav.hpp"
+                """).replace("Game game;","""
+                // Exercise the WAV reader separately from the running music.
+                audio::Mixer probe(48000);
+                float pcm[480]{};
+                click::play(0);probe.render(pcm,240);
+                if(*std::max_element(pcm,pcm+480)<.05f)return 5;
+                puts("PCM clip OK");
+                Game game;
+                """));
+            game.files.put(wav,target.files.get(wav));
+            game.files.put("wav.hpp",target.files.get("wav.hpp"));
+            game.check();
+            runOnMainSync(()->runner.start(game,"",r->{}));
+            waitLog(ui,"PCM active");
+            check(ui.console.getText().toString().contains("PCM clip OK"),"WAV playback");
+            var screen=(android.view.View)field(runner,"screen");
+            Runnable pauseGame=()->{
+                long now=android.os.SystemClock.uptimeMillis();
+                float scale=Math.min(screen.getWidth()/384.f,screen.getHeight()/240.f);
+                for(int action:new int[]{0,1}){
+                    var e=android.view.MotionEvent.obtain(now,now,action,
+                        screen.getWidth()*.5f+173*scale,screen.getHeight()*.5f-106*scale,0);
+                    try{screen.dispatchTouchEvent(e);}finally{e.recycle();}
+                }
+            };
+            runOnMainSync(pauseGame);
+            Thread.sleep(500);
+            int hits=ui.console.getText().toString().split("PCM active",-1).length-1;
+            Thread.sleep(600);
+            check(ui.console.getText().toString().split("PCM active",-1).length-1==hits,"game pause did not silence music");
+            runOnMainSync(pauseGame);
+            waitLog(ui,"PCM active",hits+1);
+            runOnMainSync(runner::toggle);
+            awaitUi(runner::paused,"host pause");
+            runOnMainSync(runner::toggle);
+            awaitUi(()->!runner.paused(),"host resume");
+            waitLog(ui,"PCM active",hits+3);
+        }finally{runOnMainSync(()->{runner.stop();a.finish();});}
+    }
+
     private void verifyXr(Context ctx,String mode)throws Exception{
         check(ctx.getPackageName().equals("dev.vklab.lab")&&!new ChatGptAuth(ctx).signedIn(),"requires signed-out Studio test device");
         if(mode.equals("xr-sdk")){
@@ -646,7 +748,8 @@ public final class StudioAiChecks extends Instrumentation {
                         released=true;
                         printf("Test released x=%.3f z=%.3f\\n",walk.x,walk.z);
                     }
-                    Hands mock;
+                    static Hands mock;
+                    mock.bones.clear();
                     if(!panel){
                         XrHandJointLocationEXT joints[XR_HAND_JOINT_COUNT_EXT]{};
                         for(auto& j:joints){

@@ -29,6 +29,7 @@ record AiPackage(String prompt,Project project,String log,Bitmap image) {
         long models=0,images=0,text=0;
         for(var entry:p.files.entrySet()){
             String key=entry.getKey(),value=entry.getValue();
+            if(Project.audioFile(key))return false; // These projects cannot predate audio support.
             if(Project.modelFile(key))models+=ProjectStorage.size(value);
             else if(Project.imageFile(key))images+=ProjectStorage.size(value);
             else text+=ProjectStorage.sourceBytes(value);
@@ -59,7 +60,7 @@ record AiPackage(String prompt,Project project,String log,Bitmap image) {
         return "按改动范围和最终工程大小选择一种交付方式。"+(preferZip(project)?"当前工程完整交付建议用 ZIP。":"")+"\n"+
             edits+"""
             新建或整体修改小型工程，交付可下载的 result.vkstudio 或 result.json，两者均为相同的完整 UTF-8 JSON。不能附文件时可返回单个完整 JSON 代码块。极短的单文件新程序也可只返回完整 main.cpp。
-            完整交付时，建议 6 个文件以上、含二进制资源或源码达到 64 KiB 的工程返回可下载的 result.zip。将工程目录内的文件直接打包，根目录必须有 main.cpp 和 project.json。project.json 只含 format、version、name、mode、folders，其他文件按原路径存放，源码为 UTF-8，图片和模型为原始字节。大资源请用 ZIP，确保设备有足够空间解压和运行。
+            完整交付时，建议 6 个文件以上、含二进制资源或源码达到 64 KiB 的工程返回可下载的 result.zip。将工程目录内的文件直接打包，根目录必须有 main.cpp 和 project.json。project.json 只含 format、version、name、mode、folders，其他文件按原路径存放，源码为 UTF-8，图片、音频和模型为原始字节。大资源请用 ZIP，确保设备有足够空间解压和运行。
             保留所有未改文件和空目录，不附创作包的说明、日志或截图。交付前检查文件清单与路径。不能生成大文件时说明限制，勿截断、伪造附件或用占位符替代资源。
             """;
     }

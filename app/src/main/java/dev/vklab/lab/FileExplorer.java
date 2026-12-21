@@ -24,6 +24,9 @@ final class FileExplorer {
     private final TextView add,root;
     private final Set<String> expanded=new HashSet<>();
     final AssetImport importer;
+    private AudioPreview audio;
+    void pauseAudio(){if(audio!=null)audio.pause();}
+    void closeAudio(){if(audio!=null){audio.close();audio=null;}}
     private Project project;
     private String focus="",active=Project.ENTRY;
     private boolean open;
@@ -177,10 +180,11 @@ final class FileExplorer {
             row.setSelected(current||selected);
             ui.pad(row,4+depth*8,0,4,0);
             String icon=folderRow?"project":Project.modelFile(path)?"model":Project.imageFile(path)?"pic":
-                path.matches(".*[.](vert|comp|frag)")?"samples":"code";
+                Project.audioFile(path)?"audio":path.matches(".*[.](vert|comp|frag)")?"samples":"code";
             int tint=switch(icon){
                 case "project"->0xffffce80;
                 case "pic"->MINT;
+                case "audio"->0xffffac79;
                 case "model"->0xffe2a6f8;
                 case "samples"->LILAC;
                 default->0xff7ebdff;
@@ -328,6 +332,8 @@ final class FileExplorer {
         String type=ext(name).toUpperCase(Locale.ROOT);
         String extra="";
         LinearLayout box=ui.box(true,PANEL);ui.pad(box,20,10,20,6);
+        closeAudio();
+        if(binary&&Project.audioFile(name))audio=new AudioPreview(a,ui,box,source);
         if(binary&&Project.imageFile(name)){
             BitmapFactory.Options bounds;
             Bitmap bmp;
@@ -354,6 +360,8 @@ final class FileExplorer {
         if(binary)d.setPositiveButton("替换文件",(dialog,i)->importer.pick(parent(name),name))
             .setNeutralButton("复制资源名",(dialog,i)->a.getSystemService(ClipboardManager.class)
                 .setPrimaryClip(ClipData.newPlainText("C++",symbol)));
+        AudioPreview clip=audio;
+        if(clip!=null)d.setOnDismissListener(dialog->{if(audio==clip)closeAudio();});
         d.show();
     }
 }

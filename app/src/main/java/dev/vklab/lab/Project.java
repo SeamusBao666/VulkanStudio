@@ -68,7 +68,13 @@ final class Project {
         String p=path.toLowerCase(Locale.ROOT);
         return p.endsWith(".glb")||p.endsWith(".gltf")||p.endsWith(".bin")||p.endsWith(".ktx")||p.endsWith(".ktx2");
     }
-    static boolean binaryFile(String path){return imageFile(path)||modelFile(path);}
+    static boolean audioFile(String path){
+        return switch(path.substring(path.lastIndexOf('.')+1).toLowerCase(Locale.ROOT)){
+            case "wav","mp3","ogg","flac","m4a","aac","opus" -> path.lastIndexOf('.')>path.lastIndexOf('/');
+            default -> false;
+        };
+    }
+    static boolean binaryFile(String path){return imageFile(path)||modelFile(path)||audioFile(path);}
 
     // Slash-delimited relative paths only. Directories and model names allow Chinese characters.
     private static boolean segment(String s){
@@ -90,7 +96,7 @@ final class Project {
         int slash=path.lastIndexOf('/');
         if(slash>=0&&!folderName(path.substring(0,slash)))return false;
         String file=path.substring(slash+1);
-        return segment(file)&&(modelFile(file)||
+        return segment(file)&&(modelFile(file)||audioFile(file)||
             file.matches("[A-Za-z0-9_][A-Za-z0-9_.-]*[.](cpp|cc|cxx|h|hh|hpp|vert|frag|comp|(?i:png|jpg|jpeg))"));
     }
     static String assetSymbol(String path){

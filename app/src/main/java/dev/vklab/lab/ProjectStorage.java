@@ -83,6 +83,10 @@ final class ProjectStorage {
         return tmp!=null?tmp:path(ref);
     }
     static InputStream open(String value)throws IOException{return open(value,null);}
+    // MediaPlayer duplicates the descriptor. Only inline clips need to be materialized.
+    static FileInputStream openDescriptor(String value)throws IOException{
+        return new FileInputStream(path(put(value,true)).toFile());
+    }
     private static InputStream open(String value,Batch batch)throws IOException{
         return reference(value)?new FileInputStream(object(value,batch).toFile()):new ByteArrayInputStream(decode(value));
     }

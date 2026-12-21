@@ -1,5 +1,7 @@
 """Validate the merged Studio catalog and ensure no legacy runtime gets packaged."""
 import argparse
+import io
+import wave
 import shutil
 import subprocess
 from collections import Counter
@@ -47,7 +49,7 @@ def check_shaders(project, sources):
 
 def check(apk, results=None):
     rows = [s.split('\t') for s in index.read_text(encoding='utf8').splitlines()]
-    assert len(rows) == 29
+    assert len(rows) == 30
     names, stems, descriptions = zip(*rows)
     assert stems[:3] == ('openxr', 'comic', 'glb'), 'Featured examples must lead the catalog'
     assert len(set(names)) == len(set(stems)) == len(rows)
@@ -65,13 +67,28 @@ def check(apk, results=None):
                        or n.startswith(('assets/api/', 'assets/compiler/', 'assets/legacy/')) for n in files)
         programs = {n.split('/')[2] for n in files if n.startswith('assets/ondevice/')}
         assert programs == set(stems), programs.symmetric_difference(stems)
+        audio = {'openxr','glb','comic','fullscreen','neon','vk_run','arcade','touch','target','mario'}
+        assert {n.split('/')[2] for n in files if n.endswith('/sound.hpp')} == audio
+        assert [n for n in files if n.endswith('.wav')] == ['assets/ondevice/target/assets/click.wav']
+        with wave.open(io.BytesIO(z.read('assets/ondevice/target/assets/click.wav'))) as clip:
+            assert clip.getnchannels() == 1 and clip.getsampwidth() == 2
+            assert 0 < clip.getnframes() < clip.getframerate() // 4
+        with ZipFile(io.BytesIO(z.read('assets/sdk.zip'))) as sdk:
+            assert 'include/aaudio/AAudio.h' in sdk.namelist()
+            for abi in ('arm64-v8a', 'x86_64'):
+                assert 'lib/' + abi + '/libaaudio.so' in sdk.namelist()
         for name in stems:
             prefix = 'assets/ondevice/' + name + '/'
             sources = {n[len(prefix):]: z.read(n) for n in files if n.startswith(prefix)}
             assert 'main.cpp' in sources and len(sources) <= 4096, name
-            assert sum(len(v) for k, v in sources.items() if not k.endswith(('.png','.glb'))) <= 16 * 1024 * 1024
+            assert sum(len(v) for k, v in sources.items() if not k.endswith(('.png','.glb','.wav'))) <= 16 * 1024 * 1024
             cpp = sources['main.cpp'].decode('utf8')
-            if name in ('openxr', 'comic', 'glb'):
+            if name in audio:
+                assert sources['sound.hpp'] == (root / 'native/Audio/sound.hpp').read_bytes()
+                assert b'audio::Player' in sources.get('preview.cpp', sources['main.cpp'])
+            if name == 'mario':
+                assert b'music::play' in sources['main.cpp'] and 'music.hpp' in sources
+            if name in ('openxr', 'comic', 'glb', 'mario'):
                 check_shaders(name, sources)
             if name == 'comic':
                 assert {'src/mesh.cpp','src/mesh.hpp','assets/images/texture.png'} <= sources.keys()

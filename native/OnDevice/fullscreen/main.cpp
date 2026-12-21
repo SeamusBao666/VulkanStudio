@@ -13,6 +13,7 @@
 #include <cmath>
 #include <vector>
 #include "studio_assets.hpp"
+#include "sound.hpp"
 
 namespace {
 constexpr double duration = 0.0; // 0 表示持续运行，也可指定秒数
@@ -69,6 +70,15 @@ struct Aurora {
         studio::Touch point = studio::touch();
         if (point.down && !pc.pressed)
             printf("touch x=%.3f y=%.3f\n", point.x, point.y);
+        // 拖动时跨过音阶才触发下一声，按住同一区域不会反复触发。
+        constexpr float scale[]={293.66f,329.63f,369.99f,440,493.88f,587.33f,659.25f,739.99f,880};
+        int key=int(point.x*8.99f);
+        if(point.down&&(!pc.pressed||key!=int(pc.x*8.99f))){
+            float f=scale[key],pan=point.x*1.6f-.8f;
+            audio::tone(f,f,.88f,.115f,pan);
+            audio::tone(f*2,f*2,.42f,.06f,pan,.01f);
+            audio::tone(f,f,.72f,.042f,-pan,.22f);
+        }
         pc.time = elapsed;
         pc.x = point.x;
         pc.y = point.y;
@@ -498,6 +508,7 @@ struct Aurora {
 
 extern "C" int studio_main(ANativeWindow* window) {
     if (!window) return 1;
+    audio::Player player;
     Aurora scene;
     scene.window = window;
     int status = scene.run();

@@ -5,6 +5,7 @@
 #include "scene.hpp"
 #include "settings.hpp"
 #include "movement.hpp"
+#include "sound.hpp"
 #include <algorithm>
 #include <chrono>
 #include <thread>
@@ -74,6 +75,7 @@ struct Swap {
 
 extern "C" int studio_main(ANativeWindow* window){
     try{
+        audio::Player player;
         Window w;
         w.init(window);
         using Clock=std::chrono::steady_clock;
@@ -147,11 +149,19 @@ extern "C" int studio_main(ANativeWindow* window){
                         if(!p.pressed)continue;
                         float x=p.x*wpx-b.offset.x,y=p.y*hpx-b.offset.y;
                         if(x<0||x>=b.extent.width||y<0||y>=b.extent.height)continue;
+                        audio::reward(studio::vr_active()?440:660);
                         p.pressed=false; // 点按钮的手指不启动摇杆
                         if(studio::vr_active())studio::exit_vr();
                         else studio::enter_vr();
                         break;
                     }
+                }
+                for(const auto& p:points)if(p.pressed){
+#ifdef DAWN_GLB
+                    audio::tone(155,310,.28f,.14f,2*p.x-1,0,.13f);
+#else
+                    audio::tone(523,659,.14f,.12f,2*p.x-1);
+#endif
                 }
                 Stick stick{};
                 if(panel)stick=drag.sample(points,wpx,hpx);
