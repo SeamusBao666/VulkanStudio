@@ -131,10 +131,10 @@ public final class StudioActivity extends Activity {
         ui.stdin.setText("输入");
         examples.restore(p);
         positions.clear();scroll.clear();searchState("",false);
-        ui.showProject(p);
+        ui.showProject(p,examples.preview(p));
         showFile(Project.ENTRY);
         if(p.onDevice()){
-            ui.report("本机编译",p.vr()&&ui.xrAvailable?"先运行，再点 VR":p.graphics()?"点运行启动 Vulkan":"点运行执行 main()",MINT);
+            ui.report("本机编译",p.vr()?"先运行，再点 VR":p.graphics()?"点运行启动 Vulkan":"点运行执行 main()",MINT);
             ui.device.setText("待编译");
             if(!p.graphics())ui.note(p.vr()?(ui.xrAvailable?"先点「运行」加载工程，再点「VR」打开窗口。":"此设备未发现 OpenXR 运行时，仍可编辑或分享源码。"):
                 "点「运行」执行 main()，可先点「输入」准备 stdin。",MUTED);
@@ -279,8 +279,8 @@ public final class StudioActivity extends Activity {
     private void ask(String title,String initial,Consumer<String> reply){
         EditText input=new EditText(this);
         input.setText(initial);input.selectAll();input.setSingleLine();
-        new AlertDialog.Builder(this).setTitle(title).setView(input).setNegativeButton("取消",null)
-            .setPositiveButton("确定",(d,i)->reply.accept(input.getText().toString().trim())).show();
+        ui.showEditor(ui.editDialog(title,input,input,"").setNegativeButton("取消",null)
+            .setPositiveButton("确定",(d,i)->reply.accept(input.getText().toString().trim())).create());
     }
     void named(String stem){
         ask(stem==null?"另存为":"新建工程",stem==null?project.name+" 副本":"我的工程",name->{
@@ -357,15 +357,9 @@ public final class StudioActivity extends Activity {
             return decode(capabilitiesJson());
         }catch(RuntimeException|LinkageError e){return obj("error",e.toString());}
     }
-    private void capabilities(){
+    private void capabilities(boolean xr){
         hideKeyboard();
-        new Thread(()->{
-            JSONObject report=queryCapabilities();
-            main.post(()->{
-                if(!foreground||isDestroyed())return;
-                new CapabilityReport(this,ui,report).show(text->assistant.copy(text,false));
-            });
-        },"Vulkan-capabilities").start();
+        CapabilityReport.open(this,ui,xr,text->assistant.copy(text,false));
     }
     private void loadCopy(String stem,String title){
         load(examples.copy(stem,title));
@@ -394,10 +388,8 @@ public final class StudioActivity extends Activity {
         text.setHint("例如 15 27，可分多行");
         text.setText(standardInput);
         text.setSelection(text.length());
-        LinearLayout holder=ui.box(true,PANEL);ui.pad(holder,22,6,22,0);holder.addView(text);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("标准输入 · stdin")
-            .setMessage("每次运行从第一行读取，读完返回 EOF。仅本次工作区有效，最多 16 KiB。")
-            .setView(holder)
+        AlertDialog dialog=ui.editDialog("标准输入 · stdin",text,text,
+                "每次运行从第一行读取，读完返回 EOF。仅本次工作区有效，最多 16 KiB。")
             .setNegativeButton("取消",null).setNeutralButton("应用",null).setPositiveButton("运行",null).create();
         dialog.setOnShowListener(ignore->{
             for(int id:new int[]{AlertDialog.BUTTON_POSITIVE,AlertDialog.BUTTON_NEUTRAL}){
@@ -410,7 +402,7 @@ public final class StudioActivity extends Activity {
                 });
             }
         });
-        dialog.show();
+        ui.showEditor(dialog);
     }
     void files(){
         codePage();
@@ -423,7 +415,7 @@ public final class StudioActivity extends Activity {
         if(!p.key().equals(project.key()))resetRunConfirmation();
         stop();deviceRunner.reset();confirmedRevision="";recent=null;project=p;
         compareWith(savedRevision);
-        clearLog();ui.showProject(p);
+        clearLog();ui.showProject(p,examples.preview(p));
         if(keep&&ui.graphics)ui.setCollapsed(true);
         showFile(name);persist();
         ui.device.setText("待编译");
@@ -432,7 +424,7 @@ public final class StudioActivity extends Activity {
     }
     void options(){
         menu("Vulkan Studio",List.of("关于 Vulkan Studio","设备兼容性"),
-            i->{if(i==0)about();else capabilities();});
+            i->{if(i==0)about();else capabilities(false);});
     }
     private void about(){
         String version="";
@@ -450,7 +442,7 @@ public final class StudioActivity extends Activity {
         names.addView(ui.label(version,13,MINT,false),ui.params(ui.match,22));
         row.addView(names,ui.weight(true,1));
         content.addView(row,ui.params(ui.match,54));
-        var intro=ui.label("在 Android 手机上编写、编译和运行 C++17 与 Vulkan 工程。安装后可离线使用编译和运行功能。",14,MUTED,false);
+        var intro=ui.label("在手机上编写、编译和预览 C++17、Vulkan 与 OpenXR 工程，在支持 OpenXR 的头显中体验 VR。安装后可离线编译和运行。",14,MUTED,false);
         intro.setSingleLine(false);intro.setEllipsize(null);intro.setLineSpacing(ui.dp(3),1);
         ui.pad(intro,0,16,0,15);
         content.addView(intro,ui.params(ui.match,ui.wrap));
@@ -461,10 +453,11 @@ public final class StudioActivity extends Activity {
         var view=new ScrollView(this);
         view.addView(content);
         new AlertDialog.Builder(this).setView(view).setNegativeButton("关闭",null)
+            .setNeutralButton("OpenXR 能力",(d,i)->capabilities(true))
             .setPositiveButton("查看源码 ↗",(d,i)->{
                 try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/SeamusBao666/VulkanStudio")));}
                 catch(ActivityNotFoundException e){hint("未找到浏览器");}
-            }).show();
+            }).show().getButton(AlertDialog.BUTTON_NEUTRAL).setAllCaps(false);
     }
     void stopButton(){stop();}
     void ai(){hideKeyboard();ui.showPage(Page.AI,assistant.page(false));}
@@ -516,7 +509,7 @@ public final class StudioActivity extends Activity {
         if(activeProject&&hasLog())shareRow(panel,dialog,snapshot,true);
         dialog.show();
         dialog.getWindow().setBackgroundDrawable(ui.round(PANEL,18));
-        dialog.getWindow().setLayout(Math.min(ui.dp(420),ui.root.getWidth()-ui.dp(32)),ui.wrap);
+        ui.fitDialog(dialog,420);
     }
     private void shareRow(LinearLayout panel,AlertDialog dialog,Project snapshot,boolean log){
         String title=log?"调试日志":snapshot.name;
@@ -566,8 +559,10 @@ public final class StudioActivity extends Activity {
             .setType(log?"text/plain":"application/zip").putExtra(Intent.EXTRA_TITLE,p.name+(log?"-log.txt":".zip")),2);
     }
     void pick(){
-        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
-            .addCategory(Intent.CATEGORY_OPENABLE),1);
+        try{
+            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
+                .addCategory(Intent.CATEGORY_OPENABLE),1);
+        }catch(ActivityNotFoundException e){hint("无法选择文件，可从其他应用分享回 Vulkan Studio");}
     }
     void savePackage(Uri uri,String name,String mime){
         packageToSave=uri;
@@ -819,9 +814,15 @@ public final class StudioActivity extends Activity {
             }).setNegativeButton("取消",null).show();
     }
 
+    void vrUnavailable(){
+        if(!foreground||!hasWindowFocus())return;
+        new AlertDialog.Builder(this).setTitle("在头显中体验 VR")
+            .setMessage("此设备未检测到 OpenXR 运行时。你仍可以编辑、编译工程，或运行「星环立方体」的平面预览。\n\n想看立体画面？在支持 OpenXR 的头显上用 Vulkan Studio 打开「星环立方体」，点「运行」再点「VR」。")
+            .setNeutralButton("查看 OpenXR 能力",(d,i)->capabilities(true))
+            .setPositiveButton("知道了",null).show().getButton(AlertDialog.BUTTON_NEUTRAL).setAllCaps(false);
+    }
     void runVr(){
         hideKeyboard();
-        if(!ui.xrAvailable){hint("未发现 OpenXR 运行时");return;}
         if(deviceRunner.inXr())deviceRunner.exitXr();
         else deviceRunner.enterXr();
     }
@@ -889,7 +890,7 @@ public final class StudioActivity extends Activity {
         }
         if(ui.graphics!=p.graphics()){
             if(ui.full&&!p.graphics())full(false);
-            ui.showProject(p);
+            ui.showProject(p,examples.preview(p));
             ui.highlight(p,tab,dirty);
         }
         if(ui.graphics)ui.setCollapsed(false);

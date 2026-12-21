@@ -1,8 +1,9 @@
+星环立方体	openxr	OpenXR · 画内 VR 开关、3D 摇杆与手追踪
+轰！· 漫画爆破	comic	粒子爆炸 · 点击引爆，长按慢放，拖动旋转
 纹理立方体	cube	拖动旋转 · 网格、贴图与深度测试
 第一个三角形	triangle	从创建设备到 vkQueuePresentKHR
 Hello World	hello	int main() · 输出一行文字
 极光	fullscreen	全屏片元着色器 · 触摸改变波形
-轰！· 漫画爆破	comic	粒子爆炸 · 点击引爆，长按慢放，拖动旋转
 霓虹弹球	neon	拖动挡板、反弹与碎砖
 星轨跑酷	vk_run	轻触起跳 · 越过障碍收集星币
 星港	arcade	驾驶飞船 · 拾取能晶并躲避地雷
@@ -25,4 +26,3 @@ Vulkan 资源自检	probes	枚举 GPU · 缓冲与图像读回
 绘制多个对象	lesson11	实例化绘制 · 十三颗星
 多线程录制	lesson12	双环叶片 · vkCmdExecuteCommands
 现代资产格式	lesson13	内嵌 glTF 几何与 KTX2 纹理
-星环立方体	openxr	OpenXR · 画内 VR 开关、3D 摇杆与手追踪

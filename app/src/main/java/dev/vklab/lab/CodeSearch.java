@@ -19,7 +19,7 @@ final class CodeSearch {
     private final Project source;
     private final String active;
     private final EditText query,replacement;
-    private final TextView file,project,summary,replace;
+    private final TextView file,project,summary,replace,empty;
     private final ListView list;
     private final AlertDialog dialog;
     private final Results results=new Results();
@@ -57,7 +57,11 @@ final class CodeSearch {
         this.a=a;this.ui=ui;
         active=a.activePath();
         source=a.current().copy();
-        LinearLayout box=ui.box(true,PANEL);ui.pad(box,14,10,14,0);
+        LinearLayout panel=ui.box(true,PANEL);ui.pad(panel,14,10,14,0);
+        ScrollView controls=new ScrollView(a);
+        LinearLayout box=ui.box(true,PANEL);
+        controls.addView(box);
+        panel.addView(controls,ui.params(ui.match,ui.wrap));
         LinearLayout scope=ui.box(false,BG);
         scope.setBackground(ui.round(BG,10));ui.pad(scope,3,3,3,3);
         file=ui.action("当前文件",INK,"",v->scope(false));
@@ -65,7 +69,7 @@ final class CodeSearch {
         scope.addView(file,ui.weight(true,1));scope.addView(project,ui.weight(true,1));
         box.addView(scope,ui.params(ui.match,42));
         query=input("搜索代码");
-        query.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        query.setImeOptions(query.getImeOptions()|EditorInfo.IME_ACTION_SEARCH);
         query.setOnEditorActionListener((view,id,event)->{
             if(id!=EditorInfo.IME_ACTION_SEARCH)return false;
             next(false);
@@ -91,8 +95,24 @@ final class CodeSearch {
         list.setAdapter(results);
         list.setFastScrollEnabled(true);
         list.setOnItemClickListener((parent,view,index,id)->open(hits.get(index),false));
-        box.addView(list,new LinearLayout.LayoutParams(ui.match,ui.dp(260),1));
-        dialog=new AlertDialog.Builder(a).setView(box).setNegativeButton("关闭",null)
+        FrameLayout pane=new FrameLayout(a);
+        pane.setMinimumHeight(ui.dp(208));
+        pane.addView(list);
+        empty=ui.label("",14,MUTED,false);
+        empty.setGravity(Gravity.CENTER);
+        pane.addView(empty);
+        list.setEmptyView(empty);
+        panel.addView(pane,new LinearLayout.LayoutParams(ui.match,ui.dp(260),1));
+        panel.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+            boolean side=r-l>=ui.dp(520);
+            if(side==(panel.getOrientation()==LinearLayout.HORIZONTAL))return;
+            panel.setOrientation(side?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
+            controls.setLayoutParams(side?ui.params(244,ui.match):ui.params(ui.match,ui.wrap));
+            ui.pad(controls,0,0,side?14:0,0);
+            pane.setLayoutParams(new LinearLayout.LayoutParams(side?0:ui.match,side?ui.wrap:ui.dp(260),1));
+            panel.post(panel::requestLayout);
+        });
+        dialog=new AlertDialog.Builder(a).setView(panel).setNegativeButton("关闭",null)
             .setPositiveButton("下一处",null).create();
         dialog.setOnDismissListener(d->revision++);
         query.addTextChangedListener(new TextWatcher(){
@@ -106,6 +126,7 @@ final class CodeSearch {
         EditText t=new EditText(a);
         t.setHint(hint);
         t.setSingleLine(true);
+        t.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI|EditorInfo.IME_FLAG_NO_FULLSCREEN);
         t.setTextSize(15);
         t.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS|
             InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
@@ -115,6 +136,7 @@ final class CodeSearch {
         dialog.setOnShowListener(ignore->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->next(false)));
         dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         dialog.show();
+        ui.fitDialog(dialog,720);
         int start=ui.editor.getSelectionStart(),end=ui.editor.getSelectionEnd();
         if(start>=0&&end>start&&end-start<200)previous=ui.editor.getText().subSequence(start,end).toString();
         query.setText(previous);
@@ -144,6 +166,7 @@ final class CodeSearch {
         results.notifyDataSetChanged();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
         summary.setText(text.isEmpty()?(all?"搜索目录和所有文本文件":a.fileLabel(active,false)):"正在搜索…");
+        empty.setText(text.isEmpty()?"输入关键词查看匹配位置":"正在搜索…");
         if(text.isEmpty())return;
         query.postDelayed(()->{
             if(revision!=request)return;
@@ -153,6 +176,7 @@ final class CodeSearch {
                     if(revision!=request||!dialog.isShowing()||a.isDestroyed())return;
                     hits=found;
                     summary.setText(found.isEmpty()?"没有匹配项":found.size()+" 处匹配");
+                    if(found.isEmpty())empty.setText("没有匹配项，请换个关键词");
                     results.notifyDataSetChanged();
                     dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(!hits.isEmpty());
                     list.setSelection(0);

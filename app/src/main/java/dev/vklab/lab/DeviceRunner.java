@@ -71,6 +71,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
     }
     void enterXr(){
         if(inXr() || !host.foreground())return;
+        if(!ui.xrAvailable){host.vrUnavailable();return;}
         if(active()&&!running()){host.hint("请等待编译完成");return;}
         visit=new Visit();
         visit.open();
@@ -332,11 +333,14 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                 // A console entry always keeps its isolated UID. Only a window or
                 // a callback-only project may bind the trusted graphics service.
                 boolean eventOnly=callbacks&&!window&&!entries.contains(ElfEntry.Entry.CONSOLE);
-                if(eventOnly&&!ui.xrAvailable)throw new java.io.IOException("此工程仅提供 VR 回调，需要头显");
                 main.post(() -> {
                     if (current != this) return;
                     program = elf;
                     compiled = SystemClock.elapsedRealtime();
+                    if(eventOnly&&!ui.xrAvailable){
+                        finish(126,"编译成功。此工程仅提供 VR 回调，请在支持 OpenXR 的头显上运行。");
+                        return;
+                    }
                     events=eventOnly||window&&(callbacks||entries.contains(ElfEntry.Entry.VR_CONTEXT));
                     if ((window && !graphics) || (eventOnly && !p.vr() && !graphics)) {
                         permission = new android.app.AlertDialog.Builder(host).setTitle("发现图形或 VR 入口")
@@ -415,7 +419,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             String text = m.getData().getString("text", "");
             switch (m.what) {
                 case NativeRunService.VR_REQUEST -> {
-                    if(!started||wantPause||(!graphics&&!events)||!ui.xrAvailable||
+                    if(!started||wantPause||(!graphics&&!events)||
                             m.sendingUid!=android.os.Process.myUid())return true;
                     boolean open=m.arg1!=0;
                     if(open==inXr() || (open&&!host.foreground()))return true;

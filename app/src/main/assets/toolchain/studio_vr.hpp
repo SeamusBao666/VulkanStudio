@@ -25,7 +25,8 @@ inline VrStateReader readVrState=nullptr;
 inline VrRequest requestVr=nullptr;
 inline bool vr_available(){return readVrState && readVrState()!=0;}
 inline bool vr_active(){return readVrState && readVrState()==2;}
-inline void enter_vr(){if(requestVr && vr_available() && !vr_active())requestVr(true);}
+// Keep availability truthful. A user-initiated request on a phone opens Studio's VR guidance.
+inline void enter_vr(){if(requestVr && !vr_active())requestVr(true);}
 inline void exit_vr(){if(requestVr && vr_active())requestVr(false);}
 using ActivityReader = jobject (*)(JNIEnv*);
 inline ActivityReader readActivity=nullptr;

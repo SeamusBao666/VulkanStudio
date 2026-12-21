@@ -13,6 +13,7 @@ final class Examples {
     private final StudioUi ui;
     private final List<Item> items=new ArrayList<>();
     private Item active;
+    private Map<String,String> openXrFiles;
     private record Item(int number,String title,String stem,String subtitle){}
 
     Examples(StudioActivity host,StudioUi ui){
@@ -20,7 +21,7 @@ final class Examples {
         this.ui=ui;
         for(String line:Project.asset(a,"examples.tsv").split("\n")){
             String[] f=line.strip().split("\t");
-            if(f.length==3 && (ui.xrAvailable||!f[1].equals("openxr")))
+            if(f.length==3)
                 items.add(new Item(items.size()+1,f[0],"ondevice/"+f[1],f[2]));
         }
     }
@@ -34,6 +35,14 @@ final class Examples {
     void restore(Project p){
         active=null;
         for(Item it:items)if(it.title.equals(p.name)||p.name.startsWith(it.title+COPY)){active=it;break;}
+    }
+
+    // Match the bundled scene by content, even when a copy has been renamed.
+    // Keep the preview out of the editable files, compiler and AI attachments.
+    int preview(Project p){
+        if(!p.vr())return 0;
+        if(openXrFiles==null)openXrFiles=Project.sample(a,"ondevice/openxr","星环立方体").files;
+        return p.files.equals(openXrFiles)?R.drawable.openxr_preview:0;
     }
 
     View page(){
@@ -56,8 +65,10 @@ final class Examples {
         filter.setOnEditorActionListener((v,id,event)->{a.hideKeyboard();return true;});
         ui.pad(filter,11,0,8,0);
         head.addView(filter,new LinearLayout.LayoutParams(0,ui.dp(38),1));
-        head.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->
-            title.setVisibility(r-l<ui.dp(320)?View.GONE:View.VISIBLE));
+        head.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+            int visibility=r-l<ui.dp(280)?View.GONE:View.VISIBLE;
+            if(title.getVisibility()!=visibility){title.setVisibility(visibility);head.post(head::requestLayout);}
+        });
         panel.addView(head,ui.params(ui.match,50));
 
         ListView list=new ListView(a);
@@ -113,11 +124,11 @@ final class Examples {
         tags.mount(bar,reload);
         chips.addView(bar,ui.params(ui.match,43));
         panel.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
-            boolean side=r-l>=ui.dp(670)&&b-t<ui.dp(360);
+            boolean side=r-l>=ui.dp(670)&&(ui.wide||b-t<ui.dp(360));
             if(side==(bar.getParent()==head))return;
             if(side){
                 chips.removeView(bar);
-                head.addView(bar,ui.params(300,43));
+                head.addView(bar,ui.params(340,43));
             }else{
                 head.removeView(bar);
                 chips.addView(bar,0,ui.params(ui.match,43));

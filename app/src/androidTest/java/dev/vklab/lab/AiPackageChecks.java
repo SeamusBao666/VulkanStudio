@@ -1,6 +1,7 @@
 package dev.vklab.lab;
 
 import android.graphics.Bitmap;
+import android.content.Intent;
 import java.io.*;
 import java.util.*;
 import java.util.zip.*;
@@ -72,6 +73,12 @@ final class AiPackageChecks {
         });
         var small=new AiPackage(prompt,tree,"",null);
         String base=AiPackage.revision(tree);
+        var withImage=new AiPackage(prompt,tree,"",pixel);
+        var text=Assistant.textIntent(withImage.copyText());
+        check(Intent.ACTION_SEND.equals(text.getAction())&&"text/plain".equals(text.getType())
+            &&small.copyText().equals(text.getStringExtra(Intent.EXTRA_TEXT))
+            &&!text.hasExtra(Intent.EXTRA_STREAM)&&text.getClipData()==null
+            &&text.getComponent()==null&&text.getPackage()==null,"plain text only, no forced receiver");
         check(small.copyText().contains(base)&&small.copyText().contains("result.zip")&&
             small.copyText().contains("result.vkstudio"),"adaptive copy");
         String file="src/math/answer.cpp";

@@ -36,10 +36,10 @@ final class CodexPanel {
     private AlertDialog popup;
     private final Assistant assistant;
     private LinearLayout panel;
-    private TextView gptTab,externalTab,policy,externalHelp;
+    private TextView gptTab,externalTab,policy,quickCopy;
     private AiScreenshot screenshot;
     private boolean external;
-    private LinearLayout externalTools;
+    private AiExchangeDialog sharing;
     private TextView account,login,note,usage,progress,send,cancel;
     private LinearLayout body,footer,plan,transferBox,options;
     private TextView transferTitle,transferDetail,transferNote;
@@ -82,7 +82,6 @@ final class CodexPanel {
         if(active)message("正在准备附件…",MINT);
         else progress.setVisibility(View.GONE);
         controls();
-        for(int i=0;i<externalTools.getChildCount();i++)externalTools.getChildAt(i).setEnabled(!active);
     }
 
     View page(boolean repair){
@@ -98,7 +97,7 @@ final class CodexPanel {
             tabs.addView(gptTab,ui.weight(true,1));tabs.addView(externalTab,ui.weight(true,1));
             head.addView(tabs,ui.params(192,38));
             head.addView(new Space(a),ui.weight(true,1));
-            account=ui.action("账号设置",LILAC,"",v->{if(external)assistant.externalOptions();else accounts();});
+            account=ui.action("账号设置",LILAC,"",v->{if(external)assistant.agentOptions();else accounts();});
             head.addView(account,ui.params(86,42));
             panel.addView(head,ui.params(ui.match,48));
             scroll=new ScrollView(a);
@@ -111,7 +110,7 @@ final class CodexPanel {
             actions.setGravity(Gravity.CENTER_VERTICAL);
             panel.addOnLayoutChangeListener((view,l,t,r,b,ol,ot,or,ob)->{
                 if(view!=panel)return;
-                boolean side=r-l>=ui.dp(620)&&b-t<=ui.dp(320);
+                boolean side=r-l>=ui.dp(620)&&(ui.wide||b-t<=ui.dp(320));
                 if(side!=(actions.getParent()==panel)){
                     LinearLayout source=side?panel:actions;
                     source.removeView(head);
@@ -294,13 +293,12 @@ final class CodexPanel {
         body.addView(options,ui.params(ui.match,48));
         screenshot=new AiScreenshot(a,ui,picture,body,this::attachmentsChanged);
         policy=paragraph("",12,MUTED);
-        externalTools=ui.box(false,0);
-        externalTools.setBackground(ui.round(BG,10));
-        externalTools.addView(ui.action("保存创作包",MINT,"",v->export(Assistant.Output.SAVE)),ui.weight(true,1));
-        externalTools.addView(ui.action("导入文件",LILAC,"",v->a.pick()),ui.weight(true,1));
-        externalTools.addView(ui.action("粘贴回复",LILAC,"",v->assistant.paste()),ui.weight(true,1));
-        body.addView(externalTools,ui.params(ui.match,44));
-        externalHelp=paragraph("将 .vkstudio 或 ZIP 分享回 Vulkan Studio，也可粘贴 AI 返回的修改片段。对方不收 ZIP 时，可在「更多操作」改用 JSON。",12,MUTED);
+        quickCopy=ui.action("复制文本",LILAC,"",v->{
+            var selection=externalSelection();
+            if(selection!=null)assistant.copyBrief(selection);
+        });
+        quickCopy.setBackground(ui.touch(0xff253047,10));
+        body.addView(quickCopy,ui.params(ui.match,42));
         log.setOnCheckedChangeListener((v,on)->attachmentsChanged());
         code.setOnCheckedChangeListener((v,on)->attachmentsChanged());
         progress=paragraph("",13,MINT);
@@ -317,7 +315,7 @@ final class CodexPanel {
                 message("已取消，未更改工程。",MUTED);
             }else if(pending!=null){
                 stopRequest();controls();message("已取消，未更改工程。",MUTED);
-            }else if(external)export(Assistant.Output.QUICK);
+            }else if(external)importReply();
             else if(draft!=null)showResult(lastSummary,draft,lastModel);
             else a.codePage();
         });
@@ -330,14 +328,16 @@ final class CodexPanel {
         boolean hasImage=screenshot.selected()!=null;
         String info;
         if(external){
+            info="自动附上开发规范和交付说明。";
             if(code.isChecked()){
                 Project p=a.current();
-                info="已选整个工程，共 "+p.files.size()+" 个文件。"+
-                    (AiPackage.preferZip(p)?"建议用 ZIP 保留目录和资源。":"");
-            }else info="未附工程。续写请勾选「当前工程」。";
-            info+="创作包包含需求和开发规范。";
-            if(hasImage)info+=" 单独分享图文时，部分应用只接收图片。";
-            cancel.setText(hasImage?"分享图文":"复制给外部 AI");
+                info+="已选整个工程（"+p.files.size()+" 个文件）。"+
+                    (AiPackage.preferZip(p)?"建议使用 ZIP。":"");
+            }else info+="续写请勾选「当前工程」。";
+            quickCopy.setText(hasImage?"仅复制文字（不含图片）":"复制文本");
+            quickCopy.setContentDescription(quickCopy.getText());
+            if(sharing!=null)sharing.imageChanged();
+            cancel.setText("导入回复");
             cancel.setContentDescription(cancel.getText());
         }
         else info=(history.enabled()?"本机加密保存问答，发送时附最近文字对话。":"本次不保存问答，也不附带历史。")+
@@ -357,7 +357,7 @@ final class CodexPanel {
                 "\n可以切到后台，重新打开 AI 页查看进度。";
         }
         policy.setText(info);
-        send.setText(external?"分享 AI 创作包":signingIn?"正在登录":listing?"查询模型":AiRequestService.busy()?"等待回复":"发送");
+        send.setText(external?"分享给 AI":signingIn?"正在登录":listing?"查询模型":AiRequestService.busy()?"等待回复":"发送");
         send.setContentDescription(send.getText());
     }
     void logChanged(){
@@ -373,12 +373,12 @@ final class CodexPanel {
         if(!AiRequestService.busy())transferBox.setVisibility(View.GONE);
         boolean signed=auth.signedIn(),allowed=signed&&auth.planGranted();
         activate(gptTab,!external);activate(externalTab,external);
-        account.setText(external?"更多操作":"账号设置");
+        account.setText(external?"本机智能体":"账号设置");
         account.setContentDescription(account.getText());
         account.setVisibility(external||signed?View.VISIBLE:View.GONE);
         note.setVisibility(external?View.GONE:View.VISIBLE);
-        externalTools.setVisibility(external?View.VISIBLE:View.GONE);
-        externalHelp.setVisibility(external?View.VISIBLE:View.GONE);
+        quickCopy.setVisibility(external?View.VISIBLE:View.GONE);
+        quickCopy.setEnabled(!busy&&!assistant.preparing());
         code.setText(external?"当前工程":draft==null?"当前代码":"预览代码");
         if(signingIn)loginStatus();
         else if(auth.locked())note.setText("用指纹或锁屏密码解锁已保存的登录。");
@@ -440,7 +440,7 @@ final class CodexPanel {
 
     private void signIn(){
         if(busy()||!a.foreground())return;
-        if(assistant.connected()){message("请先在外部 AI 的更多操作中断开本机智能体。",RED);return;}
+        if(assistant.connected()){message("请在「外部 AI → 本机智能体」中断开连接。",RED);return;}
         if(a.deviceActive()){
             popup=new AlertDialog.Builder(a).setTitle("停止运行并登录？")
                 .setMessage("为保护登录信息，请先终止本次原生程序。已选截图和工程仍会保留。")
@@ -623,7 +623,7 @@ final class CodexPanel {
     }
 
     private boolean readyForRequest(String purpose,Runnable proceed){
-        if(assistant.connected()){message("请先在外部 AI 的更多操作中断开本机智能体。",RED);return false;}
+        if(assistant.connected()){message("请在「外部 AI → 本机智能体」中断开连接。",RED);return false;}
         if(!a.deviceActive())return true;
         popup=new AlertDialog.Builder(a).setTitle("停止程序并"+purpose+"？")
             .setMessage("为保护账号，访问 ChatGPT 期间需要停止本机程序。已选截图、工程和日志都会保留。")
@@ -636,14 +636,32 @@ final class CodexPanel {
         return false;
     }
 
-    void export(Assistant.Output output){
-        if(!external||busy()||!a.foreground())return;
-        if(picture.isChecked()&&screenshot.selected()==null){a.hint("正在准备截图，请稍候");return;}
-        assistant.external(new AiPackage(input.getText().toString(),code.isChecked()?a.current().copy():null,
-            log.isChecked()?a.debugText():"",screenshot.selected()),output);
+    private AiPackage externalSelection(){
+        if(!external||busy()||assistant.preparing()||!a.foreground()||sharing!=null)return null;
+        if(picture.isChecked()&&screenshot.selected()==null){a.hint("正在准备截图，请稍候");return null;}
+        return new AiPackage(input.getText().toString(),code.isChecked()?a.current().copy():null,
+            log.isChecked()?a.debugText():"",screenshot.selected());
+    }
+    private void importReply(){
+        if(!external||busy()||assistant.preparing()||!a.foreground())return;
+        a.hideKeyboard();
+        popup=new AiExchangeDialog(a,ui,assistant,"导入 AI 回复").reply();
+    }
+    void share(AiPackage selection,String reason){
+        a.hideKeyboard();
+        if(sharing!=null)sharing.close();
+        var sheet=new AiExchangeDialog(a,ui,assistant,"分享给外部 AI");
+        sharing=sheet;
+        sheet.share(selection,external&&ui.onPage(Page.AI)?screenshot:null,reason,()->{
+            if(sharing==sheet)sharing=null;
+        });
     }
     private void submit(){
-        if(external){export(Assistant.Output.SHARE);return;}
+        if(external){
+            var selection=externalSelection();
+            if(selection!=null)share(selection,"");
+            return;
+        }
         if(busy()||!a.foreground())return;
         if(picture.isChecked()&&screenshot.selected()==null){a.hint("正在准备截图，请稍候");return;}
         String prompt=input.getText().toString().strip();
@@ -967,10 +985,11 @@ final class CodexPanel {
         if(popup!=null){popup.dismiss();popup=null;}
         send=null;
         if(screenshot!=null){screenshot.clear();screenshot=null;}
-        policy=gptTab=externalTab=externalHelp=null;
+        if(sharing!=null){sharing.close();sharing=null;}
+        policy=gptTab=externalTab=quickCopy=null;
         conversationBar=null;remember=null;historyButton=newButton=null;
         account=login=note=usage=progress=send=cancel=null;
-        body=footer=plan=transferBox=options=externalTools=null;
+        body=footer=plan=transferBox=options=null;
         transferTitle=transferDetail=transferNote=null;
         input=null;
         modelPicker=null;

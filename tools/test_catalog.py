@@ -49,6 +49,7 @@ def check(apk, results=None):
     rows = [s.split('\t') for s in index.read_text(encoding='utf8').splitlines()]
     assert len(rows) == 28
     names, stems, descriptions = zip(*rows)
+    assert stems[:2] == ('openxr', 'comic'), 'Featured examples must lead the catalog'
     assert len(set(names)) == len(set(stems)) == len(rows)
     assert all(descriptions)
     if results:
@@ -83,7 +84,7 @@ def check(apk, results=None):
                 for symbol in (b'xrInitializeLoaderKHR', b'xrCreateInstance(', b'XR_EXT_HAND_TRACKING_EXTENSION_NAME', b'supportsHandTracking'):
                     assert symbol in sources['xr_device.hpp'], symbol
                 assert b'xrLocateHandJointsEXT' in sources['hands.hpp']
-                for symbol in (b'studio::touches()', b'studio::enter_vr()', b'studio::exit_vr()', b'studio::vr_available()'):
+                for symbol in (b'studio::touches()', b'studio::enter_vr()', b'studio::exit_vr()', b'studio::vr_active()'):
                     assert symbol in sources['preview.cpp'], symbol
                 assert {'joystick.frag', 'hands.vert', 'hands.frag', 'movement.hpp', 'vr_button.frag'} <= sources.keys()
                 assert 'XR_SESSION_STATE_STOPPING' in cpp and 'xrEndSession(' in cpp

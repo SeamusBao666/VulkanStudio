@@ -135,8 +135,9 @@ extern "C" int studio_main(ANativeWindow* window){
                 bool panel=immersive.load();
                 float wpx=float(ci.imageExtent.width),hpx=float(ci.imageExtent.height);
                 // 游戏内开关。请求由 Studio 异步处理，按钮颜色只跟随真实窗口状态。
-                float buttonState=studio::vr_available()?(studio::vr_active()?2.f:1.f):0.f;
-                if(buttonState){
+                // 手机上也保留入口。没有 OpenXR 运行时时，Studio 会在点击后说明如何体验 VR。
+                float buttonState=studio::vr_active()?2.f:1.f;
+                {
                     auto& b=scene.button;
                     for(int j=0;j<points.count;j++){
                         auto& p=points.points[j];

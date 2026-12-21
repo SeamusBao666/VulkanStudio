@@ -182,7 +182,9 @@ final class FrameChecks {
         try{
             rotate(UiAutomation.ROTATION_FREEZE_90,true);
             test.runOnMainSync(()->activity.full(false));
-            await("landscape preview",()->!ui.full&&ui.canvas.getHeight()<800
+            await("landscape preview",()->!ui.full&&ui.body.getOrientation()==android.widget.LinearLayout.HORIZONTAL
+                &&ui.canvas.getWidth()>0&&ui.canvas.getWidth()<ui.workspace.getWidth()
+                &&ui.canvas.getHeight()==ui.workspace.getHeight()
                 &&ui.console.getText().toString().contains("size="+size()+" presented"));
             shell("input keyevent KEYCODE_HOME");
             await("Home pause",()->!activity.foreground()&&activity.deviceActive()

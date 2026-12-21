@@ -16,18 +16,22 @@ final class CapabilityReport {
     private final StudioUi ui;
     final ScrollView scroll;
     private final LinearLayout body;
-    private final StringBuilder copy=new StringBuilder("设备兼容性 · Vulkan\n");
+    private final StringBuilder copy=new StringBuilder();
     private static final int TABLE=0xff101722;
 
     CapabilityReport(StudioActivity a,StudioUi ui,JSONObject data){
+        this(a,ui,data,"Vulkan");
+    }
+    private CapabilityReport(StudioActivity a,StudioUi ui,JSONObject data,String api){
         this.a=a;this.ui=ui;
+        copy.append("设备兼容性 · ").append(api).append('\n');
         scroll=new ScrollView(a);
         body=ui.box(true,0);
         ui.pad(body,16,4,16,10);
         scroll.addView(body,new ScrollView.LayoutParams(ui.match,ui.wrap));
         JSONArray sections=data.optJSONArray("sections");
         if(sections==null||sections.length()==0){
-            String error=data.optString("error","无法读取 Vulkan 设备");
+            String error=data.optString("error","无法读取 "+api+" 设备");
             body.addView(text(error,14,RED,false));
             copy.append(error);
             return;
@@ -84,8 +88,8 @@ final class CapabilityReport {
         boolean pair=cells.length()==2;
         String value=cells.optString(1);
         int status=switch(value){
-            case "支持","可见" -> MINT;
-            case "不支持","不可见" -> 0xffffbc93;
+            case "支持","可见","已授权","已加载","已检测到" -> MINT;
+            case "不支持","不可见","未检测到","未授权" -> 0xffffbc93;
             default -> 0;
         };
         for(int i=0;i<cells.length();i++){
@@ -124,9 +128,76 @@ final class CapabilityReport {
 
     String plain(){return copy.toString();}
     AlertDialog show(Consumer<String> onCopy){
-        var dialog=new AlertDialog.Builder(a).setTitle("设备兼容性 · Vulkan").setView(scroll)
-            .setPositiveButton("关闭",null).setNeutralButton("复制报告",null).show();
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->onCopy.accept(plain()));
-        return dialog;
+        return new Pages(a,ui,onCopy).show(false,this);
+    }
+    static void open(StudioActivity a,StudioUi ui,boolean xr,Consumer<String> onCopy){
+        new Pages(a,ui,onCopy).show(xr,null);
+    }
+    // Probe on first selection only. Keep the scroll position and copy text of each tab.
+    private static final class Pages {
+        final StudioActivity a;
+        final StudioUi ui;
+        final Consumer<String> onCopy;
+        final CapabilityReport[] pages=new CapabilityReport[2];
+        final boolean[] loading=new boolean[2];
+        final String[] names={"Vulkan","OpenXR"};
+        final TextView[] tabs=new TextView[2];
+        final FrameLayout content;
+        AlertDialog dialog;
+        int current;
+        Pages(StudioActivity a,StudioUi ui,Consumer<String> onCopy){
+            this.a=a;this.ui=ui;this.onCopy=onCopy;
+            content=new FrameLayout(a);
+            content.setMinimumHeight(ui.dp(104));
+        }
+        AlertDialog show(boolean xr,CapabilityReport initial){
+            pages[0]=initial;
+            var panel=ui.box(true,PANEL);
+            var bar=ui.box(false,PANEL);
+            ui.pad(bar,14,10,14,4);
+            for(int i=0;i<tabs.length;i++){
+                int index=i;
+                tabs[i]=ui.action(names[i],MUTED,"",v->select(index));
+                bar.addView(tabs[i],ui.weight(true,1));
+            }
+            panel.addView(bar,ui.params(ui.match,56));
+            panel.addView(content,ui.params(ui.match,ui.wrap));
+            dialog=new AlertDialog.Builder(a).setView(panel).setPositiveButton("关闭",null)
+                .setNeutralButton("复制报告",null).show();
+            ui.fitDialog(dialog,680);
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{
+                if(pages[current]!=null)onCopy.accept(pages[current].plain());
+            });
+            select(xr?1:0);
+            return dialog;
+        }
+        void select(int index){
+            current=index;
+            for(int i=0;i<tabs.length;i++){
+                boolean active=i==index;
+                tabs[i].setSelected(active);
+                tabs[i].setTextColor(active?MINT:MUTED);
+                tabs[i].setBackground(ui.touch(active?0xff203c40:BG,9));
+            }
+            content.removeAllViews();
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(pages[index]!=null);
+            if(pages[index]!=null){
+                content.addView(pages[index].scroll);
+                return;
+            }
+            var status=ui.label("正在查询 "+names[index]+" 能力…",14,MUTED,false);
+            status.setGravity(Gravity.CENTER);
+            content.addView(status);
+            if(loading[index])return;
+            loading[index]=true;
+            new Thread(()->{
+                JSONObject data=index==0?StudioActivity.queryCapabilities():OpenXrCapabilities.query(a);
+                a.runOnUiThread(()->{
+                    if(!dialog.isShowing()||a.isDestroyed())return;
+                    pages[index]=new CapabilityReport(a,ui,data,names[index]);
+                    if(current==index)select(index);
+                });
+            },names[index]+"-capabilities").start();
+        }
     }
 }

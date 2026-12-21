@@ -20,11 +20,12 @@ target_compile_definitions(studio PRIVATE VK_USE_PLATFORM_ANDROID_KHR)
 set(SHADERC "${CMAKE_ANDROID_NDK}/sources/third_party/shaderc")
 set(SPVTOOLS "${SHADERC}/third_party/spirv-tools")
 target_include_directories(studio SYSTEM PRIVATE
+    "${STUDIO_ROOT}/app/build/generated/openxr"
     "${SHADERC}/libshaderc/include"
     "${SPVTOOLS}/include"
     "${SPVTOOLS}/external/spirv-headers/include")
 target_link_libraries(studio PRIVATE
     "${STUDIO_ROOT}/app/build/shaderc/libs/c++_static/${ANDROID_ABI}/libshaderc.a"
-    android vulkan log atomic)
+    android vulkan log atomic dl)
 target_link_options(studio PRIVATE "-Wl,--exclude-libs,libshaderc.a")
 target_link_options(studio PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,-z,common-page-size=16384")

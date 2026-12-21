@@ -1,9 +1,11 @@
 package dev.vklab.lab;
 
+import android.app.AlertDialog;
 import android.content.res.*;
 import android.graphics.*;
 import android.graphics.drawable.*;
 import android.view.*;
+import android.view.inputmethod.EditorInfo;
 import android.util.Log;
 import android.widget.*;
 import android.text.*;
@@ -243,10 +245,13 @@ final class StudioUi {
             if(ime!=now){ime=now;layout();}
             return win;
         });
-        root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->positionFullControls());
+        root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+            positionFullControls();
+            if(r-l!=or-ol||b-t!=ob-ot)root.post(this::layout);
+        });
     }
     private void positionFullControls(){
-        int left=main.getPaddingLeft(), extra=xrAvailable?dp(61):0;
+        int left=main.getPaddingLeft(), extra=dp(61);
         int available=root.getWidth()-left-main.getPaddingRight();
         boolean secondRow=available<dp(323)+extra;
         fullStop.setTranslationX(left+extra);
@@ -316,6 +321,10 @@ final class StudioUi {
         glyph.setBounds(0,0,dp(21),dp(21));
         t.setCompoundDrawables(null,glyph,null,null);
         t.setCompoundDrawablePadding(dp(2));
+        t.addOnLayoutChangeListener((v,l,top,r,b,ol,ot,or,ob)->{
+            int inset=Math.max(0,(b-top-dp(42))/2);
+            if(v.getPaddingTop()!=inset)v.setPadding(0,inset,0,inset);
+        });
         tools.addView(t,weight(true,1));
         return t;
     }
@@ -349,36 +358,52 @@ final class StudioUi {
         collapsed=on;
         layout();
     }
+    // Move only the navigation and toolbar. The editor and the running SurfaceView
+    // must remain attached through rotations, resizes and fullscreen transitions.
+    private void navigation(boolean rail){
+        if(rail!=(tools.getParent()==body)){
+            ((ViewGroup)tools.getParent()).removeView(tools);
+            tools.setOrientation(rail?LinearLayout.VERTICAL:LinearLayout.HORIZONTAL);
+            for(int i=0;i<tools.getChildCount();i++)tools.getChildAt(i).setLayoutParams(weight(!rail,1));
+            if(rail)body.addView(tools,0,params(58,match));
+            else main.addView(tools,params(match,58));
+        }
+        if(!rail)tools.setLayoutParams(params(match,wide?48:58));
+        tools.setVisibility(full||(ime&&wide)?View.GONE:View.VISIBLE);
+    }
     void layout(){
-        wide=a.getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;
+        // The resizable 2D window may have a different aspect from the physical display.
+        var config=a.getResources().getConfiguration();
+        wide=root.getHeight()>0?root.getWidth()>root.getHeight():config.orientation==Configuration.ORIENTATION_LANDSCAPE;
         boolean hide=collapsed&&!full;
-        int width=a.getResources().getConfiguration().screenWidthDp;
-        // Fullscreen and FPS belong to the window, including in landscape.
-        boolean compact=!graphics&&wide&&width>=560;
-        if(compact&&projectRow.getParent()==monitor){
+        int usable=root.getWidth()-main.getPaddingLeft()-main.getPaddingRight();
+        int width=usable>0?Math.round(usable/a.getResources().getDisplayMetrics().density):config.screenWidthDp;
+        boolean split=wide&&width>=560;
+        navigation(split);
+        body.setOrientation(split?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
+        if(split&&projectRow.getParent()==monitor){
             monitor.removeView(projectRow);
             bar.addView(projectRow,bar.indexOfChild(brand)+1,weight(true,1));
-        }else if(!compact&&projectRow.getParent()==bar){
+        }else if(!split&&projectRow.getParent()==bar){
             bar.removeView(projectRow);
             monitor.addView(projectRow,0,params(match,38));
         }
-        brand.setVisibility(compact?View.GONE:View.VISIBLE);
-        brand.setText(xrAvailable&&width<400?"Studio":"Vulkan Studio");
+        brand.setVisibility(split?View.GONE:View.VISIBLE);
+        brand.setText(width<400?"Studio":"Vulkan Studio");
         bar.setLayoutParams(params(match,wide?44:54));
-        tools.setLayoutParams(params(match,wide?48:58));
         bar.setVisibility(full||(wide&&ime)?View.GONE:View.VISIBLE);
         ((FrameLayout.LayoutParams)idle.getLayoutParams()).bottomMargin=dp(wide&&ime?2:11);
         projectRow.setVisibility(full?View.GONE:View.VISIBLE);
-        heading.setVisibility(!graphics||width>=500?View.VISIBLE:View.GONE);
+        int room=width-(split?62:0);
+        heading.setVisibility(!graphics||room>=(split?660:500)?View.VISIBLE:View.GONE);
         rate.setVisibility(graphics?View.VISIBLE:View.GONE);
         fullRate.setVisibility(full&&graphics?View.VISIBLE:View.GONE);
         fullRun.setVisibility(full&&graphics?View.VISIBLE:View.GONE);
-        vr.setVisibility(xrAvailable?View.VISIBLE:View.GONE);
-        fullVr.setVisibility(full&&graphics&&xrAvailable?View.VISIBLE:View.GONE);
+        vr.setVisibility(View.VISIBLE);
+        fullVr.setVisibility(full&&graphics?View.VISIBLE:View.GONE);
         if(full)positionFullControls();
         fullStop.setVisibility(full&&stop.isEnabled()?View.VISIBLE:View.GONE);
         exit.setVisibility(full?View.VISIBLE:View.GONE);
-        tools.setVisibility(full||(ime&&wide)?View.GONE:View.VISIBLE);
         pages.setVisibility(full?View.GONE:View.VISIBLE);
         expand.setVisibility(hasGraphics()&&!hide?View.VISIBLE:View.GONE);
         collapse.setText(hide?"展开":"收起");
@@ -386,19 +411,38 @@ final class StudioUi {
         viewport.setVisibility(hide?View.GONE:View.VISIBLE);
         stdin.setVisibility(hasGraphics()?View.GONE:View.VISIBLE);
         collapse.setVisibility(graphics?View.VISIBLE:View.GONE);
-        device.setMaxWidth(dp(103));
+        device.setMaxWidth(dp(split&&graphics?Math.max(42,Math.min(103,room-465)):103));
         code.setStateDescription(consolePage?"返回代码":"编辑代码");
-        float amount=full?1f:ime?.26f:wide?.42f:.415f;
-        monitor.setLayoutParams(hide?params(match,compact?0:38):weight(false,amount));
-        pages.setLayoutParams(weight(false,hide?1:1-amount));
+        if(split){
+            int available=width-(ime?0:58);
+            float left=Math.min(ime?.32f:.41f,1-336f/available);
+            monitor.setLayoutParams(hide?params(0,match):weight(true,full?1:left));
+            pages.setLayoutParams(weight(true,hide?1:1-left));
+        }else{
+            float amount=full?1f:ime?.26f:wide?.35f:.415f;
+            monitor.setLayoutParams(hide?params(match,38):weight(false,amount));
+            pages.setLayoutParams(weight(false,hide?1:1-amount));
+        }
         explorer.resize();
     }
-    void showProject(Project p){
+    void showProject(Project p,int preview){
         explorer.bind(p);
         graphics=p.graphics();
         canvas.removeAllViews();
         splashTitle=null;
-        if(graphics){
+        if(graphics&&preview!=0){
+            ImageView shot=new ImageView(a);
+            shot.setImageResource(preview);
+            shot.setContentDescription(p.name+" · 示例截图");
+            shot.setBackgroundColor(0xff080c1b);
+            shot.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+                // Fill ordinary viewports, keeping the orbits intact in very wide or tall windows.
+                float aspect=(float)(r-l)/Math.max(1,b-t);
+                shot.setScaleType(aspect>=.98f&&aspect<=2.35f?
+                    ImageView.ScaleType.CENTER_CROP:ImageView.ScaleType.FIT_CENTER);
+            });
+            canvas.addView(shot,new FrameLayout.LayoutParams(match,match));
+        }else if(graphics){
             LinearLayout splash=box(true,0);
             splash.setGravity(Gravity.CENTER);
             ImageView thumbnail=new ImageView(a);
@@ -429,14 +473,15 @@ final class StudioUi {
                 name.setVisibility(compact?View.GONE:View.VISIBLE);
                 desc.setVisibility(compact?View.GONE:View.VISIBLE);
                 thumbnail.setVisibility(b-t<dp(60)?View.GONE:View.VISIBLE);
+                if(b-t!=ob-ot)v.post(v::requestLayout);
             });
             canvas.addView(splash,new FrameLayout.LayoutParams(match,match));
         }
         canvas.setVisibility(graphics?View.VISIBLE:View.GONE);
         error=false;
         idle.setVisibility(graphics?View.VISIBLE:View.GONE);
-        idle.setText(p.vr()&&xrAvailable?"先点运行  ·  再点 VR 切换窗口":"点运行  ·  本机离线编译");
-        heading.setText(p.xr()&&xrAvailable?"OpenXR":p.onDevice()?"C++17":"旧版源码");
+        idle.setText(p.vr()?"点运行预览  ·  用头显体验 VR":"点运行  ·  本机离线编译");
+        heading.setText(p.xr()?"OpenXR":p.onDevice()?"C++17":"旧版源码");
         device.setTextColor(MINT);device.setText("");
         console.setText("");
         collapsed=!graphics;
@@ -581,6 +626,58 @@ final class StudioUi {
     }
     void debug(boolean on){indicator.setText(on?"已连接":"");bridge.setBackground(touch(on?0xff265043:BG,11));}
     int dp(int n) { return Math.round(n*a.getResources().getDisplayMetrics().density); }
+    // Keep the field and its actions together above a landscape keyboard.
+    AlertDialog.Builder editDialog(String title,EditText field,View content,String help){
+        field.setImeOptions(field.getImeOptions()|EditorInfo.IME_FLAG_NO_EXTRACT_UI|EditorInfo.IME_FLAG_NO_FULLSCREEN);
+        LinearLayout header=box(true,0);
+        var name=label(title,17,INK,true);
+        name.setAccessibilityHeading(true);
+        header.addView(name,params(match,38));
+        var note=label(help,13,MUTED,false);
+        note.setSingleLine(false);note.setEllipsize(null);
+        pad(note,0,0,0,6);
+        header.addView(note,params(match,wrap));
+        var form=new LinearLayout(a){
+            private final Rect visible=new Rect();
+            @Override protected void onMeasure(int w,int h){
+                int height=MeasureSpec.getMode(h)==MeasureSpec.UNSPECIFIED?Integer.MAX_VALUE:MeasureSpec.getSize(h);
+                // Floating dialogs can be measured against the whole display while the IME is open.
+                getWindowVisibleDisplayFrame(visible);
+                if(visible.height()>0)height=Math.min(height,Math.max(dp(42),visible.height()-dp(72)));
+                boolean side=MeasureSpec.getSize(w)>=dp(500);
+                setOrientation(side?HORIZONTAL:VERTICAL);
+                header.getLayoutParams().width=side?dp(176):match;
+                header.setVisibility(!side&&height<dp(105)?GONE:VISIBLE);
+                note.setVisibility(help.isEmpty()||height<dp(168)?GONE:VISIBLE);
+                pad(this,18,height<dp(105)?0:10,18,0);
+                super.onMeasure(w,MeasureSpec.makeMeasureSpec(height,MeasureSpec.AT_MOST));
+            }
+        };
+        pad(header,0,0,10,0);
+        form.addView(header,params(match,wrap));
+        form.addView(content,params(match,wrap));
+        return new AlertDialog.Builder(a).setView(form);
+    }
+    void showEditor(AlertDialog dialog){
+        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        dialog.show();
+        fitDialog(dialog,620);
+    }
+    // Custom alert widths must follow the hosting window even when it rotates while open.
+    void fitDialog(AlertDialog dialog,int maxWidth){
+        Window window=dialog.getWindow();
+        Runnable resize=()->{
+            int available=root.getWidth()-main.getPaddingLeft()-main.getPaddingRight()-dp(24);
+            if(available>0)window.setLayout(Math.min(dp(maxWidth),available),wrap);
+        };
+        View.OnLayoutChangeListener listener=(v,l,t,r,b,ol,ot,or,ob)->resize.run();
+        root.addOnLayoutChangeListener(listener);
+        window.getDecorView().addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
+            public void onViewAttachedToWindow(View v){}
+            public void onViewDetachedFromWindow(View v){root.removeOnLayoutChangeListener(listener);}
+        });
+        resize.run();
+    }
     void pad(View v,int l,int t,int r,int b){v.setPadding(dp(l),dp(t),dp(r),dp(b));}
     LinearLayout.LayoutParams params(int w,int h) {
         return new LinearLayout.LayoutParams(w<0?w:dp(w),h<0?h:dp(h));

@@ -1,5 +1,9 @@
 // Read-only probe on a background thread. No surface or logical device is needed.
 #include <jni.h>
+#include <dlfcn.h>
+#define XR_USE_PLATFORM_ANDROID
+#include <openxr/openxr.h>
+#include <openxr/openxr_platform.h>
 #include <sys/prctl.h>
 #include <vulkan/vulkan.h>
 
@@ -355,6 +359,161 @@ string report() {
     return out.finish();
 }
 
+// The editor queries its own instance. It never creates a session or shares the
+// running project's instance, which belongs to the graphics process.
+string xrVersion(XrVersion v) {
+    return to_string(XR_VERSION_MAJOR(v)) + "." + to_string(XR_VERSION_MINOR(v)) +
+           "." + to_string(XR_VERSION_PATCH(v));
+}
+
+struct NoXrRuntime {};
+void xrCheck(XrResult result, const char* step) {
+    if (XR_FAILED(result)) {
+        if (result == XR_ERROR_RUNTIME_UNAVAILABLE) throw NoXrRuntime{};
+        throw std::runtime_error(string(step) + " 返回 XrResult " + to_string(result));
+    }
+}
+
+template<class T> T xrSymbol(void* library, const char* name) {
+    auto fn = reinterpret_cast<T>(dlsym(library, name));
+    if (!fn) throw std::runtime_error(string("加载器缺少接口 ") + name);
+    return fn;
+}
+
+template<class T, class Query>
+vector<T> xrList(const char* name, T initial, Query query) {
+    for (int i=0; i<3; ++i) {
+        uint32_t count=0;
+        xrCheck(query(0, &count, nullptr), name);
+        if (!count) return {};
+        vector<T> values(count, initial);
+        auto result=query(count, &count, values.data());
+        if (result==XR_ERROR_SIZE_INSUFFICIENT) continue;
+        xrCheck(result, name);
+        if (count>values.size()) continue;
+        values.resize(count);
+        return values;
+    }
+    throw std::runtime_error(string(name) + " 列表持续变化，请重试");
+}
+
+struct XrProbe {
+    // The loader retains the application context. Never store the Activity here.
+    void* library=dlopen("libopenxr_loader.so", RTLD_NOW | RTLD_LOCAL);
+    bool initialized=false;
+    void init(JavaVM* vm, jobject context) {
+        if (initialized) return;
+        auto get=xrSymbol<PFN_xrGetInstanceProcAddr>(library,"xrGetInstanceProcAddr");
+        PFN_xrVoidFunction fn=nullptr;
+        xrCheck(get(XR_NULL_HANDLE,"xrInitializeLoaderKHR",&fn),"xrGetInstanceProcAddr");
+        if (!fn) throw std::runtime_error("缺少 xrInitializeLoaderKHR");
+        XrLoaderInitInfoAndroidKHR loader{XR_TYPE_LOADER_INIT_INFO_ANDROID_KHR};
+        loader.applicationVM=vm;
+        loader.applicationContext=context;
+        xrCheck(reinterpret_cast<PFN_xrInitializeLoaderKHR>(fn)(
+                reinterpret_cast<const XrLoaderInitInfoBaseHeaderKHR*>(&loader)), "xrInitializeLoaderKHR");
+        initialized=true;
+    }
+
+    void device(Report& out, JavaVM* vm, jobject activity, bool hand) {
+        const char* enabled[]={XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME, XR_EXT_HAND_TRACKING_EXTENSION_NAME};
+        XrInstanceCreateInfoAndroidKHR android{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR};
+        android.applicationVM=vm;
+        android.applicationActivity=activity;
+        XrInstanceCreateInfo info{XR_TYPE_INSTANCE_CREATE_INFO};
+        info.next=&android;
+        strcpy(info.applicationInfo.applicationName, "Vulkan Studio");
+        info.applicationInfo.apiVersion=XR_API_VERSION_1_0;
+        info.enabledExtensionCount=hand?2:1;
+        info.enabledExtensionNames=enabled;
+        auto create=xrSymbol<PFN_xrCreateInstance>(library,"xrCreateInstance");
+        struct Instance {
+            PFN_xrDestroyInstance destroy;
+            XrInstance value=XR_NULL_HANDLE;
+            ~Instance(){ if(value) destroy(value); }
+        } instance{xrSymbol<PFN_xrDestroyInstance>(library,"xrDestroyInstance")};
+        auto result=create(&info,&instance.value);
+        if (XR_FAILED(result)&&hand) {
+            info.enabledExtensionCount=1;
+            result=create(&info,&instance.value);
+        }
+        xrCheck(result,"xrCreateInstance");
+        auto xr=instance.value;
+        XrInstanceProperties runtime{XR_TYPE_INSTANCE_PROPERTIES};
+        xrCheck(xrSymbol<PFN_xrGetInstanceProperties>(library,"xrGetInstanceProperties")(xr,&runtime),"xrGetInstanceProperties");
+        out.section("运行时");
+        out.row({"名称",runtime.runtimeName});
+        out.row({"版本",xrVersion(runtime.runtimeVersion)});
+        XrSystemGetInfo get{XR_TYPE_SYSTEM_GET_INFO};
+        get.formFactor=XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
+        XrSystemId system=XR_NULL_SYSTEM_ID;
+        xrCheck(xrSymbol<PFN_xrGetSystem>(library,"xrGetSystem")(xr,&get,&system),"xrGetSystem");
+        XrSystemHandTrackingPropertiesEXT hands{XR_TYPE_SYSTEM_HAND_TRACKING_PROPERTIES_EXT};
+        XrSystemProperties p{XR_TYPE_SYSTEM_PROPERTIES};
+        if (info.enabledExtensionCount==2) p.next=&hands;
+        xrCheck(xrSymbol<PFN_xrGetSystemProperties>(library,"xrGetSystemProperties")(xr,system,&p),"xrGetSystemProperties");
+        out.section("头显与追踪","系统能力不代表当前追踪有效。此检查不启动 VR 会话，也不申请权限。");
+        out.row({"设备名称",p.systemName});
+        out.row({"方向追踪",support(p.trackingProperties.orientationTracking)});
+        out.row({"位置追踪",support(p.trackingProperties.positionTracking)});
+        out.row({"手部追踪",p.next?support(hands.supportsHandTracking):hand?"未检测":"无标准扩展"});
+        out.row({"最大合成层数",to_string(p.graphicsProperties.maxLayerCount)});
+        out.row({"最大交换链图像",to_string(p.graphicsProperties.maxSwapchainImageWidth)+" × "+
+                                      to_string(p.graphicsProperties.maxSwapchainImageHeight)});
+        auto configs=xrSymbol<PFN_xrEnumerateViewConfigurations>(library,"xrEnumerateViewConfigurations");
+        auto types=xrList("xrEnumerateViewConfigurations", XrViewConfigurationType{}, [&](auto n,auto count,auto data){
+            return configs(xr,system,n,count,data);
+        });
+        bool stereo=std::find(types.begin(),types.end(),XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO)!=types.end();
+        out.row({"双目视图",support(stereo)});
+        if (!stereo) return;
+        auto list=xrSymbol<PFN_xrEnumerateViewConfigurationViews>(library,"xrEnumerateViewConfigurationViews");
+        auto views=xrList("xrEnumerateViewConfigurationViews",XrViewConfigurationView{XR_TYPE_VIEW_CONFIGURATION_VIEW},
+            [&](auto n,auto count,auto data){return list(xr,system,XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,n,count,data);});
+        for (size_t i=0;i<views.size();++i)
+            out.row({"视图 "+to_string(i+1)+" 推荐分辨率",to_string(views[i].recommendedImageRectWidth)+" × "+
+                       to_string(views[i].recommendedImageRectHeight)});
+    }
+
+    string run(JavaVM* vm, jobject context, jobject activity) {
+        Report out;
+        out.section("本机开发环境");
+        out.row({"OpenXR 头文件",xrVersion(XR_CURRENT_API_VERSION)});
+        out.row({"Android 加载器",library?"已加载":"加载失败"});
+        vector<XrExtensionProperties> props;
+        try {
+            if (!library) throw std::runtime_error("无法加载 libopenxr_loader.so");
+            init(vm,context);
+            auto list=xrSymbol<PFN_xrEnumerateInstanceExtensionProperties>(library,"xrEnumerateInstanceExtensionProperties");
+            props=xrList("xrEnumerateInstanceExtensionProperties",XrExtensionProperties{XR_TYPE_EXTENSION_PROPERTIES},
+                [&](auto n,auto count,auto data){return list(nullptr,n,count,data);});
+            auto hasExt=[&](const char* name){
+                return std::any_of(props.begin(),props.end(),[&](auto& p){return !strcmp(p.extensionName,name);});
+            };
+            out.section("常用扩展","扩展由运行时公布。设备功能和权限需要分别确认。");
+            for (auto name:{"XR_KHR_android_create_instance","XR_KHR_vulkan_enable2","XR_KHR_vulkan_enable",
+                           "XR_EXT_hand_tracking","XR_EXT_eye_gaze_interaction","XR_EXT_local_floor"})
+                out.row({name,support(hasExt(name))});
+            device(out,vm,activity,hasExt(XR_EXT_HAND_TRACKING_EXTENSION_NAME));
+        } catch (const NoXrRuntime&) {
+            out.section("头显能力","连接支持 OpenXR 的头显后，在头显上重新打开此页进行检测。");
+            out.row({"OpenXR 运行时","未检测到"});
+            out.row({"双目视图","未检测"});
+            out.row({"方向与位置追踪","未检测"});
+            out.row({"手部追踪","未检测"});
+        } catch (const std::runtime_error& e) {
+            out.section("检测结果",e.what());
+            out.row({"头显能力","未能完整查询"});
+        }
+        if (!props.empty()) {
+            out.section("全部扩展 · "+to_string(props.size()));
+            std::sort(props.begin(),props.end(),[](auto& l,auto& r){return strcmp(l.extensionName,r.extensionName)<0;});
+            for (auto& p:props) out.row({p.extensionName,"v"+to_string(p.extensionVersion)});
+        }
+        return out.finish();
+    }
+};
+
 // Driver strings use standard UTF-8. NewStringUTF takes modified UTF-8 instead.
 jstring json(JNIEnv* env, const string& data) {
     const auto size = static_cast<jsize>(data.size());
@@ -380,5 +539,28 @@ Java_dev_vklab_lab_StudioActivity_capabilitiesJson(JNIEnv* env, jclass) {
         return json(env, "{\"error\":" + quote(e.what()) + "}");
     } catch (...) {
         return env->NewStringUTF("{\"error\":\"Vulkan 能力查询失败\"}");
+    }
+}
+
+// Java serializes probes so that only one temporary XrInstance exists at a time.
+extern "C" JNIEXPORT jstring JNICALL
+Java_dev_vklab_lab_OpenXrCapabilities_probe(JNIEnv* env, jclass, jobject context, jobject activity) {
+    try {
+        JavaVM* vm=nullptr;
+        if (env->GetJavaVM(&vm)!=JNI_OK) throw std::runtime_error("VM unavailable");
+        static XrProbe probe;
+        // The loader can retain application context for the life of the process.
+        // Give runtime worker threads a reference valid until xrDestroyInstance.
+        static jobject app=env->NewGlobalRef(context);
+        if (!app) return nullptr;
+        struct ActiveWindow {
+            JNIEnv* env;
+            jobject value;
+            ~ActiveWindow(){ if(value) env->DeleteGlobalRef(value); }
+        } window{env,env->NewGlobalRef(activity)};
+        if (!window.value) return nullptr;
+        return json(env,probe.run(vm,app,window.value));
+    } catch (...) {
+        return json(env,"{\"error\":\"OpenXR 能力查询失败\"}");
     }
 }

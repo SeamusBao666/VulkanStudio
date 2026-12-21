@@ -26,7 +26,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 /** Run on a disposable emulator only. Never sign in or access an external provider during checks. */
 public final class StudioAiChecks extends Instrumentation {
     private boolean chat,slowChat,editorOnly,capabilitiesOnly,confirmationOnly;
-    private boolean exercise,treeOnly,windowOnly,framesOnly;
+    private boolean exercise,treeOnly,windowOnly,framesOnly,layoutOnly;
     private String xrExercise;
     @Override public void onCreate(Bundle extras){
         super.onCreate(extras);
@@ -41,6 +41,7 @@ public final class StudioAiChecks extends Instrumentation {
         treeOnly="tree".equals(mode);
         windowOnly="window".equals(mode);
         framesOnly="frames".equals(mode);
+        layoutOnly="layout".equals(mode);
         exercise=treeOnly||windowOnly||framesOnly||"true".equals(mode);
         start();
     }
@@ -224,6 +225,12 @@ public final class StudioAiChecks extends Instrumentation {
         Bundle status=new Bundle();
         try{
             Context ctx=getTargetContext();
+            if(layoutOnly){
+                verifyLayout(ctx);
+                status.putString("layout","PASS · sample cover, rail, editor, files, console, projects, examples, AI, rotation, fullscreen");
+                finish(Activity.RESULT_OK,status);
+                return;
+            }
             if(xrExercise!=null){
                 verifyXr(ctx,xrExercise);
                 status.putString("xr","PASS · "+xrExercise);
@@ -238,7 +245,7 @@ public final class StudioAiChecks extends Instrumentation {
             }
             if(capabilitiesOnly){
                 verifyReport(ctx);
-                status.putString("capabilities","PASS · physical devices, features, queues, limits, heaps, extensions, rotation, copy and failure view");
+                status.putString("capabilities","PASS · Vulkan devices, OpenXR loader and unavailable runtime, rotation, tab-specific copy and failure view");
                 finish(Activity.RESULT_OK,status);
                 return;
             }
@@ -612,7 +619,7 @@ public final class StudioAiChecks extends Instrumentation {
             String cpp=sample.files.get("preview.cpp").replace("#include \"scene.hpp\"",
                 "#include \"hands.hpp\"").replace("images,false);","images,false,w.gpu);")
                 .replace("bool panel=immersive.load();","static bool released=false; bool panel=!released;")
-                .replace("float buttonState=studio::vr_available()?(studio::vr_active()?2.f:1.f):0.f;",
+                .replace("float buttonState=studio::vr_active()?2.f:1.f;",
                          "float buttonState=panel?2.f:0.f;")
                 .replace("scene.draw(i,camera,swap.acquired,panel);","""
                     static Walk walk;
@@ -657,10 +664,29 @@ public final class StudioAiChecks extends Instrumentation {
         String[] log={""};
         try{
             awaitUi(()->a.foreground()&&ui.root.isShown(),"foreground");
-            if("x86_64".equals(android.os.Build.SUPPORTED_ABIS[0]))check(!ui.xrAvailable&&!ui.vr.isShown(),"non-XR fallback");
-            if(unavailable)check(!ui.xrAvailable,"requires AVD with no broker");
+            if("x86_64".equals(android.os.Build.SUPPORTED_ABIS[0]))check(!ui.xrAvailable&&ui.vr.isShown(),"VR entry on phone");
+            if(mode.equals("xr-flat")){
+                var examples=(Examples)field(a,"examples");
+                var copy=sample.copy();
+                check(examples.preview(copy)==R.drawable.openxr_preview,"bundled star ring preview");
+                copy.files.put("main.frag",copy.files.get("main.frag")+"\n// custom scene");
+                check(examples.preview(copy)==0,"custom scene must not use stock screenshot");
+                check(sample.files.containsKey("exit.png")&&!sample.files.containsKey("openxr_preview.png"),
+                    "preview outside editable project");
+            }
+            if(unavailable){
+                check(!ui.xrAvailable,"requires AVD with no broker");
+                var callbacks=new Project("VR only","cpp",Map.of("main.cpp","""
+                    #include <studio_vr.hpp>
+                    extern "C" void studio_vr_enter(const StudioVrContext*){}
+                    """)).check();
+                runOnMainSync(()->runner.start(callbacks,"",r->{}));
+                awaitUi(()->!runner.active(),"callback-only check");
+                check(ui.console.getText().toString().contains("编译成功。此工程仅提供 VR 回调")
+                    &&"运行失败".contentEquals(ui.result.getText()),"distinguish missing runtime from compiler failure");
+            }
             else if(!flat&&!events)check(ui.xrAvailable,"no broker");
-            if(events&&!ui.xrAvailable){
+            if((events||unavailable)&&!ui.xrAvailable){
                 // Simulate only broker discovery. Use the actual button and Activity on the AVD.
                 var available=StudioUi.class.getDeclaredField("xrAvailable");
                 available.setAccessible(true);
@@ -674,7 +700,8 @@ public final class StudioAiChecks extends Instrumentation {
             }
             if(mode.equals("vr-events")){
                 check(ui.bar.indexOfChild(ui.vr)==ui.bar.indexOfChild(ui.run)+1,"VR after playback");
-                check(ui.expand.getParent()==ui.projectRow&&ui.projectRow.getParent()==ui.monitor,"fullscreen stays on window");
+                check(ui.expand.getParent()==ui.projectRow&&ui.projectRow.getParent()==
+                    (ui.tools.getParent()==ui.body?ui.bar:ui.monitor),"fullscreen action follows project controls");
                 runOnMainSync(ui.vr::performClick);
                 awaitUi(()->runner.inXr()&&!runner.active()&&visitReady(runner),"empty Activity");
                 check(ui.vr.isSelected()&&ui.fullVr.isSelected(),"empty VR highlight");
@@ -729,6 +756,11 @@ public final class StudioAiChecks extends Instrumentation {
                 try(var stream=ctx.openFileOutput("xr-flat.png",Context.MODE_PRIVATE)){
                     check(shot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,stream),"preview not saved");
                 }finally{shot.recycle();}
+                if(!ui.xrAvailable){
+                    clickVrInGame((android.view.View)field(runner,"screen"));
+                    press("知道了");
+                    check(runner.running()&&!runner.inXr()&&!runner.paused(),"VR guidance preserves 2D playback");
+                }
                 return;
             }
             var elf=new java.io.File(ctx.getFilesDir(),"native-build/libstudio_user.so");
@@ -918,6 +950,81 @@ public final class StudioAiChecks extends Instrumentation {
         throw new AssertionError("missing control "+label);
     }
 
+    private void verifyLayout(Context ctx)throws Exception{
+        check("x86_64".equals(android.os.Build.SUPPORTED_ABIS[0])&&!new ChatGptAuth(ctx).signedIn(),"test AVD");
+        var automation=getUiAutomation();
+        var a=(StudioActivity)startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        var ui=(StudioUi)field(a,"ui");
+        try{
+            check(automation.setRotation(UiAutomation.ROTATION_FREEZE_0),"portrait");
+            awaitUi(()->!ui.wide&&a.foreground(),"initial portrait");
+            runOnMainSync(()->a.example("ondevice/openxr","星环立方体",""));
+            uiScreen("portrait-cover");
+            check(ui.canvas.getChildAt(0) instanceof ImageView image&&image.getDrawable()!=null
+                &&ui.vr.isShown()&&!ui.xrAvailable&&!a.deviceActive(),"offline cover and VR entry without runtime");
+            runOnMainSync(ui.vr::performClick);
+            press("知道了");
+            check(!a.deviceActive()&&!ui.vr.isSelected(),"unsupported VR did not start a program");
+            var panel=field(field(a,"assistant"),"codex");
+            runOnMainSync(a::ai);
+            press("外部 AI");
+            var input=(EditText)field(panel,"input");
+            var code=(CheckBox)field(panel,"code");
+            runOnMainSync(()->{input.setText("把星环的轨道改成紫色");input.setSelection(3);code.setChecked(true);});
+            uiScreen("portrait-ai");
+            press("分享给 AI");
+            press("JSON");
+            uiScreen("portrait-json");
+            check(automation.setRotation(UiAutomation.ROTATION_FREEZE_90),"landscape");
+            awaitUi(()->ui.wide&&ui.tools.getParent()==ui.body&&ui.canvas.getHeight()==ui.body.getHeight(),"rail");
+            uiScreen("wide-json");
+            press("取消");
+            uiScreen("wide-ai");
+            check(input.isShown()&&input.getSelectionStart()==3&&code.isChecked(),"AI draft preserved");
+            check(ui.projectRow.getParent()==ui.bar&&ui.body.getOrientation()==LinearLayout.HORIZONTAL
+                &&ui.tools.getOrientation()==LinearLayout.VERTICAL,"landscape toolbar");
+            check(ui.canvas.getWidth()>0&&ui.canvas.getWidth()<ui.body.getWidth()/2,"landscape preview width");
+            press("导入回复");
+            uiScreen("wide-reply");
+            press("取消");
+            runOnMainSync(a::projects);uiScreen("wide-projects");
+            runOnMainSync(a::samples);uiScreen("wide-samples");
+            press("#OpenXR");
+            var filtered=getUiAutomation().getRootInActiveWindow();
+            check(!filtered.findAccessibilityNodeInfosByText("编辑标签 星环立方体").isEmpty()
+                &&filtered.findAccessibilityNodeInfosByText("漫画爆破").isEmpty(),"OpenXR filter");
+            press("#小游戏");
+            check(!getUiAutomation().getRootInActiveWindow().findAccessibilityNodeInfosByText("霓虹弹球").isEmpty(),
+                "switch sample categories");
+            press("全部");
+            runOnMainSync(a::codePage);uiScreen("wide-code");
+            runOnMainSync(a::files);uiScreen("wide-files");
+            check(ui.explorer.visible(),"landscape drawer");
+            runOnMainSync(()->{ui.explorer.close();a.openConsole();});
+            uiScreen("wide-console");
+            check(ui.terminal.isShown()&&ui.terminal.getHeight()>0,"landscape console");
+            runOnMainSync(()->{ui.setConsolePage(false);ui.setCollapsed(true);a.ai();});
+            uiScreen("wide-collapsed");
+            check(!ui.viewport.isShown()&&input.isShown()&&ui.monitor.getWidth()==0,"collapsed preview");
+            runOnMainSync(()->{ui.setCollapsed(false);a.full(true);});
+            uiScreen("wide-full");
+            check(!ui.tools.isShown()&&ui.exit.isShown()&&ui.fullVr.isShown()
+                &&ui.canvas.getWidth()==ui.body.getWidth(),"landscape fullscreen");
+            runOnMainSync(ui.fullVr::performClick);
+            press("知道了");
+            check(ui.full&&!ui.fullVr.isSelected(),"unsupported VR stays in fullscreen");
+            runOnMainSync(()->a.full(false));
+            check(automation.setRotation(UiAutomation.ROTATION_FREEZE_0),"back to portrait");
+            awaitUi(()->!ui.wide&&ui.tools.getParent()==ui.main&&ui.projectRow.getParent()==ui.monitor,"bottom navigation");
+            uiScreen("portrait-restored");
+            check(ui.tools.getOrientation()==LinearLayout.HORIZONTAL&&input.isShown()&&code.isChecked()
+                &&input.getText().toString().equals("把星环的轨道改成紫色"),"restored AI editor");
+        }finally{
+            automation.setRotation(UiAutomation.ROTATION_FREEZE_0);
+            runOnMainSync(a::finish);
+        }
+    }
+
     private void verifyConfirmation(Context ctx)throws Exception{
         check("x86_64".equals(android.os.Build.SUPPORTED_ABIS[0])&&!new ChatGptAuth(ctx).signedIn(),"test AVD");
         StudioActivity a=(StudioActivity)startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -1069,7 +1176,17 @@ public final class StudioAiChecks extends Instrumentation {
         for(String label:List.of("设备 API","VK_KHR_swapchain","功能支持","编号\t数量\t能力\t标志",
             "计算工作组总调用数","编号\t容量\t位置\t可见类型","VK_KHR_android_surface","VK_LAYER_KHRONOS_validation"))
             check(copied[0].contains(label),"report copy "+label);
+        press("OpenXR");
+        awaitUi(()->dialog[0].getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled(),"XR query");
+        runOnMainSync(()->dialog[0].getButton(AlertDialog.BUTTON_NEUTRAL).performClick());
+        check(copied[0].startsWith("设备兼容性 · OpenXR")&&copied[0].contains("OpenXR 头文件")
+            &&copied[0].contains("Android 加载器")&&copied[0].contains("手部追踪")&&copied[0].contains("未检测到"),
+            "OpenXR report on phone: "+copied[0]);
+        uiScreen("openxr-device");
+        press("Vulkan");
         runOnMainSync(()->{
+            dialog[0].getButton(AlertDialog.BUTTON_NEUTRAL).performClick();
+            check(copied[0].equals(report[0].plain()),"Vulkan copy restored");
             dialog[0].dismiss();
             report[0]=new CapabilityReport(a,ui,Protocol.obj("error","probe failed"));
         });

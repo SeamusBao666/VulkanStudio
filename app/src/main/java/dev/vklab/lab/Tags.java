@@ -10,7 +10,7 @@ import static dev.vklab.lab.StudioUi.*;
 /** Personal metadata only. Never serialized with project files, prompts, or logs. */
 final class Tags {
     private static final String STORE="studio-tags";
-    private static final String LESSONS="Vulkan 教程", GAMES="小游戏";
+    private static final String LESSONS="Vulkan 教程", GAMES="小游戏", XR="OpenXR";
     private final StudioActivity host;
     private final StudioUi ui;
     private final SharedPreferences store;
@@ -33,20 +33,26 @@ final class Tags {
         }
         // Merge once for existing installations. Respect later user renames and removals.
         if(!store.contains("lessons-v1")){
-            var catalog=new HashSet<>(values("catalog"));
-            String tag=catalog.stream().filter(LESSONS::equalsIgnoreCase).findFirst().orElse(LESSONS);
-            catalog.add(tag);
-            var edit=store.edit().putStringSet("catalog",catalog).putStringSet("lessons-v1",Set.of());
-            for(int i=1;i<=13;i++){
-                String key=String.format(Locale.ROOT,"item:ondevice/lesson%02d",i);
-                var labels=new HashSet<>(values(key));
-                labels.add(tag);
-                edit.putStringSet(key,labels);
-            }
-            edit.apply();
+            var lessons=new ArrayList<String>();
+            for(int i=1;i<=13;i++)lessons.add(String.format(Locale.ROOT,"lesson%02d",i));
+            addCategory("lessons-v1",LESSONS,lessons);
         }
+        if(!store.contains("openxr-v1"))addCategory("openxr-v1",XR,List.of("openxr"));
         selected.addAll(values(selectionKey));
         selected.retainAll(values("catalog"));
+    }
+    private void addCategory(String marker,String name,List<String> stems){
+        var catalog=new HashSet<>(values("catalog"));
+        String tag=catalog.stream().filter(name::equalsIgnoreCase).findFirst().orElse(name);
+        catalog.add(tag);
+        var edit=store.edit().putStringSet("catalog",catalog).putStringSet(marker,Set.of());
+        for(String stem:stems){
+            String key="item:ondevice/"+stem;
+            var labels=new HashSet<>(values(key));
+            labels.add(tag);
+            edit.putStringSet(key,labels);
+        }
+        edit.apply();
     }
     private Set<String> values(String key){return store.getStringSet(key,Collections.emptySet());}
     private List<String> labels(){
@@ -80,20 +86,21 @@ final class Tags {
         chip("",selected.isEmpty());
         for(String name:labels())chip(name,selected.contains(name));
     }
+    private static boolean category(String name){
+        return LESSONS.equalsIgnoreCase(name)||GAMES.equals(name)||XR.equalsIgnoreCase(name);
+    }
     private void chip(String name,boolean active){
         boolean all=name.isEmpty();
         TextView t=ui.action(all?"全部":"#"+name,active?MINT:MUTED,"",v->{
             if(all)selected.clear();
             else if(!selected.add(name))selected.remove(name);
-            else if(selectionKey.equals("filter:examples")){
-                if(name.equalsIgnoreCase(LESSONS))selected.remove(GAMES);
-                if(name.equals(GAMES))selected.removeIf(LESSONS::equalsIgnoreCase);
-            }
+            else if(selectionKey.equals("filter:examples")&&category(name))
+                selected.removeIf(other->!other.equals(name)&&category(other));
             refresh();
         });
         if(!all)t.setOnLongClickListener(v->{manage(name);return true;});
         t.setSelected(active);t.setTextSize(12.5f);t.setBackground(ui.touch(active?0xff203d40:BG,10));
-        ui.pad(t,12,0,12,0);
+        ui.pad(t,10,0,10,0);
         LinearLayout.LayoutParams lp=ui.params(ui.wrap,31);
         lp.gravity=Gravity.CENTER_VERTICAL;lp.rightMargin=ui.dp(6);chips.addView(t,lp);
     }
@@ -105,7 +112,7 @@ final class Tags {
     }
     void edit(String key,String title){
         Set<String> pending=new HashSet<>(values("item:"+key));
-        LinearLayout box=ui.box(true,PANEL);ui.pad(box,18,8,18,8);
+        LinearLayout box=ui.box(true,PANEL);
         EditText input=new EditText(host);
         input.setSingleLine();input.setHint("新标签名，例如 work");
         input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
@@ -136,8 +143,8 @@ final class Tags {
         TextView create=ui.action("添加",MINT,"",v->add.run());
         addLine.addView(create,ui.params(60,48));
         input.setOnEditorActionListener((v,id,e)->{add.run();return true;});
-        AlertDialog d=new AlertDialog.Builder(host).setTitle("标签 · "+title)
-            .setView(box).setNegativeButton("取消",null).setPositiveButton("保存",null).create();
+        AlertDialog d=ui.editDialog("标签 · "+title,input,box,"")
+            .setNegativeButton("取消",null).setPositiveButton("保存",null).create();
         d.setOnShowListener(ignored->d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             if(!input.getText().toString().trim().isEmpty()){
                 add.run();if(input.getText().length()>0)return;
@@ -146,10 +153,7 @@ final class Tags {
             store.edit().putStringSet("catalog",names).putStringSet("item:"+key,new HashSet<>(pending)).apply();
             d.dismiss();refresh();
         }));
-        d.show();
-        d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        d.getWindow().setLayout(Math.min(ui.dp(420),ui.root.getWidth()-ui.dp(24)),
-            ui.wrap);
+        ui.showEditor(d);
     }
     private String clean(EditText input){
         String name=input.getText().toString().trim();
@@ -173,7 +177,7 @@ final class Tags {
                 return;
             }
             EditText input=new EditText(host);input.setSingleLine();input.setText(old);input.selectAll();
-            AlertDialog d=new AlertDialog.Builder(host).setTitle("重命名标签").setView(input)
+            AlertDialog d=ui.editDialog("重命名标签",input,input,"")
                 .setNegativeButton("取消",null).setPositiveButton("保存",null).create();
             d.setOnShowListener(ignored->d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
                 String next=clean(input);if(next==null)return;
@@ -182,7 +186,7 @@ final class Tags {
                 }
                 change(old,next);d.dismiss();
             }));
-            d.show();
+            ui.showEditor(d);
         });
     }
     private void change(String old,String next){

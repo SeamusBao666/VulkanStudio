@@ -29,55 +29,65 @@ final class Assistant {
     void logChanged(){codex.logChanged();}
     void imagePicked(android.net.Uri uri){codex.imagePicked(uri);}
     boolean connected(){return local.port()!=0;}
-    void externalOptions(){
-        a.menu("外部 AI",List.of("改用 JSON 创作包…","复制 ZIP 引导语","仅分享工程文件",
-            connected()?"管理本机智能体连接":"连接本机智能体…"),i->{
-                switch(i){
-                    case 0 -> new AlertDialog.Builder(a).setTitle("JSON 创作包")
-                        .setMessage("适合不接收 ZIP 的应用。包含需求、规范和已勾选的内容。图片、模型会转为 Base64，文件可能更大。")
-                        .setPositiveButton("分享 JSON",(d,j)->codex.export(Output.SHARE_JSON))
-                        .setNeutralButton("保存 JSON",(d,j)->codex.export(Output.SAVE_JSON))
-                        .setNegativeButton("取消",null).show();
-                    case 1 -> {if(copy(AiPackage.CAPTION,false))a.hint("已复制，请与 ZIP 一起发给 AI");}
-                    case 2 -> a.share(a.current().copy(),true);
-                    case 3 -> {if(connected())advanced();else connect();}
-                }
-            });
+    void agentOptions(){
+        if(connected())advanced();else connect();
     }
     void paste(){
         ClipData clip=a.getSystemService(ClipboardManager.class).getPrimaryClip();
         CharSequence text=clip==null||clip.getItemCount()==0?null:clip.getItemAt(0).getText();
         a.pasteProject(text==null?null:text.toString());
     }
-    enum Output { QUICK, SHARE, SAVE, SHARE_JSON, SAVE_JSON }
+    enum Format {
+        ZIP("ZIP","application/zip"),JSON("JSON","application/json"),
+        TEXT("纯文本","text/plain"),PHOTO("图文","image/png");
+        final String title,mime;
+        Format(String title,String mime){this.title=title;this.mime=mime;}
+        boolean file(){return this==ZIP||this==JSON;}
+        String caption(){return this==JSON?AiPackage.JSON_CAPTION:AiPackage.CAPTION;}
+    }
     private boolean preparing;
     boolean preparing(){return preparing;}
     private int exportId;
 
     void brief(boolean includeSource,boolean includeLog){
-        external(new AiPackage("",includeSource?a.current().copy():null,includeLog?a.debugText():"",null),Output.QUICK);
+        copyBrief(new AiPackage("",includeSource?a.current().copy():null,includeLog?a.debugText():"",null));
     }
-    void external(AiPackage selection,Output output){
-        if(preparing){a.hint("正在打包，请稍候");return;}
+    void copyBrief(AiPackage selection){
         a.hideKeyboard();
-        boolean json=output==Output.SHARE_JSON||output==Output.SAVE_JSON;
-        boolean photo=output==Output.QUICK;
+        String text;
+        try{text=selection.copyText();}
+        catch(IOException e){a.hint(e.getMessage());return;}
+        if(text==null)offerPackage(selection,"内容过长，未截断或复制");
+        else if(copy(text,true))a.hint(selection.image()==null?"已复制，请粘贴到外部 AI":"已复制文字，未复制图片");
+        else offerPackage(selection,"无法复制全部内容");
+    }
+    static Intent textIntent(String text){
+        return new Intent(Intent.ACTION_SEND).setType(Format.TEXT.mime).putExtra(Intent.EXTRA_TEXT,text);
+    }
+    private void choose(Intent send,Format format,AiPackage selection){
+        Intent chooser=Intent.createChooser(send,"分享"+format.title);
+        chooser.putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS,new ComponentName[]{a.getComponentName()});
+        try{a.startActivity(chooser);}
+        catch(RuntimeException e){
+            if(format.file())a.hint("无法打开分享面板，请先保存创作包");
+            else offerPackage(selection,"无法分享"+format.title);
+        }
+    }
+    void external(AiPackage selection,Format format,boolean save){
+        if(preparing){a.hint("正在打包，请稍候");return;}
+        if(!a.foreground()||save&&!format.file())return;
+        a.hideKeyboard();
+        boolean json=format==Format.JSON,photo=format==Format.PHOTO;
+        if(photo&&selection.image()==null){a.hint("请先添加图片");return;}
         String caption;
-        if(output==Output.QUICK){
-            try{caption=selection.copyText();}
-            catch(IOException e){a.hint(e.getMessage());return;}
-            if(caption==null){offerPackage(selection,"内容过长，未截断或复制");return;}
-            if(selection.image()==null){
-                if(copy(caption,true))a.hint("已复制，请粘贴到外部 AI。返回的文件可分享到 Vulkan Studio");
-                else offerPackage(selection,"无法复制全部内容");
-                return;
-            }
-        }else caption=json?AiPackage.JSON_CAPTION:AiPackage.CAPTION;
+        try{caption=format.file()?format.caption():selection.copyText();}
+        catch(IOException e){a.hint(e.getMessage());return;}
+        if(caption==null){offerPackage(selection,"内容过长，未截断或发送");return;}
+        if(format==Format.TEXT){choose(textIntent(caption),format,selection);return;}
         preparing=true;
         int id=++exportId;
         boolean onAi=ui.onPage(Page.AI);
         String name=photo?"Vulkan-Studio.png":selection.filename(json);
-        String mime=photo?"image/png":json?"application/json":"application/zip";
         if(onAi)codex.preparing(true);
         new Thread(()->{
             try{
@@ -89,15 +99,8 @@ final class Assistant {
                     preparing=false;
                     if(onAi)codex.preparing(false);
                     if(!a.foreground()||a.isDestroyed()||onAi&&(!ui.onPage(Page.AI)||!codex.externalMode()))return;
-                    if(output==Output.SAVE||output==Output.SAVE_JSON){a.savePackage(uri,name,mime);return;}
-                    Intent send=ShareProvider.send(uri,name,mime,caption);
-                    Intent chooser=Intent.createChooser(send,photo?"分享截图和需求":"分享 AI 创作包");
-                    chooser.putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS,new ComponentName[]{a.getComponentName()});
-                    try{a.startActivity(chooser);}
-                    catch(RuntimeException e){
-                        if(!photo)a.hint("无法打开分享面板，请先保存创作包");
-                        else offerPackage(selection,"无法同时分享截图和文字");
-                    }
+                    if(save)a.savePackage(uri,name,format.mime);
+                    else choose(ShareProvider.send(uri,name,format.mime,caption),format,selection);
                 });
             }catch(Exception e){
                 a.runOnUiThread(()->{
@@ -110,11 +113,7 @@ final class Assistant {
         },"Share-AI").start();
     }
     private void offerPackage(AiPackage selection,String reason){
-        new AlertDialog.Builder(a).setTitle(reason)
-            .setMessage("把需求、开发规范和本次所选内容放进一个 ZIP。若目标应用不接收 ZIP，可先保存，再从对话中添加附件。")
-            .setPositiveButton("分享创作包",(d,i)->external(selection,Output.SHARE))
-            .setNeutralButton("保存 ZIP",(d,i)->external(selection,Output.SAVE))
-            .setNegativeButton("取消",null).show();
+        codex.share(selection,reason);
     }
     private void advanced(){
         a.menu("本机智能体",List.of("写下需求","查看或断开连接","清空当前需求"),i->{
@@ -126,20 +125,17 @@ final class Assistant {
         });
     }
     private void compose(){
-        LinearLayout panel=ui.box(true,StudioUi.PANEL);
-        ui.pad(panel,20,6,20,8);
         EditText input=new EditText(a);input.setMinLines(3);input.setMaxLines(6);
         input.setTextSize(15);input.setHint("例如，做一个接星星的小游戏，拖动挡板接住星星，每接住一颗得一分。");
         input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(3000)});input.setText(prompt);
-        panel.addView(input);
-        new AlertDialog.Builder(a).setTitle("写下需求").setView(panel)
+        ui.showEditor(ui.editDialog("写下需求",input,input,"")
             .setNegativeButton("取消",null)
             .setPositiveButton("交给已连接的智能体",(d,i)->{
                 String s=input.getText().toString().trim();
                 if(s.isEmpty()){a.hint("请先写下需求");return;}
                 id=UUID.randomUUID().toString();prompt=s;
                 if(local.port()==0)connect();else a.pending("C++17");
-            }).show();
+            }).create());
     }
     private JSONObject project(){return a.current().json();}
     private JSONObject request(){
