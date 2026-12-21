@@ -75,21 +75,23 @@ final class ProjectPanel {
         saved.tags.mount(content,saved::display);
         content.addView(saved.rows,ui.params(ui.match,ui.wrap));
         // Use the available width to keep the saved projects in sight on short screens.
+        ScrollView column=new ScrollView(a);
         LinearLayout left=ui.box(true,PANEL);
+        column.addView(left);
         ui.pad(left,0,0,12,0);
         page.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
-            boolean side=r-l>=ui.dp(640)&&b-t>=ui.dp(154)&&b-t<ui.dp(350);
-            if(side==(left.getParent()==page))return;
+            boolean side=r-l>=ui.dp(640)&&(ui.wide||b-t<ui.dp(350));
+            if(side==(column.getParent()==page))return;
             if(side){
                 page.removeView(head);
                 content.removeView(current);
                 page.setOrientation(LinearLayout.HORIZONTAL);
-                page.addView(left,0,ui.params(302,ui.match));
+                page.addView(column,0,ui.params(302,ui.match));
                 left.addView(head,ui.params(ui.match,48));
                 left.addView(current,ui.params(ui.match,ui.wrap));
             }else{
                 left.removeAllViews();
-                page.removeView(left);
+                page.removeView(column);
                 page.setOrientation(LinearLayout.VERTICAL);
                 page.addView(head,0,ui.params(ui.match,48));
                 content.addView(current,0,ui.params(ui.match,ui.wrap));

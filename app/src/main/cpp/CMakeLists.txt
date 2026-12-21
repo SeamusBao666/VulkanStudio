@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22.1)
-# r27c's newest native sysroot is API 35; the Vibe Lab app now installs from API 35.
+# r27c's newest native sysroot is API 35; the Vibe Lab variant installs from API 35.
 if(ANDROID_PLATFORM STREQUAL "android-36" OR ANDROID_PLATFORM STREQUAL "36")
     set(ANDROID_PLATFORM latest CACHE STRING "NDK sysroot" FORCE)
 endif()
@@ -7,6 +7,7 @@ project(VulkanStudio LANGUAGES CXX)
 
 get_filename_component(STUDIO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../.." ABSOLUTE)
 add_library(native_runner SHARED native_runner.cpp)
+target_include_directories(native_runner PRIVATE "../assets/toolchain")
 target_compile_features(native_runner PRIVATE cxx_std_17)
 target_compile_options(native_runner PRIVATE -fvisibility=hidden)
 target_link_libraries(native_runner PRIVATE android dl log)
@@ -18,11 +19,12 @@ target_compile_definitions(studio PRIVATE VK_USE_PLATFORM_ANDROID_KHR)
 set(SHADERC "${CMAKE_ANDROID_NDK}/sources/third_party/shaderc")
 set(SPVTOOLS "${SHADERC}/third_party/spirv-tools")
 target_include_directories(studio SYSTEM PRIVATE
+    "${STUDIO_ROOT}/app/build/generated/openxr"
     "${SHADERC}/libshaderc/include"
     "${SPVTOOLS}/include"
     "${SPVTOOLS}/external/spirv-headers/include")
 target_link_libraries(studio PRIVATE
     "${STUDIO_ROOT}/prebuilt/shaderc/${ANDROID_ABI}/libshaderc.a"
-    android vulkan log atomic)
+    android vulkan log atomic dl)
 target_link_options(studio PRIVATE "-Wl,--exclude-libs,libshaderc.a")
 target_link_options(studio PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,-z,common-page-size=16384")

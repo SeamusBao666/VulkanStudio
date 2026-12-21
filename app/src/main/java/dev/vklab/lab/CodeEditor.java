@@ -10,6 +10,7 @@ import android.view.MotionEvent;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import java.util.regex.*;
+import static java.nio.charset.StandardCharsets.UTF_8;
 
 @SuppressLint("AppCompatCustomView")
 final class CodeEditor extends EditText {
@@ -26,6 +27,20 @@ final class CodeEditor extends EditText {
             "(\\b(?:Vk\\w+|VK_[A-Z_]+|Vec2|Color|input|screen|time|pc|gl_\\w+)\\b)|(\\b\\w+(?=\\())");
     private static final int[] HUES={0xff8494a9,0xff9adcac,0xffc8a4ff,0xffffb780,0xff75d5d6,0xff88b9ff};
     private int[] lineStarts={0};
+    private int byteBudget=Protocol.LIMIT;
+    void sourceBudget(int bytes){byteBudget=bytes;}
+
+    // Never silently truncate a paste, including when it replaces a selection.
+    boolean accepts(CharSequence src,int start,int end,CharSequence dest,int from,int to){
+        int length=dest.length()-(to-from)+(end-start);
+        if(length>byteBudget)return false;
+        for(int i=start;i<end;i++)if(src.charAt(i)==0)return false;
+        // One UTF-16 unit needs at most three UTF-8 bytes. Avoid copying ordinary edits.
+        if(length<=byteBudget/3)return true;
+        String next=new StringBuilder(length).append(dest,0,from).append(src,start,end)
+            .append(dest,to,dest.length()).toString();
+        return next.getBytes(UTF_8).length<=byteBudget;
+    }
     private final Runnable paintLater=this::syntax;
     Runnable edited;
 
@@ -52,7 +67,12 @@ final class CodeEditor extends EditText {
         gutter.setTypeface(Typeface.MONOSPACE);
         gutter.setTextSize(getTextSize()*.85f);
         gutter.setTextAlign(Paint.Align.RIGHT);
-        setFilters(new InputFilter[]{new InputFilter.LengthFilter(262144)});
+        setFilters(new InputFilter[]{(src,start,end,dest,from,to)->{
+            if(accepts(src,start,end,dest,from,to))return null;
+            android.widget.Toast.makeText(context,"未更改 · 源码超出工程容量或含空字符",
+                android.widget.Toast.LENGTH_SHORT).show();
+            return dest.subSequence(from,to);
+        }});
         addTextChangedListener(new TextWatcher(){
             public void beforeTextChanged(CharSequence t,int s,int c,int a) {}
             public void onTextChanged(CharSequence t,int s,int b,int c) {}

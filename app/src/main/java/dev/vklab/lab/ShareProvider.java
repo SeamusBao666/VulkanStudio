@@ -9,23 +9,38 @@ import java.io.*;
 import java.util.*;
 
 public final class ShareProvider extends ContentProvider {
-    static final String AUTH="dev.vklab.lab.share";
+    private static String authority(Context c){return c.getPackageName()+".share";}
     private static final long DAY=86400000L;
     private static File directory(Context c){return new File(c.getCacheDir(),"outbox");}
 
+    interface Writer { void write(OutputStream out)throws IOException; }
     static Uri create(Context c,String name,byte[] content)throws IOException {
+        return create(c,name,out->out.write(content));
+    }
+    static Uri create(Context c,String name,Writer writer)throws IOException {
         File dir=directory(c);
         dir.mkdirs();
         File[] old=dir.listFiles();
         if(old!=null)for(File f:old)if(f.lastModified()<System.currentTimeMillis()-DAY)f.delete();
         String key=UUID.randomUUID()+"-"+name.replaceAll("[\\p{Cntrl}\\\\/:*?\"<>|]","_");
-        try(FileOutputStream out=new FileOutputStream(new File(dir,key))){out.write(content);}
-        return new Uri.Builder().scheme("content").authority(AUTH).appendPath(key).build();
+        File target=new File(dir,key);
+        try(OutputStream out=new BufferedOutputStream(new FileOutputStream(target))){
+            writer.write(out);
+        }catch(IOException|RuntimeException e){target.delete();throw e;}
+        return new Uri.Builder().scheme("content").authority(authority(c)).appendPath(key).build();
+    }
+    static Intent send(Uri uri,String name,String mime,String caption){
+        Intent send=new Intent(Intent.ACTION_SEND).setType(mime)
+            .putExtra(Intent.EXTRA_STREAM,uri).putExtra(Intent.EXTRA_TITLE,name)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        if(caption!=null)send.putExtra(Intent.EXTRA_TEXT,caption);
+        send.setClipData(ClipData.newRawUri(name,uri));
+        return send;
     }
     private File find(Uri uri){
         String key=uri.getLastPathSegment();
-        if(!AUTH.equals(uri.getAuthority())||uri.getPathSegments().size()!=1||key==null||
-            !key.matches("[0-9a-f-]{36}-[^/\\\\]+\\.(txt|vkstudio|png)"))return null;
+        if(!authority(getContext()).equals(uri.getAuthority())||uri.getPathSegments().size()!=1||key==null||
+            !key.matches("[0-9a-f-]{36}-[^/\\\\]+\\.(txt|vkstudio|png|zip|json)"))return null;
         File file=new File(directory(getContext()),key);
         return file.isFile() && file.lastModified()>System.currentTimeMillis()-DAY?file:null;
     }
@@ -33,6 +48,8 @@ public final class ShareProvider extends ContentProvider {
     @Override public String getType(Uri uri){
         String name=uri.getLastPathSegment();
         if(name!=null&&name.endsWith(".png"))return "image/png";
+        if(name!=null&&name.endsWith(".zip"))return "application/zip";
+        if(name!=null&&name.endsWith(".json"))return "application/json";
         return name!=null&&name.endsWith(".txt")?"text/plain":"application/octet-stream";
     }
     @Override public ParcelFileDescriptor openFile(Uri uri,String mode)throws FileNotFoundException {

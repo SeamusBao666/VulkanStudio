@@ -55,8 +55,17 @@ final class ConversationChecks {
             if(url.getPath().equals("/v1/models")){
                 return new ByteArrayInputStream("{\"models\":[{\"slug\":\"codex-qa\",\"visibility\":\"list\"}]}".getBytes(UTF_8));
             }
-            var tail=new ByteArrayInputStream(("data: {\"type\":\"response.output_text.delta\",\"delta\":\"answer-912\"}\n\n"+
-                "data: {\"type\":\"response.completed\"}\n\n").getBytes(UTF_8));
+            String end="data: {\"type\":\"response.output_text.delta\",\"delta\":\"answer-912\"}\n\n"+
+                "data: {\"type\":\"response.completed\"}\n\n";
+            if(data.toString("UTF-8").contains("qa-preview")){
+                var source=Protocol.obj("path","main.cpp","source","int main(){return 0;}");
+                var project=Protocol.obj("action","cpp","message","test preview","files",new JSONArray().put(source));
+                var text=Protocol.obj("type","output_text","text",project.toString());
+                var item=Protocol.obj("type","message","content",new JSONArray().put(text));
+                var response=Protocol.obj("status","completed","output",new JSONArray().put(item));
+                end="data: "+Protocol.obj("type","response.completed","response",response)+"\n\n";
+            }
+            var tail=new ByteArrayInputStream(end.getBytes(UTF_8));
             return new SequenceInputStream(new ByteArrayInputStream(HEAD.getBytes(UTF_8)),new InputStream(){
                 private void waitForReply()throws IOException{
                     try{
@@ -131,9 +140,42 @@ final class ConversationChecks {
         test.runOnMainSync(()->((AlertDialog)field("popup")).getButton(button).performClick());
         test.waitForIdleSync();
     }
+
+    private void workspaceChecks()throws Exception{
+        Mock previous=send("previous project question");
+        test.runOnMainSync(()->{
+            a.example("ondevice/hello","Other QA","");
+            a.ai();
+            check(((EditText)field("input")).length()==0,"foreign prompt copied to editor");
+        });
+        previous.gate.countDown();
+        answer();
+        test.press("当前工程提问");
+        Mock preview=send("qa-preview");
+        check(!preview.payload().has("历史问答"),"foreign history attached");
+        var ui=(StudioUi)StudioAiChecks.field(a,"ui");
+        test.runOnMainSync(()->{
+            a.codePage();
+            ui.editor.append("\n// changed since submit");
+            a.ai();
+        });
+        preview.gate.countDown();
+        await("visible preview",()->field("draft")!=null&&field("send")==null);
+        test.press("继续修改");
+        Mock followup=send("qa-preview again");
+        check(followup.payload().getString("工程上下文").contains("int main(){return 0;}"),"missing preview source");
+        followup.gate.countDown();
+        await("second preview",()->field("draft")!=null&&field("send")==null);
+        test.press("应用到编辑器");
+        dialog("取消",AlertDialog.BUTTON_NEGATIVE);
+        test.runOnMainSync(()->check(a.current().source().contains("changed since submit"),"overwrote local edit"));
+        report("PASS · cross-project prompt isolation, preview follow-up preserves the original revision and confirmation");
+    }
     // No secure lock on this AVD. Exercise the storage format with throwaway data and
     // a local test key, independently of the system prompt and production Keystore alias.
     private void sessionStorage()throws Exception{
+        check(ctx.checkSelfPermission(android.Manifest.permission.USE_BIOMETRIC)
+            ==android.content.pm.PackageManager.PERMISSION_GRANTED,"system authentication permission");
         var auth=new ChatGptAuth(ctx);
         test.fixtureLogin(ctx,false);
         boolean[] accepted={true};
@@ -372,6 +414,7 @@ final class ConversationChecks {
             check(shown[0],"interruption obscured");
             check(posts.size()==7&&"recover interrupted question".contentEquals(((EditText)field("input")).getText()),"restored prompt or replay");
             report("PASS · cancel offline, cut stream, restore local status and question after simulated sign-in, no POST replay");
+            workspaceChecks();
         }finally{
             network.set(null,real);
             shell("input keyevent KEYCODE_WAKEUP");

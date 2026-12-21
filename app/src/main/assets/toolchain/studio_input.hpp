@@ -12,6 +12,10 @@ using RateReader = unsigned (*)();
 inline RateReader rateReader = nullptr;
 inline unsigned target_fps() { return rateReader ? rateReader() : 60U; }
 
+// A slow frame is still a frame. Only reset animation timing on an actual resume.
+inline RateReader resumeReader = nullptr;
+inline unsigned resume_count() { return resumeReader ? resumeReader() : 0U; }
+
 struct WindowSize { int width, height; };
 struct Pointer {
     int id;
@@ -68,4 +72,7 @@ extern "C" __attribute__((used, visibility("default"))) inline void studio_bind_
 }
 extern "C" __attribute__((used, visibility("default"))) inline void studio_bind_rate(studio::RateReader reader) {
     studio::rateReader = reader;
+}
+extern "C" __attribute__((used, visibility("default"))) inline void studio_bind_resumes(studio::RateReader reader) {
+    studio::resumeReader = reader;
 }

@@ -26,10 +26,13 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 /** Run on a disposable emulator only. Never sign in or access an external provider during checks. */
 public final class StudioAiChecks extends Instrumentation {
     private boolean chat,slowChat,editorOnly,capabilitiesOnly,confirmationOnly;
-    private boolean exercise,treeOnly,windowOnly,framesOnly;
+    private boolean exercise,treeOnly,windowOnly,framesOnly,layoutOnly;
+    private String xrExercise;
     @Override public void onCreate(Bundle extras){
         super.onCreate(extras);
         String mode=extras==null?null:extras.getString("exercise");
+        if(mode!=null && Set.of("xr-sdk","vr-switch","vr-playback","xr-stick","xr-unavailable","vr-only",
+                "vr-plain","vr-events","xr","xr-flat","xr-edit").contains(mode))xrExercise=mode;
         confirmationOnly="confirmation".equals(mode);
         capabilitiesOnly="capabilities".equals(mode);
         editorOnly="editor".equals(mode);
@@ -38,6 +41,7 @@ public final class StudioAiChecks extends Instrumentation {
         treeOnly="tree".equals(mode);
         windowOnly="window".equals(mode);
         framesOnly="frames".equals(mode);
+        layoutOnly="layout".equals(mode);
         exercise=treeOnly||windowOnly||framesOnly||"true".equals(mode);
         start();
     }
@@ -151,6 +155,7 @@ public final class StudioAiChecks extends Instrumentation {
         // Opaque binary transport includes embedded zeros and bytes that are not UTF-8.
         for(String suffix:List.of("bin","ktx","ktx2"))tree.files.put("assets/raw/data."+suffix,"AP8AgA==");
         tree.check();
+        AiPackageChecks.run(tree);
         check(tree.folders.containsAll(Set.of("素材","素材/贴图","素材/空 目录","assets/组合","assets/raw","shaders")),"asset parents");
         check(!fixture.folders.contains("素材")&&!fixture.files.containsKey("shaders/sky-day.vert"),"independent copy");
         sameTree(tree,tree.copy(),"copy");
@@ -195,6 +200,17 @@ public final class StudioAiChecks extends Instrumentation {
         }
         JSONObject badFolders=fixture.shareData().put("folders",new org.json.JSONArray().put("src/../../escape"));
         invalid("JSON folder traversal",()->Project.read(badFolders.toString().getBytes(UTF_8)));
+        for(String bad:List.of(
+                "{\"files\":{\"main.cpp\":\"first\",\"main.cpp\":\"last\"}}",
+                "{\"files\":{\"main.cpp\":\"\"},\"files\":{\"main.cpp\":\"other\"}}",
+                "{\"files\":{\"main.cpp\":\"\"},\"name\":42}",
+                "{\"files\":{\"main.cpp\":\"\"},\"version\":1.5}",
+                "{\"files\":{\"main.cpp\":123}}",
+                "{\"files\":{\"main.cpp\":\"\"}} trailing")){
+            invalid("ambiguous project JSON",()->Project.read(bad.getBytes(UTF_8)));
+        }
+        sameTree(fixture,Project.read(fixture.shareData().put("extra",new JSONObject().put("x",true))
+            .toString().getBytes(UTF_8)),"unknown metadata");
         check(Project.read(zipWith("src/ok.hpp")).folders.contains("src"),"ZIP inferred parent");
         for(String bad:List.of("src/../bad.hpp","src//file.hpp","main.cpp/child.hpp","../empty/")){
             byte[] bytes=zipWith(bad);
@@ -209,6 +225,18 @@ public final class StudioAiChecks extends Instrumentation {
         Bundle status=new Bundle();
         try{
             Context ctx=getTargetContext();
+            if(layoutOnly){
+                verifyLayout(ctx);
+                status.putString("layout","PASS · sample cover, rail, editor, files, console, projects, examples, AI, rotation, fullscreen");
+                finish(Activity.RESULT_OK,status);
+                return;
+            }
+            if(xrExercise!=null){
+                verifyXr(ctx,xrExercise);
+                status.putString("xr","PASS · "+xrExercise);
+                finish(Activity.RESULT_OK,status);
+                return;
+            }
             if(confirmationOnly){
                 verifyConfirmation(ctx);
                 status.putString("confirmation","PASS · three choices, cancel, first run, repeat, edit, always, skip current, switch and Home");
@@ -217,7 +245,7 @@ public final class StudioAiChecks extends Instrumentation {
             }
             if(capabilitiesOnly){
                 verifyReport(ctx);
-                status.putString("capabilities","PASS · physical devices, features, queues, limits, heaps, extensions, rotation, copy and failure view");
+                status.putString("capabilities","PASS · Vulkan devices, OpenXR loader and unavailable runtime, rotation, tab-specific copy and failure view");
                 finish(Activity.RESULT_OK,status);
                 return;
             }
@@ -244,9 +272,14 @@ public final class StudioAiChecks extends Instrumentation {
             check(unused.onDevice()&&!unused.graphics(),"unused prototype and comment");
             String rules=SharePrompt.make(cube,true);
             check(rules.contains("vkstudio")&&!rules.contains("wasm32")&&!rules.contains("drawRect"),"rules");
+            check(rules.contains("studio_vr_enter")&&rules.contains("studio::enter_vr()")&&
+                  rules.contains("XrInstanceCreateInfoAndroidKHR"),"missing XR authoring guidance");
             var response=StudioAi.decode("{\"action\":\"cpp\",\"files\":[{\"path\":\"main.cpp\",\"source\":\"int main(){}\"}]}",rules);
             check(Project.from(response.project()).onDevice(),"AI program");
             reject("{\"action\":\"game\",\"files\":[]}",rules);
+            reject("{\"action\":\"cpp\",\"files\":[{\"path\":\"main.cpp\",\"source\":null}]}",rules);
+            reject("{\"action\":\"edit\",\"edits\":[{\"path\":\"main.cpp\",\"old\":\"studio_main\",\"new\":false}]}",rules);
+            reject("{\"action\":\"answer\",\"message\":{}}",rules);
             reject("{\"action\":\"cpp\",\"files\":[{\"path\":\"../bad\",\"source\":\"\"}]}",rules);
             reject("{\"action\":\"edit\",\"edits\":[{\"path\":\"bad\",\"old\":\"foo\",\"new\":\"\"}]}",rules);
             for(String name:new String[]{"../a.cpp","studio_assets.hpp","payload.so","a.png"}){
@@ -255,9 +288,10 @@ public final class StudioAiChecks extends Instrumentation {
                 try{invalid.check();throw new AssertionError("accepted "+name);}catch(IOException ok){}
             }
             Project tree=treeChecks(cube);
+            status.putString("external","PASS · verbatim prompt, selected ZIP contents, size fallback, checked edits and whole replies");
             status.putString("tree","PASS · nested paths, empty folders, image/model bytes, ZIP, JSON, conflicts");
             String[] rows=Project.asset(ctx,"examples.tsv").strip().split("\n");
-            check(rows.length==26,"catalog size");
+            check(rows.length==28,"catalog size");
             for(String row:rows){
                 String[] cols=row.split("\t");
                 Project p=Project.sample(ctx,"ondevice/"+cols[1],cols[0]).check();
@@ -267,7 +301,7 @@ public final class StudioAiChecks extends Instrumentation {
             }
             ResponseChecks.run();
             status.putString("responses","PASS · text, image, SSE, JSON and failure handling");
-            status.putString("catalog","PASS · 26 projects, JSON, ZIP, AI instructions, entry points, invalid files");
+            status.putString("catalog","PASS · "+rows.length+" projects, JSON, ZIP, AI instructions, entry points, invalid files");
             sendStatus(1,status);
             if(windowOnly)rows=Arrays.stream(rows).filter(s->s.contains("\ttouch\t")).toArray(String[]::new);
             if(framesOnly)rows=Arrays.stream(rows).filter(s->s.contains("\tcube\t")||s.contains("\tfullscreen\t")).toArray(String[]::new);
@@ -320,6 +354,9 @@ public final class StudioAiChecks extends Instrumentation {
     }
 
     private void inputEvent(long t,int action,int[] ids,float... positions){
+        inputEventAt(t,android.os.SystemClock.uptimeMillis(),action,ids,positions);
+    }
+    private void inputEventAt(long t,long at,int action,int[] ids,float... positions){
         var properties=new android.view.MotionEvent.PointerProperties[ids.length];
         var coords=new android.view.MotionEvent.PointerCoords[ids.length];
         for(int i=0;i<ids.length;i++){
@@ -328,15 +365,18 @@ public final class StudioAiChecks extends Instrumentation {
             var point=coords[i]=new android.view.MotionEvent.PointerCoords();
             point.x=positions[2*i];point.y=positions[2*i+1];point.size=.2f;point.pressure=1;
         }
-        var event=android.view.MotionEvent.obtain(t,android.os.SystemClock.uptimeMillis(),action,ids.length,
+        var event=android.view.MotionEvent.obtain(t,at,action,ids.length,
             properties,coords,0,0,1,1,0,0,android.view.InputDevice.SOURCE_TOUCHSCREEN,0);
         try{sendPointerSync(event);}finally{event.recycle();}
     }
     private String waitLog(StudioUi ui,String text)throws Exception{
+        return waitLog(ui,text,1);
+    }
+    private String waitLog(StudioUi ui,String text,int count)throws Exception{
         String[] log={""};
         for(int i=0;i<90;i++){
             runOnMainSync(()->log[0]=ui.console.getText().toString());
-            if(log[0].contains(text))return log[0];
+            if(log[0].split(java.util.regex.Pattern.quote(text),-1).length>count)return log[0];
             Thread.sleep(80);
         }
         throw new AssertionError(text+" missing: "+log[0].substring(Math.max(0,log[0].length()-400)));
@@ -372,9 +412,11 @@ public final class StudioAiChecks extends Instrumentation {
         Thread.sleep(150);
         inputEvent(t,1,new int[]{2},r,y-100);
         waitLog(ui,"release id=2");
-        t=android.os.SystemClock.uptimeMillis();
-        inputEvent(t,0,new int[]{5},l,y);
-        inputEvent(t,1,new int[]{5},l,y);
+        // A synchronous injection can block on the emulator for longer than a tap.
+        // Use a known gesture duration, independent of delivery latency.
+        t=android.os.SystemClock.uptimeMillis()-40;
+        inputEventAt(t,t,0,new int[]{5},l,y);
+        inputEventAt(t,t+40,1,new int[]{5},l,y);
         waitLog(ui,"tap id=5");
         t=android.os.SystemClock.uptimeMillis();
         inputEvent(t,0,new int[]{9},r,y);
@@ -385,11 +427,11 @@ public final class StudioAiChecks extends Instrumentation {
         t=android.os.SystemClock.uptimeMillis();
         inputEvent(t,0,new int[]{12},l,y);
         waitLog(ui,"id=12 ball=");
-        for(int id:new int[]{4,4}){
-            inputEvent(t,5|(1<<8),new int[]{12,id},l,y,r,y);
-            inputEvent(t,6|(1<<8),new int[]{12,id},l,y,r,y);
-            waitLog(ui,"tap id=4 ");
-            Thread.sleep(150);
+        for(int count=1;count<=2;count++){
+            long tap=Math.max(t,android.os.SystemClock.uptimeMillis()-40);
+            inputEventAt(t,tap,5|(1<<8),new int[]{12,4},l,y,r,y);
+            inputEventAt(t,tap+40,6|(1<<8),new int[]{12,4},l,y,r,y);
+            waitLog(ui,"tap id=4 ",count);
         }
         inputEvent(t,2,new int[]{12},l,y-60);
         String held=waitLog(ui,"tap id=4 ");
@@ -447,7 +489,451 @@ public final class StudioAiChecks extends Instrumentation {
         }
         image.recycle();
     }
-    private void press(String label)throws Exception{
+    void press(String label)throws Exception{
+        clickButton(label);
+        waitForIdleSync();
+    }
+    private static Button findAccept(android.view.View v){
+        if(v instanceof Button b && b.isShown() && "信任并运行".contentEquals(b.getText()))return b;
+        if(v instanceof android.view.ViewGroup g)for(int i=0;i<g.getChildCount();i++){
+            Button result=findAccept(g.getChildAt(i));
+            if(result!=null)return result;
+        }
+        return null;
+    }
+    // Explicitly limited to a disposable side-by-side build. No real workspace or account.
+    private static void checkXrLink(Context ctx,Project project,ElfEntry.Entry entry,boolean usesLoader)throws Exception{
+        var file=new LocalClang(ctx).build(project,s->android.util.Log.i("QA",s));
+        var entries=ElfEntry.read(file);
+        entries.remove(ElfEntry.Entry.VR_CONTEXT);
+        check(entries.equals(Set.of(entry)),"expected "+entry+", got "+entries);
+        String binary=new String(java.nio.file.Files.readAllBytes(file.toPath()),java.nio.charset.StandardCharsets.ISO_8859_1);
+        check(binary.contains("libopenxr_loader.so")==usesLoader,"unexpected loader linkage for "+entry);
+    }
+
+    private void verifyXr(Context ctx,String mode)throws Exception{
+        check(ctx.getPackageName().equals("dev.vklab.lab")&&!new ChatGptAuth(ctx).signedIn(),"requires signed-out Studio test device");
+        if(mode.equals("xr-sdk")){
+            var info=ctx.getPackageManager().getPackageInfo(ctx.getPackageName(),android.content.pm.PackageManager.GET_PERMISSIONS);
+            var permissions=Arrays.asList(info.requestedPermissions);
+            check(permissions.contains("android.permission.HAND_TRACKING")
+                && permissions.contains("com.picovr.permission.HAND_TRACKING"),"optional hand permissions");
+            // Compile from scratch without pulling any source from the sample.
+            Project raw=new Project("Direct","cpp",Map.of("main.cpp","#include \"entry.hpp\"\n","entry.hpp","""
+                #include <studio_vr.hpp>
+                #include <openxr/openxr.h>
+                extern "C" void studio_vr_enter(const StudioVrContext*){
+                    uint32_t n=0;
+                    xrEnumerateInstanceExtensionProperties(nullptr,0,&n,nullptr);
+                }
+                """)).check();
+            check(raw.xr(),"SDK header discovery");
+            checkXrLink(ctx,raw,ElfEntry.Entry.VR,true);
+            checkXrLink(ctx,new Project("Console","cpp",Map.of("main.cpp","""
+                #include <studio_vr.hpp>
+                #include <openxr/openxr.h>
+                int main(){return 0;}
+                """)),ElfEntry.Entry.CONSOLE,false);
+            checkXrLink(ctx,new Project("Saved","cpp",Map.of("main.cpp","""
+                #include <studio_xr.hpp>
+                extern "C" int studio_xr_main(const StudioXrContext*){return 0;}
+                """)),ElfEntry.Entry.LEGACY_XR,true);
+            return;
+        }
+        boolean stick=mode.equals("xr-stick");
+        boolean flat=stick||mode.equals("xr-flat"), edit=mode.equals("xr-edit"), events=mode.startsWith("vr-");
+        boolean only=mode.equals("vr-only"), plain=mode.equals("vr-plain"), unavailable=mode.equals("xr-unavailable");
+        Project sample=Project.sample(ctx,"ondevice/openxr","星环立方体").check();
+        check(sample.xr()&&sample.graphics(),"dual entry");
+        check(Project.read(sample.archive()).id().equals(sample.id()),"XR ZIP roundtrip");
+        boolean switching=mode.equals("vr-switch");
+        if(switching){
+            // Drive the unmodified preview and button on an AVD. Substitute only
+            // the scene callbacks, so this test needs no OpenXR implementation.
+            sample.files.put("main.cpp","""
+                #include <studio_vr.hpp>
+                #include "settings.hpp"
+                #include <cstdio>
+                extern "C" void studio_vr_enter(const StudioVrContext*){
+                    immersive.store(true);
+                    printf("switch open %d\\n",studio::vr_active());
+                }
+                extern "C" void studio_vr_exit(const StudioVrContext*){
+                    immersive.store(false);
+                    printf("switch closed\\n");
+                }
+                """);
+        }else if(events)sample=new Project("Lifecycle","cpp",Map.of("main.cpp","""
+            #include <studio_vr.hpp>
+            #include <atomic>
+            #include <unistd.h>
+            #include <cstdio>
+            struct ANativeWindow;
+            std::atomic<int> ticks{0};
+            int visits=0;
+            extern "C" int studio_main(ANativeWindow*){
+                printf("started once pid=%d\\n",getpid());
+                for(;;){++ticks;usleep(10000);}
+            }
+            extern "C" void studio_vr_enter(const StudioVrContext*){
+                printf("enter%d ticks=%d\\n",++visits,ticks.load());
+            }
+            extern "C" void studio_vr_exit(const StudioVrContext*){
+                printf("exit%d ticks=%d\\n",visits,ticks.load());
+            }
+            """)).check();
+        if(mode.equals("vr-playback")){
+            sample.files.put("main.cpp","""
+                #include <studio_vr.hpp>
+                #include <unistd.h>
+                #include <cstdio>
+                extern "C" void studio_vr_enter(const StudioVrContext* ctx){
+                    JNIEnv* env=ctx->env;
+                    jobject local=studio::vr_activity(env);
+                    jclass type=env->FindClass("android/app/Activity");
+                    if(local && env->IsSameObject(local,ctx->activity) && env->IsInstanceOf(local,type)
+                        && studio::java_vm()==ctx->vm) printf("Activity and VM valid\\n");
+                    env->DeleteLocalRef(local);env->DeleteLocalRef(type);
+                    for(int i=0;!ctx->stop_requested();++i){
+                        printf("XR tick %d\\n",i);
+                        usleep(50000);
+                    }
+                }
+                extern "C" void studio_vr_exit(const StudioVrContext*){printf("XR cleanup\\n");}
+                """);
+        }
+        if(only||plain){
+            String program=sample.source();
+            if(plain)program=program.substring(0,program.indexOf("extern \"C\" void studio_vr_enter"))
+                    +"\n#if 0\nvoid disabled(){xrCreateInstance(nullptr,nullptr);}\n#endif\n";
+            else program=program.substring(0,program.indexOf("extern \"C\" int studio_main"))+
+                program.substring(program.indexOf("extern \"C\" void studio_vr_enter")).replace("ticks.load()","++ticks");
+            sample.files.put("main.cpp",program);
+        }
+        if(!events&&!flat){
+            sample.files.put("main.cpp",exitAfterFrames(sample.source(),edit));
+            if(edit)sample.files.put("settings.hpp",sample.files.get("settings.hpp").replace("1.75f","2.50f"));
+        }
+        if(stick){
+            // No XR runtime on the AVD. Exercise the real window, shaders and input path.
+            String cpp=sample.files.get("preview.cpp").replace("#include \"scene.hpp\"",
+                "#include \"hands.hpp\"").replace("images,false);","images,false,w.gpu);")
+                .replace("bool panel=immersive.load();","static bool released=false; bool panel=!released;")
+                .replace("float buttonState=studio::vr_active()?2.f:1.f;",
+                         "float buttonState=panel?2.f:0.f;")
+                .replace("scene.draw(i,camera,swap.acquired,panel);","""
+                    static Walk walk;
+                    static bool dragged=false;
+                    if(stick.x>.5f){
+                        if(!dragged)printf("Test drag right\\n");
+                        dragged=true;
+                        walk.advance(stick,.01f,0,-1);
+                    }
+                    if(dragged&&!released&&stick.x==0&&drag.id<0){
+                        released=true;
+                        printf("Test released x=%.3f z=%.3f\\n",walk.x,walk.z);
+                    }
+                    Hands mock;
+                    if(!panel){
+                        XrHandJointLocationEXT joints[XR_HAND_JOINT_COUNT_EXT]{};
+                        for(auto& j:joints){
+                            j.locationFlags=XR_SPACE_LOCATION_POSITION_VALID_BIT;
+                            j.pose.position={-.14f,-.04f,-.45f};
+                            j.radius=.008f;
+                        }
+                        joints[1].pose.position.y=-.105f;
+                        for(int finger=0;finger<5;finger++){
+                            int start=finger==0?2:1+5*finger;
+                            for(int k=0;k<(finger==0?4:5);k++)
+                                joints[start+k].pose.position={-.14f+(2-finger)*(.018f+.003f*k),-.04f+.025f*k,-.45f};
+                        }
+                        mock.append(0,joints);
+                        for(auto& j:joints)j.pose.position.x*=-1;
+                        joints[5].pose.position=joints[10].pose.position;joints[5].pose.position.x-=.014f;
+                        mock.append(1,joints);
+                        camera.motion[0]=camera.motion[1]=0;
+                    }
+                    scene.draw(i,camera,swap.acquired,panel,&mock.bones);
+                    """);
+            sample.files.put("preview.cpp",cpp);
+        }
+        final Project prepared=sample;
+        StudioActivity a=(StudioActivity)startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        StudioUi ui=(StudioUi)field(a,"ui");
+        DeviceRunner runner=(DeviceRunner)field(a,"deviceRunner");
+        String[] log={""};
+        try{
+            awaitUi(()->a.foreground()&&ui.root.isShown(),"foreground");
+            if("x86_64".equals(android.os.Build.SUPPORTED_ABIS[0]))check(!ui.xrAvailable&&ui.vr.isShown(),"VR entry on phone");
+            if(mode.equals("xr-flat")){
+                var examples=(Examples)field(a,"examples");
+                var copy=sample.copy();
+                check(examples.preview(copy)==R.drawable.openxr_preview,"bundled star ring preview");
+                copy.files.put("main.frag",copy.files.get("main.frag")+"\n// custom scene");
+                check(examples.preview(copy)==0,"custom scene must not use stock screenshot");
+                check(sample.files.containsKey("exit.png")&&!sample.files.containsKey("openxr_preview.png"),
+                    "preview outside editable project");
+            }
+            if(unavailable){
+                check(!ui.xrAvailable,"requires AVD with no broker");
+                var callbacks=new Project("VR only","cpp",Map.of("main.cpp","""
+                    #include <studio_vr.hpp>
+                    extern "C" void studio_vr_enter(const StudioVrContext*){}
+                    """)).check();
+                runOnMainSync(()->runner.start(callbacks,"",r->{}));
+                awaitUi(()->!runner.active(),"callback-only check");
+                check(ui.console.getText().toString().contains("编译成功。此工程仅提供 VR 回调")
+                    &&"运行失败".contentEquals(ui.result.getText()),"distinguish missing runtime from compiler failure");
+            }
+            else if(!flat&&!events)check(ui.xrAvailable,"no broker");
+            if((events||unavailable)&&!ui.xrAvailable){
+                // Simulate only broker discovery. Use the actual button and Activity on the AVD.
+                var available=StudioUi.class.getDeclaredField("xrAvailable");
+                available.setAccessible(true);
+                available.setBoolean(ui,true);
+                runOnMainSync(ui::layout);
+                awaitUi(()->ui.vr.isShown()&&ui.vr.getWidth()>0,"visible VR toggle");
+            }
+            if(mode.equals("vr-playback")){
+                verifyVrPlayback(a,ui,runner,prepared);
+                return;
+            }
+            if(mode.equals("vr-events")){
+                check(ui.bar.indexOfChild(ui.vr)==ui.bar.indexOfChild(ui.run)+1,"VR after playback");
+                check(ui.expand.getParent()==ui.projectRow&&ui.projectRow.getParent()==
+                    (ui.tools.getParent()==ui.body?ui.bar:ui.monitor),"fullscreen action follows project controls");
+                runOnMainSync(ui.vr::performClick);
+                awaitUi(()->runner.inXr()&&!runner.active()&&visitReady(runner),"empty Activity");
+                check(ui.vr.isSelected()&&ui.fullVr.isSelected(),"empty VR highlight");
+                runOnMainSync(ui.vr::performClick);
+                awaitUi(()->!runner.inXr()&&!runner.active()&&a.foreground()&&!ui.vr.isSelected(),"empty exit");
+            }
+            // Supply only this bundled in-memory fixture. Never replace the editor draft or backup.
+            runOnMainSync(()->runner.start(prepared,"",r->{}));
+            awaitUi(()->ui.console.getText().toString().contains(only?"VR 回调已就绪":events&&!switching?"started once":"vkQueuePresentKHR=0")||!runner.active(),"program start");
+            check(runner.running(),"program stopped");
+            if(switching){
+                android.view.View screen=(android.view.View)field(runner,"screen");
+                Thread.sleep(350);
+                saveStick(ctx,runner,"button-off");
+                clickVrInGame(screen);
+                awaitUi(()->ui.vr.isSelected() && ui.console.getText().toString().contains("switch open 1"),"game enter");
+                // Android may detach the editor's Surface during an opaque test
+                // Activity. Capture the illuminated shader separately in xr-stick.
+                runOnMainSync(ui.vr::performClick);
+                awaitUi(()->!runner.inXr()&&a.foreground()&&ui.console.getText().toString().contains("switch closed"),"toolbar exit");
+                runOnMainSync(ui.vr::performClick);
+                awaitUi(()->ui.vr.isSelected() && ui.console.getText().toString().split("switch open 1",-1).length==3,"toolbar enter");
+                Thread.sleep(400);
+                clickVrInGame(screen);
+                awaitUi(()->!runner.inXr()&&a.foreground()&&!ui.vr.isSelected()
+                        &&ui.console.getText().toString().split("switch closed",-1).length==3,"game exit");
+                check(runner.running()&&!runner.paused(),"game switch interrupted playback");
+                return;
+            }
+            if(stick){
+                android.view.View screen=(android.view.View)field(runner,"screen");
+                Thread.sleep(350);
+                saveStick(ctx,runner,"neutral");
+                long start=android.os.SystemClock.uptimeMillis();
+                stickTouch(screen,start,0,.5f);
+                Thread.sleep(350);
+                stickTouch(screen,start,2,.76f);
+                awaitUi(()->ui.console.getText().toString().contains("Test drag right"),"joystick displacement");
+                Thread.sleep(350);
+                saveStick(ctx,runner,"right");
+                stickTouch(screen,start,1,.76f);
+                awaitUi(()->ui.console.getText().toString().contains("Test released x="),"joystick release");
+                Thread.sleep(600);
+                saveStick(ctx,runner,"hand-fixture");
+                return;
+            }
+            if(flat){
+                var pixels=new ArrayBlockingQueue<android.graphics.Bitmap>(1);
+                runOnMainSync(()->a.currentFrame(image->{if(image!=null)pixels.offer(image);}));
+                var shot=pixels.poll(5,TimeUnit.SECONDS);
+                check(shot!=null,"missing preview");
+                try(var stream=ctx.openFileOutput("xr-flat.png",Context.MODE_PRIVATE)){
+                    check(shot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,stream),"preview not saved");
+                }finally{shot.recycle();}
+                if(!ui.xrAvailable){
+                    clickVrInGame((android.view.View)field(runner,"screen"));
+                    press("知道了");
+                    check(runner.running()&&!runner.inXr()&&!runner.paused(),"VR guidance preserves 2D playback");
+                }
+                return;
+            }
+            var elf=new java.io.File(ctx.getFilesDir(),"native-build/libstudio_user.so");
+            var entries=ElfEntry.read(elf);
+            check(entries.contains(ElfEntry.Entry.VR)!=plain && entries.contains(ElfEntry.Entry.WINDOW)!=only,"exported events");
+            if(only){
+                runOnMainSync(runner::toggle);
+                awaitUi(runner::paused,"event-only pause");
+                runOnMainSync(runner::toggle);
+                awaitUi(()->!runner.paused(),"event-only resume");
+            }
+            if(events)check(!new String(java.nio.file.Files.readAllBytes(elf.toPath()),java.nio.charset.StandardCharsets.ISO_8859_1)
+                .contains("libopenxr_loader.so"),"hooks unexpectedly linked OpenXR");
+            for(int visit=1;visit<=2;visit++){
+                int round=visit;
+                boolean fullscreen=round==2&&mode.equals("vr-events");
+                if(fullscreen){
+                    runOnMainSync(ui.expand::performClick);
+                    awaitUi(()->ui.fullVr.isShown()&&ui.fullVr.getWidth()>0,"full VR");
+                    TextView stop=(TextView)field(ui,"fullStop");
+                    check(ui.fullVr.getX()>=ui.fullRun.getX()+ui.fullRun.getWidth()&&
+                        stop.getX()>=ui.fullVr.getX()+ui.fullVr.getWidth(),"full VR placement");
+                }
+                TextView toggle=fullscreen?ui.fullVr:ui.vr;
+                if(round==1&&events)saveBar(ctx,ui,"off");
+                runOnMainSync(()->{if(toggle.isShown())toggle.performClick();else runner.enterXr();});
+                if(events){
+                    if(plain)awaitUi(()->visitReady(runner),"plain Activity");
+                    else awaitUi(()->ui.console.getText().toString().contains("enter"+round+" ticks="),"enter callback");
+                    Thread.sleep(400);
+                    check(toggle.isSelected()&&toggle.isEnabled()&&ctx.getString(R.string.xr_leave)
+                        .contentEquals(toggle.getContentDescription()),"VR ready");
+                    if(round==1)saveBar(ctx,ui,"on");
+                    runOnMainSync(toggle::performClick);
+                }
+                awaitUi(()->!runner.inXr()&&a.foreground()&&ui.root.isShown(),"return to editor");
+                check(!ui.vr.isSelected()&&!ui.fullVr.isSelected()&&toggle.isEnabled()&&ctx.getString(R.string.xr_action)
+                    .contentEquals(toggle.getContentDescription()),"VR idle after exit");
+                if(fullscreen)runOnMainSync(ui.exit::performClick);
+                check(runner.running()&&!runner.paused(),"continuous program");
+                Thread.sleep(500);
+                runOnMainSync(()->log[0]=ui.console.getText().toString());
+                if(plain)check(!log[0].contains(" ticks="),"unexpected callback");
+                else if(events)check(log[0].contains("exit"+round+" ticks="),"exit callback");
+                else {
+                    if(unavailable){
+                        check(log[0].split("OpenXR unavailable",-1).length==round+1,"failure callback");
+                    }else{
+                        check(log[0].contains("xrEndFrame=0 stereo=1 distance="+(edit?"2.50":"1.75")),"stereo");
+                        check(log[0].split("stereo frames="+(edit?24:90),-1).length==round+1,"completed stereo visits");
+                    }
+                    var pixels=new ArrayBlockingQueue<android.graphics.Bitmap>(1);
+                    runOnMainSync(()->runner.snapshot(200,image->{if(image!=null)pixels.offer(image);}));
+                    var shot=pixels.poll(5,TimeUnit.SECONDS);
+                    check(shot!=null,"missing preview after VR");
+                    shot.recycle();
+                }
+            }
+            check(log[0].split("graphics uid=",-1).length==2,"program restarted");
+            if(plain)return;
+            if(unavailable){
+                check(log[0].split("VR exit t=",-1).length==3,"failed visits closed");return;
+            }
+            var values=java.util.regex.Pattern.compile(events?"ticks=(\\d+)":"VR (?:enter|exit) t=([\\d.]+)").matcher(log[0]);
+            float previous=-1;
+            int n=0;
+            while(values.find()){
+                float next=Float.parseFloat(values.group(1));
+                check(next>previous,"simulation stopped or reset");
+                previous=next;n++;
+            }
+            check(n==4,"two complete cycles");
+        }finally{
+            runOnMainSync(()->{log[0]=ui.console.getText().toString();runner.reset();a.finish();});
+            Bundle info=new Bundle();info.putString("output",log[0]);sendStatus(3,info);
+        }
+    }
+    private void verifyVrPlayback(StudioActivity a,StudioUi ui,DeviceRunner runner,Project fixture)throws Exception{
+        runOnMainSync(ui.vr::performClick);
+        awaitUi(()->ui.vr.isSelected()&&visitReady(runner),"empty first");
+        Object original=field(field(runner,"visit"),"activity");
+        runOnMainSync(()->runner.start(fixture,"",r->{}));
+        awaitUi(()->ui.console.getText().toString().contains("XR tick 4")||!runner.active(),"play while VR active");
+        check(runner.running()&&ui.console.getText().toString().contains("Activity and VM valid"),"VR context");
+        check(original==field(field(runner,"visit"),"activity"),"window reused on play");
+        runOnMainSync(ui.run::performClick);
+        awaitUi(runner::paused,"pause VR worker");
+        Thread.sleep(250);
+        int frozen=ui.console.length();
+        Thread.sleep(450);
+        check(frozen==ui.console.length()&&ui.vr.isSelected(),"VR ticking while paused");
+        runOnMainSync(ui.run::performClick);
+        awaitUi(()->!runner.paused()&&ui.console.length()>frozen,"resume VR worker");
+        runOnMainSync(ui.run::performClick);
+        awaitUi(runner::paused,"pause before leave");
+        runOnMainSync(ui.vr::performClick);
+        awaitUi(()->!runner.inXr()&&a.foreground()
+                &&ui.console.getText().toString().contains("XR cleanup"),"leave while paused");
+        check(runner.paused(),"leave resumed program");
+        runOnMainSync(ui.vr::performClick);
+        awaitUi(()->ui.vr.isSelected()&&visitReady(runner),"enter while paused");
+        Thread.sleep(400);
+        check(ui.console.getText().toString().split("Activity and VM valid",-1).length==2,"started while paused");
+        runOnMainSync(ui.run::performClick);
+        awaitUi(()->ui.console.getText().toString().split("Activity and VM valid",-1).length==3,"attach after resume");
+        Object beforeStop=field(field(runner,"visit"),"activity");
+        runOnMainSync(ui.stop::performClick);
+        awaitUi(()->!runner.active()&&runner.inXr()&&visitReady(runner)&&ui.vr.isSelected()
+                &&visitActivity(runner)!=beforeStop,"stop keeps VR");
+        int stopped=ui.console.length();
+        Thread.sleep(400);
+        check(stopped==ui.console.length(),"VR ticking after stop");
+        runOnMainSync(()->runner.start(fixture,"",r->{}));
+        awaitUi(()->ui.console.getText().toString().split("Activity and VM valid",-1).length==4,"new run in VR");
+        runOnMainSync(ui.vr::performClick);
+        awaitUi(()->!runner.inXr()&&runner.running(),"return from second run");
+    }
+
+    private void clickVrInGame(android.view.View view){
+        runOnMainSync(()->{
+            long now=android.os.SystemClock.uptimeMillis();
+            float side=Math.min(view.getWidth(),view.getHeight());
+            float x=view.getWidth()-.2167f*side, y=.1117f*side;
+            for(int action:new int[]{0,1}){
+                var e=android.view.MotionEvent.obtain(now,now,action,x,y,0);
+                try{view.dispatchTouchEvent(e);}finally{e.recycle();}
+            }
+        });
+    }
+    private void stickTouch(android.view.View view,long start,int action,float x){
+        runOnMainSync(()->{
+            var e=android.view.MotionEvent.obtain(start,android.os.SystemClock.uptimeMillis(),action,
+                    view.getWidth()*x,view.getHeight()*.32f,0);
+            try{view.dispatchTouchEvent(e);}finally{e.recycle();}
+        });
+    }
+    private void saveStick(Context ctx,DeviceRunner runner,String name)throws Exception{
+        var pixels=new ArrayBlockingQueue<android.graphics.Bitmap>(1);
+        runOnMainSync(()->runner.snapshot(1080,image->{if(image!=null)pixels.offer(image);}));
+        var bitmap=pixels.poll(5,TimeUnit.SECONDS);
+        check(bitmap!=null,"missing "+name);
+        try(var stream=ctx.openFileOutput("stick-"+name+".png",Context.MODE_PRIVATE)){
+            check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,stream),"save "+name);
+        }finally{bitmap.recycle();}
+    }
+    private void saveBar(Context ctx,StudioUi ui,String state)throws Exception{
+        var bar=ui.bar;
+        var bitmap=android.graphics.Bitmap.createBitmap(bar.getWidth(),bar.getHeight(),android.graphics.Bitmap.Config.ARGB_8888);
+        try(var stream=ctx.openFileOutput("vr-"+state+".png",Context.MODE_PRIVATE)){
+            runOnMainSync(()->bar.draw(new android.graphics.Canvas(bitmap)));
+            check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,stream),"save VR toolbar");
+        }finally{bitmap.recycle();}
+    }
+    private static boolean visitReady(DeviceRunner runner){
+        return visitActivity(runner)!=null;
+    }
+    private static Object visitActivity(DeviceRunner runner){
+        try{return field(field(runner,"visit"),"activity");}catch(Exception e){return null;}
+    }
+    private void awaitUi(java.util.function.BooleanSupplier check,String label)throws Exception{
+        boolean[] ready={false};
+        for(int n=0;n<600;n++){
+            runOnMainSync(()->ready[0]=check.getAsBoolean());
+            if(ready[0])return;
+            Thread.sleep(100);
+        }
+        throw new AssertionError("timeout: "+label);
+    }
+
+    private static String exitAfterFrames(String code,boolean edit){
+        return code.replace("if(host->stop_requested()","if((host->stop_requested() || frames>="+(edit?24:90)+")");
+    }
+    private void clickButton(String label)throws Exception{
         waitForIdleSync();
         for(int n=0;n<50;n++){
             var root=getUiAutomation().getRootInActiveWindow();
@@ -455,7 +941,6 @@ public final class StudioAiChecks extends Instrumentation {
                 for(var node:root.findAccessibilityNodeInfosByText(label)){
                     if(node.isVisibleToUser()&&node.isClickable()&&node.isEnabled()&&
                         node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)){
-                        waitForIdleSync();
                         return;
                     }
                 }
@@ -463,6 +948,81 @@ public final class StudioAiChecks extends Instrumentation {
             Thread.sleep(100);
         }
         throw new AssertionError("missing control "+label);
+    }
+
+    private void verifyLayout(Context ctx)throws Exception{
+        check("x86_64".equals(android.os.Build.SUPPORTED_ABIS[0])&&!new ChatGptAuth(ctx).signedIn(),"test AVD");
+        var automation=getUiAutomation();
+        var a=(StudioActivity)startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        var ui=(StudioUi)field(a,"ui");
+        try{
+            check(automation.setRotation(UiAutomation.ROTATION_FREEZE_0),"portrait");
+            awaitUi(()->!ui.wide&&a.foreground(),"initial portrait");
+            runOnMainSync(()->a.example("ondevice/openxr","星环立方体",""));
+            uiScreen("portrait-cover");
+            check(ui.canvas.getChildAt(0) instanceof ImageView image&&image.getDrawable()!=null
+                &&ui.vr.isShown()&&!ui.xrAvailable&&!a.deviceActive(),"offline cover and VR entry without runtime");
+            runOnMainSync(ui.vr::performClick);
+            press("知道了");
+            check(!a.deviceActive()&&!ui.vr.isSelected(),"unsupported VR did not start a program");
+            var panel=field(field(a,"assistant"),"codex");
+            runOnMainSync(a::ai);
+            press("外部 AI");
+            var input=(EditText)field(panel,"input");
+            var code=(CheckBox)field(panel,"code");
+            runOnMainSync(()->{input.setText("把星环的轨道改成紫色");input.setSelection(3);code.setChecked(true);});
+            uiScreen("portrait-ai");
+            press("分享给 AI");
+            press("JSON");
+            uiScreen("portrait-json");
+            check(automation.setRotation(UiAutomation.ROTATION_FREEZE_90),"landscape");
+            awaitUi(()->ui.wide&&ui.tools.getParent()==ui.body&&ui.canvas.getHeight()==ui.body.getHeight(),"rail");
+            uiScreen("wide-json");
+            press("取消");
+            uiScreen("wide-ai");
+            check(input.isShown()&&input.getSelectionStart()==3&&code.isChecked(),"AI draft preserved");
+            check(ui.projectRow.getParent()==ui.bar&&ui.body.getOrientation()==LinearLayout.HORIZONTAL
+                &&ui.tools.getOrientation()==LinearLayout.VERTICAL,"landscape toolbar");
+            check(ui.canvas.getWidth()>0&&ui.canvas.getWidth()<ui.body.getWidth()/2,"landscape preview width");
+            press("导入回复");
+            uiScreen("wide-reply");
+            press("取消");
+            runOnMainSync(a::projects);uiScreen("wide-projects");
+            runOnMainSync(a::samples);uiScreen("wide-samples");
+            press("#OpenXR");
+            var filtered=getUiAutomation().getRootInActiveWindow();
+            check(!filtered.findAccessibilityNodeInfosByText("编辑标签 星环立方体").isEmpty()
+                &&filtered.findAccessibilityNodeInfosByText("漫画爆破").isEmpty(),"OpenXR filter");
+            press("#小游戏");
+            check(!getUiAutomation().getRootInActiveWindow().findAccessibilityNodeInfosByText("霓虹弹球").isEmpty(),
+                "switch sample categories");
+            press("全部");
+            runOnMainSync(a::codePage);uiScreen("wide-code");
+            runOnMainSync(a::files);uiScreen("wide-files");
+            check(ui.explorer.visible(),"landscape drawer");
+            runOnMainSync(()->{ui.explorer.close();a.openConsole();});
+            uiScreen("wide-console");
+            check(ui.terminal.isShown()&&ui.terminal.getHeight()>0,"landscape console");
+            runOnMainSync(()->{ui.setConsolePage(false);ui.setCollapsed(true);a.ai();});
+            uiScreen("wide-collapsed");
+            check(!ui.viewport.isShown()&&input.isShown()&&ui.monitor.getWidth()==0,"collapsed preview");
+            runOnMainSync(()->{ui.setCollapsed(false);a.full(true);});
+            uiScreen("wide-full");
+            check(!ui.tools.isShown()&&ui.exit.isShown()&&ui.fullVr.isShown()
+                &&ui.canvas.getWidth()==ui.body.getWidth(),"landscape fullscreen");
+            runOnMainSync(ui.fullVr::performClick);
+            press("知道了");
+            check(ui.full&&!ui.fullVr.isSelected(),"unsupported VR stays in fullscreen");
+            runOnMainSync(()->a.full(false));
+            check(automation.setRotation(UiAutomation.ROTATION_FREEZE_0),"back to portrait");
+            awaitUi(()->!ui.wide&&ui.tools.getParent()==ui.main&&ui.projectRow.getParent()==ui.monitor,"bottom navigation");
+            uiScreen("portrait-restored");
+            check(ui.tools.getOrientation()==LinearLayout.HORIZONTAL&&input.isShown()&&code.isChecked()
+                &&input.getText().toString().equals("把星环的轨道改成紫色"),"restored AI editor");
+        }finally{
+            automation.setRotation(UiAutomation.ROTATION_FREEZE_0);
+            runOnMainSync(a::finish);
+        }
     }
 
     private void verifyConfirmation(Context ctx)throws Exception{
@@ -616,7 +1176,17 @@ public final class StudioAiChecks extends Instrumentation {
         for(String label:List.of("设备 API","VK_KHR_swapchain","功能支持","编号\t数量\t能力\t标志",
             "计算工作组总调用数","编号\t容量\t位置\t可见类型","VK_KHR_android_surface","VK_LAYER_KHRONOS_validation"))
             check(copied[0].contains(label),"report copy "+label);
+        press("OpenXR");
+        awaitUi(()->dialog[0].getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled(),"XR query");
+        runOnMainSync(()->dialog[0].getButton(AlertDialog.BUTTON_NEUTRAL).performClick());
+        check(copied[0].startsWith("设备兼容性 · OpenXR")&&copied[0].contains("OpenXR 头文件")
+            &&copied[0].contains("Android 加载器")&&copied[0].contains("手部追踪")&&copied[0].contains("未检测到"),
+            "OpenXR report on phone: "+copied[0]);
+        uiScreen("openxr-device");
+        press("Vulkan");
         runOnMainSync(()->{
+            dialog[0].getButton(AlertDialog.BUTTON_NEUTRAL).performClick();
+            check(copied[0].equals(report[0].plain()),"Vulkan copy restored");
             dialog[0].dismiss();
             report[0]=new CapabilityReport(a,ui,Protocol.obj("error","probe failed"));
         });
@@ -628,6 +1198,32 @@ public final class StudioAiChecks extends Instrumentation {
         waitForIdleSync();
         StudioUi ui=(StudioUi)field(a,"ui");
         CodeEditor editor=ui.editor;
+        runOnMainSync(()->{
+            a.example("ondevice/cube","QA full","");
+            a.full(true);
+            a.example("ondevice/input","QA input","");
+            check(!ui.full&&ui.workspace.isShown(),"console project hidden by former fullscreen");
+            Project modified=a.current().copy();
+            modified.files.put("helper.hpp","");
+            check(a.modify(modified,Project.ENTRY)&&"输入 •".contentEquals(ui.stdin.getText()),
+                "file operations should not hide existing stdin");
+        });
+        Project nearLimit=new Project("Editor limit","cpp",Map.of("main.cpp","abc",
+            "other.cpp","x".repeat(Protocol.LIMIT-6),"mesh.bin",BOX)).check();
+        runOnMainSync(()->{
+            a.open(nearLimit);
+            editor.append("中");
+            check("abc中".contentEquals(editor.getText()),"UTF-8 byte budget at limit");
+            editor.append("x");
+            editor.getText().replace(0,2,"中");
+            check("abc中".contentEquals(editor.getText()),"oversize edit must not truncate a selection");
+            editor.getText().replace(0,3,"文");
+            check("文中".contentEquals(editor.getText()),"same-size replacement at limit");
+            a.select("other.cpp");
+            check(editor.length()==Protocol.LIMIT-6,"budget updated for next tab");
+            a.select("main.cpp");
+            check("文中".contentEquals(editor.getText()),"tab round trip at limit");
+        });
         String fixtureName="Ed-"+java.util.UUID.randomUUID();
         Project fixture=Project.sample(ctx,"ondevice/cube",fixtureName);
         check(!a.getFileStreamPath(fixture.key()).exists(),"fixture collision");
@@ -834,14 +1430,10 @@ public final class StudioAiChecks extends Instrumentation {
                 }
                 a.runCurrent();
             });
-            waitForIdleSync();
-            Thread.sleep(400);
+            // The running indicator keeps invalidating the view. Wait for the actual
+            // program result below, not for a continuously drawing UI to become idle.
+            clickButton("信任并运行");
             long t=android.os.SystemClock.uptimeMillis();
-            for(int action:new int[]{0,1}){
-                android.view.MotionEvent e=android.view.MotionEvent.obtain(t,android.os.SystemClock.uptimeMillis(),action,890,1425,0);
-                e.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
-                sendPointerSync(e);e.recycle();
-            }
             long end=t+30000;
             String[] output={""};
             boolean[] done={false};
@@ -850,7 +1442,9 @@ public final class StudioAiChecks extends Instrumentation {
                 Thread.sleep(130);
                 runOnMainSync(()->{
                     output[0]=ui.console.getText().toString();
-                    done[0]=!a.deviceActive();
+                    // A queued dialog click can arrive after the first poll. Only an
+                    // actual terminal result means this particular run has ended.
+                    done[0]=!a.deviceActive()&&a.report().has("exitCode");
                     presented[0]=output[0].contains("vkQueuePresentKHR=0");
                 });
             }while(!done[0]&&!presented[0]&&android.os.SystemClock.uptimeMillis()<end);
@@ -867,8 +1461,10 @@ public final class StudioAiChecks extends Instrumentation {
                 var auth=new ChatGptAuth(ctx);
                 check(auth.signedIn()&&auth.temporary()&&"test-login".equals(auth.accessToken()),"login lost during execution");
                 check(!new java.io.File(ctx.getNoBackupFilesDir(),"chatgpt.session").exists(),"credential file retained");
-                verifyWindow(a,ui,folder);
-                fixtureLogin(a,true);
+                try{
+                    verifyWindow(a,ui,folder);
+                    fixtureLogin(a,true);
+                }finally{if(auth.signedIn())auth.deleteAccount();}
                 Bundle session=new Bundle();
                 session.putString("session","PASS · local signed-in fixture, no disk token during run, rotation in RAM, model picker + high, sign out");
                 sendStatus(4,session);

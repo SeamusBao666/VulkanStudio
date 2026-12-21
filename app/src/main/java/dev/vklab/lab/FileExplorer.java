@@ -251,22 +251,19 @@ final class FileExplorer {
     }
     private void prompt(String title,String initial,Function<String,String> apply){
         Project target=project;
-        LinearLayout box=ui.box(true,PANEL);ui.pad(box,18,6,18,2);
         EditText text=new EditText(a);
         text.setSingleLine();text.setTextSize(15);
         text.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS|
                           InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
         text.setText(initial);text.setSelection(initial.lastIndexOf('/')+1,initial.length());
-        box.addView(text,ui.params(ui.match,48));
-        box.addView(ui.label("路径从工程根目录开始，用 / 分层",12,MUTED,false),ui.params(ui.match,30));
-        AlertDialog d=new AlertDialog.Builder(a).setTitle(title).setView(box)
+        AlertDialog d=ui.editDialog(title,text,text,"路径从工程根目录开始，用 / 分层")
             .setNegativeButton("取消",null).setPositiveButton("确定",null).create();
         d.setOnShowListener(ignored->d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             if(target!=project){d.dismiss();return;}
             String error=apply.apply(text.getText().toString().trim());
             if(error!=null)text.setError(error);else d.dismiss();
         }));
-        d.show();text.requestFocus();
+        ui.showEditor(d);text.requestFocus();
     }
     private boolean taken(String path){return project.folders.contains(path)||project.files.containsKey(path);}
     private void create(String dir,boolean folder){

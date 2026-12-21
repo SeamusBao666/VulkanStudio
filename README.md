@@ -1,28 +1,112 @@
 # Vulkan Studio
 
-设备端 AI 写代码 → 本机编译 → 运行 C++17 与 Vulkan，形成不依赖电脑编译环境的开发闭环。本分支为 **0.9.2-vibelab-preview**：尝试在 PICO 上发布，最低 Android 15（API 35），尚未完成 PICO 真机运行验证。在线 AI 需网络和账号，生成代码需用户确认应用并手动运行。提供 26 个原生示例。打开「纹理立方体」，可以直接读写网格数据、着色器和录制绘制命令的 C++，再点「运行」观察变化。首次运行会解压 SDK。安装完成后，编译和运行可以离线进行。
+设备端 AI 写代码 → 本机编译 → 运行 C++17、Vulkan 与 OpenXR，形成不依赖电脑编译环境的开发闭环。本分支 **0.10.10-vibelab-preview** 同步公开 main 的 0.10.10 功能，最低 Android 15（API 35），提供相同的 28 个示例。在线 AI 需要网络与账号，生成代码由用户确认后手动运行。本次发布分支的 PICO 真机兼容尚待验证。「星环立方体」和「轰！· 漫画爆破」排在前两位。首次运行会解压 SDK。安装完成后，编译和运行可以离线进行。
+
+Studio 提供编译器、SDK、Android 窗口和运行控制。开发者和 AI 都可以从空工程写原生代码，自行管理 Vulkan 和 OpenXR 的初始化、渲染循环、输入与资源回收。每个内置示例都提供可编辑的完整工程。
+
+## 轰！· 漫画爆破
+
+从「示例」打开 [轰！· 漫画爆破](native/OnDevice/comic) 并运行。点击引爆粒子，长按慢放，拖动旋转视角。爆炸的时间轴、网格、着色器和纹理都在工程里，手机与头显的平面窗口均可运行。
+
+## 在头显上开发 OpenXR
+
+在手机上打开「示例 → #OpenXR → 星环立方体」，点「运行」可预览平面场景。工具栏、全屏和运行画面中都能看到 VR 入口。没有检测到系统 OpenXR 运行时入口时，点 VR 会显示头显体验说明和「查看 OpenXR 能力」，平面预览继续运行。
+
+在支持 OpenXR 的头显上，「运行」编译并启动工程。顶部播放／暂停按钮右侧的「VR」用来开关专用 Activity。灰色表示未进入，紫色亮点和环绕光效表示窗口已就绪。再次点击或按返回关闭 VR。帧率、全屏和收起属于平面预览窗口，进入全屏后也可使用浮动的 VR 按钮。即使没有运行工程、没有写回调，也可以开关这个窗口。此时没有 OpenXR 帧，能否看见普通 Android 窗口取决于头显系统。进出窗口不会触发编译、切换工程、暂停或重新启动主循环。
+
+### 游戏内开关
+
+平面图形工程可以把开关放进自己的 UI。它和工具栏共用一个 VR 窗口。调用是异步的，在点击事件里请求一次，用实际状态绘制按钮。`studio::vr_available()` 表示能否发现系统运行时入口。它返回 `false` 时仍可调用 `studio::enter_vr()` 显示使用说明。示例见 [preview.cpp](native/OnDevice/openxr/preview.cpp) 和 [vr_button.frag](native/OnDevice/openxr/vr_button.frag)。
+
+```cpp
+#include <studio_vr.hpp>
+
+void onVrButtonClicked() {
+    if (studio::vr_active()) studio::exit_vr();
+    else studio::enter_vr();
+}
+```
+
+### 窗口回调与播放
+
+在 [studio_vr.hpp](app/src/main/assets/toolchain/studio_vr.hpp) 中声明了两个可选回调。可以只写其中一个，也可以两个都不写。下面的代码可以直接加入已有的 `studio_main` 工程，不依赖 OpenXR。
+
+```cpp
+#include <studio_vr.hpp>
+#include <atomic>
+
+std::atomic<bool> inVr{false};
+extern "C" void studio_vr_enter(const StudioVrContext*) { inVr.store(true); }
+extern "C" void studio_vr_exit(const StudioVrContext*)  { inVr.store(false); }
+```
+
+- 保留 `mode="cpp"`。窗口主循环和回调在同一图形进程的不同线程运行，共享同一份全局状态。两个回调在同一工作线程依次执行，进入回调返回后仍可留在 VR。长循环要检查 `host->stop_requested()` 并及时返回，退出回调才能继续。调用 `host->request_exit()` 可主动关闭窗口。`host->activity` 只在本次访问期间有效，退出回调返回前应释放资源并结束引用它的线程。
+- `host->vm` 和 `host->activity` 可传给 `XrInstanceCreateInfoAndroidKHR`。`host->env` 只用于收到回调的线程。其他图形工程线程可通过 `studio::java_vm()` 获取 VM，附加线程后用 `studio::vr_activity(env)` 获取当前窗口的局部引用。检查空值，用完调用 `DeleteLocalRef`。不要把旧窗口的引用留到下一次访问。
+- 工程暂停时，Studio 在项目代码的检查点暂停执行。关闭窗口时允许 VR 回调完成清理。暂停期间开窗会等到继续运行才派发进入事件。终止会结束运行进程，若 VR 仍开着，Studio 尝试重建空窗口。重新运行时应获取新的 Activity 实例。
+- 只有回调的工程也可点「运行」先加载。普通控制台 `main()` 始终使用隔离进程。图形进程与应用共享 UID，能访问文件和网络，只运行可信工程。未发现标准 OpenXR Broker 或服务时，双模式工程仍可平面运行。仅有 VR 回调的工程可以编译，运行时会提示需要头显。
+
+### 星环立方体
+
+打开「星环立方体」时，视窗先显示随包示例的平面渲染截图。点「运行」后可与场景交互。截图仅用于内容与随包示例一致的工程，不加入工程文件。已保存的副本保留原代码，升级应用不会替换副本。可从画面右上角的头显按钮进入，用顶部 VR 按钮退出，也可以反过来。两个按钮在窗口打开时都会变成紫色。
+
+- 在 2D 画面拖动橙色摇杆，沿头部朝向在水平面上平移，松手停止。可在 [settings.hpp](native/OnDevice/openxr/settings.hpp) 修改速度。窗口能否同时显示和接收触摸取决于头显系统。
+- [hands.hpp](native/OnDevice/openxr/hands.hpp) 按需启用标准 `XR_EXT_hand_tracking`，仅绘制有效关节。左手青绿，右手紫色，拇指和食指捏合会显示金色。追踪不可用时保留双目和摇杆。
+- 通用 APK 同时声明 [Android XR](https://developer.android.com/develop/xr/permissions) 的 `android.permission.HAND_TRACKING` 和 [PICO](https://developer.picoxr.com/zh/document/spatial-sdk/hand-tracking/) 的 `com.picovr.permission.HAND_TRACKING`。声明本身不会授予权限。Studio 和星环不会自动弹出授权请求。工程需要手部数据时，可通过 Activity 的 JNI 接口查询系统支持的权限，按需调用 `checkSelfPermission` 和 `requestPermissions`。系统是否提供手部数据取决于设备能力、授权和当前追踪状态。检查 `xrLocateHandJointsEXT` 的返回值及 `isActive`，再检查各关节的位置有效位。
+- [进入回调](native/OnDevice/openxr/main.cpp) 调用工程自己的 [xr_device.hpp](native/OnDevice/openxr/xr_device.hpp) 初始化 Khronos Loader。工程直接调用 `xrEndFrame`，可在 [exit_panel.hpp](native/OnDevice/openxr/exit_panel.hpp) 修改低头退出层。低头约 20° 对准按钮 1.5 秒可退出，移开取消。其他工程不会自动插入图层。旧工程若显式包含 `studio_xr.hpp` 仍可初始化 Loader，旧的面板参数不再改变帧提交，可使用 VR 按钮或返回键退出。
+- [示例](native/OnDevice/openxr/xr_device.hpp) 使用 `XR_KHR_android_create_instance` 和 `XR_KHR_vulkan_enable2` 创建实例、Vulkan 设备与会话。`XR_SESSION_STATE_STOPPING` 也可能来自短暂的焦点切换。示例调用 `xrEndSession` 后保留窗口并继续轮询，在 `READY` 恢复绘制。OpenXR 的 `xrRequestExitSession()` 请求结束会话，Studio 的 `host->request_exit()` 请求关闭本次 VR 窗口。
+
+### 真机日志
+
+`adb -s <序列号> logcat -s VS` 可同时查看编辑器和运行进程。标签 `[C]` 表示编译，`[O]` 表示标准输出，`[E]` 表示标准错误流，`[S]` 表示运行状态，`[XR]` 表示 VR 窗口状态。输出流只能说明消息来源。排查时结合 API 返回值、帧计数与生命周期，分别验证工程源码、Studio 框架和系统运行时。不要向控制台写入密钥或令牌。
+
+### 构建与复核
+
+Gradle 从 Maven Central 获取 Khronos `org.khronos.openxr:openxr_loader_for_android:1.1.65`，校验 AAR 摘要；端侧 SDK 已在本地预生成并核对来自同一个 AAR 的官方头文件。本分支不使用本机 AAR 路径覆盖，云端构建只依赖公开 Maven 仓库。参见 [OpenXR 许可](licenses/OpenXR.txt) 和 [Khronos hello_xr](https://github.com/KhronosGroup/OpenXR-SDK-Source/tree/release-1.1.65/src/tests/hello_xr)。
+
+手机和头显安装同一个 `dev.vklab.lab` APK。用 `gradlew.bat :app:assembleDebug` 构建，启动时自动检测 OpenXR。
+
+自动化测试仅在未登录的测试设备上安装配套的 Android 测试包。执行 `adb -s <序列号> shell am instrument -w -e exercise vr-events dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks` 检查空窗口、无 OpenXR 回调与主循环计数。在 Android 模拟器上用 `xr-sdk` 检查手部权限声明、从空工程直接链接标准 OpenXR、仅包含头文件及旧工程兼容性，用 `vr-switch` 检查画内与顶部开关交替操作，`vr-playback` 检查暂停、恢复、终止与 JNI 上下文，`xr-stick` 检查摇杆和模拟关节，`xr-flat` 检查平面显示，`xr-unavailable` 检查无运行时的回退。佩戴头显时用 `xr` 连续进入两次，每次 90 帧，或用 `xr-edit` 修改试验副本的距离后每次运行 24 帧。帧数上限只写入内存里的测试副本。
+
+## 0.9.4 更新
+
+在「AI → 外部 AI」点「分享给 AI」可选 ZIP、JSON、纯文本或图文，点「导入回复」可粘贴回复或选择文件。详见[外部 AI 创作与回传](#外部-ai-创作与回传)。
+
+## 0.9.3 更新
+
+- 工程按 UTF-8 字节数计算源码容量。粘贴或替换会使工程超出 256 KiB 时，编辑器保留原文并提示。导入时会拒绝重复的文件路径和类型错误的工程字段。
+- 等待 AI 回复时可以切换工程。原提问只在同名工程恢复，其他工程收到回复时会标明来源。基于预览多次修改后，如果编辑器里的代码已变化，应用预览前仍会询问。
+- 「保持登录」补齐了系统认证权限。工程和偏好不参与应用自动备份或设备迁移，换机前请先导出工程。
+- 持续绘制的示例在低帧率下仍会推进动画。向其他设备分享这些新版示例时，接收方需要 0.9.3 或更新版本。已有存档保持原样。
 
 ## 代码和运行
 
-图形视窗固定在上方，底部的「工程」「示例」「代码」「AI」切换下方内容。切页不打断绘制。横屏时工程名与运行按钮合为一行，AI 操作区和输入区并排。
+竖屏时上方是图形视窗，下方是工作区。用底部的「工程」「示例」「代码」「AI」切换页面，切页不打断绘制。
 
-右上角「⋮」可查看「关于 Vulkan Studio」和「设备兼容性」。兼容性按设备列出 API、驱动、功能支持、队列族、主要上限和内存堆，底部列出实例与常用扩展。点「复制报告」可复制全部表格。结果来自驱动的只读查询，未创建窗口测试呈现。点「工程 → 运行前确认」设置何时弹出提示。点控制台的错误摘要打开本次诊断。代码页默认只显示当前文件，打开工程时从 `main.cpp` 开始。点代码栏左侧文件夹图标，从左下方展开目录。点源码文件、空白遮罩或返回键关闭，编辑器占满整行。拖动代码右侧滑块可跳到长文件任意位置，拖动时显示当前行号。点放大镜可在「当前文件」里查找和替换一处，或选「整个工程」查找目录、文件路径和所有文本文件里的内容。搜索不区分大小写，包含还没保存的编辑，跳过二进制内容。点结果可直接定位，右侧还有控制台、撤销、重做和保存。左右箭头分别撤销和重做当前文件的编辑。选择文件夹后点「＋」导入多个文件或新建目录。长按条目可改名、移动或删除。移动资源后需同步更新引用路径和 C++ 资源名。
+横屏可用宽度达到 560 dp 时，导航移到最左侧，图形视窗和工作区左右并排，工程名和运行按钮合为一行。点「收起」可把视窗空间留给工作区，点「展开」恢复。宽度足够时，工程管理、示例筛选、搜索替换和 AI 页也会分栏。横屏输入时临时隐藏顶栏和导航，收起键盘后自动恢复。窄窗口沿用上下布局。
+
+打开「⋮ → 设备兼容性」可切换 Vulkan 和 OpenXR，点「复制报告」复制当前页。也可以从「关于 Vulkan Studio → OpenXR 能力」直达检测页。
+
+- Vulkan 页列出 API、驱动、功能支持、队列族、主要上限、内存堆、实例与常用扩展。
+- OpenXR 页分别显示系统入口、随包 SDK 和加载器、运行时状态及手部追踪权限。运行时允许查询时，还会列出运行时名称与版本、头显、双目视图、推荐分辨率、追踪和扩展。检测仅创建临时实例，不启动 VR 会话或申请权限。未检测到运行时或未能完成查询时，会说明原因。真实双目显示和追踪仍需运行工程验证。
+
+点「工程 → 运行前确认」设置何时弹出提示。点控制台的错误摘要打开本次诊断。代码页默认只显示当前文件，打开工程时从 `main.cpp` 开始。点代码栏左侧文件夹图标，从左下方展开目录。点源码文件、空白遮罩或返回键关闭，编辑器占满整行。拖动代码右侧滑块可跳到长文件任意位置，拖动时显示当前行号。点放大镜可在「当前文件」里查找和替换一处，或选「整个工程」查找目录、文件路径和所有文本文件里的内容。搜索不区分大小写，包含还没保存的编辑，跳过二进制内容。点结果可直接定位，右侧还有控制台、撤销、重做和保存。左右箭头分别撤销和重做当前文件的编辑。选择文件夹后点「＋」导入多个文件或新建目录。长按条目可改名、移动或删除。移动资源后需同步更新引用路径和 C++ 资源名。
 
 - PNG/JPEG 可预览。GLB、glTF、BIN、KTX 和 KTX2 可查看路径和大小、替换文件、复制 C++ 资源名，暂不提供三维预览。
 - 「运行」编译当前工程，紫色边光表示编译，绿色边光表示正在运行，旁边显示实际运行时长。点「暂停」保留状态，点「继续」恢复，点方形按钮结束当前进程。切后台或收起图形视窗时自动请求暂停，回到前台手动继续。修改代码、切换工程、系统回收进程或失去绘图表面会结束本次执行。
 - 点视窗标题栏或全屏左上角的 FPS 按钮，选择 30、60、90、120 FPS 或跟随屏幕刷新率。默认 60，自动记住上次选择。运行中可以直接切换。「提交 FPS」按工程调用 `studio::frame_presented()` 的次数统计，实际屏幕显示帧率可能更低。没有上报的旧工程只显示运行时间。
-- 21 个连续绘制示例会在自己的 C++ 循环中读取目标值。静态三角形在首次显示和窗口尺寸变化时绘制。旧工程不会被改写。自写或已有工程可包含 `studio_input.hpp` 或 `studio_assets.hpp`，每帧读取 `studio::target_fps()` 得到正整数，跟随模式返回屏幕刷新率的近似整数。建议使用单调时钟，按目标间隔累加下一帧的时间，避免逐帧累积睡眠误差。应用不拦截 Vulkan 调用，也不替工程驱动渲染循环。
+- 连续绘制的示例会在自己的 C++ 循环中读取目标值。静态三角形在首次显示和窗口尺寸变化时绘制。旧工程不会被改写。自写或已有工程可包含 `studio_input.hpp` 或 `studio_assets.hpp`，每帧读取 `studio::target_fps()` 得到正整数，跟随模式返回屏幕刷新率的近似整数。建议使用单调时钟，按目标间隔累加下一帧的时间，避免逐帧累积睡眠误差。应用不拦截 Vulkan 调用，也不替工程驱动渲染循环。
 - 在控制台点「清空日志」，可清除旧输出、诊断和 AI 页的日志勾选。程序继续运行，后续输出从空白控制台开始。即使程序已达到一轮 65,536 个字符的转发上限，清空后也能继续接收新输出。此前已截断的部分不会补发。
 - 执行期间保持屏幕常亮，前台不设运行时限。编译与进程启动仍有超时保护。程序可自行退出，结束时能保留最后画面。已有工程里的时间限制仍由自身代码决定。
 - 暂停通过 Clang 在工程代码中插入的检查点实现，不改写 Vulkan API。外部库、阻塞调用和已提交的 GPU 任务可能继续到返回。程序使用的系统时钟仍会前进，持续运行时请控制帧率。
+- 图形程序每次从暂停恢复，`studio::resume_count()` 增加一次。可以在循环开始前记下计数，每帧比较并更新它。计数发生变化时跳过该帧的时间增量，其他帧按实际间隔推进动画。参见[立方体的主循环](native/OnDevice/cube/main.cpp)。
 
 ## 工程和示例
 
 - 「＋ 新建」从 Hello World 控制台开始，隐藏图形视窗。需要窗口时可直接打开「示例 → 第一个三角形」的副本，或在当前工程写入图形入口再点「运行」。
 - 纯计算使用 `int main()`。运行前可填写标准输入，输出显示在控制台。
 - 图形工程定义 `VK_USE_PLATFORM_ANDROID_KHR`，包含 `<android/native_window.h>` 和 `<vulkan/vulkan.h>`，入口为 `extern "C" int studio_main(ANativeWindow* window)`。窗口由宿主管理，只在调用期间借用。工程自行创建、使用并销毁 instance、surface、device、swapchain、pipeline、command buffer 及同步对象。可在 `studio_input.hpp` 或 `studio_assets.hpp` 中使用窗口和输入接口。
-- 22 个窗口示例中包含三角形、可拖动的纹理立方体、霓虹弹球和 13 个 Vulkan 教学工程。其余 4 个工程使用 `main`，包括 Vulkan 资源读回。
-- 示例原件只读。点开就创建可编辑副本，点「保存」后出现在「工程」中。再打开同一示例会从原件开始，自动避开已保存的同名副本。切换前请保存想保留的改动。点「Vulkan 教程」筛出 13 节系列课，点「小游戏」切换到 4 款 Vulkan 小游戏。
+- 23 个常规窗口示例中包含三角形、可拖动的纹理立方体、霓虹弹球和 13 个 Vulkan 教学工程。另有一个支持平面窗口和 VR 的星环工程，以及 4 个使用 `main` 的工程，包括 Vulkan 资源读回。
+- 示例原件只读。点开就创建可编辑副本，点「保存」后出现在「工程」中。再打开同一示例会从原件开始，自动避开已保存的同名副本。切换前请保存想保留的改动。「OpenXR」「Vulkan 教程」「小游戏」可直接切换。点「OpenXR」筛出星环示例，点「Vulkan 教程」筛出 13 节系列课，点「小游戏」切换到 4 款 Vulkan 小游戏。
 - 在「示例」或已保存的「工程」中，点条目旁的「＋标签」，输入 `work` 并保存。自定义标签可以叠加筛选，只列出同时匹配的条目。点「全部」清空筛选。长按顶部标签可重命名或删除。标签只保存在本机，两个列表分别记住筛选条件。
 - 点「工程 → 本地工程」中某一行右侧的「⋮」，可以分享或删除该存档。确认删除会一并移除它和标签的关联，保留标签、其他工程和内置示例。删除正在编辑的存档后，编辑内容仍为未保存的草稿，可以再次保存。工程名、文件名和包含改动的文件夹名前的 `*` 表示相对本地存档有变化。点当前工程卡片上的「丢弃」，可直接丢弃尚未保存的示例副本或修改。优先回到同名存档，其次恢复上一个工作区，均不可用时打开空白工程。草稿和「恢复上一个工作区」都不是回收站，请先导出要保留的版本。
 - 旧版的框架工程可保留、导出源码。要继续运行，请先将旧接口迁移为直接 Vulkan 调用。
@@ -32,9 +116,8 @@
 「当前代码」「当前截图」「运行日志」可以独立勾选。代码含工程资源，日志可能含输入和出错位置的源码。发出前请检查内容。
 
 - 内置 ChatGPT 可以回复文字、生成完整工程或给出基于所附源码的修改片段。应用先在本地生成预览，只有点「应用到编辑器」才会替换编辑内容。登录授权用于请求模型。「运行前确认」只影响手动点「运行」后的提示，任何档位都不会让内置模型自己操作编辑器或执行工程。
-- 「外部 AI → 更多操作 → 连接本机智能体」是单独的可选功能，默认关闭。开启并交出会话令牌后，本机客户端可以读取当前需求、工程、诊断和预览，停止运行或提交待确认的工程。只向可信客户端提供令牌。导入和运行仍需手动操作，离开前台就会断开。
+- 「外部 AI → 本机智能体」是单独的可选功能，默认关闭。开启并交出会话令牌后，本机客户端可以读取当前需求、工程、诊断和预览，停止运行或提交待确认的工程。只向可信客户端提供令牌。导入和运行仍需手动操作，离开前台就会断开。
 - 勾选「当前截图」时立即截取运行画面，不包含应用菜单。画面会继续运行，已选图片保持不变。点缩略图放大，点「重截」更新，取消勾选移除。没有图形画面时可手动选图。切换工程会移除附件。
-- 「外部 AI」不附图时复制文字，附图时打开 Android 分享面板。部分接收应用只保留图片，请在发送前核对文字。大型工程可通过「更多操作」分享整个文件。
 - 登录 ChatGPT 后，点「模型」可查询此账号支持的选项。查询只读取目录，不发送工程。选定模型后，如目录提供思考档位，可以继续选择深度。自动模式优先适合编程的模型，结果上方显示服务返回的模型名或请求的模型名称。手选项目失效时会停止提交，请重新选择。退出登录会清除本机账号和对话记录，保留工程。
 - 「记住对话」默认开启。每个工程名分别记住当前对话。成功后用 Android Keystore 加密保留本机文字问答，后续请求带入最近问答，最多约 32,000 个字符，受当前工程上下文剩余容量影响。最新回复太长时会节选。直接粘到输入框的源码或报错、AI 在文字回复中引用的片段也算问答。「继续提问」默认只带最近问答和本次问题。原始截图、日志、工程文件和生成的补丁不会作为历史附件重发。要基于源码修改，勾选「当前代码」，或点「继续修改」默认附带「预览代码」。取消或失败的轮次不写入历史。
 - 点「新对话」从空白上下文开始。「历史对话」可回看、继续、单独删除，或点「清空全部历史 → 确认清空」。关闭「记住对话」后新请求不读取或写入问答，已有历史保留。删除只影响本机记录，已提交的请求无法撤回。外部 AI 分享不含这些历史。
@@ -44,7 +127,29 @@
 - 生成不设总时长。建连超时 30 秒，模型目录读取超时 60 秒，推理连接连续 15 分钟没有读到数据会报超时。登录授权有单独时限。断网、服务端失败、系统休眠限网、强行停止或进程回收可能中断传输。当前 [ChatGPT 登录通道](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations) 不支持按任务 ID 查询已断开的生成请求。再次发送会创建新请求。
 - 从运行画面转到内置 AI 时，可以先勾选截图，然后点「停止并发送」。已选图片会保留。响应按实际内容解析，兼容流式事件和完整的 Responses JSON，缺失完成标记的回复不会作为代码使用。出现异常时可查看 HTTP 状态和简化请求 ID。不会自动重复提交。
 
-在「AI → 外部 AI」勾选「当前代码」复制工程规范和当前源码，让助手返回一个完整的 UTF-8 JSON 文件，扩展名为 `.vkstudio`。从其他应用将文件分享到 Vulkan Studio，核对代码后手动运行。最小文件如下。
+### 外部 AI 创作与回传
+
+1. 在「AI → 外部 AI」填写需求。续写时勾选「当前工程」，附上当前编辑的全部文件、目录和资源。也可从「工程 → 分享 → 用外部 AI 续写当前工程」进入并预选工程。截图和日志单独勾选。输入框支持最多 16,000 个字符，超出时会提示并拒绝本次输入。
+2. 点「分享给 AI」检查将要发出的内容，按格式查看可接收的应用。只有一个候选时，面板会先显示名称，确认分享后系统可能直接打开它。实际可选对象由系统决定。应用没有注册所选格式时，可以换格式、复制文本或保存文件后上传。
+3. ZIP 包含 README、需求原文、开发规范和交付说明。勾选的工程位于 `project/` 下，保留目录和原始资源。选中的截图和日志分别为 `screenshot.png`、`log.txt`。JSON 保留所选内容，二进制附件转为 Base64。两种格式均可保存或复制引导语。仅分享工程文件请用「工程 → 分享」。
+4. 纯文本不带单独勾选的截图，也可在外部 AI 页直接点「复制文本」。图文支持从文件选图或截取运行画面，部分应用可能忽略附带的文字。文字超过 29 万字符时会提示改用文件。分享内容不含内置对话历史。
+5. 将返回文件从外部应用分享到 Vulkan Studio，也可在「外部 AI → 导入回复」点「导入文件」或「粘贴回复」。文字回复带说明时可以识别单个完整代码块。若有多段，请只复制所需的完整代码块。核对修改预览，确认后手动运行。「工程 → 恢复上一个工作区」可切回导入前的版本。载入不会覆盖已保存的同名存档。
+
+发出的说明请 AI 按改动规模选一种交付方式。以下大小是建议，具体由外部 AI 决定。
+
+| 任务 | 推荐交付 | 导入检查 |
+| --- | --- | --- |
+| 已有工程的少量文本修改 | 单个 JSON 代码块或 `edits.json` | 核对工程版本及每处唯一原文，全部成功才显示修改预览 |
+| 新建或整体修改小工程 | 完整 `.vkstudio`，也可粘贴完整 JSON | 比较文件清单，提示缺少的原文件 |
+| 整体交付含二进制资源、至少 6 个文件或源码达到 64 KiB 的工程 | 工程 ZIP，压缩前后均不超过 12 MiB | 根目录或单层外目录中应有 `project.json`、`main.cpp` 和全部工程文件，去掉创作说明和调试附件 |
+
+局部修改示例中的 `base` 须照抄当次交付说明。可按顺序修改 1 至 64 处已有文本，原文需包含准确的缩进和换行。切换工程或修改代码后版本不符时，请切回原版本或重新分享。单独的完整 C++ 程序会作为新工程载入。
+
+```json
+{"action":"edit","base":"填写当次版本标识","edits":[{"path":"main.cpp","old":"int score=0;","new":"int score=1;"}]}
+```
+
+单个 `.vkstudio` 文件使用 UTF-8 JSON。最小工程如下。
 
 ```json
 {
@@ -93,45 +198,46 @@ for (const auto& p : fingers) {
 
 ## Vibe Lab 提交分支构建
 
-构建应用安装包需要 JDK 17、Android SDK Platform 36、NDK 27.2.12479018 和 CMake 3.22.1，设置 `JAVA_HOME` 与 `ANDROID_HOME`。Gradle wrapper 为 8.13，AGP 为 8.13.0。第一次构建需联网拉取公开 Maven 依赖。此步骤是构建 Vulkan Studio 自身的安装包，不是用户工程的运行要求。
+构建 Vulkan Studio 安装包需要 JDK 17、Android SDK Platform 36、NDK 27.2.12479018、CMake 3.22.1，设置 `JAVA_HOME` 与 `ANDROID_HOME`。Gradle 8.13 / AGP 8.13.0。第一次构建需联网恢复公开 Maven 依赖。安装应用以后，用户工程的编译和运行不依赖电脑。
 
-本分支的 SDK、教学示例和 shaderc 已预生成，`prebuilt/toolchain-*.zip` 保存经原 manifest SHA-256 核验的 Android 版 Clang、LLD 及运行库。Gradle 仅解压并打包，不执行 Python 或 Node，不需要本机编译器下载目录。库压缩为构建输入仅为满足仓库文件体积要求；APK 中仍是安装时提取的原始库，没有运行时远程下载。
+此分支提交了预生成 SDK 与全部 28 个示例，以及 `prebuilt/toolchain-*.zip` 和 shaderc 静态库。云端使用纯 Gradle 解压打包，不调用 Python、Node 或本机下载目录；OpenXR Loader 和头文件从固定的公开 AAR 获取并核验 SHA-256。编译工具在 APK 中按原始库安装，不在应用运行时远程下载。
 
 Windows：
-
 ```powershell
 .\gradlew.bat --no-daemon assembleRelease
 ```
 
 Linux / macOS：
-
 ```sh
 ./gradlew --no-daemon assembleRelease
 ```
 
-输出唯一的 `app/build/outputs/apk/release/app-release-unsigned.apk`，由平台统一签名。仓库不含 keystore、token 或本机路径配置。此分支本机 release 构建已通过，云端最终结果以 Vibe Lab 实际打包为准。PICO 真机运行未验证，不应仅由 minSdk 下调推断兼容。
+输出唯一的 `app/build/outputs/apk/release/app-release-unsigned.apk`，由平台统一签名。仓库不含 keystore、token 或 local.properties。
 
-测试目录和重建配方仅用于本地研发，Gradle 发布构建不会调用这些脚本。
+后续从公开 main 合并功能时，保留此分支的 API 35、预编译工具和纯 Gradle 配置；重新生成 SDK 与示例后再提交。更新分支本身不会改变 Vibe Lab 已锁定的 Commit，需另行提交版本更新。
 
 调试包位于 `app/build/outputs/apk/debug/app-debug.apk`。另可运行 `python -B tools/native_lessons.py --check` 检查教学源码和着色器。安装 Pillow 后可运行 `python -B tools/verify_studio.py apk app/build/outputs/apk/debug/app-debug.apk` 核对两套编译工具、SDK 和立方体资源。安装 Android SDK Sources 后，运行 `python -B tools/test_chatgpt_responses.py` 可离线测试模型列表、指定模型、思考深度、流式回复和错误处理。
 
 ## 验证范围
 
-0.9.2 在 Android 16 x86_64 专用模拟器上复测窗口和对话。对话检查使用合成账号、内存 HTTPS 与模拟网络状态，覆盖离线等待、原连接保持、传输计数、主动取消、流中断和本机状态恢复。未验证真实网络切换或线上生成。
+0.10.10 在开启飞行模式的 Android 16 x86_64 专用模拟器上，通过 28 个示例和一个嵌套目录工程的应用内编译与运行检查。星环在模拟器上验证平面渲染、两个 VR 开关、摇杆和模拟关节。OpenXR 能力页验证了无运行时的提示及报告复制。头显上的设备报告、真实双目输出与手部追踪需要在支持相应功能且已授权的头显上单独验证。四种外部 AI 分享格式通过独立接收应用核对，未调用真实 AI 客户端。
 
-0.9.1 在 Android 16 x86_64 模拟器上开启飞行模式，逐一通过 26 个示例和一个嵌套目录工程的应用内编译与运行检查。图形检查覆盖成功呈现、非单色画面、双指按放、轻点、取消、小窗与全屏换链、暂停和截图。账号检查采用本地模拟会话和内存 HTTPS，未向线上模型发送请求。已验证无安全锁屏时的回退和合成会话的加密、续期与恢复，真实设备的系统身份验证仍待实测。ARM64 仅做打包及静态检查，尚未验证真机驱动、长时间性能或所有交互路径。支持的 Vulkan 功能取决于设备和驱动。
+对话检查使用合成账号、内存 HTTPS 与模拟网络状态，覆盖离线等待、传输计数、取消、流中断、本机状态恢复、切换工程与多轮预览。未请求线上模型，真实网络切换与系统身份验证仍待实测。ARM64 仅做打包和静态检查。支持的 Vulkan 功能取决于设备及驱动。
 
-专项检查可将下面的 `-e exercise true` 分别替换为 `-e exercise confirmation`、`-e exercise capabilities`、`-e exercise editor`、`-e exercise window`、`-e exercise frames`、`-e exercise chat` 或 `-e exercise chat-long`。窗口测试覆盖持续按住并重复轻点。帧率对照需先设为 60 FPS，以相同图层去重时间戳对照立方体和极光，分段记录 CPU 等待与提交。对话测试仅在无锁屏密码、无账号和无历史的专用离线 AVD 上运行，使用内存 HTTPS 替身，长测试中会熄屏并移除最近任务，等待超过 180 秒后验证结果。
+专项检查可将下面的 `-e exercise true` 分别替换为 `-e exercise layout`、`-e exercise confirmation`、`-e exercise capabilities`、`-e exercise editor`、`-e exercise window`、`-e exercise frames`、`-e exercise chat` 或 `-e exercise chat-long`。窗口测试覆盖持续按住并重复轻点。帧率对照需先设为 60 FPS，以相同图层去重时间戳对照立方体和极光，分段记录 CPU 等待与提交。对话测试仅在无锁屏密码、无账号和无历史的专用离线 AVD 上运行，使用内存 HTTPS 替身，长测试中会熄屏并移除最近任务，等待超过 180 秒后验证结果。
 
-以下测试会替换当前编辑内容并运行随包示例，请使用专用的空白测试模拟器，保持内置账号退出。验证环境为 1080 × 2280、420 dpi。
+以下测试会替换当前编辑内容并运行随包示例，请使用专用的空白测试模拟器，保持内置账号退出。常规验证环境为 1080 × 2280、420 dpi。布局检查还覆盖 900 × 1600、400 dpi，包含横竖屏切换、全屏、文件、控制台、AI 草稿和分享面板。
 
 ```powershell
 if ((adb -s emulator-5566 emu avd name | Select-Object -First 1).Trim() -ne 'VulkanStudio_API36') { throw 'Unexpected emulator' }
 adb -s emulator-5566 install -r .\app\build\outputs\apk\debug\app-debug.apk
 adb -s emulator-5566 install -r .\app\build\outputs\apk\androidTest\debug\app-debug-androidTest.apk
-adb -s emulator-5566 shell am instrument -w -e exercise true dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
+adb -s emulator-5566 shell am instrument -w -e exercise true dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks |
+    Set-Content -Encoding utf8 .\app\build\catalog-run.txt
+python -B tools/test_catalog.py --results .\app\build\catalog-run.txt
+if ($LASTEXITCODE) { throw 'Incomplete or failed example run' }
 ```
 
 ## 依赖
 
-构建工具从 [Termux 软件仓库](https://packages.termux.dev/apt/termux-main/) 获取 Android 版 Clang、LLD 和所需动态库。SDK 与 shaderc 来自 Android NDK。本提交分支包含经 manifest 核验的编译器压缩构建输入；不包含签名密钥、账号凭据或 APK。收集的通知和来源见 [licenses/NATIVE-COMPONENTS.md](licenses/NATIVE-COMPONENTS.md)，libiconv 与 zstd 的精确上游源码在 prebuilt/sources。此记录不等于法务许可确认或平台审核通过。
+构建工具来自 [Termux 软件仓库](https://packages.termux.dev/apt/termux-main/)，包括 Android 版 Clang、LLD 和所需动态库；SDK 与 shaderc 来自 Android NDK。本提交分支包含经 manifest 核验的编译器压缩构建输入，不包含签名密钥、账号凭据或 APK。通知与来源见 [licenses/NATIVE-COMPONENTS.md](licenses/NATIVE-COMPONENTS.md) 和 [OpenXR 许可](licenses/OpenXR.txt)，libiconv 与 zstd 精确上游源码保存在 prebuilt/sources。此记录不是法务许可确认或平台审核通过声明。

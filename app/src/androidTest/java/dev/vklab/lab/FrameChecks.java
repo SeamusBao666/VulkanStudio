@@ -49,12 +49,22 @@ final class FrameChecks {
         src=insert(src,"int result = draw();","double beforeFence=now();");
         src=insert(src,"if (changed || retries) {","if (changed || retries) start=0;");
         // All timestamps are CLOCK_MONOTONIC. These spans include driver blocking, not GPU timings.
+        // Delay a single warmup frame before the measurement window. Slow rendering
+        // must advance simulation, while an actual resume must skip the paused gap.
         src=insert(src,"double t = now();","""
+                if (frames == 1) {
+                    timespec slow{0, 130000000};
+                    while (nanosleep(&slow, &slow) != 0 && errno == EINTR) {}
+                }
                 if (!start) {
                     start=now()+1.5;
                     count=0;
                     for (double& sum:sums) sum=0;
                 }
+            """);
+        src=insert(src,"resumes = generation;","""
+                if (frames == 1 && dt >= .1f) puts("SLOW FRAME ADVANCED");
+                if (generation != resumes && dt == 0.f) puts("RESUME GAP SKIPPED");
             """);
         src=insert(src,"}\n        printf(\"elapsed=", """
                 if (t>=start && count>=0) {
@@ -133,6 +143,8 @@ final class FrameChecks {
             });
         }while(line[0].isEmpty()&&++polls<16);
         check(!line[0].isEmpty(),"missing "+prefix);
+        test.runOnMainSync(()->check(ui.console.getText().toString().contains("SLOW FRAME ADVANCED"),
+            "simulation did not advance during slow frame"));
         String[] cols=line[0].split(" ");
         double start=Double.parseDouble(cols[3]),stop=Double.parseDouble(cols[4]);
         int frames=Integer.parseInt(cols[5]);
@@ -170,7 +182,9 @@ final class FrameChecks {
         try{
             rotate(UiAutomation.ROTATION_FREEZE_90,true);
             test.runOnMainSync(()->activity.full(false));
-            await("landscape preview",()->!ui.full&&ui.canvas.getHeight()<800
+            await("landscape preview",()->!ui.full&&ui.body.getOrientation()==android.widget.LinearLayout.HORIZONTAL
+                &&ui.canvas.getWidth()>0&&ui.canvas.getWidth()<ui.workspace.getWidth()
+                &&ui.canvas.getHeight()==ui.workspace.getHeight()
                 &&ui.console.getText().toString().contains("size="+size()+" presented"));
             shell("input keyevent KEYCODE_HOME");
             await("Home pause",()->!activity.foreground()&&activity.deviceActive()
@@ -180,9 +194,10 @@ final class FrameChecks {
                 &&ui.device.getText().toString().contains("已暂停"));
             test.runOnMainSync(activity::playback);
             await("resume",()->ui.device.getText().toString().contains("运行中"));
+            await("skip paused gap",()->ui.console.getText().toString().contains("RESUME GAP SKIPPED"));
             rotate(UiAutomation.ROTATION_FREEZE_0,false);
             Bundle b=new Bundle();
-            b.putString("lifecycle","PASS · rotate full, landscape preview, Home, paused, resume, portrait present");
+            b.putString("lifecycle","PASS · slow frame advances, rotate full, landscape preview, Home, paused, resume skips gap, portrait present");
             test.sendStatus(5,b);
         }finally{
             automation.setRotation(UiAutomation.ROTATION_FREEZE_0);

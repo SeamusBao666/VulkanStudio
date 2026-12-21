@@ -18,6 +18,12 @@ def includes(f):
     return f.is_file() and not any(d in ('i686-linux-android','arm-linux-androideabi','riscv64-linux-android') for d in f.parts)
 def headers(chosen,dest):
     with ZipFile(dest,'w',compression=ZIP_DEFLATED,compresslevel=2) as z:
+        xr = root/'app/build/generated/openxr/openxr'
+        for name in ('openxr.h','openxr_platform.h','openxr_platform_defines.h'):
+            z.write(xr/name,'include/openxr/'+name)
+        api=root/'app/src/main/assets/toolchain'
+        for name in ('studio_vr.hpp','studio_xr.hpp'):
+            z.write(api/name,'include/'+name)
         for rel,folder in [('include',sysroot/'usr/include'),('builtin',res/'include')]:
             for f in sorted(folder.rglob('*')):
                 if includes(f): z.write(f,rel+'/'+f.relative_to(folder).as_posix())

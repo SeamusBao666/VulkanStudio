@@ -1,5 +1,5 @@
 {
-  "source_commit": "a6077b787b646b22907a45da8e2edc166216690e",
+  "source_commit": "f73a3f6d88be7ee032b11cb83ce15cbab1947e55",
   "libraries": [
     {
       "path": "arm64-v8a/libclang-cpp.so",
@@ -101,5 +101,6 @@
       "size": 767432,
       "sha256": "8d33093d94fb9f5403f21527da4acf35eef7e1c19d67b357448579d536fded06"
     }
-  ]
+  ],
+  "asset_generation_source": "public main f73a3f6d88be7ee032b11cb83ce15cbab1947e55"
 }

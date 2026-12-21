@@ -73,6 +73,28 @@ final class StudioAi {
         throw new IOException("没有可修改的工程。请勾选当前代码后重试。");
     }
 
+    private static String string(JSONObject data,String key)throws IOException{
+        if(data.opt(key) instanceof String text)return text;
+        throw new IOException("回复中的 "+key+" 必须是文字，工程未更改。");
+    }
+
+    static void applyEdits(JSONObject files,JSONArray edits)throws IOException,org.json.JSONException{
+        if(edits.length()<1||edits.length()>64)throw new IOException("改动数量不合适，请分几次修改。");
+        for(int i=0;i<edits.length();i++){
+            JSONObject change=edits.getJSONObject(i);
+            String path=string(change,"path");
+            if(!files.has(path)||!Project.deviceFileName(path)||Project.binaryFile(path))
+                throw new IOException("只能修改工程中已有的文本文件。");
+            String source=files.getString(path),old=string(change,"old"),replacement=string(change,"new");
+            int at=source.indexOf(old);
+            if(old.isEmpty()||at<0||source.lastIndexOf(old)!=at)
+                throw new IOException(path+" 的修改位置不唯一或原文不匹配，请附带最新工程重试。");
+            if((long)source.length()-old.length()+replacement.length()>Protocol.LIMIT)
+                throw new IOException("改动超过工程容量。");
+            files.put(path,source.substring(0,at)+replacement+source.substring(at+old.length()));
+        }
+    }
+
     static Result decode(String raw,String context)throws IOException{
         String text=raw.strip();
         if(text.startsWith("```")&&text.endsWith("```")&&text.indexOf('\n')>=3&&text.length()>7)
@@ -85,40 +107,27 @@ final class StudioAi {
             JSONTokener tok=new JSONTokener(text);
             JSONObject data=new JSONObject(tok);
             if(tok.nextClean()!=0)throw new IOException("回复包含多段内容，请要求返回单个完整工程。");
-            String action=data.optString("action"),message=data.optString("message","请核对代码后再运行。");
-            if(action.equals("answer"))return new Result(message,null);
+            String action=string(data,"action");
+            if(action.equals("answer"))return new Result(string(data,"message"),null);
+            String message=data.has("message")?string(data,"message"):"请核对代码后再运行。";
+            String name=data.has("name")?string(data,"name"):"";
             JSONObject project;
             if(action.equals("edit")){
                 project=base(context);
-                JSONObject files=project.getJSONObject("files");
-                JSONArray edits=data.getJSONArray("edits");
-                if(edits.length()<1||edits.length()>64)throw new IOException("改动数量不合适，请分几次修改。");
-                for(int i=0;i<edits.length();i++){
-                    JSONObject change=edits.getJSONObject(i);
-                    String name=change.getString("path");
-                    if(!files.has(name)||!Project.deviceFileName(name))
-                        throw new IOException("无法直接修改此文件，工程未更改。");
-                    String source=files.getString(name),old=change.getString("old"),replacement=change.getString("new");
-                    int at=source.indexOf(old);
-                    if(old.isEmpty()||at<0||source.lastIndexOf(old)!=at)
-                        throw new IOException("修改位置不唯一或原文不匹配，请附带最新代码重试。");
-                    if((long)source.length()-old.length()+replacement.length()>Protocol.LIMIT)
-                        throw new IOException("改动超过工程容量。");
-                    files.put(name,source.substring(0,at)+replacement+source.substring(at+old.length()));
-                }
-                if(!data.optString("name").isBlank())project.put("name",data.getString("name"));
+                applyEdits(project.getJSONObject("files"),data.getJSONArray("edits"));
+                if(!name.isBlank())project.put("name",name);
             }else if(action.equals("cpp")){
                 JSONArray list=data.getJSONArray("files");
                 JSONObject files=new JSONObject();
                 if(list.length()>32)throw new IOException("返回文件数超过上限。");
                 for(int i=0;i<list.length();i++){
                     JSONObject row=list.getJSONObject(i);
-                    String path=row.getString("path");
+                    String path=string(row,"path");
                     if(files.has(path)||!Project.deviceFileName(path))
                         throw new IOException("存在重复或不支持的文件名。");
-                    files.put(path,row.getString("source"));
+                    files.put(path,string(row,"source"));
                 }
-                project=obj("format","vkstudio","version",1,"name",data.optString("name","新工程"),
+                project=obj("format","vkstudio","version",1,"name",name.isBlank()?"新工程":name,
                     "mode",action,"files",files);
             }else throw new IOException("无法识别返回操作，工程未更改。");
             if(!project.getJSONObject("files").has(Project.ENTRY))throw new IOException("工程缺少 main.cpp。");

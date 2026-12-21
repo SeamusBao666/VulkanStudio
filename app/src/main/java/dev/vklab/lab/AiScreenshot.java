@@ -50,7 +50,7 @@ final class AiScreenshot {
             capture();
         });
     }
-    private void capture(){
+    void capture(){
         int request=++revision;
         capturing=true;
         a.currentFrame(image->{
@@ -93,14 +93,14 @@ final class AiScreenshot {
                 new Rect(0,0,preview.getWidth(),preview.getHeight()),true);
         });
     }
-    private void inspect(){
+    void inspect(){
         if(frame==null)return;
         ImageView view=new ImageView(a);view.setImageBitmap(frame);
         view.setAdjustViewBounds(true);view.setMaxHeight(ui.root.getHeight()*2/3);
         new AlertDialog.Builder(a).setTitle("将发送这张截图").setView(view)
             .setPositiveButton("返回",null).show();
     }
-    private void pick(){
+    void pick(){
         revision++;capturing=false;
         picking=true;
         try{a.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
