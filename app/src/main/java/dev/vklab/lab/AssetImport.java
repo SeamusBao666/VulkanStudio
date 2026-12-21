@@ -31,13 +31,19 @@ final class AssetImport {
         List<Uri> selected=new ArrayList<>();
         ClipData clip=data.getClipData();
         if(clip!=null){
-            if(clip.getItemCount()>32){a.hint("工程最多 32 个文件");return;}
+            if(clip.getItemCount()>Project.MAX_FILES){a.hint("工程最多 "+Project.MAX_FILES+" 个文件");return;}
             for(int i=0;i<clip.getItemCount();i++)selected.add(clip.getItemAt(i).getUri());
         }else selected.add(data.getData());
         if(selected.isEmpty()||request.replace!=null&&selected.size()!=1){a.hint("请选择一个文件");return;}
+        Project snapshot=request.project.copy();
         new Thread(()->{
-            try{
-                var imported=read(selected,request);
+            try(var batch=new ProjectStorage.Batch()){
+                var imported=read(selected,request,batch);
+                for(String path:imported.keySet())if(request.replace==null&&snapshot.files.containsKey(path))
+                    throw new IOException("已存在同名文件 · "+path+"，可在文件信息中替换资源");
+                snapshot.files.putAll(imported);
+                snapshot.check(batch);
+                batch.publish(snapshot);
                 a.runOnUiThread(()->{
                     if(a.isDestroyed()||a.isFinishing()||request.project!=a.current())return;
                     Project next=a.current().copy();
@@ -55,10 +61,11 @@ final class AssetImport {
             }catch(Exception e){a.runOnUiThread(()->a.hint("导入失败 · "+e.getMessage()));}
         },"Import-Documents").start();
     }
-    private Map<String,String> read(List<Uri> selected,Request request)throws IOException{
+    private Map<String,String> read(List<Uri> selected,Request request,ProjectStorage.Batch batch)throws IOException{
         ContentResolver resolver=a.getContentResolver();
         Map<String,String> files=new LinkedHashMap<>();
-        int remaining=Project.ZIP_LIMIT;
+        long remaining=ProjectStorage.available();
+        int sourceLeft=Protocol.LIMIT;
         for(Uri uri:selected){
             if(uri==null||!"content".equals(uri.getScheme()))throw new IOException("需要授权的本地文件");
             String name=null;
@@ -76,12 +83,17 @@ final class AssetImport {
             }
             if(!Project.deviceFileName(path))throw new IOException("文件名或格式不支持 · "+name);
             if(files.containsKey(path))throw new IOException("选择了同名文件 · "+name);
-            int limit=Project.modelFile(path)?Project.MODEL_LIMIT:Project.imageFile(path)?Project.IMAGE_LIMIT:Protocol.LIMIT;
             try(InputStream in=resolver.openInputStream(uri)){
                 if(in==null)throw new IOException("无法读取 "+name);
-                byte[] data=in.readNBytes(Math.min(limit,remaining)+1);
-                if(data.length>limit||(remaining-=data.length)<0)throw new IOException("文件超过大小限制 · "+name);
-                files.put(path,Project.binaryFile(path)?Base64.getEncoder().encodeToString(data):Project.text(data));
+                if(Project.binaryFile(path)){
+                    String value=ProjectStorage.read(in,remaining,batch);
+                    remaining-=ProjectStorage.size(value,batch);
+                    files.put(path,value);
+                }else{
+                    byte[] data=in.readNBytes(sourceLeft+1);
+                    if((sourceLeft-=data.length)<0)throw new IOException("源码超过 16 MiB · "+name);
+                    files.put(path,Project.text(data));
+                }
             }
         }
         return files;

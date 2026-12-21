@@ -322,22 +322,29 @@ final class FileExplorer {
         String source=project.files.get(name);
         if(source==null)return;
         boolean binary=project.onDevice()&&Project.binaryFile(name);
-        byte[] b=binary?Base64.getDecoder().decode(source):source.getBytes(UTF_8);
+        long size;
+        try{size=binary?ProjectStorage.size(source):source.getBytes(UTF_8).length;}
+        catch(IOException e){a.hint("无法读取文件");return;}
         String type=ext(name).toUpperCase(Locale.ROOT);
         String extra="";
         LinearLayout box=ui.box(true,PANEL);ui.pad(box,20,10,20,6);
         if(binary&&Project.imageFile(name)){
-            Bitmap bmp=BitmapFactory.decodeByteArray(b,0,b.length);
+            BitmapFactory.Options bounds;
+            Bitmap bmp;
+            try{
+                bounds=ProjectStorage.bounds(name,source);
+                bmp=ProjectStorage.thumbnail(source,bounds,ui.dp(448));
+            }catch(IOException e){a.hint("无法读取图片");return;}
             if(bmp!=null){
                 ImageView preview=new ImageView(a);preview.setImageBitmap(bmp);
                 preview.setAdjustViewBounds(true);preview.setMaxHeight(ui.dp(176));
                 preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
                 box.addView(preview,ui.params(ui.match,ui.wrap));
-                extra="   ·   "+bmp.getWidth()+" × "+bmp.getHeight();
+                extra="   ·   "+bounds.outWidth+" × "+bounds.outHeight;
             }else extra="\n暂不支持预览";
-        }else if(binary)extra="\n暂不支持预览，文件按原始字节保存。";
+        }else if(binary)extra="\n按原始字节保存，可在 C++ 中读取。";
         String symbol="studio::"+Project.assetSymbol(name);
-        String info=type+"   ·   "+String.format(Locale.ROOT,"%,d",b.length)+" B"+extra+"\n"+name+
+        String info=type+"   ·   "+String.format(Locale.ROOT,"%,d",size)+" B"+extra+"\n"+name+
             (binary?"\n\nC++ 资源名\n"+symbol:"");
         TextView body=ui.label(info,14,INK,false);
         body.setSingleLine(false);body.setTextIsSelectable(true);body.setLineSpacing(ui.dp(4),1);

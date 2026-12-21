@@ -38,6 +38,10 @@ final class Tags {
             addCategory("lessons-v1",LESSONS,lessons);
         }
         if(!store.contains("openxr-v1"))addCategory("openxr-v1",XR,List.of("openxr"));
+        if(!store.contains("openxr-v2")){
+            if(values("catalog").stream().anyMatch(XR::equalsIgnoreCase))addCategory("openxr-v2",XR,List.of("glb"));
+            else store.edit().putStringSet("openxr-v2",Set.of()).apply();
+        }
         selected.addAll(values(selectionKey));
         selected.retainAll(values("catalog"));
     }

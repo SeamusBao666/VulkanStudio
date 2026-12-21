@@ -1,4 +1,4 @@
-// 星环立方体 · 画面右上角与顶部 VR 按钮都能进出。拖动摇杆，松手即停。
+// 画面右上角与顶部 VR 按钮都能进出。拖动摇杆，松手即停。
 // hands.hpp 可视化可选的标准手部追踪。settings.hpp 可调行走速度。
 #include <studio_vr.hpp>
 #include "xr_device.hpp"
@@ -33,7 +33,7 @@ struct Eye {
         std::vector<VkImage> handles;
         for(auto& img:images)handles.push_back(img.image);
         scene=std::make_unique<Scene>();
-        scene->init(d.device,d.queue,d.family,format,{ci.width,ci.height},handles,true,hands?d.gpu:VK_NULL_HANDLE);
+        scene->init(d.device,d.queue,d.family,format,{ci.width,ci.height},handles,true,d.gpu,hands);
         printf("XR eye %ux%u format=%d images=%u\n",ci.width,ci.height,int(format),n);
     }
     void render(const XrView& view,float seconds,XrCompositionLayerProjectionView& layer,
@@ -48,7 +48,11 @@ struct Eye {
         const auto& f=view.fov;
         Camera cam{{p.x,p.y,p.z,seconds},{q.x,q.y,q.z,q.w},
             {tanf(f.angleLeft),tanf(f.angleRight),tanf(f.angleUp),tanf(f.angleDown)},
-            {cubeDistance,0,animationSpeed,0},{walk.x,walk.z,0,0}};
+            {modelDistance,0,animationSpeed,0},{walk.x,walk.z,0,0}};
+#ifdef DAWN_GLB
+        auto orbit=spin.load();
+        cam.orbit[0]=orbit.yaw;cam.orbit[1]=orbit.pitch;
+#endif
         scene->draw(index,cam,VK_NULL_HANDLE,false,&hands.bones);
         XR(xrReleaseSwapchainImage(chain,nullptr));
         layer={XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};
@@ -198,7 +202,7 @@ static int renderStereo(const StudioVrContext* host) {
             auto submitted=xrEndFrame(d.session,&end);
             XR(submitted);
             if(end.layerCount && (++frames==1 || frames%300==0))
-                printf("xrEndFrame=%d stereo=%d distance=%.2fm\n",int(submitted),frames,cubeDistance);
+                printf("xrEndFrame=%d stereo=%d distance=%.2fm\n",int(submitted),frames,modelDistance);
         }
     }catch(int result){return result;}
 }

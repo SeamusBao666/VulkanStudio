@@ -13,7 +13,7 @@ final class Examples {
     private final StudioUi ui;
     private final List<Item> items=new ArrayList<>();
     private Item active;
-    private Map<String,String> openXrFiles;
+    private Map<String,String> openXrFiles,glbFiles;
     private record Item(int number,String title,String stem,String subtitle){}
 
     Examples(StudioActivity host,StudioUi ui){
@@ -41,6 +41,10 @@ final class Examples {
     // Keep the preview out of the editable files, compiler and AI attachments.
     int preview(Project p){
         if(!p.vr())return 0;
+        if(p.files.containsKey("assets/dawn.glb")){
+            if(glbFiles==null)glbFiles=Project.sample(a,"ondevice/glb","曙光号 · GLB 飞船").files;
+            return p.files.equals(glbFiles)?R.drawable.glb_preview:0;
+        }
         if(openXrFiles==null)openXrFiles=Project.sample(a,"ondevice/openxr","星环立方体").files;
         return p.files.equals(openXrFiles)?R.drawable.openxr_preview:0;
     }

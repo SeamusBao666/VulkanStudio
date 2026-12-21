@@ -32,8 +32,8 @@ android {
         minSdk 36
         targetSdk 36
         testInstrumentationRunner "dev.vklab.lab.StudioAiChecks"
-        versionCode 28
-        versionName '0.10.10-preview'
+        versionCode 29
+        versionName '0.11.0-preview'
         ndk { abiFilters 'arm64-v8a', 'x86_64' }
         externalNativeBuild {
             cmake { arguments '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', '-DANDROID_STL=c++_static' }
@@ -62,13 +62,19 @@ def copyLessons = tasks.register('copyLessons', Sync) {
     from(rootProject.file('native/Experiment/hello.cpp')) { into 'ondevice/hello'; rename { 'main.cpp' } }
     from(rootProject.file('native/OnDevice/probes.cpp')) { into 'ondevice/probes'; rename { 'main.cpp' } }
     from(rootProject.file('native/OnDevice')) {
-        include '*/**/*.cpp','*/**/*.hpp','*/**/*.frag','*/**/*.vert','*/**/*.comp','*/**/*.png'
+        include '*/**/*.cpp','*/**/*.hpp','*/**/*.frag','*/**/*.vert','*/**/*.comp','*/**/*.png','*/**/*.glb'
         into 'ondevice'
+    }
+    // Both examples export standalone editable copies of the same OpenXR plumbing.
+    from(rootProject.file('native/OnDevice/openxr')) {
+        include 'main.cpp','preview.cpp','scene.hpp','main.vert','*.png','exit_panel.hpp',
+                'movement.hpp','hands.*','xr_device.hpp','vr_button.frag','joystick.frag'
+        into 'ondevice/glb'
     }
     from(rootProject.file('samples/input.cpp')) { into 'ondevice/input'; rename { 'main.cpp' } }
     from(rootProject.file('samples/score.cpp')) { into 'ondevice/score'; rename { 'main.cpp' } }
     from(rootProject.file('samples')) { include 'score.hpp','sum.cpp'; into 'ondevice/score' }
-    from(file('src/main/assets')) { include 'examples.tsv','toolchain/studio_input.hpp','toolchain/studio_pause.c' }
+    from(file('src/main/assets')) { include 'examples.tsv','toolchain/studio_input.hpp','toolchain/studio_mapped.hpp','toolchain/studio_pause.c' }
     from(rootProject.file('licenses')) { include 'shaderc-ndk.txt','LLVM.txt','libcxx*.txt','compiler-rt.txt','OpenXR.txt'; into 'licenses' }
     into layout.buildDirectory.dir('generated/lessons')
 }

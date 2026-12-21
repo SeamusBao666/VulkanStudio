@@ -1,5 +1,6 @@
 星环立方体	openxr	OpenXR · 画内 VR 开关、3D 摇杆与手追踪
 轰！· 漫画爆破	comic	粒子爆炸 · 点击引爆，长按慢放，拖动旋转
+曙光号 · GLB 飞船	glb	OpenXR · 读取 GLB，拖动旋转，双眼立体观察
 纹理立方体	cube	拖动旋转 · 网格、贴图与深度测试
 第一个三角形	triangle	从创建设备到 vkQueuePresentKHR
 Hello World	hello	int main() · 输出一行文字

@@ -84,6 +84,9 @@ final class LocalClang {
             try (InputStream input = context.getAssets().open("toolchain/studio_input.hpp")) {
                 Files.copy(input, headers.resolve("studio_input.hpp"));
             }
+            try (InputStream input = context.getAssets().open("toolchain/studio_mapped.hpp")) {
+                Files.copy(input, headers.resolve("studio_mapped.hpp"));
+            }
             String machine = System.getProperty("os.arch", "");
             boolean arm = machine.equals("aarch64") || machine.equals("arm64");
             if (!arm && !machine.equals("x86_64") && !machine.equals("amd64"))

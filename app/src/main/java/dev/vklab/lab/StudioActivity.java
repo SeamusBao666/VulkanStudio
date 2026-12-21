@@ -43,10 +43,11 @@ public final class StudioActivity extends Activity {
     private boolean foreground,dirty,changing;
     private final Map<String,Integer> positions=new HashMap<>(),scroll=new HashMap<>();
     private String tab=Project.ENTRY;
-    private Project project,exporting,savedRevision;
+    private Project project,savedRevision;
+    private record Export(Project project,ShareFormat format,String log){}
+    private Export exporting;
     private final Set<String> changedPaths=new HashSet<>();
-    private String exportText;
-    private static final int SAVE_AI_PACKAGE=9;
+    private static final int SAVE_PROJECT=2,SAVE_AI_PACKAGE=9;
     private Uri packageToSave;
     private int readId;
     private AlertDialog importDialog;
@@ -498,7 +499,7 @@ public final class StudioActivity extends Activity {
         AlertDialog dialog=new AlertDialog.Builder(this).setView(scrollView).create();
         shareRow(panel,dialog,snapshot,false);
         if(activeProject&&!ui.onPage(Page.AI)){
-            TextView ai=ui.action("用外部 AI 续写当前工程",MINT,"",v->{
+            TextView ai=ui.action("制作 AI 创作包，附上需求",MINT,"",v->{
                 dialog.dismiss();
                 ai();
                 assistant.continueProject();
@@ -512,51 +513,59 @@ public final class StudioActivity extends Activity {
         ui.fitDialog(dialog,420);
     }
     private void shareRow(LinearLayout panel,AlertDialog dialog,Project snapshot,boolean log){
-        String title=log?"调试日志":snapshot.name;
-        String note=log?"包含本次诊断和控制台输入输出":"分享 .vkstudio 文件，或保存完整工程";
-        TextView heading=ui.label(title,17,INK,true);
+        boolean large=!log&&snapshot.needsZip();
+        String note=log?"包含本次诊断和控制台输入输出":large?
+            "大工程请用 .zip 保存完整源码和资源。":
+            "工程文件可直接导入或发给 AI。.vkstudio 和 .json 内容相同，.zip 保留原始资源。";
+        TextView heading=ui.label(log?"调试日志":snapshot.name,17,INK,true);
         ui.pad(heading,0,log?12:0,0,0);
         panel.addView(heading,ui.params(ui.match,log?46:34));
-        panel.addView(ui.label(note,12.5f,MUTED,false),ui.params(ui.match,25));
+        TextView info=ui.label(note,12.5f,MUTED,false);
+        info.setSingleLine(false);info.setEllipsize(null);
+        ui.pad(info,0,2,0,6);
+        panel.addView(info,ui.params(ui.match,ui.wrap));
+        if(log)exportActions(panel,dialog,snapshot,ShareFormat.LOG);
+        else for(var type:ShareFormat.values())if(type.file()&&(!large||!type.document()))
+            exportActions(panel,dialog,snapshot,type);
+    }
+    private void exportActions(LinearLayout panel,AlertDialog dialog,Project snapshot,ShareFormat type){
+        boolean log=type==ShareFormat.LOG;
+        String label=log?"TXT":type.title;
         LinearLayout actions=ui.box(false,PANEL);
-        ui.pad(actions,0,6,0,2);
-        TextView send=ui.action(log?"分享日志":"分享工程",MINT,"share",v->{dialog.dismiss();sendFile(snapshot,log);});
+        ui.pad(actions,0,4,0,2);
+        TextView send=ui.action(log?"分享日志":"分享 "+label,MINT,"share",v->{
+            dialog.dismiss();sendFile(snapshot,type);
+        });
         send.setBackground(ui.touch(0xff203c40,10));
         actions.addView(send,ui.weight(true,1));
         actions.addView(new Space(this),ui.params(10,ui.match));
-        TextView save=ui.action(log?"保存 TXT":"保存 ZIP",LILAC,"save",v->{dialog.dismiss();saveFile(snapshot,log);});
+        TextView save=ui.action("保存 "+label,LILAC,"save",v->{dialog.dismiss();saveFile(snapshot,type);});
         save.setBackground(ui.touch(0xff253047,10));
         actions.addView(save,ui.weight(true,1));
-        panel.addView(actions,ui.params(ui.match,53));
-        if(!log)panel.addView(ui.action("保存 .vkstudio 到本机",LILAC,"",v->{
-            dialog.dismiss();
-            try{snapshot.check();}catch(IOException e){hint(e.getMessage());return;}
-            exporting=snapshot;
-            startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,snapshot.name+".vkstudio"),4);
-        }),ui.params(ui.match,43));
+        panel.addView(actions,ui.params(ui.match,52));
     }
-    private void sendFile(Project p,boolean log){
-        String report=log?debugText():null;
+    private void sendFile(Project p,ShareFormat type){
+        String report=type==ShareFormat.LOG?debugText():null;
         new Thread(()->{
             try{
-                String text=log?report:p.check().shareData().toString();
-                String name=p.name+(log?"-log.txt":".vkstudio");
-                Uri uri=ShareProvider.create(this,name,text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                String name=p.name+type.title;
+                Uri uri=ShareProvider.create(this,name,out->type.writeProject(p,report,out));
                 main.post(()->{
                     if(!foreground||isDestroyed())return;
-                    Intent send=ShareProvider.send(uri,name,log?"text/plain":"application/octet-stream",null);
-                    try{startActivity(Intent.createChooser(send,log?"分享日志":"分享工程"));}
+                    Intent send=ShareProvider.send(uri,name,type.mime,null);
+                    try{startActivity(Intent.createChooser(send,type==ShareFormat.LOG?"分享日志":"分享工程文件"));}
                     catch(ActivityNotFoundException e){hint("未找到可接收文件的应用");}
                 });
             }catch(Exception e){main.post(()->hint("无法分享 · "+e.getMessage()));}
         },"Share").start();
     }
-    private void saveFile(Project p,boolean log){
-        if(!log)try{p.check();}catch(IOException e){hint(e.getMessage());return;}
-        exporting=p;exportText=log?debugText():null;
-        startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-            .setType(log?"text/plain":"application/zip").putExtra(Intent.EXTRA_TITLE,p.name+(log?"-log.txt":".zip")),2);
+    private void saveFile(Project p,ShareFormat type){
+        if(type!=ShareFormat.LOG)try{p.check();}catch(IOException e){hint(e.getMessage());return;}
+        exporting=new Export(p,type,type==ShareFormat.LOG?debugText():null);
+        try{
+            startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(type.mime).putExtra(Intent.EXTRA_TITLE,p.name+type.title),SAVE_PROJECT);
+        }catch(ActivityNotFoundException e){exporting=null;hint("未找到文件保存工具");}
     }
     void pick(){
         try{
@@ -596,17 +605,21 @@ public final class StudioActivity extends Activity {
             return;
         }
         if(result!=RESULT_OK||data==null||data.getData()==null){
-            if(request==2||request==4){exporting=null;exportText=null;}return;
+            if(request==SAVE_PROJECT)exporting=null;
+            return;
         }
         Uri uri=data.getData();
         if(request==1)read(uri,null);
-        if((request==2||request==4)&&exporting!=null&&"content".equals(uri.getScheme())){
-            Project p=exporting;String text=exportText;exporting=null;exportText=null;
+        if(request==SAVE_PROJECT&&exporting!=null){
+            Export item=exporting;exporting=null;
+            if(!"content".equals(uri.getScheme())){hint("需要授权的文件");return;}
             new Thread(()->{
                 try{
-                    byte[] b=request==4?p.shareData().toString().getBytes(java.nio.charset.StandardCharsets.UTF_8):text==null?p.archive():text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-                    try(OutputStream stream=getContentResolver().openOutputStream(uri,"wt")){stream.write(b);}
-                    main.post(()->hint("已保存 · "+p.name+(request==4?".vkstudio":text==null?".zip":"-log.txt")));
+                    try(OutputStream stream=getContentResolver().openOutputStream(uri,"wt")){
+                        if(stream==null)throw new IOException("无法写入目标文件");
+                        item.format.writeProject(item.project,item.log,stream);
+                    }
+                    main.post(()->hint("已保存 · "+item.project.name+item.format.title));
                 }catch(Exception e){main.post(()->hint("无法保存 · "+e.getMessage()));}
             },"Export").start();
         }
@@ -639,10 +652,9 @@ public final class StudioActivity extends Activity {
         Project base=current().copy();
         new Thread(()->{
             try{
-                byte[] data;
-                if(uri==null)data=text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-                else try(InputStream in=getContentResolver().openInputStream(uri)){data=in.readNBytes(Project.ARCHIVE_LIMIT+1);}
-                Project.Incoming incoming=Project.incoming(data,base);
+                Project.Incoming incoming;
+                if(uri==null)incoming=Project.incoming(text.getBytes(java.nio.charset.StandardCharsets.UTF_8),base);
+                else try(InputStream in=getContentResolver().openInputStream(uri)){incoming=Project.incoming(in,base);}
                 main.post(()->{
                     if(isDestroyed()||isFinishing()||id!=readId)return;
                     previewImport(incoming,base);

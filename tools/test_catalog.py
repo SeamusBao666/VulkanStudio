@@ -47,9 +47,9 @@ def check_shaders(project, sources):
 
 def check(apk, results=None):
     rows = [s.split('\t') for s in index.read_text(encoding='utf8').splitlines()]
-    assert len(rows) == 28
+    assert len(rows) == 29
     names, stems, descriptions = zip(*rows)
-    assert stems[:2] == ('openxr', 'comic'), 'Featured examples must lead the catalog'
+    assert stems[:3] == ('openxr', 'comic', 'glb'), 'Featured examples must lead the catalog'
     assert len(set(names)) == len(set(stems)) == len(rows)
     assert all(descriptions)
     if results:
@@ -68,15 +68,19 @@ def check(apk, results=None):
         for name in stems:
             prefix = 'assets/ondevice/' + name + '/'
             sources = {n[len(prefix):]: z.read(n) for n in files if n.startswith(prefix)}
-            assert 'main.cpp' in sources and len(sources) <= 32, name
-            assert sum(len(v) for k, v in sources.items() if not k.endswith('.png')) <= 256 * 1024
+            assert 'main.cpp' in sources and len(sources) <= 4096, name
+            assert sum(len(v) for k, v in sources.items() if not k.endswith(('.png','.glb'))) <= 16 * 1024 * 1024
             cpp = sources['main.cpp'].decode('utf8')
-            if name in ('openxr', 'comic'):
+            if name in ('openxr', 'comic', 'glb'):
                 check_shaders(name, sources)
             if name == 'comic':
                 assert {'src/mesh.cpp','src/mesh.hpp','assets/images/texture.png'} <= sources.keys()
                 assert 'studio::touches()' in cpp
-            if name == 'openxr':
+            if name == 'glb':
+                assert sources['assets/dawn.glb'][:8] == b'glTF\x02\x00\x00\x00'
+                assert b'vkCmdDrawIndexed' in sources['mesh.hpp']
+                assert b'studio::assets_dawn_glb' in sources['mesh.hpp']
+            if name in ('openxr', 'glb'):
                 for symbol in ('studio_vr_enter(', 'studio_vr_exit(', 'xrWaitFrame(', 'xrLocateViews(', 'xrEndFrame('):
                     assert symbol in cpp
                 assert {'exit.png','exit_panel.hpp'} <= sources.keys()

@@ -4,19 +4,27 @@
 #include <algorithm>
 #include <vulkan/vulkan.h>
 #include "studio_assets.hpp"
+#include "settings.hpp"
 
 #ifndef VK
 #define VK(call) do { VkResult r_=(call); if(r_!=VK_SUCCESS){ \
     printf("%s:%d %s VkResult=%d\n",__FILE__,__LINE__,#call,int(r_)); throw 2; } } while(0)
 #endif
 
-// 将双眼各自的位置、朝向和非对称视锥传给同一份片元着色器。
+#ifdef DAWN_GLB
+#include "mesh.hpp"
+#endif
+
+// 将双眼各自的位置、朝向和非对称视锥传给同一份着色器。
 struct Camera {
     float eye[4];       // xyz 米，w 秒
     float rotation[4];  // 四元数 xyzw
     float limits[4];    // 左、右、上、下边界角的正切值
-    float settings[4];  // 立方体距离、颜色编码、动画速度、VR 按钮（0 隐藏，1 进入，2 退出）
+    float settings[4];  // 模型距离、颜色编码、动画速度、VR 按钮（0 隐藏，1 进入，2 退出）
     float motion[4];    // 双目用 xz 平移，平面摇杆用 xz 偏移和窗口像素宽高
+#ifdef DAWN_GLB
+    float orbit[4];     // 模型旋转角
+#endif
 };
 
 // 手部线段的两个端点、半径和颜色，两个端点相同时绘制关节。
@@ -24,6 +32,9 @@ struct Bone { float a[4],b[4],tint[4]; };
 constexpr size_t maxBones=112;
 
 struct Scene {
+#ifdef DAWN_GLB
+    Spacecraft ship;
+#endif
     VkDevice d{};
     VkQueue queue{};
     VkRenderPass pass{};
@@ -51,7 +62,7 @@ struct Scene {
         return module;
     }
     void init(VkDevice device,VkQueue q,uint32_t family,VkFormat color,VkExtent2D size,
-              const std::vector<VkImage>& images,bool xr,VkPhysicalDevice handsGpu=VK_NULL_HANDLE) {
+              const std::vector<VkImage>& images,bool xr,VkPhysicalDevice gpu,bool hands=false) {
         d=device;queue=q;extent=size;format=color;
         VkAttachmentDescription a{};
         a.format=color;a.samples=VK_SAMPLE_COUNT_1_BIT;
@@ -64,6 +75,18 @@ struct Scene {
         sub.pipelineBindPoint=VK_PIPELINE_BIND_POINT_GRAPHICS;sub.colorAttachmentCount=1;sub.pColorAttachments=&ref;
         VkRenderPassCreateInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
         rp.attachmentCount=1;rp.pAttachments=&a;rp.subpassCount=1;rp.pSubpasses=&sub;
+#ifdef DAWN_GLB
+        ship.upload(d,gpu);
+        VkAttachmentDescription attachments[2]={a,a};
+        auto& depthAttachment=attachments[1];
+        depthAttachment.format=VK_FORMAT_D16_UNORM;
+        depthAttachment.loadOp=VK_ATTACHMENT_LOAD_OP_CLEAR;
+        depthAttachment.storeOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        depthAttachment.finalLayout=VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        VkAttachmentReference z{1,VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+        sub.pDepthStencilAttachment=&z;
+        rp.attachmentCount=2;rp.pAttachments=attachments;
+#endif
         VK(vkCreateRenderPass(d,&rp,nullptr,&pass));
         VkPushConstantRange range{VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(Camera)};
         VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
@@ -99,6 +122,11 @@ struct Scene {
             for(auto& stage:stages)vkDestroyShaderModule(d,stage.module,nullptr);
             VK(built);
         };
+#ifdef DAWN_GLB
+        VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+        ci.pDepthStencilState=&depth;
+        ship.build(build,vi,depth);
+#endif
         build(pipeline,studio::main_vert,studio::main_frag);
         if(!xr){
             build(stickPipeline,studio::main_vert,studio::joystick_frag);
@@ -117,8 +145,8 @@ struct Scene {
             vs.pScissors=&rect;
         }
         VkPhysicalDeviceMemoryProperties memory{};
-        if(handsGpu){
-            vkGetPhysicalDeviceMemoryProperties(handsGpu,&memory);
+        if(hands){
+            vkGetPhysicalDeviceMemoryProperties(gpu,&memory);
             VkVertexInputBindingDescription binding{0,sizeof(Bone),VK_VERTEX_INPUT_RATE_INSTANCE};
             VkVertexInputAttributeDescription attributes[3]{};
             for(unsigned i=0;i<3;++i)attributes[i]={i,0,VK_FORMAT_R32G32B32A32_SFLOAT,16*i};
@@ -142,6 +170,10 @@ struct Scene {
             VK(vkCreateImageView(d,&view,nullptr,&t.view));
             VkFramebufferCreateInfo fb{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
             fb.renderPass=pass;fb.attachmentCount=1;fb.pAttachments=&t.view;
+#ifdef DAWN_GLB
+            VkImageView views[]={t.view,ship.depth(size)};
+            fb.attachmentCount=2;fb.pAttachments=views;
+#endif
             fb.width=size.width;fb.height=size.height;fb.layers=1;
             VK(vkCreateFramebuffer(d,&fb,nullptr,&t.fb));
             VkCommandBufferAllocateInfo ca{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
@@ -193,10 +225,18 @@ struct Scene {
         }
         VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
         rp.framebuffer=t.fb;rp.renderPass=pass;rp.renderArea.extent=extent;
+#ifdef DAWN_GLB
+        VkClearValue clears[2]{};
+        clears[1].depthStencil.depth=1.f;
+        rp.clearValueCount=2;rp.pClearValues=clears;
+#endif
         vkCmdBeginRenderPass(t.cmd,&rp,VK_SUBPASS_CONTENTS_INLINE);
         vkCmdBindPipeline(t.cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,panel?stickPipeline:pipeline);
         vkCmdPushConstants(t.cmd,layout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(camera),&camera);
         vkCmdDraw(t.cmd,3,1,0,0);
+#ifdef DAWN_GLB
+        if(!panel)ship.draw(t.cmd);
+#endif
         if(count){
             VkDeviceSize offset=0;
             vkCmdBindPipeline(t.cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,handPipeline);

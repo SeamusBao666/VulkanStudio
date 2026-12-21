@@ -26,7 +26,8 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 /** Run on a disposable emulator only. Never sign in or access an external provider during checks. */
 public final class StudioAiChecks extends Instrumentation {
     private boolean chat,slowChat,editorOnly,capabilitiesOnly,confirmationOnly;
-    private boolean exercise,treeOnly,windowOnly,framesOnly,layoutOnly;
+    private boolean exercise,glbOnly,largeOnly,treeOnly,windowOnly,framesOnly,layoutOnly;
+    private int largeMiB;
     private String xrExercise;
     @Override public void onCreate(Bundle extras){
         super.onCreate(extras);
@@ -38,11 +39,14 @@ public final class StudioAiChecks extends Instrumentation {
         editorOnly="editor".equals(mode);
         slowChat="chat-long".equals(mode);
         chat=slowChat||"chat".equals(mode);
-        treeOnly="tree".equals(mode);
+        glbOnly="glb".equals(mode);
+        largeMiB="large512".equals(mode)?512:24;
+        largeOnly="large".equals(mode)||"large512".equals(mode);
+        treeOnly=largeOnly||"tree".equals(mode);
         windowOnly="window".equals(mode);
         framesOnly="frames".equals(mode);
         layoutOnly="layout".equals(mode);
-        exercise=treeOnly||windowOnly||framesOnly||"true".equals(mode);
+        exercise=glbOnly||treeOnly||windowOnly||framesOnly||"true".equals(mode);
         start();
     }
     static void check(boolean ok,String what){if(!ok)throw new AssertionError(what);}
@@ -177,18 +181,18 @@ public final class StudioAiChecks extends Instrumentation {
               "ZIP files and empty directories");
 
         Project deep=fixture.copy();
-        String eight="a/b/c/d/e/f/g/h";
-        deep.files.put(eight+"/ok.hpp","");
-        check(deep.check().folders.contains(eight),"eight levels");
+        String deepest="a/".repeat(Project.MAX_DEPTH-1)+"h";
+        deep.files.put(deepest+"/ok.hpp","");
+        check(deep.check().folders.contains(deepest),"maximum depth");
         for(String name:List.of("/root.hpp","../x.hpp","x/../y.hpp","src/./x.hpp","src//x.hpp","a\\b.hpp",
                 "C:/bad.hpp","src/studio_assets.hpp","lib/studio.hpp","main.cpp/nested.hpp","assets_box.glb",
-                eight+"/i/deep.hpp","a".repeat(65)+"/x.hpp",("a".repeat(64)+"/").repeat(3)+"file.hpp")){
+                deepest+"/i/deep.hpp","a".repeat(65)+"/x.hpp",("a".repeat(64)+"/").repeat(3)+"file.hpp")){
             Project bad=fixture.copy();
             bad.files.put(name,name.endsWith(".glb")?BOX:"");
             invalid(name,bad::check);
         }
         for(String path:List.of("../unsafe","/bad","empty//sub","empty/../sub","bad\\folder",
-                "main.cpp","assets/box.glb","src/math/answer.cpp/sub",eight+"/i")){
+                "main.cpp","assets/box.glb","src/math/answer.cpp/sub",deepest+"/i")){
             Project bad=fixture.copy();
             bad.folders.add(path);
             invalid("folder "+path,bad::check);
@@ -288,21 +292,30 @@ public final class StudioAiChecks extends Instrumentation {
                 try{invalid.check();throw new AssertionError("accepted "+name);}catch(IOException ok){}
             }
             Project tree=treeChecks(cube);
+            if(largeOnly){
+                tree=LargeProjectChecks.run(ctx,tree,largeMiB);
+                status.putString("large","PASS · 126 files, "+largeMiB+" MiB GLB, 2K texture, >1 MiB source, saves, patch, ZIP");
+            }
             status.putString("external","PASS · verbatim prompt, selected ZIP contents, size fallback, checked edits and whole replies");
             status.putString("tree","PASS · nested paths, empty folders, image/model bytes, ZIP, JSON, conflicts");
             String[] rows=Project.asset(ctx,"examples.tsv").strip().split("\n");
-            check(rows.length==28,"catalog size");
+            check(rows.length==29,"catalog size");
             for(String row:rows){
                 String[] cols=row.split("\t");
                 Project p=Project.sample(ctx,"ondevice/"+cols[1],cols[0]).check();
                 check(p.onDevice()&&p.mode.equals("cpp"),"C++ "+cols[1]);
                 check(p.id().equals(Project.read(p.archive()).id()),"ZIP "+cols[1]);
-                check(p.id().equals(Project.read(p.shareData().toString().getBytes(UTF_8)).id()),"JSON "+cols[1]);
+                if(!p.needsZip()){
+                    ByteArrayOutputStream document=new ByteArrayOutputStream();
+                    p.writeDocument(document);
+                    sameTree(p,Project.read(document.toByteArray()),"JSON "+cols[1]);
+                }
             }
             ResponseChecks.run();
             status.putString("responses","PASS · text, image, SSE, JSON and failure handling");
             status.putString("catalog","PASS · "+rows.length+" projects, JSON, ZIP, AI instructions, entry points, invalid files");
             sendStatus(1,status);
+            if(glbOnly)rows=Arrays.stream(rows).filter(s->s.contains("\tglb\t")).toArray(String[]::new);
             if(windowOnly)rows=Arrays.stream(rows).filter(s->s.contains("\ttouch\t")).toArray(String[]::new);
             if(framesOnly)rows=Arrays.stream(rows).filter(s->s.contains("\tcube\t")||s.contains("\tfullscreen\t")).toArray(String[]::new);
             if(exercise)exerciseCatalog(ctx,treeOnly?new String[0]:rows,tree);
@@ -617,7 +630,7 @@ public final class StudioAiChecks extends Instrumentation {
         if(stick){
             // No XR runtime on the AVD. Exercise the real window, shaders and input path.
             String cpp=sample.files.get("preview.cpp").replace("#include \"scene.hpp\"",
-                "#include \"hands.hpp\"").replace("images,false);","images,false,w.gpu);")
+                "#include \"hands.hpp\"").replace("images,false,w.gpu);","images,false,w.gpu,true);")
                 .replace("bool panel=immersive.load();","static bool released=false; bool panel=!released;")
                 .replace("float buttonState=studio::vr_active()?2.f:1.f;",
                          "float buttonState=panel?2.f:0.f;")
@@ -973,7 +986,18 @@ public final class StudioAiChecks extends Instrumentation {
             runOnMainSync(()->{input.setText("把星环的轨道改成紫色");input.setSelection(3);code.setChecked(true);});
             uiScreen("portrait-ai");
             press("分享给 AI");
-            press("JSON");
+            uiScreen("portrait-zip");
+            press("导出工程文件");
+            uiScreen("portrait-export");
+            var export=getUiAutomation().getRootInActiveWindow();
+            for(String label:List.of("分享 .vkstudio","保存 .vkstudio","分享 .json","保存 .json","分享 .zip","保存 .zip"))
+                check(!export.findAccessibilityNodeInfosByText(label).isEmpty(),"missing project action "+label);
+            automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK);
+            awaitUi(()->input.isShown()&&code.isChecked(),"project export preserves AI draft");
+            press("分享给 AI");
+            press(".vkstudio");
+            uiScreen("portrait-vkstudio");
+            press(".json");
             uiScreen("portrait-json");
             check(automation.setRotation(UiAutomation.ROTATION_FREEZE_90),"landscape");
             awaitUi(()->ui.wide&&ui.tools.getParent()==ui.body&&ui.canvas.getHeight()==ui.body.getHeight(),"rail");
@@ -1209,9 +1233,10 @@ public final class StudioAiChecks extends Instrumentation {
                 "file operations should not hide existing stdin");
         });
         Project nearLimit=new Project("Editor limit","cpp",Map.of("main.cpp","abc",
-            "other.cpp","x".repeat(Protocol.LIMIT-6),"mesh.bin",BOX)).check();
+            "other.cpp","x".repeat(262144),"mesh.bin",BOX)).check();
         runOnMainSync(()->{
             a.open(nearLimit);
+            editor.sourceBudget(6);
             editor.append("中");
             check("abc中".contentEquals(editor.getText()),"UTF-8 byte budget at limit");
             editor.append("x");
@@ -1220,7 +1245,7 @@ public final class StudioAiChecks extends Instrumentation {
             editor.getText().replace(0,3,"文");
             check("文中".contentEquals(editor.getText()),"same-size replacement at limit");
             a.select("other.cpp");
-            check(editor.length()==Protocol.LIMIT-6,"budget updated for next tab");
+            check(editor.length()==262144,"budget updated for next tab");
             a.select("main.cpp");
             check("文中".contentEquals(editor.getText()),"tab round trip at limit");
         });
@@ -1471,6 +1496,34 @@ public final class StudioAiChecks extends Instrumentation {
             }
             runOnMainSync(()->output[0]=ui.console.getText().toString());
             var capture=screenCopy(a,false);
+            if(id.equals("glb")&&presented[0]){
+                DeviceRunner runner=(DeviceRunner)field(a,"deviceRunner");
+                android.view.View screen=(android.view.View)field(runner,"screen");
+                long start=android.os.SystemClock.uptimeMillis();
+                stickTouch(screen,start,0,.5f);
+                Thread.sleep(130);
+                stickTouch(screen,start,2,.88f);
+                Thread.sleep(240);
+                stickTouch(screen,start,1,.88f);
+                var rotated=screenCopy(a,false);
+                check(rotated!=null&&capture!=null,"GLB frames");
+                int changed=0,totalPixels=0;
+                for(int y=0;y<capture.getHeight();y+=5)for(int x=0;x<capture.getWidth();x+=5){
+                    int red=android.graphics.Color.red(capture.getPixel(x,y));
+                    if(Math.abs(red-android.graphics.Color.red(rotated.getPixel(x,y)))>50)changed++;
+                    totalPixels++;
+                }
+                check(changed>totalPixels/20,"GLB rotation changed too few pixels");
+                try(var outputFile=new java.io.FileOutputStream(new java.io.File(folder,"glb-rotated.png"))){
+                    rotated.compress(android.graphics.Bitmap.CompressFormat.PNG,100,outputFile);
+                }
+                rotated.recycle();
+                if(!ui.xrAvailable){
+                    clickVrInGame(screen);
+                    press("知道了");
+                    check(runner.running()&&!runner.inXr()&&!runner.paused(),"VR guidance preserves GLB preview");
+                }
+            }
             if(id.equals("cube")&&presented[0]){
                 runOnMainSync(()->{
                     a.projects();
@@ -1503,6 +1556,7 @@ public final class StudioAiChecks extends Instrumentation {
             }
             boolean ok=output[0].contains("LLD exit=0")&&
                 (p.graphics()?presented[0]&&visible:done[0]&&a.report().optInt("exitCode",-1)==0);
+            if(id.equals("glb"))ok&=output[0].contains("GLB: 4380 vertices, 2252 triangles");
             if(tree)ok&=output[0].contains("TREE answer=42 GLB=glTF bytes=48 sum=3067");
             if(id.equals("hello"))runOnMainSync(()->{
                 check(a.hasLog(),"missing output");

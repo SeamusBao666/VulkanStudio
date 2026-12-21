@@ -390,12 +390,15 @@ final class DeviceRunner implements SurfaceHolder.Callback {
         @Override public void onServiceConnected(ComponentName name, IBinder binder) {
             if (current != this || sent) return;
             sent = true;
-            try (ParcelFileDescriptor elf = ParcelFileDescriptor.open(program, ParcelFileDescriptor.MODE_READ_ONLY)) {
+            File pack=new File(program.getParentFile(),NativeAssets.PACK);
+            try (ParcelFileDescriptor elf = ParcelFileDescriptor.open(program, ParcelFileDescriptor.MODE_READ_ONLY);
+                 ParcelFileDescriptor assets = pack.exists()?ParcelFileDescriptor.open(pack,ParcelFileDescriptor.MODE_READ_ONLY):null) {
                 binder.linkToDeath(death, 0);
                 runner = new Messenger(binder);
                 Message m = Message.obtain(null, NativeRunService.RUN);
                 m.replyTo = inbox;
                 m.getData().putParcelable("elf", elf);
+                if(assets!=null)m.getData().putParcelable("assets",assets);
                 m.getData().putByteArray("stdin", input);
                 if(graphics||events)m.getData().putInt("vrState",vrWindowState());
                 if(events)m.getData().putString("runId",runId);

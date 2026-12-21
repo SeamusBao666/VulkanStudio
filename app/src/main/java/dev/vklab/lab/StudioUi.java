@@ -451,8 +451,9 @@ final class StudioUi {
             for(String path:p.files.keySet()){
                 if(Project.imageFile(path)){
                     if(images++==0){
-                        byte[] b=android.util.Base64.decode(p.files.get(path),android.util.Base64.DEFAULT);
-                        thumbnail.setImageBitmap(BitmapFactory.decodeByteArray(b,0,b.length));
+                        String value=p.files.get(path);
+                        try{thumbnail.setImageBitmap(ProjectStorage.thumbnail(value,ProjectStorage.bounds(path,value),dp(128)));}
+                        catch(java.io.IOException ignored){/* Keep app icon. */}
                     }
                 }else if(path.matches(".*[.](vert|frag|comp)"))stages++;
             }

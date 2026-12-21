@@ -1,19 +1,16 @@
 package dev.vklab.lab;
 
 import android.graphics.Bitmap;
-import android.util.JsonWriter;
-import java.io.IOException;
-import java.io.OutputStream;
-import java.io.OutputStreamWriter;
+import java.io.*;
 import java.util.zip.ZipOutputStream;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 /** Only the explicit selections at the time of the tap. Never consult live UI while writing. */
 record AiPackage(String prompt,Project project,String log,Bitmap image) {
-    static final String CAPTION="请解压并先读 README.md，按「创作需求.txt」完成修改，按「交付说明.md」选择片段、.vkstudio 或工程 ZIP。";
-    static final String JSON_CAPTION="请读取附件的 prompt 和开发规范，实现需求，按交付说明选择片段、.vkstudio 或工程 ZIP。";
+    static final String CAPTION="请解压并先读 README.md，按「创作需求.txt」完成修改，按「交付说明.md」选择片段或工程文件（.vkstudio、.json、.zip）。";
+    static final String JSON_CAPTION="请读取附件的 prompt 和开发规范，实现需求，按交付说明选择片段或工程文件（.vkstudio、.json、.zip）。";
     static final int COPY_LIMIT=290000;
-    String filename(boolean json){return (project==null?"Vulkan-Studio":project.name)+"-AI."+(json?"json":"zip");}
+    String filename(ShareFormat format){return (project==null?"Vulkan-Studio":project.name)+"-AI"+format.title;}
 
     static boolean preferZip(Project p){
         if(p==null)return false;
@@ -22,6 +19,33 @@ record AiPackage(String prompt,Project project,String log,Bitmap image) {
     }
     static String revision(Project p){
         return Protocol.hash(p.name+"\n"+p.id()).substring(0,16);
+    }
+    // A reply can arrive after updating Studio. Accept the 0.10 revision only for an
+    // unchanged project that fit its limits. Never expand larger models to test a stale edit.
+    static boolean matchesRevision(Project p,String base)throws IOException{
+        if(!base.matches("[0-9a-f]{16}"))return false;
+        if(revision(p).equals(base))return true;
+        if(p.files.size()>32)return false;
+        long models=0,images=0,text=0;
+        for(var entry:p.files.entrySet()){
+            String key=entry.getKey(),value=entry.getValue();
+            if(Project.modelFile(key))models+=ProjectStorage.size(value);
+            else if(Project.imageFile(key))images+=ProjectStorage.size(value);
+            else text+=ProjectStorage.sourceBytes(value);
+        }
+        if(models>8L*1024*1024||images>1572864||text>256*1024)return false;
+        var sorted=new java.util.TreeMap<>(p.files);
+        for(var entry:sorted.entrySet()){
+            String key=entry.getKey(),value=entry.getValue();
+            if(!Project.binaryFile(key))continue;
+            if(ProjectStorage.reference(value))try(InputStream in=ProjectStorage.open(value)){
+                value=java.util.Base64.getEncoder().encodeToString(in.readAllBytes());
+            }
+            entry.setValue(Project.modelFile(key)?Protocol.hash(value):value);
+        }
+        String dirs=p.folders.isEmpty()?"":new org.json.JSONArray(new java.util.TreeSet<>(p.folders)).toString();
+        String old=Protocol.hash(new org.json.JSONObject(sorted).toString()+p.mode+dirs);
+        return Protocol.hash(p.name+"\n"+old).substring(0,16).equals(base);
     }
     String delivery(){
         String edits="";
@@ -34,8 +58,8 @@ record AiPackage(String prompt,Project project,String log,Bitmap image) {
         }
         return "按改动范围和最终工程大小选择一种交付方式。"+(preferZip(project)?"当前工程完整交付建议用 ZIP。":"")+"\n"+
             edits+"""
-            新建或整体修改小型工程，交付可下载的 result.vkstudio，内容为完整 UTF-8 JSON。不能附文件时可返回单个完整 JSON 代码块。极短的单文件新程序也可只返回完整 main.cpp。
-            完整交付时，建议 6 个文件以上、含二进制资源或源码达到 64 KiB 的工程返回可下载的 result.zip。将工程目录内的文件直接打包，根目录必须有 main.cpp 和 project.json。project.json 只含 format、version、name、mode、folders，其他文件按原路径存放，源码为 UTF-8，图片和模型为原始字节。压缩前后分别不超过 12 MiB。
+            新建或整体修改小型工程，交付可下载的 result.vkstudio 或 result.json，两者均为相同的完整 UTF-8 JSON。不能附文件时可返回单个完整 JSON 代码块。极短的单文件新程序也可只返回完整 main.cpp。
+            完整交付时，建议 6 个文件以上、含二进制资源或源码达到 64 KiB 的工程返回可下载的 result.zip。将工程目录内的文件直接打包，根目录必须有 main.cpp 和 project.json。project.json 只含 format、version、name、mode、folders，其他文件按原路径存放，源码为 UTF-8，图片和模型为原始字节。大资源请用 ZIP，确保设备有足够空间解压和运行。
             保留所有未改文件和空目录，不附创作包的说明、日志或截图。交付前检查文件清单与路径。不能生成大文件时说明限制，勿截断、伪造附件或用占位符替代资源。
             """;
     }
@@ -47,7 +71,12 @@ record AiPackage(String prompt,Project project,String log,Bitmap image) {
     // Null means the entire selection must go by file. Do not serialize multi-MiB assets here.
     String copyText()throws IOException{
         if(project!=null){
-            if(project.files.values().stream().mapToLong(String::length).sum()>COPY_LIMIT)return null;
+            long characters=0;
+            for(var entry:project.files.entrySet()){
+                characters+=Project.binaryFile(entry.getKey())?
+                        4*((ProjectStorage.size(entry.getValue())+2)/3):entry.getValue().length();
+                if(characters>COPY_LIMIT)return null;
+            }
             project.check();
         }
         String result=(prompt.isBlank()?"":"需求\n"+prompt+"\n\n")+SharePrompt.SPEC+delivery()+
@@ -84,26 +113,16 @@ record AiPackage(String prompt,Project project,String log,Bitmap image) {
     }
     // Fallback for clients that accept JSON attachments but don't register for ZIP.
     void writeJson(OutputStream output)throws IOException{
-        try(JsonWriter out=new JsonWriter(new OutputStreamWriter(output,UTF_8))){
-            out.beginObject();
-            out.name("prompt").value(prompt);
-            out.name("开发规范").value(SharePrompt.SPEC+diagnostics());
-            out.name("交付说明").value(delivery());
-            if(project!=null){
-                project.check();
-                if(!project.onDevice())out.name("迁移").value("请迁移旧版工程，保留玩法和交互，改用独立 C++ 和直接 Vulkan 调用。");
-                out.name("project").beginObject();
-                out.name("format").value("vkstudio").name("version").value(1);
-                out.name("name").value(project.name).name("mode").value(project.mode);
-                out.name("folders").beginArray();
-                for(String path:project.folders)out.value(path);
-                out.endArray().name("files").beginObject();
-                for(var item:project.files.entrySet())out.name(item.getKey()).value(item.getValue());
-                out.endObject().endObject();
-            }
-            if(!log.isEmpty())out.name("log").value(log);
-            if(image!=null)out.name("screenshot").value(AiScreenshot.dataUrl(image));
-            out.endObject();
-        }
+        var metadata=Protocol.obj("prompt",prompt,"开发规范",SharePrompt.SPEC+diagnostics(),"交付说明",delivery());
+        try{
+            if(!log.isEmpty())metadata.put("log",log);
+            if(image!=null)metadata.put("screenshot",AiScreenshot.dataUrl(image));
+            if(project==null){output.write(metadata.toString().getBytes(UTF_8));return;}
+            if(!project.onDevice())metadata.put("迁移","请迁移旧版工程，保留玩法和交互，改用独立 C++ 和直接 Vulkan 调用。");
+        }catch(org.json.JSONException ex){throw new IOException(ex);}
+        String top=metadata.toString();
+        output.write((top.substring(0,top.length()-1)+",\"project\":").getBytes(UTF_8));
+        project.writeDocument(output);
+        output.write('}');
     }
 }

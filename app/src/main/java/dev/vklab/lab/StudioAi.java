@@ -95,6 +95,21 @@ final class StudioAi {
         }
     }
 
+    static Project restoreFiles(JSONObject response,Project snapshot)throws IOException{
+        if(response.has("omitted")){
+            JSONObject files=response.optJSONObject("files");
+            if(files!=null&&!files.has(Project.ENTRY))try{files.put(Project.ENTRY,snapshot.source());}
+            catch(org.json.JSONException e){throw new IOException(e);}
+        }
+        Project result=Project.from(response);
+        // The edit decoder starts from the app's own snapshot. A new project never has these keys.
+        if(response.has("assets")||response.has("omitted")){
+            for(var entry:snapshot.files.entrySet())result.files.putIfAbsent(entry.getKey(),entry.getValue());
+            result.check();
+        }
+        return result;
+    }
+
     static Result decode(String raw,String context)throws IOException{
         String text=raw.strip();
         if(text.startsWith("```")&&text.endsWith("```")&&text.indexOf('\n')>=3&&text.length()>7)
@@ -119,7 +134,7 @@ final class StudioAi {
             }else if(action.equals("cpp")){
                 JSONArray list=data.getJSONArray("files");
                 JSONObject files=new JSONObject();
-                if(list.length()>32)throw new IOException("返回文件数超过上限。");
+                if(list.length()>Project.MAX_FILES)throw new IOException("返回文件数超过上限。");
                 for(int i=0;i<list.length();i++){
                     JSONObject row=list.getJSONObject(i);
                     String path=string(row,"path");
@@ -130,7 +145,7 @@ final class StudioAi {
                 project=obj("format","vkstudio","version",1,"name",name.isBlank()?"新工程":name,
                     "mode",action,"files",files);
             }else throw new IOException("无法识别返回操作，工程未更改。");
-            if(!project.getJSONObject("files").has(Project.ENTRY))throw new IOException("工程缺少 main.cpp。");
+            if(!project.has("omitted")&&!project.getJSONObject("files").has(Project.ENTRY))throw new IOException("工程缺少 main.cpp。");
             return new Result(message,project);
         }catch(org.json.JSONException e){throw new IOException("工程 JSON 不完整，请缩小需求后重试。");}
         catch(IOException e){throw e;}

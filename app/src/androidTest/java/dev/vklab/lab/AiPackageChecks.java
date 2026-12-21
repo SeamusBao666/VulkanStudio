@@ -54,6 +54,21 @@ final class AiPackageChecks {
         request.writeJson(jsonBytes);
         json=new org.json.JSONObject(jsonBytes.toString(UTF_8));
         sameTree(large,Project.from(json.getJSONObject("project")),"JSON fallback with resources");
+        var document=new ByteArrayOutputStream();
+        large.writeDocument(document);
+        check(json.getJSONObject("project").toString().equals(new org.json.JSONObject(document.toString(UTF_8)).toString()),
+            "AI JSON must contain the same project as a standalone .vkstudio file");
+        // A 0.10 prompt still identifies the same working tree after storage migration.
+        var legacy=new TreeMap<String,String>();
+        var sent=json.getJSONObject("project").getJSONObject("files");
+        for(String key:large.files.keySet())legacy.put(key,Project.modelFile(key)?Protocol.hash(sent.getString(key)):sent.getString(key));
+        String oldId=Protocol.hash(new org.json.JSONObject(legacy).toString()+large.mode+new JSONArray(new TreeSet<>(large.folders)));
+        String oldBase=Protocol.hash(large.name+"\n"+oldId).substring(0,16);
+        var oldEdit=obj("action","edit","base",oldBase,"edits",new JSONArray().put(
+                obj("path","src/math/answer.cpp","old","6*7","new","42"))).toString().getBytes(UTF_8);
+        var upgraded=Project.incoming(oldEdit,large).project();
+        check(upgraded.files.get("src/math/answer.cpp").contains("return 42;"),"old revision after upgrade");
+        invalid("stale old revision",()->Project.incoming(oldEdit,upgraded));
         check(prompt.equals(json.getString("prompt"))&&json.getString("log").equals("test log")&&
             json.getString("screenshot").equals(AiScreenshot.dataUrl(pixel)),"JSON selected data");
         check(Arrays.equals(items.get("screenshot.png"),AiScreenshot.png(pixel))&&
@@ -66,11 +81,29 @@ final class AiPackageChecks {
         sameTree(large,Project.read(reply(items,"result/")),"wrapped ZIP reply");
         byte[] unsafe=reply(items,"../");
         invalid("wrapped traversal",()->Project.read(unsafe));
-        invalid("creation package as project",()->{
-            var bytes=new ByteArrayOutputStream();
-            request.write(bytes);
-            Project.read(bytes.toByteArray());
-        });
+        for(var format:List.of(ShareFormat.STUDIO,ShareFormat.JSON,ShareFormat.ZIP)){
+            var archive=new ByteArrayOutputStream();
+            format.writePackage(request,archive);
+            sameTree(large,Project.read(archive.toByteArray()),"AI package import "+format);
+            if(format.document())check(Arrays.equals(jsonBytes.toByteArray(),archive.toByteArray()),"AI document bytes");
+            archive.reset();
+            format.writeProject(large,null,archive);
+            sameTree(large,Project.read(archive.toByteArray()),"project export "+format);
+            if(format.document())check(Arrays.equals(document.toByteArray(),archive.toByteArray()),"project document bytes");
+        }
+        var noCode=new ByteArrayOutputStream();
+        blank.writeJson(noCode);
+        invalid("package without project",()->Project.read(noCode.toByteArray()));
+        var conflicting=new org.json.JSONObject(jsonBytes.toString(UTF_8)).put("files",new org.json.JSONObject());
+        invalid("ambiguous package",()->Project.read(conflicting.toString().getBytes(UTF_8)));
+        var nested=new org.json.JSONObject(jsonBytes.toString(UTF_8)).put("project",json);
+        invalid("nested package",()->Project.read(nested.toString().getBytes(UTF_8)));
+        var unexpected=new ByteArrayOutputStream();
+        try(var out=new ZipOutputStream(unexpected)){
+            for(var entry:items.entrySet())Project.write(out,entry.getKey(),entry.getValue());
+            Project.write(out,"unrelated.bin",model);
+        }
+        invalid("unknown package attachment",()->Project.read(unexpected.toByteArray()));
         var small=new AiPackage(prompt,tree,"",null);
         String base=AiPackage.revision(tree);
         var withImage=new AiPackage(prompt,tree,"",pixel);
@@ -109,7 +142,7 @@ final class AiPackageChecks {
             obj("path",file,"old","6*0","new","x"),
             obj("path","../main.cpp","old","int","new","x"),
             obj("path","assets/box.glb","old",tree.files.get("assets/box.glb"),"new","YWI="),
-            obj("path",file,"old","21*2","new","大".repeat(92000)));
+            obj("path",file,"old","21*2","new","bad\0text"));
         for(int i=0;i<invalidChanges.size();i++){
             var rows=new JSONArray().put(edits.get(0)).put(invalidChanges.get(i));
             byte[] bad=obj("action","edit","base",base,"edits",rows).toString().getBytes(UTF_8);

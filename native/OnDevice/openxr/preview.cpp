@@ -81,6 +81,9 @@ extern "C" int studio_main(ANativeWindow* window){
         unsigned resume=studio::resume_count();
         float time=0;
         bool first=true;
+#ifdef DAWN_GLB
+        Orbit orbit;
+#endif
         for(;;){
             auto bounds=studio::window_size();
             VkSurfaceCapabilitiesKHR caps{};
@@ -113,7 +116,7 @@ extern "C" int studio_main(ANativeWindow* window){
             VkSemaphoreCreateInfo sem{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
             VK(vkCreateSemaphore(w.device,&sem,nullptr,&swap.acquired));
             Scene scene;
-            scene.init(w.device,w.queue,w.family,f.format,ci.imageExtent,images,false);
+            scene.init(w.device,w.queue,w.family,f.format,ci.imageExtent,images,false,w.gpu);
             float aspect=float(ci.imageExtent.width)/ci.imageExtent.height;
             float h=.55f*std::max(1.f,1.f/aspect),width=h*aspect;
             Drag drag;
@@ -154,8 +157,13 @@ extern "C" int studio_main(ANativeWindow* window){
                 if(panel)stick=drag.sample(points,wpx,hpx);
                 else drag.id=-1;
                 controls.publish(stick);
-                Camera camera{{0,0,0,time},{0,0,0,1},{-width,width,h,-h},{cubeDistance,0,animationSpeed,buttonState},
+                Camera camera{{0,0,0,time},{0,0,0,1},{-width,width,h,-h},{modelDistance,0,animationSpeed,buttonState},
                     {stick.x,stick.z,wpx,hpx}};
+#ifdef DAWN_GLB
+                if(!panel)orbit.drag(points,time);
+                auto angles=spin.load();
+                camera.orbit[0]=angles.yaw;camera.orbit[1]=angles.pitch;
+#endif
                 scene.draw(i,camera,swap.acquired,panel);
                 VkPresentInfoKHR p{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
                 p.swapchainCount=1;p.pSwapchains=&swap.chain;p.pImageIndices=&i;

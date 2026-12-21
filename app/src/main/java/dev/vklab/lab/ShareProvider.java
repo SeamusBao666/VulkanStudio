@@ -44,7 +44,7 @@ public final class ShareProvider extends ContentProvider {
         File file=new File(directory(getContext()),key);
         return file.isFile() && file.lastModified()>System.currentTimeMillis()-DAY?file:null;
     }
-    @Override public boolean onCreate(){return true;}
+    @Override public boolean onCreate(){ProjectStorage.init(getContext());return true;}
     @Override public String getType(Uri uri){
         String name=uri.getLastPathSegment();
         if(name!=null&&name.endsWith(".png"))return "image/png";
