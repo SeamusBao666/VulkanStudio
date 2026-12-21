@@ -53,6 +53,8 @@ class ResponsesTest {
         public OutputStream getOutputStream(){return body;}
         public int getResponseCode(){
             check(!getInstanceFollowRedirects() && !getUseCaches());
+            check(getConnectTimeout()>0);
+            check(getReadTimeout()==(url.getPath().endsWith("models")?60000:15*60*1000));
             check(("Bearer "+TOKEN).equals(getRequestProperty("Authorization")));
             check(url.getPath().endsWith("models") ? "GET".equals(getRequestMethod()) : "POST".equals(getRequestMethod()));
             return status;

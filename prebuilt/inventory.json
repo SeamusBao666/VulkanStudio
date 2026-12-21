@@ -1,0 +1,105 @@
+{
+  "source_commit": "a6077b787b646b22907a45da8e2edc166216690e",
+  "libraries": [
+    {
+      "path": "arm64-v8a/libclang-cpp.so",
+      "size": 62972824,
+      "sha256": "198fca14d19c38ea189b603f1064d1ab86c278e3c374a6784a388c665815fa49"
+    },
+    {
+      "path": "arm64-v8a/libclang-tool.so",
+      "size": 121040,
+      "sha256": "32f26069a79bd00478fbba241065da66ba7951c2db3dd5eff9653a2b37bb365c"
+    },
+    {
+      "path": "arm64-v8a/liblld-tool.so",
+      "size": 5871888,
+      "sha256": "40b6edec550fe3c759b03f024a88814eea4857e38cc6056719c319149c2f125a"
+    },
+    {
+      "path": "arm64-v8a/libtconv.so",
+      "size": 1083488,
+      "sha256": "8ba15d7feb88e634f9193fb0d5dc0817d0dc7821b3c6485fce5a47927645f3e3"
+    },
+    {
+      "path": "arm64-v8a/libtcxx.so",
+      "size": 1423696,
+      "sha256": "d7b1a4a59a1e535259d38b1283f1f0e00aa7da87a0363a7267f6e6e9d47af4fd"
+    },
+    {
+      "path": "arm64-v8a/libtf.so",
+      "size": 87560,
+      "sha256": "5113df6014de769d50c608be66f773e1dcba0e0838e23838674fb224250bd4c7"
+    },
+    {
+      "path": "arm64-v8a/libtvm.so",
+      "size": 133597776,
+      "sha256": "9620bf47248d7b07d7e58c1740cc05ae31421200822df237af7df836474e9a89"
+    },
+    {
+      "path": "arm64-v8a/libtxml2.so",
+      "size": 1092824,
+      "sha256": "33f17c5ba8e08b25e712e5388418f2e0a3830ee47c1f4b71d2a563c19f860302"
+    },
+    {
+      "path": "arm64-v8a/libtz.so",
+      "size": 74056,
+      "sha256": "ef7bc79d97fb61413f8eccaf70746c3f4eb42682f6e094c5c9be3556031324d7"
+    },
+    {
+      "path": "arm64-v8a/libtzstd.so",
+      "size": 631040,
+      "sha256": "04da0f7735049ecc0fa1041f270e350169d19cde8947edb52b25f5ffcaef81cc"
+    },
+    {
+      "path": "x86_64/libclang-cpp.so",
+      "size": 64847320,
+      "sha256": "e8f382634b06271b0bc8bb6f9e9456ebf99dc5f0efc8067ba44228952bebbbe4"
+    },
+    {
+      "path": "x86_64/libclang-tool.so",
+      "size": 125944,
+      "sha256": "f6e44020d64160db2f824ea6b555dba5aa838da191453ff983d014eaa2b1baa5"
+    },
+    {
+      "path": "x86_64/liblld-tool.so",
+      "size": 6272488,
+      "sha256": "68915b010b42626720bcb0e60a98d6e55942a0965676fde3186a301cbe11d00f"
+    },
+    {
+      "path": "x86_64/libtconv.so",
+      "size": 1086168,
+      "sha256": "c2f1767d2ce7b9b0f5de8d78096d691764d42571d4b384a914d22f70b03c0530"
+    },
+    {
+      "path": "x86_64/libtcxx.so",
+      "size": 1390752,
+      "sha256": "b20fcfac932b345c93ab71f5f5f10fed80d08105cb38ba6f8b9a9b2b5c3e8bfe"
+    },
+    {
+      "path": "x86_64/libtf.so",
+      "size": 55248,
+      "sha256": "e5e5a10568f3a488fe8b53acf8451a0a3bade0042aae70003ee87a042491dc7c"
+    },
+    {
+      "path": "x86_64/libtvm.so",
+      "size": 139862864,
+      "sha256": "b9f3770cca93c2459026b8f9c5de2d12b924c7db5d73a61c124ff2f5b9922416"
+    },
+    {
+      "path": "x86_64/libtxml2.so",
+      "size": 1069056,
+      "sha256": "ab4f1e922a3b7f807030465f1571f48e5323ec9d1b6aa73d695e68ab3b393151"
+    },
+    {
+      "path": "x86_64/libtz.so",
+      "size": 82824,
+      "sha256": "95a1b25cf4c92cff9c3c0f7cfa610f8dcd347f211de5de9af5ad39360e562614"
+    },
+    {
+      "path": "x86_64/libtzstd.so",
+      "size": 767432,
+      "sha256": "8d33093d94fb9f5403f21527da4acf35eef7e1c19d67b357448579d536fded06"
+    }
+  ]
+}

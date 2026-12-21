@@ -6,11 +6,11 @@ android {
     ndkVersion '27.2.12479018'
     defaultConfig {
         applicationId 'dev.vklab.lab'
-        minSdk 36
+        minSdk 35
         targetSdk 36
         testInstrumentationRunner "dev.vklab.lab.StudioAiChecks"
-        versionCode 13
-        versionName '0.9.0-preview'
+        versionCode 16
+        versionName '0.9.2-vibelab-preview'
         ndk { abiFilters 'arm64-v8a', 'x86_64' }
         externalNativeBuild {
             cmake { arguments '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', '-DANDROID_STL=c++_static' }
@@ -24,54 +24,20 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
     androidResources { noCompress += ['zip'] }
-    sourceSets.main.jniLibs.srcDir(rootProject.file('native/Experiment/toolchain/jniLibs'))
+    sourceSets.main.jniLibs.srcDir(layout.buildDirectory.dir('generated/toolchain'))
     packagingOptions {
         jniLibs {
             useLegacyPackaging true
             keepDebugSymbols += ['**/libclang*.so', '**/liblld-tool.so', '**/libt*.so']
         }
     }
-    sourceSets.main.assets.setSrcDirs([layout.buildDirectory.dir('generated/device'), layout.buildDirectory.dir('generated/courses')])
-    sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/lessons'))
 }
 
-def copyLessons = tasks.register('copyLessons', Sync) {
-    from(rootProject.file('native/Experiment/hello.cpp')) { into 'ondevice/hello'; rename { 'main.cpp' } }
-    from(rootProject.file('native/OnDevice/probes.cpp')) { into 'ondevice/probes'; rename { 'main.cpp' } }
-    from(rootProject.file('native/OnDevice')) {
-        include '*/**/*.cpp','*/**/*.hpp','*/**/*.frag','*/**/*.vert','*/**/*.comp','*/**/*.png'
-        into 'ondevice'
-    }
-    from(rootProject.file('samples/input.cpp')) { into 'ondevice/input'; rename { 'main.cpp' } }
-    from(rootProject.file('samples/score.cpp')) { into 'ondevice/score'; rename { 'main.cpp' } }
-    from(rootProject.file('samples')) { include 'score.hpp','sum.cpp'; into 'ondevice/score' }
-    from(file('src/main/assets')) { include 'examples.tsv','toolchain/studio_input.hpp','toolchain/studio_pause.c' }
-    from(rootProject.file('licenses')) { include 'shaderc-ndk.txt','LLVM.txt','libcxx*.txt','compiler-rt.txt'; into 'licenses' }
-    into layout.buildDirectory.dir('generated/lessons')
+// Pure Gradle extraction: no Python, Node or external packer in cloud builds.
+// Archives are build inputs; the platform installs these tools in nativeLibraryDir.
+def unpackToolchain = tasks.register('unpackToolchain', Sync) {
+    from(zipTree(rootProject.file('prebuilt/toolchain-arm64-v8a.zip')))
+    from(zipTree(rootProject.file('prebuilt/toolchain-x86_64.zip')))
+    into(layout.buildDirectory.dir('generated/toolchain'))
 }
-def courses = tasks.register('courses', Exec) {
-    workingDir rootDir
-    inputs.files(rootProject.file('tools/native_lessons.py'),rootProject.file('native/Course/main.cpp'))
-    outputs.dir layout.buildDirectory.dir('generated/courses')
-    commandLine 'python','-B','tools/native_lessons.py'
-}
-def deviceSdk = tasks.register('deviceSdk', Exec) {
-    workingDir rootDir
-    inputs.files(rootProject.file('tools/prepare_native.py'),
-                 rootProject.fileTree('native/Experiment/toolchain') { include 'manifest-*.json','jniLibs/**/*.so' })
-    inputs.property('ndk', android.ndkVersion)
-    outputs.dir layout.buildDirectory.dir('generated/device')
-    commandLine 'python', '-B', 'tools/prepare_native.py'
-}
-tasks.named('preBuild').configure { dependsOn copyLessons, courses, deviceSdk }
-
-def shaderc = tasks.register('buildShaderc', Exec) {
-    workingDir rootDir
-    inputs.file(rootProject.file('tools/build_shaderc.py'))
-    inputs.property('ndk', android.ndkVersion)
-    outputs.files(['arm64-v8a','x86_64'].collect { file("build/shaderc/libs/c++_static/${it}/libshaderc.a") })
-    commandLine 'python', 'tools/build_shaderc.py', '--ndk', android.ndkDirectory.absolutePath
-}
-tasks.configureEach {
-    if (name.startsWith('buildCMake') || name.startsWith('configureCMake') || name=='preBuild') dependsOn shaderc
-}
+tasks.named('preBuild').configure { dependsOn unpackToolchain }

@@ -6,6 +6,7 @@ import android.graphics.*;
 import android.text.*;
 import android.text.style.ForegroundColorSpan;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import java.util.regex.*;
@@ -13,6 +14,10 @@ import java.util.regex.*;
 @SuppressLint("AppCompatCustomView")
 final class CodeEditor extends EditText {
     private final float dp;
+    private final Paint thumb=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Rect dragArea=new Rect();
+    private int dragId=-1;
+    private float grab;
     private final Paint gutter = new Paint(Paint.ANTI_ALIAS_FLAG);
     private static final Pattern TOKEN=Pattern.compile(
             "(//[^\\n]*|/\\*[\\s\\S]*?\\*/)|(\"(?:[^\"\\\\]|\\\\.)*\")|"+
@@ -37,8 +42,9 @@ final class CodeEditor extends EditText {
         setTypeface(Typeface.MONOSPACE);
         setTextSize(12.5f);
         setLineSpacing(3*dp,1f);
-        setPadding((int)(38*dp),(int)(11*dp),(int)(8*dp),(int)(18*dp));
+        setPadding((int)(38*dp),(int)(11*dp),(int)(14*dp),(int)(18*dp));
         setHorizontallyScrolling(false);
+        setVerticalScrollBarEnabled(false);
         setTextDirection(TEXT_DIRECTION_LTR);
         setContentDescription("C++ 源码编辑器");
         setHighlightColor(0x665f78f0);
@@ -75,10 +81,11 @@ final class CodeEditor extends EditText {
             t.setSpan(new ForegroundColorSpan(HUES[n-1]),m.start(),m.end(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
     }
-    void reveal(int index){
-        setSelection(Math.min(length(),index));
+    void reveal(int index){reveal(index,index);}
+    void reveal(int index,int end){
+        setSelection(Math.min(length(),index),Math.min(length(),end));
         Runnable move=()->{
-            if(getLayout()==null||getSelectionStart()!=index)return;
+            if(getLayout()==null||dragId!=-1||getSelectionStart()!=index||getSelectionEnd()!=end)return;
             int line=getLayout().getLineForOffset(index);
             scrollTo(0,Math.min(Math.max(0,getLayout().getHeight()+getTotalPaddingTop()+getTotalPaddingBottom()-getHeight()),
                 Math.max(0,getLayout().getLineTop(Math.max(0,line-2)))));
@@ -117,5 +124,81 @@ final class CodeEditor extends EditText {
             }
         }
         super.onDraw(c);
+        drawScroller(c);
+    }
+
+    // Pixel layout (including soft wraps), independent of the cursor and Android selection handles.
+    private int range(){
+        Layout layout=getLayout();
+        return layout==null?0:Math.max(0,layout.getHeight()+getTotalPaddingTop()+getTotalPaddingBottom()-getHeight());
+    }
+    private float thumbHeight(int range){
+        float h=getHeight()-8*dp;
+        return Math.min(h*.8f,Math.max(38*dp,h*getHeight()/(getHeight()+range)));
+    }
+    private float thumbTop(int range,float height){
+        return 4*dp+(getHeight()-8*dp-height)*Math.max(0,Math.min(range,getScrollY()))/range;
+    }
+    private void drawScroller(Canvas c){
+        int range=range();
+        if(range==0||getHeight()<48*dp){
+            if(!dragArea.isEmpty()){
+                dragArea.setEmpty();setSystemGestureExclusionRects(java.util.List.of());
+            }
+            return;
+        }
+        float height=thumbHeight(range),top=thumbTop(range,height),x=getWidth()-7*dp;
+        boolean held=dragId!=-1;
+        int first=Math.max(0,(int)(top-6*dp)),last=Math.min(getHeight(),(int)(top+height+6*dp));
+        if(dragArea.top!=first||dragArea.bottom!=last||dragArea.right!=getWidth()){
+            dragArea.set((int)(getWidth()-24*dp),first,getWidth(),last);
+            setSystemGestureExclusionRects(java.util.List.of(new Rect(dragArea)));
+        }
+        c.save();
+        c.translate(getScrollX(),getScrollY());
+        thumb.setColor(0xff30394c);
+        c.drawRoundRect(x-dp,4*dp,x+dp,getHeight()-4*dp,dp,dp,thumb);
+        float radius=dp*(held?5:3);
+        thumb.setColor(held?StudioUi.MINT:0xff93a3be);
+        c.drawRoundRect(x-radius,top,x+radius,top+height,radius,radius,thumb);
+        if(held){
+            int row=getLayout().getLineForVertical(getScrollY());
+            int line=java.util.Arrays.binarySearch(lineStarts,getLayout().getLineStart(row));
+            String value="行 "+(line<0?-line-1:line+1);
+            thumb.setTextSize(13*dp);
+            float y=top+height/2,right=x-14*dp,left=right-thumb.measureText(value)-20*dp;
+            c.drawRoundRect(left,y-15*dp,right,y+15*dp,7*dp,7*dp,thumb);
+            thumb.setColor(StudioUi.BG);
+            c.drawText(value,left+10*dp,y+5*dp,thumb);
+        }
+        c.restore();
+    }
+
+    @Override public boolean onTouchEvent(MotionEvent event){
+        int action=event.getActionMasked(),range=range();
+        if(action==MotionEvent.ACTION_DOWN&&range>0&&getHeight()>=48*dp){
+            float height=thumbHeight(range),top=thumbTop(range,height),y=event.getY();
+            if(event.getX()>=getWidth()-24*dp&&y>=top-6*dp&&y<=top+height+6*dp){
+                dragId=event.getPointerId(0);
+                grab=y-top;
+                getParent().requestDisallowInterceptTouchEvent(true);
+                invalidate();
+                return true;
+            }
+        }
+        if(dragId==-1)return super.onTouchEvent(event);
+        int index=event.findPointerIndex(dragId);
+        if(index>=0&&range>0&&(action==MotionEvent.ACTION_MOVE||action==MotionEvent.ACTION_UP)){
+            float travel=getHeight()-8*dp-thumbHeight(range);
+            float fraction=(event.getY(index)-grab-4*dp)/Math.max(1,travel);
+            scrollTo(0,Math.round(range*Math.max(0,Math.min(1,fraction))));
+        }
+        if(index<0||action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL||
+                (action==MotionEvent.ACTION_POINTER_UP&&index==event.getActionIndex())){
+            dragId=-1;
+            getParent().requestDisallowInterceptTouchEvent(false);
+            invalidate();
+        }
+        return true;
     }
 }

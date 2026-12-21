@@ -1,10 +1,11 @@
-// Called synchronously on Renderer.gpu. No surface, logical device or preview state is needed.
+// Read-only probe on a background thread. No surface or logical device is needed.
 #include <jni.h>
 #include <sys/prctl.h>
 #include <vulkan/vulkan.h>
 
 #include <algorithm>
 #include <cstring>
+#include <initializer_list>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -81,31 +82,84 @@ const char* deviceType(VkPhysicalDeviceType t) {
     }
 }
 
-const char* yes(bool flag) { return flag ? "是" : "否"; }
+const char* support(bool flag) { return flag ? "支持" : "不支持"; }
 
-void describeInstance(std::ostream& out) {
+string hexId(uint32_t value) {
+    std::ostringstream out;
+    out << "0x" << std::hex << value;
+    return out.str();
+}
+
+string quote(const string& text) {
+    string data = "\"";
+    for (unsigned char c : text) {
+        if (c == '\n') data += "\\n";
+        else if (c < 32) data += ' ';
+        else {
+            if (c == '"' || c == '\\') data += '\\';
+            data += static_cast<char>(c);
+        }
+    }
+    return data + "\"";
+}
+
+// Keep cell boundaries independent of driver names, whitespace and translated labels.
+// Both the on-screen tables and the plain text copy are built from these rows.
+class Report {
+    string data = "{\"ok\":true,\"sections\":[";
+    bool started = false;
+    bool hasRows = false;
+
+    void cells(std::initializer_list<string> values) {
+        data += '[';
+        for (auto it = values.begin(); it != values.end(); ++it) {
+            if (it != values.begin()) data += ',';
+            data += quote(*it);
+        }
+        data += ']';
+    }
+public:
+    void section(const string& title, const string& note = "", std::initializer_list<string> columns = {}) {
+        if (started) data += "]},";
+        started = true;
+        hasRows = false;
+        data += "{\"title\":" + quote(title) + ",\"note\":" + quote(note) + ",\"columns\":";
+        cells(columns);
+        data += ",\"rows\":[";
+    }
+    void row(std::initializer_list<string> values) {
+        if (hasRows) data += ',';
+        cells(values);
+        hasRows = true;
+    }
+    string finish() const { return data + "]}]}"; }
+};
+
+void describeInstance(Report& out, uint32_t loader, uint32_t api) {
+    out.section("Vulkan 实例", "仅查询驱动报告的能力，不创建窗口。");
+    out.row({"加载器版本", version(loader)});
+    out.row({"探测 API", version(api)});
     auto layers = enumerate<VkLayerProperties>("枚举实例层", vkEnumerateInstanceLayerProperties);
     bool validation = false;
-    out << "\n可见实例层 " << layers.size() << " 个";
+    out.row({"可见实例层", to_string(layers.size()) + " 个"});
     for (const auto& layer : layers) {
-        out << "\n  " << layer.layerName;
+        out.row({"实例层", layer.layerName});
         if (std::strcmp(layer.layerName, "VK_LAYER_KHRONOS_validation") == 0) validation = true;
     }
-    out << "\n验证层 VK_LAYER_KHRONOS_validation " << (validation ? "可见" : "不可见");
+    out.row({"验证层\nVK_LAYER_KHRONOS_validation", validation ? "可见" : "不可见"});
     auto ext = enumerate<VkExtensionProperties>("枚举实例扩展", [](auto n, auto list) {
         return vkEnumerateInstanceExtensionProperties(nullptr, n, list);
     });
-    out << "\n全局实例扩展 " << ext.size() << " 个，常用项如下";
+    out.section("常用实例扩展", "全局共 " + to_string(ext.size()) + " 个实例扩展。");
     for (auto name : {VK_KHR_SURFACE_EXTENSION_NAME, "VK_KHR_android_surface",
                       VK_EXT_DEBUG_UTILS_EXTENSION_NAME, VK_EXT_DEBUG_REPORT_EXTENSION_NAME})
-        out << "\n  " << name << "  " << yes(has(ext, name));
+        out.row({name, support(has(ext, name))});
 }
 
-void describeTools(std::ostream& out, VkInstance instance, VkPhysicalDevice device,
+void describeTools(Report& out, VkInstance instance, VkPhysicalDevice device,
                    uint32_t api, const Extensions& ext) {
-    out << "\n设备工具  ";
     if (api < VK_API_VERSION_1_3 && !has(ext, VK_EXT_TOOLING_INFO_EXTENSION_NAME)) {
-        out << "无工具查询接口";
+        out.row({"设备工具", "无查询接口"});
         return;
     }
     // Do not hard-link 1.3 entry points on a 1.1 loader.
@@ -114,7 +168,7 @@ void describeTools(std::ostream& out, VkInstance instance, VkPhysicalDevice devi
     auto query = reinterpret_cast<PFN_vkGetPhysicalDeviceToolProperties>(
         vkGetInstanceProcAddr(instance, name));
     if (!query) {
-        out << "无法取得 " << name;
+        out.row({"设备工具", string("无法取得 ") + name});
         return;
     }
     VkPhysicalDeviceToolProperties initial{};
@@ -123,33 +177,37 @@ void describeTools(std::ostream& out, VkInstance instance, VkPhysicalDevice devi
         auto tools = enumerate<VkPhysicalDeviceToolProperties>("枚举设备工具", [&](auto n, auto list) {
             return query(device, n, list);
         }, initial);
-        out << tools.size() << " 个";
-        for (const auto& tool : tools) out << "\n  " << tool.name << "  " << tool.version;
+        out.row({"设备工具", to_string(tools.size()) + " 个"});
+        for (const auto& tool : tools) out.row({tool.name, tool.version});
     } catch (const std::runtime_error& error) {
-        out << error.what();
+        out.row({"设备工具", error.what()});
     }
 }
 
-void describeQueues(std::ostream& out, VkPhysicalDevice device) {
+void describeQueues(Report& out, VkPhysicalDevice device) {
     uint32_t n = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(device, &n, nullptr);
     vector<VkQueueFamilyProperties> queues(n);
     if (n) vkGetPhysicalDeviceQueueFamilyProperties(device, &n, queues.data());
-    out << "\n\n队列族 " << n << " 个（未创建窗口，未测呈现）";
+    out.section("队列族 · " + to_string(n), "未创建窗口，未测试呈现支持。", {"编号", "数量", "能力", "标志"});
     for (uint32_t i = 0; i < n; ++i) {
         auto flags = queues[i].queueFlags;
-        out << "\n  #" << i << " × " << queues[i].queueCount;
-        if (flags & VK_QUEUE_GRAPHICS_BIT) out << "  图形";
-        if (flags & VK_QUEUE_COMPUTE_BIT) out << "  计算";
-        if (flags & (VK_QUEUE_TRANSFER_BIT | VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT))
-            out << "  传输";
-        if (flags & VK_QUEUE_SPARSE_BINDING_BIT) out << "  稀疏绑定";
-        if (flags & VK_QUEUE_PROTECTED_BIT) out << "  受保护";
-        out << "  [0x" << std::hex << flags << std::dec << "]";
+        string kinds;
+        auto add = [&](VkQueueFlags bits, const char* label) {
+            if (!(flags & bits)) return;
+            if (!kinds.empty()) kinds += " · ";
+            kinds += label;
+        };
+        add(VK_QUEUE_GRAPHICS_BIT, "图形");
+        add(VK_QUEUE_COMPUTE_BIT, "计算");
+        add(VK_QUEUE_TRANSFER_BIT | VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT, "传输");
+        add(VK_QUEUE_SPARSE_BINDING_BIT, "稀疏绑定");
+        add(VK_QUEUE_PROTECTED_BIT, "受保护");
+        out.row({"#" + to_string(i), to_string(queues[i].queueCount), kinds.empty() ? "—" : kinds, hexId(flags)});
     }
 }
 
-void describeFeatures(std::ostream& out, VkPhysicalDevice device, uint32_t api,
+void describeFeatures(Report& out, VkPhysicalDevice device, uint32_t api,
                       const Extensions& ext) {
     VkPhysicalDeviceFeatures2 features{};
     features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
@@ -166,30 +224,33 @@ void describeFeatures(std::ostream& out, VkPhysicalDevice device, uint32_t api,
         features.pNext = &item;
         return api >= core ? "核心" : extension;
     };
-    out << "\n\n功能支持（按版本、扩展和特性位查询）";
+    out.section("功能支持", api >= VK_API_VERSION_1_1 ? "按版本、扩展和特性位查询。" : "设备低于 Vulkan 1.1，仅查基础特性。");
     if (api >= VK_API_VERSION_1_1) {
         auto renderingPath = add(dynamic, VK_API_VERSION_1_3, VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
         auto timelinePath = add(timeline, VK_API_VERSION_1_2, VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME);
         auto syncPath = add(sync, VK_API_VERSION_1_3, VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
         vkGetPhysicalDeviceFeatures2(device, &features);
-        auto line = [&](const char* name, const char* path, VkBool32 flag) {
-            out << "\n" << name << "  ";
-            if (path) out << yes(flag) << "（" << path << "，特性位 " << flag << "）";
-            else out << "无对应核心版本或扩展";
+        auto line = [&](string name, const char* path, VkBool32 flag) {
+            if (path) name += "\n" + string(path) + " · 特性位 " + to_string(flag);
+            else name += "\n无对应核心版本或扩展";
+            out.row({name, support(path && flag)});
         };
-        line("动态渲染 dynamicRendering", renderingPath, dynamic.dynamicRendering);
-        line("时间线 timelineSemaphore", timelinePath, timeline.timelineSemaphore);
-        line("同步 synchronization2", syncPath, sync.synchronization2);
+        line("动态渲染\ndynamicRendering", renderingPath, dynamic.dynamicRendering);
+        line("时间线信号量\ntimelineSemaphore", timelinePath, timeline.timelineSemaphore);
+        line("同步 2\nsynchronization2", syncPath, sync.synchronization2);
     } else {
         vkGetPhysicalDeviceFeatures(device, &features.features);
-        out << "\n设备低于 1.1，仅查基础特性";
     }
     const auto& f = features.features;
-    out << "\n各向异性过滤 " << yes(f.samplerAnisotropy) << "  逐样本着色 " << yes(f.sampleRateShading)
-        << "\n几何着色器 " << yes(f.geometryShader) << "  曲面细分 " << yes(f.tessellationShader)
-        << "\n纹理压缩  ETC2 " << yes(f.textureCompressionETC2) << "  ASTC LDR "
-        << yes(f.textureCompressionASTC_LDR) << "  BC " << yes(f.textureCompressionBC)
-        << "\n着色器  Int64 " << yes(f.shaderInt64) << "  Float64 " << yes(f.shaderFloat64);
+    out.row({"各向异性过滤", support(f.samplerAnisotropy)});
+    out.row({"逐样本着色", support(f.sampleRateShading)});
+    out.row({"几何着色器", support(f.geometryShader)});
+    out.row({"曲面细分", support(f.tessellationShader)});
+    out.row({"纹理压缩 · ETC2", support(f.textureCompressionETC2)});
+    out.row({"纹理压缩 · ASTC LDR", support(f.textureCompressionASTC_LDR)});
+    out.row({"纹理压缩 · BC", support(f.textureCompressionBC)});
+    out.row({"着色器 · Int64", support(f.shaderInt64)});
+    out.row({"着色器 · Float64", support(f.shaderFloat64)});
 }
 
 uint32_t maxSamples(VkSampleCountFlags flags) {
@@ -198,19 +259,21 @@ uint32_t maxSamples(VkSampleCountFlags flags) {
     return 0;
 }
 
-void describeLimits(std::ostream& out, VkPhysicalDevice device, const VkPhysicalDeviceLimits& l) {
-    out << "\n\n主要上限"
-        << "\n2D 图像边长 " << l.maxImageDimension2D << "  颜色附件 " << l.maxColorAttachments
-        << "\n推送常量 " << l.maxPushConstantsSize << " B  UBO 范围 " << l.maxUniformBufferRange << " B"
-        << "\nSSBO 范围 " << l.maxStorageBufferRange << " B"
-        << "\n计算工作组总调用数 " << l.maxComputeWorkGroupInvocations
-        << "\n帧缓冲 MSAA  颜色 " << maxSamples(l.framebufferColorSampleCounts)
-        << "×  颜色与深度共有 "
-        << maxSamples(l.framebufferColorSampleCounts & l.framebufferDepthSampleCounts)
-        << "×\n实际采样数还受图像格式与用途限制。";
+void describeLimits(Report& out, VkPhysicalDevice device, const VkPhysicalDeviceLimits& l) {
+    out.section("主要上限", "实际采样数还受图像格式与用途限制。");
+    out.row({"2D 图像边长", to_string(l.maxImageDimension2D) + " px"});
+    out.row({"颜色附件", to_string(l.maxColorAttachments)});
+    out.row({"推送常量", to_string(l.maxPushConstantsSize) + " B"});
+    out.row({"UBO 范围", to_string(l.maxUniformBufferRange) + " B"});
+    out.row({"SSBO 范围", to_string(l.maxStorageBufferRange) + " B"});
+    out.row({"计算工作组总调用数", to_string(l.maxComputeWorkGroupInvocations)});
+    out.row({"MSAA · 颜色", to_string(maxSamples(l.framebufferColorSampleCounts)) + "×"});
+    out.row({"MSAA · 颜色与深度共有",
+             to_string(maxSamples(l.framebufferColorSampleCounts & l.framebufferDepthSampleCounts)) + "×"});
     VkPhysicalDeviceMemoryProperties memory{};
     vkGetPhysicalDeviceMemoryProperties(device, &memory);
-    out << "\n\n内存堆 " << memory.memoryHeapCount << " 个（容量，非空闲量）";
+    out.section("内存堆 · " + to_string(memory.memoryHeapCount),
+                "容量为总量。可见类型为主机可见类型数 / 总类型数。", {"编号", "容量", "位置", "可见类型"});
     for (uint32_t i = 0; i < memory.memoryHeapCount; ++i) {
         auto& heap = memory.memoryHeaps[i];
         uint32_t types = 0, visible = 0;
@@ -220,24 +283,25 @@ void describeLimits(std::ostream& out, VkPhysicalDevice device, const VkPhysical
             ++types;
             if (type.propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) ++visible;
         }
-        out << "\n  #" << i << "  " << heap.size / (1024 * 1024) << " MiB  "
-            << (heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT ? "设备本地" : "非本地")
-            << "  主机可见类型 " << visible << "/" << types;
+        out.row({"#" + to_string(i), to_string(heap.size / (1024 * 1024)) + " MiB",
+                 heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT ? "设备本地" : "非本地",
+                 to_string(visible) + "/" + to_string(types)});
     }
 }
 
-void describeDevice(std::ostream& out, VkInstance instance, VkPhysicalDevice device, uint32_t appApi) {
+void describeDevice(Report& out, VkInstance instance, VkPhysicalDevice device, uint32_t appApi) {
     VkPhysicalDeviceProperties p{};
     vkGetPhysicalDeviceProperties(device, &p);
     const uint32_t api = std::min(p.apiVersion, appApi);
     auto ext = enumerate<VkExtensionProperties>("枚举设备扩展", [&](auto n, auto list) {
         return vkEnumerateDeviceExtensionProperties(device, nullptr, n, list);
     });
-    out << p.deviceName << "（" << deviceType(p.deviceType) << "）"
-        << "\n设备 API " << version(p.apiVersion)
-        << "\n厂商 " << vendor(p.vendorID) << "  0x" << std::hex << p.vendorID
-        << "  设备 ID 0x" << p.deviceID
-        << "\n驱动版本原值 0x" << p.driverVersion << std::dec;
+    out.row({"设备名称", p.deviceName});
+    out.row({"设备 API", version(p.apiVersion)});
+    out.row({"设备类型", deviceType(p.deviceType)});
+    out.row({"厂商", string(vendor(p.vendorID)) + " · " + hexId(p.vendorID)});
+    out.row({"设备 ID", hexId(p.deviceID)});
+    out.row({"驱动版本原值", hexId(p.driverVersion)});
     if (api >= VK_API_VERSION_1_2 || (api >= VK_API_VERSION_1_1 && has(ext, VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME))) {
         VkPhysicalDeviceDriverProperties driver{};
         driver.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES;
@@ -245,12 +309,14 @@ void describeDevice(std::ostream& out, VkInstance instance, VkPhysicalDevice dev
         props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
         props.pNext = &driver;
         vkGetPhysicalDeviceProperties2(device, &props);
-        out << "\n驱动 " << driver.driverName << "  " << driver.driverInfo;
+        out.row({"驱动", driver.driverName});
+        if (driver.driverInfo[0]) out.row({"驱动信息", driver.driverInfo});
     }
-    out << "\n设备扩展 " << ext.size() << " 个  VK_KHR_swapchain " << yes(has(ext, VK_KHR_SWAPCHAIN_EXTENSION_NAME));
+    out.row({"设备扩展", to_string(ext.size()) + " 个"});
+    out.row({"VK_KHR_swapchain", support(has(ext, VK_KHR_SWAPCHAIN_EXTENSION_NAME))});
     describeTools(out, instance, device, api, ext);
-    describeQueues(out, device);
     describeFeatures(out, device, api, ext);
+    describeQueues(out, device);
     describeLimits(out, device, p.limits);
 }
 
@@ -276,33 +342,21 @@ string report() {
         ~Lifetime() { vkDestroyInstance(handle, nullptr); }
     } lifetime{instance};
 
-    std::ostringstream out;
-    out << "Vulkan 加载器 " << version(loader) << "  探测 API " << version(app.apiVersion)
-        << "\n只读查询。功能状态表示驱动报告的支持情况。";
-    describeInstance(out);
+    Report out;
     auto devices = enumerate<VkPhysicalDevice>("枚举物理设备", [&](auto n, auto list) {
         return vkEnumeratePhysicalDevices(instance, n, list);
     });
     if (devices.empty()) throw std::runtime_error("未发现 Vulkan 物理设备");
     for (size_t i = 0; i < devices.size(); ++i) {
-        out << "\n\n设备 " << i + 1 << "/" << devices.size() << "  ";
+        out.section("物理设备 · " + to_string(i + 1) + "/" + to_string(devices.size()));
         describeDevice(out, instance, devices[i], app.apiVersion);
     }
-    return out.str();
+    describeInstance(out, loader, app.apiVersion);
+    return out.finish();
 }
 
 // Driver strings use standard UTF-8. NewStringUTF takes modified UTF-8 instead.
-jstring json(JNIEnv* env, const char* prefix, const string& text) {
-    string data(prefix);
-    for (unsigned char c : text) {
-        if (c == '\n') data += "\\n";
-        else if (c < 32) data += ' ';
-        else {
-            if (c == '"' || c == '\\') data += '\\';
-            data += static_cast<char>(c);
-        }
-    }
-    data += "\"}";
+jstring json(JNIEnv* env, const string& data) {
     const auto size = static_cast<jsize>(data.size());
     jbyteArray bytes = env->NewByteArray(size);
     if (!bytes) return nullptr;
@@ -321,9 +375,9 @@ jstring json(JNIEnv* env, const char* prefix, const string& text) {
 extern "C" JNIEXPORT jstring JNICALL
 Java_dev_vklab_lab_StudioActivity_capabilitiesJson(JNIEnv* env, jclass) {
     try {
-        return json(env, "{\"ok\":true,\"report\":\"", report());
+        return json(env, report());
     } catch (const std::runtime_error& e) {
-        return json(env, "{\"error\":\"", e.what());
+        return json(env, "{\"error\":" + quote(e.what()) + "}");
     } catch (...) {
         return env->NewStringUTF("{\"error\":\"Vulkan 能力查询失败\"}");
     }

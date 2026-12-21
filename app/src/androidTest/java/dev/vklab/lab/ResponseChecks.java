@@ -109,6 +109,20 @@ final class ResponseChecks {
         check("你好🌍".equals(read(MIME,multi+"\n")),"trailing line break");
         check("你好🌍".equals(read(MIME,multi+"\n\ndata: [DONE]\n\n")),"standard SSE");
         check("你好🌍".equals(read(MIME,multi.replace("\r\n","\r"))),"CR-only SSE");
+        var monitored=new Turn();
+        var stages=new java.util.ArrayList<Stage>();
+        int[] counts={0,0};
+        monitored.progress=new Observer(){
+            public void stage(Stage step){stages.add(step);}
+            public void received(int n){counts[0]+=n;}
+            public void output(int n){counts[1]+=n;}
+        };
+        String stream=": ping\n\ndata: {\"type\":\"response.created\"}\n\ndata: {\"type\":\"response.queued\"}\n\n"+
+            "data: {\"type\":\"response.in_progress\"}\n\ndata: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"reasoning\"}}\n\n"+
+            "data: {\"type\":\"response.output_text.delta\",\"delta\":\"你好🌍\"}\n\n"+DONE;
+        check("你好🌍".equals(parse(monitored,bytes(stream),MIME,ID))&&counts[0]==stream.getBytes(UTF_8).length&&
+            counts[1]==3&&stages.equals(java.util.List.of(Stage.CREATED,Stage.QUEUED,Stage.WORKING,Stage.THINKING)),
+            "wire bytes, Unicode and server progress events");
         Turn served=new Turn();
         String completed=new JSONObject().put("type","response.completed").put("response",new JSONObject(JSON)).toString();
         check("结果✓".equals(parse(served,bytes(DELTA+"data: "+completed),MIME,ID)) &&

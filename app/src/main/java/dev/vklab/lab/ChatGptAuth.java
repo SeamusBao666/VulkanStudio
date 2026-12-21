@@ -82,8 +82,10 @@ final class ChatGptAuth {
     private static long generation;
     private static volatile int flags = -1;
     private static String masked;
-    // A same-UID graphics process must not inherit access to a persistent session file.
-    // Keep this mode through token rotation and activity recreation until explicit logout.
+    // The ordinary Keystore record is removed before compiling any project. An opt-in
+    // version 2 record requires a separate per-use system authentication after process death.
+    private static SessionLock sessionLock;
+    private static android.os.CancellationSignal unlocking;
     private static String memoryRecord;
     private static native boolean limitInspection();
     private final AtomicFile file;
@@ -101,32 +103,103 @@ final class ChatGptAuth {
             if (flags >= 0) return flags;
             try (InputStream stream = file.openRead()) {
                 int version = stream.read(), bits = stream.read();
-                flags = version == 1 && bits >= 0 ? bits : 0;
+                flags = version == 2 ? 5 : version == 1 && bits >= 0 ? bits & 3 : 0;
             } catch (IOException e) { flags = 0; }
             return flags;
         }
     }
 
     boolean signedIn() { return (status() & 1) != 0; }
-    boolean temporary() { synchronized (STORE) { return memoryRecord != null; } }
+    boolean temporary() { synchronized (STORE) { return memoryRecord != null && sessionLock==null; } }
+    boolean locked(){return (status()&4)!=0;}
+    boolean kept(){synchronized(STORE){return sessionLock!=null||locked();}}
+
+    private static void protectProcess()throws IOException{
+        System.loadLibrary("studio");
+        if(!limitInspection())throw new IOException();
+    }
+
+    void authenticate(Activity activity,Consumer<Boolean> callback){
+        synchronized(STORE){
+            if(current!=null||unlocking!=null||!signedIn()||sessionLock!=null){callback.accept(false);return;}
+            byte[] record;
+            try{
+                protectProcess();
+                record=locked()?file.readFully():null;
+            }catch(Exception|LinkageError e){callback.accept(false);return;}
+            var signal=unlocking=new android.os.CancellationSignal();
+            SessionLock.authenticate(activity,record,signal,lock->{
+                boolean ok=false;
+                synchronized(STORE){
+                    if(unlocking!=signal)return;
+                    unlocking=null;
+                    if(lock!=null&&!activity.isDestroyed()&&!activity.isFinishing()){
+                        try{activate(lock,record);ok=true;}
+                        catch(Exception ignored){ /* Preserve the previous login on failure. */ }
+                    }
+                }
+                callback.accept(ok);
+            });
+        }
+    }
+    private void activate(SessionLock lock,byte[] record)throws Exception{
+        if(record!=null){
+            byte[] clear=lock.open(record);
+            try{
+                var data=new JSONObject(new String(clear,UTF_8));
+                if(!data.has("access"))throw new IOException();
+                memoryRecord=data.toString();
+                masked=mask(data);
+                flags=granted(data)?3:1;
+                sessionLock=lock;
+            }finally{Arrays.fill(clear,(byte)0);}
+        }else{
+            JSONObject account=read();
+            if(!account.has("access"))throw new IOException();
+            sessionLock=lock;
+            try{write(account);}
+            catch(Exception e){sessionLock=null;throw e;}
+        }
+    }
+
+    void cancelUnlock(){
+        synchronized(STORE){
+            var signal=unlocking;
+            unlocking=null;
+            if(signal!=null)signal.cancel();
+        }
+    }
 
     boolean prepareForExecution() {
         synchronized (STORE) {
-            if (current != null) return false;
+            if (current != null || unlocking!=null) return false;
             try {
                 File base = file.getBaseFile();
                 File backup = new File(base.getPath() + ".bak"), staging = new File(base.getPath() + ".new");
+                if(kept()){
+                    protectProcess();
+                    if(staging.exists()||backup.exists())return false;
+                    try(InputStream in=file.openRead()){return in.read()==2;}
+                }
                 if (memoryRecord == null && !signedIn() && !base.exists() && !backup.exists() && !staging.exists())
                     return true;
                 JSONObject account = read();
                 if (!account.has("access") && !signedIn() && !backup.exists() && !staging.exists()) return true;
                 if (!account.has("access")) return false;
-                System.loadLibrary("studio");
-                if (!limitInspection()) return false;
+                protectProcess();
                 memoryRecord = account.toString();
                 file.delete();
                 return !base.exists() && !backup.exists() && !staging.exists();
             } catch (Exception | LinkageError failure) { return false; }
+        }
+    }
+
+    // For local conversation ownership only. Never export an account identifier to the UI or a request.
+    String historyOwner()throws IOException{
+        synchronized(STORE){
+            String subject=read().optString("subject");
+            if(subject.isEmpty())throw new Problem(LOGIN);
+            return Protocol.hash(subject);
         }
     }
 
@@ -173,7 +246,7 @@ final class ChatGptAuth {
         Phase(String label, int seconds) { this.label = label; this.seconds = seconds; }
     }
 
-    static boolean authorizing() { return current != null; }
+    static boolean authorizing() { synchronized(STORE){return current!=null||unlocking!=null;} }
 
     private static final class Attempt {
         final Consumer<String> done;
@@ -416,8 +489,20 @@ final class ChatGptAuth {
         synchronized (STORE) {
             cancel();
             ++generation;
+            cancelUnlock();
+            if(locked()){
+                file.delete();
+                SessionLock.forget();
+                flags=0;
+                masked=null;
+                return;
+            }
             try {
                 old = read();
+                if(sessionLock!=null){
+                    sessionLock=null;
+                    SessionLock.forget();
+                }
                 memoryRecord = null;
                 write(registration(old, true));
             } catch (Exception e) {
@@ -692,15 +777,23 @@ final class ChatGptAuth {
         FileOutputStream out = null;
         try {
             int bits = data.has("access") ? (granted(data) ? 3 : 1) : 0;
-            if (memoryRecord != null) {
+            if(sessionLock!=null&&bits==0){
+                SessionLock.forget();
+                sessionLock=null;
+                memoryRecord=null;
+                file.delete();
+                flags=0;
+                masked=null;
+            }
+            if (memoryRecord != null && sessionLock==null) {
                 memoryRecord = bits == 0 ? null : data.toString();
                 masked = bits == 0 ? null : mask(data);
                 flags = bits;
                 return;
             }
-            byte[] header = {1, (byte)bits};
+            byte[] header = sessionLock==null?new byte[]{1,(byte)bits}:sessionLock.header(bits);
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.ENCRYPT_MODE, key(true));
+            cipher.init(Cipher.ENCRYPT_MODE, sessionLock==null?key(true):sessionLock.key());
             byte[] iv = cipher.getIV();
             if (iv.length != 12) throw new Problem(STORAGE);
             cipher.updateAAD(header);
@@ -714,6 +807,7 @@ final class ChatGptAuth {
             out.write(encrypted);
             file.finishWrite(out);
             out = null;
+            if(sessionLock!=null)memoryRecord=data.toString();
             masked = bits == 0 ? null : mask(data);
             flags = bits;
         } catch (Exception ignored) {

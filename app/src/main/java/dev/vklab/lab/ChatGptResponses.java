@@ -8,6 +8,7 @@ import org.json.JSONTokener;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.FilterInputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -18,9 +19,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Base64;
 import java.util.Locale;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.ScheduledThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.net.ssl.HttpsURLConnection;
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -33,13 +31,10 @@ final class ChatGptResponses {
     private static final int MAX_TEXT = 1024 * 1024;
     private static final String PNG = "data:image/png;base64,";
     private static final int MAX_PNG = 8 * 1024 * 1024;
-    private static final ScheduledThreadPoolExecutor TIMER = new ScheduledThreadPoolExecutor(1, task -> {
-        Thread thread = new Thread(task,"ChatGPT deadline");
-        thread.setDaemon(true);
-        return thread;
-    });
-    static { TIMER.setRemoveOnCancelPolicy(true); }
+    // Per-socket inactivity only. A slow response with heartbeats can run indefinitely.
+    static final int RESPONSE_IDLE_MS = 15 * 60 * 1000;
     private final AtomicReference<Turn> current = new AtomicReference<>();
+    private volatile boolean closed;
     private volatile String modelName="";
     String modelName(){return modelName;}
 
@@ -66,7 +61,22 @@ final class ChatGptResponses {
     record Selection(String slug,String effort) {
         static final Selection AUTO=new Selection("","");
     }
+    enum Stage { PREPARING, OFFLINE, AUTH, MODELS, UPLOAD, WAITING, HEADERS, CREATED, QUEUED, WORKING, THINKING, OUTPUT, CHECKING, SAVING }
+    // Only timings and counters cross this boundary. Never hand the UI partial model output.
+    interface Observer {
+        default void stage(Stage stage){}
+        default void uploaded(int sent,int size){}
+        default void received(int bytes){}
+        default void output(int chars){}
+        default void beforePost()throws IOException{}
+    }
+    private static final Observer NONE=new Observer(){};
+    private final Observer observer;
+    ChatGptResponses(){this(NONE);}
+    ChatGptResponses(Observer observer){this.observer=observer;}
+
     static final class Turn {
+        Observer progress=NONE;
         final List<Model> choices=new ArrayList<>();
         Selection selection=Selection.AUTO;
         boolean listing;
@@ -89,6 +99,9 @@ final class ChatGptResponses {
             }
         }
     }
+
+    // A StudioAi instance is single use. Closing also covers cancel-before-connect.
+    void close() { closed=true; cancel(); }
 
     void cancel() {
         Turn turn = current.getAndSet(null);
@@ -127,14 +140,18 @@ final class ChatGptResponses {
         if (!turn.listing && (userText == null || userText.isBlank())) throw new Failure("请先输入需求");
         if (!current.compareAndSet(null,turn)) throw new Failure("上一条请求尚未结束");
         modelName="";
-        ScheduledFuture<?> timer = TIMER.schedule(() -> turn.stop("请求超时，请稍后重试"),180,TimeUnit.SECONDS);
         try {
+            if(closed)throw new Failure("请求已取消");
+            turn.progress=observer;
+            observer.stage(Stage.MODELS);
             String model = request(turn,accessToken,null);
             turn.check();
             if (turn.listing) return "";
             JSONObject body = requestBody(model,instructions,userText,screenshotDataUrl);
             if (!turn.selection.effort().isEmpty())
                 body.put("reasoning",new JSONObject().put("effort",turn.selection.effort()));
+            observer.beforePost();
+            turn.check();
             String result = request(turn,accessToken,body.toString().getBytes(UTF_8));
             turn.check();
             modelName=turn.modelName.isEmpty()?model:turn.modelName;
@@ -144,11 +161,10 @@ final class ChatGptResponses {
             throw e;
         } catch (Exception e) {
             turn.check();
-            if (e instanceof SocketTimeoutException) throw new Failure("ChatGPT 连接超时，请稍后重试");
+            if (e instanceof SocketTimeoutException) throw new Failure("连接 ChatGPT 或传输数据超时，请检查网络");
             if (e instanceof JSONException) throw new Failure("无法解析 ChatGPT 返回的数据");
             throw new Failure("连接 ChatGPT 失败，请检查网络后重试");
         } finally {
-            timer.cancel(false);
             current.compareAndSet(turn,null);
         }
     }
@@ -192,24 +208,37 @@ final class ChatGptResponses {
             turn.check();
             h.setInstanceFollowRedirects(false);
             h.setUseCaches(false);
-            h.setConnectTimeout(15000);
-            h.setReadTimeout(inference ? 90000 : 30000);
+            h.setConnectTimeout(30000);
+            h.setReadTimeout(inference ? RESPONSE_IDLE_MS : 60000);
             h.setRequestMethod(inference ? "POST" : "GET");
             h.setRequestProperty("Authorization","Bearer " + token);
             h.setRequestProperty("Cache-Control","no-store");
             h.setRequestProperty("Accept",inference ? "text/event-stream" : "application/json");
             if (inference) {
+                turn.progress.stage(Stage.UPLOAD);
+                turn.progress.uploaded(0,body.length);
                 h.setDoOutput(true);
                 h.setRequestProperty("Content-Type","application/json; charset=utf-8");
                 h.setFixedLengthStreamingMode(body.length);
                 turn.check();
                 try (OutputStream out = h.getOutputStream()) {
-                    turn.check();
-                    out.write(body);
+                    for(int offset=0;offset<body.length;){
+                        turn.check();
+                        int count=Math.min(32768,body.length-offset);
+                        out.write(body,offset,count);
+                        offset+=count;
+                        turn.progress.uploaded(offset,body.length);
+                    }
                 }
+                turn.progress.stage(Stage.WAITING);
             }
             turn.check();
-            int status = h.getResponseCode();
+            int status;
+            try { status=h.getResponseCode(); }
+            catch(SocketTimeoutException timeout) {
+                turn.check();
+                throw new Failure(inference ? "等待 ChatGPT 响应超时，未收到响应头" : "查询模型目录超时");
+            }
             String id = h.getHeaderField("x-request-id");
             if (status != 200) {
                 JSONObject error = null;
@@ -218,6 +247,7 @@ final class ChatGptResponses {
                 } catch (IOException | JSONException ignored) { /* Keep HTTP status even for non-JSON bodies. */ }
                 throw apiError(status,id,error);
             }
+            if(inference)turn.progress.stage(Stage.HEADERS);
             try (InputStream in = h.getInputStream()) {
                 if (!inference) return select(turn,new JSONObject(read(in,8*MAX_TEXT)));
                 return parse(turn,in,h.getContentType(),id);
@@ -301,7 +331,21 @@ final class ChatGptResponses {
     // Some intermediaries replace or omit Content-Type. Identify the framing from the
     // decoded response before reading events. Never replay an accepted POST.
     static String parse(Turn turn, InputStream in, String type, String id) throws Failure {
-        BufferedReader reader = new BufferedReader(new InputStreamReader(in,UTF_8.newDecoder()));
+        // Count the response body before decoding, including SSE comments, incomplete lines
+        // and split UTF-8. Reading a heartbeat says nothing about the amount of work left.
+        InputStream counted=new FilterInputStream(in){
+            @Override public int read()throws IOException{
+                int b=super.read();
+                if(b>=0)turn.progress.received(1);
+                return b;
+            }
+            @Override public int read(byte[] buf,int start,int len)throws IOException{
+                int n=super.read(buf,start,len);
+                if(n>0)turn.progress.received(n);
+                return n;
+            }
+        };
+        BufferedReader reader = new BufferedReader(new InputStreamReader(counted,UTF_8.newDecoder()));
         try {
             turn.check();
             int first;
@@ -344,7 +388,7 @@ final class ChatGptResponses {
         } catch (Failure e) {
             throw e;
         } catch (SocketTimeoutException e) {
-            throw new Failure("ChatGPT 连接超时，未收到完整回复",200,"timeout","",id,"interrupted");
+            throw new Failure("ChatGPT 响应流长时间未收到数据，连接超时",200,"timeout","",id,"interrupted");
         } catch (JSONException | CharacterCodingException e) {
             throw new Failure("ChatGPT 响应格式无效或内容被截断",200,"malformed","",id,"invalid");
         } catch (IOException e) {
@@ -376,7 +420,7 @@ final class ChatGptResponses {
     private static String stream(Turn turn, BufferedReader reader, String id) throws IOException, JSONException {
         StringBuilder data = new StringBuilder(), text = new StringBuilder();
         String event = "";
-        long total = 0;
+        // Bound buffered events and output below. Keepalive traffic has no cumulative deadline.
         // A clean EOF can end the last field and event, but is never itself a completion.
         StringBuilder line = new StringBuilder();
         while (true) {
@@ -386,7 +430,6 @@ final class ChatGptResponses {
                 if (line.length()==0 && data.length()==0) break;
                 ch='\n';
             }
-            if (++total > 24L*MAX_TEXT) throw new Failure("ChatGPT 响应流过长");
             if (ch != '\r' && ch != '\n') {
                 if (line.length() >= 4*MAX_TEXT) throw new Failure("ChatGPT 单条事件过大");
                 line.append((char)ch);
@@ -421,9 +464,27 @@ final class ChatGptResponses {
             JSONObject response = msg.optJSONObject("response");
             if (!msg.isNull("error")) throw apiError(200,id,msg);
             switch (kind) {
+                case "response.created":
+                    turn.progress.stage(response!=null&&"queued".equals(response.optString("status"))?Stage.QUEUED:Stage.CREATED);
+                    break;
+                case "response.queued":
+                    turn.progress.stage(Stage.QUEUED);
+                    break;
+                case "response.in_progress":
+                    turn.progress.stage(Stage.WORKING);
+                    break;
+                case "response.output_item.added":
+                    JSONObject item=msg.optJSONObject("item");
+                    if(item!=null&&"reasoning".equals(item.optString("type")))turn.progress.stage(Stage.THINKING);
+                    break;
+                case "response.output_item.done":
+                    JSONObject finished=msg.optJSONObject("item");
+                    if(finished!=null&&"reasoning".equals(finished.optString("type")))turn.progress.stage(Stage.WORKING);
+                    break;
                 case "response.output_text.delta":
                     if (!(msg.opt("delta") instanceof String part)) throw new JSONException("delta");
                     text.append(part);
+                    if(!part.isEmpty())turn.progress.output(part.codePointCount(0,part.length()));
                     if (text.length()>MAX_TEXT) throw new Failure("ChatGPT 回复过长，请缩小任务范围");
                     break;
                 case "response.failed":
@@ -513,6 +574,7 @@ final class ChatGptResponses {
                 case 401 -> "ChatGPT 未接受当前登录授权，请核对账户与方案权限";
                 case 403 -> "当前账户、地区或工作区策略限制了访问";
                 case 429 -> "当前请求过多或用量受限，请稍后再试";
+                case 408, 504 -> "ChatGPT 服务或上游网关超时";
                 case 503 -> "ChatGPT 服务暂不可用，请稍后再试";
                 case 200 -> "ChatGPT 未能生成完整回复";
                 default -> "ChatGPT 请求失败，请检查网络和访问权限";

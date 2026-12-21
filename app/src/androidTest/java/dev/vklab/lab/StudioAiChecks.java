@@ -3,6 +3,7 @@ package dev.vklab.lab;
 import android.app.*;
 import android.content.*;
 import android.os.Bundle;
+import android.widget.*;
 import android.net.Uri;
 import java.net.Socket;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -24,13 +25,20 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 /** Run on a disposable emulator only. Never sign in or access an external provider during checks. */
 public final class StudioAiChecks extends Instrumentation {
-    private boolean exercise,treeOnly,windowOnly;
+    private boolean chat,slowChat,editorOnly,capabilitiesOnly,confirmationOnly;
+    private boolean exercise,treeOnly,windowOnly,framesOnly;
     @Override public void onCreate(Bundle extras){
         super.onCreate(extras);
         String mode=extras==null?null:extras.getString("exercise");
+        confirmationOnly="confirmation".equals(mode);
+        capabilitiesOnly="capabilities".equals(mode);
+        editorOnly="editor".equals(mode);
+        slowChat="chat-long".equals(mode);
+        chat=slowChat||"chat".equals(mode);
         treeOnly="tree".equals(mode);
         windowOnly="window".equals(mode);
-        exercise=treeOnly||windowOnly||"true".equals(mode);
+        framesOnly="frames".equals(mode);
+        exercise=treeOnly||windowOnly||framesOnly||"true".equals(mode);
         start();
     }
     static void check(boolean ok,String what){if(!ok)throw new AssertionError(what);}
@@ -201,6 +209,30 @@ public final class StudioAiChecks extends Instrumentation {
         Bundle status=new Bundle();
         try{
             Context ctx=getTargetContext();
+            if(confirmationOnly){
+                verifyConfirmation(ctx);
+                status.putString("confirmation","PASS · three choices, cancel, first run, repeat, edit, always, skip current, switch and Home");
+                finish(Activity.RESULT_OK,status);
+                return;
+            }
+            if(capabilitiesOnly){
+                verifyReport(ctx);
+                status.putString("capabilities","PASS · physical devices, features, queues, limits, heaps, extensions, rotation, copy and failure view");
+                finish(Activity.RESULT_OK,status);
+                return;
+            }
+            if(editorOnly){
+                verifyEditor(ctx);
+                finish(Activity.RESULT_OK,status);
+                return;
+            }
+            if(chat){
+                new ConversationChecks(this).run(slowChat);
+                finish(Activity.RESULT_OK,status);
+                return;
+            }
+            if(exercise&&!treeOnly&&!framesOnly)check(new AiHistory(ctx).list().isEmpty()&&!new AiHistory(ctx).hasReply(),
+                "requires an empty chat history on the dedicated AVD");
             authChecks(ctx);
             status.putString("auth","PASS · Keystore, browser intent, PKCE, random state, loopback rejection and access_denied twice");
             Project cube=Project.sample(ctx,"ondevice/cube","cube");
@@ -238,6 +270,7 @@ public final class StudioAiChecks extends Instrumentation {
             status.putString("catalog","PASS · 26 projects, JSON, ZIP, AI instructions, entry points, invalid files");
             sendStatus(1,status);
             if(windowOnly)rows=Arrays.stream(rows).filter(s->s.contains("\ttouch\t")).toArray(String[]::new);
+            if(framesOnly)rows=Arrays.stream(rows).filter(s->s.contains("\tcube\t")||s.contains("\tfullscreen\t")).toArray(String[]::new);
             if(exercise)exerciseCatalog(ctx,treeOnly?new String[0]:rows,tree);
             finish(Activity.RESULT_OK,status);
         }catch(Throwable e){
@@ -246,9 +279,11 @@ public final class StudioAiChecks extends Instrumentation {
         }
     }
     private void checkSavedProjects(StudioActivity a){
-        check(StudioActivity.Approval.DEFAULT.prompt(false)&&!StudioActivity.Approval.DEFAULT.prompt(true)
-            &&StudioActivity.Approval.ASK.prompt(true)&&!StudioActivity.Approval.PROJECT.prompt(false)
-            &&!StudioActivity.Approval.ALL.prompt(false),"approval levels");
+        check(StudioActivity.RunConfirmation.values().length==3
+            &&StudioActivity.RunConfirmation.DEFAULT.prompt(false)&&!StudioActivity.RunConfirmation.DEFAULT.prompt(true)
+            &&StudioActivity.RunConfirmation.ALWAYS.prompt(true)&&StudioActivity.RunConfirmation.ALWAYS.prompt(false)
+            &&!StudioActivity.RunConfirmation.SKIP_PROJECT.prompt(false)&&!StudioActivity.RunConfirmation.SKIP_PROJECT.prompt(true),
+            "run confirmation choices");
         String name="QA-"+java.util.UUID.randomUUID();
         Project sample=Project.sample(a,"ondevice/hello",name);
         String key=sample.key();
@@ -346,6 +381,32 @@ public final class StudioAiChecks extends Instrumentation {
         waitLog(ui,"id=9 ball=");
         inputEvent(t,3,new int[]{9},r,y);
         waitLog(ui,"release id=9");
+        // Keep the left contact down while tapping twice with a reused ID on the right.
+        t=android.os.SystemClock.uptimeMillis();
+        inputEvent(t,0,new int[]{12},l,y);
+        waitLog(ui,"id=12 ball=");
+        for(int id:new int[]{4,4}){
+            inputEvent(t,5|(1<<8),new int[]{12,id},l,y,r,y);
+            inputEvent(t,6|(1<<8),new int[]{12,id},l,y,r,y);
+            waitLog(ui,"tap id=4 ");
+            Thread.sleep(150);
+        }
+        inputEvent(t,2,new int[]{12},l,y-60);
+        String held=waitLog(ui,"tap id=4 ");
+        check(held.split("tap id=4 ",-1).length==3&&!held.contains("release id=12"),
+            "lost tap or released held contact");
+        inputEvent(t,1,new int[]{12},l,y-60);
+        waitLog(ui,"release id=12");
+
+        // A MOVE delivered after a pause/resize must not recreate a discarded drag.
+        var tracker=new TouchPacket(a);
+        android.view.MotionEvent down=android.view.MotionEvent.obtain(t,t,0,l,y,0);
+        android.view.MotionEvent move=android.view.MotionEvent.obtain(t,t+30,2,r,y,0);
+        try{
+            check(tracker.encode(down,small[0],small[1]).length==1,"start tracking");
+            tracker.reset();
+            check(tracker.encode(move,small[0],small[1]).length==0,"stale drag after reset");
+        }finally{down.recycle();move.recycle();}
         runOnMainSync(()->a.full(true));
         Thread.sleep(900);
         runOnMainSync(()->{large[0]=ui.canvas.getWidth();large[1]=ui.canvas.getHeight();});
@@ -367,16 +428,302 @@ public final class StudioAiChecks extends Instrumentation {
         runOnMainSync(()->check(a.deviceActive()&&!ui.collapsed&&ui.device.getText().toString().contains("运行中"),"resume"));
         saveScreen(a,folder,"resumed");
         Bundle report=new Bundle();
-        report.putString("window","PASS · two fingers 7+2, release 7 before 2, brief tap 5, cancel 9, "+
+        report.putString("window","PASS · two fingers 7+2, release 7 before 2, brief tap 5, cancel 9, hold 12 + tap 4 twice, reset, "+
             preview+" > "+full+" > "+preview+", collapse, resume, PixelCopy");
         sendStatus(3,report);
     }
 
-    private static Object field(Object owner,String name)throws Exception{
+    static Object field(Object owner,String name)throws Exception{
         var f=owner.getClass().getDeclaredField(name);
         f.setAccessible(true);
         return f.get(owner);
     }
+    private void uiScreen(String name)throws Exception{
+        waitForIdleSync();
+        Thread.sleep(330);
+        var image=getUiAutomation().takeScreenshot();
+        try(var out=new java.io.FileOutputStream(new java.io.File(getTargetContext().getCacheDir(),"editor-"+name+".png"))){
+            image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out);
+        }
+        image.recycle();
+    }
+    private void press(String label)throws Exception{
+        waitForIdleSync();
+        for(int n=0;n<50;n++){
+            var root=getUiAutomation().getRootInActiveWindow();
+            if(root!=null&&"dev.vklab.lab".contentEquals(root.getPackageName())){
+                for(var node:root.findAccessibilityNodeInfosByText(label)){
+                    if(node.isVisibleToUser()&&node.isClickable()&&node.isEnabled()&&
+                        node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)){
+                        waitForIdleSync();
+                        return;
+                    }
+                }
+            }
+            Thread.sleep(100);
+        }
+        throw new AssertionError("missing control "+label);
+    }
+
+    private void verifyConfirmation(Context ctx)throws Exception{
+        check("x86_64".equals(android.os.Build.SUPPORTED_ABIS[0])&&!new ChatGptAuth(ctx).signedIn(),"test AVD");
+        StudioActivity a=(StudioActivity)startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        waitForIdleSync();
+        StudioUi ui=(StudioUi)field(a,"ui");
+        Project hello=Project.sample(ctx,"ondevice/hello","QA");
+        runOnMainSync(()->{
+            a.example("ondevice/hello","QA","");
+            check(a.current().id().equals(hello.id()),"only test the bundled sample");
+            a.projects();
+        });
+        uiScreen("run-setup");
+        press("运行前确认");
+        uiScreen("run-options");
+        press("当前工程暂不确认");
+        press("取消");
+        runOnMainSync(a::runCurrent);
+        press("信任并运行");
+        awaitHello(a,ui);
+        runOnMainSync(()->{
+            a.runCurrent();
+            check(a.deviceActive(),"repeat without edits");
+        });
+        awaitHello(a,ui);
+        runOnMainSync(()->{
+            ui.editor.getText().append("\n// changed");
+            a.runCurrent();
+        });
+        press("取消");
+        runOnMainSync(()->{
+            check(!a.deviceActive(),"cancel after edit");
+            a.projects();
+        });
+        press("运行前确认");
+        press("每次都确认");
+        press("确定");
+        runOnMainSync(a::runCurrent);
+        press("信任并运行");
+        awaitHello(a,ui);
+        runOnMainSync(a::runCurrent);
+        press("取消");
+        runOnMainSync(a::projects);
+        press("运行前确认");
+        press("当前工程暂不确认");
+        press("确定");
+        runOnMainSync(()->{
+            check(!a.deviceActive(),"settings must not run code");
+            a.codePage();
+            ui.editor.getText().append("\n// changed again");
+            a.runCurrent();
+            check(a.deviceActive(),"skip only after explicit choice");
+        });
+        awaitHello(a,ui);
+        runOnMainSync(()->{
+            a.example("ondevice/hello","QA next","");
+            a.runCurrent();
+        });
+        press("取消");
+        runOnMainSync(a::projects);
+        press("运行前确认");
+        press("当前工程暂不确认");
+        press("确定");
+        try(var in=new android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                getUiAutomation().executeShellCommand("input keyevent KEYCODE_HOME"))){in.readAllBytes();}
+        awaitForeground(a,false);
+        runOnMainSync(()->a.startActivity(new Intent(a,StudioActivity.class)));
+        awaitForeground(a,true);
+        runOnMainSync(a::runCurrent);
+        press("取消");
+        runOnMainSync(()->check(!a.deviceActive(),"return requires confirmation"));
+    }
+
+    private void awaitForeground(StudioActivity a,boolean expected)throws Exception{
+        boolean[] ready={false};
+        for(int i=0;i<100;i++){
+            runOnMainSync(()->ready[0]=a.foreground()==expected);
+            if(ready[0])return;
+            Thread.sleep(80);
+        }
+        throw new AssertionError(expected?"return from Home":"Home");
+    }
+
+    private void awaitHello(StudioActivity a,StudioUi ui)throws Exception{
+        boolean[] done={false};
+        for(int i=0;i<150;i++){
+            runOnMainSync(()->done[0]=!a.deviceActive()&&ui.console.getText().toString().contains("Hello World"));
+            if(done[0])return;
+            Thread.sleep(100);
+        }
+        throw new AssertionError("Hello World run did not finish");
+    }
+
+    private void verifyReport(Context ctx)throws Exception{
+        check("x86_64".equals(android.os.Build.SUPPORTED_ABIS[0])&&!new ChatGptAuth(ctx).signedIn(),"test AVD");
+        StudioActivity a=(StudioActivity)startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        waitForIdleSync();
+        StudioUi ui=(StudioUi)field(a,"ui");
+        JSONObject data=StudioActivity.queryCapabilities();
+        var sections=data.getJSONArray("sections");
+        check(sections.length()>=7,"missing sections");
+        for(int i=0;i<sections.length();i++){
+            var group=sections.getJSONObject(i);
+            int cols=group.getJSONArray("columns").length();
+            var rows=group.getJSONArray("rows");
+            check(cols==0||cols==4,"column headings");
+            for(int j=0;j<rows.length();j++)check(rows.getJSONArray(j).length()==(cols==0?2:cols),"aligned row");
+        }
+        var report=new CapabilityReport[1];
+        var dialog=new AlertDialog[1];
+        var copied=new String[1];
+        runOnMainSync(()->{
+            report[0]=new CapabilityReport(a,ui,data);
+            dialog[0]=report[0].show(text->copied[0]=text);
+        });
+        uiScreen("gpu");
+        var scroll=report[0].scroll;
+        var body=(LinearLayout)scroll.getChildAt(0);
+        check(body.getHeight()>scroll.getHeight()&&scroll.getHeight()>0,"report scroll");
+        for(String label:List.of("功能支持","队列族","内存堆","Vulkan 实例")){
+            int index=0;
+            while(index<body.getChildCount()&&!(body.getChildAt(index) instanceof TextView v&&
+                v.getText().toString().startsWith(label)))index++;
+            check(index<body.getChildCount(),label);
+            int y=body.getChildAt(index).getTop();
+            runOnMainSync(()->scroll.scrollTo(0,y));
+            uiScreen("gpu-"+index);
+        }
+        var automation=getUiAutomation();
+        try{
+            check(automation.setRotation(UiAutomation.ROTATION_FREEZE_90),"request landscape");
+            for(int i=0;i<60&&!ui.wide;i++){waitForIdleSync();Thread.sleep(100);}
+            check(ui.wide&&dialog[0].isShowing(),"keep report when rotated");
+            runOnMainSync(()->scroll.scrollTo(0,0));
+            uiScreen("landscape-device");
+            check(scroll.getWidth()>scroll.getHeight()&&scroll.getHeight()>0,"landscape table");
+            for(int i=0;i<body.getChildCount();i++){
+                if(!(body.getChildAt(i) instanceof TextView v&&v.getText().toString().startsWith("队列族")))continue;
+                runOnMainSync(()->scroll.scrollTo(0,v.getTop()));
+                uiScreen("landscape-queues");
+                break;
+            }
+        }finally{
+            automation.setRotation(UiAutomation.ROTATION_FREEZE_0);
+            for(int i=0;i<60&&ui.wide;i++){waitForIdleSync();Thread.sleep(100);}
+        }
+        check(!ui.wide,"back to portrait");
+        runOnMainSync(()->dialog[0].getButton(AlertDialog.BUTTON_NEUTRAL).performClick());
+        check(dialog[0].isShowing()&&report[0].plain().equals(copied[0]),"copy without dismiss");
+        for(String label:List.of("设备 API","VK_KHR_swapchain","功能支持","编号\t数量\t能力\t标志",
+            "计算工作组总调用数","编号\t容量\t位置\t可见类型","VK_KHR_android_surface","VK_LAYER_KHRONOS_validation"))
+            check(copied[0].contains(label),"report copy "+label);
+        runOnMainSync(()->{
+            dialog[0].dismiss();
+            report[0]=new CapabilityReport(a,ui,Protocol.obj("error","probe failed"));
+        });
+        check(report[0].plain().contains("probe failed"),"readable probe failure");
+    }
+    private void verifyEditor(Context ctx)throws Exception{
+        check("x86_64".equals(android.os.Build.SUPPORTED_ABIS[0])&&!new ChatGptAuth(ctx).signedIn(),"test AVD");
+        StudioActivity a=(StudioActivity)startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        waitForIdleSync();
+        StudioUi ui=(StudioUi)field(a,"ui");
+        CodeEditor editor=ui.editor;
+        String fixtureName="Ed-"+java.util.UUID.randomUUID();
+        Project fixture=Project.sample(ctx,"ondevice/cube",fixtureName);
+        check(!a.getFileStreamPath(fixture.key()).exists(),"fixture collision");
+        try{
+            runOnMainSync(()->{a.open(fixture);a.save();a.select("src/mesh.hpp");});
+            waitForIdleSync();
+            String before=editor.getText().toString();
+            runOnMainSync(()->editor.getText().append("\n// local edit"));
+            check(a.unsaved()&&ui.activeTab.getText().toString().startsWith("* ")&&
+                ui.title.getText().toString().startsWith("* ")&&a.fileLabel("src",false).startsWith("* ")&&
+                !a.fileLabel(Project.ENTRY,false).startsWith("*"),"only changed paths marked");
+            runOnMainSync(ui.undo::performClick);
+            check(!a.unsaved()&&editor.getText().toString().equals(before),"undo restores saved text and removes star");
+            runOnMainSync(ui.redo::performClick);
+            check(a.unsaved()&&editor.getText().toString().endsWith("// local edit"),"redo restores edit");
+            runOnMainSync(()->{a.select(Project.ENTRY);a.files();});
+            uiScreen("changed");
+            check(!ui.activeTab.getText().toString().startsWith("*")&&ui.title.getText().toString().startsWith("*"),
+                "clean file in modified project");
+            runOnMainSync(()->{ui.explorer.close();a.save();});
+            check(!a.unsaved()&&!a.fileLabel("src/mesh.hpp",false).startsWith("*"),"save removes markers");
+        }finally{
+            runOnMainSync(()->a.deleteSaved(fixture.key()));
+        }
+        runOnMainSync(()->a.example("ondevice/cube","纹理立方体",""));
+        uiScreen("full");
+        int[] pos=new int[2];
+        runOnMainSync(()->editor.getLocationOnScreen(pos));
+        check(editor.getWidth()==ui.workspace.getWidth()&&!ui.explorer.visible(),"hidden drawer width");
+        float x=pos[0]+editor.getWidth()-20,y=pos[1]+40;
+        long t=android.os.SystemClock.uptimeMillis();
+        inputEvent(t,0,new int[]{0},x,y);
+        for(int i=1;i<=8;i++)inputEvent(t,2,new int[]{0},x,y+(editor.getHeight()-100)*i/8f);
+        uiScreen("drag");
+        inputEvent(t,1,new int[]{0},x,y+editor.getHeight()-100);
+        waitForIdleSync();
+        int scrolled=editor.getScrollY();
+        check(scrolled>editor.getLayout().getHeight()*.85&&editor.getSelectionStart()==0,"thumb drag "+scrolled);
+        runOnMainSync(a::files);
+        uiScreen("files");
+        check(ui.explorer.visible()&&editor.getWidth()==ui.workspace.getWidth(),"overlay");
+        runOnMainSync(ui.explorer::close);
+        waitForIdleSync();
+        check(!ui.explorer.visible()&&editor.getScrollY()==scrolled,"close preserved scroll");
+        CodeSearch[] dialog={null};
+        runOnMainSync(()->{
+            editor.append("\n// QA_liveEdit\n");
+            (dialog[0]=new CodeSearch(a,ui)).show("qa_liveedit",false);
+        });
+        uiScreen("file-search");
+        List<?> local=(List<?>)field(dialog[0],"hits");
+        check(local.size()==1,"unsaved current file");
+        runOnMainSync(()->((AlertDialog)uncheckedField(dialog[0],"dialog")).dismiss());
+        runOnMainSync(()->(dialog[0]=new CodeSearch(a,ui)).show("mesh",true));
+        uiScreen("project-search");
+        List<?> hits=(List<?>)field(dialog[0],"hits");
+        int pick=-1;
+        boolean path=false;
+        for(int i=0;i<hits.size();i++){
+            var hit=(CodeSearch.Hit)hits.get(i);
+            if(hit.path().equals("src/mesh.cpp")){
+                if(hit.line()==0)path=true;
+                else if(pick<0)pick=i;
+            }
+        }
+        check(path&&pick>=0,"nested path and code hits");
+        int index=pick;
+        ListView list=(ListView)field(dialog[0],"list");
+        runOnMainSync(()->list.performItemClick(null,index,index));
+        uiScreen("jump");
+        check(a.activePath().equals("src/mesh.cpp")&&editor.getText().subSequence(editor.getSelectionStart(),
+            editor.getSelectionEnd()).toString().equalsIgnoreCase("mesh"),"jump and select");
+        runOnMainSync(()->a.select(Project.ENTRY));
+        check(editor.getText().toString().contains("QA_liveEdit"),"lost edit");
+        runOnMainSync(()->{
+            editor.setSelection(0);
+            (dialog[0]=new CodeSearch(a,ui)).show("QA_liveEdit",false);
+        });
+        waitForIdleSync();Thread.sleep(400);
+        TextView replace=(TextView)field(dialog[0],"replace");
+        EditText value=(EditText)field(dialog[0],"replacement");
+        runOnMainSync(()->{replace.performClick();value.setText("QA_replaced");replace.performClick();});
+        waitForIdleSync();
+        check(editor.getText().toString().contains("QA_replaced")&&!editor.getText().toString().contains("QA_liveEdit"),"replace");
+        runOnMainSync(()->{a.example("ondevice/cube","纹理立方体","");a.projects();});
+        uiScreen("projects");
+        runOnMainSync(a::options);
+        uiScreen("menu");
+        Bundle report=new Bundle();
+        report.putString("editor","PASS · per-file stars, undo, redo, save, full width, thumb to bottom, overlay, unsaved file search, recursive paths, jump, replace");
+        sendStatus(7,report);
+    }
+    private static Object uncheckedField(Object owner,String key){
+        try{return field(owner,key);}catch(Exception e){throw new AssertionError(e);}
+    }
+
     private void checkModelUi(StudioActivity a)throws Exception{
         // Test the real dialogs with an in-memory catalog. No query, login or inference is issued.
         var codex=(CodexPanel)field(field(a,"assistant"),"codex");
@@ -387,7 +734,7 @@ public final class StudioAiChecks extends Instrumentation {
         try{
             prefs.edit().putBoolean("external-ai",false).apply();
             runOnMainSync(a::ai);
-            waitForIdleSync();
+            Thread.sleep(400);
             var picker=(android.widget.TextView)field(codex,"modelPicker");
             check(picker.isShown(),"model selector");
             var model=new ChatGptResponses.Model("test-example","Test Example",List.of("low","high"),"low");
@@ -396,33 +743,33 @@ public final class StudioAiChecks extends Instrumentation {
                 catch(Exception e){throw new AssertionError(e);}
             });
             for(int index:new int[]{1,2}){
-                waitForIdleSync();
+                Thread.sleep(400);
                 var dialog=(AlertDialog)field(codex,"popup");
                 runOnMainSync(()->{
                     var list=dialog.getListView();
                     list.performItemClick(list.getChildAt(index),index,list.getItemIdAtPosition(index));
                 });
             }
-            waitForIdleSync();
+            Thread.sleep(400);
             check(picker.getText().toString().contains("Test Example / 高"),"choice not shown");
             var button=(android.widget.TextView)field(codex,"account");
             runOnMainSync(button::performClick);
-            waitForIdleSync();
+            Thread.sleep(400);
             var dialog=(AlertDialog)field(codex,"popup");
             runOnMainSync(()->dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick());
-            waitForIdleSync();
+            Thread.sleep(400);
             check(!new ChatGptAuth(a).signedIn(),"logout");
             runOnMainSync(a::codePage);
         }finally{
             prefs.edit().putBoolean("external-ai",external).apply();
         }
     }
-    private void fixtureLogin(Context ctx,boolean rotate)throws Exception{
+    void fixtureLogin(Context ctx,boolean rotate)throws Exception{
         var auth=new ChatGptAuth(ctx);
         var write=ChatGptAuth.class.getDeclaredMethod("write",JSONObject.class);
         write.setAccessible(true);
         String marker=rotate?"test-rotation":"test-login";
-        write.invoke(auth,new JSONObject().put("access",marker).put("scope","chatgpt.tokens.use.direct")
+        write.invoke(auth,new JSONObject().put("subject","qa-only").put("access",marker).put("scope","chatgpt.tokens.use.direct")
             .put("expires",System.currentTimeMillis()/1000+600));
         check(auth.signedIn()&&auth.planGranted()&&marker.equals(new ChatGptAuth(ctx).accessToken()),"local test session");
         var file=new java.io.File(ctx.getNoBackupFilesDir(),"chatgpt.session");
@@ -452,18 +799,25 @@ public final class StudioAiChecks extends Instrumentation {
         waitForIdleSync();
         var field=StudioActivity.class.getDeclaredField("ui");field.setAccessible(true);
         StudioUi ui=(StudioUi)field.get(a);
-        runOnMainSync(()->checkSavedProjects(a));
-        Bundle saved=new Bundle();
-        saved.putString("saves","PASS · discard copy, restore named and previous workspace, delete and re-save");
-        sendStatus(2,saved);
+        if(framesOnly){
+            runOnMainSync(()->check(a.ratePreference()==60,"set target to 60 FPS first"));
+            check(rows.length==2,"frame workloads");
+        }else{
+            runOnMainSync(()->checkSavedProjects(a));
+            Bundle saved=new Bundle();
+            saved.putString("saves","PASS · discard copy, restore named and previous workspace, delete and re-save");
+            sendStatus(2,saved);
+        }
         java.io.File folder=new java.io.File(ctx.getCacheDir(),"qa06");
         folder.mkdirs();
         int passed=0;
-        for(int i=0;i<=rows.length;i++){
+        int total=rows.length+(framesOnly?0:1);
+        for(int i=0;i<total;i++){
             boolean tree=i==rows.length;
             String[] cols=tree?new String[]{fixture.name,"tree"}:rows[i].split("\t");
             String id=cols[1];
             Project p=tree?fixture:Project.sample(ctx,"ondevice/"+id,cols[0]);
+            if(framesOnly)FrameChecks.timed(p);
             if(id.equals("touch"))fixtureLogin(ctx,false);
             runOnMainSync(()->{
                 if(tree){
@@ -471,9 +825,10 @@ public final class StudioAiChecks extends Instrumentation {
                     a.select("src/math/answer.cpp");
                     check(ui.editor.getText().toString().equals(p.files.get("src/math/answer.cpp")),"nested source tab");
                     a.select(Project.ENTRY);
-                }else a.example("ondevice/"+id,cols[0],"");
+                }else if(framesOnly)a.open(p.copy());
+                else a.example("ondevice/"+id,cols[0],"");
                 check(a.current().id().equals(p.id()),"unexpected editor contents");
-                if(!tree){
+                if(!tree&&!framesOnly){
                     check(a.current().name.startsWith(p.name+" · 副本"),"example must open as a copy");
                     check(!a.getFileStreamPath(a.current().key()).exists(),"copy overwrites a save");
                 }
@@ -500,6 +855,13 @@ public final class StudioAiChecks extends Instrumentation {
                 });
             }while(!done[0]&&!presented[0]&&android.os.SystemClock.uptimeMillis()<end);
             Thread.sleep(240);
+            if(framesOnly){
+                check(presented[0],"benchmark did not present: "+output[0]);
+                try{new FrameChecks(this,a,ui).measure(id);}
+                finally{runOnMainSync(a::stopButton);}
+                passed++;
+                continue;
+            }
             if(id.equals("touch")){
                 check(presented[0],"touch did not present: "+output[0]);
                 var auth=new ChatGptAuth(ctx);
@@ -557,6 +919,6 @@ public final class StudioAiChecks extends Instrumentation {
             sendStatus(2,progress);
             if(ok)passed++;
         }
-        check(passed==rows.length+1,"passed "+passed+"/"+(rows.length+1));
+        check(passed==total,"passed "+passed+"/"+total);
     }
 }

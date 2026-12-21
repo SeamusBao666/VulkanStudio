@@ -1,0 +1,225 @@
+package dev.vklab.lab;
+
+import android.app.AlertDialog;
+import android.graphics.Typeface;
+import android.text.*;
+import android.text.style.ForegroundColorSpan;
+import android.view.*;
+import android.view.inputmethod.EditorInfo;
+import android.widget.*;
+import java.util.*;
+import java.util.regex.Pattern;
+import static dev.vklab.lab.StudioUi.*;
+
+/** Literal search over the editor snapshot. Text offsets stay in Android's UTF-16 coordinates. */
+final class CodeSearch {
+    record Hit(String path,int line,int start,int end){}
+    private final StudioActivity a;
+    private final StudioUi ui;
+    private final Project source;
+    private final String active;
+    private final EditText query,replacement;
+    private final TextView file,project,summary,replace;
+    private final ListView list;
+    private final AlertDialog dialog;
+    private final Results results=new Results();
+    private List<Hit> hits=List.of();
+    private boolean whole;
+    private int revision;
+
+    static List<Hit> search(Project source,String active,String query,boolean whole){
+        var hits=new ArrayList<Hit>();
+        if(query.isEmpty())return hits;
+        var match=Pattern.compile(query,Pattern.LITERAL|Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE);
+        if(whole)for(String folder:source.folders){
+            var m=match.matcher(folder);
+            if(m.find())hits.add(new Hit(folder,0,m.start(),m.end()));
+        }
+        for(var entry:source.files.entrySet()){
+            String path=entry.getKey(),text=entry.getValue();
+            if(!whole&&!path.equals(active))continue;
+            if(whole){
+                var name=match.matcher(path);
+                if(name.find())hits.add(new Hit(path,0,name.start(),name.end()));
+            }
+            if(Project.binaryFile(path))continue;
+            var m=match.matcher(text);
+            int line=1,offset=0;
+            while(m.find()){
+                while(offset<m.start())if(text.charAt(offset++)=='\n')line++;
+                hits.add(new Hit(path,line,m.start(),m.end()));
+            }
+        }
+        return hits;
+    }
+
+    CodeSearch(StudioActivity a,StudioUi ui){
+        this.a=a;this.ui=ui;
+        active=a.activePath();
+        source=a.current().copy();
+        LinearLayout box=ui.box(true,PANEL);ui.pad(box,14,10,14,0);
+        LinearLayout scope=ui.box(false,BG);
+        scope.setBackground(ui.round(BG,10));ui.pad(scope,3,3,3,3);
+        file=ui.action("当前文件",INK,"",v->scope(false));
+        project=ui.action("整个工程",INK,"",v->scope(true));
+        scope.addView(file,ui.weight(true,1));scope.addView(project,ui.weight(true,1));
+        box.addView(scope,ui.params(ui.match,42));
+        query=input("搜索代码");
+        query.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        query.setOnEditorActionListener((view,id,event)->{
+            if(id!=EditorInfo.IME_ACTION_SEARCH)return false;
+            next(false);
+            return true;
+        });
+        box.addView(query,ui.params(ui.match,48));
+        replacement=input("替换为");
+        box.addView(replacement,ui.params(ui.match,46));
+        replacement.setVisibility(View.GONE);
+        LinearLayout bar=ui.box(false,PANEL);
+        summary=ui.label("",12,MUTED,false);ui.pad(summary,6,0,0,0);
+        bar.addView(summary,ui.weight(true,1));
+        replace=ui.action("替换",LILAC,"",v->{
+            if(replacement.getVisibility()==View.GONE){
+                replacement.setVisibility(View.VISIBLE);
+                ((TextView)v).setText("替换一处");
+                replacement.requestFocus();
+            }else next(true);
+        });
+        bar.addView(replace,ui.params(75,38));
+        box.addView(bar,ui.params(ui.match,38));
+        list=new ListView(a);
+        list.setAdapter(results);
+        list.setFastScrollEnabled(true);
+        list.setOnItemClickListener((parent,view,index,id)->open(hits.get(index),false));
+        box.addView(list,new LinearLayout.LayoutParams(ui.match,ui.dp(260),1));
+        dialog=new AlertDialog.Builder(a).setView(box).setNegativeButton("关闭",null)
+            .setPositiveButton("下一处",null).create();
+        dialog.setOnDismissListener(d->revision++);
+        query.addTextChangedListener(new TextWatcher(){
+            public void beforeTextChanged(CharSequence text,int start,int count,int after){}
+            public void onTextChanged(CharSequence text,int start,int before,int count){}
+            public void afterTextChanged(Editable text){update();}
+        });
+    }
+
+    private EditText input(String hint){
+        EditText t=new EditText(a);
+        t.setHint(hint);
+        t.setSingleLine(true);
+        t.setTextSize(15);
+        t.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS|
+            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        return t;
+    }
+    void show(String previous,boolean all){
+        dialog.setOnShowListener(ignore->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->next(false)));
+        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        dialog.show();
+        int start=ui.editor.getSelectionStart(),end=ui.editor.getSelectionEnd();
+        if(start>=0&&end>start&&end-start<200)previous=ui.editor.getText().subSequence(start,end).toString();
+        query.setText(previous);
+        query.selectAll();
+        query.requestFocus();
+        scope(all);
+    }
+    private void scope(boolean all){
+        whole=all;
+        for(TextView tab:List.of(file,project)){
+            boolean on=all==(tab==project);
+            tab.setSelected(on);tab.setTextColor(on?MINT:MUTED);
+            tab.setBackground(ui.touch(on?0xff203c40:BG,7));
+        }
+        query.setHint(all?"搜索文件名、路径或代码":"搜索 "+a.fileLabel(active,false));
+        replace.setVisibility(all?View.GONE:View.VISIBLE);
+        replace.setText("替换");
+        replacement.setVisibility(View.GONE);
+        update();
+    }
+
+    private void update(){
+        String text=query.getText().toString();
+        int request=++revision;
+        boolean all=whole;
+        hits=List.of();
+        results.notifyDataSetChanged();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
+        summary.setText(text.isEmpty()?(all?"搜索目录和所有文本文件":a.fileLabel(active,false)):"正在搜索…");
+        if(text.isEmpty())return;
+        query.postDelayed(()->{
+            if(revision!=request)return;
+            new Thread(()->{
+                List<Hit> found=search(source,active,text,all);
+                a.runOnUiThread(()->{
+                    if(revision!=request||!dialog.isShowing()||a.isDestroyed())return;
+                    hits=found;
+                    summary.setText(found.isEmpty()?"没有匹配项":found.size()+" 处匹配");
+                    results.notifyDataSetChanged();
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(!hits.isEmpty());
+                    list.setSelection(0);
+                });
+            },"Studio-Search").start();
+        },140);
+    }
+    private void next(boolean change){
+        if(hits.isEmpty())return;
+        int position=change?ui.editor.getSelectionStart():ui.editor.getSelectionEnd();
+        int current=-1;
+        for(int i=0;i<hits.size();i++){
+            Hit hit=hits.get(i);
+            if(!active.equals(hit.path()))continue;
+            if(hit.line()>0&&hit.start()>=position){open(hit,change);return;}
+            current=i;
+        }
+        open(hits.get((current+1)%hits.size()),change);
+    }
+    private void open(Hit hit,boolean change){
+        dialog.dismiss();
+        if(!source.name.equals(a.current().name)||!source.id().equals(a.current().id())){
+            a.hint("工程已变化，请重新搜索");return;
+        }
+        a.searchState(query.getText().toString(),whole);
+        if(source.folders.contains(hit.path())){a.files();ui.explorer.showFolder(hit.path());return;}
+        a.select(hit.path());
+        if(hit.line()==0)return;
+        ui.editor.requestFocus();
+        int end=hit.end();
+        if(change){
+            String value=replacement.getText().toString();
+            if(ui.editor.length()-(end-hit.start())+value.length()>262144){
+                a.hint("替换后超出编辑器容量");return;
+            }
+            ui.editor.getText().replace(hit.start(),end,value);
+            end=hit.start()+value.length();
+        }
+        ui.editor.reveal(hit.start(),end);
+    }
+
+    private final class Results extends BaseAdapter {
+        public int getCount(){return hits.size();}
+        public Hit getItem(int position){return hits.get(position);}
+        public long getItemId(int position){return position;}
+        public View getView(int position,View recycled,ViewGroup parent){
+            LinearLayout row=(LinearLayout)recycled;
+            if(row==null){
+                row=ui.box(true,PANEL);ui.pad(row,7,4,7,6);
+                var title=ui.label("",12,LILAC,true);
+                title.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+                row.addView(title,ui.params(ui.match,22));
+                var sample=ui.label("",13,INK,false);sample.setTypeface(Typeface.MONOSPACE);
+                row.addView(sample,ui.params(ui.match,25));
+            }
+            Hit hit=getItem(position);
+            String path=hit.path();
+            boolean name=hit.line()==0;
+            ((TextView)row.getChildAt(0)).setText(name?(source.folders.contains(path)?"目录":"文件")+"  ·  "+a.fileLabel(path,false):a.fileLabel(path,true)+"  ·  第 "+hit.line()+" 行");
+            String value=name?path:source.files.get(path);
+            int start=hit.start(),end=hit.end();
+            while(start>0&&hit.start()-start<10&&value.charAt(start-1)!='\n')start--;
+            while(end<value.length()&&end-hit.end()<100&&value.charAt(end)!='\n')end++;
+            var span=new SpannableString(value.substring(start,end).replace('\t',' '));
+            span.setSpan(new ForegroundColorSpan(MINT),hit.start()-start,hit.end()-start,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            ((TextView)row.getChildAt(1)).setText(span);
+            return row;
+        }
+    }
+}

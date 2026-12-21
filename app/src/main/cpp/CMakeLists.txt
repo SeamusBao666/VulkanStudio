@@ -1,6 +1,5 @@
 cmake_minimum_required(VERSION 3.22.1)
-# r27c's newest native sysroot is API 35. Use its symbol set even on API 36.
-# The minimum OS for installation remains 36 in the application manifest.
+# r27c's newest native sysroot is API 35; the Vibe Lab app now installs from API 35.
 if(ANDROID_PLATFORM STREQUAL "android-36" OR ANDROID_PLATFORM STREQUAL "36")
     set(ANDROID_PLATFORM latest CACHE STRING "NDK sysroot" FORCE)
 endif()
@@ -23,7 +22,7 @@ target_include_directories(studio SYSTEM PRIVATE
     "${SPVTOOLS}/include"
     "${SPVTOOLS}/external/spirv-headers/include")
 target_link_libraries(studio PRIVATE
-    "${STUDIO_ROOT}/app/build/shaderc/libs/c++_static/${ANDROID_ABI}/libshaderc.a"
+    "${STUDIO_ROOT}/prebuilt/shaderc/${ANDROID_ABI}/libshaderc.a"
     android vulkan log atomic)
 target_link_options(studio PRIVATE "-Wl,--exclude-libs,libshaderc.a")
 target_link_options(studio PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,-z,common-page-size=16384")
