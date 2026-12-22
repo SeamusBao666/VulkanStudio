@@ -21,7 +21,7 @@ final class StudioUi {
     private Page page=Page.CODE;
     final FrameLayout root,viewport,canvas,workspace;
     final FileExplorer explorer;
-    final LinearLayout main,bar,body,monitor,pageColumn,info,tools,output,projectRow;
+    final LinearLayout main,bar,identity,body,monitor,pageColumn,info,tools,output,projectRow;
     final CodeEditor editor;
     final FileDiff diff;
     final TextView result,run,stop,bridge,indicator,device,exit,expand,console,heading,activeTab,title;
@@ -58,7 +58,7 @@ final class StudioUi {
         main.requestFocus();
 
         bar=box(false,BG);
-        pad(bar,13,0,10,0);
+        pad(bar,11,0,5,0);
         main.addView(bar,params(match,54));
         ImageView icon=new ImageView(a);
         icon.setImageResource(R.drawable.ic_studio);
@@ -66,19 +66,29 @@ final class StudioUi {
         icon.setBackground(round(PANEL,8));
         bar.addView(icon,params(30,30));
         brand=label("Vulkan Studio",18,INK,true);
-        pad(brand,9,0,0,0);
+        pad(brand,7,0,0,0);
+        brand.setHorizontallyScrolling(false);
+        brand.setAutoSizeTextTypeUniformWithConfiguration(dp(11),dp(19),1,android.util.TypedValue.COMPLEX_UNIT_PX);
         brand.setLetterSpacing(-.025f);
-        bar.addView(brand,weight(true,1));
+        identity=box(true,BG);
+        identity.setGravity(Gravity.CENTER_VERTICAL);
+        bar.addView(identity,weight(true,1));
+        identity.addView(brand,weight(false,1));
         indicator=label("",11,MINT,true);
-        bar.addView(indicator,params(wrap,match));
+        pad(indicator,7,0,3,2);
+        indicator.setVisibility(View.GONE);
+        identity.addView(indicator,params(wrap,22));
         stop=action("停止",MUTED,"stop",v->a.stopButton());
-        bar.addView(stop,params(43,42));
-        run=new RunButton(a);run.setGravity(Gravity.CENTER);run.setOnClickListener(v->a.playback());run.setCompoundDrawablePadding(dp(4));
+        pad(stop,9,0,0,0);
+        bar.addView(stop,params(38,42));
+        run=new RunButton(a);run.setGravity(Gravity.CENTER);run.setOnClickListener(v->a.playback());run.setCompoundDrawablePadding(dp(2));
         run.setBackground(touch(MINT,10));
-        bar.addView(run,params(82,36));
+        run.setHorizontallyScrolling(false);
+        run.setAutoSizeTextTypeUniformWithConfiguration(dp(10),dp(14),1,android.util.TypedValue.COMPLEX_UNIT_PX);
+        bar.addView(run,params(65,36));
         vr=vrButton();
-        var vrBox=params(54,36);
-        vrBox.setMarginStart(dp(8));
+        var vrBox=params(46,36);
+        vrBox.setMarginStart(dp(6));
         bar.addView(vr,vrBox);
         bridge=action("关于与设备兼容性",INK,"more",v->a.options());
         bar.addView(bridge,params(36,42));
@@ -415,13 +425,15 @@ final class StudioUi {
         body.setOrientation(split?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
         if(split&&projectRow.getParent()==monitor){
             monitor.removeView(projectRow);
-            bar.addView(projectRow,bar.indexOfChild(brand)+1,weight(true,1));
+            bar.addView(projectRow,bar.indexOfChild(identity)+1,weight(true,1));
         }else if(!split&&projectRow.getParent()==bar){
             bar.removeView(projectRow);
             monitor.addView(projectRow,0,params(match,38));
         }
         brand.setVisibility(split?View.GONE:View.VISIBLE);
-        brand.setText(width<400?"Studio":"Vulkan Studio");
+        identity.setLayoutParams(split?params(wrap,match):weight(true,1));
+        // In the wide layout the project row replaces the wordmark.
+        brand.setLayoutParams(split?params(0,0):weight(false,1));
         bar.setLayoutParams(params(match,wide?44:54));
         bar.setVisibility(full||(wide&&ime)?View.GONE:View.VISIBLE);
         ((FrameLayout.LayoutParams)idle.getLayoutParams()).bottomMargin=dp(wide&&ime?2:11);
@@ -629,8 +641,8 @@ final class StudioUi {
         run.setBackground(touch(glow==0?MINT:glow==MINT?0xff143f3c:0xff2c3051,10));
         run.setTextColor(tint);
         Glyph icon=new Glyph(glow==MINT?"pause":"run",tint);
-        icon.setBounds(0,0,dp(17),dp(17));
-        run.setCompoundDrawables(icon,null,null,null);pad(run,10,0,2,0);
+        icon.setBounds(0,0,dp(15),dp(15));
+        run.setCompoundDrawables(icon,null,null,null);pad(run,6,0,4,0);
         run.setStateDescription(null);
         run.setContentDescription(run.getText());
         fullRun.setContentDescription(fullRun.getText());
@@ -678,7 +690,7 @@ final class StudioUi {
         if(!editor.onTextContextMenuItem(forward?android.R.id.redo:android.R.id.undo))
             a.hint(forward?"没有可重做的操作":"没有可撤销的操作");
     }
-    void debug(boolean on){indicator.setText(on?"已连接":"");bridge.setBackground(touch(on?0xff265043:BG,11));}
+    void debug(boolean on){indicator.setVisibility(on?View.VISIBLE:View.GONE);indicator.setText(on?"已连接":"");bridge.setBackground(touch(on?0xff265043:BG,11));}
     int dp(int n) { return Math.round(n*a.getResources().getDisplayMetrics().density); }
     // Keep the field and its actions together above a landscape keyboard.
     AlertDialog.Builder editDialog(String title,EditText field,View content,String help){
@@ -818,6 +830,40 @@ final class StudioUi {
                 case "stack" -> {
                     c.drawRoundRect(3,3,21,10,2,2,ink);
                     c.drawRoundRect(3,14,21,21,2,2,ink);
+                }
+                case "gear" -> {
+                    for(int i=0;i<24;i++){
+                        double angle=i*Math.PI/12;
+                        float r=(i%3==0)?8:10;
+                        float x=12+r*(float)Math.cos(angle),y=12+r*(float)Math.sin(angle);
+                        if(i==0)p.moveTo(x,y);else p.lineTo(x,y);
+                    }
+                    p.close();c.drawPath(p,ink);c.drawCircle(12,12,3.3f,ink);
+                }
+                case "mic" -> {
+                    c.drawRoundRect(9,2,15,15,3,3,ink);c.drawArc(5,5,19,19,0,180,false,ink);
+                    c.drawLine(12,19,12,22,ink);
+                }
+                case "history" -> {
+                    c.drawArc(3,3,21,21,200,299,false,ink);
+                    p.moveTo(3,4);p.lineTo(3,10);p.lineTo(9,10);
+                    p.moveTo(12,7);p.lineTo(12,12);p.lineTo(15,14);c.drawPath(p,ink);
+                }
+                case "compose" -> {
+                    p.moveTo(12,4);p.lineTo(4,4);p.lineTo(4,20);p.lineTo(20,20);p.lineTo(20,12);
+                    p.moveTo(10,14);p.lineTo(11,10);p.lineTo(19,2);p.lineTo(22,5);p.lineTo(14,13);p.close();c.drawPath(p,ink);
+                }
+                case "send" -> {
+                    ink.setStrokeWidth(2.3f);
+                    p.moveTo(12,20);p.lineTo(12,4);p.moveTo(5,11);p.lineTo(12,4);p.lineTo(19,11);c.drawPath(p,ink);
+                }
+                case "check" -> {
+                    p.moveTo(4,12);p.lineTo(9,17);p.lineTo(20,6);c.drawPath(p,ink);
+                }
+                case "shield" -> {
+                    p.moveTo(12,2);p.lineTo(21,5);p.lineTo(21,10);p.quadTo(21,18,12,22);
+                    p.quadTo(3,18,3,10);p.lineTo(3,5);p.close();
+                    p.moveTo(8,12);p.lineTo(11,15);p.lineTo(16,9);c.drawPath(p,ink);
                 }
                 case "plus" -> {c.drawLine(5,12,19,12,ink);c.drawLine(12,5,12,19,ink);}
                 case "pic" -> {

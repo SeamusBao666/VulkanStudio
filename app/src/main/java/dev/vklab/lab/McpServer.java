@@ -27,7 +27,7 @@ final class McpServer {
     }
     JSONObject initialize(Object id){
         return result(id,obj("protocolVersion",version,"capabilities",obj("tools",obj("listChanged",false)),
-            "serverInfo",obj("name","vulkan-studio","version","0.15.1"),"instructions",instructions()));
+            "serverInfo",obj("name","vulkan-studio","version","0.16.0"),"instructions",instructions()));
     }
     static JSONObject error(Object id,int code,String message){
         return obj("jsonrpc","2.0","id",id==null?JSONObject.NULL:id,"error",obj("code",code,"message",message));

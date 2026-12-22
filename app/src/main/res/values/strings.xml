@@ -1,6 +1,12 @@
 <resources>
     <string name="mcp_status" translatable="false">MCP</string>
     <string name="app_name" translatable="false">Vulkan Studio</string>
+    <string name="ai_manual_approval">手动审批  ·  默认\n修改草稿和编译运行前分别询问。</string>
+    <string name="ai_auto_approval">自动审批\n本轮授权内允许自动修改和运行。</string>
+    <string name="ai_gpt_account">ChatGPT 账号    ·    %1$s   ›</string>
+    <string name="ai_model">模型 · %1$s ▾</string>
+    <string name="ai_selected_model">%1$s / %2$s ▾</string>
+    <string name="ai_share">分享给 AI</string>
     <string name="wifi_status" translatable="false">Wi-Fi</string>
     <string name="xr_action">进入 VR 窗口</string>
     <string name="xr_leave">退出 VR</string>

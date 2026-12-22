@@ -162,7 +162,9 @@ final class PreviewChecks {
         });
         preview.gate.countDown();
         await("visible preview",()->field("draft")!=null&&field("send")==null);
+        check(!((TextView)field("modelPicker")).isEnabled(),"model query enabled while reviewing");
         test.press("继续修改");
+        check(((TextView)field("modelPicker")).isEnabled(),"model query not restored");
         Mock followup=send("qa-preview again");
         check(followup.payload().getString("工程上下文").contains("int main(){return 0;}"),"missing preview source");
         followup.gate.countDown();
@@ -201,7 +203,9 @@ final class PreviewChecks {
                 a.example("ondevice/hello","QA chat","");
                 a.ai();
             });
-            click("previewTab");
+            click("modePicker");
+            test.press("对话");
+            check((boolean)field("previewOnly")&&!((TextView)field("approval")).isShown(),"chat mode without approval");
             screen("compose");
             click("code");
             connected=false;

@@ -31,7 +31,7 @@ final class StudioOperator {
     TaskChanges preview(){return previewProject!=null&&previewProject.equals(a.projectName())?preview:emptyPreview;}
     void forgetPreview(){previewProject=null;preview=emptyPreview;ui.showChanges(preview);}
     void manualEdit(String path){if(!preserveEditor())preview().manual(List.of(path));}
-    record Grant(boolean library,boolean speak){}
+    record Grant(boolean library,boolean speak,boolean manual){}
     record Snapshot(Project project,String tab,String input,int fps){}
     interface Planner {
         String next(JSONObject request,Bitmap image)throws Exception;
@@ -50,6 +50,13 @@ final class StudioOperator {
     void dictate(EditText target){panel.dictate(target);}
     void dictated(int code,Intent data){panel.dictated(code,data);}
     boolean chatting(){return active()&&!remote();}
+    boolean paused(){return chatting()&&current.paused;}
+    void togglePause(){
+        if(!chatting()||!a.foreground()||current.confirmation!=null)return;
+        current.paused=!current.paused;
+        current.render();
+        assistant.codex.pauseChanged();
+    }
     boolean waiting(){return chatting()&&current.question!=null;}
     boolean preserveEditor(){return chatting()&&current.applying;}
     void pageChanged(){panel.pageChanged();}
@@ -96,7 +103,7 @@ final class StudioOperator {
     void request(String prompt,ModelProvider.Factory provider,ModelProvider.Selection choice,Bitmap image,Runnable accepted){
         if(active()||assistant.busy()||assistant.connected()||AiRequestService.available())return;
         Project base=a.current().copy();
-        panel.authorize(false,prompt,grant->{
+        panel.authorize(false,prompt,assistant.codex.manualApproval(),grant->{
             if(!a.foreground()||!a.unchanged(base)){a.hint("工作区已变化，请重新发出指令");return;}
             var planner=new ChatPlanner(provider,choice);
             if(begin(prompt,grant,planner,image))accepted.run();else planner.close();
@@ -104,7 +111,7 @@ final class StudioOperator {
     }
     void requestExternal(){
         int epoch=assistant.grantEpoch();
-        panel.authorize(true,"",grant->{
+        panel.authorize(true,"",false,grant->{
             if(assistant.canRead()&&epoch==assistant.grantEpoch())begin("外部 AI",grant,null,null);
         });
     }
@@ -230,7 +237,7 @@ final class StudioOperator {
         final StudioActions actions;
         Snapshot before;
         int revision,sent,answered;
-        boolean applying;
+        boolean applying,paused;
         final List<String> updates=new ArrayList<>();
         final JSONArray dialogue=new JSONArray();
         final Set<String> manual=new LinkedHashSet<>(),reread=new HashSet<>();
@@ -286,6 +293,8 @@ final class StudioOperator {
         // Wait only at an action boundary. Browsing and editing are independent of the HTTP request.
         void advance(Runnable action){
             if(!valid())return;
+            // Finish a gesture already in flight. A paused session cannot dispatch the next step.
+            if(paused&&!gestureDown){later(action,250);return;}
             if(!a.foreground()||!a.projectName().equals(expected.name)){
                 progress(!a.foreground()?"等待回到前台":"等待返回「"+expected.name+"」");
                 later(action,350);return;
@@ -323,6 +332,7 @@ final class StudioOperator {
                     &&a.projectName().equals(expected.name)){
                 phase=sent!=revision?"已收到补充，等待本次回复结束":"第 "+count+" 步 · "+AiTransfer.label(stage);
             }
+            if(paused)phase="Agent 已暂停，等待继续";
             String status=phase+" · "+AiTransfer.duration(SystemClock.elapsedRealtime()-startTime);
             panel.progress(status);
             if(planner!=null)assistant.codex.running(status);
@@ -424,24 +434,47 @@ final class StudioOperator {
             try{
                 if(planner!=null){
                     String warning=actions.confirmation(c);
-                    if(warning!=null){
-                        Project base=a.current().copy();
-                        progress("等待你确认");
-                        confirmation=new android.app.AlertDialog.Builder(a).setTitle("确认 AI 操作")
-                            .setMessage(warning)
-                            .setPositiveButton("确认操作",(d,i)->{
-                                if(current!=this)return;
-                                if(!a.foreground()||sent!=revision||!a.unchanged(base)){
-                                    failed(op,"操作已失效，请重新检查工程");return;
-                                }
-                                execute(c);
-                            }).setNegativeButton("取消操作",(d,i)->decline())
-                            .setOnCancelListener(d->decline()).show();
-                        return;
-                    }
-                }else if(StudioActions.internalOnly(c))throw new IOException("仅限内置对话");
+                    if(warning==null&&grant.manual())warning=manualWarning(c);
+                    if(warning!=null){confirm(c,warning);return;}
+                }else if(StudioActions.internalOnly(c))throw new IOException("仅限内置 Agent");
                 execute(c);
             }catch(Exception e){failed(op,Objects.toString(e.getMessage(),"操作失败"));}
+        }
+        String manualWarning(JSONObject c){
+            String op=c.optString("action");
+            String target=clip(c.optString("path",c.optString("name",c.optString("sample",a.projectName()))),180);
+            return switch(op){
+                case "run","play" -> "编译并运行「"+a.projectName()+"」？"+(c.has("x")?"运行后还会向视口发送手势。":"")
+                    +"\n请先确认代码可信。原生图形程序可以访问应用数据和网络。";
+                case "edit","write" -> (op.equals("edit")?"局部替换":"写入整个文件")+"  "+target+
+                    (c.has("old")?"\n\n原文\n"+clip(c.optString("old"),2000):"")+
+                    "\n\n新内容\n"+(c.optString("text").isEmpty()?"（空）":clip(c.optString("text"),3000))+
+                    (c.has("then")?"\n\n编译运行前将再询问一次。":"");
+                case "move" -> "移动 "+target+" 到 "+clip(c.optString("to"),180)+"？";
+                case "mkdir","remove","new","sample","open","save","undo","redo" -> label(op)+"  "+target+"？";
+                case "stdin" -> "更改标准输入？\n"+clip(c.optString("text"),1000);
+                case "fps" -> "设置帧率为 "+c.optInt("value")+"？";
+                case "tag" -> "list".equals(c.optString("target"))?null:"修改标签  "+clip(c.optString("text"),100)+"？";
+                default -> null;
+            };
+        }
+        void confirm(JSONObject command,String warning){
+            Project base=a.current().copy();
+            String input=a.standardInput(),tab=a.activePath();
+            int fps=a.ratePreference();
+            progress("等待你确认");
+            confirmation=new android.app.AlertDialog.Builder(a).setTitle("确认 Agent 操作")
+                .setMessage(warning)
+                .setPositiveButton("确认操作",(d,i)->{
+                    if(current!=this||confirmation!=d)return;
+                    confirmation=null;
+                    if(!a.foreground()||paused||sent!=revision||!a.unchanged(base)||
+                       !input.equals(a.standardInput())||fps!=a.ratePreference()||!tab.equals(a.activePath())){
+                        finish("操作已失效，未执行。请重新检查工程。",false);return;
+                    }
+                    execute(command);
+                }).setNegativeButton("取消操作",(d,i)->decline())
+                .setOnCancelListener(d->decline()).show();
         }
         void decline(){if(current==this)finish("你取消了操作，保留此前的进度",false);}
         void execute(JSONObject c){
@@ -455,7 +488,7 @@ final class StudioOperator {
                 if(c.has("then")&&(planner==null||runs>=MAX_RUNS))throw new IOException("无法同时试跑");
                 switch(op){
                     case "ask_user" -> {
-                        if(planner==null)throw new IOException("仅内置对话可提问");
+                        if(planner==null)throw new IOException("仅内置 Agent 可提问");
                         if(count>=MAX_STEPS)throw new IOException("已到任务步数上限");
                         String text=clip(c.optString("message").strip(),2000);
                         if(text.isEmpty())throw new IOException("请提供问题");
@@ -537,7 +570,10 @@ final class StudioOperator {
                             progressed=true;
                             memory.add(op,lastCommand,result);
                             lastCommand=obj("action","run");
-                            startRun(obj("action","run","capture",c.optInt("capture",1)));return;
+                            var run=obj("action","run","capture",c.optInt("capture",1));
+                            if(grant.manual())confirm(run,manualWarning(run));
+                            else startRun(run);
+                            return;
                         }
                         if(!op.equals("state")&&planner==null)result.put("state",actions.state());
                         deliver(op,result,null);

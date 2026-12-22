@@ -42,7 +42,12 @@ final class CodexPanel {
     private boolean showingMcp,showingFunctions;
     private boolean accessOpen(){return showingMcp||showingFunctions;}
     private ChatFeed feed;
-    private TextView gptTab,previewTab,externalTab,policy,quickCopy,voice,attach;
+    private TextView modePicker,approval,externalTab,policy,quickCopy,voice,attach,pause;
+    private Space spacer;
+    private final AiMenus menus;
+    private final AiMenus.Provider builtin;
+    private boolean manual=true;
+    boolean manualApproval(){return manual;}
     private AiScreenshot screenshot;
     private boolean external,previewOnly;
     private AiExchangeDialog sharing;
@@ -73,6 +78,8 @@ final class CodexPanel {
         this.ui=ui;
         auth=new ChatGptAuth(a);
         history=new AiHistory(a);
+        menus=new AiMenus(a,ui);
+        builtin=new AiMenus.Provider("GPT",observer->new ChatGptProvider(auth,observer),this::gptSettings);
     }
 
     boolean busy(){return signingIn||pending!=null||historyBusy||AiRequestService.busy()||ChatGptAuth.authorizing();}
@@ -98,31 +105,28 @@ final class CodexPanel {
             ui.pad(panel,15,6,15,9);
             routes=ui.box(false,BG);
             routes.setBackground(ui.round(BG,12));ui.pad(routes,3,3,3,3);
-            builtinTab=ui.action("内置 AI",MUTED,"",v->mode(false,previewOnly));
+            builtinTab=ui.action("内置 AI ▾",MUTED,"",v->{
+                if(busy()||assistant.preparing()||a.operator.chatting())return;
+                if(external||accessOpen())mode(false,previewOnly);
+                a.hideKeyboard();
+                menus.providers(builtinTab,builtin,()->mode(false,previewOnly));
+            });
+            builtinTab.setContentDescription("内置 AI");
             externalTab=ui.action("分享导入",MUTED,"",v->mode(true));
             mcpTab=ui.action("MCP",MUTED,"",v->showAccess(true));
             functionsTab=ui.action("AppFunctions",MUTED,"",v->showAccess(false));
             for(var tab:List.of(builtinTab,externalTab,mcpTab,functionsTab)){
+                tab.setHorizontallyScrolling(false);
                 tab.setAutoSizeTextTypeUniformWithConfiguration(10,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
                 routes.addView(tab,ui.weight(true,tab==functionsTab?1.65f:tab==mcpTab?.85f:1.1f));
             }
-            panel.addView(routes,ui.params(ui.match,46));
+            panel.addView(routes,ui.params(ui.match,42));
             access=new ScrollView(a);
             access.setVisibility(View.GONE);
             panel.addView(access,ui.weight(false,1));
-            head=ui.box(false,PANEL);
-            LinearLayout tabs=ui.box(false,BG);
-            tabs.setBackground(ui.round(BG,10));ui.pad(tabs,3,3,3,3);
-            gptTab=ui.action("对话",MUTED,"",v->mode(false));
-            previewTab=ui.action("仅预览",MUTED,"",v->mode(false,true));
-            tabs.addView(gptTab,ui.weight(true,1));tabs.addView(previewTab,ui.weight(true,1.25f));
-            head.addView(tabs,ui.weight(true,1));
-            account=ui.action("账号设置",LILAC,"",v->accounts());
-            head.addView(account,ui.params(76,42));
             usage=ui.action("用量",LILAC,"",v->manageUsage());
             usage.setContentDescription("管理用量");
             usage.setVisibility(View.GONE);
-            panel.addView(head,ui.params(ui.match,48));
             scroll=new ScrollView(a);
             // One listener per scroller, including after new conversations and preview replies.
             scroll.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
@@ -132,16 +136,35 @@ final class CodexPanel {
             panel.addView(scroll,ui.weight(false,1));
             dock=ui.box(true,PANEL);
             panel.addView(dock,ui.params(ui.match,ui.wrap));
-            entry=ui.box(true,PANEL);
+            head=ui.box(false,PANEL);
+            modePicker=ui.action("Agent ▾",MINT,"",v->{
+                if(!busy()&&!a.operator.chatting())menus.mode(v,previewOnly,chat->mode(false,chat));
+            });
+            modelPicker=ui.action("",INK,"",v->models());
+            modelPicker.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            approval=ui.action("",INK,"",v->{
+                if(!busy()&&!a.operator.chatting())menus.approval(manual,ask->{
+                    manual=ask;updateShortcuts();
+                });
+            });
+            for(TextView item:List.of(modePicker,modelPicker,approval)){
+                item.setHorizontallyScrolling(false);
+                item.setAutoSizeTextTypeUniformWithConfiguration(11,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+                head.addView(item,ui.weight(true,item==modePicker?.76f:item==approval?1f:1.26f));
+            }
+            account=icon("GPT 设置","gear",INK,v->builtin.settings().run());
+            head.addView(account,ui.params(42,42));
+            panel.addView(head,ui.params(ui.match,42));
+            entry=ui.box(true,0);
             entry.setGravity(Gravity.CENTER_VERTICAL);
             panel.addView(entry,ui.params(ui.match,ui.wrap));
-            footer=ui.box(false,PANEL);
+            footer=ui.box(false,0);
             entry.addView(footer,ui.params(ui.match,46));
             panel.addOnLayoutChangeListener((view,l,t,r,b,ol,ot,or,ob)->{
                 if(view!=panel)return;
                 boolean shortWindow=b-t<ui.dp(300);
                 fitComposer();
-                ui.pad(panel,15,shortWindow?0:6,15,shortWindow?0:9);
+                ui.pad(panel,11,shortWindow?0:6,11,shortWindow?0:8);
             });
             compose(repair,repair&&a.hasLog());
         }else if(repair&&!busy()){
@@ -160,30 +183,30 @@ final class CodexPanel {
     }
     private void fitComposer(){
         boolean compact=ui.ime&&panel.getHeight()<ui.dp(300);
-        routes.setVisibility((compact&&!accessOpen())||a.operator.chatting()?View.GONE:View.VISIBLE);
-        head.setVisibility(accessOpen()||external||compact||a.operator.chatting()?View.GONE:View.VISIBLE);
-        // Pinned outside the message scroller, including while an action or question is pending.
-        if(usage!=null&&activity!=null&&footer!=null){
-            LinearLayout holder=a.operator.chatting()?activity:compact?footer:head;
+        boolean working=a.operator.chatting();
+        routes.setVisibility((compact&&!accessOpen())||working&&panel.getHeight()<ui.dp(340)?View.GONE:View.VISIBLE);
+        head.setVisibility(accessOpen()||external||compact&&(panel.getHeight()<ui.dp(173)||working)?View.GONE:View.VISIBLE);
+        if(usage!=null&&conversationBar!=null&&activity!=null){
+            LinearLayout holder=working?activity:conversationBar;
             if(usage.getParent()!=holder){
                 if(usage.getParent() instanceof ViewGroup old)old.removeView(usage);
-                holder.addView(usage,holder==footer?0:holder.getChildCount(),ui.params(46,holder==activity?34:42));
+                holder.addView(usage,working?holder.getChildCount():1,ui.params(48,working?34:40));
             }
         }
         if(input==null||input.getParent()!=entry)return;
         int lines=compact?1:panel.getHeight()<ui.dp(360)?2:4;
         if(input.getMaxLines()!=lines)input.setMaxLines(lines);
         // Change the layout in place so resizing for the keyboard keeps focus and selection.
-        boolean inline=ui.wide&&panel.getHeight()<ui.dp(360)&&panel.getWidth()>=ui.dp(compact?340:425)
+        boolean inline=ui.wide&&panel.getHeight()<ui.dp(360)&&panel.getWidth()>=ui.dp(working?386:340)
             &&login.getVisibility()!=View.VISIBLE&&!signingIn;
         int orientation=inline?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL;
         if(entry.getOrientation()!=orientation){
             entry.setOrientation(orientation);
             input.setLayoutParams(inline?new LinearLayout.LayoutParams(0,ui.wrap,1):ui.params(ui.match,ui.wrap));
-            var buttons=ui.params(inline?(compact&&!a.operator.chatting()?230:184):ui.match,46);
-            buttons.topMargin=inline?0:ui.dp(6);
-            footer.setLayoutParams(buttons);
         }
+        int width=inline?(working?222:external?190:168):ui.match;
+        if(footer.getLayoutParams().width!=(inline?ui.dp(width):ui.match))
+            footer.setLayoutParams(ui.params(width,46));
     }
     private void resetComposer(){
         if(input!=null)entry.removeView(input);
@@ -200,7 +223,7 @@ final class CodexPanel {
     }
     private void showAccess(boolean mcp){
         if(busy()||assistant.preparing()||a.operator.chatting())return;
-        a.hideKeyboard();
+        a.hideKeyboard();menus.dismiss();
         showingMcp=mcp;showingFunctions=!mcp;
         access.setVisibility(View.VISIBLE);
         scroll.setVisibility(View.GONE);dock.setVisibility(View.GONE);entry.setVisibility(View.GONE);
@@ -240,6 +263,54 @@ final class CodexPanel {
         tab.setSelected(on);tab.setTextColor(on?MINT:MUTED);
         tab.setBackground(ui.touch(on?0xff203c40:BG,7));
         tab.setEnabled(!busy());
+    }
+    private TextView icon(String label,String name,int color,View.OnClickListener click){
+        var t=ui.action(label,color,"",click);
+        symbol(t,name,color);return t;
+    }
+    private void symbol(TextView t,String name,int color){
+        var glyph=new Glyph(name,color);int size=ui.dp(20);
+        glyph.setBounds(0,0,size,size);t.setText("");
+        t.setCompoundDrawables(glyph,null,null,null);
+        t.setPadding((ui.dp(42)-size)/2,0,0,0);
+    }
+    private void updateShortcuts(){
+        boolean locked=busy()||a.operator.chatting();
+        modePicker.setText(previewOnly?"对话 ▾":"Agent ▾");
+        modePicker.setContentDescription(previewOnly?"对话":"Agent");
+        approval.setText(manual?"手动审批 ▾":"自动审批 ▾");
+        approval.setContentDescription(manual?"手动审批":"自动审批");
+        approval.setTextColor(manual?INK:0xffffc481);
+        approval.setVisibility(previewOnly?View.GONE:View.VISIBLE);
+        for(var item:List.of(modePicker,approval,account,modelPicker)){
+            item.setEnabled(!locked);item.setAlpha(locked?.65f:1);
+        }
+        // The result viewer has no active request composer or cancellation control.
+        modelPicker.setEnabled(send!=null&&!locked&&auth.planGranted()&&auth.signedIn());
+        if(!modelPicker.isEnabled())modelPicker.setAlpha(.62f);
+        modelPicker.setText(selection.slug().isEmpty()?a.getString(R.string.ai_model,"自动"):
+            a.getString(R.string.ai_selected_model,modelTitle,level(selection.effort())));
+        modelPicker.setTooltipText(modelPicker.getText());
+        modelPicker.setContentDescription(modelPicker.getText());
+        account.setContentDescription(builtin.name()+" 设置");
+    }
+    void pauseChanged(){
+        boolean paused=a.operator.paused();
+        pause.setText(paused?"继续":"暂停");
+        pause.setContentDescription(paused?"继续 Agent":"暂停 Agent");
+        pause.setTextColor(paused?MINT:INK);
+        pause.setTooltipText(paused?"继续 Agent 任务":"在下一步前暂停，已提交的请求和运行中的程序不受影响");
+    }
+    private void gptSettings(){
+        if(panel==null||busy()||a.operator.chatting())return;
+        a.hideKeyboard();
+        menus.gpt(auth,history,()->{
+            if(auth.signedIn())accounts();else signIn();
+        },this::manageUsage,on->{
+            history.enabled(on);
+            if(on&&feed!=null&&feed.empty())loadHistory();
+            if(send!=null)attachmentsChanged();
+        });
     }
     private TextView paragraph(String text,float size,int color){
         TextView t=ui.label(text,size,color,false);
@@ -338,8 +409,7 @@ final class CodexPanel {
             return dest.subSequence(from,to);
         }});
         input.setGravity(Gravity.START|Gravity.TOP);
-        input.setBackground(ui.round(BG,11));
-        ui.pad(input,12,11,12,11);
+        ui.pad(input,9,11,9,8);
         activity=ui.box(false,PANEL);
         activity.setGravity(Gravity.CENTER_VERTICAL);
         var spinner=new ProgressBar(a,null,android.R.attr.progressBarStyleSmall);
@@ -364,7 +434,7 @@ final class CodexPanel {
         body.addView(options,ui.params(ui.match,48));
         screenshot=new AiScreenshot(a,ui,picture,dock,this::attachmentsChanged);
         entry.addView(input,0,ui.params(ui.match,ui.wrap));
-        ((LinearLayout.LayoutParams)footer.getLayoutParams()).topMargin=ui.dp(6);
+
         policy=paragraph("",12,MUTED);
         quickCopy=ui.action("复制文本",LILAC,"",v->{
             var selection=externalSelection();
@@ -397,15 +467,19 @@ final class CodexPanel {
             else a.codePage();
         });
         send=button("发送",true,this::submit);
-        voice=ui.action("语音",LILAC,"",v->a.operator.dictate(input));
-        footer.addView(voice,0,ui.params(56,44));
-        attach=ui.action("附图",LILAC,"",v->{
+        voice=icon("语音","mic",INK,v->a.operator.dictate(input));
+        footer.addView(voice,0,ui.params(42,44));
+        attach=icon("附图","plus",INK,v->{
             if(picture.isChecked()){screenshot.clear();return;}
             a.menu("附在第一条消息中",List.of("截取当前视口","选择本机图片"),i->{
                 if(i==0)picture.setChecked(true);else screenshot.pick();
             });
         });
-        footer.addView(attach,0,ui.params(62,44));
+        footer.addView(attach,0,ui.params(42,44));
+        spacer=new Space(a);footer.addView(spacer,2,ui.weight(true,1));
+        pause=ui.action("暂停",INK,"",v->a.operator.togglePause());
+        pause.setBackground(ui.touch(0xff233247,16));
+        footer.addView(pause,3,ui.params(54,38));
         footer.addView(login,ui.weight(true,1));
         controls();
     }
@@ -467,12 +541,12 @@ final class CodexPanel {
             cancel.setText("导入回复");
             cancel.setContentDescription(cancel.getText());
         }
-        else info=history.enabled()?"":"对话保存已关闭，本轮不会附带历史。可在「账号设置」中开启。";
+        else info=history.enabled()?"":"对话保存已关闭，本轮不会附带历史。可在「GPT 设置」中开启。";
         if(previewOnly)info+="只发送勾选的附件，回复须手动应用，不执行代码。";
         if((external||previewOnly)&&log.isChecked())info+=" 日志可能含输入和报错处源码。";
         var active=AiRequestService.request();
         options.setVisibility(active==null&&(external||previewOnly)?View.VISIBLE:View.GONE);
-        attach.setText(picture.isChecked()?"移除图":"附图");
+        symbol(attach,picture.isChecked()?"pic":"plus",picture.isChecked()?MINT:INK);
         attach.setContentDescription(picture.isChecked()?"移除图片":"附图");
         if(active!=null){
             var included=new java.util.ArrayList<String>();
@@ -486,8 +560,14 @@ final class CodexPanel {
         }
         policy.setText(info);
         policy.setVisibility(info.isEmpty()||a.operator.chatting()?View.GONE:View.VISIBLE);
-        send.setText(external?"分享给 AI":signingIn?"正在登录":listing?"查询模型":AiRequestService.busy()?"等待回复":previewOnly?"发送预览":"发送");
-        send.setContentDescription(send.getText());
+        if(external){
+            send.setCompoundDrawables(null,null,null,null);ui.pad(send,0,0,0,0);
+            send.setText(R.string.ai_share);send.setBackground(ui.touch(MINT,10));
+        }else{
+            symbol(send,"send",0xff0e2a26);
+            send.setBackground(ui.touch(send.isEnabled()?MINT:LINE,24));
+        }
+        send.setContentDescription(external?"分享给 AI":a.operator.chatting()?"发送补充":"发送");
     }
     void logChanged(){
         if(send==null)return;
@@ -496,6 +576,11 @@ final class CodexPanel {
         log.setEnabled(available&&!busy());
         log.setAlpha(available?1:.45f);
     }
+    private android.graphics.drawable.Drawable entryOutline(){
+        var outline=(android.graphics.drawable.GradientDrawable)ui.round(BG,17);
+        outline.setStroke(ui.dp(1),0xff354359);
+        return outline;
+    }
     private void controls(){
         if(send==null)return;
         boolean busy=busy(),working=a.operator.chatting();
@@ -503,10 +588,23 @@ final class CodexPanel {
         feed.view.setVisibility(external||previewOnly?View.GONE:View.VISIBLE);
         if(!AiRequestService.busy())transferBox.setVisibility(View.GONE);
         boolean signed=auth.signedIn(),allowed=signed&&auth.planGranted();
-        activate(gptTab,!external&&!previewOnly);activate(previewTab,previewOnly);updateTabs();
-        account.setText("账号设置");
-        account.setContentDescription(account.getText());
-        account.setVisibility(!external&&signed?View.VISIBLE:View.GONE);
+        updateTabs();
+        updateShortcuts();
+        pause.setVisibility(working?View.VISIBLE:View.GONE);
+        pauseChanged();
+        entry.setBackground(external?null:entryOutline());
+        ui.pad(entry,external?0:5,0,external?0:5,external?0:5);
+        input.setBackground(external?ui.round(BG,11):null);
+        footer.setBackgroundColor(0);
+        spacer.setVisibility(external?View.GONE:View.VISIBLE);
+        send.setLayoutParams(external?ui.weight(true,1.25f):ui.params(42,42));
+        cancel.setLayoutParams(external?ui.weight(true,1):ui.params(working?54:76,42));
+        if(working){builtinTab.setEnabled(false);mcpTab.setEnabled(false);functionsTab.setEnabled(false);}
+        if(previewOnly&&options.getParent()!=dock){
+            body.removeView(options);dock.addView(options,0,ui.params(ui.match,40));
+        }else if(!previewOnly&&options.getParent()==dock){
+            dock.removeView(options);body.addView(options,3,ui.params(ui.match,48));
+        }
         note.setVisibility(external||working||allowed&&!signingIn?View.GONE:View.VISIBLE);
         quickCopy.setVisibility(external?View.VISIBLE:View.GONE);
         voice.setEnabled(!busy&&!assistant.preparing());
@@ -527,18 +625,13 @@ final class CodexPanel {
         updateConversationControls();
         boolean loginNeeded=!working&&!external&&!AiRequestService.busy()&&(waiting||(!allowed&&!signingIn));
         login.setVisibility(loginNeeded?View.VISIBLE:View.GONE);
+        if(loginNeeded)spacer.setVisibility(View.GONE);
         fitComposer();
         cancel.setVisibility(working||external||busy||draft!=null?View.VISIBLE:View.GONE);
         send.setVisibility(loginNeeded?View.GONE:View.VISIBLE);
-        modelPicker.setVisibility(allowed&&!signingIn?View.VISIBLE:View.INVISIBLE);
+
         usage.setVisibility(!external&&allowed&&!signingIn?View.VISIBLE:View.GONE);
         externalTab.setEnabled(!busy&&!working);
-        account.setEnabled(!busy&&!working);account.setAlpha(busy||working?.45f:1);
-        usage.setEnabled(true);
-        modelPicker.setEnabled(!busy);
-        String model=selection.slug().isEmpty()?"自动":modelTitle;
-        modelPicker.setText("模型 · "+model+(selection.slug().isEmpty()?"":" / "+level(selection.effort()))+" ▾");
-        modelPicker.setContentDescription(modelPicker.getText());
         input.setEnabled(!busy);
         input.setHint(external?"补充你的需求（可选）…":a.operator.waiting()?"回复 AI 或选择上面的选项…":
             working?"追问或补充要求…":previewOnly?"输入问题或描述要预览的修改…":"描述任务或继续追问…");
@@ -551,7 +644,7 @@ final class CodexPanel {
             (!AiRequestService.busy()||AiRequestService.request()!=null));
         send.setEnabled(!busy&&(working||external||allowed));
         if(external&&assistant.preparing()){
-            gptTab.setEnabled(false);account.setEnabled(false);
+            builtinTab.setEnabled(false);account.setEnabled(false);
             send.setEnabled(false);cancel.setEnabled(false);
             input.setEnabled(false);code.setEnabled(false);log.setEnabled(false);screenshot.enabled(false);
         }
@@ -650,11 +743,10 @@ final class CodexPanel {
     }
 
     private ModelProvider.Factory provider(){
-        ChatGptAuth account=auth;
-        return observer->new ChatGptProvider(account,observer);
+        return builtin.factory();
     }
     private void models(){
-        if(busy()||!a.foreground()||!auth.planGranted()||external)return;
+        if(send==null||busy()||a.operator.chatting()||!a.foreground()||!auth.planGranted()||external)return;
         if(!readyForRequest("查询模型",this::models))return;
         a.hideKeyboard();
         boolean image=picture.isChecked();
@@ -751,32 +843,13 @@ final class CodexPanel {
         var dialog=new AlertDialog.Builder(a).setTitle(auth.locked()?"ChatGPT 账号":auth.label())
             .setMessage(state+"\n\n退出会清除本机登录凭据、账号和对话记录，保留本地工程。")
             .setPositiveButton(auth.locked()?"清除本机登录":"退出登录",(d,i)->{
-                auth.deleteAccount();
+                auth.deleteAccount();manual=true;
                 clearConversations(null);
                 selection=Selection.AUTO;modelTitle="";
                 draft=null;
                 if(send==null)compose(false,false);else controls();
                 message("已退出登录。",MUTED);
             }).setNegativeButton("返回",null);
-        if(!auth.locked()){
-            var settings=ui.box(true,0);
-            ui.pad(settings,20,6,20,8);
-            var remember=new CheckBox(a);
-            remember.setText("记住对话");
-            remember.setTextColor(INK);
-            remember.setChecked(history.enabled());
-            remember.setOnCheckedChangeListener((v,on)->{
-                history.enabled(on);
-                if(on&&feed!=null&&feed.empty())loadHistory();
-                attachmentsChanged();
-            });
-            settings.addView(remember);
-            var help=ui.label("问答和已执行步骤的中断记录会加密保存在本机。继续时仅带上最近的摘要，可按需查找历史。关闭不会删除已有记录。",13,MUTED,false);
-            help.setSingleLine(false);help.setEllipsize(null);
-            ui.pad(help,4,2,4,4);
-            settings.addView(help);
-            dialog.setView(settings);
-        }
         if(!auth.kept()||auth.locked())dialog.setNeutralButton(auth.locked()?"解锁":"保持登录",(d,i)->verifyLogin());
         popup=dialog.show();
     }
@@ -947,15 +1020,13 @@ final class CodexPanel {
 
     private void conversationControls(){
         conversationBar=ui.box(false,PANEL);
-        modelPicker=ui.action("",MINT,"",v->models());
-        modelPicker.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
-        modelPicker.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        modelPicker.setVisibility(View.INVISIBLE);
-        conversationBar.addView(modelPicker,ui.weight(true,1));
-        historyButton=ui.action("对话历史",LILAC,"",v->historyList());
-        conversationBar.addView(historyButton,ui.params(78,42));
-        newButton=ui.action("新对话",MINT,"",v->beginConversation(""));
-        conversationBar.addView(newButton,ui.params(64,42));
+        var name=ui.action(builtin.name(),INK,"ai",null);
+        name.setClickable(false);name.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+        conversationBar.addView(name,ui.weight(true,1));
+        historyButton=icon("对话历史","history",LILAC,v->historyList());
+        conversationBar.addView(historyButton,ui.params(42,42));
+        newButton=icon("新对话","compose",MINT,v->beginConversation(""));
+        conversationBar.addView(newButton,ui.params(42,42));
         body.addView(conversationBar,ui.params(ui.match,42));
         updateConversationControls();
     }
@@ -1006,7 +1077,7 @@ final class CodexPanel {
             var dialog=new AlertDialog.Builder(a).setTitle("对话历史")
                 .setNegativeButton("关闭",null)
                 .setNeutralButton("清空全部历史",(d,i)->confirmDelete(null));
-            if(items.isEmpty())dialog.setMessage(history.enabled()?"还没有完成的对话。":"可在「账号设置」开启「记住对话」。");
+            if(items.isEmpty())dialog.setMessage(history.enabled()?"还没有完成的对话。":"可在「GPT 设置」开启「记住对话」。");
             else{
                 String selected=history.selected(a.current().key());
                 String[] labels=items.stream().map(e->(selected.equals(e.id())?"当前 · ":"")+
@@ -1125,6 +1196,8 @@ final class CodexPanel {
         resetComposer();
         scroll.scrollTo(0,0);
         conversationControls();
+        entry.setBackground(null);ui.pad(entry,0,0,0,0);
+        updateShortcuts();fitComposer();
         if(!model.isBlank())paragraph(model,12,MUTED);
         boolean sameProject=replyScope.equals(a.current().key());
         if(!sameProject)paragraph("这是另一工程的回复。当前工程不会自动接续那次对话。",13,LILAC);
@@ -1162,8 +1235,9 @@ final class CodexPanel {
         compose(false,false);
     }
 
-    void onPause(){main.removeCallbacks(tick);}
+    void onPause(){main.removeCallbacks(tick);menus.dismiss();}
     void close(){
+        menus.dismiss();
         draft=null;
         lastSummary=lastModel="";
         showWelcome=false;
@@ -1175,7 +1249,7 @@ final class CodexPanel {
         if(sharing!=null){sharing.close();sharing=null;}
         showingMcp=showingFunctions=false;
         access=null;routes=null;builtinTab=mcpTab=functionsTab=null;
-        policy=gptTab=previewTab=externalTab=quickCopy=voice=attach=null;
+        policy=modePicker=approval=externalTab=quickCopy=voice=attach=pause=null;spacer=null;
         conversationBar=null;historyButton=newButton=null;
         account=login=note=usage=progress=send=cancel=null;
         body=head=dock=entry=activity=footer=transferBox=options=null;

@@ -63,7 +63,7 @@ final class OperatorPanel {
     void progress(String s){
         result=false;
         spinner.setVisibility(View.VISIBLE);
-        caption((a.operator.remote()?"":"对话  ·  ")+s,"终止");
+        caption((a.operator.remote()?"":"Agent  ·  ")+s,"终止");
     }
     void result(String summary,boolean ok,boolean speak,boolean show){
         result=show;
@@ -80,14 +80,16 @@ final class OperatorPanel {
             .setNegativeButton("继续执行",null)
             .setPositiveButton("确认终止",(d,i)->a.operator.interrupt("已主动终止任务")).show();
     }
-    void authorize(boolean remote,String prompt,Consumer<StudioOperator.Grant> start){
+    void authorize(boolean remote,String prompt,boolean manual,Consumer<StudioOperator.Grant> start){
         a.hideKeyboard();
         var panel=ui.box(true,0);ui.pad(panel,22,8,22,8);
         String data=remote?"已配对的客户端可以持续发出操作指令，并读取源码、日志和画面。":
             "将按需向 ChatGPT 发送当前工程的源码、文件名、日志和运行截图。最多 20 次模型请求，消耗套餐额度。";
         var intro=ui.label((prompt.isBlank()?"":StudioActions.clip(prompt,160)+"\n\n")+data+
             (!remote?"\nAI 可查看视口和工程图片、操作正在运行的程序。普通问答保留运行。":"")+
-            "\n\n本次可直接改草稿、打开示例、另存新工程和编译运行。"+(remote?"已有存档不会被覆盖。":"覆盖、删除存档或丢弃草稿前会再次确认。")+
+            "\n\n"+(remote?"本次可直接改草稿、打开示例、另存新工程和编译运行。":
+                manual?"手动审批 · 修改草稿和编译运行前会分别询问。":"自动审批 · 本轮可直接改草稿、打开示例、另存新工程和编译运行。")+
+            (remote?"已有存档不会被覆盖。":"覆盖、删除存档或丢弃草稿前会再次确认。")+
             (remote?"离开前台会撤回执行授权，保留配对。":"可随时编辑和补充要求。切到后台会暂停执行，回到原工程后自动继续。点「终止」结束。"),14,INK,false);
         intro.setSingleLine(false);intro.setEllipsize(null);panel.addView(intro);
         var warning=ui.label("仅授权可信任务。图形程序能读写应用文件并联网。未开启保持登录时，运行后登录仅在进程内有效。",13,0xffffbb94,false);
@@ -100,7 +102,7 @@ final class OperatorPanel {
         var scroll=new ScrollView(a);scroll.addView(panel);
         dialog=new AlertDialog.Builder(a).setTitle(remote?"允许外部 AI 操作？":"在「"+a.current().name+"」中执行？")
             .setView(scroll).setNegativeButton("取消",null)
-            .setPositiveButton("允许执行",(d,i)->start.accept(new StudioOperator.Grant(library.isChecked(),speak.isChecked()))).show();
+            .setPositiveButton("允许执行",(d,i)->start.accept(new StudioOperator.Grant(library.isChecked(),speak.isChecked(),!remote&&manual))).show();
     }
     void dictate(EditText target){
         stopSpeaking();

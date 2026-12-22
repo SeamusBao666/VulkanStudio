@@ -222,7 +222,20 @@ final class ConversationChecks {
                 a.ai();
             });
             screen("compose");
+            check(panel.manualApproval()&&((TextView)field("modePicker")).getText().toString().contains("Agent"),"manual by default");
+            click("builtinTab");
+            screen("providers");
+            test.press("GPT");
+            click("modePicker");screen("mode");
+            test.press("对话");
+            check((boolean)field("previewOnly")&&!((TextView)field("approval")).isShown(),"preview controls");
+            click("modePicker");test.press("Agent");
             send("在控制台打印一行文字，运行并检查结果");
+            screen("manual");
+            test.runOnMainSync(()->check(!a.current().source().contains("operator live"),"wrote before approval"));
+            test.press("确认操作");
+            test.runOnMainSync(()->check(a.current().source().contains("operator live")&&!a.deviceActive(),"run before approval"));
+            test.press("确认操作");
             await("foreground task ended",()->!a.operator.active());
             AiRequestService.DISK.submit(()->{}).get();
             check(posts.size()==3,"expected three turns, received "+posts.size());
@@ -240,6 +253,9 @@ final class ConversationChecks {
                 return contains("正在检查\n主文件");
             });
             screen("stream");
+            click("pause");
+            check(a.operator.paused(),"manual pause");
+            screen("paused");
             test.runOnMainSync(()->{
                 a.codePage();
                 long time=SystemClock.uptimeMillis();
@@ -268,6 +284,9 @@ final class ConversationChecks {
             test.runOnMainSync(()->check(a.operator.active()&&posts.size()==4,"task did not wait in background"));
             test.runOnMainSync(()->a.startActivity(new Intent(a,StudioActivity.class)));
             await("foreground restored",a::foreground);
+            Thread.sleep(700);
+            test.runOnMainSync(()->check(a.operator.paused()&&posts.size()==4,"advanced before user resumed"));
+            click("pause");
             await("supplement acknowledged",()->!a.operator.active());
             AiRequestService.DISK.submit(()->{}).get();
             check(posts.size()==6&&posts.get(4).payload().getJSONArray("updates").getString(0).contains("保留我写的注释"),
@@ -328,7 +347,7 @@ final class ConversationChecks {
             click("account");
             screen("settings");
             test.press("记住对话");
-            test.press("返回");
+            test.press("完成");
             check(!history.enabled(),"history setting did not change");
             send("follow-up");
             await("private response",()->!a.operator.active());
@@ -337,9 +356,11 @@ final class ConversationChecks {
                 "disabled history leaked or saved messages");
             click("account");
             test.press("记住对话");
-            test.press("返回");
+            test.press("完成");
             check(history.enabled()&&history.list().size()==2,"restored history setting");
             send("compile together");
+            test.press("确认操作");
+            test.press("确认操作");
             await("combined edit and compile",()->!a.operator.active());
             AiRequestService.DISK.submit(()->{}).get();
             check(posts.size()==13&&!posts.get(11).payload().getJSONObject("state").has("samples")
@@ -348,6 +369,9 @@ final class ConversationChecks {
             JSONObject combined=history.turns(nextId).getJSONObject(1);
             check(combined.getString("usage").contains("输入 200（缓存 50）")&&combined.has("changes")
                 &&combined.getJSONArray("changes").length()==1,"accounting and saved diff");
+            click("approval");screen("approval");
+            test.press("自动审批");test.press("完成");
+            check(!panel.manualApproval(),"auto not selected");
             send("quota after edit");
             await("waiting for quota response",()->posts.size()==15&&posts.get(14).hold);
             test.runOnMainSync(()->{
@@ -375,6 +399,13 @@ final class ConversationChecks {
                 });
                 check(monitor.getHits()==2,"usage destination count "+monitor.getHits());
             }finally{test.removeMonitor(monitor);}
+            click("approval");test.press("手动审批");test.press("完成");
+            check(panel.manualApproval(),"manual not restored");
+            send("在控制台打印一行文字，运行并检查结果");
+            test.press("取消操作");
+            await("cancel manual",()->!a.operator.active());
+            test.runOnMainSync(()->check(!a.current().source().contains("operator live"),"declined write executed"));
+            report("PASS · GPT and mode menus, manual write/run checks, combined actions, auto, deny, pause/Home/resume");
             report("PASS · bounded context, combined run, usage receipt, both usage links, diff, interrupted checkpoint, no quota retry");
             report("PASS · synthetic HTTPS, streamed text, edit/run, concurrent edits, steering, history, cancellation");
         }finally{

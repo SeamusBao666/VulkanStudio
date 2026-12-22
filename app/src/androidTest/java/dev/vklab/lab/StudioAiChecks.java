@@ -368,7 +368,7 @@ public final class StudioAiChecks extends Instrumentation {
         var pkg=ctx.getPackageManager().getPackageInfo(ctx.getPackageName(),0);
         check("dev.vklab.lab".equals(ctx.getPackageName())&&"x86_64".equals(android.os.Build.SUPPORTED_ABIS[0])
             &&"Vulkan Studio".contentEquals(ctx.getApplicationInfo().loadLabel(ctx.getPackageManager()))
-            &&(seed?(pkg.getLongVersionCode()==30||pkg.getLongVersionCode()==35||pkg.getLongVersionCode()==36):pkg.getLongVersionCode()>30),"unexpected upgrade target");
+            &&(seed?(pkg.getLongVersionCode()==30||pkg.getLongVersionCode()==35||pkg.getLongVersionCode()==36||pkg.getLongVersionCode()==37||pkg.getLongVersionCode()==38):pkg.getLongVersionCode()>30),"unexpected upgrade target");
         var auth=new ChatGptAuth(ctx);
         var history=new AiHistory(ctx);
         Project draft=Project.load(ctx,"work.json");
@@ -1160,6 +1160,11 @@ public final class StudioAiChecks extends Instrumentation {
             var panel=field(field(a,"assistant"),"codex");
             runOnMainSync(a::ai);
             uiScreen("portrait-chat");
+            var wordmark=(TextView)field(ui,"brand");
+            check("Vulkan Studio".contentEquals(wordmark.getText())&&wordmark.isShown()&&
+                wordmark.getLayout().getEllipsisCount(0)==0&&wordmark.getLayout().getLineWidth(0)
+                    <=wordmark.getWidth()-wordmark.getCompoundPaddingLeft()-wordmark.getCompoundPaddingRight()+1,
+                "full Vulkan Studio title");
             var chat=(android.view.View)field(panel,"panel");
             var previewBounds=new android.graphics.Rect();
             var chatBounds=new android.graphics.Rect();
@@ -1287,7 +1292,7 @@ public final class StudioAiChecks extends Instrumentation {
         StudioActivity a=(StudioActivity)startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         waitForIdleSync();
         StudioUi ui=(StudioUi)field(a,"ui");
-        var grant=new StudioOperator.Grant(false,false);
+        var grant=new StudioOperator.Grant(false,false,false);
         var failure=new java.util.concurrent.atomic.AtomicReference<Throwable>();
         String[] original=new String[1];
         class Script implements StudioOperator.Planner{
@@ -1350,7 +1355,7 @@ public final class StudioAiChecks extends Instrumentation {
                     new java.util.ArrayList<>(List.of("验证编译修复和图形截图")));
                 a.operator.dictated(Activity.RESULT_OK,words);
                 check(input.getText().toString().equals("验证编译修复和图形截图"),"dictation");
-                panel.authorize(false,input.getText().toString(),g->a.operator.begin("验收",g,script,null));
+                panel.authorize(false,input.getText().toString(),false,g->a.operator.begin("验收",g,script,null));
             });
             uiScreen("operator-grant");
             press("允许执行");
@@ -1583,7 +1588,7 @@ public final class StudioAiChecks extends Instrumentation {
             });
             waitForIdleSync();
             check(zip.getHits()==1&&replace.getHits()==1,"picker MIME");
-            runOnMainSync(()->a.operator.begin("覆盖测试存档",new StudioOperator.Grant(false,false),(packet,frame)->{
+            runOnMainSync(()->a.operator.begin("覆盖测试存档",new StudioOperator.Grant(false,false,false),(packet,frame)->{
                 return switch(script.getAndIncrement()){
                     case 0 -> Protocol.obj("action","edit","path","main.cpp","old","spin = -0.32f","text","spin = -0.8f").toString();
                     case 1 -> Protocol.obj("action","overwrite").toString();
@@ -2066,6 +2071,7 @@ public final class StudioAiChecks extends Instrumentation {
             check(picker.getText().toString().contains("Test Example / 高"),"choice not shown");
             var button=(android.widget.TextView)field(codex,"account");
             runOnMainSync(button::performClick);
+            press("ChatGPT 账号");
             Thread.sleep(400);
             var dialog=(AlertDialog)field(codex,"popup");
             runOnMainSync(()->dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick());
