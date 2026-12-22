@@ -75,6 +75,7 @@ def check(apk, results=None):
             assert 0 < clip.getnframes() < clip.getframerate() // 4
         with ZipFile(io.BytesIO(z.read('assets/sdk.zip'))) as sdk:
             assert 'include/aaudio/AAudio.h' in sdk.namelist()
+            assert b'vr_frame_presented()' in sdk.read('include/studio_vr.hpp')
             for abi in ('arm64-v8a', 'x86_64'):
                 assert 'lib/' + abi + '/libaaudio.so' in sdk.namelist()
         for name in stems:
@@ -99,6 +100,10 @@ def check(apk, results=None):
                 assert b'vkCmdDrawIndexed' in sources['mesh.hpp']
                 assert b'studio::assets_dawn_glb' in sources['mesh.hpp']
             if name in ('openxr', 'glb'):
+                assert cpp.count('studio::vr_frame_presented()') == 1
+                assert cpp.index('xrEndFrame(') < cpp.index('studio::vr_frame_presented()')
+                assert 'studio::target_fps()' not in cpp
+                assert b'const unsigned fps=studio::target_fps();' in sources['preview.cpp']
                 for symbol in ('studio_vr_enter(', 'studio_vr_exit(', 'xrWaitFrame(', 'xrLocateViews(', 'xrEndFrame('):
                     assert symbol in cpp
                 assert {'exit.png','exit_panel.hpp'} <= sources.keys()

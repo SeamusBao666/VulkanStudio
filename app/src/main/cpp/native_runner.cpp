@@ -65,6 +65,8 @@ std::atomic<uint64_t> windowSize{0};
 uint64_t readWindow() { return windowSize.load(std::memory_order_acquire); }
 std::atomic<unsigned> presentations{0};
 void presented() { presentations.fetch_add(1, std::memory_order_relaxed); }
+std::atomic<unsigned> vrPresentations{0};
+void vrPresented() { vrPresentations.fetch_add(1, std::memory_order_relaxed); }
 
 // Host and project exchange fixed-width values, never C++ objects across their ABI boundary.
 std::mutex pointsLock;
@@ -254,9 +256,11 @@ Java_dev_vklab_lab_NativeRunService_resizeWindow(JNIEnv*, jclass, jint width, ji
     clearPoints();
     windowSize.store((uint64_t(width) << 32) | uint32_t(height), std::memory_order_release);
 }
-extern "C" JNIEXPORT jint JNICALL
-Java_dev_vklab_lab_NativeRunService_frameCount(JNIEnv*, jclass) {
-    return jint(presentations.load(std::memory_order_relaxed));
+extern "C" JNIEXPORT jlong JNICALL
+Java_dev_vklab_lab_NativeRunService_frameCounts(JNIEnv*, jclass) {
+    // Read both counters at the same sampling interval, outside the render loops.
+    uint64_t vr = vrPresentations.load(std::memory_order_relaxed);
+    return jlong((vr << 32) | presentations.load(std::memory_order_relaxed));
 }
 extern "C" JNIEXPORT void JNICALL
 Java_dev_vklab_lab_NativeRunService_touch(JNIEnv* env, jclass, jlongArray packet) {
@@ -303,6 +307,7 @@ Java_dev_vklab_lab_XrRunActivity_prepareVisit(JNIEnv*, jclass) {
 }
 extern "C" JNIEXPORT void JNICALL
 Java_dev_vklab_lab_NativeRunService_setVrWindowState(JNIEnv*,jclass,jint state){
+    if (state != 2) vrPresentations.store(0, std::memory_order_relaxed);
     vrWindowState.store(state);
 }
 
@@ -407,6 +412,9 @@ Java_dev_vklab_lab_NativeRunService_runLibrary(JNIEnv* env, jobject service, jin
                 JavaVM* vm=nullptr;
                 if(env->GetJavaVM(&vm)!=JNI_OK){ fail(env,"Missing JavaVM");return false; }
                 bindVr(vm,readActivity);
+                // The optional reporting hook keeps the original VR context ABI unchanged.
+                auto bindFrames=reinterpret_cast<decltype(&studio_bind_vr_frames)>(dlsym(handle,"studio_bind_vr_frames"));
+                if(bindFrames)bindFrames(vrPresented);
             }
             auto bindWindow=reinterpret_cast<decltype(&studio_bind_vr_window)>(dlsym(handle,"studio_bind_vr_window"));
             if(bindWindow){

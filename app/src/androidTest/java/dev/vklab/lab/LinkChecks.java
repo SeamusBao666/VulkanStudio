@@ -261,7 +261,10 @@ final class LinkChecks {
         if(inBackground)home();
         var init=Protocol.obj("protocolVersion","2025-11-25","capabilities",new JSONObject(),
             "clientInfo",Protocol.obj("name","android-agent","version","1"));
-        rpc("initialize",init,200);
+        String intro=rpc("initialize",init,200).getString("instructions");
+        check(intro.contains("C++17")&&intro.contains("request")&&intro.contains("operate")&&
+            intro.length()<350&&!intro.contains("轮询 state")&&!intro.contains("first client only")&&!intro.contains("main.cpp")&&
+            !intro.contains("projectName")&&!intro.contains("vkstudio"),"short static MCP introduction");
         check(!session.isEmpty(),"session id");
         rpc("initialize",init,409);
         rpc("notifications/initialized",new JSONObject(),202);
@@ -294,6 +297,9 @@ final class LinkChecks {
             pairLocal(true);
             postRequest();
             var request=call("request",null,false);
+            String api=request.getString("api");
+            check(api.contains("studio_main")&&api.contains("vr_frame_presented")&&
+                !api.contains("请交付完整工程文件")&&!api.contains("JSON 序列化器")&&!api.contains("不要使用游戏框架"),"MCP development guidance");
             check(request.getString("prompt").equals("first client only")&&!request.getString("requestId").isEmpty(),"request");
             call("operate",Protocol.obj("action","state"),true);
             test.press("管理连接");test.press("允许外部 AI 操作");test.press("允许执行");

@@ -67,7 +67,7 @@ public final class StudioActivity extends Activity {
         deviceRunner=new DeviceRunner(this,ui);
         int savedRate=getPreferences(0).getInt("fps",60);
         rate=RATES.contains(savedRate)?savedRate:60;
-        ui.setRate(rate);
+        ui.showRate();
         examples=new Examples(this,ui);
         assistant=new Assistant(this,ui,main);
         operator=new StudioOperator(this,ui,assistant,deviceRunner);
@@ -328,8 +328,6 @@ public final class StudioActivity extends Activity {
         ui.setConsolePage(true);
     }
     int ratePreference(){return rate;}
-    // The temporary VR override must not affect preferences or undo snapshots.
-    int viewportRate(){return deviceRunner.vrReady()?0:rate;}
     void setRate(int fps){
         if(!RATES.contains(fps))throw new IllegalArgumentException("支持 0、30、60、90、120 FPS");
         rate=fps;
@@ -337,12 +335,11 @@ public final class StudioActivity extends Activity {
         deviceRunner.rateChanged();
     }
     int targetFps(){
-        int target=viewportRate();
-        if(target>0)return target;
+        if(rate>0)return rate;
         int hz=Math.round(getDisplay().getRefreshRate());
         return hz>0?hz:60;
     }
-    void rates(){
+    AlertDialog rates(){
         hideKeyboard();
         String[] labels=new String[RATES.size()];
         for(int i=0;i<labels.length;i++){
@@ -351,11 +348,10 @@ public final class StudioActivity extends Activity {
         }
         LinearLayout header=ui.box(true,0);
         ui.pad(header,22,16,18,6);
-        header.addView(ui.label("目标帧率 · 屏幕 "+Math.round(getDisplay().getRefreshRate())+" Hz",17,INK,true));
-        String mode=deviceRunner.vrReady()?"VR 期间平面视窗跟随屏幕，所选档位退出 VR 后生效。":"档位用于平面视窗，工程可以自行控帧。";
-        TextView note=ui.label(mode+"提交 FPS 仅统计平面工程上报的呈现次数。",12,MUTED,false);
+        header.addView(ui.label("平面目标帧率 · 屏幕 "+Math.round(getDisplay().getRefreshRate())+" Hz",17,INK,true));
+        TextView note=ui.label("档位只影响平面视窗，VR 由运行时独立控帧。两路 FPS 按工程上报的提交次数统计，— 表示暂无数据。",12,MUTED,false);
         note.setSingleLine(false);ui.pad(note,0,6,0,0);header.addView(note);
-        new AlertDialog.Builder(this).setCustomTitle(header)
+        return new AlertDialog.Builder(this).setCustomTitle(header)
             .setSingleChoiceItems(labels,RATES.indexOf(rate),(dialog,index)->{
                 setRate(RATES.get(index));
                 dialog.dismiss();
@@ -384,7 +380,7 @@ public final class StudioActivity extends Activity {
     }
     void capabilities(boolean xr){
         hideKeyboard();
-        CapabilityReport.open(this,ui,xr,text->assistant.copy(text,false));
+        new CapabilityReport(this,ui,xr).show(text->assistant.copy(text,false));
     }
     private void loadCopy(String stem,String title){
         load(examples.copy(stem,title));
@@ -466,8 +462,14 @@ public final class StudioActivity extends Activity {
         return true;
     }
     void options(){
-        menu("Vulkan Studio",List.of("关于 Vulkan Studio","设备兼容性"),
-            i->{if(i==0)about();else capabilities(false);});
+        menu("Vulkan Studio",List.of("运行前确认","Vulkan 兼容性","OpenXR 兼容性","关于 Vulkan Studio"),i->{
+            switch(i){
+                case 0 -> configureRunConfirmation();
+                case 1 -> capabilities(false);
+                case 2 -> capabilities(true);
+                case 3 -> about();
+            }
+        });
     }
     void openUsage(){assistant.codex.manageUsage();}
     void about(){
@@ -497,11 +499,10 @@ public final class StudioActivity extends Activity {
         var view=new ScrollView(this);
         view.addView(content);
         new AlertDialog.Builder(this).setView(view).setNegativeButton("关闭",null)
-            .setNeutralButton("OpenXR 能力",(d,i)->capabilities(true))
             .setPositiveButton("查看源码 ↗",(d,i)->{
                 try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/SeamusBao666/VulkanStudio")));}
                 catch(ActivityNotFoundException e){hint("未找到浏览器");}
-            }).show().getButton(AlertDialog.BUTTON_NEUTRAL).setAllCaps(false);
+            }).show();
     }
     void stopButton(){stop();}
     void ai(){

@@ -33,7 +33,7 @@ public final class StudioAiChecks extends Instrumentation {
     @Override public void onCreate(Bundle extras){
         super.onCreate(extras);
         String mode=extras==null?null:extras.getString("exercise");
-        if(mode!=null && Set.of("xr-sdk","vr-switch","vr-playback","vr-rate","glb-pinch","xr-stick","xr-unavailable","vr-only",
+        if(mode!=null && Set.of("xr-sdk","vr-switch","vr-playback","vr-rate","vr-fps","vr-panel","glb-pinch","xr-stick","xr-unavailable","vr-only",
                 "vr-plain","vr-events","xr","xr-flat","xr-edit").contains(mode))xrExercise=mode;
         confirmationOnly="confirmation".equals(mode);
         operatorOnly="operator".equals(mode);
@@ -282,7 +282,7 @@ public final class StudioAiChecks extends Instrumentation {
             }
             if(capabilitiesOnly){
                 verifyReport(ctx);
-                status.putString("capabilities","PASS · Vulkan devices, OpenXR loader and unavailable runtime, rotation, tab-specific copy and failure view");
+                status.putString("capabilities","PASS · about, single Vulkan and OpenXR reports, OpenXR loader and unavailable runtime, rotation, independent copy and failure view");
                 finish(Activity.RESULT_OK,status);
                 return;
             }
@@ -363,12 +363,12 @@ public final class StudioAiChecks extends Instrumentation {
             finish(Activity.RESULT_CANCELED,status);
         }
     }
-    // Run seed with the 0.12.0 or 0.13.0 APK, then install -r and run upgrade on the same offline test AVD.
+    // Seed a previous preview, then install -r and run upgrade on the same offline test AVD.
     private void verifyUpgrade(Context ctx,boolean seed)throws Exception{
         var pkg=ctx.getPackageManager().getPackageInfo(ctx.getPackageName(),0);
         check("dev.vklab.lab".equals(ctx.getPackageName())&&"x86_64".equals(android.os.Build.SUPPORTED_ABIS[0])
             &&"Vulkan Studio".contentEquals(ctx.getApplicationInfo().loadLabel(ctx.getPackageManager()))
-            &&(seed?(pkg.getLongVersionCode()==30||pkg.getLongVersionCode()==35||pkg.getLongVersionCode()==36||pkg.getLongVersionCode()==37||pkg.getLongVersionCode()==38):pkg.getLongVersionCode()>30),"unexpected upgrade target");
+            &&(seed?(pkg.getLongVersionCode()==30||pkg.getLongVersionCode()>=35&&pkg.getLongVersionCode()<=48):pkg.getLongVersionCode()>30),"unexpected upgrade target");
         var auth=new ChatGptAuth(ctx);
         var history=new AiHistory(ctx);
         Project draft=Project.load(ctx,"work.json");
@@ -735,10 +735,11 @@ public final class StudioAiChecks extends Instrumentation {
         boolean pinch=mode.equals("glb-pinch");
         boolean flat=stick||pinch||mode.equals("xr-flat"), edit=mode.equals("xr-edit"), events=mode.startsWith("vr-");
         boolean only=mode.equals("vr-only"), plain=mode.equals("vr-plain"), unavailable=mode.equals("xr-unavailable");
-        Project sample=Project.sample(ctx,"ondevice/openxr","星环立方体").check();
+        boolean panel=mode.equals("vr-panel");
+        Project sample=panel?Project.sample(ctx,"ondevice/glb","Ship").check():Project.sample(ctx,"ondevice/openxr","星环立方体").check();
         check(sample.xr()&&sample.graphics(),"dual entry");
         check(Project.read(sample.archive()).id().equals(sample.id()),"XR ZIP roundtrip");
-        boolean switching=mode.equals("vr-switch");
+        boolean switching=panel||mode.equals("vr-switch");
         if(switching){
             // Drive the unmodified preview and button on an AVD. Substitute only
             // the scene callbacks, so this test needs no OpenXR implementation.
@@ -895,6 +896,10 @@ public final class StudioAiChecks extends Instrumentation {
                 verifyVrRate(a,ui,runner);
                 return;
             }
+            if(mode.equals("vr-fps")){
+                verifyVrFps(a,ui,runner);
+                return;
+            }
             if(pinch){
                 var examples=(Examples)field(a,"examples");
                 Project first=examples.firstCopy();
@@ -915,6 +920,33 @@ public final class StudioAiChecks extends Instrumentation {
             runOnMainSync(()->runner.start(prepared,"",r->{}));
             awaitUi(()->ui.console.getText().toString().contains(only?"VR 回调已就绪":events&&!switching?"started once":"vkQueuePresentKHR=0")||!runner.active(),"program start");
             check(runner.running(),"program stopped");
+            if(panel){
+                int saved=a.ratePreference();
+                try{
+                    runOnMainSync(()->{a.setRate(30);runner.enterXr();});
+                    awaitUi(()->ui.console.getText().toString().contains("switch open 1"),"ship joystick active");
+                    Thread.sleep(750);
+                    runOnMainSync(()->runner.editorVisible(true));
+                    for(int fps:new int[]{30,60,30,0}){
+                        runOnMainSync(()->a.setRate(fps));
+                        checkRateDialog(a,fps==0?"跟随屏幕刷新率":fps+" FPS");
+                        // Wait for the status tick to discard the previous sample and report a full interval.
+                        awaitUi(()->!ui.device.getText().toString().contains("平面 "),"clear old sample");
+                        awaitUi(()->ui.device.getText().toString().contains("平面 "),"ship viewport FPS");
+                        String status=ui.device.getText().toString();
+                        double actual=Double.parseDouble(status.split("平面 ")[1].split(" ")[0]);
+                        Bundle info=new Bundle();info.putString("panel","choice="+fps+" target="+a.targetFps()+" measured="+actual);sendStatus(4,info);
+                        check(actual>0&&actual<=a.targetFps()+3,"ship panel pacing "+status);
+                    }
+                    runOnMainSync(runner::exitXr);
+                    awaitUi(()->!runner.inXr()&&a.foreground(),"panel exit");
+                    check(a.ratePreference()==0,"retain explicit follow after exit");
+                }finally{
+                    runOnMainSync(()->a.setRate(saved));
+                    check(a.getPreferences(0).edit().commit(),"restore panel test rate");
+                }
+                return;
+            }
             if(pinch){
                 var screen=(android.view.View)field(runner,"screen");
                 for(int stage=0;stage<=5;stage++){
@@ -1103,14 +1135,17 @@ public final class StudioAiChecks extends Instrumentation {
     private void verifyVrRate(StudioActivity a,StudioUi ui,DeviceRunner runner)throws Exception{
         Project p=new Project("Rate","cpp",Map.of("main.cpp","""
             #include "studio_input.hpp"
+            #include <studio_vr.hpp>
             #include <cstdio>
             struct ANativeWindow;
             extern "C" int studio_main(ANativeWindow*){
                 // No sleep or frame callback. A tight loop must still be pausable.
                 unsigned last=0;
+                bool open=false;
                 for(;;){
                     unsigned fps=studio::target_fps();
-                    if(fps!=last){printf("Viewport rate %u\\n",fps);last=fps;}
+                    bool vr=studio::vr_active();
+                    if(fps!=last||vr!=open){printf("Viewport rate %u VR %d\\n",fps,vr);last=fps;open=vr;}
                 }
             }
             """)).check();
@@ -1125,19 +1160,100 @@ public final class StudioAiChecks extends Instrumentation {
             runOnMainSync(runner::toggle);
             awaitUi(()->!runner.paused(),"resume tight loop");
             runOnMainSync(runner::enterXr);
-            awaitUi(()->runner.vrReady()&&a.viewportRate()==0&&a.ratePreference()==manual
-                &&ui.console.getText().toString().contains("Viewport rate "+hz),"follow display in VR");
+            awaitUi(()->runner.vrReady()&&a.targetFps()==manual
+                &&ui.console.getText().toString().contains("Viewport rate "+manual+" VR 1"),"preserve manual rate in VR");
+            checkRateDialog(a,manual+" FPS");
+            runOnMainSync(()->a.setRate(0));
+            awaitUi(()->ui.console.getText().toString().contains("Viewport rate "+hz+" VR 1"),"explicit follow in VR");
+            checkRateDialog(a,"跟随屏幕刷新率");
             runOnMainSync(()->a.setRate(changed));
-            check(a.viewportRate()==0&&a.targetFps()==hz,"no override while in VR");
+            awaitUi(()->ui.console.getText().toString().contains("Viewport rate "+changed+" VR 1"),"change rate immediately in VR");
+            checkRateDialog(a,changed+" FPS");
             runOnMainSync(runner::exitXr);
-            awaitUi(()->!runner.inXr()&&a.foreground()&&a.viewportRate()==changed
-                &&ui.console.getText().toString().contains("Viewport rate "+changed),"restore new preference");
+            awaitUi(()->!runner.inXr()&&a.foreground()&&a.ratePreference()==changed
+                &&ui.console.getText().toString().contains("Viewport rate "+changed+" VR 0"),"keep latest preference");
+            checkRateDialog(a,changed+" FPS");
             check(ui.console.getText().toString().split("graphics uid=",-1).length==2,"one renderer");
         }finally{
             runOnMainSync(()->a.setRate(saved));
             // Instrumentation may terminate immediately, before apply() has reached disk.
             check(a.getPreferences(0).edit().commit(),"flush restored FPS preference");
         }
+    }
+    private void verifyVrFps(StudioActivity a,StudioUi ui,DeviceRunner runner)throws Exception{
+        // Drive both submission counters with a known ratio, independent of the display Hz.
+        Project fixture=new Project("FPS","cpp",Map.of("main.cpp","""
+            #include <studio_vr.hpp>
+            #include "studio_input.hpp"
+            #include <unistd.h>
+            struct ANativeWindow;
+            extern "C" int studio_main(ANativeWindow*){for(;;)usleep(20000);}
+            extern "C" void studio_vr_enter(const StudioVrContext* ctx){
+                static int visits=0;
+                bool report=++visits==1;
+                for(int i=0;!ctx->stop_requested();++i){
+                    if(report)studio::vr_frame_presented();
+                    if(i%2==0)studio::frame_presented();
+                    usleep(11000);
+                }
+            }
+            """)).check();
+        TextView rate=(TextView)field(ui,"rate"),fullRate=(TextView)field(ui,"fullRate");
+        runOnMainSync(()->runner.start(fixture,"",r->{}));
+        awaitUi(()->runner.running()||!runner.active(),"frame counters started");
+        check(runner.running(),"VR FPS fixture failed to start");
+        for(int visit=0;visit<2;visit++){
+            runOnMainSync(runner::enterXr);
+            awaitUi(runner::vrReady,"VR window ready");
+            Thread.sleep(750);
+            // An opaque phone Activity hides the editor. Simulate the concurrent headset panel.
+            runOnMainSync(()->runner.editorVisible(true));
+            awaitUi(()->ui.device.getText().toString().contains("平面 "),"2D sample in VR");
+            String[] text=new String[3];
+            runOnMainSync(()->{
+                text[0]=ui.device.getText().toString();
+                text[1]=rate.getText().toString();
+                text[2]=fullRate.getText().toString();
+            });
+            String preference=a.ratePreference()==0?"跟屏":a.ratePreference()+" FPS";
+            check(text[1].equals(text[2])&&text[1].startsWith(preference+" ▾\nVR "),"normal and full VR rates");
+            if(visit==0){
+                double flat=Double.parseDouble(text[0].split("平面 ")[1].split(" ")[0]);
+                double vr=Double.parseDouble(text[1].split("VR ")[1].split(" ")[0]);
+                check(flat>0&&Math.abs(vr-2*flat)<3,"separate rates "+flat+" / "+vr);
+                Bundle info=new Bundle();info.putString("rates","2D "+flat+" VR "+vr);sendStatus(4,info);
+                var row=ui.projectRow;
+                var bitmap=android.graphics.Bitmap.createBitmap(row.getWidth(),row.getHeight(),android.graphics.Bitmap.Config.ARGB_8888);
+                runOnMainSync(()->{
+                    int exact=android.view.View.MeasureSpec.EXACTLY;
+                    row.measure(exact|bitmap.getWidth(),exact|bitmap.getHeight());
+                    row.layout(row.getLeft(),row.getTop(),row.getLeft()+bitmap.getWidth(),row.getTop()+bitmap.getHeight());
+                    row.draw(new android.graphics.Canvas(bitmap));
+                });
+                try(var stream=a.openFileOutput("vr-fps.png",Context.MODE_PRIVATE)){
+                    bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,stream);
+                }finally{bitmap.recycle();}
+                check(rate.getLayout().getLineCount()==2&&rate.getLayout().getEllipsisCount(1)==0,"unclipped VR rate");
+                runOnMainSync(runner::toggle);
+                awaitUi(()->runner.paused()&&rate.getText().toString().contains(StudioUi.NO_VR_RATE),"clear on pause");
+                runOnMainSync(runner::toggle);
+                awaitUi(()->!runner.paused()&&!rate.getText().toString().contains(StudioUi.NO_VR_RATE),"resample on resume");
+            }else check(text[1].contains(StudioUi.NO_VR_RATE),"previous visit leaked into empty counter");
+            runOnMainSync(runner::exitXr);
+            awaitUi(()->a.foreground()&&!runner.inXr()&&!rate.getText().toString().contains("VR"),"clear when leaving VR");
+        }
+    }
+    private void checkRateDialog(StudioActivity a,String expected){
+        String[] selected={""};
+        runOnMainSync(()->{
+            AlertDialog dialog=a.rates();
+            try{
+                ListView items=dialog.getListView();
+                int index=items.getCheckedItemPosition();
+                if(index>=0)selected[0]=items.getItemAtPosition(index).toString();
+            }finally{dialog.dismiss();}
+        });
+        check(expected.equals(selected[0]),"expected "+expected+" in rate menu, got "+selected[0]);
     }
     private void verifyVrPlayback(StudioActivity a,StudioUi ui,DeviceRunner runner,Project fixture)throws Exception{
         runOnMainSync(ui.vr::performClick);
@@ -1846,11 +1962,85 @@ public final class StudioAiChecks extends Instrumentation {
         throw new AssertionError("Hello World run did not finish");
     }
 
+    private void selectOption(String label){
+        // AlertDialog list rows dispatch through their ListView, not a child button.
+        waitForIdleSync();
+        runOnMainSync(()->{
+            var matches=new java.util.ArrayList<android.view.View>();
+            for(var root:android.view.inspector.WindowInspector.getGlobalWindowViews())
+                root.findViewsWithText(matches,label,android.view.View.FIND_VIEWS_WITH_TEXT);
+            for(var item:matches){
+                if(item instanceof TextView text&&label.contentEquals(text.getText())&&item.isShown()
+                    &&item.getParent() instanceof ListView list){
+                    int index=list.getPositionForView(item);
+                    check(list.performItemClick(item,index,list.getItemIdAtPosition(index)),label);
+                    return;
+                }
+            }
+            throw new AssertionError("missing menu option "+label);
+        });
+    }
+
+    private void verifyPlaybackBar(StudioUi ui)throws Exception{
+        var brand=(TextView)field(ui,"brand");
+        int[] widths={320,360,412,600,840};
+        int row=ui.dp(56),exact=android.view.View.MeasureSpec.EXACTLY;
+        var image=android.graphics.Bitmap.createBitmap(ui.dp(840),row*widths.length,android.graphics.Bitmap.Config.ARGB_8888);
+        try(var stream=ui.a.openFileOutput("playback-widths.png",Context.MODE_PRIVATE)){
+            runOnMainSync(()->{
+                var canvas=new android.graphics.Canvas(image);
+                var bar=ui.bar;
+                int lastPlay=0,lastVr=0;
+                try{
+                    for(int dp:widths){
+                        int w=ui.dp(dp);
+                        boolean split=dp==840;
+                        ui.layout(w+ui.main.getPaddingLeft()+ui.main.getPaddingRight(),ui.dp(split?420:960));
+                        bar.measure(exact|w,exact|bar.getLayoutParams().height);
+                        bar.layout(0,0,w,bar.getMeasuredHeight());
+                        check(ui.stop.getRight()<=ui.run.getLeft()&&ui.run.getRight()<ui.vr.getLeft()&&
+                            ui.vr.getRight()<=ui.bridge.getLeft()&&ui.bridge.getRight()<=w,"toolbar bounds "+dp);
+                        if(!split){
+                            check(brand.getLayout().getEllipsisCount(0)==0&&brand.getWidth()<=ui.dp(128),"title "+dp);
+                            if(dp>360)check(ui.run.getWidth()>lastPlay&&ui.vr.getWidth()>lastVr,"controls expand "+dp);
+                        }else check(ui.projectRow.getParent()==bar,"landscape project row");
+                        lastPlay=ui.run.getWidth();lastVr=ui.vr.getWidth();
+                        bar.draw(canvas);
+                        canvas.translate(0,row);
+                    }
+                }finally{ui.layout();}
+            });
+            check(image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,stream),"toolbar snapshots");
+        }finally{image.recycle();}
+    }
     private void verifyReport(Context ctx)throws Exception{
         check("x86_64".equals(android.os.Build.SUPPORTED_ABIS[0])&&!new ChatGptAuth(ctx).signedIn(),"test AVD");
         StudioActivity a=(StudioActivity)startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         waitForIdleSync();
         StudioUi ui=(StudioUi)field(a,"ui");
+        var automation=getUiAutomation();
+        verifyPlaybackBar(ui);
+        waitForIdleSync();
+        runOnMainSync(ui.bridge::performClick);
+        uiScreen("more");
+        selectOption("关于 Vulkan Studio");
+        uiScreen("about");
+        var about=getUiAutomation().getRootInActiveWindow();
+        check(about.findAccessibilityNodeInfosByText("OpenXR 能力").isEmpty()&&
+            !about.findAccessibilityNodeInfosByText("查看源码").isEmpty(),"about without duplicate capability link");
+        press("关闭");
+        for(String api:List.of("Vulkan","OpenXR")){
+            runOnMainSync(ui.bridge::performClick);
+            selectOption(api+" 兼容性");
+            uiScreen("menu-"+api);
+            var root=getUiAutomation().getRootInActiveWindow();
+            check(root!=null&&root.findAccessibilityNodeInfosByText(api+" 兼容性").stream()
+                .anyMatch(node->(api+" 兼容性").contentEquals(node.getText())),api+" direct report");
+            for(String name:List.of("Vulkan","OpenXR"))
+                check(root.findAccessibilityNodeInfosByText(name).stream().noneMatch(node->
+                    name.contentEquals(node.getText())&&node.isClickable()),"unexpected report tab "+name);
+            press("关闭");
+        }
         JSONObject data=StudioActivity.queryCapabilities();
         var sections=data.getJSONArray("sections");
         check(sections.length()>=7,"missing sections");
@@ -1865,9 +2055,10 @@ public final class StudioAiChecks extends Instrumentation {
         var dialog=new AlertDialog[1];
         var copied=new String[1];
         runOnMainSync(()->{
-            report[0]=new CapabilityReport(a,ui,data);
+            report[0]=new CapabilityReport(a,ui,false);
             dialog[0]=report[0].show(text->copied[0]=text);
         });
+        awaitUi(()->dialog[0].getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled(),"Vulkan query");
         uiScreen("gpu");
         var scroll=report[0].scroll;
         var body=(LinearLayout)scroll.getChildAt(0);
@@ -1881,7 +2072,6 @@ public final class StudioAiChecks extends Instrumentation {
             runOnMainSync(()->scroll.scrollTo(0,y));
             uiScreen("gpu-"+index);
         }
-        var automation=getUiAutomation();
         try{
             check(automation.setRotation(UiAutomation.ROTATION_FREEZE_90),"request landscape");
             for(int i=0;i<60&&!ui.wide;i++){waitForIdleSync();Thread.sleep(100);}
@@ -1905,19 +2095,21 @@ public final class StudioAiChecks extends Instrumentation {
         for(String label:List.of("设备 API","VK_KHR_swapchain","功能支持","编号\t数量\t能力\t标志",
             "计算工作组总调用数","编号\t容量\t位置\t可见类型","VK_KHR_android_surface","VK_LAYER_KHRONOS_validation"))
             check(copied[0].contains(label),"report copy "+label);
-        press("OpenXR");
+        runOnMainSync(()->{
+            dialog[0].dismiss();
+            report[0]=new CapabilityReport(a,ui,true);
+            dialog[0]=report[0].show(text->copied[0]=text);
+        });
         awaitUi(()->dialog[0].getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled(),"XR query");
         runOnMainSync(()->dialog[0].getButton(AlertDialog.BUTTON_NEUTRAL).performClick());
         check(copied[0].startsWith("设备兼容性 · OpenXR")&&copied[0].contains("OpenXR 头文件")
             &&copied[0].contains("Android 加载器")&&copied[0].contains("手部追踪")&&copied[0].contains("未检测到"),
             "OpenXR report on phone: "+copied[0]);
         uiScreen("openxr-device");
-        press("Vulkan");
         runOnMainSync(()->{
-            dialog[0].getButton(AlertDialog.BUTTON_NEUTRAL).performClick();
-            check(copied[0].equals(report[0].plain()),"Vulkan copy restored");
+            check(dialog[0].isShowing()&&copied[0].equals(report[0].plain()),"copy XR without dismiss");
             dialog[0].dismiss();
-            report[0]=new CapabilityReport(a,ui,Protocol.obj("error","probe failed"));
+            report[0].render(Protocol.obj("error","probe failed"));
         });
         check(report[0].plain().contains("probe failed"),"readable probe failure");
     }

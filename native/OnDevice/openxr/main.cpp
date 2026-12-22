@@ -110,6 +110,9 @@ static int renderStereo(const StudioVrContext* host) {
         bool moving=false;
         bool running=false,quitting=false,focused=false;
         int frames=0;
+        int sampleFrame=0;
+        unsigned sampleResume=0;
+        std::chrono::steady_clock::time_point sampleTime;
         const auto launch=std::chrono::steady_clock::now();
         bool started=false;
         while(true){
@@ -137,6 +140,7 @@ static int renderStereo(const StudioVrContext* host) {
                     started=running=true;
                     lastDisplay=0;
                 }else if(state==XR_SESSION_STATE_STOPPING){
+                    sampleFrame=0;
                     XR(xrEndSession(d.session));
                     running=false;
                     if(quitting||host->stop_requested()){
@@ -219,8 +223,23 @@ static int renderStereo(const StudioVrContext* host) {
             // 即便 shouldRender 为 false 也要完成这一帧。
             auto submitted=xrEndFrame(d.session,&end);
             XR(submitted);
-            if(end.layerCount && (++frames==1 || frames%300==0))
-                printf("xrEndFrame=%d stereo=%d distance=%.2fm\n",int(submitted),frames,modelDistance);
+            // 只统计成功提交的双目帧。空层帧、暂停间隔和 2D 摇杆不计入。
+            if(!end.layerCount || submitted!=XR_SUCCESS)continue;
+            studio::vr_frame_presented(); // 两只眼合为一次提交
+            ++frames;
+            if(!sampleFrame || frames-sampleFrame>=300){
+                auto now=std::chrono::steady_clock::now();
+                unsigned resume=studio::resume_count();
+                if(sampleFrame && resume==sampleResume){
+                    double seconds=std::chrono::duration<double>(now-sampleTime).count();
+                    if(seconds>0)printf("VR 双目提交 %.1f FPS · stereo=%d\n",(frames-sampleFrame)/seconds,frames);
+                }else if(frames==1){
+                    printf("xrEndFrame=%d stereo=%d distance=%.2fm\n",int(submitted),frames,modelDistance);
+                }
+                sampleFrame=frames;
+                sampleResume=resume;
+                sampleTime=now;
+            }
         }
     }catch(int result){return result;}
 }

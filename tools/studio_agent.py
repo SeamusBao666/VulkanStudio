@@ -333,7 +333,9 @@ def tool(name, catalog=None):
                 "additionalProperties": {"type": "string"},
             },
         }
-    return {"name": name, "description": OPS[name], "inputSchema": schema,
+    description = ("command 含 action 及其参数，一次执行一个已授权操作。done 结束本次操作授权。"
+                   if name == "operate" and catalog else OPS[name])
+    return {"name": name, "description": description, "inputSchema": schema,
             "annotations": {"readOnlyHint": name not in ("run", "stop", "operate"), "openWorldHint": name == "operate"}}
 
 
@@ -431,7 +433,10 @@ def serve_mcp(call, stdin, stdout, catalog=None):
                 initialized = True
                 send(ident, {"protocolVersion": requested if requested in VERSIONS else VERSIONS[0],
                              "capabilities": {"tools": {"listChanged": False}},
-                             "serverInfo": {"name": "studio-lab", "version": "1.0.0"}})
+                             "serverInfo": {"name": "studio-lab", "version": "1.0.0"},
+                             "instructions": ("Vulkan Studio 是 Android 上的原生 C++17 开发环境。工程编辑、编译运行、设备查询等操作可按需组合，示例仅供参考。"
+                                              "operate 的工具定义列出可用操作及参数，request 提供需求与开发参考。"
+                                              if catalog else "request 提供用户需求与当前版本的开发参考。")})
             elif not ready:
                 send(ident, code=-32002, message="Not initialized")
             elif method == "tools/list":

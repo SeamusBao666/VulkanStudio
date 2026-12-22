@@ -346,7 +346,7 @@ final class StudioActions {
             case "state":return a.operator.chatting()?obj("see","state"):state();
             case "samples":return new JSONObject(samples);
             case "tools":return obj("actions",MORE);
-            case "help":return obj("spec",SharePrompt.SPEC);
+            case "help":return obj("spec",SharePrompt.DIRECT);
             case "list":{
                 JSONArray paths=new JSONArray();int i=0;
                 for(String k:p.files.keySet())if(i++>=offset&&paths.length()<128)paths.put(k);

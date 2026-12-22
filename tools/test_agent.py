@@ -94,6 +94,13 @@ class AgentTests(unittest.TestCase):
             self.assertEqual(agent.main(), 0)
         output = stdout.getvalue().decode()
         replies = {r["id"]: r["result"] for r in map(json.loads, output.splitlines())}
+        intro = replies[0]["instructions"]
+        self.assertIn("C++17", intro)
+        self.assertIn("request", intro)
+        self.assertNotIn("main.cpp", intro)
+        self.assertNotIn("轮询 state", intro)
+        self.assertIn("可按需组合", intro)
+        self.assertLess(len(intro), 200)
         tools = {item["name"]: item for item in replies[1]["tools"]}
         self.assertIn("oneOf", tools["operate"]["inputSchema"]["properties"]["command"])
         self.assertNotIn("run", tools)

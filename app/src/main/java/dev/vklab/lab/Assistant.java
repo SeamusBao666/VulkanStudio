@@ -180,7 +180,7 @@ final class Assistant {
     private JSONObject project(){Project p=a.current();return p.needsZip()?p.context(true):p.shareData();}
     private JSONObject request(){
         return obj("requestId",id,"prompt",prompt,"mode","cpp","projectName",a.current().name,
-            "language","C++17","api",SharePrompt.RULES);
+            "language","C++17","api",SharePrompt.DIRECT);
     }
     boolean copy(String s,boolean sensitive){
         if(s==null||s.length()>AiPackage.COPY_LIMIT){a.hint("内容过长，请用「分享」发送工程文件");return false;}

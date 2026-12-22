@@ -79,19 +79,16 @@ final class StudioUi {
         indicator.setVisibility(View.GONE);
         identity.addView(indicator,params(wrap,22));
         stop=action("停止",MUTED,"stop",v->a.stopButton());
-        pad(stop,9,0,0,0);
-        bar.addView(stop,params(38,42));
+        bar.addView(stop);
         run=new RunButton(a);run.setGravity(Gravity.CENTER);run.setOnClickListener(v->a.playback());run.setCompoundDrawablePadding(dp(2));
         run.setBackground(touch(MINT,10));
         run.setHorizontallyScrolling(false);
         run.setAutoSizeTextTypeUniformWithConfiguration(dp(10),dp(14),1,android.util.TypedValue.COMPLEX_UNIT_PX);
-        bar.addView(run,params(65,36));
+        bar.addView(run);
         vr=vrButton();
-        var vrBox=params(46,36);
-        vrBox.setMarginStart(dp(6));
-        bar.addView(vr,vrBox);
-        bridge=action("关于与设备兼容性",INK,"more",v->a.options());
-        bar.addView(bridge,params(36,42));
+        bar.addView(vr);
+        bridge=action("更多选项",INK,"more",v->a.options());
+        bar.addView(bridge);
 
         body=box(true,BG);
         main.addView(body,weight(false,1));
@@ -110,8 +107,7 @@ final class StudioUi {
         pad(device,4,0,5,0);
         device.setSingleLine(false);device.setMaxLines(2);device.setGravity(Gravity.CENTER);
         projectRow.addView(device,params(wrap,match));
-        rate=action("",LILAC,"",v->a.rates());
-        rate.setTextSize(12);
+        rate=rateButton();
         projectRow.addView(rate,params(68,match));
         expand=action("全屏",MUTED,"",v->a.full(true));
         expand.setTextSize(12);
@@ -250,19 +246,18 @@ final class StudioUi {
         var fullVrBox=new FrameLayout.LayoutParams(dp(54),dp(36),Gravity.START|Gravity.TOP);
         fullVrBox.setMargins(dp(101),dp(9),0,0);
         root.addView(fullVr,fullVrBox);
-        vrState(VrState.IDLE);
         fullStop=action("停止",RED,"stop",v->a.stopButton());
         fullStop.setBackground(touch(0xb0262b3a,10));
         FrameLayout.LayoutParams stopBox=new FrameLayout.LayoutParams(dp(43),dp(36),Gravity.START|Gravity.TOP);
         stopBox.setMargins(dp(101),dp(9),0,0);root.addView(fullStop,stopBox);
         fullStop.setVisibility(View.GONE);
-        fullRate=action("",LILAC,"",v->a.rates());
-        fullRate.setTextSize(12);
+        fullRate=rateButton();
         fullRate.setBackground(touch(0xb0262b3a,10));
         fullRate.setVisibility(View.GONE);
         FrameLayout.LayoutParams rateBox=new FrameLayout.LayoutParams(dp(70),dp(36),Gravity.START|Gravity.TOP);
         rateBox.setMargins(dp(151),dp(9),0,0);
         root.addView(fullRate,rateBox);
+        vrState(VrState.IDLE);
         exit=action("退出全屏",INK,"",v->a.full(false));
         exit.setTextSize(12);
         exit.setBackground(touch(0xb0262b3a,12));
@@ -272,13 +267,15 @@ final class StudioUi {
         root.addView(exit,x);
         root.setOnApplyWindowInsetsListener((v,win)->{
             Insets sys=win.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
+            boolean resized=main.getPaddingLeft()!=sys.left||main.getPaddingTop()!=sys.top||
+                main.getPaddingRight()!=sys.right||main.getPaddingBottom()!=sys.bottom;
             main.setPadding(sys.left,sys.top,sys.right,sys.bottom);
             positionFullControls();
             fullRun.setTranslationY(sys.top);fullRun.setTranslationX(sys.left);
             fullVr.setTranslationY(sys.top);fullVr.setTranslationX(sys.left);
             exit.setTranslationY(sys.top);exit.setTranslationX(-sys.right);
             boolean now=win.isVisible(WindowInsets.Type.ime());
-            if(ime!=now){ime=now;layout();}
+            if(ime!=now||resized){ime=now;layout();}
             return win;
         });
         root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
@@ -298,6 +295,7 @@ final class StudioUi {
     private RunButton vrButton(){
         var button=new RunButton(a);
         button.setGravity(Gravity.CENTER);
+        button.setHorizontallyScrolling(false);
         button.setTypeface(Typeface.DEFAULT_BOLD);
         button.setTextSize(14);
         button.setOnClickListener(v->a.runVr());
@@ -307,6 +305,8 @@ final class StudioUi {
     // A running program and an open VR window are independent states.
     void vrState(VrState state){
         vrState=state;
+        vrMetric=NO_VR_RATE;
+        showRate();
         // Keep the status outline, but don't redraw the editor for a
         // decorative animation while the headset and viewport are running.
         boolean animate=state==VrState.IDLE;
@@ -392,11 +392,33 @@ final class StudioUi {
             item.setBackground(touch(active?0xff14292c:BG,12));
         }
     }
-    void setRate(int fps){
+    private TextView rateButton(){
+        TextView button=action("",LILAC,"",v->a.rates());
+        button.setSingleLine(false);
+        button.setMaxLines(2);
+        button.setIncludeFontPadding(false);
+        button.setAutoSizeTextTypeUniformWithConfiguration(8,12,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        return button;
+    }
+    static final String NO_VR_RATE="VR — FPS";
+    private String vrMetric=NO_VR_RATE;
+    void showVrMetric(String value){
+        if(value.equals(vrMetric))return;
+        vrMetric=value;
+        showRate();
+    }
+    void showRate(){
+        int fps=a.ratePreference();
         String text=fps==0?"跟屏 ▾":fps+" FPS ▾";
+        String description=fps==0?"平面帧率跟随屏幕":"平面目标帧率 "+fps+" FPS";
+        if(vrState==VrState.ACTIVE){
+            text+="\n"+vrMetric;
+            description+="，"+(NO_VR_RATE.equals(vrMetric)?"VR 暂无提交数据":vrMetric);
+        }
+        if(text.contentEquals(rate.getText()))return;
         for(TextView control:List.of(rate,fullRate)){
             control.setText(text);
-            control.setContentDescription(fps==0?"帧率跟随屏幕":"目标帧率 "+fps+" FPS");
+            control.setContentDescription(description);
         }
     }
     void setCollapsed(boolean on){
@@ -420,6 +442,37 @@ final class StudioUi {
     void layout(){
         layout(root.getWidth(),root.getHeight());
     }
+    private void layoutPlayback(int width,boolean split){
+        // Widths in dp. Only share the title bar with the project when there is room.
+        int base=46+38+65+6+46+36; // padding, logo and minimum control widths
+        int titleWidth=126,projectWidth=split?380:0;
+        boolean showBrand=!split||width>=base+projectWidth+titleWidth;
+        brand.setVisibility(showBrand?View.VISIBLE:View.GONE);
+        identity.setLayoutParams(split?params(showBrand?titleWidth:wrap,match):weight(true,1));
+        int extra=Math.max(0,width-base-projectWidth-(showBrand?titleWidth:0));
+        if(split)extra=extra*2/3; // Leave space for longer project names.
+        int icons=Math.min(10,extra/8);
+        int playExtra=Math.min(64,extra*2/5);
+        int vrExtra=Math.min(50,extra*3/10);
+        int space=extra-2*icons-playExtra-vrExtra;
+        int gap=space/4;
+        var stopBox=params(38+icons,42);
+        stopBox.setMarginStart(dp(gap));
+        stop.setLayoutParams(stopBox);
+        stop.setPadding((stopBox.width-dp(20))/2,0,0,0);
+        var playBox=params(65+playExtra,36);
+        playBox.setMarginStart(dp(gap));
+        run.setLayoutParams(playBox);
+        // TextView anchors its compound drawable to the leading padding.
+        pad(run,6+playExtra/2,0,4+playExtra/2,0);
+        var vrBox=params(46+vrExtra,36);
+        vrBox.setMarginStart(dp(6+space-3*gap));
+        vr.setLayoutParams(vrBox);
+        var moreBox=params(36+icons,42);
+        moreBox.setMarginStart(dp(gap));
+        bridge.setLayoutParams(moreBox);
+        bridge.setPadding((moreBox.width-dp(20))/2,0,0,0);
+    }
     void layout(int windowWidth,int windowHeight){
         // The resizable 2D window may have a different aspect from the physical display.
         var config=a.getResources().getConfiguration();
@@ -428,6 +481,7 @@ final class StudioUi {
         int usable=windowWidth-main.getPaddingLeft()-main.getPaddingRight();
         int width=usable>0?Math.round(usable/a.getResources().getDisplayMetrics().density):config.screenWidthDp;
         boolean split=wide&&width>=560;
+        layoutPlayback(width,split);
         navigation(split);
         body.setOrientation(split?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
         if(split&&projectRow.getParent()==monitor){
@@ -437,10 +491,6 @@ final class StudioUi {
             bar.removeView(projectRow);
             monitor.addView(projectRow,0,params(match,38));
         }
-        brand.setVisibility(split?View.GONE:View.VISIBLE);
-        identity.setLayoutParams(split?params(wrap,match):weight(true,1));
-        // In the wide layout the project row replaces the wordmark.
-        brand.setLayoutParams(split?params(0,0):weight(false,1));
         bar.setLayoutParams(params(match,wide?44:54));
         bar.setVisibility(full||(wide&&ime)?View.GONE:View.VISIBLE);
         ((FrameLayout.LayoutParams)idle.getLayoutParams()).bottomMargin=dp(wide&&ime?2:11);
@@ -649,7 +699,7 @@ final class StudioUi {
         run.setTextColor(tint);
         Glyph icon=new Glyph(glow==MINT?"pause":"run",tint);
         icon.setBounds(0,0,dp(15),dp(15));
-        run.setCompoundDrawables(icon,null,null,null);pad(run,6,0,4,0);
+        run.setCompoundDrawables(icon,null,null,null);
         run.setStateDescription(null);
         run.setContentDescription(run.getText());
         fullRun.setContentDescription(fullRun.getText());

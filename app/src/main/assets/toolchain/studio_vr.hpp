@@ -28,6 +28,11 @@ inline bool vr_active(){return readVrState && readVrState()==2;}
 // Keep availability truthful. A user-initiated request on a phone opens Studio's VR guidance.
 inline void enter_vr(){if(requestVr && !vr_active())requestVr(true);}
 inline void exit_vr(){if(requestVr && vr_active())requestVr(false);}
+// Optional measurement only. Call once after a successful non-empty VR frame,
+// never once per eye. The project retains control of its own render loop.
+using VrPresented = void (*)();
+inline VrPresented reportVrFrame=nullptr;
+inline void vr_frame_presented(){if(reportVrFrame)reportVrFrame();}
 using ActivityReader = jobject (*)(JNIEnv*);
 inline ActivityReader readActivity=nullptr;
 inline JavaVM* vm=nullptr;
@@ -43,4 +48,8 @@ extern "C" __attribute__((used,visibility("default"))) inline void studio_bind_v
         JavaVM* vm,studio::ActivityReader reader){
     studio::vm=vm;
     studio::readActivity=reader;
+}
+extern "C" __attribute__((used,visibility("default"))) inline void studio_bind_vr_frames(
+        studio::VrPresented presented){
+    studio::reportVrFrame=presented;
 }
