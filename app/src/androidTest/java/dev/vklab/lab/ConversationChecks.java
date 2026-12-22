@@ -22,7 +22,6 @@ final class ConversationChecks {
     private final AiHistory history;
     private StudioActivity a;
     private CodexPanel panel;
-    private volatile boolean connected=true;
     private final List<Mock> posts=new CopyOnWriteArrayList<>();
 
     ConversationChecks(StudioAiChecks test){
@@ -48,36 +47,73 @@ final class ConversationChecks {
             return new JSONObject(new JSONObject(data.toString("UTF-8")).getJSONArray("input")
                 .getJSONObject(0).getString("content"));
         }
-        volatile boolean cut;
-        static final String HEAD=": ping\n\ndata: {\"type\":\"response.in_progress\"}\n\n"+
-            "data: {\"type\":\"response.output_text.delta\",\"delta\":\"local-\"}\n\n";
+        volatile boolean hold;
         public InputStream getInputStream()throws IOException{
             if(url.getPath().equals("/v1/models")){
                 return new ByteArrayInputStream("{\"models\":[{\"slug\":\"codex-qa\",\"visibility\":\"list\"}]}".getBytes(UTF_8));
             }
-            String end="data: {\"type\":\"response.output_text.delta\",\"delta\":\"answer-912\"}\n\n"+
-                "data: {\"type\":\"response.completed\"}\n\n";
-            if(data.toString("UTF-8").contains("qa-preview")){
-                var source=Protocol.obj("path","main.cpp","source","int main(){return 0;}");
-                var project=Protocol.obj("action","cpp","message","test preview","files",new JSONArray().put(source));
-                var text=Protocol.obj("type","output_text","text",project.toString());
-                var item=Protocol.obj("type","message","content",new JSONArray().put(text));
-                var response=Protocol.obj("status","completed","output",new JSONArray().put(item));
-                end="data: "+Protocol.obj("type","response.completed","response",response)+"\n\n";
-            }
-            var tail=new ByteArrayInputStream(end.getBytes(UTF_8));
-            return new SequenceInputStream(new ByteArrayInputStream(HEAD.getBytes(UTF_8)),new InputStream(){
-                private void waitForReply()throws IOException{
-                    try{
-                        if(!gate.await(240,TimeUnit.SECONDS)||closed||cut)throw new IOException("fixture offline");
-                    }catch(InterruptedException e){throw new IOException(e);}
+            try{
+                JSONObject packet=payload();
+                int step=packet.getJSONArray("steps").length();
+                if(packet.getString("task").equals("quota after edit")&&step>0){
+                    hold=true;
+                    gate.await(10,TimeUnit.SECONDS);
+                    String failed="data: "+Protocol.obj("type","response.failed","response",Protocol.obj("error",
+                        Protocol.obj("code","subscription_sharing_usage_limit_exceeded")))+"\n\n";
+                    return new ByteArrayInputStream(failed.getBytes(UTF_8));
                 }
-                @Override public int read()throws IOException{waitForReply();return tail.read();}
-                @Override public int read(byte[] b,int start,int len)throws IOException{
-                    waitForReply();
-                    return tail.read(b,start,len);
+                JSONObject command=switch(packet.getString("task")){
+                    case "quota after edit" -> Protocol.obj("action","write","path","main.cpp","text","int main(){}\n");
+                    case "compile together" -> step==0?
+                        Protocol.obj("action","write","path","main.cpp","text","int main(){return 0;}","then","run","capture",0):
+                        Protocol.obj("action","done","message","combined");
+                    case "在控制台打印一行文字，运行并检查结果" -> switch(step){
+                        case 0 -> Protocol.obj("action","write","path","main.cpp","text",
+                            "#include <cstdio>\nint main(){puts(\"operator live\");}\n");
+                        case 1 -> Protocol.obj("action","run");
+                        case 2 -> Protocol.obj("action","done","message",
+                            packet.getJSONArray("steps").getJSONObject(1).getJSONObject("result")
+                                .getString("log").contains("operator live")?"已运行，控制台输出了 operator live。":"missing output");
+                        default -> throw new IOException("unexpected step");
+                    };
+                    case "follow-up" -> Protocol.obj("action","done","message","follow-up verified");
+                    case "先问我想要什么颜色" -> step==0?
+                        Protocol.obj("action","ask_user","message","想把盒子换成什么颜色？","option1","暖橙色","option2","浅蓝色"):
+                        Protocol.obj("action","done","message","已收到你的回答。");
+                    case "检查一下刚才的代码" -> {
+                        if(packet.getJSONArray("updates").length()==0){
+                            String start="data: "+Protocol.obj("type","response.output_text.delta","delta",
+                                "{\"action\":\"write\",\"message\":\"正在检查\\n主文件")+"\n\n";
+                            String rest="data: "+Protocol.obj("type","response.output_text.delta","delta",
+                                "。\",\"path\":\"main.cpp\",\"text\":\"stale\"}")+"\n\ndata: {\"type\":\"response.completed\"}\n\n";
+                            yield Protocol.obj("fixtureStart",start,"fixtureRest",rest);
+                        }
+                        if(step==0)yield Protocol.obj("action","read","message","已收到补充，检查最新文件。","path","main.cpp");
+                        yield Protocol.obj("action","done","message","已保留你的修改");
+                    }
+                    case "hold" -> {
+                        hold=true;
+                        gate.await(30,TimeUnit.SECONDS);
+                        yield Protocol.obj("action","write","path","main.cpp","text","late write");
+                    }
+                    default -> throw new IOException("unexpected task");
+                };
+                if(command.has("fixtureStart")){
+                    var first=new ByteArrayInputStream(command.getString("fixtureStart").getBytes(UTF_8));
+                    var last=new ByteArrayInputStream(command.getString("fixtureRest").getBytes(UTF_8)){
+                        @Override public int read(byte[] bytes,int offset,int len){
+                            hold=true;
+                            try{gate.await(30,TimeUnit.SECONDS);}catch(InterruptedException ignored){}
+                            return super.read(bytes,offset,len);
+                        }
+                    };
+                    return new SequenceInputStream(first,last);
                 }
-            });
+                String stream="data: "+Protocol.obj("type","response.output_text.delta","delta",command.toString())+
+                    "\n\ndata: "+Protocol.obj("type","response.completed","response",Protocol.obj("usage",
+                        Protocol.obj("input_tokens",100,"output_tokens",15,"input_tokens_details",Protocol.obj("cached_tokens",25))))+"\n\n";
+                return new ByteArrayInputStream(stream.getBytes(UTF_8));
+            }catch(Exception e){throw new IOException("fixture",e);}
         }
     }
     private void await(String label,BooleanSupplier condition)throws Exception{
@@ -88,11 +124,6 @@ final class ConversationChecks {
             Thread.sleep(80);
         }
         throw new AssertionError(label);
-    }
-    private void shell(String command)throws Exception{
-        try(var in=new ParcelFileDescriptor.AutoCloseInputStream(test.getUiAutomation().executeShellCommand(command))){
-            in.readAllBytes();
-        }
     }
     private Object field(String name){
         try{return StudioAiChecks.field(panel,name);}
@@ -106,21 +137,15 @@ final class ConversationChecks {
     private void click(String name){
         test.runOnMainSync(()->((TextView)field(name)).performClick());
     }
-    private Mock send(String question)throws Exception{
-        int count=posts.size();
-        test.runOnMainSync(()->((EditText)field("input")).setText(question));
+    private boolean contains(String text){
+        var views=new ArrayList<android.view.View>();
+        ((ChatFeed)field("feed")).view.findViewsWithText(views,text,android.view.View.FIND_VIEWS_WITH_TEXT);
+        return !views.isEmpty();
+    }
+    private void send(String prompt)throws Exception{
+        test.runOnMainSync(()->((EditText)field("input")).setText(prompt));
         click("send");
-        await("send "+question,()->posts.size()==count+1&&posts.get(count).data.size()>0);
-        return posts.get(count);
-    }
-    private void answer()throws Exception{
-        await("visible answer",()->"local-answer-912".equals(field("lastSummary"))&&field("send")==null);
-    }
-    private void next(){
-        test.runOnMainSync(()->{
-            LinearLayout footer=(LinearLayout)field("footer");
-            footer.getChildAt(footer.getChildCount()-1).performClick();
-        });
+        test.press("允许执行");
     }
     private void screen(String name)throws Exception{
         test.waitForIdleSync();
@@ -133,43 +158,6 @@ final class ConversationChecks {
     }
     private void report(String text){
         Bundle b=new Bundle();b.putString("conversation",text);test.sendStatus(6,b);
-    }
-    private void dialog(String title,int button)throws Exception{
-        await(title,()->field("popup") instanceof AlertDialog d&&d.isShowing()&&d.getButton(button)!=null&&
-            d.getButton(button).getText().toString().equals(title));
-        test.runOnMainSync(()->((AlertDialog)field("popup")).getButton(button).performClick());
-        test.waitForIdleSync();
-    }
-
-    private void workspaceChecks()throws Exception{
-        Mock previous=send("previous project question");
-        test.runOnMainSync(()->{
-            a.example("ondevice/hello","Other QA","");
-            a.ai();
-            check(((EditText)field("input")).length()==0,"foreign prompt copied to editor");
-        });
-        previous.gate.countDown();
-        answer();
-        test.press("当前工程提问");
-        Mock preview=send("qa-preview");
-        check(!preview.payload().has("历史问答"),"foreign history attached");
-        var ui=(StudioUi)StudioAiChecks.field(a,"ui");
-        test.runOnMainSync(()->{
-            a.codePage();
-            ui.editor.append("\n// changed since submit");
-            a.ai();
-        });
-        preview.gate.countDown();
-        await("visible preview",()->field("draft")!=null&&field("send")==null);
-        test.press("继续修改");
-        Mock followup=send("qa-preview again");
-        check(followup.payload().getString("工程上下文").contains("int main(){return 0;}"),"missing preview source");
-        followup.gate.countDown();
-        await("second preview",()->field("draft")!=null&&field("send")==null);
-        test.press("应用到编辑器");
-        dialog("取消",AlertDialog.BUTTON_NEGATIVE);
-        test.runOnMainSync(()->check(a.current().source().contains("changed since submit"),"overwrote local edit"));
-        report("PASS · cross-project prompt isolation, preview follow-up preserves the original revision and confirmation");
     }
     // No secure lock on this AVD. Exercise the storage format with throwaway data and
     // a local test key, independently of the system prompt and production Keystore alias.
@@ -223,206 +211,176 @@ final class ConversationChecks {
                 return connection;
             }
         });
-        var network=AiRequestService.class.getDeclaredField("online");
-        network.setAccessible(true);
-        Object real=network.get(null);
-        network.set(null,(java.util.function.Predicate<Context>)ignored->connected);
         launch();
-        var prefs=a.getPreferences(0);
-        boolean external=prefs.getBoolean("external-ai",false);
         boolean remember=history.enabled();
         try{
-            prefs.edit().putBoolean("external-ai",false).apply();
             history.enabled(true);
             sessionStorage();
             test.fixtureLogin(ctx,false);
             test.runOnMainSync(()->{
-                a.example("ondevice/hello","QA chat","");
+                a.example("ondevice/hello","控制台示例","");
                 a.ai();
             });
             screen("compose");
-            click("code");
-            connected=false;
-            test.runOnMainSync(()->((EditText)field("input")).setText("local-question-751"));
+            send("在控制台打印一行文字，运行并检查结果");
+            await("foreground task ended",()->!a.operator.active());
+            AiRequestService.DISK.submit(()->{}).get();
+            check(posts.size()==3,"expected three turns, received "+posts.size());
+            check(posts.get(0).payload().getJSONArray("steps").length()==0,"first turn");
+            check(posts.get(2).payload().toString().contains("operator live"),"console feedback");
+            String id=history.list().get(0).id();
+            check("已运行，控制台输出了 operator live。".equals(history.turns(id).getJSONObject(0).getString("assistant")),"history");
+            check(new ChatGptAuth(ctx).temporary(),"execution protected client account");
+            var ui=(StudioUi)StudioAiChecks.field(a,"ui");
+            check(ui.onPage(StudioUi.Page.AI),"chat stays open after run");
+            screen("reply");
+            send("检查一下刚才的代码");
+            await("partial SSE",()->{
+                if(posts.size()!=4||!posts.get(3).hold)return false;
+                return contains("正在检查\n主文件");
+            });
+            screen("stream");
+            test.runOnMainSync(()->{
+                a.codePage();
+                long time=SystemClock.uptimeMillis();
+                for(int action:new int[]{android.view.MotionEvent.ACTION_DOWN,android.view.MotionEvent.ACTION_UP}){
+                    var touch=android.view.MotionEvent.obtain(time,time,action,32,440,0);
+                    a.dispatchTouchEvent(touch);
+                    touch.recycle();
+                }
+                ui.editor.getText().append("\n// human");
+                a.samples();
+                a.codePage();
+                check(a.operator.active(),"navigating and typing cancelled a task");
+            });
+            screen("editor");
+            test.runOnMainSync(()->{
+                a.ai();
+                ((EditText)field("input")).setText("改到哪了？保留我写的注释");
+                check(((TextView)field("send")).isEnabled(),"composer disabled");
+            });
             click("send");
-            await("offline queue",()->((TextView)field("transferTitle")).getText().toString().contains("等待联网"));
-            check(posts.isEmpty(),"sent offline");
-            screen("offline");
-            connected=true;
-            await("one upload",()->posts.size()==1&&posts.get(0).data.size()>0);
-            Mock first=posts.get(0);
-            await("partial text",()->((TextView)field("transferNote")).getText().toString().contains("6 个字符"));
-            String amount=Mock.HEAD.getBytes(UTF_8).length+" B";
-            check(((TextView)field("transferDetail")).getText().toString().contains(amount),"body bytes");
-            screen("progress");
-            connected=false;
-            await("preserve original socket",()->((TextView)field("transferNote")).getText().toString().contains("原连接"));
-            check(!first.closed&&posts.size()==1,"network change canceled or duplicated POST");
-            screen("network-loss");
-            connected=true;
-            report("PASS · offline wait, single submit, exact bytes and text count, live stream kept on signal loss");
-            check(first.payload().getString("工程上下文").contains("\n当前工程\n"),"missing explicitly selected source");
-            check(!first.payload().has("历史问答"),"fresh chat");
-            String[] scope={""};
-            test.runOnMainSync(()->scope[0]=a.current().key());
-            String id=history.selected(scope[0]);
-            shell("input keyevent KEYCODE_HOME");
-            await("Home",()->!a.foreground());
-            shell("input keyevent KEYCODE_SLEEP");
-            await("screen off",()->!ctx.getSystemService(PowerManager.class).isInteractive());
-            report("Home + screen off, waiting for local response");
-            Thread.sleep(slow?93000:1100);
-            check(!first.closed&&AiRequestService.busy(),"screen off canceled turn");
-            shell("input keyevent KEYCODE_WAKEUP");
-            shell("wm dismiss-keyguard");
-            test.runOnMainSync(a::finishAndRemoveTask);
-            await("task removed",a::isDestroyed);
-            report("task removed, foreground transfer still running");
-            Thread.sleep(slow?93000:1000);
-            check(!first.closed&&AiRequestService.busy(),"task removal canceled turn");
-            launch();
-            await("reattach",()->panel.busy()&&"local-question-751".contentEquals(((EditText)field("input")).getText()));
-            screen("waiting");
-            check(((TextView)field("policy")).getText().toString().contains("工程代码"),"reattached attachment summary");
-            check(posts.size()==1,"duplicate POST after relaunch");
-            shell("input keyevent KEYCODE_HOME");
-            await("Home again",()->!a.foreground());
-            first.gate.countDown();
-            await("background completion",()->!AiRequestService.busy()&&history.hasReply());
+            try(var home=new ParcelFileDescriptor.AutoCloseInputStream(
+                    test.getUiAutomation().executeShellCommand("input keyevent KEYCODE_HOME"))){home.readAllBytes();}
+            await("left foreground",()->!a.foreground());
+            posts.get(3).gate.countDown();
+            Thread.sleep(520);
+            test.runOnMainSync(()->check(a.operator.active()&&posts.size()==4,"task did not wait in background"));
             test.runOnMainSync(()->a.startActivity(new Intent(a,StudioActivity.class)));
-            answer();
-            screen("answer");
-            check(history.turns(id).length()==1,"lost history");
-            byte[] record=java.nio.file.Files.readAllBytes(new File(ctx.getNoBackupFilesDir(),"ai-history/"+id).toPath());
-            check(!new String(record,UTF_8).contains("local-question-751"),"plaintext history");
-            report("PASS · locked, removed task, relaunched without resend, background completion, encrypted history");
-            next();
-            Mock second=send("second question");
-            check(!second.payload().getString("工程上下文").contains("\n当前工程\n"),"unselected source sent again");
-            var rows=second.payload().getJSONArray("历史问答");
-            check(rows.length()==1&&rows.getJSONObject(0).length()==2&&rows.getJSONObject(0).getString("user").equals("local-question-751")&&
-                rows.getJSONObject(0).getString("assistant").equals("local-answer-912"),"context");
-            second.gate.countDown();
-            answer();
-            next();
-            Mock third=send("third question");
-            JSONObject payload=third.payload();
-            rows=payload.getJSONArray("历史问答");
-            check(rows.length()==2&&rows.getJSONObject(0).getString("user").equals("local-question-751")&&
-                rows.getJSONObject(1).getString("user").equals("second question")&&
-                rows.getJSONObject(1).getString("assistant").equals("local-answer-912")&&
-                !payload.getString("工程上下文").contains("\n当前工程\n"),"repeated follow-up order");
-            third.gate.countDown();
-            answer();
-            check(AiHistory.recent(rows,rows.getJSONObject(1).toString().length()+1).toString()
-                .equals(new JSONArray().put(rows.getJSONObject(1)).toString()),"keep the newest complete pair");
-            var longAnswer=new JSONObject().put("user","recent").put("assistant","x".repeat(40000));
-            rows.put(longAnswer);
-            var limited=AiHistory.recent(rows,32000);
-            check(limited.length()==1&&limited.toString().length()<=32002&&
-                limited.getJSONObject(0).getString("user").equals("recent")&&
-                limited.getJSONObject(0).getString("assistant").endsWith("（已截短）")&&
-                longAnswer.getString("assistant").length()==40000&&AiHistory.recent(rows,0).length()==0,
-                "only shorten the copy sent to the model");
-            report("PASS · two ordered pairs on third turn, newest first when fitting budget, long replies clipped only in request");
-            click("remember");
-            next();
-            Mock off=send("no-history");
-            check(!off.payload().has("历史问答"),"sent disabled history");
-            off.gate.countDown();
-            answer();
-            check(history.turns(id).length()==3&&!history.hasReply(),"saved disabled history");
-            click("remember");
+            await("foreground restored",a::foreground);
+            await("supplement acknowledged",()->!a.operator.active());
+            AiRequestService.DISK.submit(()->{}).get();
+            check(posts.size()==6&&posts.get(4).payload().getJSONArray("updates").getString(0).contains("保留我写的注释"),
+                "supplement missing");
+            check(posts.get(5).payload().getJSONArray("steps").getJSONObject(0).getJSONObject("result")
+                .getString("text").endsWith("// human"),"manual edit not observed");
+            test.runOnMainSync(()->check(a.current().source().endsWith("// human"),"stale action executed"));
+            screen("supplement");
+            send("follow-up");
+            await("follow up response",()->!a.operator.active());
+            AiRequestService.DISK.submit(()->{}).get();
+            check(posts.size()==7&&posts.get(6).payload().getJSONArray("history").getJSONObject(1)
+                .getString("user").contains("保留我写的注释"),"context");
+            send("hold");
+            await("request in flight",()->posts.size()==8&&posts.get(7).hold);
+            if(slow)Thread.sleep(3000);
+            click("cancel");
+            test.press("继续执行");
+            check(a.operator.active(),"cancel confirmation");
+            click("cancel");
+            test.press("确认终止");
+            await("cancelled network",()->posts.get(7).closed&&!a.operator.active());
+            test.runOnMainSync(()->check(a.current().source().contains("operator live"),"no late edit"));
+            check(history.turns(id).length()==3,"cancelled request not remembered");
             click("newButton");
-            Mock canceled=send("cancel");
-            check(!canceled.payload().has("历史问答"),"new chat inherited history");
-            click("cancel");
-            await("explicit disconnect",()->canceled.closed&&!AiRequestService.busy());
-            check(history.list().size()==1,"canceled turn saved");
-            click("historyButton");
-            await("history list",()->field("popup") instanceof AlertDialog d&&d.isShowing()&&d.getListView()!=null);
-            screen("history");
-            test.runOnMainSync(()->{
-                var list=((AlertDialog)field("popup")).getListView();
-                list.performItemClick(list.getChildAt(0),0,list.getItemIdAtPosition(0));
-            });
-            dialog("继续对话",AlertDialog.BUTTON_POSITIVE);
-            await("selection",()->history.selected(scope[0]).equals(id));
-            click("historyButton");
-            dialog("清空全部历史",AlertDialog.BUTTON_NEUTRAL);
-            dialog("取消",AlertDialog.BUTTON_NEGATIVE);
-            check(history.list().size()==1,"cancel clear");
-            click("historyButton");
-            dialog("清空全部历史",AlertDialog.BUTTON_NEUTRAL);
-            dialog("确认清空",AlertDialog.BUTTON_POSITIVE);
-            await("clear",()->!panel.busy());
-            check(history.list().isEmpty()&&history.selected(scope[0]).isEmpty()&&
-                new ChatGptAuth(ctx).signedIn(),"clear history only");
-            Mock clean=send("clean");
-            check(!clean.payload().has("历史问答"),"sent deleted history");
-            click("cancel");
-            await("final disconnect",()->clean.closed&&!panel.busy());
-            check(posts.size()==6,"unexpected POST");
-            report("PASS · carry only text after attaching source, opt out, new thread, explicit cancellation, clear cancel/confirm, no stale context");
-            String old=history.begin(scope[0]);
-            history.append(old,"removed","one");
-            history.select(scope[0],"");
-            String other=history.begin(scope[0]);
-            history.append(other,"retained","two");
-            history.delete(old);
-            check(history.list().size()==1&&history.turns(old).length()==0&&history.turns(other).length()==1&&
-                history.selected(scope[0]).equals(other),"single conversation deletion");
-            report("PASS · deleting one conversation preserves another");
-            AiRequestService.DISK.submit(()->true).get();
-            check(!history.hasReply(),"cancel left a pending transfer");
-            connected=false;
+            send("先问我想要什么颜色");
+            await("question",a.operator::waiting);
+            check(posts.size()==9&&!posts.get(8).payload().has("history"),"new thread reused history");
+            screen("ask");
+            test.runOnMainSync(()->((EditText)field("input")).setText("改成薄荷绿"));
             click("send");
-            await("offline before cancellation",()->AiRequestService.busy()&&AiRequestService.status().title().contains("等待联网"));
-            click("cancel");
-            connected=true;
-            AiRequestService.DISK.submit(()->true).get();
-            check(!history.hasReply()&&posts.size()==6,"offline cancellation");
-            Mock lost=send("recover interrupted question");
-            await("partial data before loss",()->AiRequestService.status().note().contains("6 个字符"));
-            shell("input keyevent KEYCODE_HOME");
-            await("background before cut",()->!a.foreground());
-            lost.cut=true;
-            lost.gate.countDown();
-            await("wait for terminal failure",()->!AiRequestService.busy());
-            AiRequestService.DISK.submit(()->true).get();
-            var snapshot=history.loadReply();
-            check(snapshot.getString("checkpoint").contains(amount)&&!snapshot.toString().contains("local-")&&
-                !snapshot.has("project")&&history.turns(other).length()==1,"no partial result in saved work");
-            test.runOnMainSync(a::finishAndRemoveTask);
-            await("remove for recovery",a::isDestroyed);
-            // Simulate losing all in-memory job/reply state and signing into the same synthetic account.
-            for(String key:List.of("ready","checkedDisk")){
-                var f=AiRequestService.class.getDeclaredField(key);
-                f.setAccessible(true);f.set(null,key.equals("ready")?null:false);
-            }
-            new ChatGptAuth(ctx).deleteAccount();
-            test.fixtureLogin(ctx,false);
-            launch();
-            await("show saved interruption",()->((TextView)field("progress")).getText().toString().contains("未自动重发"));
-            screen("interrupted");
-            boolean[] shown={false};
+            await("answer",()->!a.operator.active());
+            AiRequestService.DISK.submit(()->{}).get();
+            check(posts.size()==10&&posts.get(9).payload().getJSONArray("steps").getJSONObject(0)
+                .getJSONObject("result").getString("answer").equals("改成薄荷绿"),"free form answer");
+            String[] key={""};
+            test.runOnMainSync(()->key[0]=a.current().key());
+            String nextId=history.selected(key[0]);
+            check(!nextId.equals(id)&&history.turns(nextId).getJSONObject(0).getString("user").contains("改成薄荷绿"),
+                "answer not saved");
+            screen("answered");
+            JSONArray longTurn=AiHistory.recent(new JSONArray().put(Protocol.obj("user","初始"+"🌅".repeat(5000)+"追问",
+                "assistant","回复".repeat(5000))),8000);
+            check(longTurn.toString().length()<=8000&&longTurn.getJSONObject(0).getString("user").endsWith("追问"),
+                "oversized clarification lost");
+            var sessions=history.list();
+            check(sessions.size()==2&&sessions.get(0).count()==1&&sessions.get(1).count()==3&&
+                sessions.get(0).title().equals("先问我想要什么颜色"),"grouped turns and title");
+            click("historyButton");
+            await("history dialog",()->field("popup") instanceof AlertDialog d&&d.isShowing()&&d.getListView()!=null);
+            screen("history");
+            test.runOnMainSync(()->((AlertDialog)field("popup")).dismiss());
+            var assistant=(Assistant)StudioAiChecks.field(a,"assistant");
+            test.runOnMainSync(()->{a.codePage();assistant.resetPage();a.ai();});
+            await("restored questions and answers",()->contains("想把盒子换成什么颜色？")&&contains("改成薄荷绿"));
+            screen("restored");
+            check(!a.operator.active(),"unexpected task");
+            click("account");
+            screen("settings");
+            test.press("记住对话");
+            test.press("返回");
+            check(!history.enabled(),"history setting did not change");
+            send("follow-up");
+            await("private response",()->!a.operator.active());
+            AiRequestService.DISK.submit(()->{}).get();
+            check(posts.size()==11&&!posts.get(10).payload().has("history")&&history.turns(nextId).length()==1,
+                "disabled history leaked or saved messages");
+            click("account");
+            test.press("记住对话");
+            test.press("返回");
+            check(history.enabled()&&history.list().size()==2,"restored history setting");
+            send("compile together");
+            await("combined edit and compile",()->!a.operator.active());
+            AiRequestService.DISK.submit(()->{}).get();
+            check(posts.size()==13&&!posts.get(11).payload().getJSONObject("state").has("samples")
+                &&posts.get(12).payload().getJSONArray("steps").getJSONObject(1).getJSONObject("result")
+                    .getJSONObject("report").getInt("exitCode")==0,"combined run and lean state");
+            JSONObject combined=history.turns(nextId).getJSONObject(1);
+            check(combined.getString("usage").contains("输入 200（缓存 50）")&&combined.has("changes")
+                &&combined.getJSONArray("changes").length()==1,"accounting and saved diff");
+            send("quota after edit");
+            await("waiting for quota response",()->posts.size()==15&&posts.get(14).hold);
             test.runOnMainSync(()->{
-                var warning=(TextView)field("progress");
-                android.graphics.Rect visible=new android.graphics.Rect();
-                shown[0]=warning.getLocalVisibleRect(visible)&&visible.height()==warning.getHeight();
+                check(((TextView)field("usage")).isShown()&&((TextView)field("usage")).isEnabled(),"usage while running");
+                check(a.operator.add("补充说明"),"quota supplement");
             });
-            check(shown[0],"interruption obscured");
-            check(posts.size()==7&&"recover interrupted question".contentEquals(((EditText)field("input")).getText()),"restored prompt or replay");
-            report("PASS · cancel offline, cut stream, restore local status and question after simulated sign-in, no POST replay");
-            workspaceChecks();
+            posts.get(14).gate.countDown();
+            await("quota finished",()->!a.operator.active());
+            AiRequestService.DISK.submit(()->{}).get();
+            check(posts.size()==15&&history.turns(nextId).getJSONObject(2).getBoolean("interrupted"),
+                "quota must stop even when steered, with checkpoint");
+            test.runOnMainSync(()->check(contains("管理用量")&&contains("继续任务")&&contains("部分统计"),"quota recovery"));
+            screen("quota");
+            IntentFilter usagePage=new IntentFilter(Intent.ACTION_VIEW);
+            usagePage.addDataScheme("https");
+            usagePage.addDataAuthority("chatgpt.com",null);
+            usagePage.addDataPath("/settings/usage",PatternMatcher.PATTERN_LITERAL);
+            var monitor=test.addMonitor(usagePage,new Instrumentation.ActivityResult(Activity.RESULT_CANCELED,null),true);
+            try{
+                click("usage");
+                test.runOnMainSync(()->{
+                    var links=new ArrayList<android.view.View>();
+                    ((ChatFeed)field("feed")).view.findViewsWithText(links,"管理用量 ↗",android.view.View.FIND_VIEWS_WITH_TEXT);
+                    check(links.size()==1&&links.get(0).performClick(),"missing quota link");
+                });
+                check(monitor.getHits()==2,"usage destination count "+monitor.getHits());
+            }finally{test.removeMonitor(monitor);}
+            report("PASS · bounded context, combined run, usage receipt, both usage links, diff, interrupted checkpoint, no quota retry");
+            report("PASS · synthetic HTTPS, streamed text, edit/run, concurrent edits, steering, history, cancellation");
         }finally{
-            network.set(null,real);
-            shell("input keyevent KEYCODE_WAKEUP");
-            shell("wm dismiss-keyguard");
-            test.runOnMainSync(AiRequestService::cancel);
+            test.runOnMainSync(()->{a.operator.interrupt("test end");a.stop();a.finish();});
             AiRequestService.DISK.submit(()->{history.clear();return true;}).get();
             if(new ChatGptAuth(ctx).signedIn())new ChatGptAuth(ctx).deleteAccount();
-            prefs.edit().putBoolean("external-ai",external).apply();
             history.enabled(remember);
         }
     }

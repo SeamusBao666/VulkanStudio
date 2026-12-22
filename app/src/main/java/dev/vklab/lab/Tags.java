@@ -7,7 +7,7 @@ import android.widget.*;
 import java.util.*;
 import static dev.vklab.lab.StudioUi.*;
 
-/** Personal metadata only. Never serialized with project files, prompts, or logs. */
+/** Personal metadata, independent of project exports. Explicit tag operations require library access. */
 final class Tags {
     private static final String STORE="studio-tags";
     private static final String LESSONS="Vulkan 教程", GAMES="小游戏", XR="OpenXR";
@@ -165,9 +165,39 @@ final class Tags {
         }));
         ui.showEditor(d);
     }
+    private static boolean valid(String name){
+        return !name.isEmpty()&&name.codePointCount(0,name.length())<=20&&!name.chars().anyMatch(Character::isISOControl);
+    }
+    org.json.JSONObject operate(String key,String target,String text,String to)throws java.io.IOException{
+        String tag=text.trim(),dest=to.trim();
+        if(!target.equals("list")){
+            if(!valid(tag))throw new java.io.IOException("标签需要 1 至 20 个字符");
+            String existing=labels().stream().filter(tag::equalsIgnoreCase).findFirst().orElse(null);
+            if(existing==null&&!target.equals("add"))throw new java.io.IOException("找不到标签");
+            switch(target){
+                case "add","remove" -> {
+                    var catalog=new HashSet<>(values("catalog"));
+                    var item=new HashSet<>(values("item:"+key));
+                    if(target.equals("add")){
+                        String value=existing==null?tag:existing;
+                        catalog.add(value);item.add(value);
+                    }else item.remove(existing);
+                    store.edit().putStringSet("catalog",catalog).putStringSet("item:"+key,item).apply();
+                }
+                case "rename" -> {
+                    if(!valid(dest)||labels().stream().anyMatch(v->!v.equals(existing)&&v.equalsIgnoreCase(dest)))
+                        throw new java.io.IOException("新标签名无效或已存在");
+                    change(existing,dest);
+                }
+                case "delete" -> change(existing,null);
+                default -> throw new java.io.IOException("未知标签操作");
+            }
+        }
+        return Protocol.obj("tags",StudioActions.clip(display(key),500),"catalog",StudioActions.clip(String.join("、",labels()),900));
+    }
     private String clean(EditText input){
         String name=input.getText().toString().trim();
-        if(name.isEmpty()||name.codePointCount(0,name.length())>20||name.chars().anyMatch(Character::isISOControl)){
+        if(!valid(name)){
             input.setError("请输入 1 至 20 个字符");return null;
         }
         return name;

@@ -21,7 +21,25 @@ final class DeviceRunner implements SurfaceHolder.Callback {
     private final StudioUi ui;
     private final Handler main = new Handler(Looper.getMainLooper());
     private Task current;
-    private SurfaceView screen;
+    private Preview screen;
+    // A stopped or paused renderer cannot draw for a new aspect ratio. Fit its
+    // last frame inside the shared viewport until live rendering resumes.
+    private static final class Preview extends SurfaceView {
+        private float aspect;
+        Preview(Context context){super(context);}
+        void hold(){
+            if(aspect==0&&getWidth()>0&&getHeight()>0)aspect=(float)getWidth()/getHeight();
+        }
+        void resumeSize(){
+            if(aspect!=0){aspect=0;requestLayout();}
+        }
+        @Override protected void onMeasure(int widthSpec,int heightSpec){
+            super.onMeasure(widthSpec,heightSpec);
+            if(aspect==0)return;
+            int w=getMeasuredWidth(),h=getMeasuredHeight();
+            setMeasuredDimension(Math.min(w,Math.round(h*aspect)),Math.min(h,Math.round(w/aspect)));
+        }
+    }
     // Keep the Vulkan producer alive when Android destroys just the host window on Home.
     // The SurfaceView-owned parent is valid only between surfaceCreated and surfaceDestroyed.
     private SurfaceControl layer;
@@ -61,8 +79,16 @@ final class DeviceRunner implements SurfaceHolder.Callback {
     }
 
     DeviceRunner(StudioActivity host, StudioUi ui) { this.host = host; this.ui = ui; }
+    Object runToken(){return current;}
     boolean active() { return current != null; }
     boolean running() { return current!=null && current.started; }
+    // Restrict synthetic input to this task's own Vulkan surface.
+    boolean previewTouch(int action,int x,int y,long down){
+        if(!running()||!current.graphics||screen==null||!screen.isShown()||screen.getWidth()<1||screen.getHeight()<1)return false;
+        MotionEvent event=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,
+            x*(screen.getWidth()-1)/1000f,y*(screen.getHeight()-1)/1000f,0);
+        try{return current.touch(screen,event);}finally{event.recycle();}
+    }
     private Visit visit;
     boolean inXr(){return visit!=null;}
     private int vrWindowState(){
@@ -165,10 +191,11 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             current.resume();
         } else current.pause();
     }
-    // Only copy a buffer on explicit request. A late callback must not attach another project's image.
+    boolean hasFrame(){return screen!=null&&attached&&buffer!=null&&buffer.isValid();}
+    // A late callback must not attach another project's image.
     void snapshot(int longest,Consumer<Bitmap> sink) {
         SurfaceView source=screen;
-        if(source==null||!attached||buffer==null||!buffer.isValid()){sink.accept(null);return;}
+        if(!hasFrame()){sink.accept(null);return;}
         int width=source.getWidth(),height=source.getHeight();
         if(width<1||height<1){sink.accept(null);return;}
         float ratio=longest<=0?1f:Math.min(1f,(float)longest/Math.max(width,height));
@@ -214,7 +241,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
     void start(Project source, String input, Consumer<JSONObject> done) {
         reset();
         Task task = current = new Task(source, input, done);
-        ui.setConsolePage(true);
+        if(!host.operator.chatting())ui.setConsolePage(true);
         ui.busy(true);
         ui.report("正在编译", "", LILAC);
         ui.device.setTextColor(LILAC);
@@ -250,6 +277,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
         void pause(){
             if(wantPause||!started)return;
             wantPause=true;
+            if(screen!=null)screen.hold();
             pointers.reset();
             requestRate();
             ui.paused(true);
@@ -260,6 +288,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
         void resume(){
             if(!wantPause||(!host.foreground()&&!inXr()))return;
             wantPause=false;
+            if(screen!=null)screen.resumeSize();
             requestRate();
             try{runner.send(Message.obtain(null,NativeRunService.RESUME));}
             catch(RemoteException e){lost();}
@@ -368,13 +397,14 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             }
             if(!window){bind();return;}
             ui.canvas.removeAllViews();
-            screen=new SurfaceView(host);
+            screen=new Preview(host);
             // Keep the producer connected across temporary hiding, including collapse and app background.
             screen.setSurfaceLifecycle(SurfaceView.SURFACE_LIFECYCLE_FOLLOWS_ATTACHMENT);
             screen.setContentDescription("Vulkan 画面");
             screen.getHolder().addCallback(DeviceRunner.this);
             screen.setOnTouchListener(this::touch);
-            ui.canvas.addView(screen);
+            ui.canvas.addView(screen,new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT,Gravity.CENTER));
         }
         void bind() {
             if (current != this || bound || program == null || (graphics && !attached)) return;
@@ -516,6 +546,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                 host.unbindService(this);
             }
             if (screen != null){
+                screen.hold();
                 screen.setOnTouchListener(null);
                 wantPause=true;
                 requestRate();
@@ -537,7 +568,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                         "column", m.group(3) == null ? "1" : m.group(3), "message", m.group(4)));
                 }
                 if (ui.full) host.full(false);
-                ui.setConsolePage(true);
+                if(!host.operator.chatting())ui.setConsolePage(true);
             }
             long runMs=executionTime(now);
             String summary = "编译 " + ms + " ms" + (started ? "  ·  运行 " + runMs + " ms" : "")

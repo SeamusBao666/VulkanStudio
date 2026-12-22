@@ -25,8 +25,26 @@ final class FileExplorer {
     private final Set<String> expanded=new HashSet<>();
     final AssetImport importer;
     private AudioPreview audio;
+    private AlertDialog audioDialog;
+    void audio(String target,String path,int ms)throws IOException{
+        if(target.equals("close")){closeAudio();return;}
+        if(!path.isEmpty()){
+            if(!Project.audioFile(path)||!project.files.containsKey(path))throw new IOException("请选择音频资源");
+            details(path);
+        }
+        if(audio==null)throw new IOException("请指定要试听的音频");
+        audio.control(target,ms);
+    }
+    void tree(boolean expand){
+        if(expand)expanded.addAll(project.folders);
+        else{expanded.clear();focus="";}
+        render();
+    }
     void pauseAudio(){if(audio!=null)audio.pause();}
-    void closeAudio(){if(audio!=null){audio.close();audio=null;}}
+    void closeAudio(){
+        if(audio!=null){audio.close();audio=null;}
+        if(audioDialog!=null){audioDialog.dismiss();audioDialog=null;}
+    }
     private Project project;
     private String focus="",active=Project.ENTRY;
     private boolean open;
@@ -222,8 +240,8 @@ final class FileExplorer {
             switch(i){
                 case 0 -> a.pick();
                 case 1 -> a.share(a.current().copy(),true);
-                case 2 -> {expanded.addAll(project.folders);render();}
-                case 3 -> {expanded.clear();focus="";render();}
+                case 2 -> tree(true);
+                case 3 -> tree(false);
                 case 4 -> {close();a.findText();}
             }
         });
@@ -362,6 +380,7 @@ final class FileExplorer {
                 .setPrimaryClip(ClipData.newPlainText("C++",symbol)));
         AudioPreview clip=audio;
         if(clip!=null)d.setOnDismissListener(dialog->{if(audio==clip)closeAudio();});
-        d.show();
+        var dialog=d.show();
+        if(clip!=null)audioDialog=dialog;
     }
 }

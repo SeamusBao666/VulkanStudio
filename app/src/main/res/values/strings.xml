@@ -1,5 +1,7 @@
 <resources>
+    <string name="mcp_status" translatable="false">MCP</string>
     <string name="app_name" translatable="false">Vulkan Studio</string>
+    <string name="wifi_status" translatable="false">Wi-Fi</string>
     <string name="xr_action">进入 VR 窗口</string>
     <string name="xr_leave">退出 VR</string>
     <string name="xr_cancel">取消进入 VR</string>
@@ -7,4 +9,10 @@
     <string name="xr_entering">正在进入 VR</string>
     <string name="xr_on">VR 模式已开启</string>
     <string name="xr_leaving">正在退出 VR</string>
+    <string name="diff_inline">内联 · %1$s</string>
+    <string name="diff_stacked">上下对比</string>
+    <string name="diff_coarse">%1$s（合并显示）</string>
+    <string name="diff_added">+%1$d</string>
+    <string name="diff_removed">−%1$d</string>
+    <string name="diff_position">%1$d / %2$d</string>
 </resources>

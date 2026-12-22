@@ -14,6 +14,21 @@ final class AudioPreview implements AutoCloseable {
     private final SeekBar seek;
     private boolean ready, playing;
     private int duration;
+    private boolean pendingPlay;
+    private int pendingSeek=-1;
+    void control(String target,int ms)throws IOException{
+        if(player==null)throw new IOException("音频未加载");
+        switch(target){
+            case "play" -> {if(!ready)pendingPlay=true;else if(!playing)toggle.performClick();}
+            case "pause" -> pause();
+            case "seek" -> {
+                if(ms<0)throw new IOException("需要毫秒位置");
+                if(!ready)pendingSeek=ms;
+                else{ms=Math.min(duration,ms);player.seekTo(ms);position(ms);}
+            }
+            default -> throw new IOException("未知试听操作");
+        }
+    }
     private final Runnable refresh=new Runnable(){
         public void run(){
             if(!playing)return;
@@ -56,6 +71,8 @@ final class AudioPreview implements AutoCloseable {
                 duration=Math.max(0,mp.getDuration());
                 ready=true;toggle.setEnabled(true);
                 seek.setMax(duration);seek.setEnabled(duration>0);position(0);
+                if(pendingSeek>=0){int ms=Math.min(duration,pendingSeek);mp.seekTo(ms);position(ms);}
+                if(pendingPlay)toggle.performClick();
             });
             player.setOnCompletionListener(mp->{
                 if(mp!=player)return;
@@ -77,6 +94,7 @@ final class AudioPreview implements AutoCloseable {
     }
     private void idle(){playing=false;time.removeCallbacks(refresh);label("试听");}
     void pause(){
+        pendingPlay=false;
         if(playing)try{player.pause();idle();}catch(IllegalStateException e){failed();}
     }
     private void failed(){close();time.setText("无法解码此音频");}

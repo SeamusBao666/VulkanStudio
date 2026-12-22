@@ -14,7 +14,7 @@ import org.json.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static dev.vklab.lab.Protocol.obj;
 
-/** Local conversations. Only the text of completed turns is included in later prompts. */
+/** Local conversations. Only compact user and assistant text is used for automatic follow-ups. */
 final class AiHistory {
     private static final String ALIAS="dev.vklab.lab.ai.history.v1";
     private static final String REPLY="pending";
@@ -95,16 +95,71 @@ final class AiHistory {
         return data.getJSONArray("turns");
     }
     void append(String id,String prompt,String answer)throws Exception{
+        append(id,prompt,answer,null);
+    }
+    void append(String id,String prompt,String answer,JSONArray dialogue)throws Exception{
+        append(id,prompt,answer,dialogue,false,"",null);
+    }
+    void append(String id,String prompt,String answer,JSONArray dialogue,boolean interrupted,String usage,JSONArray changes)throws Exception{
         JSONArray rows=turns(id);
-        rows.put(obj("user",prompt,"assistant",answer));
+        JSONObject row=obj("user",prompt,"assistant",answer);
+        if(interrupted)row.put("interrupted",true);
+        if(changes!=null&&changes.length()>0)row.put("changes",changes);
+        if(!usage.isEmpty())row.put("usage",usage);
+        if(dialogue!=null&&dialogue.length()>1)row.put("dialogue",dialogue);
+        rows.put(row);
         write(id,obj("owner",auth.historyOwner(),"turns",rows));
+    }
+    // Preserve in-task questions and replies for display. Older turns have just one pair.
+    static void messages(JSONObject row,java.util.function.BiConsumer<Boolean,String> emit){
+        JSONArray dialogue=row.optJSONArray("dialogue");
+        if(dialogue==null)emit.accept(true,row.optString("user"));
+        else for(int i=0;i<dialogue.length();i++){
+            JSONObject item=dialogue.optJSONObject(i);
+            if(item!=null)emit.accept(item.has("user"),item.optString(item.has("user")?"user":"assistant"));
+        }
+        emit.accept(false,row.optString("assistant"));
+    }
+    // Keep the latest instructions and outcome even when one answer contains a whole source file.
+    // Explicit recall is paged backwards from newest, within this conversation only.
+    static JSONObject context(JSONArray rows,int offset,String query,int budget)throws JSONException{
+        JSONArray recent=new JSONArray();
+        int index=rows.length()-1-offset;
+        List<JSONObject> reverse=new ArrayList<>();
+        for(;index>=0;index--){
+            JSONObject row=rows.getJSONObject(index);
+            String prompt=row.optString("user"),reply=row.optString("assistant");
+            if(!query.isEmpty()&&!prompt.contains(query)&&!reply.contains(query))continue;
+            int n=reverse.isEmpty()?Math.max(160,budget/2-48):150;
+            var shortRow=obj("user",excerpt(prompt,n),"assistant",excerpt(reply,n));
+            if(row.optBoolean("interrupted"))shortRow.put("interrupted",true);
+            if(reverse.isEmpty()&&row.has("changes")){
+                var changes=TaskChanges.from(row.optJSONArray("changes"));
+                if(!changes.empty())shortRow.put("changed",StudioActions.clip(changes.summary(),160));
+            }
+            int size=shortRow.toString().length()+1;
+            if(size>budget&&!reverse.isEmpty())break;
+            while(size>budget&&n>16){
+                n/=2;
+                shortRow.put("user",excerpt(prompt,n)).put("assistant",excerpt(reply,n));
+                if(n<120)shortRow.remove("changed");
+                size=shortRow.toString().length()+1;
+            }
+            reverse.add(shortRow);
+            budget-=size;
+        }
+        for(int i=reverse.size()-1;i>=0;i--)recent.put(reverse.get(i));
+        return obj("history",recent,"next",index<0?null:rows.length()-1-index);
+    }
+    private static JSONObject pair(JSONObject row){
+        return obj("user",row.optString("user"),"assistant",row.optString("assistant"));
     }
 
     // Keep complete recent pairs, in their original order. Never truncate local history here.
     static JSONArray recent(JSONArray rows,int budget)throws JSONException{
         int first=rows.length();
         while(first>0){
-            int cost=rows.getJSONObject(first-1).toString().length()+1;
+            int cost=pair(rows.getJSONObject(first-1)).toString().length()+1;
             if(cost>budget)break;
             budget-=cost;
             first--;
@@ -113,17 +168,23 @@ final class AiHistory {
         if(first==rows.length()&&first>0){
             // Even an unusually long answer should not erase the latest question.
             JSONObject latest=rows.getJSONObject(first-1);
-            String answer=latest.getString("assistant");
-            int end=Math.min(answer.length(),Math.max(0,budget/2));
-            while(end>0){
-                if(Character.isHighSurrogate(answer.charAt(end-1)))end--;
-                JSONObject pair=obj("user",latest.getString("user"),"assistant",answer.substring(0,end)+"…（已截短）");
+            String prompt=latest.getString("user"),answer=latest.getString("assistant");
+            // Long turns can include several follow-ups. Preserve the initial request
+            // and the most recent clarification, even if the request alone is over budget.
+            for(int size=budget/2;size>0;size/=2){
+                JSONObject pair=obj("user",excerpt(prompt,size),"assistant",excerpt(answer,size));
                 if(pair.toString().length()<=budget){result.put(pair);break;}
-                end/=2;
             }
         }
-        for(int i=first;i<rows.length();i++)result.put(rows.getJSONObject(i));
+        for(int i=first;i<rows.length();i++)result.put(pair(rows.getJSONObject(i)));
         return result;
+    }
+    private static String excerpt(String text,int size){
+        if(text.length()<=size)return text;
+        int end=size/2,start=text.length()-(size-end);
+        if(end>0&&Character.isHighSurrogate(text.charAt(end-1)))end--;
+        if(Character.isLowSurrogate(text.charAt(start)))start++;
+        return text.substring(0,end)+"…（已截短）…"+text.substring(start);
     }
 
     record Entry(String id,String title,int count,long time){}
@@ -135,8 +196,12 @@ final class AiHistory {
             if(!id.matches("[a-f0-9-]{36}"))continue;
             try{
                 JSONArray rows=turns(id);
-                String title=rows.getJSONObject(0).getString("user").replaceAll("\\s+"," ");
-                items.add(new Entry(id,title.substring(0,Math.min(title.length(),36)),rows.length(),f.lastModified()));
+                JSONObject first=rows.getJSONObject(0);
+                JSONArray dialogue=first.optJSONArray("dialogue");
+                if(dialogue!=null&&dialogue.length()>0)first=dialogue.getJSONObject(0);
+                String title=first.getString("user").replaceAll("\\s+"," ");
+                if(title.codePointCount(0,title.length())>36)title=title.substring(0,title.offsetByCodePoints(0,36))+"…";
+                items.add(new Entry(id,title,rows.length(),f.lastModified()));
             }catch(Exception unreadable){
                 items.add(new Entry(id,"无法读取的记录",0,f.lastModified()));
             }

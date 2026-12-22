@@ -174,8 +174,20 @@ final class FrameChecks {
         String[] before={""};
         test.runOnMainSync(()->before[0]=ui.console.getText().toString());
         check(automation.setRotation(rotation),"rotate");
-        await("no new swapchain",()->ui.wide==landscape&&activity.deviceActive()
-            &&ui.console.getText().toString().lastIndexOf("size="+size()+" presented")>=before[0].length());
+        String target=landscape?"landscape":"portrait";
+        try{
+            await("no new swapchain in "+target,()->ui.wide==landscape&&activity.deviceActive()
+                &&ui.console.getText().toString().lastIndexOf("size="+size()+" presented")>=before[0].length());
+        }finally{
+            Bundle status=new Bundle();
+            test.runOnMainSync(()->{
+                String log=ui.console.getText().toString();
+                status.putString("rotation",target+" canvas="+size()+" wide="+ui.wide+" full="+ui.full+
+                    " active="+activity.deviceActive()+" "+ui.device.getText()+"\n"+
+                    log.substring(Math.max(0,log.length()-800)));
+            });
+            test.sendStatus(5,status);
+        }
     }
 
     private void lifecycle()throws Exception{

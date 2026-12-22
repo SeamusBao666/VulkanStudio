@@ -25,20 +25,27 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 /** Run on a disposable emulator only. Never sign in or access an external provider during checks. */
 public final class StudioAiChecks extends Instrumentation {
-    private boolean chat,slowChat,editorOnly,capabilitiesOnly,confirmationOnly;
+    private boolean chat,preview,slowChat,editorOnly,capabilitiesOnly,confirmationOnly,operatorOnly;
     private boolean exercise,glbOnly,largeOnly,treeOnly,windowOnly,framesOnly,layoutOnly,audioOnly;
-    private int largeMiB;
-    private String xrExercise;
+    private int largeMiB,wifiPort;
+    private boolean functions,localMcp,nativeWifi;
+    private String xrExercise,upgrade;
     @Override public void onCreate(Bundle extras){
         super.onCreate(extras);
         String mode=extras==null?null:extras.getString("exercise");
         if(mode!=null && Set.of("xr-sdk","vr-switch","vr-playback","xr-stick","xr-unavailable","vr-only",
                 "vr-plain","vr-events","xr","xr-flat","xr-edit").contains(mode))xrExercise=mode;
         confirmationOnly="confirmation".equals(mode);
+        operatorOnly="operator".equals(mode);
+        functions="functions".equals(mode);
+        localMcp="mcp".equals(mode);nativeWifi="mcp-wifi".equals(mode);
+        if(nativeWifi||"wifi".equals(mode))wifiPort=Integer.parseInt(extras.getString("port"));
+        if("upgrade-seed".equals(mode)||"upgrade".equals(mode))upgrade=mode;
         capabilitiesOnly="capabilities".equals(mode);
         editorOnly="editor".equals(mode);
-        slowChat="chat-long".equals(mode);
-        chat=slowChat||"chat".equals(mode);
+        slowChat="chat-long".equals(mode)||"preview-long".equals(mode);
+        preview="preview".equals(mode)||"preview-long".equals(mode);
+        chat="chat-long".equals(mode)||"chat".equals(mode);
         glbOnly="glb".equals(mode);
         largeMiB="large512".equals(mode)?512:24;
         largeOnly="large".equals(mode)||"large512".equals(mode);
@@ -230,6 +237,25 @@ public final class StudioAiChecks extends Instrumentation {
         Bundle status=new Bundle();
         try{
             Context ctx=getTargetContext();
+            if(functions||wifiPort!=0||localMcp){
+                var links=new LinkChecks(this);
+                if(functions)links.functions();else if(localMcp)links.mcp();else links.wifi(wifiPort,nativeWifi);
+                status.putString("links",functions?"PASS · AppFunctionManager state, list, read, edit, log, reject, cancel":localMcp?"PASS · on-device MCP handshake, consent, read, edit, background, revoke, request isolation after close and expiry":"PASS · Wi-Fi");
+                finish(Activity.RESULT_OK,status);
+                return;
+            }
+            if(upgrade!=null){
+                verifyUpgrade(ctx,"upgrade-seed".equals(upgrade));
+                status.putString("upgrade","PASS · "+upgrade+" · workspace, saved projects, encrypted history");
+                finish(Activity.RESULT_OK,status);
+                return;
+            }
+            if(operatorOnly){
+                verifyOperator(ctx);
+                status.putString("operator","PASS · alternate model adapter, compile, repair, console, gesture, rollback, concurrent edit, on-demand frame, question and answer");
+                finish(Activity.RESULT_OK,status);
+                return;
+            }
             if(audioOnly){
                 verifyAudio(ctx);
                 status.putString("audio","PASS · preview, assets, raw PCM, AAudio, game pause and resume");
@@ -262,6 +288,11 @@ public final class StudioAiChecks extends Instrumentation {
             }
             if(editorOnly){
                 verifyEditor(ctx);
+                finish(Activity.RESULT_OK,status);
+                return;
+            }
+            if(preview){
+                new PreviewChecks(this).run(slowChat);
                 finish(Activity.RESULT_OK,status);
                 return;
             }
@@ -332,6 +363,51 @@ public final class StudioAiChecks extends Instrumentation {
             finish(Activity.RESULT_CANCELED,status);
         }
     }
+    // Run seed with the 0.12.0 or 0.13.0 APK, then install -r and run upgrade on the same offline test AVD.
+    private void verifyUpgrade(Context ctx,boolean seed)throws Exception{
+        var pkg=ctx.getPackageManager().getPackageInfo(ctx.getPackageName(),0);
+        check("dev.vklab.lab".equals(ctx.getPackageName())&&"x86_64".equals(android.os.Build.SUPPORTED_ABIS[0])
+            &&"Vulkan Studio".contentEquals(ctx.getApplicationInfo().loadLabel(ctx.getPackageManager()))
+            &&(seed?(pkg.getLongVersionCode()==30||pkg.getLongVersionCode()==35||pkg.getLongVersionCode()==36):pkg.getLongVersionCode()>30),"unexpected upgrade target");
+        var auth=new ChatGptAuth(ctx);
+        var history=new AiHistory(ctx);
+        Project draft=Project.load(ctx,"work.json");
+        check(draft!=null&&draft.check()!=null,"unreadable workspace");
+        int saved=0;
+        for(String file:ctx.fileList())if(file.startsWith("saved-")&&file.endsWith(".json")){
+            Project p=Project.load(ctx,file);
+            check(p!=null&&p.check().key().equals(file),"could not reopen saved project");
+            saved++;
+        }
+        check(saved>0,"seed requires saved projects");
+        String key=draft.key(),prompt="offline-upgrade-"+draft.id();
+        if(seed){
+            check(!auth.signedIn()&&history.enabled()&&history.list().isEmpty()&&!history.hasReply(),"needs signed-out AVD with empty history");
+            fixtureLogin(ctx,false);
+            history.append(history.begin(key),prompt,"legacy reply");
+            // Instrumentation.finish kills this process before queued apply() writes may drain.
+            check(ctx.getSharedPreferences("ai-conversations",0).edit().commit(),"flush selected conversation");
+        }else{
+            String id=history.selected(key);
+            check(history.enabled()&&history.list().size()==1&&!history.hasReply(),"history preferences");
+            check(!id.isEmpty(),"legacy selection was not persisted");
+            var rows=history.turns(id);
+            check(rows.length()==1&&prompt.equals(rows.getJSONObject(0).getString("user"))&&
+                "legacy reply".equals(rows.getJSONObject(0).getString("assistant")),"legacy turn or draft changed");
+            StudioActivity a=(StudioActivity)startActivitySync(new Intent(Intent.ACTION_MAIN).setClass(ctx,StudioActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            waitForIdleSync();
+            StudioUi ui=(StudioUi)field(a,"ui");
+            runOnMainSync(()->{
+                check(a.unchanged(draft)&&ui.onPage(StudioUi.Page.AI)&&!a.operator.active(),"startup changed workspace");
+                a.finish();
+            });
+            waitForIdleSync();
+            history.delete(id);
+            auth.deleteAccount();
+        }
+    }
+
     private void checkSavedProjects(StudioActivity a){
         check(StudioActivity.RunConfirmation.values().length==3
             &&StudioActivity.RunConfirmation.DEFAULT.prompt(false)&&!StudioActivity.RunConfirmation.DEFAULT.prompt(true)
@@ -500,7 +576,7 @@ public final class StudioAiChecks extends Instrumentation {
         f.setAccessible(true);
         return f.get(owner);
     }
-    private void uiScreen(String name)throws Exception{
+    void uiScreen(String name)throws Exception{
         waitForIdleSync();
         Thread.sleep(330);
         var image=getUiAutomation().takeScreenshot();
@@ -521,7 +597,7 @@ public final class StudioAiChecks extends Instrumentation {
         }
         return null;
     }
-    // Explicitly limited to a disposable side-by-side build. No real workspace or account.
+    // Use only in a disposable, signed-out test environment.
     private static void checkXrLink(Context ctx,Project project,ElfEntry.Entry entry,boolean usesLoader)throws Exception{
         var file=new LocalClang(ctx).build(project,s->android.util.Log.i("QA",s));
         var entries=ElfEntry.read(file);
@@ -1036,7 +1112,7 @@ public final class StudioAiChecks extends Instrumentation {
     private static Object visitActivity(DeviceRunner runner){
         try{return field(field(runner,"visit"),"activity");}catch(Exception e){return null;}
     }
-    private void awaitUi(java.util.function.BooleanSupplier check,String label)throws Exception{
+    void awaitUi(java.util.function.BooleanSupplier check,String label)throws Exception{
         boolean[] ready={false};
         for(int n=0;n<600;n++){
             runOnMainSync(()->ready[0]=check.getAsBoolean());
@@ -1053,7 +1129,7 @@ public final class StudioAiChecks extends Instrumentation {
         waitForIdleSync();
         for(int n=0;n<50;n++){
             var root=getUiAutomation().getRootInActiveWindow();
-            if(root!=null&&"dev.vklab.lab".contentEquals(root.getPackageName())){
+            if(root!=null&&getTargetContext().getPackageName().contentEquals(root.getPackageName())){
                 for(var node:root.findAccessibilityNodeInfosByText(label)){
                     if(node.isVisibleToUser()&&node.isClickable()&&node.isEnabled()&&
                         node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)){
@@ -1083,7 +1159,24 @@ public final class StudioAiChecks extends Instrumentation {
             check(!a.deviceActive()&&!ui.vr.isSelected(),"unsupported VR did not start a program");
             var panel=field(field(a,"assistant"),"codex");
             runOnMainSync(a::ai);
-            press("外部 AI");
+            uiScreen("portrait-chat");
+            var chat=(android.view.View)field(panel,"panel");
+            var previewBounds=new android.graphics.Rect();
+            var chatBounds=new android.graphics.Rect();
+            check(ui.viewport.getGlobalVisibleRect(previewBounds)&&chat.getGlobalVisibleRect(chatBounds)
+                &&previewBounds.bottom<=chatBounds.top&&ui.collapse.isShown()&&ui.run.isShown(),
+                "chat must be below the visible viewport");
+            press("收起视窗");
+            uiScreen("portrait-chat-collapsed");
+            check(!ui.viewport.isShown()&&chat.getHeight()>chatBounds.height(),"chat grows when preview collapses");
+            for(StudioUi.Page page:StudioUi.Page.values()){
+                runOnMainSync(()->ui.tools.getChildAt(page.ordinal()).performClick());
+                waitForIdleSync();
+                check(ui.onPage(page)&&ui.collapsed&&!ui.viewport.isShown(),"tab reopened the viewport "+page);
+            }
+            press("展开视窗");
+            check(ui.onPage(StudioUi.Page.AI)&&ui.viewport.isShown(),"manual expand left chat");
+            press("分享导入");
             var input=(EditText)field(panel,"input");
             var code=(CheckBox)field(panel,"code");
             runOnMainSync(()->{input.setText("把星环的轨道改成紫色");input.setSelection(3);code.setChecked(true);});
@@ -1103,18 +1196,21 @@ public final class StudioAiChecks extends Instrumentation {
             press(".json");
             uiScreen("portrait-json");
             check(automation.setRotation(UiAutomation.ROTATION_FREEZE_90),"landscape");
-            awaitUi(()->ui.wide&&ui.tools.getParent()==ui.body&&ui.canvas.getHeight()==ui.body.getHeight(),"rail");
+            awaitUi(()->ui.wide&&ui.tools.getParent()==ui.body&&input.isShown(),"wide chat");
             uiScreen("wide-json");
             press("取消");
             uiScreen("wide-ai");
             check(input.isShown()&&input.getSelectionStart()==3&&code.isChecked(),"AI draft preserved");
             check(ui.projectRow.getParent()==ui.bar&&ui.body.getOrientation()==LinearLayout.HORIZONTAL
-                &&ui.tools.getOrientation()==LinearLayout.VERTICAL,"landscape toolbar");
+                &&ui.tools.getOrientation()==LinearLayout.VERTICAL,"chat navigation rail");
+            check(ui.viewport.getGlobalVisibleRect(previewBounds)&&chat.getGlobalVisibleRect(chatBounds)
+                &&previewBounds.right<=chatBounds.left,"landscape chat overlaps the viewport");
             check(ui.canvas.getWidth()>0&&ui.canvas.getWidth()<ui.body.getWidth()/2,"landscape preview width");
             press("导入回复");
             uiScreen("wide-reply");
             press("取消");
             runOnMainSync(a::projects);uiScreen("wide-projects");
+            check(ui.tools.getParent()==ui.body&&ui.tools.getOrientation()==LinearLayout.VERTICAL,"workspace rail");
             runOnMainSync(a::samples);uiScreen("wide-samples");
             press("#OpenXR");
             var filtered=getUiAutomation().getRootInActiveWindow();
@@ -1150,6 +1246,398 @@ public final class StudioAiChecks extends Instrumentation {
             automation.setRotation(UiAutomation.ROTATION_FREEZE_0);
             runOnMainSync(a::finish);
         }
+    }
+
+
+    private void verifySharedViewport(StudioActivity a,StudioUi ui)throws Exception{
+        // Rotation updates the rail before Android has laid out its new bounds.
+        awaitUi(()->!ui.body.isLayoutRequested()&&ui.viewport.getHeight()>0&&
+            (ui.wide?ui.viewport.getWidth()<ui.body.getWidth()/2:ui.viewport.getWidth()==ui.body.getWidth()),
+            "shared viewport layout");
+        waitForIdleSync();
+        DeviceRunner runner=(DeviceRunner)field(a,"deviceRunner");
+        Object task=runner.runToken();
+        var surface=ui.canvas.getChildAt(0);
+        check(surface instanceof android.view.SurfaceView&&task!=null,"live surface");
+        var bounds=new android.graphics.Rect();
+        check(ui.viewport.getGlobalVisibleRect(bounds),"viewport visible");
+        for(StudioUi.Page page:StudioUi.Page.values()){
+            runOnMainSync(()->ui.tools.getChildAt(page.ordinal()).performClick());
+            waitForIdleSync();
+            var actual=new android.graphics.Rect();
+            check(ui.viewport.getGlobalVisibleRect(actual)&&bounds.equals(actual),
+                "viewport moved on "+page+" wide="+ui.wide+" "+bounds+" -> "+actual);
+            check(ui.onPage(page)&&ui.canvas.getChildAt(0)==surface&&surface.isShown()&&
+                surface.isAttachedToWindow()&&runner.running()&&!runner.paused()&&runner.runToken()==task,
+                "preview changed across tabs "+page);
+        }
+    }
+
+    // Deterministic model responses, all editor, compiler, service, input and frame paths are real.
+    private void verifyOperator(Context ctx)throws Exception{
+        verifyContextBudget();
+        check("x86_64".equals(android.os.Build.SUPPORTED_ABIS[0])&&ctx.getPackageName().equals("dev.vklab.lab")
+            &&!new ChatGptAuth(ctx).signedIn(),"requires signed-out operator AVD");
+        for(String raw:List.of("{\"action\":\"done\",\"action\":\"state\"}","{\"action\":\"run\",\"shell\":\"x\"}",
+                "{\"action\":\"run\",\"x\":1001,\"y\":0}","{\"action\":\"remove\"}","{\"action\":\"run\"} {}")){
+            boolean rejected=false;
+            try{StudioActions.parse(raw);}catch(Exception expected){rejected=true;}
+            check(rejected,"accepted invalid command");
+        }
+        StudioActivity a=(StudioActivity)startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        waitForIdleSync();
+        StudioUi ui=(StudioUi)field(a,"ui");
+        var grant=new StudioOperator.Grant(false,false);
+        var failure=new java.util.concurrent.atomic.AtomicReference<Throwable>();
+        String[] original=new String[1];
+        class Script implements StudioOperator.Planner{
+            int step;
+            volatile boolean completed;
+            public void completed(String answer){completed="验收通过".equals(answer);}
+            public String next(JSONObject packet,android.graphics.Bitmap image)throws Exception{
+                var steps=packet.getJSONArray("steps");
+                var result=steps.length()>0?steps.getJSONObject(steps.length()-1).getJSONObject("result"):new JSONObject();
+                String main="#include <cstdio>\nint main(){int x=0; std::scanf(\"%d\",&x); std::printf(\"RESULT=%d\\n\",x+2) return 0;}\n";
+                try{
+                    if(result.has("error"))throw new AssertionError("step "+step+" "+result.optString("error"));
+                    return switch(step++){
+                        case 0 -> Protocol.obj("action","new","name","对话测试").toString();
+                        case 1 -> Protocol.obj("action","write","path","main.cpp","text",main).toString();
+                        case 2 -> Protocol.obj("action","stdin","text","40\n").toString();
+                        case 3,5 -> Protocol.obj("action","run").toString();
+                        case 4 -> {
+                            JSONObject report=result.getJSONObject("report");
+                            check(report.getString("status").equals("error")&&report.getJSONArray("diagnostics").length()>0,
+                                "missing real compiler diagnostic "+result);
+                            yield Protocol.obj("action","edit","path","main.cpp","old","x+2) return","text","x+2); return").toString();
+                        }
+                        case 6 -> {
+                            check(result.getJSONObject("report").getInt("exitCode")==0&&result.getString("log").contains("RESULT=42"),
+                                "repaired console output "+result);
+                            yield Protocol.obj("action","sample","sample","triangle").toString();
+                        }
+                        case 7 -> Protocol.obj("action","run","x",500,"y",400,"endX",510,"endY",530).toString();
+                        case 8 -> {
+                            check(result.optBoolean("gestureSent")&&image!=null&&image.getWidth()>50,"missing live frame "+result);
+                            check(image.getPixel(image.getWidth()/2,image.getHeight()/2)!=image.getPixel(1,1),"blank frame");
+                            try(var out=ctx.openFileOutput("operator-frame.png",0)){
+                                image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out);
+                            }
+                            yield Protocol.obj("action","done","message","验收通过").toString();
+                        }
+                        default -> throw new AssertionError("extra model request");
+                    };
+                }catch(Throwable t){failure.set(t);throw new IOException("test failed");}
+            }
+        }
+        var script=new Script();
+        try{
+            runOnMainSync(()->{
+                a.ai();
+                original[0]=a.current().id();
+            });
+            uiScreen("operator-entry");
+            var codex=field(field(a,"assistant"),"codex");
+            EditText input=(EditText)field(codex,"input");
+            var panel=(OperatorPanel)field(a.operator,"panel");
+            runOnMainSync(()->{
+                // Pass the same intent data returned by Android speech recognition.
+                try{
+                    var dest=OperatorPanel.class.getDeclaredField("destination");
+                    dest.setAccessible(true);dest.set(panel,input);
+                }catch(Exception e){throw new AssertionError(e);}
+                Intent words=new Intent().putStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS,
+                    new java.util.ArrayList<>(List.of("验证编译修复和图形截图")));
+                a.operator.dictated(Activity.RESULT_OK,words);
+                check(input.getText().toString().equals("验证编译修复和图形截图"),"dictation");
+                panel.authorize(false,input.getText().toString(),g->a.operator.begin("验收",g,script,null));
+            });
+            uiScreen("operator-grant");
+            press("允许执行");
+            uiScreen("operator-running");
+            awaitUi(()->!a.operator.active(),"operator");
+            if(failure.get()!=null)throw new AssertionError(failure.get().toString());
+            check(script.completed,"script ended early at "+script.step);
+            uiScreen("operator-done");
+            press("还原草稿");press("恢复");
+            runOnMainSync(()->check(original[0].equals(a.current().id()),"rollback mismatch"));
+            ProviderChecks.run(this,a,grant);
+            var ready=new java.util.concurrent.CountDownLatch(1);
+            var release=new java.util.concurrent.CountDownLatch(1);
+            var phase=new java.util.concurrent.atomic.AtomicInteger();
+            runOnMainSync(()->a.operator.begin("并行编辑",grant,(packet,frame)->{
+                int n=phase.getAndIncrement();
+                if(n==0){
+                    ready.countDown();
+                    release.await(8,TimeUnit.SECONDS);
+                    return Protocol.obj("action","write","path","main.cpp","text","late edit").toString();
+                }
+                if(n==1){
+                    if(!packet.getJSONArray("manualChanges").toString().contains("main.cpp")||
+                        !packet.getJSONArray("steps").getJSONObject(0).getJSONObject("result").has("error"))
+                        throw new IOException("stale write was not blocked");
+                    return Protocol.obj("action","undo").toString();
+                }
+                if(n==2){
+                    if(!packet.getJSONArray("steps").getJSONObject(1).getJSONObject("result").has("error"))
+                        throw new IOException("undo bypassed manual edit protection");
+                    return Protocol.obj("action","read","path","main.cpp").toString();
+                }
+                if(n==3)return Protocol.obj("action","edit","path","main.cpp","old","// concurrent-test","text","// concurrent-test + ai").toString();
+                return Protocol.obj("action","done","message","finished").toString();
+            },null));
+            check(ready.await(4,TimeUnit.SECONDS),"planner not invoked");
+            runOnMainSync(()->{
+                a.codePage();
+                a.select("main.cpp");
+                ui.editor.getText().append("\n// concurrent-test");
+                ui.activeTab.performClick();
+                ui.activeTab.performClick();
+                check(a.operator.active(),"typing cancelled task");
+            });
+            release.countDown();
+            awaitUi(()->!a.operator.active(),"collaboration");
+            awaitUi(()->ui.diff.active()&&ui.diff.split&&uncheckedField(ui.diff,"diff") instanceof LineDiff d
+                &&d.after.text.endsWith("// concurrent-test + ai"),"file diff refreshed after AI write");
+            runOnMainSync(()->{
+                check(phase.get()==5&&a.current().source().endsWith("// concurrent-test + ai"),"user edit missing at "+phase.get());
+                check(ui.onPage(StudioUi.Page.CODE),"AI unexpectedly switched pages");
+                check(a.operator.canUndo(),"no rollback");
+                String priorInput=a.standardInput();
+                a.setInput("human input");
+                check(!a.operator.canUndo(),"rollback would overwrite new stdin");
+                a.setInput(priorInput);
+                int fps=a.ratePreference();
+                a.setRate(fps==30?60:30);
+                check(!a.operator.canUndo(),"rollback would overwrite new fps");
+                a.setRate(fps);
+                a.operator.undo();
+                check(a.current().source().endsWith("// concurrent-test"),"rollback lost human edit");
+                ui.editor.getText().delete(ui.editor.length()-"\n// concurrent-test".length(),ui.editor.length());
+            });
+            runOnMainSync(()->{
+                a.example("ondevice/hello","手动运行测试","");
+                a.operator.begin("等候输入",grant,(packet,frame)->
+                    Protocol.obj("action","ask_user","message","继续吗？").toString(),null);
+            });
+            awaitUi(a.operator::waiting,"question before manual run");
+            runOnMainSync(a::runCurrent);
+            press("信任并运行");
+            awaitUi(()->ui.onPage(StudioUi.Page.CODE)&&ui.consolePage&&a.operator.waiting(),"manual console hidden by chat");
+            runOnMainSync(()->a.operator.interrupt("test manual run"));
+            awaitUi(()->!a.deviceActive()&&a.report().optInt("exitCode",-1)==0,"manual build cancelled with chat");
+            runOnMainSync(()->{
+                a.example("ondevice/triangle","视口测试","");
+                a.operator.begin("运行三角形",grant,(packet,frame)->Protocol.obj("action","play").toString(),null);
+            });
+            awaitUi(()->!a.operator.active()&&a.deviceActive(),"launch preview");
+            Thread.sleep(800);
+            verifySharedViewport(a,ui);
+            check(getUiAutomation().setRotation(UiAutomation.ROTATION_FREEZE_90),"rotate live viewport");
+            awaitUi(()->ui.wide&&ui.tools.getParent()==ui.body,"landscape rail");
+            verifySharedViewport(a,ui);
+            uiScreen("wide-live-chat");
+            check(getUiAutomation().setRotation(UiAutomation.ROTATION_FREEZE_0),"rotate to portrait");
+            awaitUi(()->!ui.wide,"portrait viewport");
+            uiScreen("portrait-live-chat");
+            DeviceRunner live=(DeviceRunner)field(a,"deviceRunner");
+            Object liveToken=live.runToken();
+            phase.set(0);
+            runOnMainSync(()->a.operator.begin("看看当前画面，修改前先问我",grant,(packet,frame)->{
+                switch(phase.getAndIncrement()){
+                    case 0:
+                        if(frame!=null||!packet.optBoolean("frameAvailable"))throw new IOException("initial frame state");
+                        return Protocol.obj("action","frame","message","我先看看当前视口。").toString();
+                    case 1:
+                        if(frame==null||frame.getPixel(frame.getWidth()/2,frame.getHeight()/2)==frame.getPixel(1,1))
+                            throw new IOException("missing retained frame");
+                        return Protocol.obj("action","ask_user","message","三角形想换成什么颜色？",
+                            "option1","日落橙","option2","天空蓝").toString();
+                    case 2:
+                        if(!"天空蓝".equals(packet.getJSONArray("steps").getJSONObject(1)
+                            .getJSONObject("result").optString("answer")))throw new IOException("missing answer");
+                        return Protocol.obj("action","view","target","collapse").toString();
+                    case 3:
+                        if(!packet.getJSONObject("state").getBoolean("collapsed")
+                                ||!"AI".equals(packet.getJSONObject("state").getString("page")))
+                            throw new IOException("collapse did not keep chat open");
+                        return Protocol.obj("action","view","target","expand").toString();
+                    case 4:
+                        if(packet.getJSONObject("state").getBoolean("collapsed"))throw new IOException("expand failed");
+                        return Protocol.obj("action","done","message","已收到你的选择").toString();
+                    default:throw new IOException("unexpected request");
+                }
+            },null));
+            awaitUi(()->a.operator.waiting()||!a.operator.active(),"wait for clarification");
+            uiScreen("operator-question");
+            check(a.operator.waiting()&&phase.get()==2,"no pending question or no frame at step "+phase.get());
+            check(live.running()&&live.runToken()==liveToken,"asking stopped the running program");
+            var surface=ui.canvas.getChildAt(0);
+            check(getUiAutomation().setRotation(UiAutomation.ROTATION_FREEZE_90),"wide question");
+            awaitUi(()->ui.wide&&ui.viewport.isShown(),"wide question viewport");
+            uiScreen("wide-question");
+            int width=ui.viewport.getWidth(),height=ui.viewport.getHeight();
+            runOnMainSync(a::codePage);
+            uiScreen("wide-working");
+            check(ui.viewport.getWidth()==width&&ui.viewport.getHeight()==height,"status strip resized viewport");
+            runOnMainSync(a::ai);
+            waitForIdleSync();
+            check(ui.canvas.getChildAt(0)==surface&&live.running()&&live.runToken()==liveToken,"rotation restarted preview");
+            if(android.provider.Settings.Secure.getInt(ctx.getContentResolver(),"show_ime_with_hard_keyboard",0)==1){
+                var message=(EditText)field(codex,"input");
+                runOnMainSync(()->{
+                    message.setText("这是我的补充");
+                    message.setSelection(3);
+                    message.requestFocus();
+                    a.getWindow().getInsetsController().show(android.view.WindowInsets.Type.ime());
+                });
+                awaitUi(()->ui.ime,"landscape keyboard");
+                uiScreen("wide-keyboard");
+                check(ui.canvas.getChildAt(0)==surface&&live.runToken()==liveToken&&live.running(),"keyboard restarted live preview");
+                for(String control:List.of("input","send","cancel")){
+                    var v=(android.view.View)field(codex,control);
+                    var rect=new android.graphics.Rect();
+                    check(v.getGlobalVisibleRect(rect)&&rect.height()==v.getHeight()&&v.isEnabled(),"clipped "+control);
+                }
+                check(message.getSelectionStart()==3&&message.hasFocus(),"lost input selection");
+                runOnMainSync(a::hideKeyboard);
+                awaitUi(()->!ui.ime,"keyboard dismissed");
+            }
+            check(getUiAutomation().setRotation(UiAutomation.ROTATION_FREEZE_0),"portrait question");
+            awaitUi(()->!ui.wide,"portrait question");
+            uiScreen("portrait-question");
+            press("收起视窗");
+            check(a.operator.waiting()&&!ui.viewport.isShown(),"folding interrupted the conversation");
+            runOnMainSync(a::codePage);
+            uiScreen("operator-await");
+            runOnMainSync(a::ai);
+            press("展开视窗");
+            press("天空蓝");
+            awaitUi(()->!a.operator.active(),"resume after answer");
+            check(phase.get()==5&&ui.onPage(StudioUi.Page.AI)&&ui.viewport.isShown(),"missing response or viewport");
+            uiScreen("operator-answered");
+            check(live.running()&&live.runToken()==liveToken,"question lost live renderer");
+            if(live.paused()){
+                runOnMainSync(live::toggle);
+                awaitUi(()->!live.paused(),"resume before gestures");
+            }
+            phase.set(0);
+            runOnMainSync(()->a.operator.begin("连续交互",grant,(packet,frame)->{
+                var steps=packet.getJSONArray("steps");
+                int n=phase.getAndIncrement();
+                if(n==1||n==2)check(steps.getJSONObject(n-1).getJSONObject("result").optBoolean("sent"),"touch rejected");
+                return switch(n){
+                    case 0 -> Protocol.obj("action","tap","x",420,"y",400,"durationMs",250).toString();
+                    case 1 -> Protocol.obj("action","tap","x",500,"y",500,"endX",700,"endY",720).toString();
+                    case 2 -> Protocol.obj("action","pause").toString();
+                    default -> Protocol.obj("action","done","message","已暂停").toString();
+                };
+            },null));
+            awaitUi(()->!a.operator.active()&&live.paused(),"two gestures and pause");
+            float aspect=(float)surface.getWidth()/surface.getHeight();
+            check(getUiAutomation().setRotation(UiAutomation.ROTATION_FREEZE_90),"rotate paused viewport");
+            awaitUi(()->ui.wide&&!ui.body.isLayoutRequested(),"wide pause");
+            waitForIdleSync();
+            check(Math.abs(surface.getWidth()-aspect*surface.getHeight())<2,"distorted paused frame");
+            runOnMainSync(()->a.operator.begin("恢复运行",grant,(packet,frame)->
+                (packet.getJSONArray("steps").length()==0?Protocol.obj("action","resume"):
+                    Protocol.obj("action","done","message","已恢复")).toString(),null));
+            awaitUi(()->!a.operator.active()&&!live.paused(),"resumed");
+            check(live.runToken()==liveToken,"run replaced by controls");
+            runOnMainSync(a::stop);
+            verifyLibraryActions(a,ui,live);
+        }finally{
+            getUiAutomation().setRotation(UiAutomation.ROTATION_FREEZE_0);
+            runOnMainSync(()->{a.operator.interrupt("test end");a.stop();a.finish();});
+        }
+    }
+
+    private void verifyLibraryActions(StudioActivity a,StudioUi ui,DeviceRunner runner)throws Exception{
+        String name="qa-"+System.nanoTime(),key=Project.key(name);
+        check(!a.getFileStreamPath(key).exists(),"fixture collision");
+        IntentFilter export=new IntentFilter(Intent.ACTION_CREATE_DOCUMENT);
+        export.addCategory(Intent.CATEGORY_OPENABLE);export.addDataType("application/zip");
+        IntentFilter image=new IntentFilter(Intent.ACTION_OPEN_DOCUMENT);
+        image.addCategory(Intent.CATEGORY_OPENABLE);image.addDataType("image/*");
+        var zip=addMonitor(export,new ActivityResult(Activity.RESULT_CANCELED,null),true);
+        var replace=addMonitor(image,new ActivityResult(Activity.RESULT_CANCELED,null),true);
+        String tag="qa"+Long.toHexString(System.nanoTime());
+        var script=new java.util.concurrent.atomic.AtomicInteger();
+        try{
+            runOnMainSync(()->{
+                try{
+                    a.loadDraft(Project.sample(a,"ondevice/cube",name));
+                    var actions=new StudioActions(a,ui,runner,true);
+                    check(actions.execute(Protocol.obj("action","read","path","main.cpp","line",19,"limit",64))
+                        .getString("text").contains("spin"),"read by line");
+                    check(actions.execute(Protocol.obj("action","read","path","main.cpp"))
+                        .getString("text").length()==1800,"default read length");
+                    check(actions.confirmation(Protocol.obj("action","remove","path","assets"))!=null,"tree confirmation");
+                    actions.execute(Protocol.obj("action","save"));
+                    check(actions.execute(Protocol.obj("action","tag","target","add","text",tag))
+                        .getString("tags").contains(tag),"add tag");
+                    actions.execute(Protocol.obj("action","tag","target","delete","text",tag));
+                    actions.handoff(Protocol.obj("action","handoff","target","replace","path","assets/images/texture.png")).run();
+                    actions.handoff(Protocol.obj("action","handoff","target","export","format","zip")).run();
+                }catch(Exception e){throw new AssertionError(e);}
+            });
+            waitForIdleSync();
+            check(zip.getHits()==1&&replace.getHits()==1,"picker MIME");
+            runOnMainSync(()->a.operator.begin("覆盖测试存档",new StudioOperator.Grant(false,false),(packet,frame)->{
+                return switch(script.getAndIncrement()){
+                    case 0 -> Protocol.obj("action","edit","path","main.cpp","old","spin = -0.32f","text","spin = -0.8f").toString();
+                    case 1 -> Protocol.obj("action","overwrite").toString();
+                    default -> Protocol.obj("action","done","message","saved").toString();
+                };
+            },null));
+            awaitUi(()->script.get()>=2,"overwrite confirmation");
+            check(Project.load(a,key).source().contains("spin = -0.32f"),"write before confirmation");
+            press("确认操作");
+            awaitUi(()->!a.operator.active(),"overwrite done");
+            check(Project.load(a,key).source().contains("spin = -0.8f"),"confirmed save");
+            runOnMainSync(()->{
+                check(!a.unsaved()&&a.operator.preview().has("main.cpp"),"save erased AI snapshot");
+                a.codePage();
+                check(((TextView)uncheckedField(ui,"changes")).isShown(),"missing file AI snapshot");
+                ui.activeTab.performClick();
+                check(ui.diff.active()&&((TextView)uncheckedField(ui.diff,"status")).getText().toString().contains("没有未保存"),
+                    "saved file diff mixed with AI snapshot");
+                ui.activeTab.performClick();ui.activeTab.performClick();
+                ((TextView)uncheckedField(ui,"changes")).performClick();
+            });
+            uiScreen("task-changes");
+            press("关闭");
+        }finally{
+            removeMonitor(zip);removeMonitor(replace);
+            runOnMainSync(()->{if(a.getFileStreamPath(key).exists())a.deleteSaved(key);});
+        }
+    }
+
+    private static void verifyContextBudget()throws Exception{
+        var m=new OperatorContext();
+        JSONObject cmd=Protocol.obj("action","read","path","main.cpp");
+        JSONObject result=Protocol.obj("text","unique snippet");
+        check(m.add("read",cmd,result)&&m.add("read",cmd,result)&&!m.add("read",cmd,result),"repeat guard");
+        m.changed("main.cpp");
+        check(!m.packet().toString().contains("unique snippet")&&m.add("read",cmd,result),"stale context");
+        var log=Protocol.obj("log","x".repeat(16000));
+        check(m.add("run",Protocol.obj("action","run"),log)&&m.add("log",Protocol.obj("action","log"),log)
+            &&m.packet().toString().length()<2000,"duplicate log");
+        var history=new org.json.JSONArray();
+        for(int i=0;i<90;i++)history.put(Protocol.obj("user","turn"+i,"assistant","a".repeat(300)));
+        JSONObject brief=AiHistory.context(history,0,"",1200);
+        check(brief.toString().length()<1300&&brief.has("next")&&brief.toString().contains("turn89"),"history budget");
+        check(AiHistory.context(history,0,"turn19",1200).toString().contains("turn19"),"explicit recall");
+        var stats=new StudioOperator.Usage();
+        stats.post();stats.record(100,50,30);stats.post();
+        check(stats.label().contains("部分统计")&&stats.label().contains("缓存 50"),"partial accounting");
+        var diff=new TaskChanges();
+        Project a=new Project("test","cpp",java.util.Map.of("main.cpp","red\nsame\n1"));
+        Project b=new Project("test","cpp",java.util.Map.of("main.cpp","blue\nsame\n2"));
+        diff.record(a,b);
+        check(diff.label("main.cpp").equals("+2 −2"),"line diff");
+        diff.manual(List.of("main.cpp"));
+        check(TaskChanges.from(diff.archive()).diff("main.cpp",0).getBoolean("manual"),"manual marker");
     }
 
     private void verifyConfirmation(Context ctx)throws Exception{
@@ -1319,12 +1807,112 @@ public final class StudioAiChecks extends Instrumentation {
         });
         check(report[0].plain().contains("probe failed"),"readable probe failure");
     }
+    private void verifyFileDiff(StudioActivity a,StudioUi ui)throws Exception{
+        var distant=new LineDiff("a\nb\nc\nd\n","a\nx\nb\nc\n");
+        check(distant.added==1&&distant.removed==1&&distant.edits.size()==2,"two separate changes");
+        var eof=new LineDiff("中\n","中");
+        check(eof.added==1&&eof.removed==1&&eof.after.display(0,true).contains("无行尾换行"),"EOF edit");
+        var rewrite=new LineDiff("old\n".repeat(600),"new\n".repeat(600));
+        check(rewrite.coarse&&rewrite.added==600&&rewrite.removed==600,"bounded rewrite");
+        CodeEditor editor=ui.editor;
+        runOnMainSync(()->a.example("ondevice/cube","纹理立方体",""));
+        String key=Project.key(a.projectName());
+        check(!a.getFileStreamPath(key).exists(),"diff fixture collision");
+        try{
+            String base=editor.getText().toString();
+            runOnMainSync(()->{
+                editor.append("// demo\n");
+                ui.activeTab.performClick();
+            });
+            awaitUi(()->uncheckedField(ui.diff,"diff") instanceof LineDiff d&&d.before.text.equals(base),
+                "unsaved example starts from opened text");
+            runOnMainSync(()->{
+                ui.activeTab.performClick();ui.activeTab.performClick();
+                ui.undo.performClick();
+                check(base.contentEquals(editor.getText()),"diff destroyed undo");
+                check(a.save(),"save baseline");
+                ui.activeTab.performClick();
+                check(ui.diff.active()&&((TextView)uncheckedField(ui.diff,"status")).getText().toString().contains("没有未保存"),"clean state");
+                a.openConsole();ui.activeTab.performClick();
+                check(!ui.consolePage&&!ui.diff.active()&&editor.isShown(),"console to editor");
+            });
+            int start=base.indexOf("camera.yaw += dt * spin;");
+            String first=base.replace("camera.yaw += dt * spin;","camera.yaw += dt * spin * 2.f;");
+            String changed=first.replace("double rest = 1.0","double rest = 0.5");
+            check(start>=0&&!first.equals(changed),"cube changed");
+            runOnMainSync(()->{
+                editor.getText().replace(0,editor.length(),first);
+                a.persist();
+                editor.getText().replace(0,editor.length(),changed);
+                editor.reveal(start,start+6);
+            });
+            Thread.sleep(2900); // Let the baseline save notification disappear.
+            uiScreen("diff-edit");
+            int scroll=editor.getScrollY();
+            runOnMainSync(ui.activeTab::performClick);
+            awaitUi(()->uncheckedField(ui.diff,"diff") instanceof LineDiff d&&d.added==2&&d.removed==2&&
+                d.edits.size()==2&&d.before.text.equals(base)&&d.after.text.equals(changed),"cumulative unsaved changes");
+            uiScreen("diff-inline");
+            check(!editor.isShown()&&ui.diff.active()&&!ui.diff.split&&!ui.undo.isEnabled(),"read-only inline");
+            runOnMainSync(()->{
+                ((TextView)uncheckedField(ui.diff,"next")).performClick();
+                check((int)uncheckedField(ui.diff,"index")==1,"next change");
+                ((TextView)uncheckedField(ui.diff,"previous")).performClick();
+                ui.activeTab.performClick();
+            });
+            uiScreen("diff-split");
+            check(ui.diff.split&&((ListView)field(ui.diff,"lower")).isShown(),"stacked comparison");
+            runOnMainSync(ui.activeTab::performClick);
+            waitForIdleSync();
+            check(editor.isShown()&&editor.getSelectionStart()==start&&editor.getSelectionEnd()==start+6&&
+                scroll>0&&editor.getScrollY()==scroll&&changed.contentEquals(editor.getText()),"preserve editor position");
+            runOnMainSync(()->{ui.activeTab.performClick();ui.activeTab.performClick();});
+            check(getUiAutomation().setRotation(UiAutomation.ROTATION_FREEZE_90),"rotate diff");
+            awaitUi(()->ui.wide&&ui.diff.active()&&ui.diff.split&&uncheckedField(ui.diff,"diff")!=null,"landscape diff");
+            uiScreen("diff-wide");
+            runOnMainSync(()->{
+                a.persist();
+                a.loadDraft(Project.load(a,"work.json"));
+                ui.activeTab.performClick();
+            });
+            awaitUi(()->uncheckedField(ui.diff,"diff") instanceof LineDiff d&&d.before.text.equals(base)
+                &&d.after.text.equals(changed),"reopened autosave moved the saved baseline");
+            runOnMainSync(()->{
+                check(a.save()&&!a.unsaved()&&!ui.diff.active(),"save from diff");
+                editor.append("// fresh\n");
+                ui.activeTab.performClick();
+            });
+            awaitUi(()->uncheckedField(ui.diff,"diff") instanceof LineDiff d&&d.before.text.equals(changed)
+                &&d.edits.size()==1,"new baseline");
+            runOnMainSync(()->{
+                a.select("src/mesh.hpp");
+                check(!ui.diff.active()&&editor.isShown(),"switch file to edit");
+                var p=a.current().copy();
+                p.files.put("test.hpp","#pragma once\n");
+                check(a.modify(p,"test.hpp"),"new file");
+                ui.activeTab.performClick();
+            });
+            awaitUi(()->uncheckedField(ui.diff,"diff") instanceof LineDiff d&&d.added==1&&d.removed==0,"new file diff");
+            runOnMainSync(()->{
+                ui.activeTab.performClick();
+                a.select(Project.ENTRY);
+                ui.activeTab.performClick();ui.activeTab.performClick();ui.activeTab.performClick();
+            });
+            waitForIdleSync();
+            check(!ui.diff.active()&&editor.isShown(),"rapid taps must cancel queued comparison");
+        }finally{
+            getUiAutomation().setRotation(UiAutomation.ROTATION_FREEZE_0);
+            runOnMainSync(()->a.deleteSaved(key));
+            awaitUi(()->!ui.wide,"portrait after diff");
+        }
+    }
     private void verifyEditor(Context ctx)throws Exception{
         check("x86_64".equals(android.os.Build.SUPPORTED_ABIS[0])&&!new ChatGptAuth(ctx).signedIn(),"test AVD");
         StudioActivity a=(StudioActivity)startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         waitForIdleSync();
         StudioUi ui=(StudioUi)field(a,"ui");
         CodeEditor editor=ui.editor;
+        verifyFileDiff(a,ui);
         runOnMainSync(()->{
             a.example("ondevice/cube","QA full","");
             a.full(true);
@@ -1441,7 +2029,7 @@ public final class StudioAiChecks extends Instrumentation {
         runOnMainSync(a::options);
         uiScreen("menu");
         Bundle report=new Bundle();
-        report.putString("editor","PASS · per-file stars, undo, redo, save, full width, thumb to bottom, overlay, unsaved file search, recursive paths, jump, replace");
+        report.putString("editor","PASS · inline and stacked unsaved diff, rotation, selection, baseline, per-file stars, undo, redo, save, full width, thumb to bottom, overlay, unsaved file search, recursive paths, jump, replace");
         sendStatus(7,report);
     }
     private static Object uncheckedField(Object owner,String key){
@@ -1461,7 +2049,7 @@ public final class StudioAiChecks extends Instrumentation {
             Thread.sleep(400);
             var picker=(android.widget.TextView)field(codex,"modelPicker");
             check(picker.isShown(),"model selector");
-            var model=new ChatGptResponses.Model("test-example","Test Example",List.of("low","high"),"low");
+            var model=new ModelProvider.Model("test-example","Test Example",List.of("low","high"),"low");
             runOnMainSync(()->{
                 try{choose.invoke(codex,List.of(model),false);}
                 catch(Exception e){throw new AssertionError(e);}

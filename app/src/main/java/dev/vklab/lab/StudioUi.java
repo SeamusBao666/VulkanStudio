@@ -17,12 +17,13 @@ final class StudioUi {
         LINE=0xff2a3344,MINT=0xff70e5ca,LILAC=0xffadbdff,RED=0xffff9696;
     final StudioActivity a;
     enum Page { PROJECTS, SAMPLES, CODE, AI }
-    private final FrameLayout pages;
+    private final FrameLayout pages,buffer;
     private Page page=Page.CODE;
     final FrameLayout root,viewport,canvas,workspace;
     final FileExplorer explorer;
-    final LinearLayout main,bar,body,monitor,info,tools,output,projectRow;
+    final LinearLayout main,bar,body,monitor,pageColumn,info,tools,output,projectRow;
     final CodeEditor editor;
+    final FileDiff diff;
     final TextView result,run,stop,bridge,indicator,device,exit,expand,console,heading,activeTab,title;
     final ScrollView terminal;
     final TextView consoleTab,stdin,code,undo,redo,collapse,idle,fullRun;
@@ -35,6 +36,14 @@ final class StudioUi {
     boolean consolePage,collapsed;
     private boolean error;
     private String activeFile=Project.ENTRY;
+    private final TextView changes;
+    void showChanges(TaskChanges preview){
+        String label=preview.label(activeFile);
+        changes.setVisibility(label.isEmpty()||diff.active()?View.GONE:View.VISIBLE);
+        changes.setText(pageColumn.getWidth()>=dp(440)?"AI "+label:"AI");
+        changes.setContentDescription("查看本轮 AI 修改 "+activeFile+" "+label);
+        changes.setTooltipText("AI 修改快照 "+label);
+    }
     private TextView splashTitle;
     boolean hasGraphics(){return graphics;}
     boolean wide,ime,full,graphics;
@@ -145,7 +154,11 @@ final class StudioUi {
         workspace=new FrameLayout(a);
         pages=new FrameLayout(a);
         pages.setBackgroundColor(PANEL);
-        body.addView(pages);
+        // The task strip belongs to the lower/right pane. Showing it must not
+        // resize the Vulkan swapchain when navigating away from chat.
+        pageColumn=box(true,PANEL);
+        body.addView(pageColumn);
+        pageColumn.addView(pages,weight(false,1));
         pages.addView(workspace,new FrameLayout.LayoutParams(match,match));
         explorer=new FileExplorer(a,this);
         LinearLayout right=box(true,PANEL);
@@ -156,16 +169,24 @@ final class StudioUi {
         right.addView(tabBar,params(match,41));
         TextView files=toolbar("文件管理","project",LILAC,v->a.files());
         tabBar.addView(files,params(40,40));
-        activeTab=action(Project.ENTRY,LILAC,"",v->a.select(activeFile));
+        activeTab=action(Project.ENTRY,LILAC,"",v->cycleFileMode());
         activeTab.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
         activeTab.setOnLongClickListener(v->{a.files();return true;});
         activeTab.setTypeface(Typeface.MONOSPACE);
         activeTab.setTextSize(12.5f);
         activeTab.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-        pad(activeTab,8,0,4,0);
+        pad(activeTab,8,0,7,0);
+        activeTab.setCompoundDrawablePadding(dp(3));
         LinearLayout.LayoutParams activeSize=weight(true,1);
         activeSize.height=dp(32);
         tabBar.addView(activeTab,activeSize);
+        changes=action("",MINT,"",v->a.operator.preview().show(a,this,activeFile));
+        changes.setTextSize(11);changes.setMinWidth(dp(32));changes.setMaxWidth(dp(92));
+        changes.setVisibility(View.GONE);changes.setBackground(touch(0xff203c40,7));
+        pad(changes,5,0,5,0);
+        var changesSize=params(wrap,32);
+        changesSize.leftMargin=dp(4);
+        tabBar.addView(changes,changesSize);
         TextView search=toolbar("搜索当前文件或整个工程","search",LILAC,v->a.findText());
         consoleTab=toolbar("控制台","terminal",MUTED,v->a.openConsole());
         undo=toolbar("撤销","undo",MUTED,v->editHistory(false));
@@ -174,6 +195,7 @@ final class StudioUi {
         for(TextView item:List.of(search,consoleTab,undo,redo,save))tabBar.addView(item,params(40,40));
         right.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
             if(r-l==or-ol)return;
+            if(a.operator!=null)showChanges(a.operator.preview());
             boolean compact=r-l<dp(265);
             output.setVisibility(compact?View.GONE:View.VISIBLE);
             moreLog.setText(compact?"清空":"清空日志");
@@ -189,8 +211,12 @@ final class StudioUi {
                 pad(item,(width-19)/2,0,0,0);
             }
         });
+        buffer=new FrameLayout(a);
+        right.addView(buffer,weight(false,1));
         editor=new CodeEditor(a);
-        right.addView(editor,weight(false,1));
+        buffer.addView(editor,new FrameLayout.LayoutParams(match,match));
+        diff=new FileDiff(this);
+        buffer.addView(diff.root,new FrameLayout.LayoutParams(match,match));
         right.addView(info,params(match,39));
         right.addView(terminal,weight(false,1));
 
@@ -199,7 +225,7 @@ final class StudioUi {
         nav("工程","project",v->a.projects());
         nav("示例","samples",v->a.samples());
         code=nav("代码","code",v->a.showCode());
-        nav("AI","ai",v->a.ai());
+        nav("AI 对话","ai",v->a.ai());
         main.addView(tools,params(match,58));
         showPage(Page.CODE,null);
         fullRun=new RunButton(a);fullRun.setTextColor(MINT);fullRun.setGravity(Gravity.CENTER);fullRun.setOnClickListener(v->a.playback());
@@ -305,7 +331,7 @@ final class StudioUi {
             button.setAlpha(enabled?1f:.55f);
         }
     }
-    private TextView toolbar(String label,String icon,int color,View.OnClickListener click){
+    TextView toolbar(String label,String icon,int color,View.OnClickListener click){
         TextView t=action(label,color,"",click);
         t.setText("");t.setTooltipText(label);
         Glyph glyph=new Glyph(icon,color);
@@ -329,12 +355,15 @@ final class StudioUi {
         return t;
     }
     boolean onPage(Page id){return page==id;}
+    Page currentPage(){return page;}
     void showPage(Page id,View pane){
         if(id!=Page.CODE)explorer.close();
         if(pages.getChildCount()>1)pages.removeViewAt(1);
         page=id;
+        // All tabs share the same monitor, including its surface and collapse state.
         workspace.setVisibility(id==Page.CODE?View.VISIBLE:View.GONE);
         if(pane!=null)pages.addView(pane,new FrameLayout.LayoutParams(match,match));
+        if(a.operator!=null)a.operator.pageChanged();
         for(int i=0;i<tools.getChildCount();i++){
             TextView item=(TextView)tools.getChildAt(i);
             boolean active=i==id.ordinal();
@@ -372,11 +401,14 @@ final class StudioUi {
         tools.setVisibility(full||(ime&&wide)?View.GONE:View.VISIBLE);
     }
     void layout(){
+        layout(root.getWidth(),root.getHeight());
+    }
+    void layout(int windowWidth,int windowHeight){
         // The resizable 2D window may have a different aspect from the physical display.
         var config=a.getResources().getConfiguration();
-        wide=root.getHeight()>0?root.getWidth()>root.getHeight():config.orientation==Configuration.ORIENTATION_LANDSCAPE;
+        wide=windowHeight>0?windowWidth>windowHeight:config.orientation==Configuration.ORIENTATION_LANDSCAPE;
         boolean hide=collapsed&&!full;
-        int usable=root.getWidth()-main.getPaddingLeft()-main.getPaddingRight();
+        int usable=windowWidth-main.getPaddingLeft()-main.getPaddingRight();
         int width=usable>0?Math.round(usable/a.getResources().getDisplayMetrics().density):config.screenWidthDp;
         boolean split=wide&&width>=560;
         navigation(split);
@@ -404,7 +436,7 @@ final class StudioUi {
         if(full)positionFullControls();
         fullStop.setVisibility(full&&stop.isEnabled()?View.VISIBLE:View.GONE);
         exit.setVisibility(full?View.VISIBLE:View.GONE);
-        pages.setVisibility(full?View.GONE:View.VISIBLE);
+        pageColumn.setVisibility(full?View.GONE:View.VISIBLE);
         expand.setVisibility(hasGraphics()&&!hide?View.VISIBLE:View.GONE);
         collapse.setText(hide?"展开":"收起");
         collapse.setContentDescription(hide?"展开视窗":"收起视窗");
@@ -412,16 +444,16 @@ final class StudioUi {
         stdin.setVisibility(hasGraphics()?View.GONE:View.VISIBLE);
         collapse.setVisibility(graphics?View.VISIBLE:View.GONE);
         device.setMaxWidth(dp(split&&graphics?Math.max(42,Math.min(103,room-465)):103));
-        code.setStateDescription(consolePage?"返回代码":"编辑代码");
+        code.setStateDescription(consolePage||diff.active()?"返回代码":"编辑代码");
         if(split){
             int available=width-(ime?0:58);
             float left=Math.min(ime?.32f:.41f,1-336f/available);
             monitor.setLayoutParams(hide?params(0,match):weight(true,full?1:left));
-            pages.setLayoutParams(weight(true,hide?1:1-left));
+            pageColumn.setLayoutParams(weight(true,hide?1:1-left));
         }else{
             float amount=full?1f:ime?.26f:wide?.35f:.415f;
             monitor.setLayoutParams(hide?params(match,38):weight(false,amount));
-            pages.setLayoutParams(weight(false,hide?1:1-amount));
+            pageColumn.setLayoutParams(weight(false,hide?1:1-amount));
         }
         explorer.resize();
     }
@@ -501,26 +533,45 @@ final class StudioUi {
     void highlight(Project p,String active,boolean dirty){
         activeFile=active;
         labelProject(p,dirty);
-        activeTab.setTooltipText(active);
         explorer.highlight(active);
         editor.setContentDescription("编辑 "+active);
         setConsolePage(false);
     }
+    private void cycleFileMode(){
+        if(consolePage||diff.active()&&diff.split){setConsolePage(false);return;}
+        if(diff.active()){diff.stack();updateFileMode();return;}
+        a.hideKeyboard();
+        a.showFileDiff(false);
+    }
     void setConsolePage(boolean show){
+        if(diff.active())diff.close();
         consolePage=show;
-        code.setStateDescription(show?"返回代码":"编辑代码");
-        editor.setVisibility(show?View.GONE:View.VISIBLE);
+        buffer.setVisibility(show?View.GONE:View.VISIBLE);
         info.setVisibility(show?View.VISIBLE:View.GONE);
         terminal.setVisibility(show?View.VISIBLE:View.GONE);
-        for(TextView item:List.of(undo,redo)){
-            item.setEnabled(!show);
-            item.setAlpha(show?.35f:1);
-        }
+        updateFileMode();
         updateConsoleTab();
-        activeTab.setSelected(!show);
-        activeTab.setTextColor(show?MUTED:LILAC);
-        activeTab.setBackground(touch(show?Color.TRANSPARENT:0xff202b40,6));
         if(show)terminal.post(()->terminal.scrollTo(0,console.getHeight()));
+    }
+    void updateFileMode(){
+        boolean compare=diff.active(),editing=!consolePage&&!compare;
+        editor.setVisibility(compare?View.INVISIBLE:View.VISIBLE);
+        code.setStateDescription(editing?"编辑代码":"返回代码");
+        for(TextView item:List.of(undo,redo)){
+            item.setEnabled(editing);
+            item.setAlpha(editing?1:.35f);
+        }
+        if(a.operator!=null)showChanges(a.operator.preview());
+        int tint=consolePage?MUTED:compare?MINT:LILAC;
+        String action=editing?"查看未保存的内联差异":compare&&!diff.split?"上下对比":"返回编辑";
+        activeTab.setSelected(!consolePage);
+        activeTab.setTextColor(tint);
+        activeTab.setBackground(touch(consolePage?Color.TRANSPARENT:compare?0xff193839:0xff202b40,6));
+        activeTab.setStateDescription(action);
+        activeTab.setTooltipText(activeFile+" · "+action);
+        var icon=new Glyph(editing?"diff":compare&&!diff.split?"stack":"code",tint);
+        icon.setBounds(0,0,dp(15),dp(15));
+        activeTab.setCompoundDrawables(null,null,icon,null);
     }
     private void updateConsoleTab(){
         consoleTab.setSelected(consolePage);
@@ -759,6 +810,14 @@ final class StudioUi {
                     if(type.equals("left"))c.rotate(180,12,12);
                     if(type.equals("down"))c.rotate(90,12,12);
                     p.moveTo(9,6);p.lineTo(15,12);p.lineTo(9,18);c.drawPath(p,ink);
+                }
+                case "diff" -> {
+                    c.drawLine(6,7,18,7,ink);c.drawLine(12,2,12,12,ink);
+                    c.drawLine(6,19,18,19,ink);
+                }
+                case "stack" -> {
+                    c.drawRoundRect(3,3,21,10,2,2,ink);
+                    c.drawRoundRect(3,14,21,21,2,2,ink);
                 }
                 case "plus" -> {c.drawLine(5,12,19,12,ink);c.drawLine(12,5,12,19,ink);}
                 case "pic" -> {

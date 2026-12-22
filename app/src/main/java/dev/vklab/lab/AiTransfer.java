@@ -4,10 +4,10 @@ import android.os.SystemClock;
 import java.io.IOException;
 import java.util.Locale;
 import java.util.function.BooleanSupplier;
-import dev.vklab.lab.ChatGptResponses.Stage;
+import dev.vklab.lab.ModelProvider.Stage;
 
 /** One local transfer. The worker publishes numbers, never output text or credentials. */
-final class AiTransfer implements ChatGptResponses.Observer {
+final class AiTransfer implements ModelProvider.Observer {
     private final long started=SystemClock.elapsedRealtime();
     private final BooleanSupplier online;
     private volatile Stage stage=Stage.PREPARING;
@@ -50,7 +50,7 @@ final class AiTransfer implements ChatGptResponses.Observer {
         long s=Math.max(0,millis/1000);
         return s<60?s+" 秒":String.format(Locale.ROOT,"%d 分 %02d 秒",s/60,s%60);
     }
-    private String label(Stage step){
+    static String label(Stage step){
         return switch(step){
             case PREPARING -> "准备请求";
             case OFFLINE -> "等待联网，尚未提交";

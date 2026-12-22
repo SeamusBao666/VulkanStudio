@@ -1,0 +1,710 @@
+package dev.vklab.lab;
+
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.os.*;
+import android.view.MotionEvent;
+import android.widget.EditText;
+import org.json.*;
+import java.io.*;
+import java.util.*;
+import java.util.function.Consumer;
+import static dev.vklab.lab.Protocol.obj;
+import static dev.vklab.lab.StudioActions.clip;
+
+/** A foreground grant belongs to a single Session object. The main thread is the
+ * only writer. A cancelled or stale network/PixelCopy result cannot start work. */
+final class StudioOperator {
+    static final int SPEECH=47,MAX_STEPS=20;
+    private static final int MAX_RUNS=5;
+    private final StudioActivity a;
+    private final StudioUi ui;
+    private final Assistant assistant;
+    private final DeviceRunner runner;
+    private final OperatorPanel panel;
+    private final Handler main=new Handler(Looper.getMainLooper());
+    private Session current;
+    private Snapshot undo,after;
+    private final TaskChanges emptyPreview=new TaskChanges();
+    private TaskChanges preview=emptyPreview;
+    private String previewProject;
+    TaskChanges preview(){return previewProject!=null&&previewProject.equals(a.projectName())?preview:emptyPreview;}
+    void forgetPreview(){previewProject=null;preview=emptyPreview;ui.showChanges(preview);}
+    void manualEdit(String path){if(!preserveEditor())preview().manual(List.of(path));}
+    record Grant(boolean library,boolean speak){}
+    record Snapshot(Project project,String tab,String input,int fps){}
+    interface Planner {
+        String next(JSONObject request,Bitmap image)throws Exception;
+        default void close(){}
+        default void completed(String answer){}
+        default void completed(String instructions,String answer,JSONArray dialogue){completed(answer);}
+    }
+
+    StudioOperator(StudioActivity a,StudioUi ui,Assistant assistant,DeviceRunner runner){
+        this.a=a;this.ui=ui;this.assistant=assistant;this.runner=runner;
+        panel=new OperatorPanel(a,ui);
+    }
+    boolean active(){return current!=null;}
+    boolean canRun(){return active()&&a.foreground();}
+    boolean remote(){return active()&&current.planner==null;}
+    void dictate(EditText target){panel.dictate(target);}
+    void dictated(int code,Intent data){panel.dictated(code,data);}
+    boolean chatting(){return active()&&!remote();}
+    boolean waiting(){return chatting()&&current.question!=null;}
+    boolean preserveEditor(){return chatting()&&current.applying;}
+    void pageChanged(){panel.pageChanged();}
+    void pause(){panel.stopSpeaking();}
+    void confirmStop(){panel.confirmStop();}
+    boolean add(String prompt){
+        if(!chatting()||!a.foreground()||prompt.isBlank())return false;
+        if(current.instructions().length()+prompt.length()>12000){
+            a.hint("本轮补充内容已达上限，请在完成后继续发送");return false;
+        }
+        boolean answer=waiting();
+        current.dialogue.put(obj("user",prompt));
+        current.updates.add(answer?"回答「"+clip(current.question,300)+"」："+prompt:prompt);
+        current.revision++;
+        current.memory.userUpdate();
+        current.question=null;
+        assistant.codex.supplement(prompt,answer);
+        if(answer){
+            current.progress("已收到回答");
+            current.deliver("ask_user",obj("answer",prompt),null);
+        }
+        return true;
+    }
+    void interrupt(String reason){
+        if(current!=null)current.finish(reason,false,false);
+        if(!a.foreground())panel.stopSpeaking();
+    }
+    void destroy(){
+        interrupt("已结束");main.removeCallbacksAndMessages(null);panel.destroy();
+    }
+    boolean canUndo(){
+        return !active()&&undo!=null&&after.input().equals(a.standardInput())&&after.fps()==a.ratePreference()
+            &&a.unchanged(after.project());
+    }
+    void undo(){
+        if(!canUndo()){a.hint("工作区已修改，未覆盖手动操作");return;}
+        Snapshot old=undo;
+        if(!a.backup())return;
+        a.loadDraft(old.project());a.setInput(old.input());a.setRate(old.fps());
+        a.select(old.tab());a.persist();
+        undo=null;after=null;panel.hide();a.hint("已恢复任务前的草稿");
+    }
+
+    void request(String prompt,ModelProvider.Factory provider,ModelProvider.Selection choice,Bitmap image,Runnable accepted){
+        if(active()||assistant.busy()||assistant.connected()||AiRequestService.available())return;
+        Project base=a.current().copy();
+        panel.authorize(false,prompt,grant->{
+            if(!a.foreground()||!a.unchanged(base)){a.hint("工作区已变化，请重新发出指令");return;}
+            var planner=new ChatPlanner(provider,choice);
+            if(begin(prompt,grant,planner,image))accepted.run();else planner.close();
+        });
+    }
+    void requestExternal(){
+        int epoch=assistant.grantEpoch();
+        panel.authorize(true,"",grant->{
+            if(assistant.canRead()&&epoch==assistant.grantEpoch())begin("外部 AI",grant,null,null);
+        });
+    }
+    void external(String command,LocalBridge.Reply reply){
+        if(!remote()){reply.error("请在「MCP → 管理连接」菜单中允许外部 AI 操作");return;}
+        if(current.reply!=null){reply.error("上一条指令尚未完成");return;}
+        if(!a.projectName().equals(current.expected.name)){reply.error("请先返回原工程");return;}
+        current.observeChanges();
+        current.reply=reply;
+        current.command(command);
+    }
+
+    // The network boundary is replaceable by the Android instrumentation runner.
+    boolean begin(String prompt,Grant grant,Planner planner,Bitmap image){
+        if(active()||!a.foreground()||assistant.busy()||AiRequestService.available()||
+                (planner!=null&&assistant.connected())||runner.inXr()){
+            a.hint("请先结束其他请求、连接或 VR 窗口");return false;
+        }
+        a.hideKeyboard();
+        panel.stopSpeaking();
+        if(ui.full)a.full(false);
+        if(planner==null)a.codePage();else a.ai();
+        Session session=new Session(prompt,grant,planner);
+        current=session;
+        main.postDelayed(()->session.finish("已到 15 分钟上限，已保留当前进度",false),session,900000);
+        if(planner==null)session.progress("外部 AI 已连接");
+        else{
+            assistant.codex.started(prompt);
+            session.start(image);
+        }
+        session.tick();
+        return true;
+    }
+
+    static final class Usage {
+        private int posts,reported;
+        private long input,cache,output;
+        synchronized void post(){posts++;}
+        synchronized void record(long in,long cached,long out){
+            input+=in;output+=out;cache+=Math.max(0,cached);reported++;
+        }
+        synchronized String label(){
+            return posts+" 次请求"+(reported==0?" · 未返回 Token 统计":
+                (reported<posts?" · 部分统计":"")+" · 输入 "+input+(cache>0?"（缓存 "+cache+"）":"")+" · 输出 "+output+" Token");
+        }
+    }
+
+    final class ChatPlanner implements Planner {
+        private final AiHistory history=new AiHistory(a);
+        private final Usage usage=new Usage();
+        private final ModelProvider connection;
+        private final ModelProvider.Observer observer=new ModelProvider.Observer(){
+            @Override public void stage(ModelProvider.Stage next){stage=next;}
+            @Override public void beforePost(){usage.post();}
+            @Override public void usage(long in,long cached,long out){usage.record(in,cached,out);}
+            @Override public void output(int count){stage=ModelProvider.Stage.OUTPUT;}
+            @Override public void delta(String part){
+                if(closed||!stream.append(part))return;
+                long now=SystemClock.uptimeMillis();
+                if(lastUpdate!=0&&now-lastUpdate<50)return;
+                lastUpdate=now;
+                String text=stream.value();
+                Thread source=Thread.currentThread();
+                main.post(()->{
+                    if(current!=null&&current.worker==source&&current.sent==current.revision)
+                        assistant.codex.partial(text);
+                });
+            }
+        };
+        private StreamMessage stream;
+        private volatile ModelProvider.Stage stage;
+        private long lastUpdate;
+        private final ModelProvider.Selection selection;
+        private final String conversation,origin;
+        private JSONArray rows;
+        private int sentChars;
+        private String scope;
+        private volatile boolean closed;
+        ChatPlanner(ModelProvider.Factory provider,ModelProvider.Selection choice){
+            connection=provider.open(observer);
+            selection=choice;scope=origin=a.current().key();conversation=history.begin(origin);
+        }
+        public String next(JSONObject request,Bitmap image)throws Exception{
+            stage=ModelProvider.Stage.PREPARING;
+            stream=new StreamMessage();lastUpdate=0;
+            if(rows==null)rows=AiRequestService.DISK.submit(()->history.turns(conversation)).get();
+            if(rows.length()>0&&scope.equals(origin)){
+                int limit=request.getJSONArray("steps").length()==0?1200:640;
+                var brief=AiHistory.context(rows,0,"",limit);
+                request.put("history",brief.getJSONArray("history"));
+                if(brief.has("next"))request.put("olderOffset",brief.getInt("next"));
+            }
+            String data=AiScreenshot.dataUrl(image);
+            if(closed)throw new IOException("已取消");
+            String text=request.toString();
+            sentChars+=text.length()+StudioActions.GUIDE.length();
+            if(text.length()>48000||sentChars>160000)throw new IOException("已达到本轮上下文预算，保留进度，可继续对话");
+            String tools=StudioActions.catalog(false).toString();
+            try{return connection.complete(new ModelProvider.Request(StudioActions.GUIDE,text,data,selection,tools));}
+            catch(ModelProvider.Failure e){
+                // NO_VISION is only valid before submission. Explicit attachments stay mandatory.
+                if(e.reason!=ModelProvider.Reason.NO_VISION||data==null||request.getJSONArray("steps").length()==0)throw e;
+                request.put("imageAttached",false).put("imageUnavailable","模型只支持文本，按日志判断，不能声称已看图");
+                return connection.complete(new ModelProvider.Request(StudioActions.GUIDE,request.toString(),null,selection,tools));
+            }
+        }
+        public void close(){closed=true;connection.close();}
+        String stats(){return usage.label();}
+        void save(String prompt,String answer,JSONArray dialogue,boolean interrupted,JSONArray changes){
+            String target=scope.equals(origin)?conversation:history.begin(scope);
+            String stats=usage.label();
+            if(!conversation.isEmpty()&&!target.isEmpty())AiRequestService.DISK.execute(()->{
+                try{history.append(target,prompt,answer,dialogue,interrupted,stats,changes);}
+                catch(Exception e){main.post(()->{if(!a.isDestroyed())a.hint("任务已完成，未能保存历史");});}
+            });
+        }
+    }
+
+    private final class Session {
+        final String prompt;
+        final Grant grant;
+        final Planner planner;
+        final StudioActions actions;
+        Snapshot before;
+        int revision,sent,answered;
+        boolean applying;
+        final List<String> updates=new ArrayList<>();
+        final JSONArray dialogue=new JSONArray();
+        final Set<String> manual=new LinkedHashSet<>(),reread=new HashSet<>();
+        final long startTime=SystemClock.elapsedRealtime();
+        String title="";
+        String question;
+        final OperatorContext memory=new OperatorContext();
+        android.app.AlertDialog confirmation;
+        boolean quota;
+        boolean progressed;
+        boolean gestureDown;
+        Object gestureRun;
+        long gestureTime;
+        Project expected;
+        String expectedInput;
+        int expectedFps;
+        Snapshot capture(Project project){
+            expected=project;
+            expectedInput=a.standardInput();
+            expectedFps=a.ratePreference();
+            return new Snapshot(project,a.activePath(),expectedInput,expectedFps);
+        }
+        LocalBridge.Reply reply;
+        Thread worker;
+        int count,runs,bad;
+        Object ownRun;
+        Bitmap initialFrame;
+        final TaskChanges changes=new TaskChanges();
+        int imageCount;
+        JSONObject lastCommand;
+        Session(String prompt,Grant grant,Planner planner){
+            this.prompt=prompt;this.grant=grant;this.planner=planner;
+            dialogue.put(obj("user",prompt));
+            actions=new StudioActions(a,ui,runner,grant.library());
+            before=capture(a.current().copy());
+        }
+        String instructions(){
+            return updates.isEmpty()?prompt:prompt+"\n补充："+String.join("\n补充：",updates);
+        }
+        void start(Bitmap image){ask(image);}
+        void sendFrame(Bitmap frame,String source){
+            if(frame==null){failed("frame","当前没有可读取的视口画面");return;}
+            assistant.codex.step("已附上"+source+"  ·  "+frame.getWidth()+" × "+frame.getHeight());
+            deliver("frame",obj("imageAttached",true,"source",source),frame);
+        }
+        boolean valid(){
+            if(current!=this)return false;
+            if(planner==null&&(!a.foreground()||reply!=null&&!reply.active())){
+                finish("外部连接已关闭",false);return false;
+            }
+            return true;
+        }
+        // Wait only at an action boundary. Browsing and editing are independent of the HTTP request.
+        void advance(Runnable action){
+            if(!valid())return;
+            if(!a.foreground()||!a.projectName().equals(expected.name)){
+                progress(!a.foreground()?"等待回到前台":"等待返回「"+expected.name+"」");
+                later(action,350);return;
+            }
+            action.run();
+        }
+        void observeChanges(){
+            if(a.unchanged(expected)&&expectedInput.equals(a.standardInput())&&expectedFps==a.ratePreference())return;
+            Project latest=a.current().copy();
+            Set<String> paths=new LinkedHashSet<>(latest.files.keySet());
+            paths.addAll(expected.files.keySet());
+            paths.removeIf(path->Objects.equals(expected.files.get(path),latest.files.get(path)));
+            manual.addAll(paths);
+            changes.manual(paths);
+            reread.removeAll(paths);
+            if(!expectedInput.equals(a.standardInput()))paths.add("标准输入");
+            if(expectedFps!=a.ratePreference())paths.add("帧率");
+            memory.invalidate();
+            initialFrame=null;
+            before=capture(latest);
+            actions.backed=actions.changed=false;
+            if(planner!=null)assistant.codex.step("已同步手动修改  "+clip(String.join("、",paths),90));
+        }
+        void later(Runnable action,long delay){
+            main.postDelayed(()->advance(action),this,delay);
+        }
+        void progress(String label){
+            title=label;
+            render();
+        }
+        void render(){
+            String phase=title;
+            ModelProvider.Stage stage=planner instanceof ChatPlanner chat?chat.stage:null;
+            if(worker!=null&&stage!=null&&a.foreground()
+                    &&a.projectName().equals(expected.name)){
+                phase=sent!=revision?"已收到补充，等待本次回复结束":"第 "+count+" 步 · "+AiTransfer.label(stage);
+            }
+            String status=phase+" · "+AiTransfer.duration(SystemClock.elapsedRealtime()-startTime);
+            panel.progress(status);
+            if(planner!=null)assistant.codex.running(status);
+        }
+        void tick(){
+            if(current!=this)return;
+            render();
+            main.postDelayed(this::tick,this,1000);
+        }
+        void finish(String message,boolean ok){finish(message,ok,true);}
+        void finish(String message,boolean ok,boolean show){
+            if(current!=this)return;
+            current=null;
+            main.removeCallbacksAndMessages(this);
+            if(worker!=null)worker.interrupt();
+            if(confirmation!=null)confirmation.dismiss();
+            cancelGesture();
+            String stats="";
+            boolean interrupted=!ok&&progressed;
+            if(planner!=null){
+                planner.close();
+                if(planner instanceof ChatPlanner chat){
+                    stats=chat.stats();
+                    if(interrupted)message="任务已中断 · "+message+memory.checkpoint();
+                    if(ok||interrupted)chat.save(instructions(),message,dialogue,interrupted,changes.archive());
+                }else if(ok)planner.completed(instructions(),message,dialogue);
+            }
+            if(!ok&&ownRun!=null&&runner.runToken()==ownRun)a.stop();
+            if(reply!=null&&reply.active())reply.json(obj("status",ok?"ok":"error","message",message));
+            reply=null;
+            if(actions.changed){
+                undo=before;after=new Snapshot(expected,a.activePath(),expectedInput,expectedFps);
+            }else{undo=null;after=null;}
+            changes.seal();
+            if(planner!=null)assistant.codex.finished(message,ok,stats,quota,interrupted,changes);
+            panel.result(message,ok,grant.speak(),show&&planner!=null);
+        }
+        void ask(Bitmap image){
+            if(!valid())return;
+            if(count>=MAX_STEPS){finish("已到 20 步上限，保留当前进度",false);return;}
+            if(image!=null&&++imageCount>6){finish("本轮已发送 6 张图片，保留进度，可继续对话",false);return;}
+            observeChanges();
+            if(planner instanceof ChatPlanner chat)chat.scope=expected.key();
+            sent=revision;
+            progress("第 "+(++count)+" 步 · 正在思考");
+            JSONObject packet=obj("task",prompt,"updates",new JSONArray(updates),"answeredUpdates",answered,"manualChanges",new JSONArray(manual),
+                "frameAvailable",initialFrame!=null||ui.graphics&&!ui.collapsed&&runner.hasFrame(),"imageAttached",image!=null,
+                "state",actions.state(),"remaining",MAX_STEPS-count+1,
+                "runsRemaining",MAX_RUNS-runs,"steps",memory.packet());
+            if(!changes.empty())try{packet.put("changes",changes.summary());}catch(JSONException impossible){throw new IllegalStateException(impossible);}
+            worker=new Thread(()->{
+                try{
+                    String raw=planner.next(packet,image);
+                    if(planner instanceof ChatPlanner chat)chat.stage=null;
+                    main.post(()->advance(()->{
+                        worker=null;
+                        if(sent!=revision){later(()->ask(image),250);return;}
+                        command(raw);
+                    }));
+                }catch(Exception e){
+                    main.post(()->advance(()->{
+                        worker=null;
+                        // Even if a supplement arrived, a rejected request is never auto-retried.
+                        quota=e instanceof ModelProvider.Failure f&&f.reason==ModelProvider.Reason.QUOTA;
+                        String why=e instanceof IOException&&e.getMessage()!=null?clip(e.getMessage(),280):"未能取得模型回复";
+                        finish(why,false);
+                    }));
+                }
+            },"Studio-Operator");
+            worker.start();
+        }
+        void command(String raw){
+            if(!valid())return;
+            lastCommand=null;
+            if(planner==null&&++count>100){finish("任务已到操作上限",false);return;}
+            JSONObject c;
+            try{c=StudioActions.parse(raw);}
+            catch(Exception invalid){
+                if(planner!=null)assistant.codex.partial("");
+                failed("parse","请按协议返回单个有效 JSON 指令，检查 action、参数名称和类型");return;
+            }
+            String op=c.optString("action");
+            boolean responding=answered<sent;
+            answered=sent;
+            lastCommand=OperatorContext.command(c);
+            String path=c.optString("path");
+            String detail=label(op)+"  "+clip(c.optString("path",c.optString("name",c.optString("sample",c.optString("target")))),80);
+            if(planner!=null){
+                observeChanges();
+                assistant.codex.partial("");
+                if(!op.equals("done")&&!op.equals("ask_user")){
+                    String update=clip(c.optString("message").strip(),12000);
+                    assistant.codex.reply(update);
+                    if(responding&&!update.isEmpty())dialogue.put(obj("assistant",update));
+                    assistant.codex.step(count+"   "+detail);
+                }
+            }
+            progress("第 "+count+" 步 · "+label(op));
+            try{
+                if(planner!=null){
+                    String warning=actions.confirmation(c);
+                    if(warning!=null){
+                        Project base=a.current().copy();
+                        progress("等待你确认");
+                        confirmation=new android.app.AlertDialog.Builder(a).setTitle("确认 AI 操作")
+                            .setMessage(warning)
+                            .setPositiveButton("确认操作",(d,i)->{
+                                if(current!=this)return;
+                                if(!a.foreground()||sent!=revision||!a.unchanged(base)){
+                                    failed(op,"操作已失效，请重新检查工程");return;
+                                }
+                                execute(c);
+                            }).setNegativeButton("取消操作",(d,i)->decline())
+                            .setOnCancelListener(d->decline()).show();
+                        return;
+                    }
+                }else if(StudioActions.internalOnly(c))throw new IOException("仅限内置对话");
+                execute(c);
+            }catch(Exception e){failed(op,Objects.toString(e.getMessage(),"操作失败"));}
+        }
+        void decline(){if(current==this)finish("你取消了操作，保留此前的进度",false);}
+        void execute(JSONObject c){
+            String op=c.optString("action"),path=c.optString("path");
+            try{
+                if((op.equals("undo")||op.equals("redo"))&&manual.contains(a.activePath()))
+                    throw new IOException("用户已修改当前文件，请先 read 并用 edit 局部修改");
+                if(Set.of("edit","write","remove","move").contains(op)&&!(op.equals("edit")&&reread.contains(path))&&
+                        manual.stream().anyMatch(p->p.equals(path)||p.startsWith(path+"/")))
+                    throw new IOException("用户已修改 "+path+"，请先 read 最新文件，再用 edit 局部修改");
+                if(c.has("then")&&(planner==null||runs>=MAX_RUNS))throw new IOException("无法同时试跑");
+                switch(op){
+                    case "ask_user" -> {
+                        if(planner==null)throw new IOException("仅内置对话可提问");
+                        if(count>=MAX_STEPS)throw new IOException("已到任务步数上限");
+                        String text=clip(c.optString("message").strip(),2000);
+                        if(text.isEmpty())throw new IOException("请提供问题");
+                        var choices=new LinkedHashSet<String>();
+                        for(int i=1;i<=3;i++){
+                            String value=c.optString("option"+i).strip();
+                            if(!value.isEmpty()&&value.length()<=120)choices.add(value);
+                        }
+                        question=text;
+                        dialogue.put(obj("assistant",text));
+                        assistant.codex.question(text,List.copyOf(choices));
+                        progress("等待你回复");
+                    }
+                    case "frame" -> {
+                        if(planner==null)throw new IOException("请使用 screenshot");
+                        if(initialFrame!=null&&!runner.active())sendFrame(initialFrame,"最近试跑的画面");
+                        else a.currentFrame(frame->advance(()->sendFrame(frame,"最近的视口画面")));
+                    }
+                    case "recall" -> {
+                        if(!(planner instanceof ChatPlanner chat)||!chat.scope.equals(chat.origin))
+                            throw new IOException("当前工程没有可查的本轮历史");
+                        deliver(op,AiHistory.context(chat.rows,c.optInt("offset"),clip(c.optString("text"),120),3000),null);
+                    }
+                    case "diff" -> {
+                        TaskChanges source=changes;
+                        if(changes.empty()&&planner instanceof ChatPlanner chat&&chat.scope.equals(chat.origin)){
+                            for(int i=chat.rows.length()-1;i>=0&&source.empty();i--)
+                                source=TaskChanges.from(chat.rows.getJSONObject(i).optJSONArray("changes"));
+                        }
+                        deliver(op,source.diff(path,c.optInt("offset")),null);
+                    }
+                    case "image" -> {
+                        if(!Project.imageFile(path)||!expected.files.containsKey(path))throw new IOException("请选择工程图片");
+                        String data=expected.files.get(path);
+                        var bitmap=ProjectStorage.thumbnail(data,ProjectStorage.bounds(path,data),800);
+                        if(bitmap==null)throw new IOException("无法预览");
+                        deliver(op,obj("path",path,"imageAttached",true),bitmap);
+                    }
+                    case "done" -> {
+                        String message=c.getString("message").strip();
+                        if(message.isEmpty())throw new IOException("请总结结果");
+                        finish(clip(message,12000),true);
+                    }
+                    case "handoff" -> {
+                        Runnable open=actions.handoff(c);
+                        finish("已打开操作界面，请在应用中继续。",true,false);
+                        panel.hide();open.run();
+                    }
+                    case "run","play" -> startRun(c);
+                    case "tap" -> gesture(c,ok->deliver(op,obj("sent",ok),null));
+                    case "vr" -> {
+                        if(planner!=null||!ui.xrAvailable)throw new IOException("需要外部操作授权与 OpenXR 设备");
+                        deliver(op,obj("requested",true),null);a.runVr();
+                    }
+                    case "projects","capabilities" -> lookup(c);
+                    default -> {
+                        JSONObject result;
+                        applying=true;
+                        try{result=actions.execute(c);}finally{applying=false;}
+                        boolean switched=(!op.equals("save")&&!expected.name.equals(a.projectName()))||
+                            Set.of("new","sample","open","restore","discard").contains(op);
+                        Project next=a.current().copy();
+                        if(switched){
+                            manual.clear();reread.clear();memory.switchProject();changes.clear();initialFrame=null;
+                        }else if(!a.unchanged(expected)){
+                            initialFrame=null;
+                            changes.record(expected,next);
+                            memory.changed(path.isEmpty()?a.activePath():path);
+                        }
+                        if(op.equals("read")&&result.optInt("offset")==0&&result.optInt("next")==result.optInt("length"))
+                            manual.remove(path);
+                        if(op.equals("read"))reread.add(path);
+                        capture(next);
+                        if(switched||!changes.empty()||changes==preview){
+                            previewProject=next.name;preview=changes;ui.showChanges(preview);
+                        }
+                        if(planner instanceof ChatPlanner chat)chat.scope=expected.key();
+                        if(c.has("then")){
+                            progressed=true;
+                            memory.add(op,lastCommand,result);
+                            lastCommand=obj("action","run");
+                            startRun(obj("action","run","capture",c.optInt("capture",1)));return;
+                        }
+                        if(!op.equals("state")&&planner==null)result.put("state",actions.state());
+                        deliver(op,result,null);
+                    }
+                }
+            }catch(Exception e){
+                failed(op,e instanceof IOException||e instanceof IllegalArgumentException?
+                    Objects.toString(e.getMessage(),"操作失败"):"操作失败，请检查参数或工程");
+            }
+        }
+        void startRun(JSONObject c)throws IOException{
+            if(runs>=MAX_RUNS)throw new IOException("已用完 5 次运行机会");
+            if(assistant.busy())throw new IOException("账号或请求正忙");
+            initialFrame=null;
+            a.runForOperator();ownRun=runner.runToken();runs++;progressed=true;
+            if(planner==null)deliver(c.optString("action"),obj("startedBuild",true),null);
+            else waitForRun(c,0);
+        }
+        void lookup(JSONObject c)throws IOException{
+            String op=c.optString("action");
+            if(op.equals("projects")&&!grant.library())throw new IOException("本次任务没有其他存档访问权限");
+            worker=new Thread(()->{
+                try{
+                    JSONObject result;
+                    if(op.equals("capabilities")){
+                        String all=("xr".equals(c.optString("target"))?OpenXrCapabilities.query(a):StudioActivity.queryCapabilities()).toString();
+                        int offset=Math.min(all.length(),c.optInt("offset"));
+                        String part=clip(all.substring(offset),planner==null?16000:3600);
+                        result=obj("device",part,"next",offset+part.length()<all.length()?offset+part.length()-1:null);
+                    }
+                    else{
+                        JSONArray names=new JSONArray();
+                        File[] files=a.getFilesDir().listFiles(f->f.getName().matches("saved-[a-f0-9]{64}\\.json"));
+                        int offset=c.optInt("offset"),limit=planner==null?128:40;
+                        if(files!=null)Arrays.sort(files);
+                        int n=0;
+                        if(files!=null)for(File f:files){
+                            if(Thread.interrupted()||n>=offset+(long)limit)break;
+                            if(n++<offset)continue;
+                            Project p=Project.load(a,f.getName());
+                            if(p!=null)names.put(p.name);
+                        }
+                        result=obj("projects",names,"next",files!=null&&n<files.length?n:null);
+                    }
+                    main.post(()->advance(()->{worker=null;deliver(op,result,null);}));
+                }catch(Exception e){main.post(()->advance(()->failed(op,"读取失败")));}
+            },"Studio-Lookup");
+            worker.start();
+        }
+        void waitForRun(JSONObject c,long started){
+            if(!valid())return;
+            String op=c.optString("action");
+            if(runner.active()&&runner.runToken()!=ownRun){
+                deliver(op,obj("status","用户启动了另一次运行"),null);return;
+            }
+            if(!runner.active()){
+                JSONObject out=actions.output();
+                if(sent==revision&&op.equals("play")&&"ok".equals(a.report().optString("status"))){
+                    finish("运行完成\n"+clip(out.optString("log"),1600),true);return;
+                }
+                deliver(op,out,null);return;
+            }
+            if(!runner.running()){later(()->waitForRun(c,0),120);return;}
+            if(sent==revision&&op.equals("play")){
+                finish("程序已启动。"+clip(c.optString("message"),1500),true);return;
+            }
+            long now=SystemClock.elapsedRealtime();
+            if(started==0){later(()->waitForRun(c,now),200);return;}
+            if(now-started<(ui.graphics?c.optInt("waitMs",1000):5000)){
+                later(()->waitForRun(c,started),120);return;
+            }
+            if(sent==revision&&c.has("x"))gesture(c,ok->later(()->collect(c,true,ok),400));
+            else collect(c,false,false);
+        }
+        void collect(JSONObject c,boolean attempted,boolean touched){
+            if(!valid())return;
+            if(!runner.active()){deliver("run",actions.output(),null);return;}
+            Consumer<Bitmap> complete=image->advance(()->{
+                if(ownRun!=runner.runToken()){deliver("run",obj("status","运行已切换或结束"),null);return;}
+                JSONObject result=actions.output();
+                boolean stop=runner.running()&&c.optInt("keep")==0;
+                if(stop){initialFrame=image;a.stop();}
+                deliver("run",obj("result",result,"stoppedAfterSample",stop,"imageAttached",image!=null,
+                    "gestureRequested",attempted,"gestureSent",touched),image);
+            });
+            if(c.optInt("capture",1)==0)complete.accept(null);
+            else a.currentFrame(complete);
+        }
+        void cancelGesture(){
+            if(gestureDown&&gestureRun==runner.runToken())runner.previewTouch(MotionEvent.ACTION_CANCEL,0,0,gestureTime);
+            gestureDown=false;
+        }
+        void gesture(JSONObject c,Consumer<Boolean> done){
+            int x=c.optInt("x"),y=c.optInt("y");
+            long down=SystemClock.uptimeMillis();
+            if(!runner.previewTouch(MotionEvent.ACTION_DOWN,x,y,down)){done.accept(false);return;}
+            gestureDown=true;gestureRun=runner.runToken();gestureTime=down;
+            int frames=c.has("endX")?12:1;
+            int duration=c.optInt("durationMs",frames==1?75:288);
+            for(int i=1;i<=frames;i++){
+                int frame=i;
+                later(()->{
+                    if(!gestureDown)return;
+                    if(gestureRun!=runner.runToken()){gestureDown=false;done.accept(false);return;}
+                    int px=x+(c.optInt("endX",x)-x)*frame/frames,py=y+(c.optInt("endY",y)-y)*frame/frames;
+                    boolean sent=runner.previewTouch(frame==frames?MotionEvent.ACTION_UP:MotionEvent.ACTION_MOVE,px,py,down);
+                    if(frame==frames){gestureDown=false;done.accept(sent);}
+                },frame*duration/frames);
+            }
+        }
+        void failed(String op,String why){
+            if(!valid())return;
+            if(planner!=null)assistant.codex.step(clip(why,160));
+            if(planner!=null&&++bad>=3){finish("连续三次指令失败 · "+clip(why,160),false);return;}
+            deliver(op,obj("status","error","error",clip(why,300)),null);
+        }
+        void deliver(String op,JSONObject result,Bitmap image){
+            if(!valid())return;
+            if(!result.has("error"))bad=0;
+            if(planner==null){
+                var pending=reply;reply=null;
+                if(pending!=null&&pending.active())pending.json(result);
+                progress("外部 AI · "+count+" · "+label(op));return;
+            }
+            if(op.equals("run")||op.equals("play")){
+                JSONObject out=result.optJSONObject("result");
+                if(out==null)out=result;
+                JSONObject report=out.optJSONObject("report");
+                String summary=result.optBoolean("stoppedAfterSample")?
+                    (result.optBoolean("imageAttached")?"已取得运行画面":"运行结束，未取得画面"):"试跑结束";
+                if(report!=null){
+                    JSONArray diagnostics=report.optJSONArray("diagnostics");
+                    if(diagnostics!=null&&diagnostics.length()>0){
+                        var item=diagnostics.optJSONObject(0);
+                        if(item!=null)summary=item.optString("file")+" 第 "+item.optInt("line")+" 行  "+clip(item.optString("message"),140);
+                    }else if(report.has("exitCode")){
+                        summary="编译 "+report.optLong("compileMs")+" ms   ·   退出码 "+report.optInt("exitCode");
+                    }
+                }
+                assistant.codex.step(summary);
+            }
+            if(!result.has("error"))progressed=true;
+            if(!memory.add(op,lastCommand,result)){
+                finish("相同操作连续返回相同结果，已停止重复请求。可补充要求后继续",false);return;
+            }
+            later(()->ask(image),120);
+        }
+    }
+
+    private static String label(String action){
+        return switch(action){
+            case "state" -> "查看状态";case "help" -> "查看开发规范";case "list" -> "列出文件";
+            case "read" -> "读取";case "select" -> "定位";case "write" -> "写入";case "edit" -> "替换";
+            case "new" -> "新建";case "sample" -> "打开示例";case "open" -> "打开存档";
+            case "mkdir" -> "创建目录";case "move" -> "移动";case "remove" -> "移除草稿文件";
+            case "projects" -> "查看存档";case "find" -> "查找";case "save" -> "另存";case "clear" -> "清空日志";
+            case "stdin" -> "设置输入";case "fps" -> "调整帧率";case "view" -> "切换视图";
+            case "capabilities" -> "查询设备";case "log" -> "查看输出";
+            case "ask_user" -> "提问";case "frame" -> "查看视口";case "run" -> "编译试跑";case "play" -> "启动";case "tap" -> "预览交互";
+            case "stop" -> "停止";case "pause" -> "暂停";case "resume" -> "继续";case "vr" -> "切换 VR";
+            case "done" -> "提交结果";case "handoff" -> "打开操作界面";case "stat" -> "查看文件信息";
+            case "diff" -> "检查修改";case "image" -> "查看图片";case "recall" -> "查找历史";
+            case "tools" -> "查看操作";case "samples" -> "查看示例";case "tag" -> "管理标签";
+            case "audio" -> "试听音频";case "tree" -> "整理文件树";case "input" -> "查看输入";
+            case "overwrite" -> "更新存档";case "delete_saved" -> "删除存档";case "discard" -> "丢弃草稿";
+            case "restore" -> "恢复工程";case "undo" -> "撤销";case "redo" -> "重做";case "selection" -> "读取选区";
+            default -> action;
+        };
+    }
+}
