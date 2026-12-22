@@ -84,7 +84,7 @@ public final class StudioActivity extends Activity {
             main.removeCallbacks(autosave);main.postDelayed(autosave,900);
         };
         Project draft=Project.load(this,"work.json");
-        if(draft==null)loadCopy("ondevice/cube","纹理立方体");
+        if(draft==null){load(examples.firstCopy());compareWith(null);}
         else loadDraft(draft);
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT,()->{
             if(deviceRunner.inXr())deviceRunner.exitXr();
@@ -328,15 +328,17 @@ public final class StudioActivity extends Activity {
         ui.setConsolePage(true);
     }
     int ratePreference(){return rate;}
+    // The temporary VR override must not affect preferences or undo snapshots.
+    int viewportRate(){return deviceRunner.vrReady()?0:rate;}
     void setRate(int fps){
         if(!RATES.contains(fps))throw new IllegalArgumentException("支持 0、30、60、90、120 FPS");
         rate=fps;
         getPreferences(0).edit().putInt("fps",rate).apply();
-        ui.setRate(rate);
         deviceRunner.rateChanged();
     }
     int targetFps(){
-        if(rate>0)return rate;
+        int target=viewportRate();
+        if(target>0)return target;
         int hz=Math.round(getDisplay().getRefreshRate());
         return hz>0?hz:60;
     }
@@ -350,7 +352,8 @@ public final class StudioActivity extends Activity {
         LinearLayout header=ui.box(true,0);
         ui.pad(header,22,16,18,6);
         header.addView(ui.label("目标帧率 · 屏幕 "+Math.round(getDisplay().getRefreshRate())+" Hz",17,INK,true));
-        TextView note=ui.label("内置动态示例会跟随档位。提交 FPS 统计工程报告的成功呈现次数，实际显示帧率可能更低。",12,MUTED,false);
+        String mode=deviceRunner.vrReady()?"VR 期间平面视窗跟随屏幕，所选档位退出 VR 后生效。":"档位用于平面视窗，工程可以自行控帧。";
+        TextView note=ui.label(mode+"提交 FPS 仅统计平面工程上报的呈现次数。",12,MUTED,false);
         note.setSingleLine(false);ui.pad(note,0,6,0,0);header.addView(note);
         new AlertDialog.Builder(this).setCustomTitle(header)
             .setSingleChoiceItems(labels,RATES.indexOf(rate),(dialog,index)->{
@@ -800,6 +803,10 @@ public final class StudioActivity extends Activity {
         return actions.execute(action);
     }
 
+    @Override protected void onStart(){
+        super.onStart();
+        deviceRunner.editorVisible(true);
+    }
     @Override protected void onResume(){
         super.onResume();
         foreground=true;
@@ -817,6 +824,7 @@ public final class StudioActivity extends Activity {
     }
     @Override protected void onStop(){
         ui.explorer.pauseAudio();
+        deviceRunner.editorVisible(false);
         deviceRunner.visibilityLost();
         super.onStop();
     }

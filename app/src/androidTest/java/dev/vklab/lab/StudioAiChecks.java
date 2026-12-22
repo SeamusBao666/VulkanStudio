@@ -33,7 +33,7 @@ public final class StudioAiChecks extends Instrumentation {
     @Override public void onCreate(Bundle extras){
         super.onCreate(extras);
         String mode=extras==null?null:extras.getString("exercise");
-        if(mode!=null && Set.of("xr-sdk","vr-switch","vr-playback","xr-stick","xr-unavailable","vr-only",
+        if(mode!=null && Set.of("xr-sdk","vr-switch","vr-playback","vr-rate","glb-pinch","xr-stick","xr-unavailable","vr-only",
                 "vr-plain","vr-events","xr","xr-flat","xr-edit").contains(mode))xrExercise=mode;
         confirmationOnly="confirmation".equals(mode);
         operatorOnly="operator".equals(mode);
@@ -732,7 +732,8 @@ public final class StudioAiChecks extends Instrumentation {
             return;
         }
         boolean stick=mode.equals("xr-stick");
-        boolean flat=stick||mode.equals("xr-flat"), edit=mode.equals("xr-edit"), events=mode.startsWith("vr-");
+        boolean pinch=mode.equals("glb-pinch");
+        boolean flat=stick||pinch||mode.equals("xr-flat"), edit=mode.equals("xr-edit"), events=mode.startsWith("vr-");
         boolean only=mode.equals("vr-only"), plain=mode.equals("vr-plain"), unavailable=mode.equals("xr-unavailable");
         Project sample=Project.sample(ctx,"ondevice/openxr","星环立方体").check();
         check(sample.xr()&&sample.graphics(),"dual entry");
@@ -849,7 +850,7 @@ public final class StudioAiChecks extends Instrumentation {
                     """);
             sample.files.put("preview.cpp",cpp);
         }
-        final Project prepared=sample;
+        final Project prepared=pinch?pinchFixture(ctx):sample;
         StudioActivity a=(StudioActivity)startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         StudioUi ui=(StudioUi)field(a,"ui");
         DeviceRunner runner=(DeviceRunner)field(a,"deviceRunner");
@@ -890,6 +891,16 @@ public final class StudioAiChecks extends Instrumentation {
                 verifyVrPlayback(a,ui,runner,prepared);
                 return;
             }
+            if(mode.equals("vr-rate")){
+                verifyVrRate(a,ui,runner);
+                return;
+            }
+            if(pinch){
+                var examples=(Examples)field(a,"examples");
+                Project first=examples.firstCopy();
+                check(first.files.containsKey("assets/dawn.glb")&&examples.preview(first)==R.drawable.glb_preview,
+                    "default ship and cover");
+            }
             if(mode.equals("vr-events")){
                 check(ui.bar.indexOfChild(ui.vr)==ui.bar.indexOfChild(ui.run)+1,"VR after playback");
                 check(ui.expand.getParent()==ui.projectRow&&ui.projectRow.getParent()==
@@ -904,6 +915,29 @@ public final class StudioAiChecks extends Instrumentation {
             runOnMainSync(()->runner.start(prepared,"",r->{}));
             awaitUi(()->ui.console.getText().toString().contains(only?"VR 回调已就绪":events&&!switching?"started once":"vkQueuePresentKHR=0")||!runner.active(),"program start");
             check(runner.running(),"program stopped");
+            if(pinch){
+                var screen=(android.view.View)field(runner,"screen");
+                for(int stage=0;stage<=5;stage++){
+                    if(stage>0){
+                        long start=android.os.SystemClock.uptimeMillis();
+                        stickTouch(screen,start,0,.4f);
+                        stickTouch(screen,start,1,.4f);
+                    }
+                    String marker="Pinch passed "+stage;
+                    awaitUi(()->ui.console.getText().toString().contains(marker)||!runner.active(),marker);
+                    check(runner.running(),marker);
+                    Thread.sleep(180);
+                    saveStick(ctx,runner,"ship-"+stage);
+                }
+                // Only the rings differ between each pair of frozen, equal ship poses.
+                var dir=ctx.getFilesDir().toPath();
+                byte[] held=java.nio.file.Files.readAllBytes(dir.resolve("stick-ship-2.png"));
+                byte[] released=java.nio.file.Files.readAllBytes(dir.resolve("stick-ship-3.png"));
+                check(!Arrays.equals(held,released),"rings hidden on release");
+                check(Arrays.equals(held,java.nio.file.Files.readAllBytes(dir.resolve("stick-ship-4.png"))),"regrip with left hand");
+                check(Arrays.equals(released,java.nio.file.Files.readAllBytes(dir.resolve("stick-ship-5.png"))),"tracking loss hides rings");
+                return;
+            }
             if(switching){
                 android.view.View screen=(android.view.View)field(runner,"screen");
                 Thread.sleep(350);
@@ -1028,6 +1062,81 @@ public final class StudioAiChecks extends Instrumentation {
         }finally{
             runOnMainSync(()->{log[0]=ui.console.getText().toString();runner.reset();a.finish();});
             Bundle info=new Bundle();info.putString("output",log[0]);sendStatus(3,info);
+        }
+    }
+    // Exercise the shipped tracker, orbit, mesh and shaders on a Vulkan AVD.
+    // Each tap advances the simulated joint locations by one stable pose.
+    private Project pinchFixture(Context ctx)throws Exception{
+        Project p=Project.sample(ctx,"ondevice/glb","Pinch");
+        p.files.put("preview.cpp",p.files.get("preview.cpp").replace("\r\n","\n")
+            .replace("#include \"scene.hpp\"","#include \"pinch.hpp\"")
+            .replace("images,false,w.gpu);","images,false,w.gpu,true);")
+            .replace("float h=.55f","float h=.95f")
+            .replace("if(!panel)orbit.drag(points,time);\n                else orbit.id=-1;","""
+                static Hands mock;
+                static PinchOrbit grab;
+                static int stage=0,logged=-1;
+                static XrTime predicted=0;
+                for(auto& p:points)if(p.pressed)++stage;
+                mock.bones.clear();
+                XrHandJointLocationEXT joints[XR_HAND_JOINT_COUNT_EXT]{};
+                auto& thumb=joints[XR_HAND_JOINT_THUMB_TIP_EXT];
+                auto& index=joints[XR_HAND_JOINT_INDEX_TIP_EXT];
+                if(stage!=5)thumb.locationFlags=index.locationFlags=XR_SPACE_LOCATION_POSITION_VALID_BIT;
+                float x=stage<2?0.f:stage==4?-.2f:.08f,y=stage<2?0.f:.06f;
+                float halfGap=(stage==1||stage==4)?.009f:stage==2?.016f:.026f;
+                thumb.pose.position={x-halfGap,y,-.4f};
+                index.pose.position={x+halfGap,y,-.4f};
+                mock.append(stage>=4?0:1,joints);
+                grab.update(mock,Walk{},predicted+=11000000);
+                auto pose=spin.load();
+                float yaw=Angles{}.yaw-(stage>=2?.72f:0.f),pitch=Angles{}.pitch-(stage>=2?.42f:0.f);
+                if((grab.owner>=0)!=(stage==1||stage==2||stage==4) ||
+                    std::abs(pose.yaw-yaw)>.001f || std::abs(pose.pitch-pitch)>.001f)return 8;
+                if(logged!=stage){logged=stage;printf("Pinch passed %d\\n",stage);}
+                camera.eye[3]=0;
+                camera.settings[3]=0;
+                camera.orbit[2]=grab.owner>=0;
+                """));
+        return p.check();
+    }
+    private void verifyVrRate(StudioActivity a,StudioUi ui,DeviceRunner runner)throws Exception{
+        Project p=new Project("Rate","cpp",Map.of("main.cpp","""
+            #include "studio_input.hpp"
+            #include <cstdio>
+            struct ANativeWindow;
+            extern "C" int studio_main(ANativeWindow*){
+                // No sleep or frame callback. A tight loop must still be pausable.
+                unsigned last=0;
+                for(;;){
+                    unsigned fps=studio::target_fps();
+                    if(fps!=last){printf("Viewport rate %u\\n",fps);last=fps;}
+                }
+            }
+            """)).check();
+        int saved=a.ratePreference(),hz=Math.round(a.getDisplay().getRefreshRate());
+        int manual=hz==30?60:30,changed=hz==90?120:90;
+        try{
+            runOnMainSync(()->{a.setRate(manual);runner.start(p,"",r->{});});
+            awaitUi(()->ui.console.getText().toString().contains("Viewport rate "+manual)||!runner.active(),"initial rate");
+            check(runner.running(),"native rate fixture started");
+            runOnMainSync(runner::toggle);
+            awaitUi(runner::paused,"pause tight loop");
+            runOnMainSync(runner::toggle);
+            awaitUi(()->!runner.paused(),"resume tight loop");
+            runOnMainSync(runner::enterXr);
+            awaitUi(()->runner.vrReady()&&a.viewportRate()==0&&a.ratePreference()==manual
+                &&ui.console.getText().toString().contains("Viewport rate "+hz),"follow display in VR");
+            runOnMainSync(()->a.setRate(changed));
+            check(a.viewportRate()==0&&a.targetFps()==hz,"no override while in VR");
+            runOnMainSync(runner::exitXr);
+            awaitUi(()->!runner.inXr()&&a.foreground()&&a.viewportRate()==changed
+                &&ui.console.getText().toString().contains("Viewport rate "+changed),"restore new preference");
+            check(ui.console.getText().toString().split("graphics uid=",-1).length==2,"one renderer");
+        }finally{
+            runOnMainSync(()->a.setRate(saved));
+            // Instrumentation may terminate immediately, before apply() has reached disk.
+            check(a.getPreferences(0).edit().commit(),"flush restored FPS preference");
         }
     }
     private void verifyVrPlayback(StudioActivity a,StudioUi ui,DeviceRunner runner,Project fixture)throws Exception{

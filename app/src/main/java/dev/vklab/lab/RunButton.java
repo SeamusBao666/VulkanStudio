@@ -12,6 +12,7 @@ final class RunButton extends TextView {
     private final Matrix spin=new Matrix();
     private final float dp;
     private int glow;
+    private boolean animate=true;
 
     RunButton(Context context){
         super(context);
@@ -22,8 +23,14 @@ final class RunButton extends TextView {
         stroke.setStrokeWidth(dp*2.5f);
     }
     void setGlow(int color){
+        if(glow==color)return;
         glow=color;
         updateStroke();
+    }
+    void animateGlow(boolean enabled){
+        if(animate==enabled)return;
+        animate=enabled;
+        if(glow!=0)invalidate();
     }
     private void updateStroke(){
         int low=(glow&0xffffff)|0x42000000;
@@ -38,7 +45,7 @@ final class RunButton extends TextView {
     @Override protected void onDraw(Canvas canvas){
         super.onDraw(canvas);
         if(glow==0)return;
-        float phase=(SystemClock.uptimeMillis()%1600L)*360f/1600;
+        float phase=animate?(SystemClock.uptimeMillis()%1600L)*360f/1600:0;
         spin.setRotate(phase,getWidth()/2f,getHeight()/2f);
         stroke.getShader().setLocalMatrix(spin);
         float inset=1.6f*dp,radius=8.5f*dp;
@@ -46,6 +53,6 @@ final class RunButton extends TextView {
         canvas.translate(getScrollX(),getScrollY());
         canvas.drawRoundRect(inset,inset,getWidth()-inset,getHeight()-inset,radius,radius,stroke);
         canvas.restore();
-        postInvalidateDelayed(24);
+        if(animate&&isShown()&&getWindowVisibility()==VISIBLE)postInvalidateDelayed(50);
     }
 }

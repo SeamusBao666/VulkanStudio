@@ -26,11 +26,20 @@ final class Examples {
         }
     }
     private static final String COPY=" · 副本";
+    Project firstCopy(){
+        Item first=items.get(0);
+        return copy(first.stem,first.title);
+    }
     Project copy(String stem,String title){
         String base=title+COPY;
         String name=base;
         for(int i=2;a.getFileStreamPath(Project.key(name)).exists();i++)name=base+" "+i;
-        return Project.sample(a,stem,name);
+        Project p=Project.sample(a,stem,name);
+        // The first preview can reuse the freshly read assets. Keep the map
+        // independent of edits but share the immutable file contents.
+        if(stem.equals("ondevice/glb"))glbFiles=Map.copyOf(p.files);
+        if(stem.equals("ondevice/openxr"))openXrFiles=Map.copyOf(p.files);
+        return p;
     }
     void restore(Project p){
         active=null;

@@ -2,6 +2,7 @@ package dev.vklab.lab;
 
 import android.content.*;
 import android.graphics.*;
+import android.hardware.display.DisplayManager;
 import android.os.*;
 import android.view.*;
 import java.io.File;
@@ -21,6 +22,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
     private final StudioUi ui;
     private final Handler main = new Handler(Looper.getMainLooper());
     private Task current;
+    private boolean editorVisible;
     private Preview screen;
     // A stopped or paused renderer cannot draw for a new aspect ratio. Fit its
     // last frame inside the shared viewport until live rendering resumes.
@@ -91,9 +93,10 @@ final class DeviceRunner implements SurfaceHolder.Callback {
     }
     private Visit visit;
     boolean inXr(){return visit!=null;}
+    boolean vrReady(){return visit!=null && visit.activity!=null;}
     private int vrWindowState(){
         if(!ui.xrAvailable)return 0;
-        return visit!=null && visit.activity!=null ? 2 : 1;
+        return vrReady()?2:1;
     }
     void enterXr(){
         if(inXr() || !host.foreground())return;
@@ -112,6 +115,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
         private Messenger activity;
         private boolean cancelling,replacing;
         private String attachedRun;
+        private long readyAt,editorCpuAtReady;
         void open(){
             ui.vrState(VrState.ENTERING);
             Intent i=new Intent(host,XrRunActivity.class).setAction(Intent.ACTION_MAIN)
@@ -137,6 +141,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             }
             main.removeCallbacks(timeout);
             visit=new Visit();
+            rateChanged();
             visit.open();
         }
         boolean receive(Message m){
@@ -149,11 +154,22 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                 if(visit!=this){leave();closed(null);}
                 else if(cancelling)leave();
                 else {
+                    readyAt=SystemClock.elapsedRealtime();
+                    editorCpuAtReady=android.os.Process.getElapsedCpuTime();
                     ui.vrState(VrState.ACTIVE);
+                    rateChanged();
                     if(current!=null)current.notifyVrWindow();
                     attach();
                 }
-            } else if(m.what==XrRunActivity.CLOSED)closed(m.getData().getString("error"));
+            } else if(m.what==XrRunActivity.CLOSED){
+                // One summary per visit. No frame callbacks, polling or additional IPC.
+                if(visit==this&&readyAt!=0&&m.getData().containsKey("graphicsCpuMs")){
+                    android.util.Log.i("VS","[XR] windowMs="+(SystemClock.elapsedRealtime()-readyAt)
+                        +" editorCpuMs="+(android.os.Process.getElapsedCpuTime()-editorCpuAtReady)
+                        +" graphicsCpuMs="+m.getData().getLong("graphicsCpuMs"));
+                }
+                closed(m.getData().getString("error"));
+            }
             return true;
         }
         void leave(){
@@ -173,9 +189,9 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             if(visit!=this)return;
             visit=null;
             ui.vrState(VrState.IDLE);
+            rateChanged();
             if(current!=null)current.notifyVrWindow();
             if(issue!=null&&!host.isDestroyed())host.hint(issue);
-            if(running())current.resetSample();
         }
     }
     boolean paused() { return running() && current.pausedAt!=0; }
@@ -220,7 +236,13 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             screen = null;
         }
     }
+    void editorVisible(boolean visible){
+        if(editorVisible==visible)return;
+        editorVisible=visible;
+        if(current!=null)current.updateMonitoring();
+    }
     void rateChanged(){
+        ui.setRate(host.viewportRate());
         if(current==null||!current.graphics||screen==null)return;
         current.requestRate();
         current.resetSample();
@@ -252,7 +274,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
         new Thread(task::build, "Studio-Clang").start();
     }
 
-    private final class Task implements ServiceConnection {
+    private final class Task implements ServiceConnection, DisplayManager.DisplayListener {
         final Project p;
         final String runId=UUID.randomUUID().toString();
         boolean events;
@@ -290,18 +312,34 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             wantPause=false;
             if(screen!=null)screen.resumeSize();
             requestRate();
+            syncRate();
+            if(current!=this)return;
             try{runner.send(Message.obtain(null,NativeRunService.RESUME));}
             catch(RemoteException e){lost();}
         }
         final TouchPacket pointers=new TouchPacket(host);
+        final DisplayManager displays=host.getSystemService(DisplayManager.class);
+        boolean following;
+        @Override public void onDisplayAdded(int id){}
+        @Override public void onDisplayRemoved(int id){}
+        @Override public void onDisplayChanged(int id){
+            if(current==this && following && id==host.getDisplay().getDisplayId())syncRate();
+        }
         int sentRate,width,height,lastCount;
         long sampleStart;
         String metric="";
         void requestRate(){
             if(screen==null)return;
+            int preference=host.viewportRate();
+            boolean follow=current==this&&!wantPause&&preference==0;
+            if(follow!=following){
+                following=follow;
+                if(follow)displays.registerDisplayListener(this,main);
+                else displays.unregisterDisplayListener(this);
+            }
             Surface surface=buffer;
             if(surface!=null&&surface.isValid()){
-                try { surface.setFrameRate(wantPause?0:host.ratePreference(),Surface.FRAME_RATE_COMPATIBILITY_DEFAULT); }
+                try { surface.setFrameRate(wantPause?0:preference,Surface.FRAME_RATE_COMPATIBILITY_DEFAULT); }
                 catch(IllegalStateException | IllegalArgumentException ignored){}
             }
         }
@@ -312,11 +350,12 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             try{
                 runner.send(Message.obtain(null,NativeRunService.FRAME_RATE,fps,0));
                 sentRate=fps;
+                resetSample();
             }catch(RemoteException e){lost();}
         }
         void resetSample(){sampleStart=0;metric="";}
         void sample(int count){
-            if(wantPause||pausedAt!=0){resetSample();return;}
+            if(!editorVisible||wantPause||pausedAt!=0){resetSample();return;}
             long now=SystemClock.elapsedRealtime();
             if(sampleStart!=0&&count>0&&now>sampleStart){
                 metric=String.format(java.util.Locale.ROOT,"\n提交 %.1f FPS",(count-lastCount)*1000.0/(now-sampleStart));
@@ -325,18 +364,24 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             sampleStart=now;
         }
         final Runnable timer=this::tick;
+        void updateMonitoring(){
+            main.removeCallbacks(timer);
+            resetSample();
+            if(graphics && runner!=null && sent){
+                try{runner.send(Message.obtain(null,NativeRunService.MONITOR,editorVisible?1:0,0));}
+                catch(RemoteException e){lost();return;}
+            }
+            if(editorVisible)tick();
+        }
         void tick(){
             if(current!=this)return;
+            if(!editorVisible&&pausedAt==0)return;
             if(wantPause&&pausedAt==0)return;
             long now=SystemClock.elapsedRealtime();
             long elapsed=(started?executionTime(now):now-start)/1000;
             String time=elapsed<60?elapsed+"s":(elapsed/60)+"m "+(elapsed%60)+"s";
             String status=(pausedAt!=0?"已暂停  ":started?"运行中  ":compiled==0?"编译中  ":"启动中  ")+time;
-            if(graphics&&started&&!wantPause&&pausedAt==0){
-                syncRate();
-                if(current!=this)return;
-                status+=metric;
-            }
+            if(graphics&&started&&!wantPause&&pausedAt==0)status+=metric;
             ui.device.setText(status);
             if(pausedAt==0)main.postDelayed(timer,1000);
         }
@@ -435,6 +480,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                 if (graphics) {
                     sentRate=host.targetFps();
                     m.getData().putInt("targetFps",sentRate);
+                    m.getData().putBoolean("monitor",editorVisible);
                     m.getData().putInt("width",width);
                     m.getData().putInt("height",height);
                     m.getData().putParcelable("surface",buffer);

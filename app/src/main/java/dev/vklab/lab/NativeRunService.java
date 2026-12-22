@@ -37,7 +37,7 @@ public class NativeRunService extends Service {
     }
     public static final int RUN = 1, STOP = 2, OUTPUT = 3, EXIT = 4, ERROR = 5, STARTED = 6, TOUCH = 7;
     static final int PAUSE=8, RESUME=9, PAUSED=10, RESUMED=11, CLEAR_OUTPUT=12, FRAME_RATE=13, RESIZE=14, FRAMES=15;
-    static final int VR_REQUEST=16, VR_STATE=17;
+    static final int VR_REQUEST=16, VR_STATE=17, MONITOR=18;
     static final int MAX_CHARS = 65536;
     private final Handler main = new Handler(Looper.getMainLooper(), this::receive);
     private final Messenger inbox = new Messenger(main);
@@ -85,9 +85,14 @@ public class NativeRunService extends Service {
     private static native void touch(long[] packet);
     private static native void resizeWindow(int width,int height);
     private static native int frameCount();
+    private boolean monitoring, paused;
+    private void updateMonitoring(){
+        main.removeCallbacks(frames);
+        if(monitoring&&!paused&&!finished.get())main.postDelayed(frames,1000);
+    }
     private final Runnable frames=new Runnable(){
         @Override public void run(){
-            if(finished.get())return;
+            if(finished.get()||paused||!monitoring)return;
             post(FRAMES,frameCount(),null);
             main.postDelayed(this,1000);
         }
@@ -124,6 +129,11 @@ public class NativeRunService extends Service {
             setTargetFps(msg.arg1);
             return true;
         }
+        if(msg.what==MONITOR && this instanceof Graphics && msg.sendingUid==owner && !finished.get()){
+            monitoring=msg.arg1!=0;
+            updateMonitoring();
+            return true;
+        }
         if (msg.what==CLEAR_OUTPUT && msg.sendingUid==owner && !finished.get()){
             // Serialize with both pipe readers. Discard the previous output budget as well.
             synchronized(this){ emitted=0; outputEpoch=msg.arg1; }
@@ -132,6 +142,8 @@ public class NativeRunService extends Service {
         if ((msg.what==PAUSE||msg.what==RESUME) && msg.sendingUid==owner && !finished.get()){
             main.removeCallbacks(confirmPause);
             pausePending=msg.what==PAUSE;
+            paused=pausePending;
+            updateMonitoring();
             requestPause(pausePending);
             if(pausePending)confirmPause.run();
             else post(RESUMED,0,null);
@@ -168,7 +180,8 @@ public class NativeRunService extends Service {
             if(surface!=null){
                 setTargetFps(data.getInt("targetFps",60));
                 resizeWindow(data.getInt("width"),data.getInt("height"));
-                main.postDelayed(frames,1000);
+                monitoring=data.getBoolean("monitor");
+                updateMonitoring();
             }
             if(this instanceof Graphics){
                 runId=data.getString("runId");

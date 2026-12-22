@@ -307,6 +307,13 @@ final class StudioUi {
     // A running program and an open VR window are independent states.
     void vrState(VrState state){
         vrState=state;
+        // Keep the status outline, but don't redraw the editor for a
+        // decorative animation while the headset and viewport are running.
+        boolean animate=state==VrState.IDLE;
+        ((RunButton)run).animateGlow(animate);
+        ((RunButton)fullRun).animateGlow(animate);
+        vr.animateGlow(animate);
+        fullVr.animateGlow(animate);
         boolean active=state==VrState.ACTIVE;
         boolean pending=state==VrState.ENTERING||state==VrState.LEAVING;
         int action=switch(state){

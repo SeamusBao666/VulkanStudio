@@ -171,6 +171,7 @@ extern "C" int studio_main(ANativeWindow* window){
                     {stick.x,stick.z,wpx,hpx}};
 #ifdef DAWN_GLB
                 if(!panel)orbit.drag(points,time);
+                else orbit.id=-1;
                 auto angles=spin.load();
                 camera.orbit[0]=angles.yaw;camera.orbit[1]=angles.pitch;
 #endif

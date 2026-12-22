@@ -93,7 +93,7 @@ final class LocalClang {
                 throw new IOException("不支持的架构 " + machine);
             String abi = arm ? "arm64-v8a" : "x86_64";
             String triple = (arm ? "aarch64" : "x86_64") + "-linux-android";
-            log.accept("C++17 · " + abi + " · NDK API 35 · uid=" + android.os.Process.myUid()
+            log.accept("C++17 · " + abi + " · NDK API 35 · uid=" + android.os.Process.myUid() + " · -O2 LTO"
                     + "\nmain.cpp SHA-256 " + sha256(sources.resolve(Project.ENTRY)) + "\n");
             boolean assets = NativeAssets.generate(work, headers, project.files, log, this::check);
             Path sdk = prepareSdk(log);
@@ -105,7 +105,7 @@ final class LocalClang {
                 Files.copy(in,work.resolve("studio_pause.c"));
             }
             run(work,log,"Clang lifecycle","libclang-tool.so",target,"--sysroot="+sdk,
-                "-resource-dir",sdk.toString(),"-O2","-fPIC","-nostdinc","-isystem",sdk+"/builtin",
+                "-resource-dir",sdk.toString(),"-O2","-emit-llvm","-fPIC","-nostdinc","-isystem",sdk+"/builtin",
                 "-isystem",inc+"/"+triple,"-isystem",inc,"-c","studio_pause.c","-o","lifecycle.o");
             objects.add("lifecycle.o");
             for (String file : units) {
@@ -114,8 +114,11 @@ final class LocalClang {
                 // Keep the compiler's working directory here so diagnostics use project paths.
                 run(sources, log, "Clang " + file, "libclang-tool.so",
                         "--driver-mode=g++", target, "--sysroot=" + sdk,
-                        "-resource-dir", sdk.toString(), "-std=c++17", "-O1", "-fPIC",
-                        "-fsanitize-coverage=trace-pc,no-prune",
+                        // Emit optimized bitcode so Clang vectorizes loops before adding
+                        // checkpoints. ThinLTO would defer that work past instrumentation.
+                        "-resource-dir", sdk.toString(), "-std=c++17", "-O2", "-emit-llvm", "-fPIC",
+                        // Retain even non-returning loops. Basic blocks avoid splitting edges.
+                        "-fno-finite-loops", "-fsanitize-coverage=bb,trace-pc,no-prune",
                         "-fno-color-diagnostics", "-ferror-limit=12", "-nostdinc",
                         "-iquote", ".", "-iquote", headers.toString(), "-I", "include",
                         "-isystem", inc + "/c++/v1", "-isystem", sdk + "/builtin",
@@ -131,7 +134,7 @@ final class LocalClang {
             ArrayList<String> link = new ArrayList<>();
             Collections.addAll(link, "-flavor", "gnu", "-m", arm ? "aarch64linux" : "elf_x86_64",
                     "-shared", "-z", "now", "-z", "relro", "-z", "max-page-size=16384",
-                    "--hash-style=gnu", "--eh-frame-hdr", "--no-undefined",
+                    "--hash-style=gnu", "--eh-frame-hdr", "--no-undefined", "--lto-O2",
                     "-o", elf.getFileName().toString(), libs + "/crtbegin_so.o", "-L" + libs);
             link.addAll(objects);
             // Add each optional dependency only when the project uses its API.
