@@ -41,6 +41,11 @@ final class Examples {
         if(stem.equals("ondevice/openxr"))openXrFiles=Map.copyOf(p.files);
         return p;
     }
+    boolean originalCopy(Project p){
+        if(active==null||!p.name.startsWith(active.title+COPY))return false;
+        Project original=Project.sample(a,active.stem,p.name);
+        return original.mode.equals(p.mode)&&original.files.equals(p.files)&&original.folders.equals(p.folders);
+    }
     void restore(Project p){
         active=null;
         for(Item it:items)if(it.title.equals(p.name)||p.name.startsWith(it.title+COPY)){active=it;break;}
@@ -154,7 +159,8 @@ final class Examples {
         list.addHeaderView(chips,null,false);
         list.setAdapter(adapter);
         list.setOnItemClickListener((parent,v,i,id)->{
-            if(parent.getItemAtPosition(i) instanceof Item it)a.example(it.stem,it.title,"");
+            if(parent.getItemAtPosition(i) instanceof Item it)
+                a.beforeSwitch("打开示例「"+it.title+"」",false,()->a.example(it.stem,it.title,""));
         });
         list.setOnScrollListener(new AbsListView.OnScrollListener(){
             public void onScrollStateChanged(AbsListView view,int state){

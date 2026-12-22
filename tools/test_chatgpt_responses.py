@@ -180,7 +180,7 @@ def main():
             (work/file.name).write_text(src,encoding='utf8')
         (work/'ResponsesTest.java').write_text(HARNESS,encoding='utf8')
         subprocess.run([java/'javac','-encoding','UTF-8','--release','17','-d',work,
-                        JAVA,JAVA.with_name('ModelProvider.java'),*work.glob('*.java')],check=True,timeout=30)
+                        JAVA,JAVA.with_name('ModelProvider.java'),JAVA.with_name('Approval.java'),*work.glob('*.java')],check=True,timeout=30)
         subprocess.run([java/'java','-cp',work,'dev.vklab.lab.ResponsesTest'],check=True,timeout=20)
 
 

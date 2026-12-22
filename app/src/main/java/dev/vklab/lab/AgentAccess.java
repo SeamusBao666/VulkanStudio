@@ -35,22 +35,48 @@ final class AgentAccess {
         var size=ui.params(-1,-2);size.bottomMargin=ui.dp(9);
         body.addView(card,size);
     }
+    private void button(LinearLayout line,String label,int color,int bg,boolean enabled,Runnable click){
+        var action=ui.action(label,color,"",v->click.run());
+        action.setTextSize(14);action.setEnabled(enabled);action.setAlpha(enabled?1f:.45f);
+        action.setBackground(ui.touch(bg,11));
+        var slot=ui.weight(true,1);if(line.getChildCount()>0)slot.setMarginStart(ui.dp(8));
+        line.addView(action,slot);
+    }
+    private LinearLayout actions(){
+        var row=ui.box(false,PANEL);
+        var slot=ui.params(-1,46);slot.bottomMargin=ui.dp(8);body.addView(row,slot);
+        return row;
+    }
+    private void connection(){
+        boolean read=assistant.canRead(),running=a.operator.remote();
+        note(assistant.linkStatus(),MINT);
+        var access=actions();
+        button(access,running?"撤回执行授权":"允许外部 AI 操作",running?0xffffcc91:0xff0e2a26,
+            running?0xff483629:MINT,read,()->assistant.changeExecution(running));
+        var request=actions();
+        button(request,"写下需求",INK,0xff2b4056,read,assistant::compose);
+        button(request,"清空当前需求",INK,0xff2b4056,read&&assistant.hasRequest(),assistant::clearRequest);
+        var link=actions();
+        button(link,"查看连接",LILAC,0xff262d42,true,assistant::pair);
+        button(link,"关闭连接",RED,0xff422933,true,assistant::close);
+        note(read?"切到后台保留连接，暂停工程访问。返回后需重新允许执行。":
+            "点「查看连接」可复制或分享邀请。核对时可直接允许读取并操作。",MUTED);
+    }
     View page(boolean mcp){
         if(mcp){
             if(assistant.connected()){
-                row("管理连接",assistant.linkStatus(),MINT,assistant::agentOptions);
-                row("关闭连接","撤销本次授权并立即停止监听",RED,assistant::close);
+                connection();
             }else{
-                row("安卓本机","同一台手机上的 Agent，使用回环地址",MINT,()->assistant.startMcp(false));
-                row("电脑 Wi-Fi","同一局域网，需支持临时证书校验",MINT,()->assistant.startMcp(true));
-                row("兼容工具","旧版 Python 适配器、本机 API 和 ADB",LILAC,assistant::agentOptions);
+                for(var route:McpRoute.values())
+                    row(route.title,route.subtitle,MINT,()->assistant.startMcp(route));
             }
-            note("Streamable HTTP · 一次只连接一个客户端。可切换应用配对，执行时请保持 Studio 在前台或分屏。",MUTED);
+            if(!assistant.connected())note(
+                "首次连接限 10 分钟，过期请重新开启。已连接不限时。核对时可选「允许读取并操作」或「仅读取」。",MUTED);
         }else{
             boolean supported=a.getSystemService(android.app.appfunctions.AppFunctionManager.class)!=null;
-            note(supported?"系统服务可用 · 每次调用都需你确认":"当前设备未提供 AppFunctions 服务",supported?MINT:RED);
+            note(supported?"系统服务可用 · 访问范围由你授权":"当前设备未提供 AppFunctions 服务",supported?MINT:RED);
             row("系统助手与第三方 Agent","跨应用调用需获 Android 平台授权。普通 Agent 可在 MCP 页选择安卓本机。",INK,null);
-            row("工程与代码","读取状态、列出文件、分段读取源码或日志。可逐次确认替换一处代码。",INK,null);
+            row("工程与代码","读取状态、列出文件、分段读取源码或日志。可替换一处代码，按授权操作应用界面。",INK,null);
             row("复制接口说明","包含包名、函数标识与参数，不含工程数据或连接密钥",LILAC,()->{
                 if(assistant.copy(StudioFunctions.guide(),false))a.hint("已复制 AppFunctions 接口说明");
             });

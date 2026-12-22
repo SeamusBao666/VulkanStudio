@@ -1,9 +1,9 @@
 """Exercise the operator's real loopback bridge on the disposable, signed-out API36 AVD only."""
-import json
-import re
+import socket
+import sys
+import contextlib
 import subprocess
 import time
-import xml.etree.ElementTree as ET
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -17,40 +17,94 @@ def adb(*args):
     return subprocess.check_output(["adb", "-s", SERIAL, *args], timeout=25)
 
 
-def tree():
-    data = adb("exec-out", "uiautomator", "dump", "/proc/self/fd/1")
-    return list(ET.fromstring(data.split(b"</hierarchy>")[0] + b"</hierarchy>").iter("node"))
-
-
-def press(label):
-    for _ in range(3):
-        for n in reversed(tree()):
-            if n.get("package") != PACKAGE or label not in (n.get("text"), n.get("content-desc")):
-                continue
-            x, y, right, bottom = map(int, re.findall(r"\d+", n.get("bounds")))
-            adb("shell", "input", "tap", str((x + right) // 2), str((y + bottom) // 2))
-            time.sleep(.35)
-            return
-    raise AssertionError("missing operator control " + label)
+@contextlib.contextmanager
+def paired_test(native=False):
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        listener.settimeout(35)
+        reverse = int(adb("reverse", "tcp:0", f"tcp:{listener.getsockname()[1]}"))
+        try:
+            run = subprocess.Popen(["adb", "-s", SERIAL, "shell", "am", "instrument", "-w", "-e", "exercise", "mcp-usb" if native else "mcp-adb",
+                                    "-e", "port", str(reverse), "dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks"],
+                                   stdout=subprocess.PIPE)
+            with listener.accept()[0] as control, control.makefile("rb") as stream:
+                control.settimeout(25)
+                def step(op):
+                    control.sendall((op+"\n").encode())
+                    if stream.readline().strip() != b"ok":
+                        raise AssertionError((op, run.communicate(timeout=20)[0].decode("utf-8", "replace")[-1600:]))
+                raw = stream.readline(2048).decode().strip()
+                if native:
+                    assert raw=="ready"
+                    args = SimpleNamespace(serial=SERIAL, adb=None, adb_pair=True, pair=False, ws=False, op="session")
+                    from unittest.mock import patch
+                    with patch.object(client, "show_check"), client.connect(args) as mcp:
+                        assert client.is_failure(mcp("status",{}))
+                        try:
+                            client.adb_invitation(args)
+                            raise AssertionError("ADB invite reused")
+                        except ValueError:
+                            pass
+                        step("combined")
+                        yield mcp, step
+                    step("closed")
+                    assert b"INSTRUMENTATION_CODE: -1" in run.communicate(timeout=35)[0]
+                    return
+                link = client.parse_link(raw)
+                assert link["mode"] == "loopback-pair"
+                with client.endpoint(SimpleNamespace(serial=SERIAL, port=link["port"], adb=None)) as forward:
+                    key = link["key"]
+                    token, _ = client.credentials(client.call_http(forward, key, "pair", {}))
+                    try:
+                        for op in ("status", "pair"):
+                            try:
+                                client.call_http(forward, key, op, {})
+                                raise AssertionError("invitation reused")
+                            except PermissionError:
+                                pass
+                        assert client.is_failure(client.call_http(forward, token, "project", {}))
+                        step("read")
+                        yield forward, token, step
+                    finally:
+                        client.call_http(forward, token, "session", {})
+                    step("closed")
+            assert b"INSTRUMENTATION_CODE: -1" in run.communicate(timeout=35)[0]
+        finally:
+            adb("reverse", "--remove", f"tcp:{reverse}")
 
 
 def check():
     if (not __debug__ or adb("emu", "avd", "name").splitlines()[0].strip() != b"VulkanStudio_API36"
             or adb("shell", "getprop", "ro.product.cpu.abi").strip() != b"x86_64"):
         raise RuntimeError("Requires the dedicated AVD and enabled test assertions")
-    adb("shell", "am", "start", "-W", "-n", PACKAGE + "/dev.vklab.lab.StudioActivity")
-    press("AI 对话")
-    assert any("Continue with ChatGPT" in n.get("text") for n in tree()), "requires signed out AVD"
-    press("MCP")
-    press("兼容工具")
-    press("本机 / ADB")
-    # Never persist or print the pairing dialog, port or bearer.
-    local = next(n.get("text") for n in tree() if n.get("text").startswith("http://127.0.0.1:"))
-    port = int(re.search(r":(\d+)/v1/", local)[1])
-    details = next(n.get("text") for n in tree() if "Bearer" in n.get("text"))
-    token = re.search(r"\n([a-zA-Z0-9_-]{43})\n", details)[1]
-    press("收起")
-    with client.endpoint(SimpleNamespace(serial=SERIAL, port=port, adb=None)) as forward:
+    with paired_test(native=True) as (mcp, step):
+        step("watching")
+        assert mcp.watch and mcp("status",{})["status"]=="ok" and len(mcp.tools)==8
+        assert "state" in mcp("catalog",{})
+        def action():
+            return client.dispatch(mcp,"operate",{"command":{"action":"state"}})
+        first = action()
+        assert first["runAllowed"] and not first["library"]
+        print("PASS one confirmation for read and execution, current project only", flush=True)
+        assert client.dispatch(mcp,"operate",{"command":{"action":"done","message":"完成"}})["status"]=="ok"
+        assert client.is_failure(action())
+        if "--idle" in sys.argv:
+            sid = mcp.sid
+            print("Holding an authorized connection without RPCs for 190 seconds", flush=True)
+            time.sleep(190)  # Longer than the old idle lease, invite and per-request watchdog.
+            assert mcp.sid == sid and mcp("status", {})["status"] == "ok"
+            assert not mcp.watch.ended.is_set()
+            print("PASS 190s idle and same session after done", flush=True)
+        step("again")
+        assert action()["runAllowed"]
+        print("PASS second task without a new invitation", flush=True)
+        if "--idle" in sys.argv:
+            mcp.watch.close()  # Simulate client exit without sending DELETE.
+            mcp.sid = None  # paired_test verifies phone cleanup before ending the test.
+    print("PASS USB MCP auto-pair, single use, consent, status, execution gate and",
+          "abrupt disconnect" if "--idle" in sys.argv else "DELETE")
+    with paired_test() as (forward, token, step):
         def call(op, body, ws=False):
             return (client.call_ws if ws else client.call_http)(forward, token, op, body)
 
@@ -59,9 +113,7 @@ def check():
             return client.dispatch(lambda op, data: call(op, data, ws), "operate", body)
 
         assert client.is_failure(operate("state")), "pairing alone must not allow control"
-        press("管理连接")
-        press("允许外部 AI 操作")
-        press("允许执行")
+        step("grant")
         state = operate("state", ws=True)
         assert state.get("runAllowed") and not state["library"], "missing foreground grant"
         assert client.is_failure(operate("projects"))

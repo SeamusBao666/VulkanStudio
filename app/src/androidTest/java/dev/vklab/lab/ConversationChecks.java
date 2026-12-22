@@ -53,6 +53,8 @@ final class ConversationChecks {
                 return new ByteArrayInputStream("{\"models\":[{\"slug\":\"codex-qa\",\"visibility\":\"list\"}]}".getBytes(UTF_8));
             }
             try{
+                var wire=new JSONObject(data.toString("UTF-8"));
+                if(wire.has("approval")||wire.has("require_approval")||wire.has("nativeApproval"))throw new IOException("unexpected approval field");
                 JSONObject packet=payload();
                 int step=packet.getJSONArray("steps").length();
                 if(packet.getString("task").equals("quota after edit")&&step>0){
@@ -222,18 +224,26 @@ final class ConversationChecks {
                 a.ai();
             });
             screen("compose");
+            test.runOnMainSync(()->{
+                var history=(TextView)field("historyButton");
+                var fresh=(TextView)field("newButton");
+                var mic=(TextView)field("voice");
+                var primary=(TextView)field("send");
+                check(history.getParent()==field("head")&&fresh.getParent()==field("head")&&
+                    history.getRight()<=fresh.getLeft()&&fresh.getRight()<=((TextView)field("account")).getLeft()&&
+                    mic.getParent()==field("footer")&&mic.getRight()<=primary.getLeft(),"history and new by settings, mic and send below");
+            });
             check(panel.manualApproval()&&((TextView)field("modePicker")).getText().toString().contains("Agent"),"manual by default");
             click("builtinTab");
             screen("providers");
             test.press("GPT");
             click("modePicker");screen("mode");
             test.press("对话");
-            check((boolean)field("previewOnly")&&!((TextView)field("approval")).isShown(),"preview controls");
+            check((boolean)field("previewOnly")&&((TextView)field("approval")).isShown(),"preview controls");
             click("modePicker");test.press("Agent");
             send("在控制台打印一行文字，运行并检查结果");
+            await("draft before run",()->posts.size()>=2);
             screen("manual");
-            test.runOnMainSync(()->check(!a.current().source().contains("operator live"),"wrote before approval"));
-            test.press("确认操作");
             test.runOnMainSync(()->check(a.current().source().contains("operator live")&&!a.deviceActive(),"run before approval"));
             test.press("确认操作");
             await("foreground task ended",()->!a.operator.active());
@@ -253,9 +263,11 @@ final class ConversationChecks {
                 return contains("正在检查\n主文件");
             });
             screen("stream");
-            click("pause");
-            check(a.operator.paused(),"manual pause");
-            screen("paused");
+            screen("stop");
+            var status=(TextView)field("status");
+            check(status.isShown()&&!status.getText().toString().isBlank()&&
+                status.getParent().getParent()==field("footer")&&!((TextView)field("historyButton")).isShown(),
+                "live progress in composer footer");
             test.runOnMainSync(()->{
                 a.codePage();
                 long time=SystemClock.uptimeMillis();
@@ -272,10 +284,21 @@ final class ConversationChecks {
             screen("editor");
             test.runOnMainSync(()->{
                 a.ai();
-                ((EditText)field("input")).setText("改到哪了？保留我写的注释");
+                var input=(EditText)field("input");
+                var primary=(TextView)field("send");
+                check("停止".contentEquals(primary.getContentDescription())&&!((TextView)field("cancel")).isShown(),"single stop button");
+                input.setText("  \n ");
+                check("停止".contentEquals(primary.getContentDescription()),"blank follow-up");
+                input.setText("补充");
+                check("发送补充".contentEquals(primary.getContentDescription()),"follow-up");
+                input.setText("");
+                check("停止".contentEquals(primary.getContentDescription()),"clear to stop");
+                input.setText("改到哪了？保留我写的注释");
                 check(((TextView)field("send")).isEnabled(),"composer disabled");
             });
+            screen("followup");
             click("send");
+            check("停止".contentEquals(((TextView)field("send")).getContentDescription()),"stop after supplement");
             try(var home=new ParcelFileDescriptor.AutoCloseInputStream(
                     test.getUiAutomation().executeShellCommand("input keyevent KEYCODE_HOME"))){home.readAllBytes();}
             await("left foreground",()->!a.foreground());
@@ -284,10 +307,9 @@ final class ConversationChecks {
             test.runOnMainSync(()->check(a.operator.active()&&posts.size()==4,"task did not wait in background"));
             test.runOnMainSync(()->a.startActivity(new Intent(a,StudioActivity.class)));
             await("foreground restored",a::foreground);
-            Thread.sleep(700);
-            test.runOnMainSync(()->check(a.operator.paused()&&posts.size()==4,"advanced before user resumed"));
-            click("pause");
             await("supplement acknowledged",()->!a.operator.active());
+            check(new ChatGptAuth(ctx).signedIn()&&"resumed".equals(posts.get(4).payload()
+                .getJSONObject("lifecycle").optString("state")),"login or model resume signal lost");
             AiRequestService.DISK.submit(()->{}).get();
             check(posts.size()==6&&posts.get(4).payload().getJSONArray("updates").getString(0).contains("保留我写的注释"),
                 "supplement missing");
@@ -303,14 +325,13 @@ final class ConversationChecks {
             send("hold");
             await("request in flight",()->posts.size()==8&&posts.get(7).hold);
             if(slow)Thread.sleep(3000);
-            click("cancel");
-            test.press("继续执行");
-            check(a.operator.active(),"cancel confirmation");
-            click("cancel");
-            test.press("确认终止");
+            click("send");
             await("cancelled network",()->posts.get(7).closed&&!a.operator.active());
             test.runOnMainSync(()->check(a.current().source().contains("operator live"),"no late edit"));
             check(history.turns(id).length()==3,"cancelled request not remembered");
+            check("发送".contentEquals(((TextView)field("send")).getContentDescription()),"send after stop");
+            check(new ChatGptAuth(ctx).signedIn()&&!ChatGptAuth.authorizing()&&!status.isShown(),
+                "stopping work must preserve the login");
             click("newButton");
             send("先问我想要什么颜色");
             await("question",a.operator::waiting);
@@ -360,7 +381,6 @@ final class ConversationChecks {
             check(history.enabled()&&history.list().size()==2,"restored history setting");
             send("compile together");
             test.press("确认操作");
-            test.press("确认操作");
             await("combined edit and compile",()->!a.operator.active());
             AiRequestService.DISK.submit(()->{}).get();
             check(posts.size()==13&&!posts.get(11).payload().getJSONObject("state").has("samples")
@@ -391,7 +411,7 @@ final class ConversationChecks {
             usagePage.addDataPath("/settings/usage",PatternMatcher.PATTERN_LITERAL);
             var monitor=test.addMonitor(usagePage,new Instrumentation.ActivityResult(Activity.RESULT_CANCELED,null),true);
             try{
-                click("usage");
+                click("account");test.press("用量与额度");
                 test.runOnMainSync(()->{
                     var links=new ArrayList<android.view.View>();
                     ((ChatFeed)field("feed")).view.findViewsWithText(links,"管理用量 ↗",android.view.View.FIND_VIEWS_WITH_TEXT);
@@ -404,8 +424,8 @@ final class ConversationChecks {
             send("在控制台打印一行文字，运行并检查结果");
             test.press("取消操作");
             await("cancel manual",()->!a.operator.active());
-            test.runOnMainSync(()->check(!a.current().source().contains("operator live"),"declined write executed"));
-            report("PASS · GPT and mode menus, manual write/run checks, combined actions, auto, deny, pause/Home/resume");
+            test.runOnMainSync(()->check(!a.deviceActive()&&a.current().source().contains("operator live"),"cancel must retain draft and prevent execution"));
+            report("PASS · GPT and mode menus, automatic draft and manual run, combined actions, auto, deny, one-tap stop, supplement and Home");
             report("PASS · bounded context, combined run, usage receipt, both usage links, diff, interrupted checkpoint, no quota retry");
             report("PASS · synthetic HTTPS, streamed text, edit/run, concurrent edits, steering, history, cancellation");
         }finally{

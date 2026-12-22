@@ -28,7 +28,7 @@ public final class StudioAiChecks extends Instrumentation {
     private boolean chat,preview,slowChat,editorOnly,capabilitiesOnly,confirmationOnly,operatorOnly;
     private boolean exercise,glbOnly,largeOnly,treeOnly,windowOnly,framesOnly,layoutOnly,audioOnly;
     private int largeMiB,wifiPort;
-    private boolean functions,localMcp,nativeWifi;
+    private boolean providers,functions,localMcp,idleMcp,nativeWifi,adbPair,autoAdb,phoneWifi;
     private String xrExercise,upgrade;
     @Override public void onCreate(Bundle extras){
         super.onCreate(extras);
@@ -37,9 +37,14 @@ public final class StudioAiChecks extends Instrumentation {
                 "vr-plain","vr-events","xr","xr-flat","xr-edit").contains(mode))xrExercise=mode;
         confirmationOnly="confirmation".equals(mode);
         operatorOnly="operator".equals(mode);
+        providers="providers".equals(mode);
         functions="functions".equals(mode);
-        localMcp="mcp".equals(mode);nativeWifi="mcp-wifi".equals(mode);
-        if(nativeWifi||"wifi".equals(mode))wifiPort=Integer.parseInt(extras.getString("port"));
+        idleMcp="mcp-idle".equals(mode);
+        localMcp=idleMcp||"mcp".equals(mode);nativeWifi="mcp-wifi".equals(mode);
+        autoAdb="mcp-usb".equals(mode);phoneWifi="mcp-phone".equals(mode);
+        adbPair=autoAdb||"mcp-adb".equals(mode);
+        nativeWifi|=phoneWifi;
+        if(adbPair||nativeWifi||"wifi".equals(mode))wifiPort=Integer.parseInt(extras.getString("port"));
         if("upgrade-seed".equals(mode)||"upgrade".equals(mode))upgrade=mode;
         capabilitiesOnly="capabilities".equals(mode);
         editorOnly="editor".equals(mode);
@@ -237,10 +242,20 @@ public final class StudioAiChecks extends Instrumentation {
         Bundle status=new Bundle();
         try{
             Context ctx=getTargetContext();
+            if(providers){
+                new ApiChecks(this).run();
+                status.putString("providers","PASS · three synthetic HTTPS adapters, tools, images, preview, SSE and JSON, multi-call and duplicate rejection, usage, error and cancellation, key isolation, UI Agent pause/resume, model and history isolation");
+                finish(Activity.RESULT_OK,status);return;
+            }
             if(functions||wifiPort!=0||localMcp){
                 var links=new LinkChecks(this);
-                if(functions)links.functions();else if(localMcp)links.mcp();else links.wifi(wifiPort,nativeWifi);
-                status.putString("links",functions?"PASS · AppFunctionManager state, list, read, edit, log, reject, cancel":localMcp?"PASS · on-device MCP handshake, consent, read, edit, background, revoke, request isolation after close and expiry":"PASS · Wi-Fi");
+                if(idleMcp){
+                    status.putString("links",links.backgroundIdle());
+                    finish(Activity.RESULT_OK,status);
+                    return;
+                }
+                if(functions)links.functions();else if(localMcp)links.mcp();else if(adbPair)links.adb(wifiPort,autoAdb);else links.wifi(wifiPort,nativeWifi,phoneWifi);
+                status.putString("links",functions?"PASS · AppFunctionManager grouped reads, state, list, read, separate edit, log, reject, cancel, auto scope and UI":adbPair?"PASS · loopback pairing, consent and close":localMcp?"PASS · on-device MCP handshake, combined and read-only grants, stale consent rejection, read, edit, background, revoke, client exit, fresh paths, session isolation, cancelled invitation, UI controls, background signal, activity recreation, protected global approval":"PASS · Wi-Fi");
                 finish(Activity.RESULT_OK,status);
                 return;
             }
@@ -264,7 +279,7 @@ public final class StudioAiChecks extends Instrumentation {
             }
             if(layoutOnly){
                 verifyLayout(ctx);
-                status.putString("layout","PASS · sample cover, rail, editor, files, console, projects, examples, AI, rotation, fullscreen");
+                status.putString("layout","PASS · viewport sizing, browser login stop/retry, draft, sample cover, rail, editor, files, console, projects, examples, AI, rotation, fullscreen");
                 finish(Activity.RESULT_OK,status);
                 return;
             }
@@ -276,7 +291,7 @@ public final class StudioAiChecks extends Instrumentation {
             }
             if(confirmationOnly){
                 verifyConfirmation(ctx);
-                status.putString("confirmation","PASS · three choices, cancel, first run, repeat, edit, always, skip current, switch and Home");
+                status.putString("confirmation","PASS · toolbar and projects, three choices, cancel, first run, repeat, edit, always, skip current, switch, Home, unsaved cancel, stale confirmation, save and restore");
                 finish(Activity.RESULT_OK,status);
                 return;
             }
@@ -360,6 +375,7 @@ public final class StudioAiChecks extends Instrumentation {
             finish(Activity.RESULT_OK,status);
         }catch(Throwable e){
             status.putString("failure",e.toString());
+            if(providers)status.putString("location",Arrays.stream(e.getStackTrace()).filter(f->f.getClassName().contains("ApiChecks")).limit(3).toList().toString());
             finish(Activity.RESULT_CANCELED,status);
         }
     }
@@ -576,8 +592,17 @@ public final class StudioAiChecks extends Instrumentation {
         f.setAccessible(true);
         return f.get(owner);
     }
+    // A live Vulkan viewport can keep the main queue busy indefinitely on software GPUs.
+    // Synchronize with a traversal instead of waiting for an empty message queue.
+    private void waitForUiFrame()throws Exception{
+        if(!operatorOnly){waitForIdleSync();return;}
+        var done=new java.util.concurrent.CountDownLatch(1);
+        var main=new android.os.Handler(android.os.Looper.getMainLooper());
+        main.post(()->android.view.Choreographer.getInstance().postFrameCallback(time->main.post(done::countDown)));
+        check(done.await(15,TimeUnit.SECONDS),"UI frame timeout");
+    }
     void uiScreen(String name)throws Exception{
-        waitForIdleSync();
+        waitForUiFrame();
         Thread.sleep(330);
         var image=getUiAutomation().takeScreenshot();
         try(var out=new java.io.FileOutputStream(new java.io.File(getTargetContext().getCacheDir(),"editor-"+name+".png"))){
@@ -587,7 +612,7 @@ public final class StudioAiChecks extends Instrumentation {
     }
     void press(String label)throws Exception{
         clickButton(label);
-        waitForIdleSync();
+        waitForUiFrame();
     }
     private static Button findAccept(android.view.View v){
         if(v instanceof Button b && b.isShown() && "信任并运行".contentEquals(b.getText()))return b;
@@ -1351,7 +1376,7 @@ public final class StudioAiChecks extends Instrumentation {
         return code.replace("if(host->stop_requested()","if((host->stop_requested() || frames>="+(edit?24:90)+")");
     }
     private void clickButton(String label)throws Exception{
-        waitForIdleSync();
+        waitForUiFrame();
         for(int n=0;n<50;n++){
             var root=getUiAutomation().getRootInActiveWindow();
             if(root!=null&&getTargetContext().getPackageName().contentEquals(root.getPackageName())){
@@ -1365,6 +1390,50 @@ public final class StudioAiChecks extends Instrumentation {
             Thread.sleep(100);
         }
         throw new AssertionError("missing control "+label);
+    }
+
+    private void verifyLoginStop(StudioActivity a,Object panel,TextView send)throws Exception{
+        var input=(EditText)field(panel,"input");
+        var status=(TextView)field(panel,"status");
+        var area=(LinearLayout)field(panel,"activity");
+        var history=(TextView)field(panel,"historyButton");
+        var current=ChatGptAuth.class.getDeclaredField("current");
+        current.setAccessible(true);
+        // Intercept the browser before it can navigate. Exercise the real loopback callback.
+        var browser=new IntentFilter(Intent.ACTION_VIEW);
+        browser.addCategory(Intent.CATEGORY_BROWSABLE);
+        browser.addDataScheme("https");
+        browser.addDataAuthority("auth.openai.com",null);
+        var monitor=addMonitor(browser,new ActivityResult(Activity.RESULT_CANCELED,null),true);
+        try{
+            runOnMainSync(()->{input.setText("未登录草稿");send.performClick();});
+            awaitUi(()->monitor.getHits()==1&&ChatGptAuth.authorizing()&&status.isShown()&&
+                status.getText().toString().contains("等待浏览器授权"),"browser login");
+            check(area.getParent()==field(panel,"footer")&&status.getParent()==area&&!history.isShown()
+                &&send.isEnabled()&&"停止登录".contentEquals(send.getContentDescription()),"login footer");
+            uiScreen("login-wait");
+            var attempt=current.get(null);
+            var listener=(java.net.ServerSocket)field(attempt,"listener");
+            try(var peer=new Socket("127.0.0.1",listener.getLocalPort())){
+                for(int i=0;i<50&&field(attempt,"peer")==null;i++)Thread.sleep(10);
+                var accepted=(Socket)field(attempt,"peer");
+                check(accepted!=null&&!accepted.isClosed(),"callback connected");
+                runOnMainSync(send::performClick);
+                check(listener.isClosed()&&accepted.isClosed()&&current.get(null)==null,"login still listening");
+            }
+            waitForIdleSync();
+            check(!ChatGptAuth.authorizing()&&!a.operator.active()&&!AiRequestService.busy()&&
+                "未登录草稿".contentEquals(input.getText())&&input.isEnabled()&&!status.isShown()&&history.isShown()&&
+                "登录 GPT".contentEquals(send.getContentDescription()),"stop must retain draft and reset action");
+            uiScreen("login-stopped");
+            runOnMainSync(send::performClick);
+            awaitUi(()->monitor.getHits()==2&&ChatGptAuth.authorizing(),"new login");
+            check(current.get(null)!=attempt,"old login reused");
+            runOnMainSync(send::performClick);
+            waitForIdleSync();
+            check(!ChatGptAuth.authorizing()&&!new ChatGptAuth(a).signedIn(),"retry cancellation");
+            runOnMainSync(()->input.setText(""));
+        }finally{removeMonitor(monitor);}
     }
 
     private void verifyLayout(Context ctx)throws Exception{
@@ -1382,9 +1451,31 @@ public final class StudioAiChecks extends Instrumentation {
             runOnMainSync(ui.vr::performClick);
             press("知道了");
             check(!a.deviceActive()&&!ui.vr.isSelected(),"unsupported VR did not start a program");
+            runOnMainSync(a::projects);
+            uiScreen("portrait-projects");
+            var projectPage=getUiAutomation().getRootInActiveWindow();
+            for(String label:List.of("保存","另存为","分享","丢弃"))
+                check(projectPage.findAccessibilityNodeInfosByText(label).stream().anyMatch(node->
+                    label.equals(node.getContentDescription())&&node.isVisibleToUser()&&node.isClickable()),
+                    "project action "+label);
+            check(projectPage.findAccessibilityNodeInfosByText("运行前确认").isEmpty(),"duplicate project confirmation");
+            check(projectPage.findAccessibilityNodeInfosByText("AI").stream().anyMatch(node->
+                "AI".contentEquals(node.getContentDescription())&&node.isVisibleToUser()&&node.isClickable()),"AI navigation label");
             var panel=field(field(a,"assistant"),"codex");
-            runOnMainSync(a::ai);
+            press("AI");
             uiScreen("portrait-chat");
+            var send=(TextView)field(panel,"send");
+            check(send.isShown()&&"登录 GPT".contentEquals(send.getContentDescription()),"compact signed-out action");
+            check(((TextView)field(panel,"historyButton")).getParent()==field(panel,"head")&&
+                ((TextView)field(panel,"newButton")).getParent()==field(panel,"head"),"model row shortcuts");
+            verifyLoginStop(a,panel,send);
+            check(ui.bar.getHeight()==ui.dp(42)&&((TextView)field(ui,"rate")).getHeight()==ui.dp(38),
+                "compact toolbar and FPS hit area");
+            int saved=ui.dp(54)-ui.bar.getHeight();
+            int baseline=Math.round((ui.body.getHeight()-saved)*.415f)-ui.projectRow.getHeight();
+            int target=Math.round(ui.viewport.getWidth()*9f/16);
+            check(Math.abs(ui.viewport.getHeight()-Math.max(baseline,Math.min(target,baseline+saved)))<=1,
+                "portrait viewport budget");
             var wordmark=(TextView)field(ui,"brand");
             check("Vulkan Studio".contentEquals(wordmark.getText())&&wordmark.isShown()&&
                 wordmark.getLayout().getEllipsisCount(0)==0&&wordmark.getLayout().getLineWidth(0)
@@ -1406,11 +1497,34 @@ public final class StudioAiChecks extends Instrumentation {
             }
             press("展开视窗");
             check(ui.onPage(StudioUi.Page.AI)&&ui.viewport.isShown(),"manual expand left chat");
+            var tabs=(LinearLayout)field(panel,"routes");
+            check(tabs.getChildCount()==4,"missing direct import/export");
+            for(int i=0;i<tabs.getChildCount();i++){
+                var button=(TextView)tabs.getChildAt(i);
+                check(button.getLineCount()==1&&button.getLayout().getEllipsisCount(0)==0&&button.getHeight()>=ui.dp(35),
+                    "top tab clipped: "+button.getText());
+            }
             press("分享导入");
             var input=(EditText)field(panel,"input");
             var code=(CheckBox)field(panel,"code");
             runOnMainSync(()->{input.setText("把星环的轨道改成紫色");input.setSelection(3);code.setChecked(true);});
             uiScreen("portrait-ai");
+            var copy=(TextView)field(panel,"quickCopy");
+            var scroller=(ScrollView)field(panel,"scroll");
+            check(input.getTop()-copy.getBottom()<=ui.dp(7)&&input.getBottom()>=scroller.getHeight()-ui.dp(2)
+                &&input.getHeight()>=ui.dp(38),"share editor must fill the gap after copy");
+            var shot=(AiScreenshot)field(panel,"screenshot");
+            var select=AiScreenshot.class.getDeclaredMethod("select",android.graphics.Bitmap.class,String.class);
+            select.setAccessible(true);
+            int top=input.getTop(),height=input.getHeight();
+            runOnMainSync(()->{
+                try{select.invoke(shot,android.graphics.Bitmap.createBitmap(80,50,android.graphics.Bitmap.Config.ARGB_8888),"测试截图");}
+                catch(Exception error){throw new AssertionError(error);}
+            });
+            uiScreen("portrait-ai-image");
+            check(input.getTop()>=top+ui.dp(59)&&input.getHeight()<height&&input.getSelectionStart()==3,"screenshot above share editor");
+            runOnMainSync(shot::clear);
+            awaitUi(()->input.getHeight()==height&&input.getTop()==top&&input.getSelectionStart()==3,"share space restored");
             press("分享给 AI");
             uiScreen("portrait-zip");
             press("导出工程文件");
@@ -1484,7 +1598,7 @@ public final class StudioAiChecks extends Instrumentation {
         awaitUi(()->!ui.body.isLayoutRequested()&&ui.viewport.getHeight()>0&&
             (ui.wide?ui.viewport.getWidth()<ui.body.getWidth()/2:ui.viewport.getWidth()==ui.body.getWidth()),
             "shared viewport layout");
-        waitForIdleSync();
+        waitForUiFrame();
         DeviceRunner runner=(DeviceRunner)field(a,"deviceRunner");
         Object task=runner.runToken();
         var surface=ui.canvas.getChildAt(0);
@@ -1493,7 +1607,7 @@ public final class StudioAiChecks extends Instrumentation {
         check(ui.viewport.getGlobalVisibleRect(bounds),"viewport visible");
         for(StudioUi.Page page:StudioUi.Page.values()){
             runOnMainSync(()->ui.tools.getChildAt(page.ordinal()).performClick());
-            waitForIdleSync();
+            waitForUiFrame();
             var actual=new android.graphics.Rect();
             check(ui.viewport.getGlobalVisibleRect(actual)&&bounds.equals(actual),
                 "viewport moved on "+page+" wide="+ui.wide+" "+bounds+" -> "+actual);
@@ -1580,7 +1694,7 @@ public final class StudioAiChecks extends Instrumentation {
                     new java.util.ArrayList<>(List.of("验证编译修复和图形截图")));
                 a.operator.dictated(Activity.RESULT_OK,words);
                 check(input.getText().toString().equals("验证编译修复和图形截图"),"dictation");
-                panel.authorize(false,input.getText().toString(),false,g->a.operator.begin("验收",g,script,null));
+                panel.authorize(false,input.getText().toString(),Approval.AUTO,g->a.operator.begin("验收",g,script,null));
             });
             uiScreen("operator-grant");
             press("允许执行");
@@ -1711,7 +1825,7 @@ public final class StudioAiChecks extends Instrumentation {
             uiScreen("wide-working");
             check(ui.viewport.getWidth()==width&&ui.viewport.getHeight()==height,"status strip resized viewport");
             runOnMainSync(a::ai);
-            waitForIdleSync();
+            waitForUiFrame();
             check(ui.canvas.getChildAt(0)==surface&&live.running()&&live.runToken()==liveToken,"rotation restarted preview");
             if(android.provider.Settings.Secure.getInt(ctx.getContentResolver(),"show_ime_with_hard_keyboard",0)==1){
                 var message=(EditText)field(codex,"input");
@@ -1724,7 +1838,7 @@ public final class StudioAiChecks extends Instrumentation {
                 awaitUi(()->ui.ime,"landscape keyboard");
                 uiScreen("wide-keyboard");
                 check(ui.canvas.getChildAt(0)==surface&&live.runToken()==liveToken&&live.running(),"keyboard restarted live preview");
-                for(String control:List.of("input","send","cancel")){
+                for(String control:List.of("input","send","voice")){
                     var v=(android.view.View)field(codex,control);
                     var rect=new android.graphics.Rect();
                     check(v.getGlobalVisibleRect(rect)&&rect.height()==v.getHeight()&&v.isEnabled(),"clipped "+control);
@@ -1813,7 +1927,7 @@ public final class StudioAiChecks extends Instrumentation {
             });
             waitForIdleSync();
             check(zip.getHits()==1&&replace.getHits()==1,"picker MIME");
-            runOnMainSync(()->a.operator.begin("覆盖测试存档",new StudioOperator.Grant(false,false,false),(packet,frame)->{
+            runOnMainSync(()->a.operator.begin("覆盖测试存档",new StudioOperator.Grant(false,false,true),(packet,frame)->{
                 return switch(script.getAndIncrement()){
                     case 0 -> Protocol.obj("action","edit","path","main.cpp","old","spin = -0.32f","text","spin = -0.8f").toString();
                     case 1 -> Protocol.obj("action","overwrite").toString();
@@ -1882,6 +1996,9 @@ public final class StudioAiChecks extends Instrumentation {
             a.projects();
         });
         uiScreen("run-setup");
+        check(getUiAutomation().getRootInActiveWindow().findAccessibilityNodeInfosByText("运行前确认").isEmpty(),
+            "confirmation must only be in overflow");
+        runOnMainSync(ui.bridge::performClick);
         press("运行前确认");
         uiScreen("run-options");
         press("当前工程暂不确认");
@@ -1901,7 +2018,8 @@ public final class StudioAiChecks extends Instrumentation {
         press("取消");
         runOnMainSync(()->{
             check(!a.deviceActive(),"cancel after edit");
-            a.projects();
+            a.codePage();
+            ui.bridge.performClick();
         });
         press("运行前确认");
         press("每次都确认");
@@ -1912,7 +2030,11 @@ public final class StudioAiChecks extends Instrumentation {
         runOnMainSync(a::runCurrent);
         press("取消");
         runOnMainSync(a::projects);
+        runOnMainSync(ui.bridge::performClick);
         press("运行前确认");
+        uiScreen("run-always");
+        check(getUiAutomation().getRootInActiveWindow().findAccessibilityNodeInfosByText("每次都确认")
+            .stream().anyMatch(node->node.isChecked()),"toolbar confirmation persists across pages");
         press("当前工程暂不确认");
         press("确定");
         runOnMainSync(()->{
@@ -1929,7 +2051,11 @@ public final class StudioAiChecks extends Instrumentation {
         });
         press("取消");
         runOnMainSync(a::projects);
+        runOnMainSync(ui.bridge::performClick);
         press("运行前确认");
+        uiScreen("run-reset");
+        check(getUiAutomation().getRootInActiveWindow().findAccessibilityNodeInfosByText("首次或改动后确认")
+            .stream().anyMatch(node->node.isChecked()),"switch resets skip confirmation");
         press("当前工程暂不确认");
         press("确定");
         try(var in=new android.os.ParcelFileDescriptor.AutoCloseInputStream(
@@ -1940,6 +2066,37 @@ public final class StudioAiChecks extends Instrumentation {
         runOnMainSync(a::runCurrent);
         press("取消");
         runOnMainSync(()->check(!a.deviceActive(),"return requires confirmation"));
+        String name="QA-"+java.util.UUID.randomUUID();
+        Project first=Project.sample(ctx,"ondevice/hello",name);
+        runOnMainSync(()->{
+            a.open(first);
+            ui.editor.getText().append("\n// must survive");
+            check(a.atRisk(),"unprotected changes");
+            a.beforeSwitch("打开示例",false,()->a.example("ondevice/hello","Hello World",""));
+        });
+        uiScreen("unsaved");
+        press("取消");
+        runOnMainSync(()->{
+            check(a.current().source().contains("must survive")&&a.unsaved(),"cancel lost draft");
+            a.beforeSwitch("打开示例",false,()->a.example("ondevice/hello","Hello World",""));
+            ui.editor.getText().append("\n// concurrent");
+        });
+        press("不保存，继续");
+        runOnMainSync(()->{
+            check(a.current().source().contains("concurrent"),"stale dialog");
+            a.beforeSwitch("打开示例",false,()->a.example("ondevice/hello","Hello World",""));
+        });
+        press("保存并继续");
+        runOnMainSync(()->{
+            check(a.projectName().startsWith("Hello World")&&Project.load(a,first.key()).source().contains("concurrent"),"save before switch");
+            a.restoreWorkspace();
+        });
+        press("恢复");
+        runOnMainSync(()->{
+            check(a.current().source().contains("concurrent"),"restore previous project");
+            a.open(hello);
+            check(a.deleteSaved(first.key()),"test cleanup");
+        });
     }
 
     private void awaitForeground(StudioActivity a,boolean expected)throws Exception{
@@ -1984,7 +2141,7 @@ public final class StudioAiChecks extends Instrumentation {
     private void verifyPlaybackBar(StudioUi ui)throws Exception{
         var brand=(TextView)field(ui,"brand");
         int[] widths={320,360,412,600,840};
-        int row=ui.dp(56),exact=android.view.View.MeasureSpec.EXACTLY;
+        int row=ui.dp(46),exact=android.view.View.MeasureSpec.EXACTLY;
         var image=android.graphics.Bitmap.createBitmap(ui.dp(840),row*widths.length,android.graphics.Bitmap.Config.ARGB_8888);
         try(var stream=ui.a.openFileOutput("playback-widths.png",Context.MODE_PRIVATE)){
             runOnMainSync(()->{
@@ -2020,13 +2177,13 @@ public final class StudioAiChecks extends Instrumentation {
         StudioUi ui=(StudioUi)field(a,"ui");
         var automation=getUiAutomation();
         verifyPlaybackBar(ui);
-        waitForIdleSync();
+        waitForUiFrame();
         runOnMainSync(ui.bridge::performClick);
         uiScreen("more");
         selectOption("关于 Vulkan Studio");
         uiScreen("about");
         var about=getUiAutomation().getRootInActiveWindow();
-        check(about.findAccessibilityNodeInfosByText("OpenXR 能力").isEmpty()&&
+        check(about.findAccessibilityNodeInfosByText("OpenXR").isEmpty()&&
             !about.findAccessibilityNodeInfosByText("查看源码").isEmpty(),"about without duplicate capability link");
         press("关闭");
         for(String api:List.of("Vulkan","OpenXR")){

@@ -16,16 +16,25 @@ import static dev.vklab.lab.Protocol.obj;
 
 /** Local conversations. Only compact user and assistant text is used for automatic follow-ups. */
 final class AiHistory {
-    private static final String ALIAS="dev.vklab.lab.ai.history.v1";
+    private final String alias,profile;
     private static final String REPLY="pending";
     private final File dir;
     private final ChatGptAuth auth;
     private final SharedPreferences prefs;
 
-    AiHistory(Context context){
-        auth=new ChatGptAuth(context);
-        dir=new File(context.getNoBackupFilesDir(),"ai-history");
-        prefs=context.getSharedPreferences("ai-conversations",Context.MODE_PRIVATE);
+    AiHistory(Context context){this(context,null);}
+    AiHistory(Context context,ApiVendor vendor){
+        auth=vendor==null?new ChatGptAuth(context):null;
+        profile=vendor==null?"":vendor.profile();
+        String suffix=vendor==null?"":"-"+vendor.name()+"-"+profile;
+        alias="dev.vklab.lab.ai.history.v1"+suffix;
+        dir=new File(context.getNoBackupFilesDir(),"ai-history"+suffix);
+        prefs=context.getSharedPreferences("ai-conversations"+suffix,Context.MODE_PRIVATE);
+    }
+    private String owner()throws IOException{
+        if(auth!=null)return auth.historyOwner();
+        if(profile.isEmpty())throw new IOException("还没有配置 API Key");
+        return profile;
     }
 
     boolean enabled(){return prefs.getBoolean("remember",true);}
@@ -42,14 +51,14 @@ final class AiHistory {
         return id;
     }
 
-    private static SecretKey key(boolean create)throws Exception{
+    private SecretKey key(boolean create)throws Exception{
         KeyStore store=KeyStore.getInstance("AndroidKeyStore");
         store.load(null);
-        SecretKey existing=(SecretKey)store.getKey(ALIAS,null);
+        SecretKey existing=(SecretKey)store.getKey(alias,null);
         if(existing!=null)return existing;
         if(!create)throw new IOException();
         var generator=KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore");
-        generator.init(new KeyGenParameterSpec.Builder(ALIAS,KeyProperties.PURPOSE_ENCRYPT|KeyProperties.PURPOSE_DECRYPT)
+        generator.init(new KeyGenParameterSpec.Builder(alias,KeyProperties.PURPOSE_ENCRYPT|KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setKeySize(256).build());
         return generator.generateKey();
@@ -91,7 +100,7 @@ final class AiHistory {
     JSONArray turns(String id)throws Exception{
         if(id.isEmpty()||!file(id).getBaseFile().exists())return new JSONArray();
         JSONObject data=read(id);
-        if(!auth.historyOwner().equals(data.getString("owner")))throw new IOException();
+        if(!owner().equals(data.getString("owner")))throw new IOException();
         return data.getJSONArray("turns");
     }
     void append(String id,String prompt,String answer)throws Exception{
@@ -108,7 +117,7 @@ final class AiHistory {
         if(!usage.isEmpty())row.put("usage",usage);
         if(dialogue!=null&&dialogue.length()>1)row.put("dialogue",dialogue);
         rows.put(row);
-        write(id,obj("owner",auth.historyOwner(),"turns",rows));
+        write(id,obj("owner",owner(),"turns",rows));
     }
     // Preserve in-task questions and replies for display. Older turns have just one pair.
     static void messages(JSONObject row,java.util.function.BiConsumer<Boolean,String> emit){
@@ -212,10 +221,10 @@ final class AiHistory {
 
     // The same encrypted slot holds the latest transfer status, then the complete unread reply.
     boolean hasReply(){return file(REPLY).getBaseFile().isFile();}
-    void saveReply(JSONObject reply)throws Exception{write(REPLY,reply.put("owner",auth.historyOwner()));}
+    void saveReply(JSONObject reply)throws Exception{write(REPLY,reply.put("owner",owner()));}
     JSONObject loadReply()throws Exception{
         JSONObject data=read(REPLY);
-        if(!auth.historyOwner().equals(data.getString("owner")))throw new IOException();
+        if(!owner().equals(data.getString("owner")))throw new IOException();
         return data;
     }
     void forgetReply(){file(REPLY).delete();}
@@ -231,7 +240,7 @@ final class AiHistory {
         prefs.edit().clear().putBoolean("remember",enabled()).apply();
         KeyStore store=KeyStore.getInstance("AndroidKeyStore");
         store.load(null);
-        store.deleteEntry(ALIAS);
+        store.deleteEntry(alias);
         File[] files=dir.listFiles();
         boolean failed=files==null&&dir.exists();
         if(files!=null)for(File f:files)if(!f.delete()&&f.exists())failed=true;

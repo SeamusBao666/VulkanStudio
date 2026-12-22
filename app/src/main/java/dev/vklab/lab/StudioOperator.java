@@ -16,7 +16,7 @@ import static dev.vklab.lab.StudioActions.clip;
  * only writer. A cancelled or stale network/PixelCopy result cannot start work. */
 final class StudioOperator {
     static final int SPEECH=47,MAX_STEPS=20;
-    private static final int MAX_RUNS=5;
+    static final int MAX_RUNS=5;
     private final StudioActivity a;
     private final StudioUi ui;
     private final Assistant assistant;
@@ -46,22 +46,38 @@ final class StudioOperator {
     }
     boolean active(){return current!=null;}
     boolean canRun(){return active()&&a.foreground();}
+    Object uiRunOwner(){return current!=null?current:StudioFunctions.budget(a.controls.clickOwner());}
+    boolean allowUiRun(Object owner){
+        if(owner instanceof StudioFunctions.RunBudget budget)return a.acceptsFunction()&&budget.available();
+        return current==owner&&current!=null&&current.valid()&&current.runs<MAX_RUNS;
+    }
+    void startedUiRun(Object owner){
+        if(owner instanceof StudioFunctions.RunBudget budget){budget.started();return;}
+        current.runs++;current.ownRun=runner.runToken();current.progressed=true;
+    }
+    boolean prepareUiEdit(Project next){
+        if(current==null)return a.backup();
+        for(String path:current.manual){
+            if(!Objects.equals(a.current().files.get(path),next.files.get(path))){
+                a.controls.reject("用户已修改 "+path+"，请先 read 再用 edit 局部修改");
+                return false;
+            }
+        }
+        if(!current.actions.backed&&!a.backup()){a.controls.reject("无法备份工作区");return false;}
+        current.actions.backed=true;
+        return true;
+    }
     boolean remote(){return active()&&current.planner==null;}
     void dictate(EditText target){panel.dictate(target);}
     void dictated(int code,Intent data){panel.dictated(code,data);}
     boolean chatting(){return active()&&!remote();}
-    boolean paused(){return chatting()&&current.paused;}
-    void togglePause(){
-        if(!chatting()||!a.foreground()||current.confirmation!=null)return;
-        current.paused=!current.paused;
-        current.render();
-        assistant.codex.pauseChanged();
-    }
     boolean waiting(){return chatting()&&current.question!=null;}
     boolean preserveEditor(){return chatting()&&current.applying;}
     void pageChanged(){panel.pageChanged();}
-    void pause(){panel.stopSpeaking();}
-    void confirmStop(){panel.confirmStop();}
+    void pause(){
+        panel.stopSpeaking();
+        if(chatting())current.leftForeground=true;
+    }
     boolean add(String prompt){
         if(!chatting()||!a.foreground()||prompt.isBlank())return false;
         if(current.instructions().length()+prompt.length()>12000){
@@ -103,20 +119,24 @@ final class StudioOperator {
     void request(String prompt,ModelProvider.Factory provider,ModelProvider.Selection choice,Bitmap image,Runnable accepted){
         if(active()||assistant.busy()||assistant.connected()||AiRequestService.available())return;
         Project base=a.current().copy();
-        panel.authorize(false,prompt,assistant.codex.manualApproval(),grant->{
-            if(!a.foreground()||!a.unchanged(base)){a.hint("工作区已变化，请重新发出指令");return;}
-            var planner=new ChatPlanner(provider,choice);
+        int epoch=assistant.grantEpoch();
+        panel.authorize(false,prompt,a.approvalMode(),grant->{
+            if(!a.foreground()||epoch!=assistant.grantEpoch()||!a.unchanged(base)){a.hint("工作区已变化，请重新发出指令");return;}
+            var planner=new ChatPlanner(provider,choice,grant.manual()?Approval.MANUAL:Approval.AUTO);
             if(begin(prompt,grant,planner,image))accepted.run();else planner.close();
         });
     }
     void requestExternal(){
         int epoch=assistant.grantEpoch();
-        panel.authorize(true,"",false,grant->{
-            if(assistant.canRead()&&epoch==assistant.grantEpoch())begin("外部 AI",grant,null,null);
+        panel.authorize(true,"",a.approvalMode(),grant->{
+            if(epoch==assistant.grantEpoch())startExternal(grant);
         });
     }
+    boolean startExternal(Grant grant){
+        return assistant.canRead()&&grant.manual()==(a.approvalMode()==Approval.MANUAL)&&begin("外部 AI",grant,null,null);
+    }
     void external(String command,LocalBridge.Reply reply){
-        if(!remote()){reply.error("请在「MCP → 管理连接」菜单中允许外部 AI 操作");return;}
+        if(!remote()){reply.error("请在 MCP 页点「允许外部 AI 操作」");return;}
         if(current.reply!=null){reply.error("上一条指令尚未完成");return;}
         if(!a.projectName().equals(current.expected.name)){reply.error("请先返回原工程");return;}
         current.observeChanges();
@@ -133,12 +153,13 @@ final class StudioOperator {
         a.hideKeyboard();
         panel.stopSpeaking();
         if(ui.full)a.full(false);
-        if(planner==null)a.codePage();else a.ai();
+        if(planner==null)assistant.agentOptions();else a.ai();
+        StudioFunctions.revoke();
         Session session=new Session(prompt,grant,planner);
         current=session;
-        main.postDelayed(()->session.finish("已到 15 分钟上限，已保留当前进度",false),session,900000);
-        if(planner==null)session.progress("外部 AI 已连接");
+        if(planner==null){session.progress("外部 AI 已连接");assistant.codex.refreshAccess();}
         else{
+            main.postDelayed(()->session.finish("已到 15 分钟上限，已保留当前进度",false),session,900000);
             assistant.codex.started(prompt);
             session.start(image);
         }
@@ -160,12 +181,19 @@ final class StudioOperator {
     }
 
     final class ChatPlanner implements Planner {
-        private final AiHistory history=new AiHistory(a);
+        private final AiHistory history=new AiHistory(a,ApiVendor.selected);
         private final Usage usage=new Usage();
         private final ModelProvider connection;
         private final ModelProvider.Observer observer=new ModelProvider.Observer(){
             @Override public void stage(ModelProvider.Stage next){stage=next;}
-            @Override public void beforePost(){usage.post();}
+            @Override public void beforePost()throws IOException{
+                // A worker may still be preparing an attachment when the activity pauses.
+                while(!closed&&!a.foreground()){
+                    try{Thread.sleep(200);}catch(InterruptedException e){throw new IOException("已取消");}
+                }
+                if(closed)throw new IOException("已取消");
+                usage.post();
+            }
             @Override public void usage(long in,long cached,long out){usage.record(in,cached,out);}
             @Override public void output(int count){stage=ModelProvider.Stage.OUTPUT;}
             @Override public void delta(String part){
@@ -185,12 +213,14 @@ final class StudioOperator {
         private volatile ModelProvider.Stage stage;
         private long lastUpdate;
         private final ModelProvider.Selection selection;
+        private final Approval approval;
         private final String conversation,origin;
         private JSONArray rows;
         private int sentChars;
         private String scope;
         private volatile boolean closed;
-        ChatPlanner(ModelProvider.Factory provider,ModelProvider.Selection choice){
+        ChatPlanner(ModelProvider.Factory provider,ModelProvider.Selection choice,Approval approval){
+            this.approval=approval;
             connection=provider.open(observer);
             selection=choice;scope=origin=a.current().key();conversation=history.begin(origin);
         }
@@ -210,12 +240,12 @@ final class StudioOperator {
             sentChars+=text.length()+StudioActions.GUIDE.length();
             if(text.length()>48000||sentChars>160000)throw new IOException("已达到本轮上下文预算，保留进度，可继续对话");
             String tools=StudioActions.catalog(false).toString();
-            try{return connection.complete(new ModelProvider.Request(StudioActions.GUIDE,text,data,selection,tools));}
+            try{return connection.complete(connection.agentRequest(StudioActions.GUIDE,text,data,selection,tools,approval));}
             catch(ModelProvider.Failure e){
                 // NO_VISION is only valid before submission. Explicit attachments stay mandatory.
                 if(e.reason!=ModelProvider.Reason.NO_VISION||data==null||request.getJSONArray("steps").length()==0)throw e;
                 request.put("imageAttached",false).put("imageUnavailable","模型只支持文本，按日志判断，不能声称已看图");
-                return connection.complete(new ModelProvider.Request(StudioActions.GUIDE,request.toString(),null,selection,tools));
+                return connection.complete(connection.agentRequest(StudioActions.GUIDE,request.toString(),null,selection,tools,approval));
             }
         }
         public void close(){closed=true;connection.close();}
@@ -237,7 +267,7 @@ final class StudioOperator {
         final StudioActions actions;
         Snapshot before;
         int revision,sent,answered;
-        boolean applying,paused;
+        boolean applying;
         final List<String> updates=new ArrayList<>();
         final JSONArray dialogue=new JSONArray();
         final Set<String> manual=new LinkedHashSet<>(),reread=new HashSet<>();
@@ -262,6 +292,7 @@ final class StudioOperator {
         }
         LocalBridge.Reply reply;
         Thread worker;
+        boolean leftForeground;
         int count,runs,bad;
         Object ownRun;
         Bitmap initialFrame;
@@ -293,8 +324,6 @@ final class StudioOperator {
         // Wait only at an action boundary. Browsing and editing are independent of the HTTP request.
         void advance(Runnable action){
             if(!valid())return;
-            // Finish a gesture already in flight. A paused session cannot dispatch the next step.
-            if(paused&&!gestureDown){later(action,250);return;}
             if(!a.foreground()||!a.projectName().equals(expected.name)){
                 progress(!a.foreground()?"等待回到前台":"等待返回「"+expected.name+"」");
                 later(action,350);return;
@@ -332,7 +361,6 @@ final class StudioOperator {
                     &&a.projectName().equals(expected.name)){
                 phase=sent!=revision?"已收到补充，等待本次回复结束":"第 "+count+" 步 · "+AiTransfer.label(stage);
             }
-            if(paused)phase="Agent 已暂停，等待继续";
             String status=phase+" · "+AiTransfer.duration(SystemClock.elapsedRealtime()-startTime);
             panel.progress(status);
             if(planner!=null)assistant.codex.running(status);
@@ -346,6 +374,8 @@ final class StudioOperator {
         void finish(String message,boolean ok,boolean show){
             if(current!=this)return;
             current=null;
+            if(planner==null)assistant.codex.refreshAccess();
+            a.controls.clear();
             main.removeCallbacksAndMessages(this);
             if(worker!=null)worker.interrupt();
             if(confirmation!=null)confirmation.dismiss();
@@ -382,6 +412,12 @@ final class StudioOperator {
                 "frameAvailable",initialFrame!=null||ui.graphics&&!ui.collapsed&&runner.hasFrame(),"imageAttached",image!=null,
                 "state",actions.state(),"remaining",MAX_STEPS-count+1,
                 "runsRemaining",MAX_RUNS-runs,"steps",memory.packet());
+            if(leftForeground){
+                leftForeground=false;
+                try{packet.put("lifecycle",obj("state","resumed","message",
+                    "用户已返回 Studio。离开期间暂停了工具操作，请核对当前状态，不要重复执行已完成的步骤。"));}
+                catch(JSONException impossible){throw new IllegalStateException(impossible);}
+            }
             if(!changes.empty())try{packet.put("changes",changes.summary());}catch(JSONException impossible){throw new IllegalStateException(impossible);}
             worker=new Thread(()->{
                 try{
@@ -432,47 +468,34 @@ final class StudioOperator {
             }
             progress("第 "+count+" 步 · "+label(op));
             try{
-                if(planner!=null){
-                    String warning=actions.confirmation(c);
-                    if(warning==null&&grant.manual())warning=manualWarning(c);
-                    if(warning!=null){confirm(c,warning);return;}
-                }else if(StudioActions.internalOnly(c))throw new IOException("仅限内置 Agent");
+                if(planner==null&&StudioActions.internalOnly(c))throw new IOException("仅限内置 Agent");
+                String warning=actions.confirmation(c);
+                if(grant.manual()&&warning!=null){confirm(c,warning);return;}
                 execute(c);
             }catch(Exception e){failed(op,Objects.toString(e.getMessage(),"操作失败"));}
-        }
-        String manualWarning(JSONObject c){
-            String op=c.optString("action");
-            String target=clip(c.optString("path",c.optString("name",c.optString("sample",a.projectName()))),180);
-            return switch(op){
-                case "run","play" -> "编译并运行「"+a.projectName()+"」？"+(c.has("x")?"运行后还会向视口发送手势。":"")
-                    +"\n请先确认代码可信。原生图形程序可以访问应用数据和网络。";
-                case "edit","write" -> (op.equals("edit")?"局部替换":"写入整个文件")+"  "+target+
-                    (c.has("old")?"\n\n原文\n"+clip(c.optString("old"),2000):"")+
-                    "\n\n新内容\n"+(c.optString("text").isEmpty()?"（空）":clip(c.optString("text"),3000))+
-                    (c.has("then")?"\n\n编译运行前将再询问一次。":"");
-                case "move" -> "移动 "+target+" 到 "+clip(c.optString("to"),180)+"？";
-                case "mkdir","remove","new","sample","open","save","undo","redo" -> label(op)+"  "+target+"？";
-                case "stdin" -> "更改标准输入？\n"+clip(c.optString("text"),1000);
-                case "fps" -> "设置帧率为 "+c.optInt("value")+"？";
-                case "tag" -> "list".equals(c.optString("target"))?null:"修改标签  "+clip(c.optString("text"),100)+"？";
-                default -> null;
-            };
         }
         void confirm(JSONObject command,String warning){
             Project base=a.current().copy();
             String input=a.standardInput(),tab=a.activePath();
-            int fps=a.ratePreference();
+            int fps=a.ratePreference(),epoch=assistant.grantEpoch();
             progress("等待你确认");
             confirmation=new android.app.AlertDialog.Builder(a).setTitle("确认 Agent 操作")
                 .setMessage(warning)
                 .setPositiveButton("确认操作",(d,i)->{
-                    if(current!=this||confirmation!=d)return;
+                    if(confirmation!=d||!valid())return;
                     confirmation=null;
-                    if(!a.foreground()||paused||sent!=revision||!a.unchanged(base)||
-                       !input.equals(a.standardInput())||fps!=a.ratePreference()||!tab.equals(a.activePath())){
-                        finish("操作已失效，未执行。请重新检查工程。",false);return;
-                    }
-                    execute(command);
+                    Runnable approved=()->{
+                        if(!valid())return;
+                        if(!a.foreground()||epoch!=assistant.grantEpoch()||sent!=revision||!a.unchanged(base)||
+                           !input.equals(a.standardInput())||fps!=a.ratePreference()||!tab.equals(a.activePath())){
+                            finish("操作已失效，未执行。请重新检查工程。",false);return;
+                        }
+                        execute(command);
+                    };
+                    if(command.optString("action").startsWith("ui_")){
+                        d.dismiss(); // The underlying dialog must regain focus before a click.
+                        main.postDelayed(approved,this,100);
+                    }else approved.run();
                 }).setNegativeButton("取消操作",(d,i)->decline())
                 .setOnCancelListener(d->decline()).show();
         }
@@ -548,41 +571,46 @@ final class StudioOperator {
                         JSONObject result;
                         applying=true;
                         try{result=actions.execute(c);}finally{applying=false;}
-                        boolean switched=(!op.equals("save")&&!expected.name.equals(a.projectName()))||
-                            Set.of("new","sample","open","restore","discard").contains(op);
-                        Project next=a.current().copy();
-                        if(switched){
-                            manual.clear();reread.clear();memory.switchProject();changes.clear();initialFrame=null;
-                        }else if(!a.unchanged(expected)){
-                            initialFrame=null;
-                            changes.record(expected,next);
-                            memory.changed(path.isEmpty()?a.activePath():path);
-                        }
-                        if(op.equals("read")&&result.optInt("offset")==0&&result.optInt("next")==result.optInt("length"))
-                            manual.remove(path);
-                        if(op.equals("read"))reread.add(path);
-                        capture(next);
-                        if(switched||!changes.empty()||changes==preview){
-                            previewProject=next.name;preview=changes;ui.showChanges(preview);
-                        }
-                        if(planner instanceof ChatPlanner chat)chat.scope=expected.key();
-                        if(c.has("then")){
-                            progressed=true;
-                            memory.add(op,lastCommand,result);
-                            lastCommand=obj("action","run");
-                            var run=obj("action","run","capture",c.optInt("capture",1));
-                            if(grant.manual())confirm(run,manualWarning(run));
-                            else startRun(run);
-                            return;
-                        }
-                        if(!op.equals("state")&&planner==null)result.put("state",actions.state());
-                        deliver(op,result,null);
+                        if(op.startsWith("ui_")&&(!a.unchanged(expected)||!expectedInput.equals(a.standardInput())
+                                ||expectedFps!=a.ratePreference()))actions.changed=true;
+                        recordResult(c,path,op,result);
                     }
                 }
             }catch(Exception e){
                 failed(op,e instanceof IOException||e instanceof IllegalArgumentException?
                     Objects.toString(e.getMessage(),"操作失败"):"操作失败，请检查参数或工程");
             }
+        }
+        void recordResult(JSONObject c,String path,String op,JSONObject result)throws Exception{
+            boolean switched=(!op.equals("save")&&!expected.name.equals(a.projectName()))||
+                Set.of("new","sample","open","restore","discard").contains(op);
+            Project next=a.current().copy();
+            if(switched){
+                manual.clear();reread.clear();memory.switchProject();changes.clear();initialFrame=null;
+            }else if(!a.unchanged(expected)){
+                initialFrame=null;
+                changes.record(expected,next);
+                memory.changed(path.isEmpty()?a.activePath():path);
+            }
+            if(op.equals("read")&&result.optInt("offset")==0&&result.optInt("next")==result.optInt("length"))
+                manual.remove(path);
+            if(op.equals("read"))reread.add(path);
+            capture(next);
+            if(switched||!changes.empty()||changes==preview){
+                previewProject=next.name;preview=changes;ui.showChanges(preview);
+            }
+            if(planner instanceof ChatPlanner chat)chat.scope=expected.key();
+            if(c.has("then")){
+                progressed=true;
+                memory.add(op,lastCommand,result);
+                lastCommand=obj("action","run");
+                var run=obj("action","run","capture",c.optInt("capture",1));
+                if(grant.manual())confirm(run,actions.confirmation(run));
+                else startRun(run);
+                return;
+            }
+            if(!op.equals("state")&&planner==null)result.put("state",actions.state(false));
+            deliver(op,result,null);
         }
         void startRun(JSONObject c)throws IOException{
             if(runs>=MAX_RUNS)throw new IOException("已用完 5 次运行机会");
@@ -725,6 +753,8 @@ final class StudioOperator {
 
     private static String label(String action){
         return switch(action){
+            case "ui_list" -> "查看界面";case "ui_click" -> "点击";case "ui_long" -> "长按";
+            case "ui_input" -> "填写";case "ui_scroll" -> "滚动";
             case "state" -> "查看状态";case "help" -> "查看开发规范";case "list" -> "列出文件";
             case "read" -> "读取";case "select" -> "定位";case "write" -> "写入";case "edit" -> "替换";
             case "new" -> "新建";case "sample" -> "打开示例";case "open" -> "打开存档";

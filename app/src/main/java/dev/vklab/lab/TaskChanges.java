@@ -128,7 +128,7 @@ final class TaskChanges {
             String[] names=files.keySet().toArray(new String[0]);
             String[] labels=new String[names.length];
             for(int i=0;i<names.length;i++)labels[i]=names[i]+"   "+label(names[i]);
-            new AlertDialog.Builder(a).setTitle("本轮 AI 修改 · "+names.length+" 个文件")
+            StudioControls.dialog(a,StudioControls.NORMAL).setTitle("本轮 AI 修改 · "+names.length+" 个文件")
                 .setItems(labels,(d,n)->show(a,ui,names[n])).setNegativeButton("关闭",null).show();
             return;
         }
@@ -146,7 +146,7 @@ final class TaskChanges {
         code.setTypeface(Typeface.MONOSPACE);code.setSingleLine(false);code.setTextIsSelectable(true);
         code.setText(lines);ui.pad(code,0,10,0,6);content.addView(code);
         var scroll=new ScrollView(a);scroll.addView(content);
-        var dialog=new AlertDialog.Builder(a).setTitle(path+"   "+label(path)).setView(scroll).setNegativeButton("关闭",null);
+        var dialog=StudioControls.dialog(a,StudioControls.NORMAL).setTitle(path+"   "+label(path)).setView(scroll).setNegativeButton("关闭",null);
         if(files.size()>1)dialog.setNeutralButton("文件列表",(d,i)->show(a,ui,""));
         dialog.show();
     }

@@ -45,7 +45,7 @@ public final class AiRequestService extends Service {
         volatile boolean saving;
         Job(Context app,Request input){
             this.input=input;
-            history=new AiHistory(app);
+            history=new AiHistory(app,ApiVendor.selected);
             transfer=new AiTransfer(()->online.test(app));
             ai=new StudioAi(input.provider(),transfer);
         }
@@ -73,17 +73,21 @@ public final class AiRequestService extends Service {
         Reply result=ready;
         ready=null;
         if(result!=null){
-            checkedDisk=true;
+            if(ApiVendor.selected==null)checkedDisk=true;
             DISK.execute(history::forgetReply);
         }
         return result;
     }
 
     static void restore(Context context){
-        AiHistory history=new AiHistory(context);
-        var auth=new ChatGptAuth(context);
-        if(available()||checkedDisk||!auth.signedIn()||auth.locked())return;
-        checkedDisk=true;
+        if(available())return;
+        ApiVendor vendor=ApiVendor.selected;
+        if(vendor==null){
+            var auth=new ChatGptAuth(context);
+            if(checkedDisk||!auth.signedIn()||auth.locked())return;
+            checkedDisk=true;
+        }else if(!vendor.ready())return;
+        AiHistory history=new AiHistory(context,vendor);
         if(!history.hasReply())return;
         restoring=true;
         DISK.execute(()->{

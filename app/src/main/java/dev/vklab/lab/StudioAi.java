@@ -40,7 +40,7 @@ final class StudioAi {
         String request=body.toString();
         if(request.length()>450000)throw new IOException("上下文过长，请缩小工程或取消附带日志。");
         if(cancelled)throw new IOException("已取消");
-        String response=connection.complete(new ModelProvider.Request(INSTRUCTIONS,request,screenshotDataUrl,choice,null));
+        String response=connection.complete(ModelProvider.Request.preview(INSTRUCTIONS,request,screenshotDataUrl,choice));
         if(cancelled)throw new IOException("已取消");
         observer.stage(ModelProvider.Stage.CHECKING);
         return decode(response,context);

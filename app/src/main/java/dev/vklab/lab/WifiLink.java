@@ -64,8 +64,9 @@ final class WifiLink implements AutoCloseable {
             .setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1"))
             // TLS signs a digest precomputed by Conscrypt. The certificate uses SHA-256.
             .setDigests(KeyProperties.DIGEST_SHA256,KeyProperties.DIGEST_NONE)
-            .setCertificateSubject(new X500Principal("CN=Vulkan Studio"))
-            .setCertificateNotAfter(new Date(System.currentTimeMillis()+3600000)).build());
+            // The session key is replaced on every start and removed on close. A one-hour
+            // certificate would break additional HTTP requests during a long connection.
+            .setCertificateSubject(new X500Principal("CN=Vulkan Studio")).build());
         PrivateKey key=generator.generateKeyPair().getPrivate();
         X509Certificate certificate=(X509Certificate)keys.getCertificate(ALIAS);
         certificateDer=Base64.getEncoder().encodeToString(certificate.getEncoded());

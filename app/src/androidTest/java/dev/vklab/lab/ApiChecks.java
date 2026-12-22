@@ -1,0 +1,251 @@
+package dev.vklab.lab;
+
+import android.app.AlertDialog;
+import android.content.*;
+import android.os.*;
+import android.view.*;
+import android.widget.*;
+import java.io.*;
+import java.net.*;
+import java.security.cert.Certificate;
+import java.util.*;
+import java.util.concurrent.*;
+import javax.net.ssl.HttpsURLConnection;
+import org.json.*;
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static dev.vklab.lab.Protocol.obj;
+import static dev.vklab.lab.StudioAiChecks.*;
+import static dev.vklab.lab.ModelProvider.*;
+
+/** Entirely synthetic. Both the direct contract and the full Agent UI use in-memory HTTPS. */
+final class ApiChecks {
+    private static final String KEY="synthetic-test-value-";
+    private static final String ANSWER="{\"action\":\"answer\",\"message\":\"离线预览\"}";
+    private static final String DONE="{\"action\":\"done\",\"message\":\"离线完成\"}";
+    private static String event(JSONObject row){return "data: "+row+"\n\n";}
+    private static String wire(ApiVendor vendor,String raw,boolean tool)throws Exception{
+        JSONObject args=new JSONObject(raw);
+        JSONObject function=obj("name","studio_step","args",args);
+        int half=raw.length()/2;
+        String result="";
+        switch(vendor){
+            case CLAUDE -> {
+                result=event(obj("type","message_start","message",obj("usage",obj("input_tokens",9,"cache_read_input_tokens",1))))+
+                    event(obj("type","content_block_start","index",0,"content_block",tool?
+                        obj("type","tool_use","name","studio_step","input",obj()):obj("type","text","text","")));
+                for(String part:List.of(raw.substring(0,half),raw.substring(half)))
+                    result+=event(obj("type","content_block_delta","index",0,"delta",tool?
+                        obj("type","input_json_delta","partial_json",part):obj("type","text_delta","text",part)));
+                return result+event(obj("type","content_block_stop","index",0))+
+                    event(obj("type","message_delta","delta",obj("stop_reason",tool?"tool_use":"end_turn"),"usage",obj("output_tokens",6)))+
+                    event(obj("type","message_stop"));
+            }
+            case GEMINI -> {
+                var parts=new JSONArray().put(obj("thought",true,"text","hidden-reasoning"))
+                    .put(tool?obj("functionCall",function,"thoughtSignature","hidden-signature"):obj("text",raw));
+                return event(obj("candidates",new JSONArray().put(obj("finishReason","STOP","content",obj("parts",parts))),
+                    "usageMetadata",obj("promptTokenCount",10,"cachedContentTokenCount",1,"candidatesTokenCount",4,"thoughtsTokenCount",2)));
+            }
+            case DEEPSEEK -> {
+                for(int i=0;i<2;i++){
+                    var part=i==0?raw.substring(0,half):raw.substring(half);
+                    var delta=tool?obj("tool_calls",new JSONArray().put(obj("index",0,"id",i==0?"a":null,"function",
+                        obj("name",i==0?"studio_step":null,"arguments",part)))):obj("content",part);
+                    delta.put("reasoning_content","hidden-reasoning");
+                    result+=event(obj("choices",new JSONArray().put(obj("delta",delta,"finish_reason",JSONObject.NULL))));
+                }
+                return result+event(obj("usage",obj("prompt_tokens",10,"prompt_cache_hit_tokens",1,"completion_tokens",6),
+                    "choices",new JSONArray().put(obj("delta",obj(),"finish_reason",tool?"tool_calls":"stop"))))+"data: [DONE]\n\n";
+            }
+        }
+        throw new AssertionError();
+    }
+    private static String json(ApiVendor vendor,int count)throws Exception{
+        var parts=new JSONArray();
+        for(int i=0;i<count;i++)parts.put(switch(vendor){
+            case CLAUDE -> obj("type","tool_use","name","studio_step","input",new JSONObject(DONE));
+            case GEMINI -> obj("functionCall",obj("name","studio_step","args",new JSONObject(DONE)));
+            case DEEPSEEK -> obj("type","function","id","t"+i,"function",obj("name","studio_step","arguments",DONE));
+        });
+        return (switch(vendor){
+            case CLAUDE -> obj("content",parts,"stop_reason","tool_use");
+            case GEMINI -> obj("candidates",new JSONArray().put(obj("finishReason","STOP","content",obj("parts",parts))));
+            case DEEPSEEK -> obj("choices",new JSONArray().put(obj("finish_reason","tool_calls","message",obj("tool_calls",parts))));
+        }).toString();
+    }
+    private static final class Mock extends HttpsURLConnection {
+        final ByteArrayOutputStream sent=new ByteArrayOutputStream();
+        final CountDownLatch gate,entered=new CountDownLatch(1);
+        final String data;
+        int status=200;
+        Mock(URL url,String data,boolean wait){super(url);this.data=data;gate=new CountDownLatch(wait?1:0);}
+        public void connect(){}
+        public boolean usingProxy(){return false;}
+        public void disconnect(){gate.countDown();}
+        public String getCipherSuite(){return "test";}
+        public Certificate[] getLocalCertificates(){return null;}
+        public Certificate[] getServerCertificates(){return null;}
+        public OutputStream getOutputStream(){return sent;}
+        public int getResponseCode(){return status;}
+        public String getContentType(){return data.startsWith("{")?"application/json":"text/event-stream; charset=UTF-8";}
+        public InputStream getInputStream()throws IOException{
+            entered.countDown();
+            try{if(!gate.await(20,TimeUnit.SECONDS))throw new IOException();}
+            catch(InterruptedException e){throw new IOException();}
+            return new ByteArrayInputStream(data.getBytes(UTF_8));
+        }
+    }
+    private static final class Events implements ModelProvider.Observer {
+        int posts,usage;
+        StringBuilder message=new StringBuilder();
+        public void beforePost(){posts++;}
+        public void delta(String s){message.append(s);}
+        public void usage(long in,long cached,long out){check(in==10&&cached==1&&out==6,"token accounting");usage++;}
+    }
+    private static void contract(ApiVendor vendor)throws Exception{
+        vendor.configure(KEY+vendor.name());
+        var url=new URL(vendor.url(vendor.ids.get(0)));
+        var events=new Events();
+        String stream=wire(vendor,DONE,true);
+        Mock ok=new Mock(url,stream,false);
+        ApiProvider provider=new ApiProvider(vendor,events,u->{check(u.toExternalForm().equals(url.toExternalForm()),"endpoint");return ok;});
+        String catalog=StudioActions.catalog(false).toString();
+        Request request=provider.agentRequest("instructions","prompt","data:image/png;base64,AA==",Selection.AUTO,catalog,Approval.AUTO);
+        check(request.nativeApproval()==null&&provider.supportedApprovals(Selection.AUTO).isEmpty(),"approval downgrade");
+        check(new JSONObject(provider.complete(request)).getString("message").equals("离线完成"),"tool");
+        check(events.posts==1&&events.usage==1&&!events.message.toString().contains("hidden"),"events");
+        String payload=ok.sent.toString("UTF-8");
+        check(!ok.getInstanceFollowRedirects()&&!payload.contains(KEY)&&!payload.contains("nativeApproval")&&
+            payload.contains("studio_step")&&payload.contains("AA==")&&payload.contains("ask_user"),"wire isolation");
+        String header=switch(vendor){case CLAUDE->"x-api-key";case GEMINI->"x-goog-api-key";case DEEPSEEK->"Authorization";};
+        check(ok.getRequestProperty(header).endsWith(KEY+vendor.name())&&!url.toString().contains(KEY),"auth");
+        Mock preview=new Mock(url,wire(vendor,ANSWER,false),false);
+        var chat=new StudioAi(o->new ApiProvider(vendor,o,u->preview),events);
+        check(chat.ask("preview","",null,Selection.AUTO,new JSONArray()).message().equals("离线预览")&&
+            !new JSONObject(preview.sent.toString("UTF-8")).has("tools"),"preview");
+        for(int status:new int[]{302,401,403,429,503,200}){
+            Mock error=new Mock(url,status==200?stream.substring(0,stream.lastIndexOf("data:")):KEY,false);
+            error.status=status;int posts=events.posts;
+            try{new ApiProvider(vendor,events,u->error).complete(request);throw new AssertionError("accepted "+status);}
+            catch(Failure e){
+                check(events.posts==posts+1&&!e.getMessage().contains(KEY)&&(status==429)==(e.reason==Reason.QUOTA),"unsafe error");
+            }
+        }
+        var complete=new Mock(url,json(vendor,1),false);
+        check(new JSONObject(new ApiProvider(vendor,events,u->complete).complete(request))
+            .getString("message").equals("离线完成"),"non-streaming JSON");
+        String duplicate=json(vendor,1).replaceFirst("\\{","{\"x\":1,\"x\":2,");
+        for(String bad:List.of(json(vendor,2),duplicate,wire(vendor,"{\"action\":\"state\",\"bad\":1}",true),
+                event(obj("error",obj("message",KEY))),wire(vendor,DONE,true))){
+            boolean previewTool=bad.equals(stream);
+            try{
+                new ApiProvider(vendor,events,u->new Mock(u,bad,false)).complete(previewTool?
+                    Request.preview("","",null,Selection.AUTO):request);
+                throw new AssertionError("unvalidated command");
+            }catch(Failure okError){check(!okError.getMessage().contains(KEY),"echoed error");}
+        }
+        var blocked=new Mock(url,stream,true);
+        var cancelled=new ApiProvider(vendor,events,u->blocked);
+        var result=CompletableFuture.supplyAsync(()->{
+            try{cancelled.complete(request);return false;}catch(Exception stopped){return true;}
+        });
+        check(blocked.entered.await(4,TimeUnit.SECONDS),"cancel start");cancelled.close();
+        check(result.get(4,TimeUnit.SECONDS),"completed after cancel");
+        if(vendor==ApiVendor.DEEPSEEK){
+            int posts=events.posts;
+            try{provider.complete(provider.agentRequest("","","data:image/png;base64,AA==",
+                    new Selection("deepseek-v4-pro","high"),catalog,Approval.MANUAL));throw new AssertionError("vision");}
+            catch(Failure e){check(e.reason==Reason.NO_VISION&&events.posts==posts,"sent unsupported image");}
+        }
+        vendor.configure(null);
+    }
+    private final StudioAiChecks test;
+    private StudioActivity activity;
+    private CodexPanel panel;
+    private final List<Mock> posts=new CopyOnWriteArrayList<>();
+    ApiChecks(StudioAiChecks test){this.test=test;}
+    private void click(String id)throws Exception{
+        View v=(View)field(panel,id);
+        test.runOnMainSync(v::performClick);test.waitForIdleSync();
+    }
+    private void switchTo(String label)throws Exception{
+        click("builtinTab");test.press(label);
+    }
+    void run()throws Exception{
+        Context ctx=test.getTargetContext();
+        check("x86_64".equals(Build.SUPPORTED_ABIS[0])&&Build.MODEL.contains("sdk_gphone")&&
+            !new ChatGptAuth(ctx).signedIn(),"dedicated signed-out AVD only");
+        URL.setURLStreamHandlerFactory(protocol->!"https".equals(protocol)?null:new URLStreamHandler(){
+            protected URLConnection openConnection(URL url)throws IOException{
+                try{
+                    var vendor=ApiVendor.selected;
+                    check(url.getHost().equals(vendor.host),"wrong endpoint");
+                    Mock mock=new Mock(url,wire(vendor,posts.isEmpty()?"{\"action\":\"fps\",\"value\":30}":DONE,true),posts.isEmpty());
+                    posts.add(mock);return mock;
+                }catch(Exception e){throw new IOException();}
+            }
+        });
+        for(var vendor:ApiVendor.values())contract(vendor);
+        ApiVendor.CLAUDE.configure(KEY+"ui");
+        new AiHistory(ctx,ApiVendor.CLAUDE).enabled(false);
+        ApiVendor.CLAUDE.configure(null);
+        activity=(StudioActivity)test.startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        test.waitForIdleSync();
+        panel=(CodexPanel)field(field(activity,"assistant"),"codex");
+        int rate=activity.ratePreference();
+        try{
+            test.runOnMainSync(()->{activity.setRate(60);activity.ai();});
+            click("builtinTab");test.uiScreen("providers");test.press("Claude");
+            check(ApiVendor.selected==ApiVendor.CLAUDE,"selection");
+            click("modelPicker");test.press("claude-haiku-5-5");
+            click("account");
+            var dialog=(AlertDialog)field(panel,"popup");
+            check((dialog.getWindow().getAttributes().flags&WindowManager.LayoutParams.FLAG_SECURE)!=0,"insecure settings");
+            test.runOnMainSync(()->{
+                var views=new ArrayList<View>();dialog.getWindow().getDecorView().addFocusables(views,View.FOCUS_FORWARD);
+                var input=(EditText)views.stream().filter(v->v instanceof EditText).findFirst().orElseThrow();
+                check(!input.isSaveEnabled(),"saved key");input.setText(KEY+"ui");
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            });
+            test.waitForIdleSync();
+            check(posts.isEmpty()&&ApiVendor.selected.ready(),"implicit request");
+            var history=(AiHistory)field(panel,"history");
+            check(!history.enabled(),"restored key re-enabled history");
+            check(((Selection)field(panel,"selection")).slug().equals("claude-haiku-5-5"),"lost preselected model");
+            history.enabled(true);
+            test.uiScreen("claude");
+            var input=(EditText)field(panel,"input");
+            test.runOnMainSync(()->input.setText("offline test"));
+            click("send");test.press("允许执行");
+            test.awaitUi(()->posts.size()==1,"synthetic agent POST");
+            check(posts.get(0).entered.await(3,TimeUnit.SECONDS),"waiting for first response");
+            test.runOnMainSync(()->activity.startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
+            test.awaitUi(()->!activity.foreground(),"background");
+            posts.get(0).gate.countDown();Thread.sleep(750);
+            check(activity.ratePreference()==60&&posts.size()==1,"background control");
+            try(var in=new ParcelFileDescriptor.AutoCloseInputStream(test.getUiAutomation().executeShellCommand(
+                "am start -W -n dev.vklab.lab/dev.vklab.lab.StudioActivity"))){in.readAllBytes();}
+            test.awaitUi(()->activity.foreground()&&!activity.operator.active(),"resume");
+            check(activity.ratePreference()==30&&posts.size()==2&&posts.get(1).sent.toString("UTF-8").contains("resumed"),"resume packet");
+            check(AiRequestService.DISK.submit(history::list).get().size()==1,"history");
+            switchTo("Gemini");click("modelPicker");test.press("gemini-3.1-flash-lite");
+            check(((AiHistory)field(panel,"history")).list().isEmpty(),"cross provider history");
+            switchTo("DeepSeek");click("modelPicker");test.press("deepseek-v4-pro");test.press("高  (high)");
+            check(((Selection)field(panel,"selection")).effort().equals("high"),"effort");
+            switchTo("Claude");
+            check(((Selection)field(panel,"selection")).slug().equals("claude-haiku-5-5"),"model isolation");
+            check(((AiHistory)field(panel,"history")).list().size()==1,"lost provider history");
+            ApiVendor.CLAUDE.configure(KEY+"other");
+            check(new AiHistory(ctx,ApiVendor.CLAUDE).list().isEmpty(),"cross key history");
+            history.clear();
+            switchTo("GPT");
+            check(ApiVendor.selected==null&&((Selection)field(panel,"selection")).slug().isEmpty()&&
+                new AiHistory(ctx).list().isEmpty()&&posts.size()==2,"GPT isolation");
+        }finally{
+            for(var v:ApiVendor.values())v.configure(null);
+            ApiVendor.selected=null;
+            test.runOnMainSync(()->{activity.setRate(rate);activity.finish();});
+        }
+    }
+}

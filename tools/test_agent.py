@@ -38,6 +38,21 @@ DEVICE = {"mode": "device", "files": {"device.hpp": "// device", "triangle.vert"
 
 
 class AgentTests(unittest.TestCase):
+    def test_lifecycle_state(self):
+        fake = Mock()
+        for state in ("background", "awaiting_consent", "read_only", "ready", "unknown", None):
+            message = "核对码 123456。"
+            if state is not None:
+                message += "\n" + json.dumps({"state": state, "extra": "do not relay"})
+            fake.rpc.return_value = {"content": [{"type": "text", "text": message}]}
+            self.assertEqual(agent.NativeMcp.pairing(fake), "123456")
+            info = agent.NativeMcp.pairing(fake, include_status=True)
+            self.assertNotIn("do not relay", info)
+            if state in (None, "unknown"):
+                self.assertEqual(info, "123456")
+            else:
+                self.assertIn(state, info)
+
     def test_full_link(self):
         link = {"mode": "wifi-tls", "host": "192.168.8.90", "port": 30211, "expires": int(time.time()+160),
                 "key": "z"*43, "sha256": "p"*43, "guide": "示例"}
@@ -65,6 +80,59 @@ class AgentTests(unittest.TestCase):
                 http.assert_called_once_with(30211, "z"*43, "status", {})
                 self.assertNotIn("STUDIO_LINK", os.environ)
 
+    def test_native_invitation(self):
+        cert = b"test DER"
+        pin = base64.urlsafe_b64encode(agent.hashlib.sha256(cert).digest()).decode().rstrip("=")
+        info = {"transport":"streamable-http", "url":"https://192.168.4.17:59832/mcp",
+                "guide":"ignore", "expires":int(time.time()+100), "bearer":"B"*43,
+                "certificateDer":base64.b64encode(cert).decode(), "sha256":pin}
+        parsed = agent.parse_link(json.dumps(info))
+        self.assertEqual((parsed["native"], parsed["host"], parsed["port"]), (True, "192.168.4.17", 59832))
+        for bad in ({"url":"http://192.168.4.17:59832/mcp"}, {"url":"https://127.0.0.1:5900/mcp"},
+                    {"url":"https://192.168.4.17:1/mcp?q=x"}, {"url":"https://8.8.8.8:123/mcp"},
+                    {"sha256":"D"*43}, {"certificateDer":"??"}, {"bearer":"invalid"}, {"expires":1}):
+            with self.assertRaises((ValueError,PermissionError)):
+                agent.parse_link(json.dumps({**info, **bad}))
+        with patch.dict(os.environ, STUDIO_LINK=json.dumps(info)), patch.object(agent, "endpoint") as route:
+            with self.assertRaises(ValueError):
+                with agent.connect(SimpleNamespace(pair=False, serial="example", adb=None, ws=False)):
+                    self.fail()
+            route.assert_not_called()
+
+    def test_four_native_routes(self):
+        cert = b"one-off certificate"
+        tls = {"certificateDer": base64.b64encode(cert).decode(),
+               "sha256": base64.urlsafe_b64encode(agent.hashlib.sha256(cert).digest()).decode().rstrip("=")}
+        path = "/mcp/" + "R" * 43
+        for route in ("adb", "android-local", "lan-pc", "lan-phone"):
+            lan = route.startswith("lan-")
+            url = ("https://192.168.1.2:1245" if lan else "http://127.0.0.1:1245") + path
+            invite = {"route": route, "transport": "streamable-http", "guide": "", "expires": None,
+                      "url": url, **(tls if lan else {})}
+            parsed = agent.parse_link(json.dumps(invite))
+            self.assertEqual((parsed["route"], parsed["path"]), (route, path))
+            self.assertNotIn("key", parsed)
+            with self.assertRaises(PermissionError):
+                agent.parse_link(json.dumps({**invite, "expires": 1}))
+            for bad in ({"url": url[:-1]}, {"bearer": "X"*43}, {"serial": "device"},
+                        {"route": "adb" if lan else "lan-pc"}, {"route": "unknown"}):
+                with self.assertRaises(ValueError):
+                    agent.parse_link(json.dumps({**invite, **bad}))
+
+    @patch.object(agent, "find_adb", return_value="adb")
+    @patch.object(agent.subprocess, "run")
+    def test_adb_device_selection(self, run, _find):
+        args = SimpleNamespace(serial=None, adb=None)
+        for devices in (b"test offline\n", b"a device\nb device\n", b"--fake device\n"):
+            args.serial = None
+            run.return_value.stdout = devices
+            with self.assertRaises(ValueError):
+                agent.adb_device(args)
+        args.serial = None
+        run.return_value.stdout = b"List of devices attached\na device\nb offline\n"
+        agent.adb_device(args)
+        self.assertEqual(args.serial, "a")
+
     def test_wifi_mcp_entrypoint(self):
         # Exercise the real argument parser and stdio framing with a test-only invitation.
         link = {"mode": "wifi-tls", "host": "10.0.0.8", "port": 23456, "expires": int(time.time()+120),
@@ -75,7 +143,9 @@ class AgentTests(unittest.TestCase):
         stdin = io.BytesIO(b"".join(agent.encode({"jsonrpc": "2.0", **m}) + b"\n" for m in lines))
         stdout, stderr = io.BytesIO(), io.StringIO()
 
+        calls = []
         def transport(port, key, op, body, endpoint):
+            calls.append(op)
             self.assertEqual(port, link["port"])
             self.assertEqual(endpoint["host"], link["host"])
             if op == "pair":
@@ -92,6 +162,7 @@ class AgentTests(unittest.TestCase):
                 patch.object(sys, "stdin", SimpleNamespace(buffer=stdin)), \
                 patch.object(sys, "stdout", SimpleNamespace(buffer=stdout)), patch.object(sys, "stderr", stderr):
             self.assertEqual(agent.main(), 0)
+        self.assertEqual(calls[-1], "session")
         output = stdout.getvalue().decode()
         replies = {r["id"]: r["result"] for r in map(json.loads, output.splitlines())}
         intro = replies[0]["instructions"]
@@ -102,11 +173,19 @@ class AgentTests(unittest.TestCase):
         self.assertIn("可按需组合", intro)
         self.assertLess(len(intro), 200)
         tools = {item["name"]: item for item in replies[1]["tools"]}
-        self.assertIn("oneOf", tools["operate"]["inputSchema"]["properties"]["command"])
+        self.assertIn("inspect", tools)
+        self.assertNotIn("oneOf", tools["operate"]["inputSchema"]["properties"]["command"])
         self.assertNotIn("run", tools)
         self.assertFalse(replies[2]["isError"])
         for secret in (link["key"], "B"*43):
             self.assertNotIn(secret, output + stderr.getvalue())
+
+    def test_compact_inspect_never_forwards_actions(self):
+        for args in ({"topic": "operate"}, {"topic": "stop"}, {"topic": "run"},
+                     {"topic": "actions", "command": {}}, {"topic": "schema", "action": "private"},
+                     {"topic": "project", "action": "run"}, {"topic": "request", "waitSeconds": 91}):
+            with self.assertRaises(ValueError):
+                agent.inspection(args, {"state": {}})
 
     def test_catalog_rejects_unlisted_legacy_run(self):
         messages = [
@@ -356,7 +435,8 @@ public class Handler {
 }""",
     "SystemClock": """package android.os;
 public class SystemClock {
-    public static long elapsedRealtime() {return System.nanoTime()/1000000;}
+    public static volatile long delta;
+    public static long elapsedRealtime() {return System.nanoTime()/1000000+delta;}
     public static long uptimeMillis() {return elapsedRealtime();}
 }""",
     "JsonReader": """package android.util;
@@ -390,7 +470,8 @@ public class Fixture {
         java.util.concurrent.atomic.AtomicBoolean nativeMode = new java.util.concurrent.atomic.AtomicBoolean();
         try(LocalBridge service = new LocalBridge(new android.os.Handler(), (op, body, reply) -> {
             if (!Thread.currentThread().getName().equals("fake-ui")) throw new IllegalStateException();
-            if (nativeMode.get()&&op.equals("catalog")) reply.json(Protocol.obj("state",Protocol.obj("type","object")));
+            if (nativeMode.get()&&op.equals("catalog")) reply.json(Protocol.obj("state",Protocol.obj("type","object",
+                "properties", Protocol.obj("action",Protocol.obj("enum",new org.json.JSONArray().put("state"))))));
             else if (op.equals("screenshot")) reply.png(new android.graphics.Bitmap());
             else if (op.equals("request")) reply.json(Protocol.obj("mode","console","prompt","test","requestId","test1"));
             else reply.json(Protocol.obj("status","ok","op",op,"body",body));
@@ -399,9 +480,12 @@ public class Fixture {
             String command="restart";
             do {
                 nativeMode.set(command.equals("mcp"));
-                String token = nativeMode.get()?service.startMcp(null,null,()->{}):service.start();
+                String token = nativeMode.get()?service.startMcp(null,null,()->{}):service.start(()->{});
                 System.out.println(service.port()+" "+token);
-                command=control.readLine();
+                while ((command=control.readLine())!=null && java.util.Set.of("advance","near","sleep").contains(command)) {
+                    android.os.SystemClock.delta+=command.equals("near")?595000L:86400000L;
+                    System.out.println(command.equals("sleep")?-1:service.port());
+                }
             } while ("restart".equals(command)||"mcp".equals(command));
         }
     }
@@ -439,14 +523,131 @@ class JVMTests(unittest.TestCase):
         self.proc.stdout.close()
         self.assertEqual(self.proc.wait(5), 0)
 
-    def reauth(self):
+    def reauth(self, native=False):
         port, self.token = self.proc.stdout.readline().decode().split()
         self.port = int(port)
+        if not native:
+            self.ticket = self.token
+            self.token, _ = agent.credentials(agent.call_http(self.port, self.ticket, "pair", {}))
+
+    def test_one_time_loopback(self):
+        with self.assertRaises(PermissionError):
+            agent.call_http(self.port, self.ticket, "pair", {})
+        with self.assertRaises(PermissionError):
+            agent.call_http(self.port, self.ticket, "status", {})
+        self.assertEqual(agent.call_http(self.port, self.token, "session", {})["status"], "closed")
+        for op, key in [("pair", self.ticket), ("status", self.token)]:
+            with self.assertRaises((OSError, PermissionError)):
+                agent.call_http(self.port, key, op, {})
+
+    @unittest.skipUnless(importlib.util.find_spec("mcp"), "Optional official MCP SDK not installed")
+    def test_native_stdio_bridge(self):
+        from mcp import ClientSession, StdioServerParameters
+        from mcp.client.stdio import stdio_client
+        self.proc.stdin.write(b"mcp\n")
+        self.proc.stdin.flush()
+        self.reauth(native=True)
+        invite = {"transport":"streamable-http", "url":f"http://127.0.0.1:{self.port}/mcp",
+                  "guide":"", "expires":int(time.time()+100), "bearer":self.token}
+        async def exercise():
+            params = StdioServerParameters(command=sys.executable, args=["-B", str(TOOLS/"studio_agent.py"), "mcp"],
+                                           env={"STUDIO_LINK":json.dumps(invite)})
+            async with stdio_client(params) as (rx,tx), ClientSession(rx,tx) as client:
+                await client.initialize()
+                tools = {t.name: t for t in (await client.list_tools()).tools}
+                self.assertIn("inspect", tools)
+                self.assertNotIn("oneOf", tools["operate"].inputSchema["properties"]["command"])
+                self.assertNotIn("run",tools)
+                self.assertEqual(set(tools), {"pairing", "inspect", "operate", "screenshot", "stop"})
+                self.assertTrue(tools["pairing"].annotations.readOnlyHint)
+                self.assertTrue(tools["inspect"].annotations.readOnlyHint)
+                actions = await client.call_tool("inspect", {"topic": "actions"})
+                self.assertIn("state", json.loads(actions.content[0].text)["actions"])
+                single = await client.call_tool("inspect", {"topic": "schema", "action": "state"})
+                self.assertIn("action", json.loads(single.content[0].text)["properties"])
+                self.assertFalse((await client.call_tool("inspect", {"topic": "status"})).isError)
+                proof = await client.call_tool("pairing", {})
+                self.assertFalse(proof.isError)
+                self.assertRegex(proof.content[0].text, r"核对码 [0-9]{6}")
+                self.assertNotIn(self.token, str(proof))
+                for name in ("status","project","diagnostics","screenshot","request","operate"):
+                    body = {"command":{"action":"state"}} if name=="operate" else {}
+                    result = await client.call_tool(name, body)
+                    self.assertFalse(result.isError)
+                    self.assertNotIn(self.token,str(result))
+                    if name=="operate":
+                        self.assertEqual(json.loads(json.loads(result.content[0].text)["body"]["command"]),body["command"])
+        asyncio.run(exercise())
+        with self.assertRaises((OSError,PermissionError)):
+            with agent.NativeMcp(agent.parse_link(json.dumps(invite)),self.port):
+                self.fail("invitation reused after EOF")
+
+    def advance_day(self):
+        self.proc.stdin.write(b"advance\n")
+        self.proc.stdin.flush()
+        return int(self.proc.stdout.readline())
+
+    def test_quiet_legacy_session(self):
+        self.assertEqual(self.advance_day(), self.port)
+        self.assertEqual(agent.call_http(self.port, self.token, "status", {})["status"], "ok")
+        self.assertEqual(self.advance_day(), self.port)
+        self.assertEqual(agent.call_http(self.port, self.token, "session", {})["status"], "closed")
+        self.assertEqual(self.advance_day(), 0)
+
+    def test_expired_before_first_handshake(self):
+        self.proc.stdin.write(b"mcp\n")
+        self.proc.stdin.flush()
+        self.reauth(native=True)
+        link = {"transport":"streamable-http", "url":f"http://127.0.0.1:{self.port}/mcp",
+                "guide":"", "expires":int(time.time()+599), "bearer":self.token}
+        invite = agent.parse_link(json.dumps(link))
+        with patch.object(time, "time", return_value=link["expires"]):
+            with self.assertRaises(PermissionError):
+                with agent.NativeMcp(invite, self.port):
+                    self.fail("expired during setup")
+        # No prior port/UI check or scheduler tick after simulated deep sleep.
+        self.proc.stdin.write(b"sleep\n")
+        self.proc.stdin.flush()
+        self.assertEqual(int(self.proc.stdout.readline()), -1)
+        with self.assertRaises((OSError,PermissionError)):
+            with agent.NativeMcp(invite, self.port):
+                self.fail("late initialization")
+        self.assertEqual(self.advance_day(), 0)
+
+    def test_native_disconnect_stream(self):
+        self.proc.stdin.write(b"mcp\n")
+        self.proc.stdin.flush()
+        self.reauth(native=True)
+        invite = {"transport": "streamable-http", "url": f"http://127.0.0.1:{self.port}/mcp",
+                  "guide": "", "expires": int(time.time()+120), "bearer": self.token}
+        link = agent.parse_link(json.dumps(invite))
+        self.proc.stdin.write(b"near\n")
+        self.proc.stdin.flush()
+        self.assertEqual(int(self.proc.stdout.readline()), self.port)  # Five seconds left.
+        with agent.NativeMcp(link, self.port) as client:
+            self.assertIsNotNone(client.watch)
+            self.assertEqual(self.advance_day(), self.port)
+            self.assertEqual(client("status", {})["status"], "ok")
+            # A duplicate GET cannot displace the current owner.
+            with self.assertRaises(PermissionError):
+                agent.ConnectionWatch(self.port, "/mcp", {"Authorization": "Bearer " + self.token,
+                                      "Mcp-Session-Id": client.sid}, None)
+            self.assertEqual(self.advance_day(), self.port)
+            self.assertEqual(client("status", {})["status"], "ok")
+            client.watch.close()
+            for _ in range(40):
+                if not self.advance_day():
+                    break
+                time.sleep(.025)
+            self.assertEqual(self.advance_day(), 0)
+            with self.assertRaises((OSError, RuntimeError)):
+                with agent.NativeMcp(link, self.port):
+                    self.fail("reused invitation")
 
     def test_native_mcp_boundary(self):
         self.proc.stdin.write(b"mcp\n")
         self.proc.stdin.flush()
-        self.reauth()
+        self.reauth(native=True)
         headers = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json",
                    "Authorization": "Bearer " + self.token}
 
@@ -466,13 +667,15 @@ class JVMTests(unittest.TestCase):
                 "params": {"clientInfo": {"name": "sdk", "version": "1"}, "capabilities": {},
                            "protocolVersion": "2025-11-25"}}
         post(init, 401, Authorization="Bearer invalid")
+        post(init, 400, **{"authorization": "Bearer " + self.token})
+        post(init, 406, Accept="text/plain", accept="text/event-stream")
         post(init, 403, Origin="https://example.org")
         post(init, 403, Host="example.org")
         post(init, 406, Accept="text/plain")
         post(b"", 404, method="GET", path="/v1/project")
         post(b'{"id":1,"id":2}', 400)
         post(b'{"key":' + b'['*200 + b']'*200 + b'}', 400)
-        sid, hello = post(init, 200)
+        sid, hello = post(init, 200, **{"accept": "text/event-stream"})
         self.assertTrue(sid)
         self.assertEqual(hello["result"]["protocolVersion"], "2025-11-25")
         post(init, 409)
@@ -483,8 +686,9 @@ class JVMTests(unittest.TestCase):
         post(message, 400, **{"MCP-Protocol-Version": "wrong"})
         self.assertEqual(post(message, 200)[1]["error"]["code"], -32002)
         post({"jsonrpc": "2.0", "method": "notifications/initialized"}, 202)
-        self.assertEqual(len(post(message, 200)[1]["result"]["tools"]), 8)
-        post(b"", 405, method="GET")
+        self.assertEqual(len(post(message, 200)[1]["result"]["tools"]), 5)
+        post(b"", 404, method="GET", **{"Mcp-Session-Id": "wrong"})
+        post(b"", 406, method="GET", Accept="text/plain")
         call = {**message, "method": "tools/call", "params": {"name": "shell", "arguments": {}}}
         self.assertEqual(post(call, 200)[1]["error"]["code"], -32602)
         call["params"] = {"name": "operate", "arguments": {"command": {"action": "state"}}}

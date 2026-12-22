@@ -205,13 +205,13 @@ final class PreviewChecks {
             });
             click("modePicker");
             test.press("对话");
-            check((boolean)field("previewOnly")&&!((TextView)field("approval")).isShown(),"chat mode without approval");
+            check((boolean)field("previewOnly")&&((TextView)field("approval")).isShown(),"chat keeps global approval");
             screen("compose");
             click("code");
             connected=false;
             test.runOnMainSync(()->((EditText)field("input")).setText("local-question-751"));
             click("send");
-            await("offline queue",()->((TextView)field("transferTitle")).getText().toString().contains("等待联网"));
+            await("offline queue",()->((TextView)field("status")).getText().toString().contains("等待联网"));
             check(posts.isEmpty(),"sent offline");
             screen("offline");
             connected=true;
@@ -302,7 +302,9 @@ final class PreviewChecks {
             click("newButton");
             Mock canceled=send("cancel");
             check(!canceled.payload().has("历史问答"),"new chat inherited history");
-            click("cancel");
+            check("取消".contentEquals(((TextView)field("send")).getContentDescription())&&
+                !((TextView)field("cancel")).isShown(),"one preview cancel control");
+            click("send");
             await("explicit disconnect",()->canceled.closed&&!AiRequestService.busy());
             check(history.list().size()==1,"canceled turn saved");
             click("historyButton");
@@ -326,7 +328,7 @@ final class PreviewChecks {
                 new ChatGptAuth(ctx).signedIn(),"clear history only");
             Mock clean=send("clean");
             check(!clean.payload().has("历史问答"),"sent deleted history");
-            click("cancel");
+            click("send");
             await("final disconnect",()->clean.closed&&!panel.busy());
             check(posts.size()==6,"unexpected POST");
             report("PASS · carry only text after attaching source, opt out, new thread, explicit cancellation, clear cancel/confirm, no stale context");
@@ -344,7 +346,7 @@ final class PreviewChecks {
             connected=false;
             click("send");
             await("offline before cancellation",()->AiRequestService.busy()&&AiRequestService.status().title().contains("等待联网"));
-            click("cancel");
+            click("send");
             connected=true;
             AiRequestService.DISK.submit(()->true).get();
             check(!history.hasReply()&&posts.size()==6,"offline cancellation");

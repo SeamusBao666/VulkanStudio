@@ -138,7 +138,7 @@ final class CapabilityReport {
         var status=ui.label("正在查询 "+api+" 能力…",14,MUTED,false);
         status.setGravity(Gravity.CENTER);
         body.addView(status,ui.params(ui.match,90));
-        var dialog=new AlertDialog.Builder(a).setTitle(api+" 兼容性")
+        var dialog=StudioControls.dialog(a,StudioControls.NORMAL).setTitle(api+" 兼容性")
             .setView(scroll).setPositiveButton("关闭",null).setNeutralButton("复制报告",null).show();
         ui.fitDialog(dialog,680);
         var button=dialog.getButton(AlertDialog.BUTTON_NEUTRAL);

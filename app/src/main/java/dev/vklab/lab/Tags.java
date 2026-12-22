@@ -83,7 +83,7 @@ final class Tags {
         changed=onChange;
         HorizontalScrollView scroller=new HorizontalScrollView(host);
         scroller.setHorizontalScrollBarEnabled(false);
-        scroller.addView(chips);
+        host.controls.library(scroller);scroller.addView(chips);
         parent.addView(scroller,ui.params(ui.match,43));
         drawChips();
     }
@@ -116,7 +116,7 @@ final class Tags {
     }
     TextView button(String key,String title){
         TextView tag=ui.action(display(key).isEmpty()?"＋标签":"标签",LILAC,"",v->edit(key,title));
-        tag.setFocusable(false);tag.setTextSize(12);
+        host.controls.library(tag);tag.setFocusable(false);tag.setTextSize(12);
         tag.setContentDescription("编辑标签 "+title);
         return tag;
     }
@@ -163,7 +163,7 @@ final class Tags {
             store.edit().putStringSet("catalog",names).putStringSet("item:"+key,new HashSet<>(pending)).apply();
             d.dismiss();refresh();
         }));
-        ui.showEditor(d);
+        host.controls.register(d,StudioControls.LIBRARY);ui.showPrivateEditor(d);
     }
     private static boolean valid(String name){
         return !name.isEmpty()&&name.codePointCount(0,name.length())<=20&&!name.chars().anyMatch(Character::isISOControl);
@@ -209,9 +209,9 @@ final class Tags {
         entries.addView(option,ui.params(ui.match,44));
     }
     private void manage(String old){
-        host.menu("#"+old,List.of("重命名","删除标签…"),i->{
+        host.controlMenu("#"+old,List.of("重命名","删除标签…"),StudioControls.LIBRARY,i->{
             if(i==1){
-                new AlertDialog.Builder(host).setTitle("删除 #"+old+"？")
+                StudioControls.dialog(host,StudioControls.LIBRARY|StudioControls.RISK).setTitle("删除 #"+old+"？")
                     .setMessage("同时从所有示例和工程移除此标签，保留文件。")
                     .setNegativeButton("取消",null).setPositiveButton("删除",(d,b)->change(old,null)).show();
                 return;
@@ -226,7 +226,7 @@ final class Tags {
                 }
                 change(old,next);d.dismiss();
             }));
-            ui.showEditor(d);
+            host.controls.register(d,StudioControls.LIBRARY|StudioControls.RISK);ui.showPrivateEditor(d);
         });
     }
     private void change(String old,String next){

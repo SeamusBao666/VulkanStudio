@@ -1,10 +1,12 @@
 package dev.vklab.lab;
 
 import android.app.AlertDialog;
+import android.widget.CheckBox;
 import android.app.appfunctions.*;
 import android.app.appsearch.GenericDocument;
 import android.content.pm.SigningInfo;
 import android.os.*;
+import android.view.View;
 import java.util.Set;
 import org.json.JSONObject;
 import static dev.vklab.lab.Protocol.obj;
@@ -17,9 +19,11 @@ public final class StudioFunctions extends AppFunctionService {
         return "Android AppFunctions · dev.vklab.lab\n标识前缀 "+PREFIX+
             "\nstate() · listFiles([offset]) · readFile(path,[offset]) · diagnostics([offset]) · edit(path,old,text)"+
             "\n参数为字符串，offset 为从 0 开始的 Long。edit 仅替换唯一匹配，每段最多 1200 字符。"+
-            "返回 JSON 字符串。每次调用需 Studio 在前台并逐次确认，跨应用须获平台授权。";
+            "\nui(action,[target],[text],[value]) 先 ui_list，再按返回的 action 和 target 单次 ui_click、ui_long、ui_input(text)、ui_scroll(value 为 Long 1 或 -1)。"+
+            "返回 JSON 字符串。Studio 须在前台。按调用方和功能授权，可勾选合并授权四项读取，切后台或更换工程失效，手动模式另确认高风险操作。跨应用须获平台授权。";
     }
-    private static final Set<String> FUNCTIONS=Set.of(STATE,PREFIX+"listFiles",PREFIX+"readFile",PREFIX+"diagnostics",PREFIX+"edit");
+    private static final Set<String> FUNCTIONS=Set.of(STATE,PREFIX+"listFiles",PREFIX+"readFile",PREFIX+"diagnostics",PREFIX+"edit",PREFIX+"ui");
+    private static final Set<String> READS=Set.of(STATE,PREFIX+"listFiles",PREFIX+"readFile",PREFIX+"diagnostics");
     private record Call(JSONObject action,String title,String detail){}
     private static String string(GenericDocument args,String key)throws Exception{
         if(!(args.getProperty(key) instanceof String[] values)||values.length!=1||values[0].length()>1200||
@@ -33,13 +37,26 @@ public final class StudioFunctions extends AppFunctionService {
         String name=id.substring(PREFIX.length());
         switch(name){
             case "state" -> {
-                command=obj("action","state");title="允许读取一次工程状态？";detail="工程名、文件名和运行状态，不含源码。";
+                command=obj("action","state");title="允许读取工程状态？";detail="工程名、文件名和运行状态，不含源码。";
             }
             case "listFiles" -> {
                 command=obj("action","list");title="允许列出文件？";detail="当前工程的文件名和目录名。";
             }
             case "diagnostics" -> {
                 command=obj("action","log","limit",1800);title="允许读取日志？";detail="最多 1800 字符，可能包含输入、诊断和部分源码。";
+            }
+            case "ui" -> {
+                String op=string(args,"action");
+                if(!Set.of("ui_list","ui_click","ui_long","ui_input","ui_scroll").contains(op))throw new IllegalArgumentException();
+                command=obj("action",op);names.remove("action");
+                for(String field:Set.of("target","text"))if(names.remove(field))command.put(field,string(args,field));
+                if(names.remove("value")){
+                    if(!(args.getProperty("value") instanceof long[] values)||values.length!=1||
+                        (values[0]!=1&&values[0]!=-1))throw new IllegalArgumentException();
+                    command.put("value",values[0]);
+                }
+                title="授权操作 Studio 界面？";
+                detail="可操作按钮和应用弹窗，包括编译运行和丢弃未保存内容。本次授权最多启动 5 次运行。图形程序可读写应用文件并联网。仅授权可信调用方。";
             }
             case "readFile","edit" -> {
                 names.remove("path");
@@ -70,11 +87,34 @@ public final class StudioFunctions extends AppFunctionService {
     }
     private static StudioActivity visible;
     private static AlertDialog pending;
-    static void enter(StudioActivity a){visible=a;}
+    // The platform supplies caller. Never accept an identity or approval mode from parameters.
+    private record Scope(String caller,String function){}
+    private static final java.util.Map<Scope,Boolean> allowed=new java.util.HashMap<>();
+    private static Object generation=new Object();
+    private static final java.util.Map<Scope,RunBudget> runs=new java.util.HashMap<>();
+    static final class RunBudget {
+        private final Object grant=generation;
+        private int used;
+        boolean available(){return grant==generation&&used<StudioOperator.MAX_RUNS;}
+        void started(){used++;}
+    }
+    static RunBudget budget(Object caller){
+        return caller instanceof Scope scope&&allowed.containsKey(scope)?
+            runs.computeIfAbsent(scope,ignored->new RunBudget()):null;
+    }
+    static void revoke(){
+        generation=new Object();allowed.clear();runs.clear();
+        if(visible!=null)visible.controls.clear();
+        if(pending!=null)pending.cancel();
+    }
+    static void enter(StudioActivity a){
+        if(a!=visible)revoke();
+        visible=a;
+    }
     static void leave(StudioActivity a){
         if(visible==a){
             visible=null;
-            if(pending!=null)pending.cancel();
+            revoke();
         }
     }
     @Override public void onExecuteFunction(ExecuteAppFunctionRequest request,String caller,SigningInfo signing,
@@ -89,22 +129,81 @@ public final class StudioFunctions extends AppFunctionService {
             catch(Exception invalid){reply.onError(new AppFunctionException(ERROR_INVALID_ARGUMENT,"参数无效"));return;}
             StudioActivity a=visible;
             if(a==null||pending!=null||!a.acceptsFunction()){
-                reply.onError(new AppFunctionException(ERROR_DENIED,"请回到 Studio 前台"));return;
+                reply.onError(new AppFunctionException(ERROR_DENIED,a==null?
+                    "STUDIO_BACKGROUND · 等待用户回到 Studio，重新申请本次前台访问，请勿自动重放操作":"Studio 正忙或有其他控制会话"));return;
             }
             Handler main=new Handler(Looper.getMainLooper());
             Project approved=a.current().copy();
-            AlertDialog dialog=new AlertDialog.Builder(a).setTitle(call.title())
-                .setMessage("调用方  "+caller+"\n当前工程  "+approved.name+"\n\n"+call.detail())
-                .setNegativeButton("拒绝",(d,i)->d.cancel())
-                .setPositiveButton("允许一次",(d,i)->{
+            var scope=new Scope(caller,request.getFunctionIdentifier());
+            Object epoch=generation;
+            boolean ui=scope.function().equals(PREFIX+"ui");
+            if(ui&&!"ui_list".equals(call.action().optString("action"))&&
+                    (!allowed.containsKey(scope)||!a.controls.owns(call.action(),scope))){
+                reply.onError(new AppFunctionException(ERROR_DENIED,"请重新获取目标"));return;
+            }
+            String warning=ui?a.controls.warning(call.action()):
+                "edit".equals(call.action().optString("action"))&&StudioActions.clearsFile(approved,call.action())?"清空文件？":null;
+            boolean once=a.approvalMode()==Approval.MANUAL&&warning!=null;
+            var reads=new CheckBox(a);
+            reads.setText("同时允许读取本工程状态、文件列表、源码和日志");
+            reads.setFilterTouchesWhenObscured(true);
+            var library=new CheckBox(a);
+            library.setFilterTouchesWhenObscured(true);
+            library.setText("允许访问本地存档和管理标签");
+            Runnable perform=()->{
+                if(cancel.isCanceled()){reply.onError(new AppFunctionException(ERROR_CANCELLED,"已取消"));return;}
+                if(a!=visible||epoch!=generation||!a.acceptsFunction()||!a.unchanged(approved)){
+                    reply.onError(new AppFunctionException(ERROR_DENIED,"工程或权限已变化"));return;
+                }
+                try{
+                    boolean access=ui&&allowed.getOrDefault(scope,library.isChecked());
+                    var result=new GenericDocument.Builder<>("","","studioState")
+                        .setPropertyString(ExecuteAppFunctionResponse.PROPERTY_RETURN_VALUE,a.functionCall(call.action(),approved,scope,access).toString()).build();
+                    if(!once&&epoch==generation){
+                        allowed.put(scope,access);
+                        if(reads.isChecked())for(String id:READS)allowed.put(new Scope(caller,id),false);
+                    }
+                    reply.onResult(new ExecuteAppFunctionResponse(result));
+                }catch(Exception denied){reply.onError(new AppFunctionException(ERROR_DENIED,"当前不可用，请重新获取目标"));}
+            };
+            if(!once&&allowed.containsKey(scope)){perform.run();return;}
+            String operation=call.action().optString("action");
+            String detail=call.detail();
+            if(ui&&!operation.equals("ui_list"))detail+="\n"+operation+" · "+a.controls.describe(call.action())+
+                (call.action().has("text")?"\n"+call.action().optString("text"):"");
+            if(once)detail+="\n\n"+warning;
+            else detail+="\n\n本次前台期间，该调用方可在当前工程重复使用 "+scope.function().substring(PREFIX.length())+
+                "。切换工程、离开前台或更改审批后失效。"+(a.approvalMode()==Approval.MANUAL?"高风险操作将再询问。":"");
+            var builder=new AlertDialog.Builder(a).setTitle(once?"确认高风险操作？":call.title())
+                .setMessage("调用方  "+caller+"\n当前工程  "+approved.name+"\n\n"+detail);
+            if(!once){
+                var options=new android.widget.LinearLayout(a);
+                options.setOrientation(android.widget.LinearLayout.VERTICAL);
+                if(READS.stream().anyMatch(id->!id.equals(scope.function())&&!allowed.containsKey(new Scope(caller,id))))
+                    options.addView(reads);
+                if(ui)options.addView(library);
+                if(options.getChildCount()>0)builder.setView(options);
+            }
+            // Retain only a weak reference to the target window across user confirmation.
+            var previous=new java.lang.ref.WeakReference<View>(ui?a.controls.focusedWindow():null);
+            AlertDialog dialog=builder.setNegativeButton("拒绝",(d,i)->d.cancel())
+                .setPositiveButton(once?"允许一次":"允许本次前台",(d,i)->{
                     if(pending!=d)return;
-                    pending=null;
-                    if(cancel.isCanceled()){reply.onError(new AppFunctionException(ERROR_CANCELLED,"已取消"));return;}
-                    try{
-                        var result=new GenericDocument.Builder<>("","","studioState")
-                            .setPropertyString(ExecuteAppFunctionResponse.PROPERTY_RETURN_VALUE,a.functionCall(call.action(),approved).toString()).build();
-                        reply.onResult(new ExecuteAppFunctionResponse(result));
-                    }catch(Exception denied){reply.onError(new AppFunctionException(ERROR_DENIED,"当前不可用"));}
+                    d.dismiss();
+                    long end=SystemClock.uptimeMillis()+2000;
+                    main.post(new Runnable(){
+                        public void run(){
+                            if(pending!=d)return;
+                            View target=previous.get();
+                            if(target!=null&&target.isAttachedToWindow()&&!target.hasWindowFocus()&&
+                                    !cancel.isCanceled()&&epoch==generation&&a==visible&&SystemClock.uptimeMillis()<end){
+                                main.postDelayed(this,32);
+                                return;
+                            }
+                            pending=null;
+                            perform.run();
+                        }
+                    });
                 }).setOnCancelListener(d->{
                     if(pending!=d)return;
                     pending=null;

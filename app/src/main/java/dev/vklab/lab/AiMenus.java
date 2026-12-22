@@ -52,7 +52,7 @@ final class AiMenus {
         else row.setOnClickListener(v->{dismiss();choose.run();});
         box.addView(row,ui.params(-1,48));
     }
-    private void display(View anchor,LinearLayout box,boolean above){
+    private void display(View anchor,LinearLayout box,boolean above,boolean expose){
         var frame=new Rect();anchor.getWindowVisibleDisplayFrame(frame);
         int[] loc=new int[2];anchor.getLocationOnScreen(loc);
         int w=Math.min(ui.dp(256),frame.width()-ui.dp(16)),gap=ui.dp(5);
@@ -65,20 +65,30 @@ final class AiMenus {
         popup=new PopupWindow(scroll,w,h,true);
         popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         popup.setOutsideTouchable(true);popup.setElevation(ui.dp(12));
+        if(expose)a.controls.menu(popup);
         popup.showAsDropDown(anchor,0,above?-h-anchor.getHeight()-gap:gap,Gravity.START);
     }
-    void providers(View anchor,Provider current,Runnable activate){
+    void providers(View anchor,Consumer<ApiVendor> select){
         var box=start("选择内置 AI");
-        option(box,current.name(),null,"ai",true,activate);
-        for(String title:List.of("Claude","Gemini","DeepSeek"))
-            option(box,title,"待接入","model",false,null);
-        display(anchor,box,false);
+        option(box,"GPT",null,"ai",ApiVendor.selected==null,()->select.accept(null));
+        for(ApiVendor vendor:ApiVendor.values())
+            option(box,vendor.title,vendor.ready()?"已配置":"API Key","model",ApiVendor.selected==vendor,()->select.accept(vendor));
+        display(anchor,box,false,false);
+    }
+    void external(View anchor,int active,Consumer<Integer> choose){
+        var box=start("选择外置 AI");
+        var choices=List.of("MCP","AppFunctions");
+        for(int i=0;i<choices.size();i++){
+            int index=i;
+            option(box,choices.get(i),null,"",i==active,()->choose.accept(index));
+        }
+        display(anchor,box,false,true);
     }
     void mode(View anchor,boolean chat,Consumer<Boolean> choose){
         var box=start("选择模式");
         option(box,"Agent","可修改和运行  ","ai",!chat,()->choose.accept(false));
         option(box,"对话","手动应用回复  ","",chat,()->choose.accept(true));
-        display(anchor,box,true);
+        display(anchor,box,true,true);
     }
     private LinearLayout sheet(String title){
         dismiss();
@@ -113,21 +123,19 @@ final class AiMenus {
         var sub=ui.label(text,13,MUTED,false);
         sub.setSingleLine(false);sub.setEllipsize(null);return sub;
     }
-    void approval(boolean manual,Consumer<Boolean> choose){
-        var box=sheet("审批模式");
+    void approval(Approval mode,Consumer<Approval> choose){
+        var box=sheet("权限审批");
         var group=new RadioGroup(a);
         group.setOrientation(LinearLayout.VERTICAL);box.addView(group,ui.params(-1,ui.wrap));
-        int first=View.generateViewId(),second=View.generateViewId();
-        for(int id:new int[]{first,second}){
-            boolean ask=id==first;
-            var item=new RadioButton(a);item.setId(id);
-            String title=ask?"手动审批":"自动审批";
-            item.setText(ask?R.string.ai_manual_approval:R.string.ai_auto_approval);
-            item.setContentDescription(title);
-            item.setTextColor(INK);item.setTextSize(14);item.setLineSpacing(ui.dp(4),1);
+        for(var option:Approval.values()){
+            var item=new RadioButton(a);item.setId(View.generateViewId());item.setTag(option);
+            item.setText(option==Approval.MANUAL?R.string.ai_manual_approval:R.string.ai_auto_approval);
+            item.setFilterTouchesWhenObscured(true);
+            item.setContentDescription(option.title);
+            item.setTextColor(INK);item.setTextSize(14);item.setLineSpacing(ui.dp(3),1);
             item.setButtonTintList(android.content.res.ColorStateList.valueOf(MINT));
-            ui.pad(item,8,13,8,13);
-            var params=new RadioGroup.LayoutParams(-1,-2);params.bottomMargin=ui.dp(10);group.addView(item,params);
+            ui.pad(item,8,10,8,10);
+            var params=new RadioGroup.LayoutParams(-1,-2);params.bottomMargin=ui.dp(7);group.addView(item,params);
         }
         group.setOnCheckedChangeListener((g,id)->{
             for(int i=0;i<g.getChildCount();i++){
@@ -137,9 +145,9 @@ final class AiMenus {
                 fill.setStroke(ui.dp(1),active?MINT:LINE);item.setBackground(fill);
             }
         });
-        group.check(manual?first:second);
-        box.addView(info("每轮开始时确认权限。覆盖、删除存档及丢弃草稿始终需要确认。"));
-        done(box,()->choose.accept(group.getCheckedRadioButtonId()==first));
+        group.check(group.getChildAt(mode.ordinal()).getId());
+        box.addView(info("内置 Agent、MCP 和 AppFunctions 共用。分享导入和对话仍由你应用。只有你能更改审批，切换会停止当前操作。配对、授权和系统权限需本人确认。"));
+        done(box,()->choose.accept((Approval)group.findViewById(group.getCheckedRadioButtonId()).getTag()));
     }
 
     // Provider-specific rows are supplied by the selected integration.

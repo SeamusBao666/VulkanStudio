@@ -10,11 +10,13 @@ import android.util.Log;
 import android.widget.*;
 import android.text.*;
 import android.text.style.ForegroundColorSpan;
+import android.text.style.ImageSpan;
 import java.util.*;
 
 final class StudioUi {
     static final int BG=0xff0d111a,PANEL=0xff181f2c,INK=0xffedf3ff,MUTED=0xffa3b1c6,
         LINE=0xff2a3344,MINT=0xff70e5ca,LILAC=0xffadbdff,RED=0xffff9696;
+    private static final int PHONE_BAR=42, PROJECT_ROW=38, PHONE_NAV=58;
     final StudioActivity a;
     enum Page { PROJECTS, SAMPLES, CODE, AI }
     private final FrameLayout pages,buffer;
@@ -59,7 +61,7 @@ final class StudioUi {
 
         bar=box(false,BG);
         pad(bar,11,0,5,0);
-        main.addView(bar,params(match,54));
+        main.addView(bar,params(match,PHONE_BAR));
         ImageView icon=new ImageView(a);
         icon.setImageResource(R.drawable.ic_studio);
         icon.setClipToOutline(true);
@@ -96,7 +98,7 @@ final class StudioUi {
         body.addView(monitor);
         projectRow=box(false,BG);
         pad(projectRow,14,0,8,0);
-        monitor.addView(projectRow,params(match,38));
+        monitor.addView(projectRow,params(match,PROJECT_ROW));
         title=label("",14,INK,true);
         title.setOnClickListener(v->a.projects());
         projectRow.addView(title,weight(true,1));
@@ -231,8 +233,8 @@ final class StudioUi {
         nav("工程","project",v->a.projects());
         nav("示例","samples",v->a.samples());
         code=nav("代码","code",v->a.showCode());
-        nav("AI 对话","ai",v->a.ai());
-        main.addView(tools,params(match,58));
+        nav("AI","ai",v->a.ai());
+        main.addView(tools,params(match,PHONE_NAV));
         showPage(Page.CODE,null);
         fullRun=new RunButton(a);fullRun.setTextColor(MINT);fullRun.setGravity(Gravity.CENTER);fullRun.setOnClickListener(v->a.playback());
         fullRun.setTextSize(12);
@@ -434,9 +436,9 @@ final class StudioUi {
             tools.setOrientation(rail?LinearLayout.VERTICAL:LinearLayout.HORIZONTAL);
             for(int i=0;i<tools.getChildCount();i++)tools.getChildAt(i).setLayoutParams(weight(!rail,1));
             if(rail)body.addView(tools,0,params(58,match));
-            else main.addView(tools,params(match,58));
+            else main.addView(tools,params(match,PHONE_NAV));
         }
-        if(!rail)tools.setLayoutParams(params(match,wide?48:58));
+        if(!rail)tools.setLayoutParams(params(match,wide?48:PHONE_NAV));
         tools.setVisibility(full||(ime&&wide)?View.GONE:View.VISIBLE);
     }
     void layout(){
@@ -489,9 +491,9 @@ final class StudioUi {
             bar.addView(projectRow,bar.indexOfChild(identity)+1,weight(true,1));
         }else if(!split&&projectRow.getParent()==bar){
             bar.removeView(projectRow);
-            monitor.addView(projectRow,0,params(match,38));
+            monitor.addView(projectRow,0,params(match,PROJECT_ROW));
         }
-        bar.setLayoutParams(params(match,wide?44:54));
+        bar.setLayoutParams(params(match,wide?44:PHONE_BAR));
         bar.setVisibility(full||(wide&&ime)?View.GONE:View.VISIBLE);
         ((FrameLayout.LayoutParams)idle.getLayoutParams()).bottomMargin=dp(wide&&ime?2:11);
         projectRow.setVisibility(full?View.GONE:View.VISIBLE);
@@ -520,11 +522,20 @@ final class StudioUi {
             monitor.setLayoutParams(hide?params(0,match):weight(true,full?1:left));
             pageColumn.setLayoutParams(weight(true,hide?1:1-left));
         }else{
-            float amount=full?1f:ime?.26f:wide?.35f:.415f;
-            monitor.setLayoutParams(hide?params(match,38):weight(false,amount));
+            float amount=full?1f:ime?.26f:wide?.35f:portraitFraction(usable,windowHeight);
+            monitor.setLayoutParams(hide?params(match,PROJECT_ROW):weight(false,amount));
             pageColumn.setLayoutParams(weight(false,hide?1:1-amount));
         }
         explorer.resize();
+    }
+    private float portraitFraction(int width,int height){
+        int space=height-main.getPaddingTop()-main.getPaddingBottom()-dp(PHONE_BAR)-dp(PHONE_NAV);
+        int saved=dp(54)-dp(PHONE_BAR);
+        if(width<=0||space<=saved)return .415f;
+        // Spend only the freed toolbar space on approaching 16:9. Neither pane loses height.
+        float baseline=(space-saved)*.415f;
+        float target=dp(PROJECT_ROW)+width*9f/16;
+        return Math.max(baseline,Math.min(target,baseline+saved))/space;
     }
     void showProject(Project p,int preview){
         explorer.bind(p);
@@ -782,6 +793,10 @@ final class StudioUi {
         return new AlertDialog.Builder(a).setView(form);
     }
     void showEditor(AlertDialog dialog){
+        a.controls.register(dialog,StudioControls.NORMAL);
+        showPrivateEditor(dialog);
+    }
+    void showPrivateEditor(AlertDialog dialog){
         dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         dialog.show();
         fitDialog(dialog,620);
@@ -845,13 +860,20 @@ final class StudioUi {
             Glyph icon=new Glyph(type,color);
             int s=dp(only?20:17);
             icon.setBounds(0,0,s,s);
-            t.setCompoundDrawables(icon,null,null,null);
-            if(only) {
-                int w=type.equals("stop")?43:type.equals("more")?36:38;
-                t.setPadding((dp(w)-s)/2,0,0,0);
-            } else {
-                t.setCompoundDrawablePadding(dp(4));
-                pad(t,type.equals("run")?10:6,0,2,0);
+            if(type.equals("save")||type.equals("share")){
+                // Center the icon and label together, including in wide project and export buttons.
+                var label=new SpannableString("\uFFFC\u2009"+name);
+                label.setSpan(new ImageSpan(icon,ImageSpan.ALIGN_CENTER),0,1,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                t.setText(label);
+            }else{
+                t.setCompoundDrawables(icon,null,null,null);
+                if(only) {
+                    int w=type.equals("stop")?43:type.equals("more")?36:38;
+                    t.setPadding((dp(w)-s)/2,0,0,0);
+                } else {
+                    t.setCompoundDrawablePadding(dp(4));
+                    pad(t,type.equals("run")?10:6,0,2,0);
+                }
             }
         }
         t.setOnClickListener(click);

@@ -44,7 +44,7 @@ def exercise(listener):
             assert result == "ok", "test step failed"
 
         invitation = receive()
-        if "--native" in sys.argv:
+        if "--native" in sys.argv or "--phone" in sys.argv:
             with patch.object(subprocess, "run", side_effect=AssertionError("adb")):
                 asyncio.run(native(json.loads(invitation), step, listener, control))
             return
@@ -78,7 +78,7 @@ def exercise(listener):
                 def action(name, **params):
                     return call("operate", {"command": {"action": name, **params}})
 
-                assert "前台" in call("project")["message"]
+                assert "STUDIO_BACKGROUND" in call("project")["message"]
                 print("PASS in-background pairing, replay rejected, background read denied", flush=True)
                 step("back")
                 assert "核对" in call("status")["message"]
@@ -98,7 +98,7 @@ def exercise(listener):
                 client.serve_mcp(call, inp, out, catalog)
                 results = {r["id"]: r["result"] for r in map(json.loads, out.getvalue().splitlines())}
                 tools = {t["name"]: t for t in results[1]["tools"]}
-                assert "run" not in tools and len(tools["operate"]["inputSchema"]["properties"]["command"]["oneOf"]) > 25
+                assert set(tools) == {"inspect", "operate", "screenshot", "stop"} and "oneOf" not in tools["operate"]["inputSchema"]["properties"]["command"]
                 assert not results[2]["isError"]
                 assert client.is_failure(action("projects"))
                 assert client.is_failure(action("write", path="../file.cpp", text=""))
@@ -120,17 +120,24 @@ def exercise(listener):
                 print("PASS phone approval, MCP discovery/call, library denial, edit, compile, run and PNG", flush=True)
                 assert action("stop")["ok"]
                 step("home")
-                assert "前台" in call("project")["message"]
+                assert "STUDIO_BACKGROUND" in call("project")["message"]
                 step("back")
                 assert "/* LAN */" in call("project")["files"]["main.cpp"]
                 assert client.is_failure(action("state"))
-                step("close")
-                print("PASS same paired session after second Home, execution revoked, listener closed", flush=True)
-                link = client.parse_link(step("new", text=True))
-                step("expire")
-                require_rejection(lambda: client.exchange(link))
-                step("finish")
-                print("PASS expired offer rejected and cleaned up (advanced monotonic deadline)", flush=True)
+            step("disconnected")
+            print("PASS Home, revocation and automatic close on client exit", flush=True)
+            cancelled = client.parse_link(step("new", text=True))
+            step("cancelOffer")
+            # The old listener is already gone. Challenge the fresh listener with both
+            # stale identities instead of asking the emulator relay to reach a closed port.
+            link = client.parse_link(step("new", text=True))
+            assert time.time() < link["expires"] <= time.time()+605
+            for field in ("key", "sha256"):
+                assert cancelled[field] != link[field]
+                require_rejection(lambda: client.exchange({**link, field: cancelled[field]}))
+            step("cancelOffer")
+            step("finish")
+            print("PASS manually cancelled unclaimed invitation rejected and cleaned up", flush=True)
 
 
 async def native(link, step, listener, control):
@@ -144,8 +151,8 @@ async def native(link, step, listener, control):
     from mcp.client.streamable_http import streamable_http_client
 
     url = urlsplit(link["url"])
-    assert url.scheme == "https" and url.hostname.startswith("10.0.2.") and url.path == "/mcp"
-    assert link["expires"] > time.time()
+    assert url.scheme == "https" and url.hostname.startswith("10.0.2.") and url.path.startswith("/mcp/")
+    assert time.time() < link["expires"] <= time.time()+605
     cert = base64.b64decode(link["certificateDer"], validate=True)
     assert base64.urlsafe_b64encode(hashlib.sha256(cert).digest()).decode().rstrip("=") == link["sha256"]
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -179,23 +186,45 @@ async def native(link, step, listener, control):
 
     server = await asyncio.start_server(relay, "127.0.0.1", 0)
     local_port = server.sockets[0].getsockname()[1]
-    headers = {"Host": url.netloc, "Authorization": "Bearer " + link["bearer"]}
-    async with server, httpx.AsyncClient(headers=headers, verify=ctx, trust_env=False, timeout=18) as http:
-        async with streamable_http_client(f"https://127.0.0.1:{local_port}/mcp", http_client=http) as (rx, tx, sid):
+    assert link["route"] == ("lan-phone" if "--phone" in sys.argv else "lan-pc")
+    assert "bearer" not in link and "key" not in link
+    headers = {"Host": url.netloc}
+    streams = []
+    async def observe(response):
+        if response.request.method == "GET":
+            streams.append((response.status_code, response.headers.get("content-type")))
+    delete = "--phone" not in sys.argv
+    async with server, httpx.AsyncClient(headers=headers, verify=ctx, trust_env=False, timeout=18,
+                                         event_hooks={"response": [observe]}) as http:
+        async with streamable_http_client(f"https://127.0.0.1:{local_port}{url.path}", http_client=http,
+                                          terminate_on_close=delete) as (rx, tx, sid):
             async with ClientSession(rx, tx) as session:
                 hello = await session.initialize()
                 assert sid() and hello.serverInfo.name == "vulkan-studio"
                 tools = {tool.name: tool for tool in (await session.list_tools()).tools}
-                assert len(tools["operate"].inputSchema["properties"]["command"]["oneOf"]) > 25
-                assert (await session.call_tool("pairing", {})).content[0].text == hello.instructions
+                assert set(tools) == {"pairing", "inspect", "operate", "screenshot", "stop"}
+                assert "oneOf" not in tools["operate"].inputSchema["properties"]["command"]
+                index = json.loads((await session.call_tool("inspect", {"topic": "actions"})).content[0].text)["actions"]
+                assert len(index) > 25 and "read" in index and "delete_saved" not in index
+                spec = json.loads((await session.call_tool("inspect", {"topic": "schema", "action": "edit"})).content[0].text)
+                assert set(spec["required"]) == {"action", "path", "old", "text"}
+                assert (await session.call_tool("inspect", {"topic": "status"})).isError
+                async def lifecycle(expected):
+                    reply = (await session.call_tool("pairing", {})).content[0].text
+                    intro, status = reply.rsplit("\n", 1)
+                    assert intro == hello.instructions and json.loads(status)["state"] == expected
+                await lifecycle("background")
                 assert (await session.call_tool("project", {})).isError
                 print("PASS SDK Streamable HTTP over TLS 1.3, tools/list, pairing, background gate", flush=True)
                 step("back")
+                await lifecycle("awaiting_consent")
                 assert (await session.call_tool("status", {})).isError
-                step("read")
+                step("combined")
+                await lifecycle("ready")
+                assert not (await session.call_tool("inspect", {"topic": "project"})).isError
                 assert not (await session.call_tool("project", {})).isError
-                assert (await session.call_tool("operate", {"command": {"action": "state"}})).isError
-                step("grant")
+                state = await session.call_tool("operate", {"command": {"action": "state"}})
+                assert not state.isError and not json.loads(state.content[0].text)["library"]
 
                 async def action(name, **params):
                     result = await session.call_tool("operate", {"command": {"action": name, **params}})
@@ -221,9 +250,15 @@ async def native(link, step, listener, control):
                 assert (await action("stop"))["ok"]
                 assert (await action("done", message="完成"))["status"] == "ok"
                 assert (await session.call_tool("operate", {"command": {"action": "state"}})).isError
-                print("PASS foreground read + grant, edit, run, screenshot, done and revoke", flush=True)
+                print("PASS single foreground consent, edit, run, screenshot, done and revoke", flush=True)
+                original = sid()
+                await asyncio.sleep(11)  # Cross a quiet interval on the server's event stream.
+                assert streams == [(200, "text/event-stream")] and sid() == original, streams
+                assert not (await session.call_tool("status", {})).isError
+                print("PASS idle TLS event stream and next request after done", flush=True)
         step("deleted")
-        print("PASS SDK shutdown via DELETE, Studio listener closed", flush=True)
+        print("PASS SDK shutdown via" if delete else "PASS client stream closed without",
+              "DELETE, Studio listener closed", flush=True)
 
 
 def main():
@@ -234,7 +269,7 @@ def main():
         listener.bind(("127.0.0.1", 0))
         listener.listen()
         listener.settimeout(85)
-        run = subprocess.Popen(["adb", "-s", SERIAL, "shell", "am", "instrument", "-w", "-e", "exercise", "mcp-wifi" if "--native" in sys.argv else "wifi",
+        run = subprocess.Popen(["adb", "-s", SERIAL, "shell", "am", "instrument", "-w", "-e", "exercise", "mcp-phone" if "--phone" in sys.argv else "mcp-wifi" if "--native" in sys.argv else "wifi",
                                 "-e", "port", str(listener.getsockname()[1]),
                                 "dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks"], stdout=subprocess.PIPE)
         try:

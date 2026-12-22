@@ -430,7 +430,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                     }
                     events=eventOnly||window&&(callbacks||entries.contains(ElfEntry.Entry.VR_CONTEXT));
                     if ((window && !graphics) || (eventOnly && !p.vr() && !graphics)) {
-                        permission = new android.app.AlertDialog.Builder(host).setTitle("发现图形或 VR 入口")
+                        permission = StudioControls.dialog(host,StudioControls.RISK).setTitle("发现图形或 VR 入口")
                             .setMessage("图形进程拥有本应用的文件和网络权限。仅继续运行你信任的代码。")
                             .setNegativeButton("取消",(d,i)->finish(130,null))
                             .setOnCancelListener(d->finish(130,null))

@@ -8,7 +8,18 @@ interface ModelProvider extends AutoCloseable {
     interface Factory { ModelProvider open(Observer observer); }
     /** tools is null for preview. Native tool calls must be normalized into ONE
      * complete Studio action JSON string. Partial deltas are never executable. */
-    record Request(String instructions,String input,String image,Selection choice,String tools){}
+    // Only declare modes with equivalent semantics for this model and endpoint.
+    // A native hint never grants permission to execute anything in Studio.
+    default java.util.Set<Approval> supportedApprovals(Selection choice){return java.util.Set.of();}
+    record Request(String instructions,String input,String image,Selection choice,String tools,Approval nativeApproval){
+        static Request preview(String instructions,String input,String image,Selection choice){
+            return new Request(instructions,input,image,choice,null,null);
+        }
+    }
+    default Request agentRequest(String instructions,String input,String image,Selection choice,String tools,Approval requested){
+        Approval nativeMode=supportedApprovals(choice).contains(requested)?requested:null;
+        return new Request(instructions,input,image,choice,tools,nativeMode);
+    }
     String complete(Request request)throws Exception;
     String modelName();
     default List<Model> models(boolean image)throws Exception{return List.of();}

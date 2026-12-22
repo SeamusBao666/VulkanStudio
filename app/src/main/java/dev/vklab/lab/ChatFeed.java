@@ -193,7 +193,7 @@ final class ChatFeed {
         TextView line=bubble(live,value,false);
         if(!ok)line.setTextColor(RED);
         if(a.operator.canUndo()){
-            undo=ui.action("还原草稿",LILAC,"",v->new AlertDialog.Builder(a)
+            undo=ui.action("还原草稿",LILAC,"",v->StudioControls.dialog(a,StudioControls.RISK)
                 .setTitle("恢复到本轮修改前？")
                 .setMessage("会保留已另存的工程。如果期间手动改过文件，只恢复到最近一次手动修改后的版本。")
                 .setPositiveButton("恢复",(d,i)->a.operator.undo()).setNegativeButton("取消",null).show());

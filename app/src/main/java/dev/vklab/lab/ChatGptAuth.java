@@ -114,7 +114,7 @@ final class ChatGptAuth {
     boolean locked(){return (status()&4)!=0;}
     boolean kept(){synchronized(STORE){return sessionLock!=null||locked();}}
 
-    private static void protectProcess()throws IOException{
+    static void protectProcess()throws IOException{
         System.loadLibrary("studio");
         if(!limitInspection())throw new IOException();
     }
