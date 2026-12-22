@@ -171,6 +171,7 @@ extern "C" int studio_main(ANativeWindow* window){
                     {stick.x,stick.z,wpx,hpx}};
 #ifdef DAWN_GLB
                 if(!panel)orbit.drag(points,time);
+                else orbit.id=-1;
                 auto angles=spin.load();
                 camera.orbit[0]=angles.yaw;camera.orbit[1]=angles.pitch;
 #endif
@@ -184,8 +185,8 @@ extern "C" int studio_main(ANativeWindow* window){
                 if(r!=VK_SUBOPTIMAL_KHR)VK(r);
                 studio::frame_presented();
                 if(first){printf("vkQueuePresentKHR=%d · preview\n",r);first=false;}
-                unsigned fps=studio::target_fps();
-                if(panel)fps=std::min(45u,fps); // 为双目绘制留出 GPU 时间
+                // 平面预览和摇杆共用用户选择的档位，双目由 OpenXR 独立控帧。
+                const unsigned fps=studio::target_fps();
                 std::this_thread::sleep_until(now+std::chrono::nanoseconds(1000000000/fps));
             }
         }

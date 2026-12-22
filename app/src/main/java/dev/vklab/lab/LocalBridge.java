@@ -23,7 +23,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.concurrent.TimeUnit.SECONDS;
 
 /**
- * Explicit foreground session. The Activity must call close() on pause or revocation.
+ * One invitation per connection. No application-level lease or idle timer. The controller gates data and actions on the foreground.
  * Neither the token nor the port is persisted. No browser, filesystem or shell route.
  */
 public final class LocalBridge implements AutoCloseable {
@@ -41,7 +41,7 @@ public final class LocalBridge implements AutoCloseable {
 
     private static final int MAX_REQUEST = 2 << 20;
     private static final int MAX_HEADER = 8192;
-    private static final Set<String> OPS = Set.of("status","request","project","diagnostics","screenshot","import","stop");
+    private static final Set<String> OPS = Set.of("lifecycle","catalog","status","request","project","diagnostics","screenshot","import","stop","operate");
     private static final Set<String> RUN_FIELDS = Set.of("name","mode","files");
     private final Handler main;
     private final Controller controller;
@@ -52,13 +52,24 @@ public final class LocalBridge implements AutoCloseable {
         this.controller = Objects.requireNonNull(controller);
     }
 
-    public synchronized String start() {
-        close();
+    private static String randomKey() {
         byte[] random = new byte[32];
         new SecureRandom().nextBytes(random);
-        String token = Base64.getUrlEncoder().withoutPadding().encodeToString(random);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(random);
+    }
+
+    static final long INVITE_MS=600_000L;
+    synchronized long expires(){return current==null?0:current.expires;}
+    synchronized boolean expired(){return current!=null&&current.expired;}
+    synchronized String pairId(){
+        return current!=null&&current.live()&&current.nativeMcp?current.pairId:null;
+    }
+
+    synchronized String start(Runnable paired) {
+        close();
+        String token=randomKey();
         try {
-            current = new Session(token);
+            current = new Session(token,null,null,paired);
             new Thread(current::accept, "StudioLab.loopback").start();
             return token;
         } catch (IOException | RuntimeException e) {
@@ -67,8 +78,39 @@ public final class LocalBridge implements AutoCloseable {
         }
     }
 
+    // Only accept an already bound, Wi-Fi-specific TLS listener. No LAN cleartext fallback.
+    synchronized String startWifi(javax.net.ssl.SSLServerSocket socket,java.util.function.Predicate<InetAddress> peer,Runnable paired){
+        close();
+        if(!socket.isBound()||!socket.getInetAddress().isSiteLocalAddress())throw new IllegalArgumentException();
+        String ticket=randomKey();
+        try{
+            current=new Session(ticket,socket,peer,paired);
+            new Thread(current::accept,"Studio.Wifi").start();
+            return ticket;
+        }catch(IOException|RuntimeException e){
+            quietClose(socket);close();throw new IllegalStateException("无法开启 Wi-Fi 连接",e);
+        }
+    }
+    // A native MCP invitation is isolated from the legacy REST and WebSocket bearer.
+    synchronized String startMcp(javax.net.ssl.SSLServerSocket tls,java.util.function.Predicate<InetAddress> peer,Runnable changed){
+        close();
+        if(tls!=null&&(!tls.isBound()||!tls.getInetAddress().isSiteLocalAddress()))throw new IllegalArgumentException();
+        String invitation=randomKey();
+        try{
+            current=new Session(invitation,tls,peer,changed,true);
+            new Thread(current::accept,"Studio.MCP").start();
+            return invitation;
+        }catch(IOException|RuntimeException e){
+            if(tls!=null)quietClose(tls);
+            close();throw new IllegalStateException("无法开启 MCP",e);
+        }
+    }
+    synchronized String peer(){return current==null?null:current.peerLabel;}
+
     public synchronized int port() {
-        return current == null || current.closed ? 0 : current.listener.getLocalPort();
+        if(current==null)return 0;
+        current.expireIfDue();
+        return current.live()?current.listener.getLocalPort():0;
     }
 
     @Override public synchronized void close() {
@@ -94,7 +136,21 @@ public final class LocalBridge implements AutoCloseable {
 
     private final class Session {
         final ServerSocket listener;
-        final byte[] credential;
+        final boolean wifi,nativeMcp;
+        private volatile McpServer mcp;
+        // Public invitation route. Never share the separately issued MCP session id.
+        final String pairId;
+        private volatile String sessionId;
+        private final Limit messages=new Limit(100);
+        final java.util.function.Predicate<InetAddress> peer;
+        final Runnable paired;
+        // A single authenticated GET holds the client transport open across short HTTP calls.
+        private boolean watching;
+        private volatile boolean revoked;
+        private InetAddress clientAddress;
+        volatile String peerLabel;
+        private byte[] credential;
+        private byte[] ticket;
         final Set<Socket> sockets = ConcurrentHashMap.newKeySet();
         final ThreadPoolExecutor workers = new ThreadPoolExecutor(
                 4, 4, 0, SECONDS, new ArrayBlockingQueue<>(4));
@@ -102,19 +158,117 @@ public final class LocalBridge implements AutoCloseable {
         final Semaphore streams = new Semaphore(2);
         final AtomicBoolean running = new AtomicBoolean(), capturing = new AtomicBoolean();
         final Limit attempts = new Limit(120), calls = new Limit(60), runs = new Limit(10);
-        volatile boolean closed;
+        volatile boolean closed,expired;
+        // Wall clock is for recipients. Only elapsed time (including sleep) gates the phone.
+        final long deadline=SystemClock.elapsedRealtime()+INVITE_MS;
+        final long expires=(System.currentTimeMillis()+INVITE_MS)/1000;
+        private final ScheduledFuture<?> expiry;
 
-        Session(String token) throws IOException {
-            credential = ("Bearer " + token).getBytes(US_ASCII);
+        Session(String token,ServerSocket tls,java.util.function.Predicate<InetAddress> peer,Runnable paired) throws IOException {
+            this(token,tls,peer,paired,false);
+        }
+        Session(String token,ServerSocket tls,java.util.function.Predicate<InetAddress> peer,Runnable paired,boolean nativeMcp) throws IOException {
+            this.nativeMcp=nativeMcp;
+            pairId=nativeMcp?randomKey():null;
+            this.peer=peer;this.paired=paired;
+            wifi=tls!=null;
+            if(!nativeMcp)ticket=("Pair "+token).getBytes(US_ASCII);
+            else credential=("Bearer "+token).getBytes(US_ASCII);
             watchdog.setRemoveOnCancelPolicy(true);
-            listener = new ServerSocket(0, 8, InetAddress.getByAddress(new byte[]{127,0,0,1}));
+            listener = wifi?tls:new ServerSocket(0, 8, InetAddress.getByAddress(new byte[]{127,0,0,1}));
+            expiry=watchdog.schedule(this::expireIfDue,INVITE_MS,TimeUnit.MILLISECONDS);
+        }
+        // Uses the same lock as both first handshakes. No timer can revoke a bound peer.
+        synchronized void expireIfDue(){
+            if(peerLabel!=null||!live()||SystemClock.elapsedRealtime()<deadline)return;
+            expired=true;
+            revoke();
+            quietClose(listener);
+            main.postAtTime(paired,this,SystemClock.uptimeMillis());
+        }
+
+        boolean live(){return !closed&&!revoked;}
+
+        private void bindClient(InetAddress address,String check)throws Problem{
+            expireIfDue();
+            if(!live())throw new Problem(401,"邀请过期，请重新开启 MCP");
+            expiry.cancel(false);
+            clientAddress=address;
+            peerLabel=address.getHostAddress()+"  ·  "+check;
+            main.postAtTime(paired,this,SystemClock.uptimeMillis());
+        }
+        private synchronized boolean authorized(Request r,InetAddress address){
+            if(!r.pairId.isEmpty()){
+                return nativeMcp&&live()&&(clientAddress==null||clientAddress.equals(address))&&
+                    !r.headers.containsKey("authorization")&&pairId.equals(r.pairId);
+            }
+            return live()&&(clientAddress==null||clientAddress.equals(address))&&credential!=null&&
+                MessageDigest.isEqual(credential,r.field("authorization").getBytes(US_ASCII));
+        }
+        private synchronized boolean revoke(){
+            if(!live())return false;
+            revoked=true;
+            sessionId=null;
+            if(credential!=null)Arrays.fill(credential,(byte)0);
+            credential=null;
+            return true;
+        }
+        private void disconnect(DataOutputStream out)throws IOException{
+            if(!revoke())throw new Problem(404,"会话不存在");
+            try{sendHttp(out,json(200,Protocol.obj("status","closed")));}
+            finally{main.postAtTime(paired,this,SystemClock.uptimeMillis());}
+        }
+        // An ordinary POST ending does not end a logical connection. Only the client that
+        // owns this event stream can end it by closing the stream. No tool activity is needed.
+        private void watch(Socket socket,Request r,DataInputStream in,DataOutputStream out,
+                           ScheduledFuture<?> header,ScheduledFuture<?> limit)throws IOException{
+            if(r.length!=0||!r.field("accept").toLowerCase(Locale.ROOT).contains("text/event-stream"))
+                throw new Problem(406,"需要 text/event-stream");
+            synchronized(this){
+                if(!live()||peerLabel==null||nativeMcp&&!sameClient(r))throw new Problem(404,"会话不存在");
+                if(watching)throw new Problem(409,"已有连接");
+                watching=true;
+            }
+            try{
+                header.cancel(false);
+                limit.cancel(false);
+                socket.setKeepAlive(true);
+                socket.setSoTimeout(10_000);
+                out.writeBytes("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n"+
+                    "Connection: close\r\nX-Content-Type-Options: nosniff\r\n\r\n");
+                while(live()){
+                    out.writeBytes(": connected\n\n");
+                    out.flush();
+                    try{
+                        // EOF, reset, or unexpected data on this one-way channel ends the connection.
+                        in.read();
+                        break;
+                    }catch(SocketTimeoutException idle){
+                        // A quiet socket is healthy. SSE comments also keep proxies from timing out.
+                    }
+                }
+            }finally{
+                if(revoke())main.postAtTime(paired,this,SystemClock.uptimeMillis());
+            }
+        }
+
+        private synchronized Result exchange(Request r,InetAddress address)throws Problem{
+            if(!live()||ticket==null||!r.method.equals("POST")||r.length!=0||
+                    !MessageDigest.isEqual(ticket,r.field("authorization").getBytes(US_ASCII)))
+                throw new Problem(401,"配对信息错误、已使用或已撤销");
+            Arrays.fill(ticket,(byte)0);ticket=null;
+            String token=randomKey();
+            credential=("Bearer "+token).getBytes(US_ASCII);
+            String check=String.format(Locale.ROOT,"%06d",new SecureRandom().nextInt(1000000));
+            bindClient(address,check);
+            return json(200,Protocol.obj("token",token,"check",check,"events",true));
         }
 
         void accept() {
             try {
                 while (!closed) {
                     Socket socket = listener.accept();
-                    if (!socket.getInetAddress().isLoopbackAddress() || !attempts.take()) {
+                    if (!live() || !(wifi?peer.test(socket.getInetAddress()):socket.getInetAddress().isLoopbackAddress()) || !attempts.take()) {
                         quietClose(socket);
                         continue;
                     }
@@ -132,19 +286,32 @@ public final class LocalBridge implements AutoCloseable {
                 }
             } catch (IOException ignored) {
                 // Either the user disabled the session or the listener failed.
-            } finally { shutdown(); }
+            } finally {
+                // An unexpected listener failure needs the same UI and permission cleanup.
+                if(revoke())main.postAtTime(paired,this,SystemClock.uptimeMillis());
+            }
         }
 
         synchronized void shutdown() {
             if (closed) return;
             closed = true;
+            expiry.cancel(false);
             main.removeCallbacksAndMessages(this);
             quietClose(listener);
-            for (Socket s : sockets) quietClose(s);
+            // TLS close can write a close_notify record and block. Revoke access and stop
+            // accepting immediately, then drain the existing sockets off the Android UI thread.
+            var pending=new ArrayList<>(sockets);
             sockets.clear();
+            if(!pending.isEmpty()){
+                Runnable drain=()->pending.forEach(LocalBridge::quietClose);
+                if(wifi)new Thread(drain,"Studio.TLS.close").start();
+                else drain.run();
+            }
             workers.shutdownNow();
             watchdog.shutdownNow();
-            Arrays.fill(credential, (byte) 0);
+            if(credential!=null)Arrays.fill(credential,(byte)0);
+            if(ticket!=null)Arrays.fill(ticket,(byte)0);
+            credential=ticket=null;sessionId=null;
         }
 
         void serve(Socket socket, ScheduledFuture<?> limit) {
@@ -157,10 +324,26 @@ public final class LocalBridge implements AutoCloseable {
                 ScheduledFuture<?> headerDeadline = watchdog.schedule(() -> quietClose(socket), 10, SECONDS);
                 try {
                     Request r = new Request(in);
-                    if (!r.local()) throw new Problem(403, "只接受本机客户端");
-                    if (!MessageDigest.isEqual(credential, r.field("authorization").getBytes(US_ASCII)))
+                    if (!r.trusted(wifi?listener.getInetAddress().getHostAddress()+":"+listener.getLocalPort():null))
+                        throw new Problem(403,"来源或地址不符");
+                    if(nativeMcp){
+                        if(!r.op.equals("/mcp"))throw new Problem(404,"仅支持 /mcp");
+                        if(!authorized(r,socket.getInetAddress()))throw new Problem(401,"请重新分享有效的连接邀请");
+                        mcpRequest(socket,r,in,out,headerDeadline,limit);
+                        return;
+                    }
+                    if (r.op.equals("pair")){
+                        sendHttp(out,exchange(r,socket.getInetAddress()));
+                        return;
+                    }
+                    if (!authorized(r,socket.getInetAddress()))
                         throw new Problem(401, "会话密钥无效");
-                    if (closed) return;
+                    if(r.op.equals("session")&&r.method.equals("DELETE")&&r.length==0){
+                        disconnect(out);return;
+                    }
+                    if(r.op.equals("session")&&r.method.equals("GET")){
+                        watch(socket,r,in,out,headerDeadline,limit);return;
+                    }
                     if (r.op.equals("ws")) {
                         r.verifyUpgrade();
                         if (!streams.tryAcquire()) throw new Problem(429, "长连接已满");
@@ -172,7 +355,7 @@ public final class LocalBridge implements AutoCloseable {
                         return;
                     }
                     if (!OPS.contains(r.op)) throw new Problem(404, "未知操作");
-                    boolean post = r.op.equals("import") || r.op.equals("stop");
+                    boolean post = r.op.equals("import") || r.op.equals("stop") || r.op.equals("operate");
                     if (!r.method.equals(post ? "POST" : "GET")) throw new Problem(405, "请求方法不符");
                     if (!post && r.length != 0) throw invalid();
                     JSONObject body = new JSONObject();
@@ -184,7 +367,8 @@ public final class LocalBridge implements AutoCloseable {
                         body = parse(bytes, false);
                     }
                     headerDeadline.cancel(false);
-                    sendHttp(out, invoke(r.op, body));
+                    Result value=invoke(r.op, body);
+                    if(live())sendHttp(out,value);
                 } catch (Problem e) {
                     sendHttp(out, problem(e.code, e.getMessage()));
                 }
@@ -196,11 +380,79 @@ public final class LocalBridge implements AutoCloseable {
             }
         }
 
+        private boolean sameClient(Request r){
+            String id=sessionId;
+            return id!=null&&MessageDigest.isEqual(id.getBytes(US_ASCII),r.field("mcp-session-id").getBytes(US_ASCII));
+        }
+        private synchronized McpServer initialize(Request r,JSONObject params,InetAddress address)throws Problem{
+            if(!live()||mcp!=null||r.headers.containsKey("mcp-session-id"))throw new Problem(409,"配对已使用或已撤销");
+            if(params==null||!(params.opt("protocolVersion") instanceof String version)||
+                    params.optJSONObject("capabilities")==null||params.optJSONObject("clientInfo")==null)throw invalid();
+            String check=String.format(Locale.ROOT,"%06d",new SecureRandom().nextInt(1000000));
+            sessionId=randomKey();
+            mcp=new McpServer(version,check,params.optJSONObject("clientInfo"));
+            bindClient(address,check);
+            return mcp;
+        }
+        private void mcpRequest(Socket socket,Request r,DataInputStream in,DataOutputStream out,ScheduledFuture<?> timeout,ScheduledFuture<?> limit)throws IOException{
+            if(!messages.take())throw new Problem(429,"请求过于频繁");
+            if(r.method.equals("GET")){
+                if(!sameClient(r))throw new Problem(404,"会话不存在");
+                if(r.headers.containsKey("mcp-protocol-version")&&!mcp.version.equals(r.field("mcp-protocol-version")))
+                    throw new Problem(400,"协议版本不匹配");
+                watch(socket,r,in,out,timeout,limit);return;
+            }
+            if(r.method.equals("DELETE")){
+                if(!sameClient(r)||r.length!=0)throw new Problem(404,"会话不存在");
+                disconnect(out);
+                return;
+            }
+            if(!r.method.equals("POST"))throw new Problem(405,"请使用 POST");
+            if(!r.field("content-type").matches("(?i)application/json( *; *charset=utf-8)?"))
+                throw new Problem(415,"需要 application/json");
+            String accept=r.field("accept").toLowerCase(Locale.ROOT);
+            if(!accept.contains("application/json")||!accept.contains("text/event-stream"))
+                throw new Problem(406,"请同时接受 JSON 和 SSE");
+            byte[] raw=new byte[r.length];
+            in.readFully(raw);
+            timeout.cancel(false);
+            JSONObject msg;
+            try{msg=McpServer.parse(raw);}
+            catch(Exception invalid){sendHttp(out,json(400,McpServer.error(null,-32700,"无效 JSON")));return;}
+            Object id=msg.opt("id");
+            if(!"2.0".equals(msg.opt("jsonrpc"))||!(msg.opt("method") instanceof String method)||
+                    (msg.has("id")&&!(id instanceof Long||id instanceof String))||
+                    msg.has("params")&&msg.optJSONObject("params")==null||
+                    msg.has("result")||msg.has("error")||id==null&&!method.startsWith("notifications/")){
+                sendHttp(out,json(400,McpServer.error(null,-32600,"请求无效")));return;
+            }
+            if(method.equals("initialize")){
+                McpServer server=initialize(r,msg.optJSONObject("params"),socket.getInetAddress());
+                try{sendHttp(out,json(200,server.initialize(id)),"Mcp-Session-Id: "+sessionId+"\r\nStudio-Events: 1\r\n");}
+                catch(IOException e){
+                    if(revoke())main.postAtTime(paired,this,SystemClock.uptimeMillis());
+                    throw e;
+                }
+                return;
+            }
+            McpServer server=mcp;
+            if(server==null||r.field("mcp-session-id").isEmpty())throw new Problem(400,"需要初始化和会话标识");
+            if(!sameClient(r))throw new Problem(404,"会话不存在");
+            if(r.headers.containsKey("mcp-protocol-version")&&!server.version.equals(r.field("mcp-protocol-version")))
+                throw new Problem(400,"协议版本不匹配");
+            JSONObject response=server.handle(msg,this::invoke);
+            if(live())sendHttp(out,response==null?new Result(202,false,new byte[0]):json(200,response));
+        }
+
         private Result invoke(String op, JSONObject body) throws Problem {
+            if(!live())throw new Problem(401,"连接已关闭");
             if (!calls.take()) throw new Problem(429, "请求过于频繁");
             if (!OPS.contains(op)) throw new Problem(404, "未知操作");
             boolean run = op.equals("import"), capture = op.equals("screenshot");
-            if (run) {
+            if(op.equals("operate")){
+                if(body.length()!=1||!(body.opt("command") instanceof String))throw invalid();
+            }else if (run) {
+                if(body.has("command"))throw invalid();
                 JSONObject files=body.optJSONObject("files");
                 if(!"cpp".equals(body.optString("mode","cpp"))||files==null||!files.has("main.cpp"))throw invalid();
                 if (!runs.take()) throw new Problem(429, "导入过于频繁");
@@ -218,7 +470,7 @@ public final class LocalBridge implements AutoCloseable {
                         catch (RuntimeException e) { pending.error("操作失败"); }
                     }, this, SystemClock.uptimeMillis())) throw new Problem(503, "会话已关闭");
                 }
-                Object value = pending.value.get(run ? 120 : 15, SECONDS);
+                Object value = pending.value.get(run || op.equals("operate") ? 120 : 15, SECONDS);
                 if (value instanceof Bitmap) {
                     Bitmap bitmap = (Bitmap) value;
                     try {
@@ -246,7 +498,7 @@ public final class LocalBridge implements AutoCloseable {
 
         final class Pending implements Reply {
             final CompletableFuture<Object> value = new CompletableFuture<>();
-            @Override public boolean active() { return !closed && !value.isDone(); }
+            @Override public boolean active() { return live() && !value.isDone(); }
             @Override public void json(JSONObject result) { value.complete(Objects.requireNonNull(result)); }
             @Override public void error(String message) { value.complete(problem(422, message)); }
             @Override public void png(Bitmap bitmap) {
@@ -316,6 +568,7 @@ public final class LocalBridge implements AutoCloseable {
                         result = problem(e.code, e.getMessage());
                     }
                     message = null;
+                    if(!live())return;
                     frame(out, result.png ? 2 : 1, result.bytes);
                 }
             } catch (WsClose e) {
@@ -325,7 +578,7 @@ public final class LocalBridge implements AutoCloseable {
     }
 
     private static final class Request {
-        final String method, op;
+        final String method, op, pairId;
         final int length;
         final Map<String,String> headers = new HashMap<>();
 
@@ -340,16 +593,21 @@ public final class LocalBridge implements AutoCloseable {
                 end = end << 8 | b;
             }
             String[] lines = buffer.toString().split("\r\n");
-            if (lines.length == 0 || !lines[0].matches("[A-Z]+ /v1/[a-z]+ HTTP/1\\.1")) throw invalid();
+            if (lines.length == 0 || !lines[0].matches("[A-Z]+ (/v1/[a-z]+|/mcp(?:/[A-Za-z0-9_-]{43})?) HTTP/1\\.1")) throw invalid();
             String[] line = lines[0].split(" ");
             method = line[0];
-            op = line[1].substring(4);
+            op = line[1].startsWith("/mcp")?"/mcp":line[1].substring(4);
+            pairId=line[1].startsWith("/mcp/")?line[1].substring(5):"";
             for (int i=1;i<lines.length;i++) {
                 int colon = lines[i].indexOf(':');
                 if (colon <= 0 || lines[i].contains("\r") || lines[i].contains("\n")) throw invalid();
                 String name = lines[i].substring(0,colon).toLowerCase(Locale.ROOT);
-                if (!name.matches("[a-z0-9-]+") || headers.put(name, lines[i].substring(colon+1).trim()) != null)
-                    throw invalid();
+                if(!name.matches("[a-z0-9-]+"))throw invalid();
+                String value=lines[i].substring(colon+1).trim();
+                // Some MCP SDKs add the SSE media type as a second Accept field. Only
+                // this list-valued header can repeat. Credentials and framing stay unique.
+                if(name.equals("accept"))headers.merge(name,value,(a,b)->a+", "+b);
+                else if(headers.put(name,value)!=null)throw invalid();
             }
             if (headers.containsKey("transfer-encoding") || headers.containsKey("content-encoding")
                     || headers.containsKey("expect")) throw invalid();
@@ -361,9 +619,9 @@ public final class LocalBridge implements AutoCloseable {
 
         String field(String key) { return headers.getOrDefault(key, ""); }
 
-        boolean local() {
+        boolean trusted(String expected) {
             String host = field("host");
-            if (!host.matches("(?i)(127\\.0\\.0\\.1|localhost)(:[1-9][0-9]{0,4})?")) return false;
+            if (expected!=null?!host.equals(expected):!host.matches("(?i)(127\\.0\\.0\\.1|localhost)(:[1-9][0-9]{0,4})?")) return false;
             if (host.contains(":") && Integer.parseInt(host.substring(host.indexOf(':')+1)) > 65535)
                 return false;
             for (String key : headers.keySet()) {
@@ -393,7 +651,7 @@ public final class LocalBridge implements AutoCloseable {
             reader.beginObject();
             while (reader.hasNext()) {
                 String key = reader.nextName();
-                if ((!RUN_FIELDS.contains(key) && !(ws && key.equals("op"))) || obj.has(key)) throw invalid();
+                if ((!RUN_FIELDS.contains(key) && !key.equals("command") && !(ws && key.equals("op"))) || obj.has(key)) throw invalid();
                 if (key.equals("files")) {
                     JSONObject files = new JSONObject();
                     int total = 0;
@@ -415,7 +673,7 @@ public final class LocalBridge implements AutoCloseable {
                         if (value.isBlank() || value.length() > 40 || value.indexOf('/') >= 0 ||
                                 value.indexOf(92) >= 0 || value.chars().anyMatch(Character::isISOControl))
                             throw new Problem(400, "工程名称无效");
-                    } else if (value.length() > 16) throw invalid();
+                    } else if (value.length() > (key.equals("command")?512000:16)) throw invalid();
                     obj.put(key, value);
                 }
             }
@@ -437,7 +695,7 @@ public final class LocalBridge implements AutoCloseable {
         return value;
     }
 
-    private static final class Result {
+    static final class Result {
         final int code;
         final boolean png;
         final byte[] bytes;
@@ -478,7 +736,11 @@ public final class LocalBridge implements AutoCloseable {
     }
 
     private static void sendHttp(DataOutputStream out, Result result) throws IOException {
-        out.writeBytes("HTTP/1.1 " + result.code + (result.code == 200 ? " OK" : " Error") + "\r\n" +
+        sendHttp(out,result,"");
+    }
+    private static void sendHttp(DataOutputStream out, Result result,String extra) throws IOException {
+        out.writeBytes("HTTP/1.1 " + result.code + (result.code == 200 ? " OK" : result.code==202?" Accepted":" Error") + "\r\n" +
+                extra +
                 "Content-Type: " + (result.png ? "image/png" : "application/json; charset=utf-8") + "\r\n" +
                 "Content-Length: " + result.bytes.length + "\r\nConnection: close\r\n" +
                 (result.code == 401 ? "WWW-Authenticate: Bearer\r\n" : "") +

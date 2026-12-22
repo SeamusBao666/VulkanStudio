@@ -25,8 +25,26 @@ final class FileExplorer {
     private final Set<String> expanded=new HashSet<>();
     final AssetImport importer;
     private AudioPreview audio;
+    private AlertDialog audioDialog;
+    void audio(String target,String path,int ms)throws IOException{
+        if(target.equals("close")){closeAudio();return;}
+        if(!path.isEmpty()){
+            if(!Project.audioFile(path)||!project.files.containsKey(path))throw new IOException("请选择音频资源");
+            details(path);
+        }
+        if(audio==null)throw new IOException("请指定要试听的音频");
+        audio.control(target,ms);
+    }
+    void tree(boolean expand){
+        if(expand)expanded.addAll(project.folders);
+        else{expanded.clear();focus="";}
+        render();
+    }
     void pauseAudio(){if(audio!=null)audio.pause();}
-    void closeAudio(){if(audio!=null){audio.close();audio=null;}}
+    void closeAudio(){
+        if(audio!=null){audio.close();audio=null;}
+        if(audioDialog!=null){audioDialog.dismiss();audioDialog=null;}
+    }
     private Project project;
     private String focus="",active=Project.ENTRY;
     private boolean open;
@@ -218,19 +236,19 @@ final class FileExplorer {
         ImageView v=icon(name,color,size);ui.pad(v,2,0,2,0);return v;
     }
     private void actions(){
-        a.menu("文件",List.of("导入完整工程…","分享当前工程…","全部展开","全部折叠","查找与替换"),i->{
+        a.controlMenu("文件",List.of("导入完整工程…","分享当前工程…","全部展开","全部折叠","查找与替换"),i->{
             switch(i){
                 case 0 -> a.pick();
                 case 1 -> a.share(a.current().copy(),true);
-                case 2 -> {expanded.addAll(project.folders);render();}
-                case 3 -> {expanded.clear();focus="";render();}
+                case 2 -> tree(true);
+                case 3 -> tree(false);
                 case 4 -> {close();a.findText();}
             }
         });
     }
     private void addMenu(String dir){
         if(!project.onDevice())return;
-        a.menu(dir.isEmpty()?"添加到根目录":"添加到 "+dir,
+        a.controlMenu(dir.isEmpty()?"添加到根目录":"添加到 "+dir,
             List.of("导入文件…","新建文件夹","新建源文件或着色器"),i->{
                 if(i==0)importer.pick(dir,null);
                 else create(dir,i==1);
@@ -238,14 +256,14 @@ final class FileExplorer {
     }
     void options(String path,boolean folder){
         if(!project.onDevice()||path.equals(Project.ENTRY)){
-            a.menu(path,List.of("打开","文件信息"),i->{if(i==0)a.select(path);else details(path);});
+            a.controlMenu(path,List.of("打开","文件信息"),i->{if(i==0)a.select(path);else details(path);});
             return;
         }
         var menu=new ArrayList<String>();
         if(folder)menu.add("在此新建或导入…");
         else menu.add("文件信息");
         menu.add("重命名或移动…");menu.add("删除…");
-        a.menu(path,menu,i->{
+        a.controlMenu(path,menu,i->{
             switch(i){
                 case 0 -> {if(folder)addMenu(path);else details(path);}
                 case 1 -> rename(path,folder);
@@ -306,7 +324,7 @@ final class FileExplorer {
     private void remove(String path,boolean folder){
         Project target=project;
         String message=folder?"将同时删除其中的文件和子文件夹。":"将从当前工程移除此文件。";
-        new AlertDialog.Builder(a).setTitle("删除 "+path+"？").setMessage(message)
+        StudioControls.dialog(a,StudioControls.RISK).setTitle("删除 "+path+"？").setMessage(message)
             .setNegativeButton("取消",null).setPositiveButton("删除",(d,i)->{
                 if(target!=project)return;
                 Project next=a.current().copy();
@@ -356,12 +374,13 @@ final class FileExplorer {
         body.setSingleLine(false);body.setTextIsSelectable(true);body.setLineSpacing(ui.dp(4),1);
         ui.pad(body,0,10,0,4);box.addView(body);
         ScrollView container=new ScrollView(a);container.addView(box);
-        AlertDialog.Builder d=new AlertDialog.Builder(a).setTitle(a.fileLabel(name,false)).setView(container).setNegativeButton("关闭",null);
+        AlertDialog.Builder d=StudioControls.dialog(a,StudioControls.NORMAL).setTitle(a.fileLabel(name,false)).setView(container).setNegativeButton("关闭",null);
         if(binary)d.setPositiveButton("替换文件",(dialog,i)->importer.pick(parent(name),name))
             .setNeutralButton("复制资源名",(dialog,i)->a.getSystemService(ClipboardManager.class)
                 .setPrimaryClip(ClipData.newPlainText("C++",symbol)));
         AudioPreview clip=audio;
         if(clip!=null)d.setOnDismissListener(dialog->{if(audio==clip)closeAudio();});
-        d.show();
+        var dialog=d.show();
+        if(clip!=null)audioDialog=dialog;
     }
 }

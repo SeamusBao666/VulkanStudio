@@ -112,7 +112,7 @@ class ResponsesTest {
         check(models.get(0).slug().equals("gpt-example")&&models.get(0).efforts().equals(List.of("high")));
         new Fake("models",200,catalog);
         Fake manual=new Fake("responses",200,PART+DONE);
-        var selected=new ChatGptResponses.Selection("gpt-example","high");
+        var selected=new ModelProvider.Selection("gpt-example","high");
         check("partial".equals(client.generate(TOKEN,"规则",SECRET,null,selected)));
         JSONObject custom=new JSONObject(manual.body.toString("UTF-8"));
         check(custom.getString("model").equals("gpt-example")&&custom.getJSONObject("reasoning").getString("effort").equals("high"));
@@ -180,7 +180,7 @@ def main():
             (work/file.name).write_text(src,encoding='utf8')
         (work/'ResponsesTest.java').write_text(HARNESS,encoding='utf8')
         subprocess.run([java/'javac','-encoding','UTF-8','--release','17','-d',work,
-                        JAVA,*work.glob('*.java')],check=True,timeout=30)
+                        JAVA,JAVA.with_name('ModelProvider.java'),JAVA.with_name('Approval.java'),*work.glob('*.java')],check=True,timeout=30)
         subprocess.run([java/'java','-cp',work,'dev.vklab.lab.ResponsesTest'],check=True,timeout=20)
 
 

@@ -9,9 +9,9 @@ import java.io.IOException;
 import java.util.concurrent.*;
 import java.util.function.Predicate;
 import android.net.ConnectivityManager;
-import dev.vklab.lab.ChatGptResponses.Stage;
+import dev.vklab.lab.ModelProvider.Stage;
 import org.json.*;
-import dev.vklab.lab.ChatGptResponses.Selection;
+import dev.vklab.lab.ModelProvider.Selection;
 import static dev.vklab.lab.Protocol.obj;
 
 /** One explicitly submitted turn in the host process. No credentials, source or chat in intents. */
@@ -21,7 +21,7 @@ public final class AiRequestService extends Service {
     static final ExecutorService DISK=Executors.newSingleThreadExecutor(r->new Thread(r,"Studio-History"));
     private static final Handler MAIN=new Handler(Looper.getMainLooper());
 
-    record Request(String prompt,Project source,boolean code,String activePath,String log,Bitmap image,Selection choice,
+    record Request(String prompt,Project source,boolean code,String activePath,String log,Bitmap image,ModelProvider.Factory provider,Selection choice,
                    String modelTitle,String scope,String revision,String conversation){}
     record Reply(String message,Project project,String model,String scope,String revision,Exception error){
         static Reply failure(Exception e){return new Reply("",null,"","","",e);}
@@ -45,9 +45,9 @@ public final class AiRequestService extends Service {
         volatile boolean saving;
         Job(Context app,Request input){
             this.input=input;
-            history=new AiHistory(app);
+            history=new AiHistory(app,ApiVendor.selected);
             transfer=new AiTransfer(()->online.test(app));
-            ai=new StudioAi(transfer);
+            ai=new StudioAi(input.provider(),transfer);
         }
 
         // Called only by DISK. Writes are ordered with completion, cancellation and deletion.
@@ -73,17 +73,21 @@ public final class AiRequestService extends Service {
         Reply result=ready;
         ready=null;
         if(result!=null){
-            checkedDisk=true;
+            if(ApiVendor.selected==null)checkedDisk=true;
             DISK.execute(history::forgetReply);
         }
         return result;
     }
 
     static void restore(Context context){
-        AiHistory history=new AiHistory(context);
-        var auth=new ChatGptAuth(context);
-        if(available()||checkedDisk||!auth.signedIn()||auth.locked())return;
-        checkedDisk=true;
+        if(available())return;
+        ApiVendor vendor=ApiVendor.selected;
+        if(vendor==null){
+            var auth=new ChatGptAuth(context);
+            if(checkedDisk||!auth.signedIn()||auth.locked())return;
+            checkedDisk=true;
+        }else if(!vendor.ready())return;
+        AiHistory history=new AiHistory(context,vendor);
         if(!history.hasReply())return;
         restoring=true;
         DISK.execute(()->{
@@ -132,6 +136,7 @@ public final class AiRequestService extends Service {
 
     private static void finish(Job job,Reply reply){
         if(active!=job)return;
+        job.ai.cancel();
         active=null;
         ready=reply;
         if(job.owner!=null){
@@ -209,7 +214,7 @@ public final class AiRequestService extends Service {
             if(active!=job)return;
             job.transfer.awaitNetwork();
             job.transfer.stage(Stage.AUTH);
-            StudioAi.Result answer=job.ai.ask(new ChatGptAuth(this),input.prompt(),context,
+            StudioAi.Result answer=job.ai.ask(input.prompt(),context,
                 AiScreenshot.dataUrl(input.image()),input.choice(),rows);
             Project project=answer.project()==null?null:StudioAi.restoreFiles(answer.project(),input.source());
             Reply result=new Reply(answer.message(),project,job.ai.modelName()+" · 思考 "+CodexPanel.level(input.choice().effort()),
@@ -220,8 +225,7 @@ public final class AiRequestService extends Service {
                 if(active!=job)return;
                 if(!input.conversation().isEmpty())DISK.execute(job::remember);
                 Exception failure=e;
-                if(e instanceof ChatGptResponses.Failure f&&job.transfer.submissionStarted()&&
-                    (f.httpStatus==0||f.code.equals("interrupted")||f.code.equals("timeout")||f.code.equals("empty"))){
+                if(e instanceof ModelProvider.Failure f&&job.transfer.submissionStarted()&&f.reason==ModelProvider.Reason.INTERRUPTED){
                     failure=new IOException(f.getMessage()+"\n最后记录："+job.transfer.checkpoint()+
                         "\n未自动重发。再次发送会创建新任务。");
                 }

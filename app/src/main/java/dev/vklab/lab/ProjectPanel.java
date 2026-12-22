@@ -19,6 +19,12 @@ final class ProjectPanel {
     private TextView button(String text,String icon,int color,Runnable action){
         return ui.action(text,color,icon,v->action.run());
     }
+    private void addAction(LinearLayout row,TextView button,int background){
+        button.setBackground(ui.touch(background,9));
+        var slot=ui.weight(true,1);
+        if(row.getChildCount()>0)slot.setMarginStart(ui.dp(6));
+        row.addView(button,slot);
+    }
     private String describe(Project p){
         return (p.onDevice()?"C++17":"旧版源码")+"  ·  "+p.files.size()+" 个文件";
     }
@@ -30,9 +36,6 @@ final class ProjectPanel {
         TextView title=ui.label("我的工程",18,INK,true);
         ui.pad(title,5,0,0,0);
         head.addView(title,ui.weight(true,1));
-        var setup=button("运行前确认","",LILAC,a::configureRunConfirmation);
-        setup.setTextSize(12);
-        head.addView(setup,ui.params(76,44));
         head.addView(button("导入","",LILAC,a::pick),ui.params(49,44));
         TextView create=button("＋ 新建","",0xff0e2a26,a::newProject);
         create.setBackground(ui.touch(MINT,9));
@@ -55,23 +58,24 @@ final class ProjectPanel {
         current.addView(meta,ui.params(ui.match,22));
         current.addView(saved.editingName,ui.params(ui.match,27));
         LinearLayout actions=ui.box(false,0);
-        actions.addView(button("保存","save",INK,()->{a.save();saved.refresh();}),ui.weight(true,1));
-        actions.addView(button("另存为","",LILAC,()->a.named(null)),ui.weight(true,1));
-        TextView share=button("分享","share",MINT,()->a.share(active,true));
-        share.setBackground(ui.touch(0xff23454b,9));
-        actions.addView(share,ui.weight(true,1));
-        actions.addView(saved.discard,ui.params(53,ui.match));
+        addAction(actions,button("保存","save",INK,()->{a.save();saved.refresh();}),0xff344762);
+        addAction(actions,button("另存为","",INK,()->a.named(null)),0xff344762);
+        addAction(actions,button("分享","share",MINT,()->a.share(active,true)),0xff23454b);
+        addAction(actions,saved.discard,0xff49323f);
         current.addView(actions,ui.params(ui.match,40));
         content.addView(current,ui.params(ui.match,ui.wrap));
         LinearLayout section=ui.box(false,PANEL);
         ui.pad(section,5,4,0,0);
         section.addView(ui.label("本地工程",13,LILAC,true),ui.weight(true,1));
         if(a.getFileStreamPath("before.json").isFile()){
-            TextView restore=button("恢复上一个工作区","",MUTED,a::restoreWorkspace);
+            TextView restore=button("恢复上一个工程","",MUTED,a::restoreWorkspace);
             restore.setTextSize(12);
-            section.addView(restore,ui.params(122,38));
+            a.controls.library(restore);
+            section.addView(restore,ui.params(134,38));
         }
         content.addView(section,ui.params(ui.match,42));
+        a.controls.library(saved.rows);
+        a.controls.library(saved.discard);
         saved.tags.mount(content,saved::display);
         content.addView(saved.rows,ui.params(ui.match,ui.wrap));
         // Use the available width to keep the saved projects in sight on short screens.
@@ -161,22 +165,22 @@ final class ProjectPanel {
             if(share)a.share(p,false);else a.openSaved(p);
         }
         void options(View anchor,Saved item){
-            PopupMenu menu=new PopupMenu(a,anchor);
-            menu.getMenu().add("分享工程文件").setOnMenuItemClickListener(v->{use(item,true);return true;});
-            menu.getMenu().add("删除工程…").setOnMenuItemClickListener(v->{confirmDelete(item);return true;});
-            menu.show();
+            a.controlMenu(item.name,List.of("分享工程文件","删除工程…"),StudioControls.LIBRARY,i->{
+                if(i==0)use(item,true);else confirmDelete(item);
+            });
         }
         void confirmDiscard(){
             if(!a.unsaved())return;
-            Project draft=a.current();
+            Project draft=a.current(),snapshot=draft.copy();
             String effect=a.getFileStreamPath(draft.key()).isFile()?
                 "将恢复上次保存的版本，本地存档不会被删除。":
-                "将返回上一个工作区。没有可恢复的内容时，会打开空白工作区。";
-            AlertDialog dialog=new AlertDialog.Builder(a).setTitle("丢弃当前更改？")
+                "将恢复上一个工程。没有备份时，会打开空白工程。";
+            AlertDialog dialog=StudioControls.dialog(a,StudioControls.RISK|StudioControls.LIBRARY).setTitle("丢弃当前更改？")
                 .setMessage("「* "+draft.name+"」\n\n"+effect+"丢弃的内容无法找回。")
                 .setNegativeButton("取消",null)
                 .setPositiveButton("丢弃",(d,i)->{
-                    if(rows.isAttachedToWindow()&&a.current()==draft)a.discardDraft();
+                    if(rows.isAttachedToWindow()&&a.current()==draft&&a.unchanged(snapshot))a.discardDraft();
+                    else a.hint("工程已变化，未丢弃更改");
                 }).show();
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(RED);
         }
@@ -184,7 +188,7 @@ final class ProjectPanel {
             boolean current=a.current().key().equals(item.key);
             String effect="将删除本地存档和该工程的标签关联，无法撤销。";
             if(current)effect+="\n\n编辑区的内容会保留为草稿，可再次保存或点「丢弃」。";
-            AlertDialog dialog=new AlertDialog.Builder(a).setTitle("删除本地工程？")
+            AlertDialog dialog=StudioControls.dialog(a,StudioControls.RISK|StudioControls.LIBRARY).setTitle("删除本地工程？")
                 .setMessage("「"+item.name+"」\n\n"+effect)
                 .setNegativeButton("取消",null)
                 .setPositiveButton("删除",(d,i)->{

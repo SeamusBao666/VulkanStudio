@@ -7,7 +7,7 @@ import android.widget.*;
 import java.util.*;
 import static dev.vklab.lab.StudioUi.*;
 
-/** Personal metadata only. Never serialized with project files, prompts, or logs. */
+/** Personal metadata, independent of project exports. Explicit tag operations require library access. */
 final class Tags {
     private static final String STORE="studio-tags";
     private static final String LESSONS="Vulkan 教程", GAMES="小游戏", XR="OpenXR";
@@ -83,7 +83,7 @@ final class Tags {
         changed=onChange;
         HorizontalScrollView scroller=new HorizontalScrollView(host);
         scroller.setHorizontalScrollBarEnabled(false);
-        scroller.addView(chips);
+        host.controls.library(scroller);scroller.addView(chips);
         parent.addView(scroller,ui.params(ui.match,43));
         drawChips();
     }
@@ -116,7 +116,7 @@ final class Tags {
     }
     TextView button(String key,String title){
         TextView tag=ui.action(display(key).isEmpty()?"＋标签":"标签",LILAC,"",v->edit(key,title));
-        tag.setFocusable(false);tag.setTextSize(12);
+        host.controls.library(tag);tag.setFocusable(false);tag.setTextSize(12);
         tag.setContentDescription("编辑标签 "+title);
         return tag;
     }
@@ -163,11 +163,41 @@ final class Tags {
             store.edit().putStringSet("catalog",names).putStringSet("item:"+key,new HashSet<>(pending)).apply();
             d.dismiss();refresh();
         }));
-        ui.showEditor(d);
+        host.controls.register(d,StudioControls.LIBRARY);ui.showPrivateEditor(d);
+    }
+    private static boolean valid(String name){
+        return !name.isEmpty()&&name.codePointCount(0,name.length())<=20&&!name.chars().anyMatch(Character::isISOControl);
+    }
+    org.json.JSONObject operate(String key,String target,String text,String to)throws java.io.IOException{
+        String tag=text.trim(),dest=to.trim();
+        if(!target.equals("list")){
+            if(!valid(tag))throw new java.io.IOException("标签需要 1 至 20 个字符");
+            String existing=labels().stream().filter(tag::equalsIgnoreCase).findFirst().orElse(null);
+            if(existing==null&&!target.equals("add"))throw new java.io.IOException("找不到标签");
+            switch(target){
+                case "add","remove" -> {
+                    var catalog=new HashSet<>(values("catalog"));
+                    var item=new HashSet<>(values("item:"+key));
+                    if(target.equals("add")){
+                        String value=existing==null?tag:existing;
+                        catalog.add(value);item.add(value);
+                    }else item.remove(existing);
+                    store.edit().putStringSet("catalog",catalog).putStringSet("item:"+key,item).apply();
+                }
+                case "rename" -> {
+                    if(!valid(dest)||labels().stream().anyMatch(v->!v.equals(existing)&&v.equalsIgnoreCase(dest)))
+                        throw new java.io.IOException("新标签名无效或已存在");
+                    change(existing,dest);
+                }
+                case "delete" -> change(existing,null);
+                default -> throw new java.io.IOException("未知标签操作");
+            }
+        }
+        return Protocol.obj("tags",StudioActions.clip(display(key),500),"catalog",StudioActions.clip(String.join("、",labels()),900));
     }
     private String clean(EditText input){
         String name=input.getText().toString().trim();
-        if(name.isEmpty()||name.codePointCount(0,name.length())>20||name.chars().anyMatch(Character::isISOControl)){
+        if(!valid(name)){
             input.setError("请输入 1 至 20 个字符");return null;
         }
         return name;
@@ -179,9 +209,9 @@ final class Tags {
         entries.addView(option,ui.params(ui.match,44));
     }
     private void manage(String old){
-        host.menu("#"+old,List.of("重命名","删除标签…"),i->{
+        host.controlMenu("#"+old,List.of("重命名","删除标签…"),StudioControls.LIBRARY,i->{
             if(i==1){
-                new AlertDialog.Builder(host).setTitle("删除 #"+old+"？")
+                StudioControls.dialog(host,StudioControls.LIBRARY|StudioControls.RISK).setTitle("删除 #"+old+"？")
                     .setMessage("同时从所有示例和工程移除此标签，保留文件。")
                     .setNegativeButton("取消",null).setPositiveButton("删除",(d,b)->change(old,null)).show();
                 return;
@@ -196,7 +226,7 @@ final class Tags {
                 }
                 change(old,next);d.dismiss();
             }));
-            ui.showEditor(d);
+            host.controls.register(d,StudioControls.LIBRARY|StudioControls.RISK);ui.showPrivateEditor(d);
         });
     }
     private void change(String old,String next){

@@ -10,19 +10,22 @@ import android.util.Log;
 import android.widget.*;
 import android.text.*;
 import android.text.style.ForegroundColorSpan;
+import android.text.style.ImageSpan;
 import java.util.*;
 
 final class StudioUi {
     static final int BG=0xff0d111a,PANEL=0xff181f2c,INK=0xffedf3ff,MUTED=0xffa3b1c6,
         LINE=0xff2a3344,MINT=0xff70e5ca,LILAC=0xffadbdff,RED=0xffff9696;
+    private static final int PHONE_BAR=42, PROJECT_ROW=38, PHONE_NAV=58;
     final StudioActivity a;
     enum Page { PROJECTS, SAMPLES, CODE, AI }
-    private final FrameLayout pages;
+    private final FrameLayout pages,buffer;
     private Page page=Page.CODE;
     final FrameLayout root,viewport,canvas,workspace;
     final FileExplorer explorer;
-    final LinearLayout main,bar,body,monitor,info,tools,output,projectRow;
+    final LinearLayout main,bar,identity,body,monitor,pageColumn,info,tools,output,projectRow;
     final CodeEditor editor;
+    final FileDiff diff;
     final TextView result,run,stop,bridge,indicator,device,exit,expand,console,heading,activeTab,title;
     final ScrollView terminal;
     final TextView consoleTab,stdin,code,undo,redo,collapse,idle,fullRun;
@@ -35,6 +38,14 @@ final class StudioUi {
     boolean consolePage,collapsed;
     private boolean error;
     private String activeFile=Project.ENTRY;
+    private final TextView changes;
+    void showChanges(TaskChanges preview){
+        String label=preview.label(activeFile);
+        changes.setVisibility(label.isEmpty()||diff.active()?View.GONE:View.VISIBLE);
+        changes.setText(pageColumn.getWidth()>=dp(440)?"AI "+label:"AI");
+        changes.setContentDescription("查看本轮 AI 修改 "+activeFile+" "+label);
+        changes.setTooltipText("AI 修改快照 "+label);
+    }
     private TextView splashTitle;
     boolean hasGraphics(){return graphics;}
     boolean wide,ime,full,graphics;
@@ -49,30 +60,37 @@ final class StudioUi {
         main.requestFocus();
 
         bar=box(false,BG);
-        pad(bar,13,0,10,0);
-        main.addView(bar,params(match,54));
+        pad(bar,11,0,5,0);
+        main.addView(bar,params(match,PHONE_BAR));
         ImageView icon=new ImageView(a);
         icon.setImageResource(R.drawable.ic_studio);
         icon.setClipToOutline(true);
         icon.setBackground(round(PANEL,8));
         bar.addView(icon,params(30,30));
         brand=label("Vulkan Studio",18,INK,true);
-        pad(brand,9,0,0,0);
+        pad(brand,7,0,0,0);
+        brand.setHorizontallyScrolling(false);
+        brand.setAutoSizeTextTypeUniformWithConfiguration(dp(11),dp(19),1,android.util.TypedValue.COMPLEX_UNIT_PX);
         brand.setLetterSpacing(-.025f);
-        bar.addView(brand,weight(true,1));
+        identity=box(true,BG);
+        identity.setGravity(Gravity.CENTER_VERTICAL);
+        bar.addView(identity,weight(true,1));
+        identity.addView(brand,weight(false,1));
         indicator=label("",11,MINT,true);
-        bar.addView(indicator,params(wrap,match));
+        pad(indicator,7,0,3,2);
+        indicator.setVisibility(View.GONE);
+        identity.addView(indicator,params(wrap,22));
         stop=action("停止",MUTED,"stop",v->a.stopButton());
-        bar.addView(stop,params(43,42));
-        run=new RunButton(a);run.setGravity(Gravity.CENTER);run.setOnClickListener(v->a.playback());run.setCompoundDrawablePadding(dp(4));
+        bar.addView(stop);
+        run=new RunButton(a);run.setGravity(Gravity.CENTER);run.setOnClickListener(v->a.playback());run.setCompoundDrawablePadding(dp(2));
         run.setBackground(touch(MINT,10));
-        bar.addView(run,params(82,36));
+        run.setHorizontallyScrolling(false);
+        run.setAutoSizeTextTypeUniformWithConfiguration(dp(10),dp(14),1,android.util.TypedValue.COMPLEX_UNIT_PX);
+        bar.addView(run);
         vr=vrButton();
-        var vrBox=params(54,36);
-        vrBox.setMarginStart(dp(8));
-        bar.addView(vr,vrBox);
-        bridge=action("关于与设备兼容性",INK,"more",v->a.options());
-        bar.addView(bridge,params(36,42));
+        bar.addView(vr);
+        bridge=action("更多选项",INK,"more",v->a.options());
+        bar.addView(bridge);
 
         body=box(true,BG);
         main.addView(body,weight(false,1));
@@ -80,7 +98,7 @@ final class StudioUi {
         body.addView(monitor);
         projectRow=box(false,BG);
         pad(projectRow,14,0,8,0);
-        monitor.addView(projectRow,params(match,38));
+        monitor.addView(projectRow,params(match,PROJECT_ROW));
         title=label("",14,INK,true);
         title.setOnClickListener(v->a.projects());
         projectRow.addView(title,weight(true,1));
@@ -91,8 +109,7 @@ final class StudioUi {
         pad(device,4,0,5,0);
         device.setSingleLine(false);device.setMaxLines(2);device.setGravity(Gravity.CENTER);
         projectRow.addView(device,params(wrap,match));
-        rate=action("",LILAC,"",v->a.rates());
-        rate.setTextSize(12);
+        rate=rateButton();
         projectRow.addView(rate,params(68,match));
         expand=action("全屏",MUTED,"",v->a.full(true));
         expand.setTextSize(12);
@@ -145,7 +162,11 @@ final class StudioUi {
         workspace=new FrameLayout(a);
         pages=new FrameLayout(a);
         pages.setBackgroundColor(PANEL);
-        body.addView(pages);
+        // The task strip belongs to the lower/right pane. Showing it must not
+        // resize the Vulkan swapchain when navigating away from chat.
+        pageColumn=box(true,PANEL);
+        body.addView(pageColumn);
+        pageColumn.addView(pages,weight(false,1));
         pages.addView(workspace,new FrameLayout.LayoutParams(match,match));
         explorer=new FileExplorer(a,this);
         LinearLayout right=box(true,PANEL);
@@ -156,16 +177,24 @@ final class StudioUi {
         right.addView(tabBar,params(match,41));
         TextView files=toolbar("文件管理","project",LILAC,v->a.files());
         tabBar.addView(files,params(40,40));
-        activeTab=action(Project.ENTRY,LILAC,"",v->a.select(activeFile));
+        activeTab=action(Project.ENTRY,LILAC,"",v->cycleFileMode());
         activeTab.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
         activeTab.setOnLongClickListener(v->{a.files();return true;});
         activeTab.setTypeface(Typeface.MONOSPACE);
         activeTab.setTextSize(12.5f);
         activeTab.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-        pad(activeTab,8,0,4,0);
+        pad(activeTab,8,0,7,0);
+        activeTab.setCompoundDrawablePadding(dp(3));
         LinearLayout.LayoutParams activeSize=weight(true,1);
         activeSize.height=dp(32);
         tabBar.addView(activeTab,activeSize);
+        changes=action("",MINT,"",v->a.operator.preview().show(a,this,activeFile));
+        changes.setTextSize(11);changes.setMinWidth(dp(32));changes.setMaxWidth(dp(92));
+        changes.setVisibility(View.GONE);changes.setBackground(touch(0xff203c40,7));
+        pad(changes,5,0,5,0);
+        var changesSize=params(wrap,32);
+        changesSize.leftMargin=dp(4);
+        tabBar.addView(changes,changesSize);
         TextView search=toolbar("搜索当前文件或整个工程","search",LILAC,v->a.findText());
         consoleTab=toolbar("控制台","terminal",MUTED,v->a.openConsole());
         undo=toolbar("撤销","undo",MUTED,v->editHistory(false));
@@ -174,6 +203,7 @@ final class StudioUi {
         for(TextView item:List.of(search,consoleTab,undo,redo,save))tabBar.addView(item,params(40,40));
         right.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
             if(r-l==or-ol)return;
+            if(a.operator!=null)showChanges(a.operator.preview());
             boolean compact=r-l<dp(265);
             output.setVisibility(compact?View.GONE:View.VISIBLE);
             moreLog.setText(compact?"清空":"清空日志");
@@ -189,8 +219,12 @@ final class StudioUi {
                 pad(item,(width-19)/2,0,0,0);
             }
         });
+        buffer=new FrameLayout(a);
+        right.addView(buffer,weight(false,1));
         editor=new CodeEditor(a);
-        right.addView(editor,weight(false,1));
+        buffer.addView(editor,new FrameLayout.LayoutParams(match,match));
+        diff=new FileDiff(this);
+        buffer.addView(diff.root,new FrameLayout.LayoutParams(match,match));
         right.addView(info,params(match,39));
         right.addView(terminal,weight(false,1));
 
@@ -200,7 +234,7 @@ final class StudioUi {
         nav("示例","samples",v->a.samples());
         code=nav("代码","code",v->a.showCode());
         nav("AI","ai",v->a.ai());
-        main.addView(tools,params(match,58));
+        main.addView(tools,params(match,PHONE_NAV));
         showPage(Page.CODE,null);
         fullRun=new RunButton(a);fullRun.setTextColor(MINT);fullRun.setGravity(Gravity.CENTER);fullRun.setOnClickListener(v->a.playback());
         fullRun.setTextSize(12);
@@ -214,19 +248,18 @@ final class StudioUi {
         var fullVrBox=new FrameLayout.LayoutParams(dp(54),dp(36),Gravity.START|Gravity.TOP);
         fullVrBox.setMargins(dp(101),dp(9),0,0);
         root.addView(fullVr,fullVrBox);
-        vrState(VrState.IDLE);
         fullStop=action("停止",RED,"stop",v->a.stopButton());
         fullStop.setBackground(touch(0xb0262b3a,10));
         FrameLayout.LayoutParams stopBox=new FrameLayout.LayoutParams(dp(43),dp(36),Gravity.START|Gravity.TOP);
         stopBox.setMargins(dp(101),dp(9),0,0);root.addView(fullStop,stopBox);
         fullStop.setVisibility(View.GONE);
-        fullRate=action("",LILAC,"",v->a.rates());
-        fullRate.setTextSize(12);
+        fullRate=rateButton();
         fullRate.setBackground(touch(0xb0262b3a,10));
         fullRate.setVisibility(View.GONE);
         FrameLayout.LayoutParams rateBox=new FrameLayout.LayoutParams(dp(70),dp(36),Gravity.START|Gravity.TOP);
         rateBox.setMargins(dp(151),dp(9),0,0);
         root.addView(fullRate,rateBox);
+        vrState(VrState.IDLE);
         exit=action("退出全屏",INK,"",v->a.full(false));
         exit.setTextSize(12);
         exit.setBackground(touch(0xb0262b3a,12));
@@ -236,13 +269,15 @@ final class StudioUi {
         root.addView(exit,x);
         root.setOnApplyWindowInsetsListener((v,win)->{
             Insets sys=win.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
+            boolean resized=main.getPaddingLeft()!=sys.left||main.getPaddingTop()!=sys.top||
+                main.getPaddingRight()!=sys.right||main.getPaddingBottom()!=sys.bottom;
             main.setPadding(sys.left,sys.top,sys.right,sys.bottom);
             positionFullControls();
             fullRun.setTranslationY(sys.top);fullRun.setTranslationX(sys.left);
             fullVr.setTranslationY(sys.top);fullVr.setTranslationX(sys.left);
             exit.setTranslationY(sys.top);exit.setTranslationX(-sys.right);
             boolean now=win.isVisible(WindowInsets.Type.ime());
-            if(ime!=now){ime=now;layout();}
+            if(ime!=now||resized){ime=now;layout();}
             return win;
         });
         root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
@@ -262,6 +297,7 @@ final class StudioUi {
     private RunButton vrButton(){
         var button=new RunButton(a);
         button.setGravity(Gravity.CENTER);
+        button.setHorizontallyScrolling(false);
         button.setTypeface(Typeface.DEFAULT_BOLD);
         button.setTextSize(14);
         button.setOnClickListener(v->a.runVr());
@@ -271,6 +307,15 @@ final class StudioUi {
     // A running program and an open VR window are independent states.
     void vrState(VrState state){
         vrState=state;
+        vrMetric=NO_VR_RATE;
+        showRate();
+        // Keep the status outline, but don't redraw the editor for a
+        // decorative animation while the headset and viewport are running.
+        boolean animate=state==VrState.IDLE;
+        ((RunButton)run).animateGlow(animate);
+        ((RunButton)fullRun).animateGlow(animate);
+        vr.animateGlow(animate);
+        fullVr.animateGlow(animate);
         boolean active=state==VrState.ACTIVE;
         boolean pending=state==VrState.ENTERING||state==VrState.LEAVING;
         int action=switch(state){
@@ -305,7 +350,7 @@ final class StudioUi {
             button.setAlpha(enabled?1f:.55f);
         }
     }
-    private TextView toolbar(String label,String icon,int color,View.OnClickListener click){
+    TextView toolbar(String label,String icon,int color,View.OnClickListener click){
         TextView t=action(label,color,"",click);
         t.setText("");t.setTooltipText(label);
         Glyph glyph=new Glyph(icon,color);
@@ -329,12 +374,15 @@ final class StudioUi {
         return t;
     }
     boolean onPage(Page id){return page==id;}
+    Page currentPage(){return page;}
     void showPage(Page id,View pane){
         if(id!=Page.CODE)explorer.close();
         if(pages.getChildCount()>1)pages.removeViewAt(1);
         page=id;
+        // All tabs share the same monitor, including its surface and collapse state.
         workspace.setVisibility(id==Page.CODE?View.VISIBLE:View.GONE);
         if(pane!=null)pages.addView(pane,new FrameLayout.LayoutParams(match,match));
+        if(a.operator!=null)a.operator.pageChanged();
         for(int i=0;i<tools.getChildCount();i++){
             TextView item=(TextView)tools.getChildAt(i);
             boolean active=i==id.ordinal();
@@ -346,11 +394,33 @@ final class StudioUi {
             item.setBackground(touch(active?0xff14292c:BG,12));
         }
     }
-    void setRate(int fps){
+    private TextView rateButton(){
+        TextView button=action("",LILAC,"",v->a.rates());
+        button.setSingleLine(false);
+        button.setMaxLines(2);
+        button.setIncludeFontPadding(false);
+        button.setAutoSizeTextTypeUniformWithConfiguration(8,12,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        return button;
+    }
+    static final String NO_VR_RATE="VR — FPS";
+    private String vrMetric=NO_VR_RATE;
+    void showVrMetric(String value){
+        if(value.equals(vrMetric))return;
+        vrMetric=value;
+        showRate();
+    }
+    void showRate(){
+        int fps=a.ratePreference();
         String text=fps==0?"跟屏 ▾":fps+" FPS ▾";
+        String description=fps==0?"平面帧率跟随屏幕":"平面目标帧率 "+fps+" FPS";
+        if(vrState==VrState.ACTIVE){
+            text+="\n"+vrMetric;
+            description+="，"+(NO_VR_RATE.equals(vrMetric)?"VR 暂无提交数据":vrMetric);
+        }
+        if(text.contentEquals(rate.getText()))return;
         for(TextView control:List.of(rate,fullRate)){
             control.setText(text);
-            control.setContentDescription(fps==0?"帧率跟随屏幕":"目标帧率 "+fps+" FPS");
+            control.setContentDescription(description);
         }
     }
     void setCollapsed(boolean on){
@@ -366,31 +436,64 @@ final class StudioUi {
             tools.setOrientation(rail?LinearLayout.VERTICAL:LinearLayout.HORIZONTAL);
             for(int i=0;i<tools.getChildCount();i++)tools.getChildAt(i).setLayoutParams(weight(!rail,1));
             if(rail)body.addView(tools,0,params(58,match));
-            else main.addView(tools,params(match,58));
+            else main.addView(tools,params(match,PHONE_NAV));
         }
-        if(!rail)tools.setLayoutParams(params(match,wide?48:58));
+        if(!rail)tools.setLayoutParams(params(match,wide?48:PHONE_NAV));
         tools.setVisibility(full||(ime&&wide)?View.GONE:View.VISIBLE);
     }
     void layout(){
+        layout(root.getWidth(),root.getHeight());
+    }
+    private void layoutPlayback(int width,boolean split){
+        // Widths in dp. Only share the title bar with the project when there is room.
+        int base=46+38+65+6+46+36; // padding, logo and minimum control widths
+        int titleWidth=126,projectWidth=split?380:0;
+        boolean showBrand=!split||width>=base+projectWidth+titleWidth;
+        brand.setVisibility(showBrand?View.VISIBLE:View.GONE);
+        identity.setLayoutParams(split?params(showBrand?titleWidth:wrap,match):weight(true,1));
+        int extra=Math.max(0,width-base-projectWidth-(showBrand?titleWidth:0));
+        if(split)extra=extra*2/3; // Leave space for longer project names.
+        int icons=Math.min(10,extra/8);
+        int playExtra=Math.min(64,extra*2/5);
+        int vrExtra=Math.min(50,extra*3/10);
+        int space=extra-2*icons-playExtra-vrExtra;
+        int gap=space/4;
+        var stopBox=params(38+icons,42);
+        stopBox.setMarginStart(dp(gap));
+        stop.setLayoutParams(stopBox);
+        stop.setPadding((stopBox.width-dp(20))/2,0,0,0);
+        var playBox=params(65+playExtra,36);
+        playBox.setMarginStart(dp(gap));
+        run.setLayoutParams(playBox);
+        // TextView anchors its compound drawable to the leading padding.
+        pad(run,6+playExtra/2,0,4+playExtra/2,0);
+        var vrBox=params(46+vrExtra,36);
+        vrBox.setMarginStart(dp(6+space-3*gap));
+        vr.setLayoutParams(vrBox);
+        var moreBox=params(36+icons,42);
+        moreBox.setMarginStart(dp(gap));
+        bridge.setLayoutParams(moreBox);
+        bridge.setPadding((moreBox.width-dp(20))/2,0,0,0);
+    }
+    void layout(int windowWidth,int windowHeight){
         // The resizable 2D window may have a different aspect from the physical display.
         var config=a.getResources().getConfiguration();
-        wide=root.getHeight()>0?root.getWidth()>root.getHeight():config.orientation==Configuration.ORIENTATION_LANDSCAPE;
+        wide=windowHeight>0?windowWidth>windowHeight:config.orientation==Configuration.ORIENTATION_LANDSCAPE;
         boolean hide=collapsed&&!full;
-        int usable=root.getWidth()-main.getPaddingLeft()-main.getPaddingRight();
+        int usable=windowWidth-main.getPaddingLeft()-main.getPaddingRight();
         int width=usable>0?Math.round(usable/a.getResources().getDisplayMetrics().density):config.screenWidthDp;
         boolean split=wide&&width>=560;
+        layoutPlayback(width,split);
         navigation(split);
         body.setOrientation(split?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
         if(split&&projectRow.getParent()==monitor){
             monitor.removeView(projectRow);
-            bar.addView(projectRow,bar.indexOfChild(brand)+1,weight(true,1));
+            bar.addView(projectRow,bar.indexOfChild(identity)+1,weight(true,1));
         }else if(!split&&projectRow.getParent()==bar){
             bar.removeView(projectRow);
-            monitor.addView(projectRow,0,params(match,38));
+            monitor.addView(projectRow,0,params(match,PROJECT_ROW));
         }
-        brand.setVisibility(split?View.GONE:View.VISIBLE);
-        brand.setText(width<400?"Studio":"Vulkan Studio");
-        bar.setLayoutParams(params(match,wide?44:54));
+        bar.setLayoutParams(params(match,wide?44:PHONE_BAR));
         bar.setVisibility(full||(wide&&ime)?View.GONE:View.VISIBLE);
         ((FrameLayout.LayoutParams)idle.getLayoutParams()).bottomMargin=dp(wide&&ime?2:11);
         projectRow.setVisibility(full?View.GONE:View.VISIBLE);
@@ -404,7 +507,7 @@ final class StudioUi {
         if(full)positionFullControls();
         fullStop.setVisibility(full&&stop.isEnabled()?View.VISIBLE:View.GONE);
         exit.setVisibility(full?View.VISIBLE:View.GONE);
-        pages.setVisibility(full?View.GONE:View.VISIBLE);
+        pageColumn.setVisibility(full?View.GONE:View.VISIBLE);
         expand.setVisibility(hasGraphics()&&!hide?View.VISIBLE:View.GONE);
         collapse.setText(hide?"展开":"收起");
         collapse.setContentDescription(hide?"展开视窗":"收起视窗");
@@ -412,18 +515,27 @@ final class StudioUi {
         stdin.setVisibility(hasGraphics()?View.GONE:View.VISIBLE);
         collapse.setVisibility(graphics?View.VISIBLE:View.GONE);
         device.setMaxWidth(dp(split&&graphics?Math.max(42,Math.min(103,room-465)):103));
-        code.setStateDescription(consolePage?"返回代码":"编辑代码");
+        code.setStateDescription(consolePage||diff.active()?"返回代码":"编辑代码");
         if(split){
             int available=width-(ime?0:58);
             float left=Math.min(ime?.32f:.41f,1-336f/available);
             monitor.setLayoutParams(hide?params(0,match):weight(true,full?1:left));
-            pages.setLayoutParams(weight(true,hide?1:1-left));
+            pageColumn.setLayoutParams(weight(true,hide?1:1-left));
         }else{
-            float amount=full?1f:ime?.26f:wide?.35f:.415f;
-            monitor.setLayoutParams(hide?params(match,38):weight(false,amount));
-            pages.setLayoutParams(weight(false,hide?1:1-amount));
+            float amount=full?1f:ime?.26f:wide?.35f:portraitFraction(usable,windowHeight);
+            monitor.setLayoutParams(hide?params(match,PROJECT_ROW):weight(false,amount));
+            pageColumn.setLayoutParams(weight(false,hide?1:1-amount));
         }
         explorer.resize();
+    }
+    private float portraitFraction(int width,int height){
+        int space=height-main.getPaddingTop()-main.getPaddingBottom()-dp(PHONE_BAR)-dp(PHONE_NAV);
+        int saved=dp(54)-dp(PHONE_BAR);
+        if(width<=0||space<=saved)return .415f;
+        // Spend only the freed toolbar space on approaching 16:9. Neither pane loses height.
+        float baseline=(space-saved)*.415f;
+        float target=dp(PROJECT_ROW)+width*9f/16;
+        return Math.max(baseline,Math.min(target,baseline+saved))/space;
     }
     void showProject(Project p,int preview){
         explorer.bind(p);
@@ -501,26 +613,45 @@ final class StudioUi {
     void highlight(Project p,String active,boolean dirty){
         activeFile=active;
         labelProject(p,dirty);
-        activeTab.setTooltipText(active);
         explorer.highlight(active);
         editor.setContentDescription("编辑 "+active);
         setConsolePage(false);
     }
+    private void cycleFileMode(){
+        if(consolePage||diff.active()&&diff.split){setConsolePage(false);return;}
+        if(diff.active()){diff.stack();updateFileMode();return;}
+        a.hideKeyboard();
+        a.showFileDiff(false);
+    }
     void setConsolePage(boolean show){
+        if(diff.active())diff.close();
         consolePage=show;
-        code.setStateDescription(show?"返回代码":"编辑代码");
-        editor.setVisibility(show?View.GONE:View.VISIBLE);
+        buffer.setVisibility(show?View.GONE:View.VISIBLE);
         info.setVisibility(show?View.VISIBLE:View.GONE);
         terminal.setVisibility(show?View.VISIBLE:View.GONE);
-        for(TextView item:List.of(undo,redo)){
-            item.setEnabled(!show);
-            item.setAlpha(show?.35f:1);
-        }
+        updateFileMode();
         updateConsoleTab();
-        activeTab.setSelected(!show);
-        activeTab.setTextColor(show?MUTED:LILAC);
-        activeTab.setBackground(touch(show?Color.TRANSPARENT:0xff202b40,6));
         if(show)terminal.post(()->terminal.scrollTo(0,console.getHeight()));
+    }
+    void updateFileMode(){
+        boolean compare=diff.active(),editing=!consolePage&&!compare;
+        editor.setVisibility(compare?View.INVISIBLE:View.VISIBLE);
+        code.setStateDescription(editing?"编辑代码":"返回代码");
+        for(TextView item:List.of(undo,redo)){
+            item.setEnabled(editing);
+            item.setAlpha(editing?1:.35f);
+        }
+        if(a.operator!=null)showChanges(a.operator.preview());
+        int tint=consolePage?MUTED:compare?MINT:LILAC;
+        String action=editing?"查看未保存的内联差异":compare&&!diff.split?"上下对比":"返回编辑";
+        activeTab.setSelected(!consolePage);
+        activeTab.setTextColor(tint);
+        activeTab.setBackground(touch(consolePage?Color.TRANSPARENT:compare?0xff193839:0xff202b40,6));
+        activeTab.setStateDescription(action);
+        activeTab.setTooltipText(activeFile+" · "+action);
+        var icon=new Glyph(editing?"diff":compare&&!diff.split?"stack":"code",tint);
+        icon.setBounds(0,0,dp(15),dp(15));
+        activeTab.setCompoundDrawables(null,null,icon,null);
     }
     private void updateConsoleTab(){
         consoleTab.setSelected(consolePage);
@@ -578,8 +709,8 @@ final class StudioUi {
         run.setBackground(touch(glow==0?MINT:glow==MINT?0xff143f3c:0xff2c3051,10));
         run.setTextColor(tint);
         Glyph icon=new Glyph(glow==MINT?"pause":"run",tint);
-        icon.setBounds(0,0,dp(17),dp(17));
-        run.setCompoundDrawables(icon,null,null,null);pad(run,10,0,2,0);
+        icon.setBounds(0,0,dp(15),dp(15));
+        run.setCompoundDrawables(icon,null,null,null);
         run.setStateDescription(null);
         run.setContentDescription(run.getText());
         fullRun.setContentDescription(fullRun.getText());
@@ -627,7 +758,7 @@ final class StudioUi {
         if(!editor.onTextContextMenuItem(forward?android.R.id.redo:android.R.id.undo))
             a.hint(forward?"没有可重做的操作":"没有可撤销的操作");
     }
-    void debug(boolean on){indicator.setText(on?"已连接":"");bridge.setBackground(touch(on?0xff265043:BG,11));}
+    void debug(boolean on){indicator.setVisibility(on?View.VISIBLE:View.GONE);indicator.setText(on?"已连接":"");bridge.setBackground(touch(on?0xff265043:BG,11));}
     int dp(int n) { return Math.round(n*a.getResources().getDisplayMetrics().density); }
     // Keep the field and its actions together above a landscape keyboard.
     AlertDialog.Builder editDialog(String title,EditText field,View content,String help){
@@ -662,6 +793,10 @@ final class StudioUi {
         return new AlertDialog.Builder(a).setView(form);
     }
     void showEditor(AlertDialog dialog){
+        a.controls.register(dialog,StudioControls.NORMAL);
+        showPrivateEditor(dialog);
+    }
+    void showPrivateEditor(AlertDialog dialog){
         dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         dialog.show();
         fitDialog(dialog,620);
@@ -725,13 +860,20 @@ final class StudioUi {
             Glyph icon=new Glyph(type,color);
             int s=dp(only?20:17);
             icon.setBounds(0,0,s,s);
-            t.setCompoundDrawables(icon,null,null,null);
-            if(only) {
-                int w=type.equals("stop")?43:type.equals("more")?36:38;
-                t.setPadding((dp(w)-s)/2,0,0,0);
-            } else {
-                t.setCompoundDrawablePadding(dp(4));
-                pad(t,type.equals("run")?10:6,0,2,0);
+            if(type.equals("save")||type.equals("share")){
+                // Center the icon and label together, including in wide project and export buttons.
+                var label=new SpannableString("\uFFFC\u2009"+name);
+                label.setSpan(new ImageSpan(icon,ImageSpan.ALIGN_CENTER),0,1,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                t.setText(label);
+            }else{
+                t.setCompoundDrawables(icon,null,null,null);
+                if(only) {
+                    int w=type.equals("stop")?43:type.equals("more")?36:38;
+                    t.setPadding((dp(w)-s)/2,0,0,0);
+                } else {
+                    t.setCompoundDrawablePadding(dp(4));
+                    pad(t,type.equals("run")?10:6,0,2,0);
+                }
             }
         }
         t.setOnClickListener(click);
@@ -759,6 +901,48 @@ final class StudioUi {
                     if(type.equals("left"))c.rotate(180,12,12);
                     if(type.equals("down"))c.rotate(90,12,12);
                     p.moveTo(9,6);p.lineTo(15,12);p.lineTo(9,18);c.drawPath(p,ink);
+                }
+                case "diff" -> {
+                    c.drawLine(6,7,18,7,ink);c.drawLine(12,2,12,12,ink);
+                    c.drawLine(6,19,18,19,ink);
+                }
+                case "stack" -> {
+                    c.drawRoundRect(3,3,21,10,2,2,ink);
+                    c.drawRoundRect(3,14,21,21,2,2,ink);
+                }
+                case "gear" -> {
+                    for(int i=0;i<24;i++){
+                        double angle=i*Math.PI/12;
+                        float r=(i%3==0)?8:10;
+                        float x=12+r*(float)Math.cos(angle),y=12+r*(float)Math.sin(angle);
+                        if(i==0)p.moveTo(x,y);else p.lineTo(x,y);
+                    }
+                    p.close();c.drawPath(p,ink);c.drawCircle(12,12,3.3f,ink);
+                }
+                case "mic" -> {
+                    c.drawRoundRect(9,2,15,15,3,3,ink);c.drawArc(5,5,19,19,0,180,false,ink);
+                    c.drawLine(12,19,12,22,ink);
+                }
+                case "history" -> {
+                    c.drawArc(3,3,21,21,200,299,false,ink);
+                    p.moveTo(3,4);p.lineTo(3,10);p.lineTo(9,10);
+                    p.moveTo(12,7);p.lineTo(12,12);p.lineTo(15,14);c.drawPath(p,ink);
+                }
+                case "compose" -> {
+                    p.moveTo(12,4);p.lineTo(4,4);p.lineTo(4,20);p.lineTo(20,20);p.lineTo(20,12);
+                    p.moveTo(10,14);p.lineTo(11,10);p.lineTo(19,2);p.lineTo(22,5);p.lineTo(14,13);p.close();c.drawPath(p,ink);
+                }
+                case "send" -> {
+                    ink.setStrokeWidth(2.3f);
+                    p.moveTo(12,20);p.lineTo(12,4);p.moveTo(5,11);p.lineTo(12,4);p.lineTo(19,11);c.drawPath(p,ink);
+                }
+                case "check" -> {
+                    p.moveTo(4,12);p.lineTo(9,17);p.lineTo(20,6);c.drawPath(p,ink);
+                }
+                case "shield" -> {
+                    p.moveTo(12,2);p.lineTo(21,5);p.lineTo(21,10);p.quadTo(21,18,12,22);
+                    p.quadTo(3,18,3,10);p.lineTo(3,5);p.close();
+                    p.moveTo(8,12);p.lineTo(11,15);p.lineTo(16,9);c.drawPath(p,ink);
                 }
                 case "plus" -> {c.drawLine(5,12,19,12,ink);c.drawLine(12,5,12,19,ink);}
                 case "pic" -> {

@@ -89,6 +89,7 @@ final class CodeSearch {
                 replacement.requestFocus();
             }else next(true);
         });
+        a.controls.protect(replace); // Automated replacements use edit and its unique-match check.
         bar.addView(replace,ui.params(75,38));
         box.addView(bar,ui.params(ui.match,38));
         list=new ListView(a);
@@ -112,7 +113,7 @@ final class CodeSearch {
             pane.setLayoutParams(new LinearLayout.LayoutParams(side?0:ui.match,side?ui.wrap:ui.dp(260),1));
             panel.post(panel::requestLayout);
         });
-        dialog=new AlertDialog.Builder(a).setView(panel).setNegativeButton("关闭",null)
+        dialog=StudioControls.dialog(a,StudioControls.NORMAL).setView(panel).setNegativeButton("关闭",null)
             .setPositiveButton("下一处",null).create();
         dialog.setOnDismissListener(d->revision++);
         query.addTextChangedListener(new TextWatcher(){

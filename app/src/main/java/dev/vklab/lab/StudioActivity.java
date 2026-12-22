@@ -21,6 +21,7 @@ public final class StudioActivity extends Activity {
     private static final List<Integer> RATES=List.of(30,60,90,120,0);
     private int rate;
     private StudioUi ui;
+    StudioControls controls;
     private DeviceRunner deviceRunner;
     private String confirmedRevision="";
     enum RunConfirmation {
@@ -40,10 +41,13 @@ public final class StudioActivity extends Activity {
     }
     private int foregroundEpoch;
     private Assistant assistant;
-    private boolean foreground,dirty,changing;
+    StudioOperator operator;
+    private volatile boolean foreground;
+    private boolean dirty,changing;
     private final Map<String,Integer> positions=new HashMap<>(),scroll=new HashMap<>();
     private String tab=Project.ENTRY;
     private Project project,savedRevision;
+    private Map<String,String> openedFiles;
     private record Export(Project project,ShareFormat format,String log){}
     private Export exporting;
     private final Set<String> changedPaths=new HashSet<>();
@@ -61,15 +65,21 @@ public final class StudioActivity extends Activity {
         if(state!=null)packageToSave=state.getParcelable("ai-package",Uri.class);
         getWindow().setDecorFitsSystemWindows(false);
         ui=new StudioUi(this);
+        controls=new StudioControls(this,ui);
         setContentView(ui.root);
         deviceRunner=new DeviceRunner(this,ui);
         int savedRate=getPreferences(0).getInt("fps",60);
         rate=RATES.contains(savedRate)?savedRate:60;
-        ui.setRate(rate);
+        ui.showRate();
         examples=new Examples(this,ui);
-        assistant=new Assistant(this,ui,main);
+        assistant=new Assistant(this,ui);
+        if(getLastNonConfigurationInstance() instanceof CodexPanel.Choices choices)
+            assistant.codex.restoreChoices(choices);
+        operator=new StudioOperator(this,ui,assistant,deviceRunner);
         ui.editor.edited=()->{
             if(changing)return;
+            if(ui.diff.active())ui.setConsolePage(false);
+            operator.manualEdit(tab);
             stop();recent=null;
             String original=savedRevision==null?null:savedRevision.files.get(tab);
             if(original!=null&&original.contentEquals(ui.editor.getText()))changedPaths.remove(tab);
@@ -79,33 +89,38 @@ public final class StudioActivity extends Activity {
             main.removeCallbacks(autosave);main.postDelayed(autosave,900);
         };
         Project draft=Project.load(this,"work.json");
-        if(draft==null)loadCopy("ondevice/cube","纹理立方体");
+        if(draft==null){load(examples.firstCopy());compareWith(null);}
         else loadDraft(draft);
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT,()->{
             if(deviceRunner.inXr())deviceRunner.exitXr();
             else if(ui.full)full(false);
             else if(!ui.onPage(Page.CODE))codePage();
             else if(ui.explorer.visible())ui.explorer.close();
-            else if(ui.consolePage)ui.setConsolePage(false);
+            else if(ui.consolePage||ui.diff.active())ui.setConsolePage(false);
             else if(ui.graphics&&ui.collapsed)toggleViewport();
+            else if(operator.active())ai();
             else moveTaskToBack(true);
         });
         AiRequestService.restore(this);
-        if(AiRequestService.available())ai();
+        if(AiRequestService.available()||Intent.ACTION_MAIN.equals(getIntent().getAction()))ai();
         if(state==null&&(getIntent().getFlags()&Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)==0)
             onExternalIntent(getIntent());
+    }
+    @Override public Object onRetainNonConfigurationInstance(){
+        return assistant.codex.choices();
     }
     @Override protected void onSaveInstanceState(Bundle state){
         super.onSaveInstanceState(state);
         if(packageToSave!=null)state.putParcelable("ai-package",packageToSave);
     }
+    String projectName(){return project.name;}
     Project current(){
         project.files.put(tab,ui.editor.getText().toString());
         return project;
     }
     void hint(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
     private final Runnable autosave=this::persist;
-    private void persist(){
+    void persist(){
         main.removeCallbacks(autosave);
         store(current(),"work.json");
     }
@@ -113,21 +128,25 @@ public final class StudioActivity extends Activity {
         try{p.store(this,key);return true;}
         catch(IOException e){hint(e.getMessage());return false;}
     }
-    private boolean backup(){
+    boolean backup(){
+        if(!store(current(),"before.json"))return false;
         main.removeCallbacks(autosave);
-        return store(current(),"before.json");
+        return true;
     }
     private void load(Project p){
+        StudioFunctions.revoke();
         stop();deviceRunner.reset();resetRunConfirmation();dirty=false;recent=null;
         if(ui.full)full(false);
         clearLog();
-        hideKeyboard();
+        boolean keepChat=operator.chatting()&&ui.onPage(Page.AI);
+        if(!keepChat)hideKeyboard();
         ui.collapsed=false;
-        assistant.resetPage();
-        ui.showPage(Page.CODE,null);
+        if(!operator.chatting()){operator.forgetPreview();assistant.resetPage();}
+        if(!keepChat)ui.showPage(Page.CODE,null);
         ui.explorer.reset();
         project=p;
         savedRevision=p.copy();changedPaths.clear();
+        openedFiles=savedRevision.files;
         standardInput="";
         ui.stdin.setText("输入");
         examples.restore(p);
@@ -144,7 +163,7 @@ public final class StudioActivity extends Activity {
             ui.report("旧版源码","可查看、保存、导出或交给 AI 迁移",LILAC);
         }
     }
-    private void loadDraft(Project draft){
+    void loadDraft(Project draft){
         load(draft);
         Project saved=Project.load(this,draft.key());
         compareWith(saved==null&&emptyDraft(draft)?draft:saved);
@@ -153,6 +172,7 @@ public final class StudioActivity extends Activity {
     // share file contents until an edit. A keystroke only needs to compare the active file.
     private void compareWith(Project saved){
         savedRevision=saved==null?null:saved.copy();
+        if(savedRevision!=null)openedFiles=savedRevision.files;
         changedPaths.clear();
         if(saved==null){
             changedPaths.addAll(project.files.keySet());
@@ -165,6 +185,10 @@ public final class StudioActivity extends Activity {
             for(String path:project.folders)if(!saved.folders.contains(path))changedPaths.add(path);
         }
         refreshChanges();
+    }
+    void showFileDiff(boolean split){
+        ui.diff.open(openedFiles.get(tab),ui.editor.getText().toString(),savedRevision!=null,split);
+        ui.updateFileMode();
     }
     private void refreshChanges(){
         dirty=savedRevision==null||!changedPaths.isEmpty()||!savedRevision.mode.equals(project.mode);
@@ -185,9 +209,42 @@ public final class StudioActivity extends Activity {
         persist();
     }
     void openSaved(Project p){
-        if(!backup())return;
-        load(p);
-        persist();
+        beforeSwitch("打开「"+p.name+"」",false,true,()->{
+            // Saving before reopening the same name changes the target.
+            Project latest=Project.load(this,p.key());
+            if(latest==null){hint("无法读取工程，当前内容已保留");return;}
+            if(!backup())return;
+            load(latest);
+            persist();
+        });
+    }
+    boolean atRisk(){
+        if(!dirty)return false;
+        Project draft=current();
+        return savedRevision!=null||!emptyDraft(draft)&&!examples.originalCopy(draft);
+    }
+    String draftNotice(){
+        return "「"+project.name+"」有未保存的更改。继续后会替换当前内容。仅临时保留一份备份，下次切换、导入或 AI 修改可能替换它。";
+    }
+    void beforeSwitch(String action,boolean always,Runnable next){
+        beforeSwitch(action,always,false,next);
+    }
+    private void beforeSwitch(String action,boolean always,boolean library,Runnable next){
+        boolean risk=atRisk();
+        if(!risk&&!always){next.run();return;}
+        Project original=current(),snapshot=original.copy();
+        Consumer<Boolean> proceed=saveFirst->{
+            if(!foreground||project!=original||!unchanged(snapshot)){
+                hint("工程已变化，已取消切换");return;
+            }
+            if(!saveFirst||save())next.run();
+        };
+        var dialog=StudioControls.dialog(this,StudioControls.RISK|(library?StudioControls.LIBRARY:0)).setTitle(risk?"当前工程尚未保存":action)
+            .setMessage(risk?action+"？\n\n"+draftNotice():"将载入这份备份，当前工程会成为下一份可恢复的备份。")
+            .setNegativeButton("取消",null)
+            .setPositiveButton(risk?"不保存，继续":"恢复",(d,i)->proceed.accept(false));
+        if(risk)dialog.setNeutralButton("保存并继续",(d,i)->proceed.accept(true));
+        dialog.show();
     }
     private void showFile(String name){
         changing=true;tab=name;
@@ -203,7 +260,7 @@ public final class StudioActivity extends Activity {
         if(!ui.onPage(Page.CODE))codePage();
         if(project.onDevice()&&Project.binaryFile(name)){ui.explorer.details(name);return;}
         if(tab.equals(name)){
-            if(ui.consolePage)ui.setConsolePage(false);
+            if(ui.consolePage||ui.diff.active())ui.setConsolePage(false);
             return;
         }
         current();
@@ -242,7 +299,7 @@ public final class StudioActivity extends Activity {
                     getFileStreamPath("work.json").toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE,
                     java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             }catch(IOException e){
-                hint("无法恢复上一个工作区，已保留当前草稿");
+                hint("无法恢复上一个工程，已保留当前草稿");
                 return false;
             }
             next=previous;
@@ -265,23 +322,37 @@ public final class StudioActivity extends Activity {
         Tags.forgetProject(this,key);
         if(project.key().equals(key)){
             compareWith(null);
+            if(ui.diff.active())ui.setConsolePage(false);
         }
         return true;
     }
-    void save(){
+    boolean save(){
         Project p=current();
-        if(!store(p,p.key()))return;
+        if(!store(p,p.key()))return false;
         compareWith(p);
+        if(ui.diff.active())ui.setConsolePage(false);
         persist();hint("已保存 · "+p.name);
+        return true;
     }
     void menu(String title,List<String> items,Consumer<Integer> action){
         new AlertDialog.Builder(this).setTitle(title).setItems(items.toArray(new String[0]),(d,i)->action.accept(i)).show();
     }
+    void controlMenu(String title,List<String> items,Consumer<Integer> action){
+        controlMenu(title,items,StudioControls.NORMAL,action);
+    }
+    void controlMenu(String title,List<String> items,int flags,Consumer<Integer> action){
+        StudioControls.dialog(this,flags).setTitle(title).setItems(items.toArray(new String[0]),(d,i)->action.accept(i)).show();
+    }
     private void ask(String title,String initial,Consumer<String> reply){
         EditText input=new EditText(this);
         input.setText(initial);input.selectAll();input.setSingleLine();
-        ui.showEditor(ui.editDialog(title,input,input,"").setNegativeButton("取消",null)
-            .setPositiveButton("确定",(d,i)->reply.accept(input.getText().toString().trim())).create());
+        var dialog=ui.editDialog(title,input,input,"").setNegativeButton("取消",null)
+            .setPositiveButton("确定",null).create();
+        dialog.setOnShowListener(ignored->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            dialog.dismiss();
+            reply.accept(input.getText().toString().trim());
+        }));
+        ui.showEditor(dialog);
     }
     void named(String stem){
         ask(stem==null?"另存为":"新建工程",stem==null?project.name+" 副本":"我的工程",name->{
@@ -289,7 +360,12 @@ public final class StudioActivity extends Activity {
             Project p=new Project(name,base.mode,base.files,base.folders);
             try{p.check();}catch(IOException e){hint(e.getMessage());return;}
             if(getFileStreamPath(p.key()).exists()){hint("已有同名工程");return;}
-            if(backup()){load(p);save();}
+            Runnable create=()->{
+                if(getFileStreamPath(p.key()).exists()){hint("已有同名工程");return;}
+                if(!backup()||!store(p,p.key()))return;
+                load(p);persist();hint("已保存 · "+p.name);
+            };
+            if(stem==null)create.run();else beforeSwitch("新建「"+name+"」",false,create);
         });
     }
     void projects(){
@@ -301,7 +377,9 @@ public final class StudioActivity extends Activity {
     }
     void restoreWorkspace(){
         Project previous=Project.load(this,"before.json");
-        if(previous==null)hint("尚无历史工作区");else open(previous);
+        if(previous==null){hint("尚无可恢复的工程");return;}
+        String label=previous.name.equals(project.name)?"恢复「"+previous.name+"」的先前版本":"恢复上一个工程「"+previous.name+"」";
+        beforeSwitch(label,true,true,()->open(previous));
     }
     void samples(){hideKeyboard();ui.showPage(Page.SAMPLES,examples.page());}
     void codePage(){hideKeyboard();ui.showPage(Page.CODE,null);}
@@ -311,12 +389,18 @@ public final class StudioActivity extends Activity {
         ui.setConsolePage(true);
     }
     int ratePreference(){return rate;}
+    void setRate(int fps){
+        if(!RATES.contains(fps))throw new IllegalArgumentException("支持 0、30、60、90、120 FPS");
+        rate=fps;
+        getPreferences(0).edit().putInt("fps",rate).apply();
+        deviceRunner.rateChanged();
+    }
     int targetFps(){
         if(rate>0)return rate;
         int hz=Math.round(getDisplay().getRefreshRate());
         return hz>0?hz:60;
     }
-    void rates(){
+    AlertDialog rates(){
         hideKeyboard();
         String[] labels=new String[RATES.size()];
         for(int i=0;i<labels.length;i++){
@@ -325,15 +409,12 @@ public final class StudioActivity extends Activity {
         }
         LinearLayout header=ui.box(true,0);
         ui.pad(header,22,16,18,6);
-        header.addView(ui.label("目标帧率 · 屏幕 "+Math.round(getDisplay().getRefreshRate())+" Hz",17,INK,true));
-        TextView note=ui.label("内置动态示例会跟随档位。提交 FPS 统计工程报告的成功呈现次数，实际显示帧率可能更低。",12,MUTED,false);
+        header.addView(ui.label("平面目标帧率 · 屏幕 "+Math.round(getDisplay().getRefreshRate())+" Hz",17,INK,true));
+        TextView note=ui.label("档位只影响平面视窗，VR 由运行时独立控帧。两路 FPS 按工程上报的提交次数统计，— 表示暂无数据。",12,MUTED,false);
         note.setSingleLine(false);ui.pad(note,0,6,0,0);header.addView(note);
-        new AlertDialog.Builder(this).setCustomTitle(header)
+        return StudioControls.dialog(this,StudioControls.NORMAL).setCustomTitle(header)
             .setSingleChoiceItems(labels,RATES.indexOf(rate),(dialog,index)->{
-                rate=RATES.get(index);
-                getPreferences(0).edit().putInt("fps",rate).apply();
-                ui.setRate(rate);
-                deviceRunner.rateChanged();
+                setRate(RATES.get(index));
                 dialog.dismiss();
             }).setNegativeButton("取消",null).show();
     }
@@ -344,7 +425,7 @@ public final class StudioActivity extends Activity {
     }
     void showCode(){
         if(!ui.onPage(Page.CODE)){codePage();return;}
-        if(ui.consolePage){ui.setConsolePage(false);return;}
+        if(ui.consolePage||ui.diff.active()){ui.setConsolePage(false);return;}
         if(ui.explorer.visible()){ui.explorer.close();return;}
         if(ui.ime){hideKeyboard();return;}
         ui.editor.requestFocus();
@@ -358,9 +439,9 @@ public final class StudioActivity extends Activity {
             return decode(capabilitiesJson());
         }catch(RuntimeException|LinkageError e){return obj("error",e.toString());}
     }
-    private void capabilities(boolean xr){
+    void capabilities(boolean xr){
         hideKeyboard();
-        CapabilityReport.open(this,ui,xr,text->assistant.copy(text,false));
+        new CapabilityReport(this,ui,xr).show(text->assistant.copy(text,false));
     }
     private void loadCopy(String stem,String title){
         load(examples.copy(stem,title));
@@ -381,6 +462,12 @@ public final class StudioActivity extends Activity {
         if(index<0){hint("当前工程没有这段代码，可重新打开三角形示例");return;}
         ui.editor.reveal(index);
     }
+    void setInput(String value){
+        if(value.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>16384)
+            throw new IllegalArgumentException("输入超过 16 KiB");
+        standardInput=value;ui.stdin.setText(value.isEmpty()?"输入":"输入 •");
+    }
+    String standardInput(){return standardInput;}
     void input(){
         EditText text=new EditText(this);
         text.setGravity(Gravity.START|Gravity.TOP);
@@ -397,7 +484,7 @@ public final class StudioActivity extends Activity {
                 dialog.getButton(id).setOnClickListener(v->{
                     String value=text.getText().toString();
                     if(value.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>16384){text.setError("输入超过 16 KiB");return;}
-                    standardInput=value;ui.stdin.setText(value.isEmpty()?"输入":"输入 •");
+                    setInput(value);
                     dialog.dismiss();
                     if(id==AlertDialog.BUTTON_POSITIVE)runCurrent();
                 });
@@ -411,23 +498,43 @@ public final class StudioActivity extends Activity {
     }
     String activePath(){return tab;}
     boolean modify(Project p,String name){
+        if(controls.clicking()&&!operator.prepareUiEdit(p))return false;
         try{p.check();}catch(IOException e){hint(e.getMessage());return false;}
+        boolean keepEditing=operator.preserveEditor()&&p.files.containsKey(tab);
+        boolean keepDiff=keepEditing&&ui.diff.active(),stacked=ui.diff.split;
+        if(keepEditing){
+            name=tab;
+            positions.put(tab,Math.max(0,ui.editor.getSelectionStart()));
+            scroll.put(tab,ui.editor.getScrollY());
+        }
         boolean keep=ui.collapsed;
-        if(!p.key().equals(project.key()))resetRunConfirmation();
+        if(!p.key().equals(project.key())){resetRunConfirmation();StudioFunctions.revoke();}
         stop();deviceRunner.reset();confirmedRevision="";recent=null;project=p;
         compareWith(savedRevision);
         clearLog();ui.showProject(p,examples.preview(p));
         if(keep&&ui.graphics)ui.setCollapsed(true);
-        showFile(name);persist();
+        if(keepEditing&&p.files.get(tab).contentEquals(ui.editor.getText())){
+            ui.editor.sourceBudget(project.sourceBudget(tab));
+            ui.highlight(p,tab,dirty);
+        }else showFile(name);
+        if(keepDiff)showFileDiff(stacked);
+        persist();
         ui.device.setText("待编译");
         ui.report(p.files.size()+" 个文件","运行时重新编译工程",LILAC);
         return true;
     }
     void options(){
-        menu("Vulkan Studio",List.of("关于 Vulkan Studio","设备兼容性"),
-            i->{if(i==0)about();else capabilities(false);});
+        controlMenu("Vulkan Studio",List.of("运行前确认","Vulkan 兼容性","OpenXR 兼容性","关于 Vulkan Studio"),StudioControls.NORMAL,i->{
+            switch(i){
+                case 0 -> configureRunConfirmation();
+                case 1 -> capabilities(false);
+                case 2 -> capabilities(true);
+                case 3 -> about();
+            }
+        });
     }
-    private void about(){
+    void openUsage(){assistant.codex.manageUsage();}
+    void about(){
         String version="";
         try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}
         catch(android.content.pm.PackageManager.NameNotFoundException ignored){}
@@ -443,7 +550,7 @@ public final class StudioActivity extends Activity {
         names.addView(ui.label(version,13,MINT,false),ui.params(ui.match,22));
         row.addView(names,ui.weight(true,1));
         content.addView(row,ui.params(ui.match,54));
-        var intro=ui.label("在手机上编写、编译和预览 C++17、Vulkan 与 OpenXR 工程，在支持 OpenXR 的头显中体验 VR。安装后可离线编译和运行。",14,MUTED,false);
+        var intro=ui.label("在手机上编写 C++17 和 Vulkan 工程，离线编译、运行并预览画面。",14,MUTED,false);
         intro.setSingleLine(false);intro.setEllipsize(null);intro.setLineSpacing(ui.dp(3),1);
         ui.pad(intro,0,16,0,15);
         content.addView(intro,ui.params(ui.match,ui.wrap));
@@ -453,22 +560,24 @@ public final class StudioActivity extends Activity {
         content.addView(author,ui.params(ui.match,40));
         var view=new ScrollView(this);
         view.addView(content);
-        new AlertDialog.Builder(this).setView(view).setNegativeButton("关闭",null)
-            .setNeutralButton("OpenXR 能力",(d,i)->capabilities(true))
+        StudioControls.dialog(this,StudioControls.NORMAL).setView(view).setNegativeButton("关闭",null)
             .setPositiveButton("查看源码 ↗",(d,i)->{
                 try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/SeamusBao666/VulkanStudio")));}
                 catch(ActivityNotFoundException e){hint("未找到浏览器");}
-            }).show().getButton(AlertDialog.BUTTON_NEUTRAL).setAllCaps(false);
+            }).show();
     }
     void stopButton(){stop();}
-    void ai(){hideKeyboard();ui.showPage(Page.AI,assistant.page(false));}
+    void ai(){
+        if(ui.onPage(Page.AI))return;
+        hideKeyboard();ui.showPage(Page.AI,assistant.page(false));
+    }
     void inspect(){
         JSONObject d=diagnostic(recent);
         if(d==null){hint("本次没有错误诊断");return;}
         String f=d.optString("file",Project.ENTRY);
         String msg=recent.optString("compilerStderr",recent.optString("stderr",""));
         if(msg.isEmpty())msg=d.optString("message","");
-        new AlertDialog.Builder(this).setTitle("诊断 · "+f).setMessage(msg)
+        StudioControls.dialog(this,StudioControls.NORMAL).setTitle("诊断 · "+f).setMessage(msg)
             .setPositiveButton("定位",(dialog,i)->{select(f);ui.editor.jump(d.optInt("line",1),d.optInt("column",1));})
             .setNeutralButton("AI 排错",(dialog,i)->repair()).show();
     }
@@ -489,16 +598,19 @@ public final class StudioActivity extends Activity {
         if(!hasLog())return "";
         return DebugLog.format(current(),"Clang · LLD · shaderc",loggedProject,loggedResult,ui.console.getText().toString());
     }
-    void repair(){hideKeyboard();ui.showPage(Page.AI,assistant.page(true));}
+    void repair(){
+        if(operator.chatting()){ai();return;}
+        hideKeyboard();ui.showPage(Page.AI,assistant.page(true));
+    }
     void share(Project snapshot,boolean activeProject){
         hideKeyboard();
         LinearLayout panel=ui.box(true,PANEL);
         ui.pad(panel,18,12,18,16);
         ScrollView scrollView=new ScrollView(this);
         scrollView.addView(panel);
-        AlertDialog dialog=new AlertDialog.Builder(this).setView(scrollView).create();
+        AlertDialog dialog=StudioControls.dialog(this,activeProject?StudioControls.NORMAL:StudioControls.LIBRARY).setView(scrollView).create();
         shareRow(panel,dialog,snapshot,false);
-        if(activeProject&&!ui.onPage(Page.AI)){
+        if(activeProject&&!operator.active()&&!ui.onPage(Page.AI)){
             TextView ai=ui.action("制作 AI 创作包，附上需求",MINT,"",v->{
                 dialog.dismiss();
                 ai();
@@ -536,15 +648,17 @@ public final class StudioActivity extends Activity {
         TextView send=ui.action(log?"分享日志":"分享 "+label,MINT,"share",v->{
             dialog.dismiss();sendFile(snapshot,type);
         });
+        controls.sensitive(send,"打开系统分享，准备发送"+label+"？");
         send.setBackground(ui.touch(0xff203c40,10));
         actions.addView(send,ui.weight(true,1));
         actions.addView(new Space(this),ui.params(10,ui.match));
         TextView save=ui.action("保存 "+label,LILAC,"save",v->{dialog.dismiss();saveFile(snapshot,type);});
+        controls.sensitive(save,"导出"+label+"到应用外？");
         save.setBackground(ui.touch(0xff253047,10));
         actions.addView(save,ui.weight(true,1));
         panel.addView(actions,ui.params(ui.match,52));
     }
-    private void sendFile(Project p,ShareFormat type){
+    void sendFile(Project p,ShareFormat type){
         String report=type==ShareFormat.LOG?debugText():null;
         new Thread(()->{
             try{
@@ -559,7 +673,7 @@ public final class StudioActivity extends Activity {
             }catch(Exception e){main.post(()->hint("无法分享 · "+e.getMessage()));}
         },"Share").start();
     }
-    private void saveFile(Project p,ShareFormat type){
+    void saveFile(Project p,ShareFormat type){
         if(type!=ShareFormat.LOG)try{p.check();}catch(IOException e){hint(e.getMessage());return;}
         exporting=new Export(p,type,type==ShareFormat.LOG?debugText():null);
         try{
@@ -582,6 +696,7 @@ public final class StudioActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==StudioOperator.SPEECH){operator.dictated(result,data);return;}
         if(request==SAVE_AI_PACKAGE){
             Uri src=packageToSave,dst=data==null?null:data.getData();
             packageToSave=null;
@@ -661,14 +776,14 @@ public final class StudioActivity extends Activity {
                 });
             }catch(Exception e){main.post(()->{
                 if(isDestroyed()||isFinishing()||id!=readId)return;
-                importDialog=new AlertDialog.Builder(this).setTitle("未导入，当前工程已保留")
+                importDialog=StudioControls.dialog(this,StudioControls.NORMAL).setTitle("未导入，当前工程已保留")
                     .setMessage(e.getMessage()).setPositiveButton("选择文件",(d,i)->pick())
                     .setNegativeButton("关闭",null).show();
                 importDialog.setOnDismissListener(dialog->{if(importDialog==dialog)importDialog=null;});
             });}
         },"Import").start();
     }
-    private boolean unchanged(Project base){
+    boolean unchanged(Project base){
         Project p=current();
         return p.name.equals(base.name)&&p.mode.equals(base.mode)&&p.files.equals(base.files)&&p.folders.equals(base.folders);
     }
@@ -712,7 +827,7 @@ public final class StudioActivity extends Activity {
             report.append("\n\nmain.cpp\n").append(excerpt(p.source(),1200));
         }
         importDialog=new AlertDialog.Builder(this).setTitle((edits==null?"导入 · ":"应用片段 · ")+p.name)
-            .setMessage("确认后保留上一个工作区，不覆盖本地存档，不自动运行。\n\n"+report)
+            .setMessage("确认后备份当前工程，不覆盖本地存档，不自动运行。\n"+(atRisk()?draftNotice()+"\n":"")+"\n"+report)
             .setPositiveButton(edits==null?"仅载入":"应用修改",(d,i)->{
                 if(unchanged(base))open(p);else hint("工作区已更改，请重新导入");
             }).setNegativeButton("取消",null).show();
@@ -734,6 +849,7 @@ public final class StudioActivity extends Activity {
         hideKeyboard();
         if(on)ui.explorer.close();
         ui.full=on;
+        operator.pageChanged();
         ui.layout();
         WindowInsetsController c=getWindow().getInsetsController();
         if(c!=null){
@@ -743,13 +859,36 @@ public final class StudioActivity extends Activity {
         ui.root.requestApplyInsets();
     }
 
+    Approval approvalMode(){return assistant.codex.approvalMode();}
+    boolean acceptsFunction(){
+        return foreground&&!operator.active()&&!assistant.connected()&&!assistant.busy()&&!deviceRunner.inXr();
+    }
+    JSONObject functionCall(JSONObject action,Project approved,Object caller,boolean library)throws Exception{
+        if(!acceptsFunction()||!unchanged(approved))throw new IOException("工作区已变化或忙");
+        if(action.optString("action").startsWith("ui_"))return controls.perform(action,caller,library);
+        var actions=new StudioActions(this,ui,deviceRunner,false);
+        return actions.execute(action);
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused){
+        super.onWindowFocusChanged(focused);
+        if(focused&&assistant!=null)assistant.windowFocused();
+    }
+    @Override protected void onStart(){
+        super.onStart();
+        deviceRunner.editorVisible(true);
+    }
     @Override protected void onResume(){
         super.onResume();
         foreground=true;
+        StudioFunctions.enter(this);
         assistant.resumePage();
     }
     @Override protected void onPause(){
         foreground=false;resetRunConfirmation();foregroundEpoch++;
+        controls.clear();
+        StudioFunctions.leave(this);
+        operator.pause();
         if(!deviceRunner.running()&&!deviceRunner.inXr())deviceRunner.stop();
         assistant.onPause();
         persist();
@@ -757,10 +896,13 @@ public final class StudioActivity extends Activity {
     }
     @Override protected void onStop(){
         ui.explorer.pauseAudio();
+        deviceRunner.editorVisible(false);
         deviceRunner.visibilityLost();
         super.onStop();
     }
     @Override protected void onDestroy(){
+        ui.diff.close();
+        operator.destroy();
         ui.explorer.closeAudio();
         if(importDialog!=null)importDialog.dismiss();
         deviceRunner.exitXr();deviceRunner.reset();assistant.destroy();
@@ -769,7 +911,10 @@ public final class StudioActivity extends Activity {
     }
     @Override public void onConfigurationChanged(Configuration c){
         super.onConfigurationChanged(c);
-        ui.layout();
+        // The root still has its old bounds during rotation. Switch the pane
+        // orientation before sizing the Vulkan surface for the new window.
+        var bounds=getWindowManager().getCurrentWindowMetrics().getBounds();
+        ui.layout(bounds.width(),bounds.height());
         ui.root.requestApplyInsets();
     }
     void hideKeyboard(){
@@ -778,13 +923,13 @@ public final class StudioActivity extends Activity {
         ui.main.requestFocus();
     }
     boolean deviceActive(){return deviceRunner.active();}
-    void configureRunConfirmation(){
+    private void configureRunConfirmation(){
         int epoch=foregroundEpoch;
         Project target=project;
         var group=new RadioGroup(this);
         group.setOrientation(RadioGroup.VERTICAL);
         ui.pad(group,18,8,18,4);
-        var intro=ui.label("只影响手动运行时的提示。AI 无法自行运行代码。",13,MUTED,false);
+        var intro=ui.label("只影响手动运行。AI 操作需要单独授权。",13,MUTED,false);
         intro.setSingleLine(false);
         intro.setEllipsize(null);
         ui.pad(intro,6,0,6,10);
@@ -817,7 +962,7 @@ public final class StudioActivity extends Activity {
         group.addView(caution);
         var scroll=new ScrollView(this);
         scroll.addView(group);
-        new AlertDialog.Builder(this).setTitle("运行前确认").setView(scroll)
+        StudioControls.dialog(this,StudioControls.RISK).setTitle("运行前确认").setView(scroll)
             .setPositiveButton("确定",(d,i)->{
                 if(!foreground||epoch!=foregroundEpoch||target!=project){
                     hint("工程或前台状态已变化，请重新设置");return;
@@ -830,7 +975,7 @@ public final class StudioActivity extends Activity {
 
     void vrUnavailable(){
         if(!foreground||!hasWindowFocus())return;
-        new AlertDialog.Builder(this).setTitle("在头显中体验 VR")
+        StudioControls.dialog(this,StudioControls.NORMAL).setTitle("在头显中体验 VR")
             .setMessage("此设备未检测到 OpenXR 运行时。你仍可以编辑、编译工程，或运行「星环立方体」的平面预览。\n\n想看立体画面？在支持 OpenXR 的头显上用 Vulkan Studio 打开「星环立方体」，点「运行」再点「VR」。")
             .setNeutralButton("查看 OpenXR 能力",(d,i)->capabilities(true))
             .setPositiveButton("知道了",null).show().getButton(AlertDialog.BUTTON_NEUTRAL).setAllCaps(false);
@@ -840,7 +985,8 @@ public final class StudioActivity extends Activity {
         if(deviceRunner.inXr())deviceRunner.exitXr();
         else deviceRunner.enterXr();
     }
-    private void runDevice(String consent){
+    private void runDevice(String consent,Object initiator){
+        Object requester=initiator==null&&controls.clicking()?operator.uiRunOwner():initiator;
         if(!foreground)return;
         if(assistant.busy()){
             hint("请等 AI 请求或登录结束，或先取消请求，无需退出账号");
@@ -852,25 +998,48 @@ public final class StudioActivity extends Activity {
         ChatGptAuth auth=new ChatGptAuth(this);
         boolean temporaryLogin=auth.signedIn()&&!auth.temporary()&&!auth.kept();
         String key="regular:"+revision;
-        if(consent==null&&(temporaryLogin||confirmation.prompt(key.equals(confirmedRevision)))){
+        if(consent==null&&(temporaryLogin||controls.clicking()&&approvalMode()==Approval.MANUAL||confirmation.prompt(key.equals(confirmedRevision)))){
             int epoch=foregroundEpoch;
             String note=temporaryLogin?"运行后，本次登录只在进程内有效。可在 AI 的账号设置中开启「保持登录」。":
                 confirmation==RunConfirmation.ALWAYS?"已设置为每次都确认。":"工程改动或切回应用后会再次确认。";
-            new AlertDialog.Builder(this).setTitle(snapshot.vr()?"运行含 VR 回调的工程？":snapshot.graphics()?"运行原生 Vulkan 工程？":"编译原生 C++ 工程？")
+            StudioControls.dialog(this,StudioControls.RISK).setTitle(snapshot.vr()?"运行含 VR 回调的工程？":snapshot.graphics()?"运行原生 Vulkan 工程？":"编译原生 C++ 工程？")
                 .setMessage(snapshot.name+" · "+snapshot.files.size()+" 个文件\n\n"+
                     (snapshot.vr()?"图形程序能读写本应用文件并联网。点 VR 时可执行工程的回调、使用头部追踪。退出 VR 后程序继续运行。":
                     snapshot.graphics()?"图形程序在独立进程运行，拥有本应用的文件和网络权限，能读取或修改工程。":
                     "程序将在隔离进程运行。编译器有权读取应用文件。")+
                     "只运行你已检查并信任的代码。\n\n"+note)
                 .setPositiveButton("信任并运行",(d,i)->{
-                    if(foreground&&epoch==foregroundEpoch)runDevice(revision);
+                    if(foreground&&epoch==foregroundEpoch)runDevice(revision,requester);
                 }).setNegativeButton("取消",null).show();
             return;
         }
         if(consent!=null&&!revision.equals(consent)){hint("工程已变化，请重新运行");return;}
-        if(!auth.prepareForExecution()){hint("无法保护本机账号，已取消运行。请检查账号设置");return;}
+        if((controls.clicking()||requester!=null)&&!operator.allowUiRun(requester)){
+            controls.reject("任务已失效或已用完 5 次运行机会");hint("任务已失效或已用完 5 次运行机会");return;
+        }
+        try{startSnapshot(snapshot,revision,auth,false);}
+        catch(IOException e){hint(e.getMessage());return;}
+        if(requester!=null)operator.startedUiRun(requester);
         confirmedRevision=key;
-        if(!ui.onPage(Page.CODE))codePage();
+    }
+    // Called only after the operator has checked the foreground task's explicit run grant.
+    void runForOperator()throws IOException{
+        if(!foreground||!operator.canRun()||assistant.busy())throw new IOException("当前任务没有运行授权");
+        Project p=current().copy().check();
+        if(!p.onDevice())throw new IOException("请先迁移旧版工程");
+        if(ui.graphics!=p.graphics()){
+            if(ui.full&&!p.graphics())full(false);
+            ui.showProject(p,examples.preview(p));ui.highlight(p,tab,dirty);
+        }
+        if(ui.graphics)ui.setCollapsed(false);
+        startSnapshot(p,p.id(),new ChatGptAuth(this),operator.chatting());
+    }
+    private void startSnapshot(Project snapshot,String revision,ChatGptAuth auth,boolean keepChat)throws IOException{
+        if(!auth.prepareForExecution())throw new IOException("无法保护本机账号，已取消运行。请检查账号设置");
+        if(!ui.graphics&&!keepChat){
+            if(!ui.onPage(Page.CODE))codePage();
+            openConsole();
+        }
         stop();clearLog();
         loggedProject=revision;
         persist();
@@ -884,7 +1053,7 @@ public final class StudioActivity extends Activity {
     }
     void findText(){
         if(!ui.onPage(Page.CODE))codePage();
-        if(ui.consolePage)ui.setConsolePage(false);
+        if(ui.consolePage||ui.diff.active())ui.setConsolePage(false);
         ui.explorer.close();
         new CodeSearch(this,ui).show(searchQuery,wholeProject);
     }
@@ -896,7 +1065,7 @@ public final class StudioActivity extends Activity {
         hideKeyboard();
         Project p=current();
         if(!p.onDevice()){
-            new AlertDialog.Builder(this).setTitle("迁移旧版源码")
+            StudioControls.dialog(this,StudioControls.NORMAL).setTitle("迁移旧版源码")
                 .setMessage("此工程依赖旧版运行环境。可将源码交给外部 AI 改写成直接调用 Vulkan 的 C++，或从示例中打开新版。原文件仍可保存和导出。")
                 .setNegativeButton("取消",null).setNeutralButton("查看示例",(d,i)->samples())
                 .setPositiveButton("复制迁移需求",(d,i)->assistant.brief(true,false)).show();
@@ -908,7 +1077,7 @@ public final class StudioActivity extends Activity {
             ui.highlight(p,tab,dirty);
         }
         if(ui.graphics)ui.setCollapsed(false);
-        runDevice(null);
+        runDevice(null,null);
     }
     void stop(){deviceRunner.stop();}
     void currentFrame(Consumer<Bitmap> sink){

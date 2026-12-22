@@ -12,6 +12,9 @@
 #include <memory>
 
 #include "settings.hpp"
+#ifdef DAWN_GLB
+#include "pinch.hpp"
+#endif
 
 struct Eye {
     XrSwapchain chain{};
@@ -37,7 +40,7 @@ struct Eye {
         printf("XR eye %ux%u format=%d images=%u\n",ci.width,ci.height,int(format),n);
     }
     void render(const XrView& view,float seconds,XrCompositionLayerProjectionView& layer,
-                const Walk& walk,const Hands& hands){
+                const Walk& walk,const Hands& hands,bool rotating){
         uint32_t index;
         XR(xrAcquireSwapchainImage(chain,nullptr,&index));
         XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
@@ -52,6 +55,7 @@ struct Eye {
 #ifdef DAWN_GLB
         auto orbit=spin.load();
         cam.orbit[0]=orbit.yaw;cam.orbit[1]=orbit.pitch;
+        cam.orbit[2]=rotating?1.f:0.f;
 #endif
         scene->draw(index,cam,VK_NULL_HANDLE,false,&hands.bones);
         XR(xrReleaseSwapchainImage(chain,nullptr));
@@ -99,10 +103,16 @@ static int renderStereo(const StudioVrContext* host) {
         Eye eyes[2];
         for(int i=0;i<2;i++)eyes[i].create(d,format,config[i],hands.available(),i);
         Walk walk;
+#ifdef DAWN_GLB
+        PinchOrbit grab;
+#endif
         XrTime lastDisplay=0;
         bool moving=false;
         bool running=false,quitting=false,focused=false;
         int frames=0;
+        int sampleFrame=0;
+        unsigned sampleResume=0;
+        std::chrono::steady_clock::time_point sampleTime;
         const auto launch=std::chrono::steady_clock::now();
         bool started=false;
         while(true){
@@ -117,6 +127,9 @@ static int renderStereo(const StudioVrContext* host) {
                 auto state=reinterpret_cast<XrEventDataSessionStateChanged*>(&event)->state;
                 printf("XR state=%d\n",int(state));
                 focused=state==XR_SESSION_STATE_FOCUSED;
+#ifdef DAWN_GLB
+                if(!focused)grab.release();
+#endif
                 if(!focused){panel.since=0;panel.armed=false;}
                 if(state==XR_SESSION_STATE_READY){
                     if(host->stop_requested())return 0;
@@ -127,6 +140,7 @@ static int renderStereo(const StudioVrContext* host) {
                     started=running=true;
                     lastDisplay=0;
                 }else if(state==XR_SESSION_STATE_STOPPING){
+                    sampleFrame=0;
                     XR(xrEndSession(d.session));
                     running=false;
                     if(quitting||host->stop_requested()){
@@ -192,17 +206,40 @@ static int renderStereo(const StudioVrContext* host) {
                         printf("Stick %s · X %.2f m  Z %.2f m\n",moving?"move":"stop",walk.x,walk.z);
                     }
                     hands.update(d.space,end.displayTime);
-                    for(int i=0;i<2;i++)eyes[i].render(views[i],seconds,projection[i],walk,hands);
+                    bool rotating=false;
+#ifdef DAWN_GLB
+                    if(focused)grab.update(hands,walk,end.displayTime);
+                    rotating=grab.owner>=0;
+#endif
+                    for(int i=0;i<2;i++)eyes[i].render(views[i],seconds,projection[i],walk,hands,rotating);
                     layer.space=d.space;layer.viewCount=2;layer.views=projection;
                     end.layers=layers;end.layerCount=1;
                     if(focused && panel.active && panel.update(end.displayTime,host))++end.layerCount;
                 }
             }
+#ifdef DAWN_GLB
+            if(!end.layerCount)grab.release();
+#endif
             // 即便 shouldRender 为 false 也要完成这一帧。
             auto submitted=xrEndFrame(d.session,&end);
             XR(submitted);
-            if(end.layerCount && (++frames==1 || frames%300==0))
-                printf("xrEndFrame=%d stereo=%d distance=%.2fm\n",int(submitted),frames,modelDistance);
+            // 只统计成功提交的双目帧。空层帧、暂停间隔和 2D 摇杆不计入。
+            if(!end.layerCount || submitted!=XR_SUCCESS)continue;
+            studio::vr_frame_presented(); // 两只眼合为一次提交
+            ++frames;
+            if(!sampleFrame || frames-sampleFrame>=300){
+                auto now=std::chrono::steady_clock::now();
+                unsigned resume=studio::resume_count();
+                if(sampleFrame && resume==sampleResume){
+                    double seconds=std::chrono::duration<double>(now-sampleTime).count();
+                    if(seconds>0)printf("VR 双目提交 %.1f FPS · stereo=%d\n",(frames-sampleFrame)/seconds,frames);
+                }else if(frames==1){
+                    printf("xrEndFrame=%d stereo=%d distance=%.2fm\n",int(submitted),frames,modelDistance);
+                }
+                sampleFrame=frames;
+                sampleResume=resume;
+                sampleTime=now;
+            }
         }
     }catch(int result){return result;}
 }
@@ -213,6 +250,9 @@ extern "C" void studio_vr_enter(const StudioVrContext* host){
     printf("VR enter t=%.2f\n",sceneSeconds.load());
     controls.publish({});
     immersive.store(true);
+#ifdef DAWN_GLB
+    printf("单手捏合显示三轴环，左右或上下移动手来旋转飞船，松开隐藏圆环并保留角度。\n");
+#endif
     printf("拖动橙色摇杆移动，松手即停。双手捏合时指尖变为金色。\n");
     if(renderStereo(host)!=0)
         fprintf(stderr,"OpenXR unavailable, returning to preview\n");

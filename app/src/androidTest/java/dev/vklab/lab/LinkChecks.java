@@ -1,0 +1,687 @@
+package dev.vklab.lab;
+
+import android.app.appfunctions.*;
+import android.content.*;
+import android.os.*;
+import java.io.*;
+import java.net.*;
+import java.util.concurrent.*;
+import org.json.*;
+import static dev.vklab.lab.StudioAiChecks.*;
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+/** Test APK only. Never run against a user device. */
+final class LinkChecks {
+    private final StudioAiChecks test;
+    private StudioActivity a;
+    private Assistant assistant;
+    LinkChecks(StudioAiChecks test)throws Exception{
+        this.test=test;
+        Context ctx=test.getTargetContext();
+        check(ctx.getPackageName().equals("dev.vklab.lab")&&"x86_64".equals(Build.SUPPORTED_ABIS[0])&&
+            (Build.FINGERPRINT.contains("generic")||Build.MODEL.contains("sdk_gphone")),"AVD only");
+        check(!new ChatGptAuth(ctx).signedIn(),"requires signed out");
+        a=(StudioActivity)test.startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        test.waitForIdleSync();
+        assistant=(Assistant)field(a,"assistant");
+    }
+
+    void functions()throws Exception{
+        var manager=a.getSystemService(AppFunctionManager.class);
+        check(manager!=null,"no AppFunctionManager");
+        var request=new ExecuteAppFunctionRequest.Builder(a.getPackageName(),StudioFunctions.STATE).build();
+        for(int step=0;step<3;step++){
+            CompletableFuture<String> result=new CompletableFuture<>();
+            CancellationSignal signal=new CancellationSignal();
+            manager.executeAppFunction(request,Runnable::run,signal,new OutcomeReceiver<>(){
+                public void onResult(ExecuteAppFunctionResponse r){
+                    result.complete(r.getResultDocument().getPropertyString(ExecuteAppFunctionResponse.PROPERTY_RETURN_VALUE));
+                }
+                public void onError(AppFunctionException e){result.complete("error "+e.getErrorCode());}
+            });
+            Thread.sleep(500);
+            check(!result.isDone(),"function before consent "+result.getNow(""));
+            if(step==2){
+                test.uiScreen("function");
+                test.press("允许本次前台");
+                var state=new JSONObject(result.get(5,TimeUnit.SECONDS));
+                check(state.has("name")&&state.has("active")&&!state.has("source")&&!state.getBoolean("runAllowed"),"unsafe state");
+            }else if(step==1){
+                test.press("拒绝");
+                check(result.get(5,TimeUnit.SECONDS).equals("error "+AppFunctionException.ERROR_DENIED),"denial");
+            }else{
+                signal.cancel();
+                test.waitForIdleSync();
+                Thread.sleep(400);
+                test.awaitUi(()->{
+                    var window=test.getUiAutomation().getRootInActiveWindow();
+                    return window!=null&&window.findAccessibilityNodeInfosByText("允许本次前台").isEmpty();
+                },"cancel");
+            }
+        }
+        test.runOnMainSync(()->{a.example("ondevice/triangle","测试工程","");a.ai();});
+        test.press("外置 AI");test.press("AppFunctions");
+        test.uiScreen("functions-page");
+        test.press("复制接口说明");
+        var list=invoke("listFiles",null,true,true);
+        check(invoke("state",null,false).has("active"),"grouped state");
+        check(invoke("diagnostics",null,false).has("log"),"grouped diagnostics");
+        check(list.getJSONArray("paths").toString().contains("main.cpp"),"list");
+        var file=new android.app.appsearch.GenericDocument.Builder<>("","","params").setPropertyString("path","main.cpp").build();
+        String source=invoke("readFile",file,false).getString("text");
+        check(!source.isEmpty(),"empty source");
+        var edit=new android.app.appsearch.GenericDocument.Builder<>("","","params").setPropertyString("path","main.cpp")
+            .setPropertyString("old",source.substring(0,Math.min(600,source.length())))
+            .setPropertyString("text","// function edit\n"+source.substring(0,Math.min(600,source.length()))).build();
+        check(invoke("edit",edit,true).getBoolean("ok"),"edit");
+        check(invoke("readFile",file,false).getString("text").startsWith("// function edit"),"missing edit");
+        check(invoke("diagnostics",null,false).has("log"),"diagnostics");
+        check(invoke("state",file,false).optInt("error")==AppFunctionException.ERROR_INVALID_ARGUMENT,"wrong parameter");
+        test.press("权限 · ");test.press("自动审批");test.press("完成");
+        check(invoke("state",null,true).getString("approval").equals("自动审批"),"global auto");
+        check(invoke("state",null,false).has("active"),"reuse state grant");
+        var invalid=new android.app.appsearch.GenericDocument.Builder<>("","","params").setPropertyString("action","run").build();
+        check(invoke("ui",invalid,false).optInt("error")==AppFunctionException.ERROR_INVALID_ARGUMENT,"ui allowlist");
+        JSONObject screen=functionUi(null,true);
+        check(!screen.toString().contains("权限 · "),"approval leaked");
+        String stale=target(screen,"更多选项");
+        test.runOnMainSync(()->a.setRate(a.ratePreference()==60?30:60));
+        check(rejectedClick(stale),"stale form target executed");
+        functionUi(target(functionUi(null,false),"更多选项"),false);
+        check(rejectedClick(stale),"target replay");
+        functionUi(target(functionUi(null,false),"关于 Vulkan Studio"),false);
+        functionUi(target(functionUi(null,false),"关闭"),false);
+        test.press("权限 · ");test.press("手动审批");test.press("完成");
+        check(invoke("state",null,true).getString("approval").equals("手动审批"),"manual restored");
+        test.runOnMainSync(a::finish);
+    }
+    private String target(JSONObject screen,String label)throws Exception{
+        var controls=screen.getJSONArray("controls");
+        for(int i=0;i<controls.length();i++){
+            var item=controls.getJSONObject(i);
+            if("ui_click".equals(item.getString("action"))&&item.getString("label").startsWith(label))return item.getString("target");
+        }
+        throw new AssertionError("missing "+label+" in "+controls);
+    }
+    private boolean rejectedClick(String target)throws Exception{
+        var args=new android.app.appsearch.GenericDocument.Builder<>("","","params")
+            .setPropertyString("action","ui_click").setPropertyString("target",target).build();
+        return invoke("ui",args,false).optInt("error")==AppFunctionException.ERROR_DENIED;
+    }
+    private JSONObject functionUi(String target,boolean approve)throws Exception{
+        test.waitForIdleSync();Thread.sleep(250);
+        var args=new android.app.appsearch.GenericDocument.Builder<>("","","params")
+            .setPropertyString("action",target==null?"ui_list":"ui_click");
+        if(target!=null)args.setPropertyString("target",target);
+        var response=invoke("ui",args.build(),approve);
+        check(!response.has("error"),"function UI "+response);
+        return response;
+    }
+    private JSONObject invoke(String name,android.app.appsearch.GenericDocument args,boolean approve)throws Exception{
+        return invoke(name,args,approve,false);
+    }
+    private JSONObject invoke(String name,android.app.appsearch.GenericDocument args,boolean approve,boolean group)throws Exception{
+        var request=new ExecuteAppFunctionRequest.Builder(a.getPackageName(),StudioFunctions.PREFIX+name);
+        if(args!=null)request.setParameters(args);
+        var future=new CompletableFuture<String>();
+        a.getSystemService(AppFunctionManager.class).executeAppFunction(request.build(),Runnable::run,new CancellationSignal(),
+            new OutcomeReceiver<>(){
+                public void onResult(ExecuteAppFunctionResponse result){
+                    future.complete(result.getResultDocument().getPropertyString(ExecuteAppFunctionResponse.PROPERTY_RETURN_VALUE));
+                }
+                public void onError(AppFunctionException e){future.complete(Protocol.obj("error",e.getErrorCode()).toString());}
+            });
+        if(group)test.press("同时允许读取本工程状态、文件列表、源码和日志");
+        if(approve)test.press("允许本次前台");
+        return new JSONObject(future.get(6,TimeUnit.SECONDS));
+    }
+    private void home()throws Exception{
+        test.runOnMainSync(()->a.startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
+        test.awaitUi(()->!a.foreground(),"home");
+        Thread.sleep(400);
+        check(assistant.connected()&&!a.operator.remote(),"lost session or retained execution");
+    }
+    private void back()throws Exception{back(true);}
+    private void back(boolean connected)throws Exception{
+        try(var in=new ParcelFileDescriptor.AutoCloseInputStream(test.getUiAutomation().executeShellCommand(
+            "am start -W -n dev.vklab.lab/dev.vklab.lab.StudioActivity"))){in.readAllBytes();}
+        test.awaitUi(()->a.foreground()&&assistant.connected()==connected,"return");
+        test.waitForIdleSync();
+    }
+    private static void pump(Socket from,Socket to){
+        try{
+            from.getInputStream().transferTo(to.getOutputStream());
+            to.shutdownOutput();
+        }catch(IOException ignored){}
+    }
+    // This AVD has outbound NAT only. Join two TCP sockets without terminating TLS.
+    private static void relay(int hostPort,WifiLink link)throws IOException{
+        Socket host=new Socket("10.0.2.2",hostPort);
+        Socket phone=new Socket(link.address,link.socket.getLocalPort());
+        new Thread(()->{
+            try(host;phone){
+                host.setSoTimeout(90000);phone.setSoTimeout(90000);
+                new Thread(()->pump(host,phone)).start();
+                pump(phone,host);
+            }catch(IOException ignored){}
+        }).start();
+    }
+    private String open(String mode)throws Exception{
+        test.runOnMainSync(a::ai);
+        test.waitForIdleSync();
+        if(assistant.codex.manualApproval()){
+            test.press("权限 · ");test.press("自动审批");test.press("完成");
+        }
+        test.press("外置 AI");test.press("MCP");
+        test.uiScreen("mcp-page");
+        var target=switch(mode){
+            case "local" -> McpRoute.LOCAL;
+            case "adb","usb" -> McpRoute.ADB;
+            case "phone" -> McpRoute.PHONE;
+            default -> McpRoute.PC;
+        };
+        boolean compat=mode.equals("adb")||mode.equals("legacy");
+        if(compat){
+            // Only the signed instrumentation fixture exercises the old transport.
+            var start=Assistant.class.getDeclaredMethod("start",boolean.class,McpRoute.class);
+            start.setAccessible(true);
+            test.runOnMainSync(()->{
+                try{start.invoke(assistant,target.lan,null);}catch(Exception e){throw new AssertionError(e);}
+            });
+        }else{
+            test.press(target.title);
+            var root=test.getUiAutomation().getRootInActiveWindow();
+            check(root!=null&&root.findAccessibilityNodeInfosByText("旧版工具").isEmpty(),"obsolete transport visible");
+            test.press("开启 MCP");
+        }
+        test.awaitUi(assistant::connected,"wifi start");
+        var window=((android.app.Dialog)field(assistant,"pairing")).getWindow();
+        check((window.getAttributes().flags&android.view.WindowManager.LayoutParams.FLAG_SECURE)!=0,"unprotected dialog");
+        test.press("复制连接信息");
+        String[] clip={null};
+        test.runOnMainSync(()->{
+            var data=a.getSystemService(ClipboardManager.class).getPrimaryClip();
+            check(data.getDescription().getExtras().getBoolean(ClipDescription.EXTRA_IS_SENSITIVE),"clipboard sensitivity");
+            clip[0]=data.getItemAt(0).getText().toString();
+        });
+        var invite=new JSONObject(compat?clip[0].substring(5):clip[0]);
+        var allowed=compat?java.util.Set.of("mode","host","port","expires","key","sha256","guide"):
+            java.util.Set.of("route","transport","url","expires","sha256","certificateDer","guide");
+        for(var keys=invite.keys();keys.hasNext();)check(allowed.contains(keys.next()),"unexpected invitation field");
+        long left=invite.getLong("expires")-System.currentTimeMillis()/1000;
+        check(left>550&&left<=600,"invitation deadline");
+        if(!compat){
+            check(target.id.equals(invite.getString("route"))&&invite.getString("url").contains("/mcp/")&&
+                invite.has("certificateDer")==target.lan&&!invite.has("bearer"),"native route");
+            check(invite.getString("guide").contains("adb forward")== (target==McpRoute.ADB),"ADB setup");
+        }
+        check(!clip[0].contains("first client only"),"private request in invitation");
+        return clip[0];
+    }
+
+    // ADB reverse carries the test invitation to the desktop test process without dumping it to a log.
+    void adb(int port,boolean auto)throws Exception{
+        check(Build.MODEL.contains("sdk_gphone")&&port>1024,"emulator only");
+        try(Socket control=new Socket("127.0.0.1",port)){
+            control.setSoTimeout(240000);
+            var out=new PrintWriter(control.getOutputStream(),true,UTF_8);
+            var in=new BufferedReader(new InputStreamReader(control.getInputStream(),UTF_8));
+            String invite=open(auto?"usb":"adb");
+            out.println(auto?"ready":invite);
+            for(;;){
+                String op=in.readLine();
+                if("read".equals(op))test.press(auto?"仅读取":"允许读取");
+                else if("combined".equals(op)&&auto){
+                    test.press("允许读取并操作");
+                    test.awaitUi(()->a.operator.remote()&&assistant.canRead(),"combined consent");
+                    Thread.sleep(3400); // Let system clipboard and pairing notices clear.
+                    var window=test.getUiAutomation().getRootInActiveWindow();
+                    check(!window.findAccessibilityNodeInfosByText("撤回执行授权").isEmpty()&&
+                        !window.findAccessibilityNodeInfosByText("已连接 · 可操作").isEmpty(),"missing connection page");
+                    test.uiScreen("mcp-connected");
+                }else if("grant".equals(op)||"again".equals(op)){
+                    if("again".equals(op)){
+                        // Open the current connection from the indicator, regardless of the last tool page.
+                        var indicator=((StudioUi)field(a,"ui")).indicator;
+                        test.runOnMainSync(()->check(indicator.isShown()&&indicator.performClick(),"MCP indicator"));
+                        test.waitForIdleSync();
+                    }
+                    test.press("允许外部 AI 操作");test.press("允许执行");
+                    test.awaitUi(a.operator::remote,"ADB grant");
+                }else if("watching".equals(op)){
+                    var current=field(field(assistant,"local"),"current");
+                    check((boolean)field(current,"watching"),"missing disconnect stream");
+                }else if("closed".equals(op)){
+                    test.awaitUi(()->!assistant.connected()&&!a.operator.remote(),"client disconnect");
+                    out.println("ok");return;
+                }else throw new IOException("unexpected test command");
+                out.println("ok");
+            }
+        }finally{test.runOnMainSync(()->{assistant.close();a.finish();});}
+    }
+    void wifi(int port,boolean nativeMcp,boolean phone)throws Exception{
+        check(Build.MODEL.contains("sdk_gphone")&&port>1024,"emulator only");
+        try(Socket control=new Socket("10.0.2.2",port)){
+            control.setSoTimeout(60000);
+            var commands=new BufferedReader(new InputStreamReader(control.getInputStream(),UTF_8));
+            var out=new PrintWriter(control.getOutputStream(),true,UTF_8);
+            String invitation=open(phone?"phone":nativeMcp?"pc":"legacy");
+            WifiLink link=(WifiLink)field(field(assistant,"session"),"wifi");
+            check(link.address.getHostAddress().startsWith("10.0.2."),"only emulator wifi");
+            test.press("分享连接信息");
+            test.awaitUi(()->!a.foreground(),"chooser");
+            // Wait for the sharesheet's first window before Back, otherwise the launch animation can consume it.
+            boolean chooser=false;
+            for(int n=0;n<100&&!chooser;n++){
+                var root=test.getUiAutomation().getRootInActiveWindow();
+                chooser=root!=null&&"com.android.intentresolver".contentEquals(root.getPackageName());
+                Thread.sleep(100);
+            }
+            check(chooser,"system sharesheet");
+            for(int n=0;n<3&&!a.foreground();n++){
+                Thread.sleep(600);
+                if(a.foreground())break;
+                try(var in=new ParcelFileDescriptor.AutoCloseInputStream(test.getUiAutomation().executeShellCommand("input keyevent BACK"))){
+                    in.readAllBytes();
+                }
+                Thread.sleep(600);
+            }
+            test.awaitUi(()->a.foreground()&&assistant.connected(),"return from chooser");
+            home();
+            out.println(invitation);
+            while(true){
+                String line=commands.readLine();
+                if(line==null)throw new EOFException();
+                switch(line){
+                    case "tcp" -> {relay(port,link);continue;}
+                    case "back" -> back();
+                    case "read" -> test.press(nativeMcp?"仅读取":"允许读取");
+                    case "combined" -> {
+                        test.press("允许读取并操作");
+                        test.awaitUi(()->a.operator.remote()&&assistant.canRead(),"combined consent");
+                    }
+                    case "grant" -> {
+                        test.press("允许外部 AI 操作");test.press("允许执行");
+                        test.awaitUi(a.operator::remote,"execute");
+                    }
+                    case "home" -> home();
+                    case "close" -> {
+                        test.runOnMainSync(assistant::agentOptions);
+                        test.press("关闭连接");
+                        check(link.socket.isClosed()&&!assistant.connected(),"manual close");
+                    }
+                    case "new" -> {
+                        out.println(open("legacy"));
+                        link=(WifiLink)field(field(assistant,"session"),"wifi");
+                        continue;
+                    }
+                    case "disconnected" -> {
+                        test.awaitUi(()->fieldClosed(),"client cleanup");
+                        check(!assistant.connected()&&link.socket.isClosed(),"adapter not closed");
+                    }
+                    case "deleted" -> {
+                        test.awaitUi(()->fieldClosed(),"DELETE cleanup");
+                        check(!assistant.connected()&&link.socket.isClosed(),"MCP not closed");
+                        out.println("ok");return;
+                    }
+                    case "cancelOffer" -> test.runOnMainSync(assistant::close);
+                    case "finish" -> {
+                        test.awaitUi(()->fieldClosed(),"offer cleanup");
+                        check(link.socket.isClosed(),"listener after manual cancellation");
+                        out.println("ok");return;
+                    }
+                    default -> throw new IOException("bad test step");
+                }
+                out.println("ok");
+            }
+        }finally{
+            test.runOnMainSync(()->{assistant.close();a.finish();});
+        }
+    }
+    // Raw on-device client, independent of PC transport, CLI and ADB socket forwarding.
+    private String path,session="",previousPath,previousSession;
+    private int mcpPort,seq;
+    private JSONObject rpc(String method,JSONObject params,int expected)throws Exception{
+        boolean notice=method.startsWith("notifications/");
+        JSONObject message=Protocol.obj("jsonrpc","2.0","method",method,"params",params);
+        if(!notice)message.put("id",++seq);
+        byte[] payload=message.toString().getBytes(UTF_8);
+        try(Socket client=new Socket("127.0.0.1",mcpPort)){
+            client.setSoTimeout(12000);
+            // A rejected old path may close before a separately sent body reaches the server.
+            var out=new DataOutputStream(new BufferedOutputStream(client.getOutputStream()));
+            out.writeBytes("POST "+path+" HTTP/1.1\r\nHost: 127.0.0.1:"+mcpPort+"\r\nContent-Type: application/json\r\n"+
+                "Accept: application/json, text/event-stream\r\n"+
+                (session.isEmpty()?"":"Mcp-Session-Id: "+session+"\r\nMCP-Protocol-Version: 2025-11-25\r\n")+
+                "Content-Length: "+payload.length+"\r\n\r\n");
+            out.write(payload);out.flush();
+            var in=new BufferedReader(new InputStreamReader(client.getInputStream(),UTF_8));
+            check(in.readLine().startsWith("HTTP/1.1 "+expected+" "),"wrong HTTP status "+method);
+            String row;
+            while(!(row=in.readLine()).isEmpty()){
+                if(row.startsWith("Mcp-Session-Id: "))session=row.substring(row.indexOf(' ')+1);
+            }
+            return notice||expected!=200?new JSONObject():new JSONObject(in.readLine()).getJSONObject("result");
+        }catch(IOException failure){
+            throw new IOException(method+" #"+seq+" expected "+expected+" at "+
+                new Throwable().getStackTrace()[1]+": "+failure.getClass().getSimpleName(),failure);
+        }
+    }
+    private JSONObject call(String tool,JSONObject command,boolean error)throws Exception{
+        var result=rpc("tools/call",Protocol.obj("name",tool,"arguments",
+            command==null?new JSONObject():Protocol.obj("command",command)),200);
+        check(result.getBoolean("isError")==error,"unexpected result "+tool+" "+command+" expected error="+error+
+            (result.optBoolean("isError")?result.optJSONArray("content"):""));
+        if(error)return result;
+        return new JSONObject(result.getJSONArray("content").getJSONObject(0).getString("text"));
+    }
+    private JSONObject inspect(JSONObject args)throws Exception{
+        var result=rpc("tools/call",Protocol.obj("name","inspect","arguments",args),200);
+        return new JSONObject(result.getJSONArray("content").getJSONObject(0).getString("text"));
+    }
+    private void lifecycle(String state,boolean read,boolean execute)throws Exception{
+        var result=rpc("tools/call",Protocol.obj("name","pairing","arguments",new JSONObject()),200);
+        String text=result.getJSONArray("content").getJSONObject(0).getString("text");
+        check(!text.contains("原生 C++17 开发环境"),"do not repeat intro on pairing");
+        var info=new JSONObject(text.substring(text.lastIndexOf("\n")+1));
+        check(!result.getBoolean("isError")&&info.getBoolean("connected")&&state.equals(info.getString("state"))&&
+            info.getBoolean("canRead")==read&&info.getBoolean("canExecute")==execute&&info.length()==5,
+            "incorrect connection state "+info.optString("state"));
+    }
+    private void recreate()throws Exception{
+        var old=a;
+        var monitor=test.addMonitor(StudioActivity.class.getName(),null,false);
+        try{
+            test.runOnMainSync(old::recreate);
+            a=(StudioActivity)test.waitForMonitorWithTimeout(monitor,12000);
+            check(a!=null&&a!=old,"activity replacement");
+            test.awaitUi(a::foreground,"restored foreground");
+            assistant=(Assistant)field(a,"assistant");
+        }finally{
+            test.removeMonitor(monitor);
+            if(a==null)a=old;
+        }
+    }
+    private void pairLocal(boolean inBackground)throws Exception{
+        session="";
+        var invitation=new JSONObject(open("local"));
+        URI uri=URI.create(invitation.getString("url"));
+        check(uri.getHost().equals("127.0.0.1")&&uri.getPath().matches("/mcp/[A-Za-z0-9_-]{43}")&&uri.getRawQuery()==null,"local endpoint");
+        mcpPort=uri.getPort();path=uri.getPath();
+        if(inBackground)home();
+        else test.runOnMainSync(()->a.getSystemService(ClipboardManager.class).setPrimaryClip(
+            ClipData.newPlainText("other","keep my new clipboard")));
+        var init=Protocol.obj("protocolVersion","2025-11-25","capabilities",new JSONObject(),
+            "clientInfo",Protocol.obj("name","android-agent","version","1"));
+        if(previousPath!=null){
+            String fresh=path;
+            path=previousPath;
+            check(!fresh.equals(path),"reused invitation path");
+            rpc("initialize",init,401);
+            path=fresh;
+        }
+        String intro=rpc("initialize",init,200).getString("instructions");
+        check(intro.contains("actions")&&intro.contains("schema")&&intro.contains("C++17")&&intro.contains("request")&&intro.contains("operate")&&
+            intro.length()<350&&!intro.contains("轮询 state")&&!intro.contains("first client only")&&!intro.contains("main.cpp")&&
+            !intro.contains("projectName")&&!intro.contains("vkstudio"),"short static MCP introduction");
+        check(!session.isEmpty()&&!session.equals(previousSession),"reused session id");
+        if(previousSession!=null){
+            String fresh=session;
+            session=previousSession;
+            rpc("ping",new JSONObject(),404);
+            session=fresh;
+            String currentPath=path;
+            path=previousPath;
+            rpc("ping",new JSONObject(),401);
+            path=currentPath;
+        }
+        previousPath=path;previousSession=session;
+        rpc("initialize",init,409);
+        rpc("notifications/initialized",new JSONObject(),202);
+        var tools=rpc("tools/list",new JSONObject(),200).getJSONArray("tools");
+        check(tools.length()==5&&!tools.toString().contains("oneOf"),"compact discovery");
+        if(inBackground){
+            var compat=new McpServer("2025-11-25","000000",Protocol.obj("name","vulkan-studio-desktop","version","1.0"));
+            McpServer.Calls fixture=(op,args)->new LocalBridge.Result(200,false,StudioActions.catalog(true).toString().getBytes(UTF_8));
+            compat.handle(Protocol.obj("method","notifications/initialized"),fixture);
+            var legacy=compat.handle(Protocol.obj("method","tools/list","id",1),fixture).getJSONObject("result").getJSONArray("tools");
+            int full=legacy.toString().getBytes(UTF_8).length,compact=tools.toString().getBytes(UTF_8).length;
+            check(legacy.length()==8&&legacy.toString().contains("oneOf")&&compact*3<full,"legacy comparison");
+            var stats=new Bundle();
+            stats.putString("discovery","PASS · "+legacy.length()+" tools "+full+" bytes -> "+tools.length()+" tools "+compact+
+                " bytes, "+StudioActions.catalog(true).length()+" commands");
+            test.sendStatus(9,stats);
+        }
+        var actions=inspect(Protocol.obj("topic","actions")).getJSONObject("actions");
+        check(actions.has("ui_click")&&actions.has("edit")&&!actions.has("delete_saved")&&!actions.has("ask_user"),"action index");
+        check(inspect(Protocol.obj("topic","schema","action","edit")).getJSONArray("required").length()==4,"single schema");
+        if(inBackground){lifecycle("background",false,false);call("status",null,true);back();}
+        lifecycle("awaiting_consent",false,false);
+        call("status",null,true);
+        if(!inBackground){
+            test.press("允许读取并操作");
+            lifecycle("ready",true,true);
+            test.press("撤回执行授权");
+        }else{
+            var stale=(android.app.AlertDialog)field(assistant,"pairing");
+            home();back();
+            check(stale!=field(assistant,"pairing"),"stale consent");
+            test.runOnMainSync(()->stale.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick());
+            test.waitForIdleSync();
+            lifecycle("awaiting_consent",false,false);
+            test.press("仅读取");
+        }
+        lifecycle("read_only",true,false);call("project",null,false);
+        check(inspect(Protocol.obj("topic","status")).has("status"),"compact read alias");
+        test.waitForIdleSync();
+        test.runOnMainSync(()->{
+            var manager=a.getSystemService(ClipboardManager.class);
+            if(inBackground)check(manager.getPrimaryClipDescription()==null,"stale clipboard after pairing");
+            else check("keep my new clipboard".contentEquals(manager.getPrimaryClip().getItemAt(0).getText()),"cleared other clipboard");
+        });
+    }
+    private android.app.AlertDialog composeRequest()throws Exception{
+        test.press("写下需求");
+        return (android.app.AlertDialog)field(assistant,"requestEditor");
+    }
+    private void postRequest()throws Exception{
+        var editor=composeRequest();
+        test.runOnMainSync(()->{
+            var fields=new java.util.ArrayList<android.view.View>();
+            editor.getWindow().getDecorView().addFocusables(fields,android.view.View.FOCUS_FORWARD);
+            var input=(android.widget.EditText)fields.stream().filter(v->v instanceof android.widget.EditText).findFirst().orElseThrow();
+            input.setText("first client only");
+            editor.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+        });
+        test.waitForIdleSync();
+    }
+    private void emptyRequest()throws Exception{
+        JSONObject request=call("request",null,false);
+        check(request.getString("requestId").isEmpty()&&request.getString("prompt").isEmpty(),"previous session request");
+    }
+    private JSONObject screen()throws Exception{
+        test.waitForIdleSync();Thread.sleep(200);
+        return call("operate",Protocol.obj("action","ui_list"),false);
+    }
+    private JSONObject click(String label)throws Exception{
+        var command=Protocol.obj("action","ui_click","target",target(screen(),label));
+        check(call("operate",command,false).has("performed"),"missing action");
+        return command;
+    }
+    private BufferedReader eventStream(Socket stream)throws Exception{
+        var out=new DataOutputStream(stream.getOutputStream());
+        out.writeBytes("GET "+path+" HTTP/1.1\r\nHost: 127.0.0.1:"+mcpPort+"\r\n"+
+            "Accept: text/event-stream\r\nMcp-Session-Id: "+session+"\r\n\r\n");
+        var in=new BufferedReader(new InputStreamReader(stream.getInputStream(),UTF_8));
+        check(in.readLine().startsWith("HTTP/1.1 200 "),"stream handshake");
+        while(!in.readLine().isEmpty()){}
+        check(in.readLine().startsWith(":"),"missing keepalive");
+        return in;
+    }
+    // Dedicated slow test. Keep the real event stream open, without RPCs, beyond two minutes.
+    String backgroundIdle()throws Exception{
+        try{
+            pairLocal(false);
+            test.press("允许外部 AI 操作");test.press("允许执行");
+            test.awaitUi(a.operator::remote,"execution grant");
+            try(Socket stream=new Socket("127.0.0.1",mcpPort)){
+                stream.setSoTimeout(25_000);
+                var in=eventStream(stream);
+                String original=session;
+                home();
+                long start=SystemClock.elapsedRealtime();
+                int beats=0;
+                while(SystemClock.elapsedRealtime()-start<125_000){
+                    String line=in.readLine();
+                    check(line!=null,"background stream closed");
+                    if(line.startsWith(":"))beats++;
+                }
+                long seconds=(SystemClock.elapsedRealtime()-start)/1000;
+                lifecycle("background",false,false);
+                check(beats>0&&!a.foreground()&&!a.operator.remote(),"idle background grant or missing keepalive");
+                call("status",null,true);
+                back();
+                lifecycle("read_only",true,false);
+                call("status",null,false);
+                call("operate",Protocol.obj("action","state"),true);
+                check(original.equals(session),"session changed");
+                return "PASS · "+seconds+"s idle on Home, "+beats+" SSE keepalives, background read denied, same session read on return, execute revoked";
+            }
+        }finally{test.runOnMainSync(()->{assistant.close();a.finish();});}
+    }
+    private void invitationExpiry()throws Exception{
+        var unused=new JSONObject(open("local"));
+        long expires=unused.getLong("expires");
+        Thread.sleep(1100);
+        test.press("复制连接信息");
+        test.runOnMainSync(()->{
+            var clip=a.getSystemService(ClipboardManager.class).getPrimaryClip();
+            try{check(new JSONObject(clip.getItemAt(0).getText().toString()).getLong("expires")==expires,"copy renewed invite");}
+            catch(Exception e){throw new AssertionError(e);}
+        });
+        test.press("收起");
+        recreate();
+        LocalBridge bridge=(LocalBridge)field(assistant,"local");
+        check(bridge.expires()==expires,"recreate renewed invite");
+        test.press("收起");
+        home();
+        Object old=field(bridge,"current");
+        Runnable oldChange=(Runnable)field(old,"paired");
+        // Simulate crossing the deadline while the Android UI is backgrounded.
+        var deadline=old.getClass().getDeclaredField("deadline");deadline.setAccessible(true);
+        deadline.setLong(old,SystemClock.elapsedRealtime()-1);
+        var timer=old.getClass().getDeclaredMethod("expireIfDue");timer.setAccessible(true);
+        timer.invoke(old);
+        test.awaitUi(()->!assistant.connected(),"expired listener");
+        back(false);
+        check(field(bridge,"current")==null,"expired transport still present");
+        previousPath=URI.create(unused.getString("url")).getPath();
+        pairLocal(true);
+        timer.invoke(old);test.runOnMainSync(oldChange);
+        check(assistant.connected(),"old callback closed fresh session");
+        Bundle status=new Bundle();
+        status.putString("expiry","PASS · ten minutes, copy, recreate, simulated background expiry, stale path and callback");
+        test.sendStatus(9,status);
+    }
+    void mcp()throws Exception{
+        try{
+            invitationExpiry();
+            var surface=test.getUiAutomation().getRootInActiveWindow();
+            for(String label:java.util.List.of("写下需求","清空当前需求","允许外部 AI 操作","查看连接","关闭连接"))
+                check(!surface.findAccessibilityNodeInfosByText(label).isEmpty(),"missing direct "+label);
+            check(surface.findAccessibilityNodeInfosByText("管理连接").isEmpty(),"nested controls");
+            postRequest();test.press("清空当前需求");emptyRequest();
+            postRequest();
+            var request=inspect(Protocol.obj("topic","request"));
+            String api=request.getString("api");
+            check(api.contains("studio_main")&&api.contains("vr_frame_presented")&&
+                !api.contains("请交付完整工程文件")&&!api.contains("JSON 序列化器")&&!api.contains("不要使用游戏框架"),"MCP development guidance");
+            check(request.getString("prompt").equals("first client only")&&!request.getString("requestId").isEmpty(),"request");
+            call("operate",Protocol.obj("action","state"),true);
+            test.press("允许外部 AI 操作");test.press("允许执行");
+            test.awaitUi(a.operator::remote,"MCP execute");
+            var old=click("更多选项");
+            call("operate",old,true);
+            click("运行前确认");click("每次都确认");click("确定");
+            test.runOnMainSync(a::rates);click("30 FPS");
+            check(a.ratePreference()==30,"rate not applied");
+            test.runOnMainSync(a::ai);
+            check(!screen().toString().contains("权限 · "),"protected control");
+            click("外置 AI");click("MCP");
+            test.press("权限 · ");
+            check(screen().optBoolean("userRequired"),"approval sheet exposed");
+            test.press("手动审批");test.press("完成");
+            check(!a.operator.remote()&&assistant.connected(),"stale approval or lost pairing");
+            call("operate",Protocol.obj("action","state"),true);
+            test.runOnMainSync(assistant::agentOptions);
+            test.press("允许外部 AI 操作");test.press("允许执行");
+            call("operate",Protocol.obj("action","fps","value",60),false);
+            check(a.ratePreference()==60,"low-risk step was blocked");
+            var manual=CompletableFuture.supplyAsync(()->{
+                try{return call("operate",Protocol.obj("action","run"),true);}
+                catch(Exception e){throw new CompletionException(e);}
+            });
+            Thread.sleep(400);
+            check(!manual.isDone()&&!a.deviceActive(),"manual run bypass");
+            test.press("取消操作");manual.get(6,TimeUnit.SECONDS);
+            check(!a.deviceActive()&&!a.operator.remote(),"cancelled operation ran");
+            test.runOnMainSync(a::ai);
+            test.press("权限 · ");test.press("自动审批");test.press("完成");
+            test.runOnMainSync(assistant::agentOptions);
+            test.press("允许外部 AI 操作");test.press("允许执行");
+            call("operate",Protocol.obj("action","sample","sample","triangle"),false);
+            call("operate",Protocol.obj("action","edit","path","main.cpp","old","studio_main(","text","/* mcp */ studio_main("),false);
+            check(call("operate",Protocol.obj("action","read","path","main.cpp"),false).getString("text").contains("/* mcp */"),"readback");
+            lifecycle("ready",true,true);
+            Object sessionOwner=field(a.operator,"current");
+            var runs=sessionOwner.getClass().getDeclaredField("runs");runs.setAccessible(true);
+            test.runOnMainSync(()->{
+                try{runs.setInt(sessionOwner,5);}catch(Exception e){throw new AssertionError(e);}
+                check(!a.operator.allowUiRun(sessionOwner),"UI budget bypass");
+                a.codePage();
+            });
+            check(!screen().toString().contains("撤销"),"UI editor undo exposed");
+            click("运行");
+            var overBudget=Protocol.obj("action","ui_click","target",target(screen(),"信任并运行"));
+            check(call("operate",overBudget,true).toString().contains("5 次运行"),"missing UI run limit");
+            check(!a.deviceActive(),"UI exceeded run limit");
+            home();
+            lifecycle("background",false,false);
+            check(call("status",null,true).toString().contains("STUDIO_BACKGROUND"),"no pause signal");
+            check(call("operate",Protocol.obj("action","edit","path","main.cpp","old","/* mcp */","text","bad"),true)
+                .toString().contains("STUDIO_BACKGROUND"),"background edit not blocked");
+            back();
+            lifecycle("read_only",true,false);
+            recreate();
+            lifecycle("read_only",true,false);
+            check(!assistant.codex.manualApproval()&&assistant.connected(),"lost settings or pairing on recreate");
+            call("status",null,false);call("operate",Protocol.obj("action","state"),true);
+            check(call("request",null,false).getString("requestId").equals(request.getString("requestId")),"lost on Home");
+            test.runOnMainSync(assistant::agentOptions);
+            test.press("关闭连接");check(!assistant.connected(),"still open");
+            pairLocal(false);emptyRequest();
+            postRequest();
+            var pending=composeRequest();
+            var local=field(assistant,"local");
+            check(!assistant.linkStatus().contains("到期"),"connection expiry");
+            try(Socket stream=new Socket("127.0.0.1",mcpPort)){
+                stream.setSoTimeout(5000);
+                eventStream(stream);
+                call("status",null,false);
+            }
+            test.awaitUi(()->!assistant.connected()&&!pending.isShowing(),"client exit cleanup");
+            pairLocal(false);emptyRequest();
+            test.runOnMainSync(assistant::close);
+            previousPath=URI.create(new JSONObject(open("local")).getString("url")).getPath();
+            test.press("关闭连接");
+            test.awaitUi(()->{
+                try{return field(local,"current")==null;}catch(Exception e){throw new AssertionError(e);}
+            },"unclaimed invitation cancellation");
+            pairLocal(false);emptyRequest();
+        }finally{test.runOnMainSync(()->{assistant.close();a.finish();});}
+    }
+    boolean fieldClosed(){
+        try{return field(field(assistant,"session"),"wifi")==null;}catch(Exception e){throw new AssertionError(e);}
+    }
+}

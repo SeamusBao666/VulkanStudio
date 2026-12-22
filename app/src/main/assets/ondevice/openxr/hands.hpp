@@ -12,6 +12,9 @@ struct Hands {
     PFN_xrLocateHandJointsEXT locate=nullptr;
     PFN_xrDestroyHandTrackerEXT destroy=nullptr;
     bool pinch[2]{},active[2]{},reported[2]{};
+#ifdef DAWN_GLB
+    XrVector3f grip[2]{}; // 仅在 pinch 为真时读取
+#endif
     std::vector<Bone> bones;
     Hands()=default;
     Hands(const Hands&)=delete;
@@ -52,6 +55,9 @@ struct Hands {
             // 捏合、松开的阈值分开，避免在临界距离反复闪动。
             float limit=pinch[side]?.038f:.026f;
             closed=dx*dx+dy*dy+dz*dz<limit*limit;
+#ifdef DAWN_GLB
+            if(closed)grip[side]={(a.x+b.x)*.5f,(a.y+b.y)*.5f,(a.z+b.z)*.5f};
+#endif
         }
         if(pinch[side]!=closed)printf("Pinch %s %d\n",side?"R":"L",int(closed));
         if(closed&&!pinch[side])audio::reward(side?784:523,side?.6f:-.6f);

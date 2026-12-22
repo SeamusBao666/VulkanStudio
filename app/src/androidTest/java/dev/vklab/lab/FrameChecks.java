@@ -171,11 +171,29 @@ final class FrameChecks {
     }
 
     private void rotate(int rotation,boolean landscape)throws Exception{
-        String[] before={""};
-        test.runOnMainSync(()->before[0]=ui.console.getText().toString());
+        int[] after={0};
+        test.runOnMainSync(()->{
+            String log=ui.console.getText().toString();
+            // Home can restore portrait before setRotation(0). The first resumed
+            // frame may already have presented the new portrait swapchain.
+            after[0]=landscape?log.length():log.lastIndexOf("RESUME GAP SKIPPED");
+        });
+        check(after[0]>=0,"resume marker before portrait");
         check(automation.setRotation(rotation),"rotate");
-        await("no new swapchain",()->ui.wide==landscape&&activity.deviceActive()
-            &&ui.console.getText().toString().lastIndexOf("size="+size()+" presented")>=before[0].length());
+        String target=landscape?"landscape":"portrait";
+        try{
+            await("no new swapchain in "+target,()->ui.wide==landscape&&activity.deviceActive()
+                &&ui.console.getText().toString().lastIndexOf("size="+size()+" presented")>=after[0]);
+        }finally{
+            Bundle status=new Bundle();
+            test.runOnMainSync(()->{
+                String log=ui.console.getText().toString();
+                status.putString("rotation",target+" canvas="+size()+" wide="+ui.wide+" full="+ui.full+
+                    " active="+activity.deviceActive()+" "+ui.device.getText()+"\n"+
+                    log.substring(Math.max(0,log.length()-800)));
+            });
+            test.sendStatus(5,status);
+        }
     }
 
     private void lifecycle()throws Exception{

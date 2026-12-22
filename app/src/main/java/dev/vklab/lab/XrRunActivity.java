@@ -28,6 +28,7 @@ public final class XrRunActivity extends Activity {
     private Messenger editor;
     private static boolean workerBusy;
     private boolean ready,leaving,dispatching;
+    private long cpuAtReady;
     private String closeError;
     private static native void prepareVisit();
     private static native void requestExit();
@@ -65,6 +66,7 @@ public final class XrRunActivity extends Activity {
         super.onResume();
         if(ready || isFinishing() || editor==null)return;
         ready=true;
+        cpuAtReady=Process.getElapsedCpuTime();
         if(!post(READY,null)){finish();return;}
         android.util.Log.i("VS","[XR] VR window ready");
     }
@@ -121,6 +123,7 @@ public final class XrRunActivity extends Activity {
     private boolean post(int what,String error){
         Message m=Message.obtain(null,what);
         m.replyTo=inbox;
+        if(ready&&what==CLOSED)m.getData().putLong("graphicsCpuMs",Process.getElapsedCpuTime()-cpuAtReady);
         if(error!=null)m.getData().putString("error",error);
         try{editor.send(m);return true;}catch(RemoteException ignored){return false;}
     }

@@ -1,5 +1,10 @@
 package dev.vklab.lab;
 
+import dev.vklab.lab.ModelProvider.Model;
+import dev.vklab.lab.ModelProvider.Observer;
+import dev.vklab.lab.ModelProvider.Stage;
+import dev.vklab.lab.ModelProvider.Selection;
+
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -57,21 +62,15 @@ final class ChatGptResponses {
         Failure(String message) { this(message,0,"","","",""); }
     }
 
-    record Model(String slug,String title,List<String> efforts,String defaultEffort) {}
-    record Selection(String slug,String effort) {
-        static final Selection AUTO=new Selection("","");
-    }
-    enum Stage { PREPARING, OFFLINE, AUTH, MODELS, UPLOAD, WAITING, HEADERS, CREATED, QUEUED, WORKING, THINKING, OUTPUT, CHECKING, SAVING }
-    // Only timings and counters cross this boundary. Never hand the UI partial model output.
-    interface Observer {
-        default void stage(Stage stage){}
-        default void uploaded(int sent,int size){}
-        default void received(int bytes){}
-        default void output(int chars){}
-        default void beforePost()throws IOException{}
-    }
     private static final Observer NONE=new Observer(){};
     private final Observer observer;
+    // One ChatPlanner owns one connection. Never reuse a catalog across tokens or sessions.
+    private JSONObject catalog;
+    private String catalogOwner;
+    void reuseCatalogFor(String tokenFingerprint){
+        if(!tokenFingerprint.equals(catalogOwner))catalog=null;
+        catalogOwner=tokenFingerprint;
+    }
     ChatGptResponses(){this(NONE);}
     ChatGptResponses(Observer observer){this.observer=observer;}
 
@@ -80,6 +79,7 @@ final class ChatGptResponses {
         final List<Model> choices=new ArrayList<>();
         Selection selection=Selection.AUTO;
         boolean listing;
+        JSONObject catalog;
         boolean image;
         volatile HttpsURLConnection active;
         String modelName="";
@@ -144,7 +144,12 @@ final class ChatGptResponses {
             if(closed)throw new Failure("请求已取消");
             turn.progress=observer;
             observer.stage(Stage.MODELS);
-            String model = request(turn,accessToken,null);
+            String model;
+            if(!turn.listing&&catalog!=null&&catalogOwner!=null)model=select(turn,catalog);
+            else{
+                model=request(turn,accessToken,null);
+                if(catalogOwner!=null)catalog=turn.catalog;
+            }
             turn.check();
             if (turn.listing) return "";
             JSONObject body = requestBody(model,instructions,userText,screenshotDataUrl);
@@ -249,7 +254,7 @@ final class ChatGptResponses {
             }
             if(inference)turn.progress.stage(Stage.HEADERS);
             try (InputStream in = h.getInputStream()) {
-                if (!inference) return select(turn,new JSONObject(read(in,8*MAX_TEXT)));
+                if (!inference) return select(turn,turn.catalog=new JSONObject(read(in,8*MAX_TEXT)));
                 return parse(turn,in,h.getContentType(),id);
             }
         } finally {
@@ -302,8 +307,8 @@ final class ChatGptResponses {
             return chosen.slug();
         }
         if(!turn.selection.slug().isEmpty())
-            throw new Failure(turn.image?"所选模型不可用或不支持截图，请重选或取消附图":"所选模型已不可用，请重新选择");
-        if (turn.image) throw new Failure("当前没有可接收截图的文本模型，请取消附图后再试");
+            throw new Failure(turn.image?"所选模型不可用或不支持截图，请重选或取消附图":"所选模型已不可用，请重新选择",0,turn.image?"no_vision":"","", "","");
+        if (turn.image) throw new Failure("当前没有可接收截图的文本模型，请取消附图后再试",0,"no_vision","","","");
         throw new Failure("当前 ChatGPT 账户没有可用的文本模型，请检查账户和授权");
     }
 
@@ -484,7 +489,10 @@ final class ChatGptResponses {
                 case "response.output_text.delta":
                     if (!(msg.opt("delta") instanceof String part)) throw new JSONException("delta");
                     text.append(part);
-                    if(!part.isEmpty())turn.progress.output(part.codePointCount(0,part.length()));
+                    if(!part.isEmpty()){
+                        turn.progress.output(part.codePointCount(0,part.length()));
+                        turn.progress.delta(part);
+                    }
                     if (text.length()>MAX_TEXT) throw new Failure("ChatGPT 回复过长，请缩小任务范围");
                     break;
                 case "response.failed":
@@ -508,6 +516,12 @@ final class ChatGptResponses {
             if (!response.isNull("error")) throw apiError(200,id,response);
             if ((response.has("status") && !"completed".equals(response.opt("status"))) ||
                     !response.isNull("incomplete_details")) throw incomplete(id,shape);
+            JSONObject usage=response.optJSONObject("usage");
+            if(usage!=null){
+                long in=usage.optLong("input_tokens",-1),out=usage.optLong("output_tokens",-1);
+                var details=usage.optJSONObject("input_tokens_details");
+                if(in>=0&&out>=0)turn.progress.usage(in,details==null?-1:details.optLong("cached_tokens",-1),out);
+            }
             String served=identifier(response.opt("model"));
             if (!served.isEmpty()) turn.modelName=served;
         }

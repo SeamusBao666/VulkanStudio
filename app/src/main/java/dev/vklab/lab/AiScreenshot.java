@@ -50,6 +50,11 @@ final class AiScreenshot {
             capture();
         });
     }
+    void placePreview(LinearLayout parent,int index){
+        if(preview.getParent()==parent)return;
+        if(preview.getParent() instanceof LinearLayout old)old.removeView(preview);
+        parent.addView(preview,index);
+    }
     void capture(){
         int request=++revision;
         capturing=true;

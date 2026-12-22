@@ -23,7 +23,7 @@ struct Camera {
     float settings[4];  // 模型距离、颜色编码、动画速度、VR 按钮（0 隐藏，1 进入，2 退出）
     float motion[4];    // 双目用 xz 平移，平面摇杆用 xz 偏移和窗口像素宽高
 #ifdef DAWN_GLB
-    float orbit[4];     // 模型旋转角
+    float orbit[4];     // xy 模型旋转角，z 捏合时显示三轴环
 #endif
 };
 
@@ -76,7 +76,7 @@ struct Scene {
         VkRenderPassCreateInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
         rp.attachmentCount=1;rp.pAttachments=&a;rp.subpassCount=1;rp.pSubpasses=&sub;
 #ifdef DAWN_GLB
-        ship.upload(d,gpu);
+        ship.upload(d,gpu,hands);
         VkAttachmentDescription attachments[2]={a,a};
         auto& depthAttachment=attachments[1];
         depthAttachment.format=VK_FORMAT_D16_UNORM;
@@ -125,7 +125,7 @@ struct Scene {
 #ifdef DAWN_GLB
         VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
         ci.pDepthStencilState=&depth;
-        ship.build(build,vi,depth);
+        ship.build(build,vi,depth,blend);
 #endif
         build(pipeline,studio::main_vert,studio::main_frag);
         if(!xr){
@@ -235,7 +235,7 @@ struct Scene {
         vkCmdPushConstants(t.cmd,layout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(camera),&camera);
         vkCmdDraw(t.cmd,3,1,0,0);
 #ifdef DAWN_GLB
-        if(!panel)ship.draw(t.cmd);
+        if(!panel)ship.draw(t.cmd,camera.orbit[2]>0);
 #endif
         if(count){
             VkDeviceSize offset=0;

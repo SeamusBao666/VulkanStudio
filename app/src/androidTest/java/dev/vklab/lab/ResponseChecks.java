@@ -7,6 +7,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static dev.vklab.lab.ChatGptResponses.*;
+import dev.vklab.lab.ModelProvider.Stage;
+import dev.vklab.lab.ModelProvider.Selection;
+import dev.vklab.lab.ModelProvider.Observer;
 
 /** In-memory transport fixtures. No account, screenshot capture, socket or model invocation. */
 final class ResponseChecks {

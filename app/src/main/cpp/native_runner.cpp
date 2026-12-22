@@ -65,40 +65,62 @@ std::atomic<uint64_t> windowSize{0};
 uint64_t readWindow() { return windowSize.load(std::memory_order_acquire); }
 std::atomic<unsigned> presentations{0};
 void presented() { presentations.fetch_add(1, std::memory_order_relaxed); }
+std::atomic<unsigned> vrPresentations{0};
+void vrPresented() { vrPresentations.fetch_add(1, std::memory_order_relaxed); }
 
 // Host and project exchange fixed-width values, never C++ objects across their ABI boundary.
 std::mutex pointsLock;
 uint64_t points[32]{};
+// Includes released contacts until the consumer has seen their final edge.
+std::atomic<uint32_t> pointMask{0};
 int primaryId = -1;
 constexpr uint64_t heldBit = 1ULL << 37, edges = 14ULL << 37;
 void clearPoints() {
     std::lock_guard<std::mutex> lock(pointsLock);
     primaryId = -1;
     memset(points, 0, sizeof(points));
+    pointMask.store(0, std::memory_order_relaxed);
     pointerState.store(0, std::memory_order_relaxed);
 }
 int readPoints(uint64_t* out, int limit) {
+    if (!pointMask.load(std::memory_order_relaxed)) return 0;
     std::lock_guard<std::mutex> lock(pointsLock);
     int count = 0;
-    for (auto& point : points) {
-        if (!point || count >= limit) continue;
+    uint32_t pending = pointMask.load(std::memory_order_relaxed);
+    for (uint32_t bits = pending; bits && count < limit; bits &= bits-1) {
+        unsigned id = __builtin_ctz(bits);
+        auto& point = points[id];
         out[count++] = point;
         point = (point & heldBit) ? point & ~edges : 0;
+        if (!point) pending &= ~(1U << id);
     }
+    pointMask.store(pending, std::memory_order_relaxed);
     return count;
 }
 std::atomic<unsigned> targetFps{60};
 unsigned readFps() { return targetFps.load(std::memory_order_relaxed); }
 std::atomic<unsigned> resumes{0};
 unsigned readResumes() { return resumes.load(std::memory_order_relaxed); }
-// Shared with the instrumented user module only in this one-shot process.
-// 0 running, 1 pause requested, 2 a project thread reached a checkpoint.
-alignas(4) unsigned pauseState = 0;
+// vrMutex serializes binding, pause/resume and XR exit. Before dlopen finishes
+// even a console run can receive PAUSE. Transfer that request at binding time.
+unsigned initialPause = 0;
+unsigned* pauseState = &initialPause;
+thread_local bool visitWorker = false;
+void parkProjectThread() {
+    std::unique_lock<std::mutex> lock(vrMutex);
+    while (__atomic_load_n(pauseState, __ATOMIC_RELAXED) != 0 && !(visitWorker && stopXr())) {
+        // A quick resume/pause may arrive before this thread reacquires the lock.
+        // Acknowledge the new request too. 0 running, 1 requested, 2 parked.
+        __atomic_store_n(pauseState, 2U, __ATOMIC_RELEASE);
+        vrChanged.wait(lock);
+    }
+}
 // Keep a tap observable even when both Android events arrive between two frames.
 constexpr uint64_t unreadDown = uint64_t(1) << 33;
 constexpr uint64_t pressed = uint64_t(1) << 32;
 uint64_t readTouch() {
-    const uint64_t bits = pointerState.fetch_and(~unreadDown, std::memory_order_relaxed);
+    uint64_t bits = pointerState.load(std::memory_order_relaxed);
+    if (bits & unreadDown) bits = pointerState.fetch_and(~unreadDown, std::memory_order_relaxed);
     return (bits & ~unreadDown) | ((bits & unreadDown) ? pressed : 0);
 }
 #if defined(__aarch64__)
@@ -216,23 +238,29 @@ Java_dev_vklab_lab_NativeRunService_setTargetFps(JNIEnv*, jclass, jint fps) {
 extern "C" JNIEXPORT void JNICALL
 Java_dev_vklab_lab_NativeRunService_requestPause(JNIEnv*, jclass, jboolean pause) {
     clearPoints();
-    // Publish the generation before releasing project threads at the pause gate.
-    if (!pause && __atomic_load_n(&pauseState, __ATOMIC_ACQUIRE) != 0)
-        resumes.fetch_add(1, std::memory_order_relaxed);
-    __atomic_store_n(&pauseState, pause ? 1U : 0U, __ATOMIC_RELEASE);
+    {
+        std::lock_guard<std::mutex> lock(vrMutex);
+        if (!pause && __atomic_load_n(pauseState, __ATOMIC_RELAXED) != 0)
+            resumes.fetch_add(1, std::memory_order_relaxed);
+        __atomic_store_n(pauseState, pause ? 1U : 0U, __ATOMIC_RELEASE);
+    }
+    if (!pause) vrChanged.notify_all();
 }
 extern "C" JNIEXPORT jboolean JNICALL
 Java_dev_vklab_lab_NativeRunService_reachedPause(JNIEnv*, jclass) {
-    return __atomic_load_n(&pauseState, __ATOMIC_ACQUIRE) == 2U;
+    std::lock_guard<std::mutex> lock(vrMutex);
+    return __atomic_load_n(pauseState, __ATOMIC_RELAXED) == 2U;
 }
 extern "C" JNIEXPORT void JNICALL
 Java_dev_vklab_lab_NativeRunService_resizeWindow(JNIEnv*, jclass, jint width, jint height) {
     clearPoints();
     windowSize.store((uint64_t(width) << 32) | uint32_t(height), std::memory_order_release);
 }
-extern "C" JNIEXPORT jint JNICALL
-Java_dev_vklab_lab_NativeRunService_frameCount(JNIEnv*, jclass) {
-    return jint(presentations.load(std::memory_order_relaxed));
+extern "C" JNIEXPORT jlong JNICALL
+Java_dev_vklab_lab_NativeRunService_frameCounts(JNIEnv*, jclass) {
+    // Read both counters at the same sampling interval, outside the render loops.
+    uint64_t vr = vrPresentations.load(std::memory_order_relaxed);
+    return jlong((vr << 32) | presentations.load(std::memory_order_relaxed));
 }
 extern "C" JNIEXPORT void JNICALL
 Java_dev_vklab_lab_NativeRunService_touch(JNIEnv* env, jclass, jlongArray packet) {
@@ -255,8 +283,12 @@ Java_dev_vklab_lab_NativeRunService_touch(JNIEnv* env, jclass, jlongArray packet
         points[id] = bits | (points[id] & edges);
         if (int(id) == primaryId) { primary = bits; down = (bits & heldBit) != 0; }
     }
-    for (unsigned id = 0; id < 32; ++id)
-        if (!(present & (1U << id)) && (points[id] & heldBit)) points[id] = 0;
+    for (uint32_t bits = pointMask.load(std::memory_order_relaxed) & ~present; bits; bits &= bits-1) {
+        unsigned id = __builtin_ctz(bits);
+        if (points[id] & heldBit) points[id] = 0;
+        else present |= 1U << id;
+    }
+    pointMask.store(present, std::memory_order_relaxed);
     // Preserve the single-contact interface for existing projects.
     if (primaryId < 0) return;
     if (!down) primaryId = -1;
@@ -275,6 +307,7 @@ Java_dev_vklab_lab_XrRunActivity_prepareVisit(JNIEnv*, jclass) {
 }
 extern "C" JNIEXPORT void JNICALL
 Java_dev_vklab_lab_NativeRunService_setVrWindowState(JNIEnv*,jclass,jint state){
+    if (state != 2) vrPresentations.store(0, std::memory_order_relaxed);
     vrWindowState.store(state);
 }
 
@@ -295,8 +328,7 @@ Java_dev_vklab_lab_XrRunActivity_visit(JNIEnv* env, jobject activity) {
     if (env->GetJavaVM(&ctx.vm) != JNI_OK) { fail(env, "Missing JavaVM"); return; }
     ctx.activity = env->NewGlobalRef(activity);
     if (!ctx.activity) return;
-    auto markThread=reinterpret_cast<void (*)(unsigned*)>(dlsym(handle,"studio_visit_thread"));
-    if(markThread)markThread(&exitXr);
+    visitWorker=true;
     {
         std::lock_guard<std::mutex> lock(vrMutex);
         currentActivity=ctx.activity;
@@ -317,7 +349,7 @@ Java_dev_vklab_lab_XrRunActivity_visit(JNIEnv* env, jobject activity) {
         std::lock_guard<std::mutex> lock(vrMutex);
         currentActivity=nullptr;
     }
-    if(markThread)markThread(nullptr);
+    visitWorker=false;
     env->DeleteGlobalRef(ctx.activity);
     if (error && !env->ExceptionCheck()) fail(env, "Unhandled C++ exception in VR callback");
 }
@@ -364,16 +396,25 @@ Java_dev_vklab_lab_NativeRunService_runLibrary(JNIEnv* env, jobject service, jin
         if (!handle) return fail(env, dlerror());
         // Keep the mapping until process death. A returned entry may leave worker
         // threads or TLS destructors, making dlclose unsafe in a one-shot process.
-        using BindLifecycle = void (*)(unsigned*);
+        using BindLifecycle = unsigned* (*)(void (*)());
         auto lifecycle = reinterpret_cast<BindLifecycle>(dlsym(handle, "studio_bind_lifecycle"));
         if (!lifecycle) return fail(env, "Missing Studio lifecycle");
-        lifecycle(&pauseState);
+        unsigned* gate = lifecycle(parkProjectThread);
+        if (!gate) return fail(env, "Missing Studio pause gate");
+        {
+            std::lock_guard<std::mutex> lock(vrMutex);
+            pauseState = gate;
+            __atomic_store_n(pauseState, initialPause, __ATOMIC_RELEASE);
+        }
         auto ready = [&] {
             auto bindVr=reinterpret_cast<decltype(&studio_bind_vr)>(dlsym(handle,"studio_bind_vr"));
             if(bindVr){
                 JavaVM* vm=nullptr;
                 if(env->GetJavaVM(&vm)!=JNI_OK){ fail(env,"Missing JavaVM");return false; }
                 bindVr(vm,readActivity);
+                // The optional reporting hook keeps the original VR context ABI unchanged.
+                auto bindFrames=reinterpret_cast<decltype(&studio_bind_vr_frames)>(dlsym(handle,"studio_bind_vr_frames"));
+                if(bindFrames)bindFrames(vrPresented);
             }
             auto bindWindow=reinterpret_cast<decltype(&studio_bind_vr_window)>(dlsym(handle,"studio_bind_vr_window"));
             if(bindWindow){

@@ -51,7 +51,7 @@ def check(apk, results=None):
     rows = [s.split('\t') for s in index.read_text(encoding='utf8').splitlines()]
     assert len(rows) == 30
     names, stems, descriptions = zip(*rows)
-    assert stems[:3] == ('openxr', 'comic', 'glb'), 'Featured examples must lead the catalog'
+    assert stems[:3] == ('glb', 'openxr', 'comic'), 'The default ship must lead the catalog'
     assert len(set(names)) == len(set(stems)) == len(rows)
     assert all(descriptions)
     if results:
@@ -75,6 +75,7 @@ def check(apk, results=None):
             assert 0 < clip.getnframes() < clip.getframerate() // 4
         with ZipFile(io.BytesIO(z.read('assets/sdk.zip'))) as sdk:
             assert 'include/aaudio/AAudio.h' in sdk.namelist()
+            assert b'vr_frame_presented()' in sdk.read('include/studio_vr.hpp')
             for abi in ('arm64-v8a', 'x86_64'):
                 assert 'lib/' + abi + '/libaaudio.so' in sdk.namelist()
         for name in stems:
@@ -94,10 +95,15 @@ def check(apk, results=None):
                 assert {'src/mesh.cpp','src/mesh.hpp','assets/images/texture.png'} <= sources.keys()
                 assert 'studio::touches()' in cpp
             if name == 'glb':
+                assert {'pinch.hpp', 'rings.frag'} <= sources.keys() and 'grab.update(' in cpp
                 assert sources['assets/dawn.glb'][:8] == b'glTF\x02\x00\x00\x00'
                 assert b'vkCmdDrawIndexed' in sources['mesh.hpp']
                 assert b'studio::assets_dawn_glb' in sources['mesh.hpp']
             if name in ('openxr', 'glb'):
+                assert cpp.count('studio::vr_frame_presented()') == 1
+                assert cpp.index('xrEndFrame(') < cpp.index('studio::vr_frame_presented()')
+                assert 'studio::target_fps()' not in cpp
+                assert b'const unsigned fps=studio::target_fps();' in sources['preview.cpp']
                 for symbol in ('studio_vr_enter(', 'studio_vr_exit(', 'xrWaitFrame(', 'xrLocateViews(', 'xrEndFrame('):
                     assert symbol in cpp
                 assert {'exit.png','exit_panel.hpp'} <= sources.keys()
