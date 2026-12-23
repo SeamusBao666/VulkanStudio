@@ -960,4 +960,15 @@
     <string name="cannot_query">Cannot query %1$s device</string>
     <string name="query_support">Checking %1$s support…</string>
     <string name="copy_report">Copy report</string>
+    <string name="skill_document">New Markdown file</string>
+    <string name="skill_create">New skill</string>
+    <string name="skill_manage">Skills &amp; documents</string>
+    <string name="skill_auto">Agent discovery</string>
+    <string name="skill_share">Shared skills</string>
+    <string name="skill_keep">Keep local documents?</string>
+    <string name="skill_keep_note">Some documents or skills are missing from this project. Keep them for an AI reply, or open a separate project without copying private files.</string>
+    <string name="skill_original">As received</string>
+    <string name="skill_merge">Keep missing files</string>
+    <string name="skill_full_export">Full exports include all documents and skills, including disabled ones.</string>
+    <string name="skill_compat">Export without docs and skills</string>
 </resources>

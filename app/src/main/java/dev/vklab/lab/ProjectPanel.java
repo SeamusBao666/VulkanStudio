@@ -57,8 +57,14 @@ final class ProjectPanel {
         ui.pad(current,10,6,10,6);
         LinearLayout meta=ui.box(false,0);
         meta.addView(saved.state,ui.weight(true,1));
+        if(active.onDevice()){
+            var skills=button("Skills","",MINT,a.skillPanel::manage);
+            skills.setTextSize(13);
+            a.controls.protect(skills);
+            meta.addView(skills,ui.params(64,32));
+        }
         meta.addView(ui.label(describe(active.onDevice(),active.files.size()),12,MUTED,false),ui.params(ui.wrap,22));
-        current.addView(meta,ui.params(ui.match,22));
+        current.addView(meta,ui.params(ui.match,34));
         current.addView(saved.editingName,ui.params(ui.match,27));
         LinearLayout actions=ui.box(false,0);
         var save=button(a.getString(R.string.ui_save),"save",INK,()->{a.save();saved.refresh();});

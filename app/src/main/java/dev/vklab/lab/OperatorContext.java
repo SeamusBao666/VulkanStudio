@@ -7,7 +7,7 @@ import static dev.vklab.lab.StudioActions.clip;
 
 /** One task's model context. UI transcript and encrypted history have independent lifetimes. */
 final class OperatorContext {
-    static final Set<String> OBSERVATIONS=Set.of("read","find","list","stat","selection","input",
+    static final Set<String> OBSERVATIONS=Set.of("skill_list","skill_read","read","find","list","stat","selection","input",
         "state","samples","tools","help","log","projects","capabilities","recall","sdk_list","sdk_search","sdk_read");
     private final List<JSONObject> steps=new ArrayList<>();
     static final class Observations {
@@ -33,7 +33,7 @@ final class OperatorContext {
         lastLog="";
         for(int i=0;i<steps.size();i++){
             var row=steps.get(i);
-            if(Set.of("read","find","stat","list","selection","input","log","run","play","diff").contains(row.optString("action")))
+            if(Set.of("skill_list","skill_read","read","find","stat","list","selection","input","log","run","play","diff").contains(row.optString("action")))
                 steps.set(i,summary(row,true));
         }
     }

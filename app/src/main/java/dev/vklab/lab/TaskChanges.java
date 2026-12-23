@@ -30,6 +30,7 @@ final class TaskChanges {
     void record(Project before,Project after){
         var paths=new LinkedHashSet<>(before.files.keySet());paths.addAll(after.files.keySet());
         for(String path:paths){
+            if(Project.document(path))continue;
             String old=before.files.get(path),fresh=after.files.get(path);
             if(Objects.equals(old,fresh))continue;
             if(!originals.containsKey(path))originals.put(path,old);

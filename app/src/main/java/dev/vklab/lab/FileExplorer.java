@@ -143,8 +143,11 @@ final class FileExplorer {
             drawer.setLayoutParams(params);
         }
     }
+    private Set<String> privateFolders=Set.of();
+    private boolean privatePath(String path){return Project.document(path)||privateFolders.contains(path);}
     void bind(Project p){
         project=p;
+        privateFolders=p.documentFolders();
         expanded.retainAll(p.folders);
         if(!p.folders.contains(focus))focus="";
         add.setVisibility(p.onDevice()?View.VISIBLE:View.GONE);
@@ -194,6 +197,7 @@ final class FileExplorer {
             boolean down=expanded.contains(path);
             LinearLayout row=ui.box(false,TREE);
             row.setTag(path);
+            if(privatePath(path))a.controls.protect(row);
             row.setBackground(ui.touch(current?0xff263752:selected?0xff1c3438:TREE,0));
             row.setSelected(current||selected);
             ui.pad(row,4+depth*8,0,4,0);
@@ -247,12 +251,18 @@ final class FileExplorer {
             }
         });
     }
+    private void fileMenu(String path,String title,List<String> items,java.util.function.Consumer<Integer> action){
+        if(privatePath(path))a.menu(title,items,action);
+        else a.controlMenu(title,items,action);
+    }
     private void addMenu(String dir){
         if(!project.onDevice())return;
-        a.controlMenu(dir.isEmpty()?a.getString(R.string.ui_add_to_root):a.getString(R.string.ui_add_to)+dir,
-            List.of(a.getString(R.string.ui_import_files),a.getString(R.string.ui_new_folder),a.getString(R.string.ui_new_source_file_or_shader)),i->{
+        fileMenu(dir,dir.isEmpty()?a.getString(R.string.ui_add_to_root):a.getString(R.string.ui_add_to)+dir,
+            List.of(a.getString(R.string.ui_import_files),a.getString(R.string.ui_new_folder),a.getString(R.string.ui_new_source_file_or_shader),a.getString(R.string.skill_document),a.getString(R.string.skill_create),a.getString(R.string.skill_manage)),i->{
                 if(i==0)importer.pick(dir,null);
-                else create(dir,i==1);
+                else if(i==4)a.skillPanel.create();
+                else if(i==5)a.skillPanel.manage();
+                else create(dir,i==1,i==3);
             });
     }
     void options(String path,boolean folder){
@@ -264,7 +274,7 @@ final class FileExplorer {
         if(folder)menu.add(a.getString(R.string.ui_new_or_import_here));
         else menu.add(a.getString(R.string.ui_file_info));
         menu.add(a.getString(R.string.ui_rename_or_move));menu.add(a.getString(R.string.ui_delete_action));
-        a.controlMenu(path,menu,i->{
+        fileMenu(path,path,menu,i->{
             switch(i){
                 case 0 -> {if(folder)addMenu(path);else details(path);}
                 case 1 -> rename(path,folder);
@@ -286,11 +296,12 @@ final class FileExplorer {
             String error=apply.apply(text.getText().toString().trim());
             if(error!=null)text.setError(error);else d.dismiss();
         }));
-        ui.showEditor(d);text.requestFocus();
+        if(privatePath(initial))ui.showPrivateEditor(d);else ui.showEditor(d);
+        text.requestFocus();
     }
     private boolean taken(String path){return project.folders.contains(path)||project.files.containsKey(path);}
-    private void create(String dir,boolean folder){
-        prompt(folder?a.getString(R.string.ui_new_folder):a.getString(R.string.ui_new_source_file_or_shader),join(dir,folder?"assets":"module.cpp"),path->{
+    private void create(String dir,boolean folder,boolean document){
+        prompt(document?a.getString(R.string.skill_document):folder?a.getString(R.string.ui_new_folder):a.getString(R.string.ui_new_source_file_or_shader),join(dir,folder?"assets":document?"README.md":"module.cpp"),path->{
             if(taken(path))return a.getString(R.string.ui_name_already_in_use);
             if(folder?!Project.folderName(path):!Project.deviceFileName(path)||Project.binaryFile(path))
                 return folder?a.getString(R.string.ui_enter_a_valid_folder_name):a.getString(R.string.ui_use_a_file_extension_such_as);
@@ -325,7 +336,8 @@ final class FileExplorer {
     private void remove(String path,boolean folder){
         Project target=project;
         String message=folder?a.getString(R.string.ui_this_deletes_all_nested_files_and):a.getString(R.string.ui_remove_this_file_from_the_current);
-        StudioControls.dialog(a,StudioControls.RISK).setTitle(a.getString(R.string.ui_delete_file_prefix)+path+"？").setMessage(message)
+        var builder=privatePath(path)?new AlertDialog.Builder(a):StudioControls.dialog(a,StudioControls.RISK);
+        builder.setTitle(a.getString(R.string.ui_delete_file_prefix)+path+"？").setMessage(message)
             .setNegativeButton(a.getString(R.string.ui_cancel),null).setPositiveButton(a.getString(R.string.ui_delete),(d,i)->{
                 if(target!=project)return;
                 Project next=a.current().copy();
@@ -368,16 +380,18 @@ final class FileExplorer {
                 extra="   ·   "+bounds.outWidth+" × "+bounds.outHeight;
             }else extra=a.getString(R.string.ui_preview_unavailable);
         }else if(binary)extra=a.getString(R.string.ui_stored_as_raw_bytes);
+        boolean runtimeAsset=binary&&!Project.document(name);
         String symbol="studio::"+Project.assetSymbol(name);
         String info=type+"   ·   "+String.format(Locale.ROOT,"%,d",size)+" B"+extra+"\n"+name+
-            (binary?a.getString(R.string.ui_cpp_asset_name)+symbol:"");
+            (runtimeAsset?a.getString(R.string.ui_cpp_asset_name)+symbol:"");
         TextView body=ui.label(info,14,INK,false);
         body.setSingleLine(false);body.setTextIsSelectable(true);body.setLineSpacing(ui.dp(4),1);
         ui.pad(body,0,10,0,4);box.addView(body);
         ScrollView container=new ScrollView(a);container.addView(box);
-        AlertDialog.Builder d=StudioControls.dialog(a,StudioControls.NORMAL).setTitle(a.fileLabel(name,false)).setView(container).setNegativeButton(a.getString(R.string.ui_close),null);
-        if(binary)d.setPositiveButton(a.getString(R.string.ui_replace_file),(dialog,i)->importer.pick(parent(name),name))
-            .setNeutralButton(a.getString(R.string.ui_copy_asset_name),(dialog,i)->a.getSystemService(ClipboardManager.class)
+        var d=privatePath(name)?new AlertDialog.Builder(a):StudioControls.dialog(a,StudioControls.NORMAL);
+        d.setTitle(a.fileLabel(name,false)).setView(container).setNegativeButton(a.getString(R.string.ui_close),null);
+        if(binary)d.setPositiveButton(a.getString(R.string.ui_replace_file),(dialog,i)->importer.pick(parent(name),name));
+        if(runtimeAsset)d.setNeutralButton(a.getString(R.string.ui_copy_asset_name),(dialog,i)->a.getSystemService(ClipboardManager.class)
                 .setPrimaryClip(ClipData.newPlainText("C++",symbol)));
         AudioPreview clip=audio;
         if(clip!=null)d.setOnDismissListener(dialog->{if(audio==clip)closeAudio();});

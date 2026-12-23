@@ -6,7 +6,10 @@ import java.util.zip.ZipOutputStream;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 /** Only the explicit selections at the time of the tap. Never consult live UI while writing. */
-record AiPackage(String prompt,Project project,String log,Bitmap image) {
+record AiPackage(String prompt,Project project,String log,Bitmap image,String baseRevision) {
+    AiPackage(String prompt,Project project,String log,Bitmap image){
+        this(prompt,project==null?null:project.codeOnly(),log,image,project==null?"":revision(project));
+    }
     static final String CAPTION=SharePrompt.INTRO+"请解压并先读 README.md，按「创作需求.txt」完成修改，按「交付说明.md」选择片段或工程文件（.vkstudio、.json、.zip）。";
     static final String JSON_CAPTION=SharePrompt.INTRO+"请读取附件的 prompt 和开发规范，实现需求，按交付说明选择片段或工程文件（.vkstudio、.json、.zip）。";
     static final int COPY_LIMIT=290000;
@@ -55,7 +58,7 @@ record AiPackage(String prompt,Project project,String log,Bitmap image) {
                 只改少量现有源码时，即使工程很大也优先返回一个可复制的 JSON 代码块或 edits.json。照抄 base。格式示例
                 {"action":"edit","base":"%s","edits":[{"path":"main.cpp","old":"int score=0;","new":"int score=1;"}]}
                 edits 按顺序执行，1 至 64 项。path 相对工程根目录。old 必须是文件中唯一、连续且非空的原文，保留缩进和换行，new 是完整替换内容。不要修改二进制文件。不能精确定位、需要增删文件或改动较多时交付完整工程。
-                """.formatted(revision(project));
+                """.formatted(baseRevision);
         }
         return "按改动范围和最终工程大小选择一种交付方式。"+(preferZip(project)?"当前工程完整交付建议用 ZIP。":"")+"\n"+
             edits+"""

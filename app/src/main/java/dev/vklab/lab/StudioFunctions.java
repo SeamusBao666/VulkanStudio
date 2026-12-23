@@ -18,13 +18,13 @@ public final class StudioFunctions extends AppFunctionService {
     static final String PREFIX="dev.vklab.lab.StudioFunctions#",STATE=PREFIX+"state";
     static String guide(String packageName){
         return SharePrompt.INTRO+"Android AppFunctions · "+packageName+"\n标识前缀 "+PREFIX+
-            "\nstate() · listFiles([offset]) · readFile(path,[offset]) · diagnostics([offset]) · edit(path,old,text)"+
+            "\nstate() · listFiles([offset]) · readFile(path,[offset]) · listSkills([offset]) · readSkill(name,[path],[offset]) 仅用户开放的文档或 Skill · diagnostics([offset]) · edit(path,old,text)"+
             "\n参数为字符串，offset 为从 0 开始的 Long。edit 仅替换唯一匹配，每段最多 1200 字符。"+
             "\nui(action,[target],[text],[value]) 先 ui_list，再按返回的 action 和 target 单次 ui_click、ui_long、ui_input(text)、ui_scroll(value 为 Long 1 或 -1)。"+
             "\ntap(x,y,[endX,endY],[durationMs],[x2,y2],[endX2,endY2]) 单独授权操作运行中的平面视口。参数均为 Long，坐标从左上 0,0 到右下 1000,1000，第二指可选，时长 40 到 5000 毫秒。sent 仅表示已发送，可用 diagnostics 查询游戏日志。"+
             "返回 JSON 字符串，environment 说明开发环境。仅可调用上述接口。Studio 须在前台。按调用方和功能授权，可勾选合并授权四项读取，切后台或更换工程失效，手动模式另确认高风险操作。跨应用须获平台授权。"+AgentLimits.GUIDE;
     }
-    private static final Set<String> FUNCTIONS=Set.of(STATE,PREFIX+"listFiles",PREFIX+"readFile",PREFIX+"diagnostics",PREFIX+"edit",PREFIX+"ui",PREFIX+"tap");
+    private static final Set<String> FUNCTIONS=Set.of(STATE,PREFIX+"listFiles",PREFIX+"readFile",PREFIX+"diagnostics",PREFIX+"edit",PREFIX+"ui",PREFIX+"tap",PREFIX+"listSkills",PREFIX+"readSkill");
     private static final Set<String> READS=Set.of(STATE,PREFIX+"listFiles",PREFIX+"readFile",PREFIX+"diagnostics");
     private record Call(JSONObject action,String title,String detail){}
     private static String string(GenericDocument args,String key)throws Exception{
@@ -40,6 +40,16 @@ public final class StudioFunctions extends AppFunctionService {
         switch(name){
             case "state" -> {
                 command=obj("action","state");title="允许读取工程状态？";detail="工程名、文件名、运行和视口状态，不含源码。";
+            }
+            case "listSkills" -> {
+                command=obj("action","skill_list");title="允许查询 Skill？";detail="仅已选为外置 AI 可读的文档和 Skill 简介。";
+            }
+            case "readSkill" -> {
+                names.remove("name");
+                String key=string(args,"name");
+                command=obj("action","skill_read","name",key);
+                if(names.remove("path"))command.put("path",string(args,"path"));
+                title="允许读取 Skill？";detail="仅用户已开放的正文或参考资料。\n"+key+" · "+command.optString("path");
             }
             case "listFiles" -> {
                 command=obj("action","list");title="允许列出文件？";detail="当前工程的文件名和目录名。";

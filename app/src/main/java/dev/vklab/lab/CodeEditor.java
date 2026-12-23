@@ -90,10 +90,11 @@ final class CodeEditor extends EditText {
         });
     }
 
+    boolean plainText;
     private void syntax() {
         Editable t=getText();
         for (ForegroundColorSpan s:t.getSpans(0,t.length(),ForegroundColorSpan.class)) t.removeSpan(s);
-        if (t.length()>97000) return;
+        if (plainText||t.length()>97000) return;
         Matcher m=TOKEN.matcher(t.toString());
         while (m.find()) {
             int n=1;

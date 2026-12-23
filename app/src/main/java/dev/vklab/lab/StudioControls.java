@@ -164,6 +164,7 @@ final class StudioControls {
         targets.put(generation+"-"+targets.size(),new Target(v,op,name,position(v),checked(v),v instanceof EditText edit?edit.getText().toString():null));
     }
     private void collect(View v,boolean library){
+        if(v==ui.activeTab&&Project.document(a.activePath()))return;
         if(v==ui.undo||v==ui.redo||v==ui.indicator||v==ui.editor||v==ui.console||!shown(v)||targets.size()>=80)return;
         if(exclusions.containsKey(v)&&(!library||exclusions.get(v)!=LIBRARY))return;
         if(v instanceof EditText edit){

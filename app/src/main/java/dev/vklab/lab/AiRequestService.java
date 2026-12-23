@@ -22,7 +22,7 @@ public final class AiRequestService extends Service {
     private static final Handler MAIN=new Handler(Looper.getMainLooper());
 
     record Request(String prompt,Project source,boolean code,String activePath,String state,String log,Bitmap image,ModelProvider.Factory provider,Selection choice,
-                   String modelTitle,String scope,String revision,String conversation){}
+                   String modelTitle,String scope,String revision,String conversation,JSONArray selectedSkills){}
     record Transcript(String prompt,JSONArray previous){}
     record Reply(String message,Project project,String model,String scope,String revision,Exception error,Transcript transcript){
         Reply(String message,Project project,String model,String scope,String revision,Exception error){
@@ -227,7 +227,7 @@ public final class AiRequestService extends Service {
             job.transfer.awaitNetwork();
             job.transfer.stage(Stage.AUTH);
             StudioAi.Result answer=job.ai.ask(input.prompt(),context,
-                AiScreenshot.dataUrl(input.image()),input.choice(),rows);
+                AiScreenshot.dataUrl(input.image()),input.choice(),rows,input.selectedSkills());
             Project project=answer.project()==null?null:StudioAi.restoreFiles(answer.project(),input.source());
             Reply result=new Reply(answer.message(),project,job.ai.modelName()+" · 思考 "+CodexPanel.level(this,input.choice().effort()),
                 input.scope(),input.revision(),null,new Transcript(input.prompt(),rows));

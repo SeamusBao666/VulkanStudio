@@ -60,6 +60,7 @@ final class LocalClang {
             if (!project.onDevice())
                 throw new IOException("请先迁移旧版源码");
             project.check();
+            project=project.buildInputs();
             Path elf = work.resolve("libstudio_user.so");
             resetDirectory();
             Files.createDirectory(sources);

@@ -5,11 +5,11 @@ import java.util.Map;
 final class SharePrompt {
     // Public even before MCP pairing. Keep project details and live device state separate.
     static final String ENVIRONMENT="Android 空白 C++17、Vulkan、OpenXR、PICO Spatial 可按需组合。查 SDK 头文件 studio_input.hpp window_info() poll_motion() viewport。TinyGLTF<tiny_gltf_v3.h> glTF/GLB。studio_files.hpp open_fd，手动授权只读 pick_file，save_file 另存，文件输入输出。AI 运行 input 为空。NDK MediaMuxer。studio_permissions.hpp 相机麦克风仅手动申请，授权共享。";
-    static final String INTRO=ENVIRONMENT+"\n工程入口文件是 main.cpp。按当前渠道授权和设备支持情况查 SDK 头文件、日志和截图。Spatial 由系统渲染。内置 TinyGLTF 3.0.1。隔离控制台可能无法使用编码器。按权限读回检查产物，勿外传。\n";
+    static final String INTRO=ENVIRONMENT+"\n"+ProjectSkills.GUIDE+"\n工程入口文件是 main.cpp。按当前渠道授权和设备支持情况查 SDK 头文件、日志和截图。Spatial 由系统渲染。内置 TinyGLTF 3.0.1。隔离控制台可能无法使用编码器。按权限读回检查产物，勿外传。\n";
     private static final String DEVELOPMENT="""
         文件输入输出与工程附件分开。系统选择器仅手动前台运行可用。pick_file(mime)、pick_files(mime)、pick_folder() 返回 document_result，成功后 .file 是本次 picked/ 下的文件或目录，失败检查 .cancelled() 和 .error。先关闭 output 中的文件再 save_file(path) 或 save_folder(path)。逐帧界面只发一次 request_file/request_files/request_folder/request_save/request_save_folder，保存请求对象，poll() 为真后 wait() 取结果。AI 试跑只验证 output 和日志。由用户手动导入和运行，目录保留顶层名称。用 std::filesystem::recursive_directory_iterator(studio::files::input()) 列出原件副本，路径只用相对段，禁用 ..、绝对路径和 URI。支持 fstream、fopen、create_directories、file_size、read_bytes(path)、write_bytes(path,data,size) 和 read_text/write_text。SDK 回调用 open_fd(path,flags)，结束封装后 close。工程用 <android/bitmap.h>、<android/imagedecoder.h>、<media/NdkMediaCodec.h>、<media/NdkMediaMuxer.h>，按需链接 jnigraphics、mediandk。自行做 Vulkan 回读、编码和格式校验，结束前关闭文件，输出摘要，勿打印隐私。不要替用户点击授权或分享，不要将本地输入或产物附在工程中。
         glTF 2.0 使用 <tiny_gltf_v3.h>，已按需静态链接，不要定义实现宏。可直接用 tinygltf3::Model、tinygltf3::ErrorStack 和 tinygltf3::parse(model,errors,bytes,size) 读自包含的 glTF/GLB。用 tg3_write_to_memory 写出，tg3_write_free 释放。外部引用由工程提供资源回调，不自动访问本地目录。
-        根目录必须有 main.cpp。相对路径以 / 分隔，最多 32 层目录，路径最长 200，每段最长 64，建议用英文、数字、下划线、点、短横线，不能以点或短横线开头或含连续两点。自定义头文件请避开 SDK 保留的 studio.hpp 和 studio_ 前缀。最多 4096 个文件，源码合计 16 MiB。
+        根目录必须有 main.cpp。相对路径以 / 分隔，最多 32 层目录，路径最长 200，每段最长 64，建议用英文、数字、下划线、点、短横线，不能以点或短横线开头或含连续两点，只有根目录 .agents/skills/ 例外。文档和技能不参与编译。自定义头文件请避开 SDK 保留的 studio.hpp 和 studio_ 前缀。最多 4096 个文件，源码合计 16 MiB。
         控制台入口 int main()，支持 stdout、stderr 和运行前填写的 stdin（16 KiB，末尾 EOF）。使用平面窗口的工程直接用 C++ 调用 Vulkan，提供一个平面入口 extern "C" int studio_main(ANativeWindow* window)，先定义 VK_USE_PLATFORM_ANDROID_KHR 再包含 <android/native_window.h> 和 <vulkan/vulkan.h>。窗口归宿主所有，仅在调用期间有效。自己创建并销毁 instance、Android surface、device、swapchain、pipeline、command buffer 和同步对象，提交并呈现。自行检查驱动特性与扩展、处理窗口尺寸变化和返回值，按 Vulkan 1.1 基线设计。不要依赖 PC 窗口库或未随 Studio 提供的 SDK。前台运行无固定时限。交互程序由用户点停止，短程序完成后正常返回。持续绘制时请包含 studio_input.hpp 或 studio_assets.hpp，每帧读取 studio::target_fps()（正整数，单位 FPS），使用单调时钟按绝对时间等待下一帧，避免空转。禁止读写本地其他文件、联网、启动进程或访问隐私数据。
         C++17，手机内 Clang 与 LLD，NDK API 35，支持 .cpp .cc .cxx 多文件编译和 .h .hh .hpp，链接 libc++、vulkan、android、log、nativewindow、aaudio、m、dl、c。GLSL 450 独立文件 .vert .frag .comp，shaderc 编译到 SPIR-V。引用自动生成的 "studio_assets.hpp"，资源符号在 studio 命名空间，路径中的 /、点、空格和短横线变下划线，汉字转为 u 加小写十六进制码点，数字开头加 asset_ 前缀，符号不可冲突。例 main.vert 对应 studio::main_vert（uint32_t 数组，sizeof 得到字节数）。texture.png 对应 studio::texture_png（RGBA8 字节数组）与 studio::texture_png_width、studio::texture_png_height。PNG 或 JPEG 原始字节使用标准 Base64、不含 data URI，大图片优先使用 ZIP。没办法提供有效图片时用 C++ 生成纹理。支持 .glb .gltf .bin .ktx .ktx2，ZIP 中保留原文件，JSON 中用原始字节标准 Base64 编码，含 .gltf。大型资源自动按需映射，仍可使用 sizeof。assets/box.glb 对应 studio::assets_box_glb 原始 unsigned char 数组，解析由工程完成。每帧检查 studio::window_size() 的 width、height 像素，改变时或遇到 OUT_OF_DATE / SUBOPTIMAL 时安全重建交换链及相关资源，尺寸为零时等待。呈现成功或 SUBOPTIMAL 后可调用 studio::frame_presented() 统计提交 FPS。
         用户明确要求采集时才使用 <studio_permissions.hpp>。前台手动运行的图形工程可在用户操作后调用 studio::request_permission(studio::permission::microphone 或 camera)，EINPROGRESS 时继续渲染并用 check_permission 轮询，返回 0 才尝试 AAudio 输入或 NDK Camera2，拒绝时保留其他功能。Android 按应用共享授权，隔离控制台不支持，自动运行不得申请。不要代替用户确认或外发采集内容。
@@ -43,7 +43,9 @@ final class SharePrompt {
     }
     static String make(Project p,boolean current,String active){
         if(!current)return RULES+"未提供当前工程。新建请用 cpp 返回完整工程，不要用 edit。\n"+source(p,false);
-        if(!p.onDevice())return RULES+source(p,true);
+        if(!p.onDevice())return RULES+source(p.codeOnly(),true);
+        boolean protectedFiles=p.hasDocuments();
+        p=p.codeOnly();
         var data=p.context(true);
         var files=data.optJSONObject("files");
         var order=new java.util.LinkedHashSet<String>();
@@ -58,7 +60,7 @@ final class SharePrompt {
             if(length<=room){room-=length;continue;}
             files.remove(path);omitted.put(path);
         }
-        if(omitted.length()>0)try{data.put("omitted",omitted);}
+        if(protectedFiles||omitted.length()>0)try{data.put("omitted",omitted);}
         catch(org.json.JSONException e){throw new AssertionError(e);}
         return RULES+"\nassets 仅列资源路径，omitted 仅列未附带的源码路径。编辑时自动保留这些文件。"+
             "修改当前工程请用 edit，只引用 files 中的源码。缺少需要的文件时请用户打开该文件再提问。\n当前工程\n"+data+"\n";

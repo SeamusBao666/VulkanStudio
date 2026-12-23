@@ -187,6 +187,18 @@ class AgentTests(unittest.TestCase):
         for secret in (link["key"], "B"*43):
             self.assertNotIn(secret, output + stderr.getvalue())
 
+    def test_skills_stay_read_only(self):
+        for topic, args, expected in (("skills", {}, "skill_list"),
+                                     ("skill", {"name": "check", "path": "references/a.md", "offset": 42}, "skill_read")):
+            op, body = agent.inspection({"topic": topic, **args}, {})
+            self.assertEqual(op, "skills")
+            query = agent.dispatch(lambda op, data: json.loads(data["command"]), op, body)
+            self.assertEqual(query, {"action": expected, **args})
+        for bad in ({"topic": "skills", "action": "run"}, {"topic": "skill", "offset": 1},
+                    {"topic": "skill", "name": "check", "offset": True}, {"topic": "skills", "path": "leak"}):
+            with self.assertRaises(ValueError):
+                agent.inspection(bad, {})
+
     def test_compact_inspect_never_forwards_actions(self):
         for args in ({"topic": "operate"}, {"topic": "stop"}, {"topic": "run"},
                      {"topic": "actions", "command": {}}, {"topic": "schema", "action": "private"},
@@ -573,6 +585,13 @@ class JVMTests(unittest.TestCase):
                 single = await client.call_tool("inspect", {"topic": "schema", "action": "state"})
                 self.assertIn("action", json.loads(single.content[0].text)["properties"])
                 self.assertFalse((await client.call_tool("inspect", {"topic": "status"})).isError)
+                for topic, params in (("skills", {}), ("skill", {"name": "check", "path": "references/guide.md", "offset": 8})):
+                    result = await client.call_tool("inspect", {"topic": topic, **params})
+                    self.assertFalse(result.isError)
+                    reply = json.loads(result.content[0].text)
+                    self.assertEqual(reply["op"], "skills")
+                    query = json.loads(reply["body"]["command"])
+                    self.assertEqual(query, {"action": "skill_list" if topic == "skills" else "skill_read", **params})
                 proof = await client.call_tool("pairing", {})
                 self.assertFalse(proof.isError)
                 self.assertRegex(proof.content[0].text, r"核对码 [0-9]{6}")

@@ -72,7 +72,7 @@ final class AiExchangeDialog {
     void close(){dialog.dismiss();}
     void imageChanged(){
         if(!dialog.isShowing()||screenshot==null||selection.image()==screenshot.selected())return;
-        selection=new AiPackage(selection.prompt(),selection.project(),selection.log(),screenshot.selected());
+        selection=new AiPackage(selection.prompt(),selection.project(),selection.log(),screenshot.selected(),selection.baseRevision());
         select(format);
     }
     private void line(String text,int color){

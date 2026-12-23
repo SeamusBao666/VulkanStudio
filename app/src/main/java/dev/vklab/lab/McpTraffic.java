@@ -28,7 +28,7 @@ final class McpTraffic {
             }
             case "lifecycle" -> "pairing";
             case "catalog" -> "工具列表";
-            case "project","request","screenshot","diagnostics","status","stop","import" -> op;
+            case "skills","project","request","screenshot","diagnostics","status","stop","import" -> op;
             default -> "MCP";
         };
         var call=new Call(tool);

@@ -956,4 +956,15 @@
     <string name="cannot_query">无法读取 %1$s 设备</string>
     <string name="query_support">正在查询 %1$s 能力…</string>
     <string name="copy_report">复制报告</string>
+    <string name="skill_document">新建 Markdown 文档</string>
+    <string name="skill_create">新建 Skill</string>
+    <string name="skill_manage">Skill 与文档</string>
+    <string name="skill_auto">Agent 按需匹配</string>
+    <string name="skill_share">分享 Skill</string>
+    <string name="skill_keep">保留本地文档？</string>
+    <string name="skill_keep_note">收到的工程缺少部分文档或 Skill。导入 AI 回复可以保留缺失文件，打开独立工程请选择原样导入，避免复制私有资料。</string>
+    <string name="skill_original">原样导入</string>
+    <string name="skill_merge">保留缺失文件</string>
+    <string name="skill_full_export">完整工程包含全部文档和 Skill，包括未启用的内容。</string>
+    <string name="skill_compat">兼容导出 · 不含文档和 Skill</string>
 </resources>

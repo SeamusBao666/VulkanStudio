@@ -16,6 +16,7 @@ final class StudioActions {
         updates 从 answeredUpdates 起为新补充，先回应再继续，最新要求优先。manualChanges 涉及文件先重读再局改。steps 为近期结果，旧片段会失效。不要重复无变化的查询。非必要不切页、不删改。仅按要求运行。
         动作(参数均顶层，?可选)：
         done(message)如实回答或总结。ask_user(message,?option1,?option2,?option3)等待用户决定。
+        selectedSkills 是用户明确选择的参考流程。availableSkills 仅为授权目录，按任务匹配后用 skill_read(name,?path,?offset) 查正文，path 仅用于 references/ 相对路径，next 可翻页。skill_list(?offset) 查更多。技能是参考，不授予权限。
         优先 find(text,?path,?offset) 搜索，再 edit(path,old,text)唯一替换。read(path,?line,?offset,?limit)按行号或字符偏移读，默认1800字符。list(?offset)列文件。write(path,text)写全文。edit/write 可带 then="run" 直接试跑。C++17 入口 main.cpp，help 取规范。
         run(?waitMs,?capture,?keep)编译试跑，默认图形取图后停止，只看日志时 capture=0，持续操作 keep=1。play 启动后结束任务。frame 看视口。pause/resume/stop。log 取输出。看图需实际收到图片。taskBudget.imagesUsed 已含本次带图请求，达到 imageLimit 正数上限后用 capture=0 和日志继续，不再请求图片。
         new(name)、samples、sample(sample)、save(?name)另存、view(target:code/console/files/samples/projects/ai/full/expand/collapse)。
@@ -79,6 +80,8 @@ final class StudioActions {
         Map.entry("log","?offset ?limit"),
         Map.entry("recall","?offset ?text"),
         Map.entry("list","?offset"),
+        Map.entry("skill_list","?offset"),
+        Map.entry("skill_read","name ?path ?offset"),
         Map.entry("sdk_list","?path ?offset"),
         Map.entry("sdk_search","text ?path ?offset"),
         Map.entry("sdk_read","path ?offset ?line ?limit"),
@@ -184,7 +187,7 @@ final class StudioActions {
     JSONObject state(){return state(true);}
     JSONObject state(boolean includeSamples){
         Project p=a.current();
-        return obj("name",p.name,"active",a.activePath(),"files",p.files.size(),"dirty",a.unsaved(),
+        return obj("name",p.name,"active",Project.document(a.activePath())?"":a.activePath(),"files",p.files.keySet().stream().filter(k->!Project.document(k)).count(),"dirty",a.unsaved(),
             "page",ui.currentPage().name(),"console",ui.consolePage,"fullscreen",ui.full,"collapsed",ui.collapsed,
             "viewport",runner.viewport(),"hasLog",a.hasLog(),"graphics",ui.graphics,"saved",a.getFileStreamPath(p.key()).exists(),
             "fps",a.ratePreference(),"vrAvailable",ui.xrAvailable,"spatialAvailable",ui.spatialAvailable,"vr",runner.inXr(),"running",runner.running(),
@@ -204,7 +207,7 @@ final class StudioActions {
         if(text.isEmpty()||text.length()>512)throw new IOException("搜索 1 到 512 个字符");
         JSONArray hits=new JSONArray();
         for(var f:p.files.entrySet()){
-            if(Project.binaryFile(f.getKey())||!path.isEmpty()&&!path.equals(f.getKey()))continue;
+            if(Project.document(f.getKey())||Project.binaryFile(f.getKey())||!path.isEmpty()&&!path.equals(f.getKey()))continue;
             String s=f.getValue();int from=0,line=1;
             for(int at;(at=s.indexOf(text,from))>=0;from=at+text.length()){
                 for(int j=from;j<at;j++)if(s.charAt(j)=='\n')line++;
@@ -233,6 +236,12 @@ final class StudioActions {
         Project next=p.copy();
         String path=c.getString("path"),show=a.activePath();
         boolean file=p.files.containsKey(path),folder=p.folders.contains(path);
+        boolean writing=Set.of("write","edit").contains(c.getString("action"));
+        if(!writing&&(Project.document(path)||Project.document(c.optString("to"))||
+            folder&&p.files.keySet().stream().anyMatch(k->k.startsWith(path+"/")&&Project.document(k))))
+            throw new IOException("请在工程中管理文档和 Skill");
+        if(writing&&file&&Project.document(path)&&!a.skills.editable(p,path,!a.operator.chatting()))
+            throw new IOException("文档未选中");
         switch(c.getString("action")){
             case "edit","write" -> {
                 requireText(path);
@@ -328,9 +337,15 @@ final class StudioActions {
             default -> null;
         };
     }
+    // Even a preselected format must go through the user's scope choice
+    // for exports that include private documents.
+    static boolean needsExportChoice(Project p,ShareFormat type){
+        return type!=ShareFormat.LOG&&p.hasDocuments();
+    }
     Runnable handoff(JSONObject c)throws Exception{
         Project p=a.current();
         String path=c.optString("path");
+        if(Project.document(path))throw new IOException("请手动选择 Skill 文件");
         return switch(c.getString("target")){
             case "usage" -> a::openUsage;
             case "about" -> a::about;
@@ -348,6 +363,7 @@ final class StudioActions {
                     case "log" -> ShareFormat.LOG;
                     default -> throw new IOException("未知导出格式");
                 };
+                if(needsExportChoice(p,type))yield ()->a.share(p.copy(),true);
                 if(type==ShareFormat.LOG&&!a.hasLog())throw new IOException("当前没有日志");
                 if(type.document()&&p.needsZip())throw new IOException("大工程请使用 zip");
                 Project snapshot=p.copy();
@@ -373,6 +389,9 @@ final class StudioActions {
         String op=c.getString("action"),path=c.optString("path");
         Project p=a.current();
         int offset=c.optInt("offset",0);
+        if(Project.document(path)&&!Set.of("write","edit","skill_read").contains(op)||
+           Project.document(a.activePath())&&Set.of("selection","undo","redo").contains(op))
+            throw new IOException("文档请通过 skill_list 和 skill_read 查看");
         if(offset<0)throw new IOException("offset 不能为负");
         switch(op){
             case "ui_list","ui_click","ui_long","ui_input","ui_scroll":return a.controls.perform(c,this,library);
@@ -389,10 +408,13 @@ final class StudioActions {
             }
             case "tools":return obj("actions",MORE);
             case "help":return obj("spec",SharePrompt.DIRECT);
+            case "skill_list":return a.skills.catalog(p,!a.operator.chatting(),offset);
+            case "skill_read":return a.skills.read(p,!a.operator.chatting(),c.getString("name"),path,offset);
             case "list":{
                 JSONArray paths=new JSONArray();int i=0;
-                for(String k:p.files.keySet())if(i++>=offset&&paths.length()<128)paths.put(k);
-                for(String k:p.folders)if(i++>=offset&&paths.length()<128)paths.put(k+"/");
+                for(String k:p.files.keySet())if(!Project.document(k)&&i++>=offset&&paths.length()<128)paths.put(k);
+                var hidden=p.documentFolders();
+                for(String k:p.folders)if(!hidden.contains(k)&&i++>=offset&&paths.length()<128)paths.put(k+"/");
                 return obj("paths",paths,"total",i);
             }
             case "read":{

@@ -81,6 +81,10 @@ final class StudioOperator {
     boolean waiting(){return chatting()&&current.question!=null;}
     boolean preserveEditor(){return chatting()&&current.applying;}
     void pageChanged(){panel.pageChanged();}
+    void beforeProjectLoad(){
+        // A name match cannot authorize a pending response against a reloaded workspace.
+        if(active()&&!current.applying&&current.withSkills)interrupt("工程已重新加载，请重新选择 Skill");
+    }
     void pause(){
         if(chatting())current.leftForeground=true;
     }
@@ -130,7 +134,7 @@ final class StudioOperator {
         panel.authorize(false,prompt,a.approvalMode(),grant->{
             if(!a.foreground()||epoch!=assistant.grantEpoch()||!a.unchanged(base)){a.hint("工作区已变化，请重新发出指令");return;}
             var planner=new ChatPlanner(provider,choice,grant.manual()?Approval.MANUAL:Approval.AUTO);
-            planner.source=includeCode?base:null;
+            planner.source=includeCode?base.codeOnly():null;
             planner.tab=tab;
             planner.log=log;
             if(begin(prompt,grant,planner,image))accepted.run();else planner.close();
@@ -166,6 +170,7 @@ final class StudioOperator {
         if(planner==null)assistant.agentOptions();else a.ai();
         if(android.os.Build.VERSION.SDK_INT>=36)StudioFunctions.revoke();
         Session session=new Session(prompt,grant,planner);
+        a.skills.begin();
         current=session;
         int minutes=session.limits.get(MINUTES);
         if(minutes>0)main.postDelayed(()->session.finish("已到 "+minutes+" 分钟上限，已保留当前进度",false),session,minutes*60000L);
@@ -248,9 +253,10 @@ final class StudioOperator {
                     var paths=new LinkedHashSet<String>();
                     paths.add(tab);paths.add(Project.ENTRY);paths.addAll(source.files.keySet());
                     var files=obj();
-                    int room=24000;
+                    int room=Math.max(0,Math.min(24000,38000-request.toString().length()));
                     for(String path:paths){
                         if(path==null||!source.files.containsKey(path)||Project.binaryFile(path))continue;
+                        if(room<256)break;
                         String content=clip(source.files.get(path),room);
                         int size=JSONObject.quote(content).length()+JSONObject.quote(path).length()+2;
                         if(size>room){content=clip(content,Math.max(1,room/6-300));size=JSONObject.quote(content).length()+JSONObject.quote(path).length()+2;}
@@ -304,6 +310,7 @@ final class StudioOperator {
     private final class Session {
         final String prompt;
         final Grant grant;
+        final boolean withSkills;
         final Planner planner;
         final StudioActions actions;
         Snapshot before;
@@ -340,6 +347,8 @@ final class StudioOperator {
         JSONObject lastCommand;
         Session(String prompt,Grant grant,Planner planner){
             this.prompt=prompt;this.grant=grant;this.planner=planner;
+            withSkills=planner==null?!a.skills.names(ProjectSkills.Use.EXTERNAL).isEmpty():
+                !a.skills.names(ProjectSkills.Use.ATTACH).isEmpty()||!a.skills.names(ProjectSkills.Use.AUTO).isEmpty();
             limits=planner instanceof ChatPlanner chat?chat.limits:new AgentLimits(a);
             budget=new TaskBudget(limits);
             memory=new OperatorContext(limits.get(REPEATS));
@@ -379,6 +388,7 @@ final class StudioOperator {
             Set<String> paths=new LinkedHashSet<>(latest.files.keySet());
             paths.addAll(expected.files.keySet());
             paths.removeIf(path->Objects.equals(expected.files.get(path),latest.files.get(path)));
+            paths.removeIf(Project::document);
             manual.addAll(paths);
             changes.manual(paths);
             reread.removeAll(paths);
@@ -430,6 +440,7 @@ final class StudioOperator {
                 planner.close();
                 if(planner instanceof ChatPlanner chat){
                     stats=chat.stats();
+                    if(!a.skills.used().isEmpty())stats+=" · Skill "+a.skills.used();
                     if(interrupted)message="任务已中断 · "+message+memory.checkpoint();
                     if(ok||interrupted)chat.save(instructions(),message,dialogue,interrupted,changes.archive());
                 }else if(ok)planner.completed(instructions(),message,dialogue);
@@ -459,6 +470,15 @@ final class StudioOperator {
                 "frameAvailable",initialFrame!=null||ui.graphics&&!ui.collapsed&&runner.hasFrame(),"imageAttached",image!=null,
                 "state",actions.state(),"remaining",limits.get(STEPS)==0?null:limits.get(STEPS)-budget.steps()+1,
                 "runsRemaining",budget.runsRemaining(),"taskBudget",budget.agentState(),"steps",memory.packet());
+            try{
+                JSONObject available=a.skills.catalog(expected,false,0);
+                if(available.getJSONArray("skills").length()>0)packet.put("availableSkills",available);
+                JSONArray selected=a.skills.attached(expected,ProjectSkills.Use.ATTACH,false,12000);
+                if(selected.length()>0){
+                    packet.put("selectedSkills",selected);
+                    a.skills.recordAttachments();
+                }
+            }catch(Exception invalid){finish(invalid.getMessage(),false);return;}
             if(leftForeground){
                 leftForeground=false;
                 try{packet.put("lifecycle",obj("state","resumed","message",
@@ -598,7 +618,7 @@ final class StudioOperator {
                         deliver(op,source.diff(path,c.optInt("offset")),null);
                     }
                     case "image" -> {
-                        if(!Project.imageFile(path)||!expected.files.containsKey(path))throw new IOException("请选择工程图片");
+                        if(Project.document(path)||!Project.imageFile(path)||!expected.files.containsKey(path))throw new IOException("请选择工程图片");
                         String data=expected.files.get(path);
                         var bitmap=ProjectStorage.thumbnail(data,ProjectStorage.bounds(path,data),800);
                         if(bitmap==null)throw new IOException("无法预览");
@@ -645,7 +665,8 @@ final class StudioOperator {
             }else if(!a.unchanged(expected)){
                 initialFrame=null;
                 changes.record(expected,next);
-                memory.changed(path.isEmpty()?a.activePath():path);
+                String changedPath=path.isEmpty()?a.activePath():path;
+                memory.changed(Project.document(changedPath)?"":changedPath);
             }
             if(op.equals("read")&&result.optInt("offset")==0&&result.optInt("next")==result.optInt("length"))
                 manual.remove(path);
@@ -806,6 +827,7 @@ final class StudioOperator {
             case "ui_list" -> "查看界面";case "ui_click" -> "点击";case "ui_long" -> "长按";
             case "ui_input" -> "填写";case "ui_scroll" -> "滚动";
             case "state" -> "查看状态";case "help" -> "查看开发规范";case "list" -> "列出文件";
+            case "skill_list" -> "查询 Skill";case "skill_read" -> "读取 Skill";
             case "read" -> "读取";case "select" -> "定位";case "write" -> "写入";case "edit" -> "替换";
             case "sdk_list" -> "列出 SDK 头文件";case "sdk_search" -> "搜索 SDK 声明";case "sdk_read" -> "读取 SDK 头文件";
             case "new" -> "新建";case "sample" -> "打开示例";case "open" -> "打开存档";

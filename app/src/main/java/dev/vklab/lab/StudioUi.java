@@ -637,6 +637,7 @@ final class StudioUi {
             thumbnail.setImageResource(R.drawable.ic_studio);
             int stages=0,images=0,clips=0;
             for(String path:p.files.keySet()){
+                if(Project.document(path))continue;
                 if(Project.imageFile(path)){
                     if(images++==0){
                         String value=p.files.get(path);

@@ -26,6 +26,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 /** Run on a disposable emulator only. Never sign in or access an external provider during checks. */
 public final class StudioAiChecks extends Instrumentation {
     private String runtime;
+    private boolean skillsOnly;
     private boolean chat,preview,slowChat,speechOnly,editorOnly,capabilitiesOnly,confirmationOnly,operatorOnly;
     private boolean settingsOnly,viewportOnly,exercise,glbOnly,largeOnly,treeOnly,windowOnly,framesOnly,layoutOnly,audioOnly;
     private int largeMiB,wifiPort;
@@ -35,6 +36,7 @@ public final class StudioAiChecks extends Instrumentation {
         super.onCreate(extras);
         String mode=extras==null?null:extras.getString("exercise");
         if(mode!=null&&mode.startsWith("runtime-"))runtime=mode;
+        skillsOnly="skills".equals(mode);
         gltfSdk="gltf-sdk".equals(mode);
         if(mode!=null&&Set.of("spatial","spatial-single","spatial-double","spatial-close","spatial-sdk","spatial-ui","spatial-xr",
             "spatial-console","spatial-mixed","spatial-vr","spatial-fallback","spatial-phone","spatial-phone-loader","spatial-centers").contains(mode))spatialExercise=mode;
@@ -272,6 +274,12 @@ public final class StudioAiChecks extends Instrumentation {
         Bundle status=new Bundle();
         try{
             Context ctx=getTargetContext();
+            if(skillsOnly){
+                SkillChecks.run(this,ctx);
+                AiPackageChecks.run(treeFixture());
+                status.putString("skills","PASS · YAML, isolation, archive round trips, preview, MCP, C++ console");
+                finish(Activity.RESULT_OK,status);return;
+            }
             if(settingsOnly){
                 new CommonSettingsChecks(this).run(ctx);
                 status.putString("settings","PASS · task counters, general settings, navigation, rotation, four model catalogs, OpenAI access");
@@ -445,6 +453,7 @@ public final class StudioAiChecks extends Instrumentation {
             finish(Activity.RESULT_OK,status);
         }catch(Throwable e){
             status.putString("failure",e.toString());
+            if(skillsOnly)status.putString("location",Arrays.stream(e.getStackTrace()).limit(5).toList().toString());
             if(providers)status.putString("location",Arrays.stream(e.getStackTrace()).filter(f->f.getClassName().contains("ApiChecks")).limit(3).toList().toString());
             finish(Activity.RESULT_CANCELED,status);
         }
@@ -3017,7 +3026,7 @@ public final class StudioAiChecks extends Instrumentation {
                 check(base.contentEquals(editor.getText()),"diff destroyed undo");
                 check(a.save(),"save baseline");
                 ui.activeTab.performClick();
-                check(ui.diff.active()&&((TextView)uncheckedField(ui.diff,"status")).getText().toString().contains("没有未保存"),"clean state");
+                check(ui.diff.active()&&((TextView)uncheckedField(ui.diff,"status")).getText().toString().contains(a.getString(R.string.ui_no_unsaved_changes)),"clean state");
                 a.openConsole();ui.activeTab.performClick();
                 check(!ui.consolePage&&!ui.diff.active()&&editor.isShown(),"console to editor");
             });
@@ -3105,7 +3114,7 @@ public final class StudioAiChecks extends Instrumentation {
             check(!ui.full&&ui.workspace.isShown(),"console project hidden by former fullscreen");
             Project modified=a.current().copy();
             modified.files.put("helper.hpp","");
-            check(a.modify(modified,Project.ENTRY)&&"输入 •".contentEquals(ui.stdin.getText()),
+            check(a.modify(modified,Project.ENTRY)&&a.getString(R.string.ui_input_present).contentEquals(ui.stdin.getText()),
                 "file operations should not hide existing stdin");
         });
         Project nearLimit=new Project("Editor limit","cpp",Map.of("main.cpp","abc",

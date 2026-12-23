@@ -42,7 +42,7 @@ public final class LocalBridge implements AutoCloseable {
 
     private static final int MAX_REQUEST = 2 << 20;
     private static final int MAX_HEADER = 8192;
-    private static final Set<String> OPS = Set.of("lifecycle","catalog","status","request","project","diagnostics","screenshot","import","stop","operate");
+    private static final Set<String> OPS = Set.of("lifecycle","catalog","status","request","project","diagnostics","screenshot","import","stop","operate","skills");
     private static final Set<String> RUN_FIELDS = Set.of("name","mode","files");
     private final Handler main;
     private final Controller controller;
@@ -356,7 +356,7 @@ public final class LocalBridge implements AutoCloseable {
                         return;
                     }
                     if (!OPS.contains(r.op)) throw new Problem(404, "未知操作");
-                    boolean post = r.op.equals("import") || r.op.equals("stop") || r.op.equals("operate");
+                    boolean post = r.op.equals("import") || r.op.equals("stop") || r.op.equals("operate") || r.op.equals("skills");
                     if (!r.method.equals(post ? "POST" : "GET")) throw new Problem(405, "请求方法不符");
                     if (!post && r.length != 0) throw invalid();
                     JSONObject body = new JSONObject();
@@ -450,7 +450,7 @@ public final class LocalBridge implements AutoCloseable {
             if (!calls.take()) throw new Problem(429, "请求过于频繁");
             if (!OPS.contains(op)) throw new Problem(404, "未知操作");
             boolean run = op.equals("import"), capture = op.equals("screenshot");
-            if(op.equals("operate")){
+            if(op.equals("operate")||op.equals("skills")){
                 if(body.length()!=1||!(body.opt("command") instanceof String))throw invalid();
             }else if (run) {
                 if(body.has("command"))throw invalid();

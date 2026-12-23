@@ -113,7 +113,11 @@ final class CodeSearch {
             pane.setLayoutParams(new LinearLayout.LayoutParams(side?0:ui.match,side?ui.wrap:ui.dp(260),1));
             panel.post(panel::requestLayout);
         });
-        dialog=StudioControls.dialog(a,StudioControls.NORMAL).setView(panel).setNegativeButton(a.getString(R.string.ui_close),null)
+        // A result can contain a literal excerpt of an unselected document. Keep
+        // the user's full search local; automated search uses StudioActions.find.
+        var builder=source.hasDocuments()?
+            new AlertDialog.Builder(a):StudioControls.dialog(a,StudioControls.NORMAL);
+        dialog=builder.setView(panel).setNegativeButton(a.getString(R.string.ui_close),null)
             .setPositiveButton(a.getString(R.string.ui_next),null).create();
         dialog.setOnDismissListener(d->revision++);
         query.addTextChangedListener(new TextWatcher(){

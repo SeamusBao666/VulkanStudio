@@ -22,6 +22,7 @@ configurations { openxrSdk }
 def xrLoader = project.hasProperty("openxrAar") ? files(project.property("openxrAar")) :
     'org.khronos.openxr:openxr_loader_for_android:1.1.65@aar'
 dependencies {
+    implementation 'org.yaml:snakeyaml:2.7'
     implementation xrLoader
     openxrSdk xrLoader
 }
@@ -55,8 +56,8 @@ android {
         minSdk 34
         targetSdk 36
         testInstrumentationRunner "dev.vklab.lab.StudioAiChecks"
-        versionCode 55
-        versionName '0.17.7-preview'
+        versionCode 56
+        versionName '0.18.0-preview'
         ndk { abiFilters 'arm64-v8a', 'x86_64' }
         externalNativeBuild {
             cmake { arguments '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', '-DANDROID_STL=c++_static' }
@@ -140,7 +141,7 @@ def copyLessons = tasks.register('copyLessons', Sync) {
             filter { line -> line.contains('\tspatial') ? null : line }
         }
     }
-    from(rootProject.file('licenses')) { include 'shaderc-ndk.txt','LLVM.txt','libcxx*.txt','compiler-rt.txt','OpenXR.txt','TinyGLTF.txt'; into 'licenses' }
+    from(rootProject.file('licenses')) { include 'shaderc-ndk.txt','LLVM.txt','libcxx*.txt','compiler-rt.txt','OpenXR.txt','TinyGLTF.txt','SnakeYAML.txt'; into 'licenses' }
     into layout.buildDirectory.dir('generated/lessons')
 }
 // Pass the same generated root used by the asset sets and extractOpenXR, including

@@ -192,7 +192,7 @@ final class Assistant {
         requestEditor.setOnDismissListener(d->{if(d==requestEditor)requestEditor=null;});
         ui.showPrivateEditor(requestEditor);
     }
-    private JSONObject project(){Project p=a.current();return p.needsZip()?p.context(true):p.shareData();}
+    private JSONObject project(){Project p=a.current().codeOnly();return p.needsZip()?p.context(true):p.shareData();}
     private JSONObject request(){
         return obj("requestId",session.requestId,"prompt",session.prompt,"mode","cpp","projectName",a.current().name,
             "language","C++17","api",SharePrompt.DIRECT,"state",a.status());
@@ -406,6 +406,7 @@ final class Assistant {
         if(requestEditor!=null){requestEditor.dismiss();requestEditor=null;}
     }
     void close(){
+        a.skills.revoke(ProjectSkills.Use.EXTERNAL);
         epoch++;
         if(a.operator!=null&&a.operator.remote())a.operator.interrupt(a.getString(R.string.ui_connection_closed));
         dismissLinkDialogs();
@@ -432,6 +433,17 @@ final class Assistant {
             case "request" -> reply.json(request());
             case "diagnostics" -> reply.json(a.report());
             case "project" -> reply.json(project());
+            case "skills" -> {
+                try{
+                    JSONObject query=StudioActions.parse(body.getString("command"));
+                    int offset=query.optInt("offset");
+                    switch(query.getString("action")){
+                        case "skill_list" -> reply.json(a.skills.catalog(a.current(),true,offset));
+                        case "skill_read" -> reply.json(a.skills.read(a.current(),true,query.getString("name"),query.optString("path"),offset));
+                        default -> reply.error("只允许读取 Skill");
+                    }
+                }catch(Exception denied){reply.error("请在工程 Skills 中选择允许外置 AI 读取的内容，并核对参数");}
+            }
             case "screenshot" -> {
                 int started=epoch;
                 a.capture(b->{
