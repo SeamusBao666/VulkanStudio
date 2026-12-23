@@ -143,15 +143,18 @@ def copyLessons = tasks.register('copyLessons', Sync) {
     from(rootProject.file('licenses')) { include 'shaderc-ndk.txt','LLVM.txt','libcxx*.txt','compiler-rt.txt','OpenXR.txt','TinyGLTF.txt'; into 'licenses' }
     into layout.buildDirectory.dir('generated/lessons')
 }
+// Pass the same generated root used by the asset sets and extractOpenXR, including
+// for builds that override layout.buildDirectory.
+def generatedRoot = layout.buildDirectory.dir('generated')
 def courses = tasks.register('courses', Exec) {
     workingDir rootDir
     inputs.files(rootProject.file('tools/native_lessons.py'),rootProject.file('native/Course/main.cpp'))
-    outputs.dir layout.buildDirectory.dir('generated/courses')
-    commandLine 'python','-B','tools/native_lessons.py'
+    outputs.dir generatedRoot.get().dir('courses')
+    commandLine 'python','-B','tools/native_lessons.py','--generated-dir',generatedRoot.get().asFile.absolutePath
 }
 def deviceSdk = tasks.register('deviceSdk', Exec) {
     dependsOn xrHeaders
-    inputs.dir layout.buildDirectory.dir('generated/openxr')
+    inputs.dir generatedRoot.get().dir('openxr')
     inputs.file file('src/main/assets/toolchain/studio_files.hpp')
     inputs.file file('src/main/cpp/project_files.cpp')
     inputs.file file('src/main/assets/toolchain/studio_vr.hpp')
@@ -164,8 +167,8 @@ def deviceSdk = tasks.register('deviceSdk', Exec) {
     inputs.files(rootProject.file('tools/prepare_native.py'),
                  rootProject.fileTree('native/Experiment/toolchain') { include 'manifest-*.json','jniLibs/**/*.so' })
     inputs.property('ndk', android.ndkVersion)
-    outputs.dir layout.buildDirectory.dir('generated/device')
-    commandLine 'python', '-B', 'tools/prepare_native.py'
+    outputs.dir generatedRoot.get().dir('device')
+    commandLine 'python', '-B', 'tools/prepare_native.py', '--generated-dir', generatedRoot.get().asFile.absolutePath
     if (spatialEnabled) args spatialHeaders.absolutePath
 }
 tasks.named('preBuild').configure { dependsOn copyLessons, courses, deviceSdk }

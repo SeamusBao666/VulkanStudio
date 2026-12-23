@@ -1,10 +1,10 @@
 """Pack only the NDK headers and link inputs. Verify all binaries before Gradle merges JNI libraries."""
+import argparse
 import hashlib
 import json
 from pathlib import Path
 import os
 import subprocess
-import sys
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile, ZIP_DEFLATED
 
@@ -40,18 +40,17 @@ def file_bridge(arch):
                         '-c', root/'app/src/main/cpp/project_files.cpp', '-o', obj], check=True)
         return obj.read_bytes()
 
-def headers(chosen,dest):
+def headers(chosen,dest,xr,spatial_headers):
     with ZipFile(dest,'w',compression=ZIP_DEFLATED,compresslevel=2) as z:
-        xr = root/'app/build/generated/openxr/openxr'
         for name in ('openxr.h','openxr_platform.h','openxr_platform_defines.h'):
             z.write(xr/name,'include/openxr/'+name)
         api=root/'app/src/main/assets/toolchain'
         for name in ('studio_files.hpp','studio_vr.hpp','studio_xr.hpp','studio_spatial.hpp'):
             z.write(api/name,'include/'+name)
         z.write(tinygltf/'tiny_gltf_v3.h', 'include/tiny_gltf_v3.h')
-        if len(sys.argv) > 1:
+        if spatial_headers is not None:
             for name in ('SpatialPack.h', 'SpatialPackLoader.h', 'SpatialPackValidator.h'):
-                z.write(Path(sys.argv[1])/name, 'include/'+name)
+                z.write(spatial_headers/name, 'include/'+name)
         for rel,folder in [('include',sysroot/'usr/include'),('builtin',res/'include')]:
             for f in sorted(folder.rglob('*')):
                 if includes(f): z.write(f,rel+'/'+f.relative_to(folder).as_posix())
@@ -71,6 +70,10 @@ def headers(chosen,dest):
             z.write(res/f'lib/linux/libclang_rt.builtins-{arch}-android.a',prefix+'builtins.a')
     print('sysroot',dest.stat().st_size)
 
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--generated-dir', type=Path, default=root/'app/build/generated')
+parser.add_argument('spatial_headers', type=Path, nargs='?')
+args = parser.parse_args()
 for abi, arch in abis.items():
     tools = experiment / 'toolchain'
     lib = tools / 'jniLibs' / abi
@@ -81,10 +84,10 @@ for abi, arch in abis.items():
         if hashlib.sha256((lib / name).read_bytes()).hexdigest() != info['sha256']:
             raise RuntimeError(f'Toolchain mismatch: {abi}/{name}')
 
-dest = root / 'app' / 'build' / 'generated' / 'device'
+dest = args.generated_dir / 'device'
 dest.mkdir(exist_ok=True, parents=True)
 archive = dest / 'sdk.zip'
-headers(list(abis),archive)
+headers(list(abis),archive,args.generated_dir/'openxr/openxr',args.spatial_headers)
 # Member offsets let the Agent seek straight to one header in the uncompressed
 # APK asset. The index contains no source text, native libraries or host paths.
 with ZipFile(archive) as sdk, (dest / 'sdk.headers').open('w', encoding='utf-8', newline='\n') as index:
