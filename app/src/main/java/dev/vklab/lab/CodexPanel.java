@@ -409,15 +409,21 @@ final class CodexPanel {
         scroll.setVisibility(View.GONE);dock.setVisibility(View.GONE);entry.setVisibility(View.GONE);
         refreshAccess();fitComposer();
     }
+    private AgentAccess accessPage;
+    void updateTraffic(){
+        if(showingMcp&&accessPage!=null)accessPage.updateTraffic();
+    }
     void refreshAccess(){
         if(panel==null||!accessOpen())return;
         access.removeAllViews();
-        access.addView(new AgentAccess(a,ui,assistant).page(showingMcp));
+        accessPage=new AgentAccess(a,ui,assistant);
+        access.addView(accessPage.page(showingMcp));
         access.scrollTo(0,0);
         updateTabs();
     }
     private void leaveAccess(){
         if(!accessOpen())return;
+        accessPage=null;
         showingMcp=showingFunctions=false;
         access.setVisibility(View.GONE);access.removeAllViews();
         scroll.setVisibility(View.VISIBLE);dock.setVisibility(View.VISIBLE);entry.setVisibility(View.VISIBLE);
@@ -1554,6 +1560,7 @@ final class CodexPanel {
         send=null;
         if(screenshot!=null){screenshot.clear();screenshot=null;}
         if(sharing!=null){sharing.close();sharing=null;}
+        accessPage=null;
         showingMcp=showingFunctions=false;
         access=null;routes=null;builtinTab=speaker=null;
         policy=modePicker=approval=externalTab=exchangeTab=quickCopy=voice=attach=attachmentSummary=null;

@@ -136,6 +136,7 @@ public final class StudioActivity extends Activity {
         return true;
     }
     private void load(Project p){
+        RunDirectory.clear(this);
         if(android.os.Build.VERSION.SDK_INT>=36)StudioFunctions.revoke();
         stop();deviceRunner.reset();resetRunConfirmation();dirty=false;recent=null;
         if(ui.full)full(false);
@@ -699,6 +700,8 @@ public final class StudioActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(deviceRunner.documentResult(request,result==RESULT_OK?data:null))return;
+        if(request==RunFilePanel.LOCATE)return;
         if(request==RunFilePanel.PICK){
             runFiles.receive(result==RESULT_OK&&data!=null?data.getData():null);return;
         }
@@ -895,6 +898,7 @@ public final class StudioActivity extends Activity {
         super.onResume();
         foreground=true;
         deviceRunner.refreshViewport();
+        deviceRunner.resumeAfterDocument();
         if(Build.VERSION.SDK_INT>=36)StudioFunctions.enter(this);
         assistant.resumePage();
     }
@@ -1017,12 +1021,12 @@ public final class StudioActivity extends Activity {
         if(requester==null&&!controls.clicking()&&RunFiles.hasInput(this,snapshot)){
             int epoch=foregroundEpoch;
             new AlertDialog.Builder(this).setTitle("运行并读取输入副本？")
-                .setMessage(snapshot.name+" · 同名工程共用运行文件。仅允许信任的代码读取输入，避免在日志中打印隐私内容。图形、VR 和空间程序还拥有应用文件和网络权限。"+
+                .setMessage(snapshot.name+" · 同名工程共用输入和输出。仅允许信任的代码读取输入，避免在日志中打印隐私内容。图形、VR 和空间程序还拥有应用文件和网络权限。"+
                     (temporaryLogin?"\n运行后，本次登录只在进程内有效。":""))
                 .setNegativeButton("取消",null)
                 .setPositiveButton("信任并读取",(d,i)->{
                     if(foreground&&epoch==foregroundEpoch&&current().id().equals(revision)&&current().key().equals(snapshot.key())){
-                        try{startSnapshot(snapshot,revision,auth,false,true);}catch(IOException e){hint(e.getMessage());}
+                        try{startSnapshot(snapshot,revision,auth,false,true,true);}catch(IOException e){hint(e.getMessage());}
                     }else hint("工程或前台状态已变化，请重新运行");
                 }).show();
             return;
@@ -1048,7 +1052,7 @@ public final class StudioActivity extends Activity {
             String why=operator.runLimitMessage(requester);
             controls.reject(why);hint(why);return;
         }
-        try{startSnapshot(snapshot,revision,auth,false,false);}
+        try{startSnapshot(snapshot,revision,auth,false,false,requester==null&&!controls.clicking());}
         catch(IOException e){hint(e.getMessage());return;}
         if(requester!=null)operator.startedUiRun(requester);
         confirmedRevision=key;
@@ -1063,9 +1067,9 @@ public final class StudioActivity extends Activity {
             ui.showProject(p,examples.preview(p));ui.highlight(p,tab,dirty);
         }
         if(ui.graphics)ui.setCollapsed(false);
-        startSnapshot(p,p.id(),new ChatGptAuth(this),operator.chatting(),false);
+        startSnapshot(p,p.id(),new ChatGptAuth(this),operator.chatting(),false,false);
     }
-    private void startSnapshot(Project snapshot,String revision,ChatGptAuth auth,boolean keepChat,boolean authorized)throws IOException{
+    private void startSnapshot(Project snapshot,String revision,ChatGptAuth auth,boolean keepChat,boolean authorized,boolean manual)throws IOException{
         if(!auth.prepareForExecution())throw new IOException("无法保护本机账号，已取消运行。请检查账号设置");
         if(!ui.graphics&&!keepChat){
             if(!ui.onPage(Page.CODE))codePage();
@@ -1074,7 +1078,8 @@ public final class StudioActivity extends Activity {
         stop();clearLog();
         loggedProject=revision;
         persist();
-        deviceRunner.start(snapshot,standardInput,authorized,result->{recent=result;loggedResult=result;});
+        RunDirectory.clear(this);
+        deviceRunner.start(snapshot,standardInput,authorized,manual,result->{recent=result;loggedResult=result;});
     }
     private String searchQuery="";
     private boolean wholeProject;

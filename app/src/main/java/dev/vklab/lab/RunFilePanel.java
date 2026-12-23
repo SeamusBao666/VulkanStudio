@@ -11,13 +11,20 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 
 /** Local-only UI. Its dialogs are deliberately outside the operator's control tree. */
 final class RunFilePanel {
-    static final int PICK=44;
+    static final int PICK=44, LOCATE=45;
+    private Path lastBase;
+    private Uri lastDocument;
+    void saved(Path base,Uri uri){
+        lastBase=base;
+        lastDocument=uri;
+    }
     private final StudioActivity a;
     private record Selection(Path base,Path source,String name,boolean tree){}
     private Selection pending;
     private RunDocuments transfer;
     RunFilePanel(StudioActivity a){this.a=a;}
     void cancel(){
+        RunDirectory.clear(a);
         pending=null;
         if(transfer!=null)transfer.cancelled=true;
     }
@@ -36,11 +43,60 @@ final class RunFilePanel {
         if(!idle())return;
         var project=a.current();
         Path base=RunFiles.base(a,project);
-        menu("运行文件 · "+project.name,List.of("导入单文件到输入…","导入整目录到输入…",
-                "输入 · 查看或移除副本","输出 · 保存、分享或清理"),i->{
+        var choices=new ArrayList<>(List.of("导入单文件到输入…","导入整目录到输入…",
+                "输入 · 查看或移除副本","输出 · 保存、分享或清理","在系统文件管理中打开…"));
+        if(base.equals(lastBase))choices.add("定位上次保存的位置…");
+        menu("文件输入输出 · "+project.name,choices,i->{
             if(i<2)pick(new Selection(base,null,null,i==1));
-            else browse(base,base.resolve(i==2?"input":"runs"),i==2);
+            else if(i<4)browse(base,base.resolve(i==2?"input":"runs"),i==2);
+            else if(i==4)locations(base);
+            else locate(lastDocument,false);
         });
+    }
+    private void locations(Path base){
+        new Thread(()->{
+            var dirs=new ArrayList<Path>();
+            var labels=new ArrayList<String>();
+            Path input=base.resolve("input"),runs=base.resolve("runs");
+            try{
+                RunFiles.safe(input);RunFiles.safe(runs);
+                if(Files.isDirectory(input,NOFOLLOW_LINKS)){
+                    dirs.add(input);labels.add("输入副本");
+                }
+                if(Files.isDirectory(runs,NOFOLLOW_LINKS))try(var paths=Files.list(runs)){
+                    for(Path run:paths.sorted(Comparator.reverseOrder()).toList()){
+                        Path path=run.resolve("output");
+                        if(!Files.isDirectory(path,NOFOLLOW_LINKS))continue;
+                        RunFiles.safe(path);
+                        dirs.add(path);labels.add("输出 · "+run.getFileName());
+                    }
+                }
+            }catch(IOException error){a.runOnUiThread(()->a.hint("无法读取目录"));return;}
+            a.runOnUiThread(()->{
+                if(!idle()||!base.equals(RunFiles.base(a,a.current())))return;
+                if(dirs.isEmpty()){a.hint("当前工程还没有输入或输出");return;}
+                menu("系统文件管理 · 只读浏览",labels,i->openFolder(dirs.get(i),labels.get(i)));
+            });
+        },"Studio-Locations").start();
+    }
+    private void openFolder(Path folder,String label){
+        locate(RunDirectory.show(a,folder,label),true);
+    }
+    void locate(Uri uri,boolean directory){
+        if(uri==null)return;
+        if(directory){
+            var view=new Intent(Intent.ACTION_VIEW).setDataAndType(uri,android.provider.DocumentsContract.Document.MIME_TYPE_DIR);
+            for(var app:a.getPackageManager().queryIntentActivities(view,android.content.pm.PackageManager.MATCH_SYSTEM_ONLY)){
+                String pkg=app.activityInfo.packageName;
+                if(a.getPackageManager().checkPermission("android.permission.MANAGE_DOCUMENTS",pkg)!=android.content.pm.PackageManager.PERMISSION_GRANTED)continue;
+                try{a.startActivity(view.setPackage(pkg));return;}
+                catch(RuntimeException ignored){}
+            }
+        }
+        // Android also accepts a document as the initial location and shows its parent.
+        try{a.startActivityForResult(RunDocuments.picker(false,false,"*/*",null)
+            .putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,uri),LOCATE);}
+        catch(RuntimeException missing){a.hint("此设备没有可用的系统文件管理器");}
     }
     private void browse(Path base,Path dir,boolean input){
         new Thread(()->list(base,dir,input),"Runtime-list").start();
@@ -52,6 +108,10 @@ final class RunFilePanel {
         var rows=new ArrayList<Path>();
         var labels=new ArrayList<String>();
         var actions=new ArrayList<Runnable>();
+        if(!top||(input&&Files.isDirectory(dir,NOFOLLOW_LINKS))){
+            labels.add("在系统文件管理中打开");
+            actions.add(()->openFolder(dir,run?"输出 · "+dir.getParent().getFileName():top?"输入副本":dir.getFileName().toString()));
+        }
         if(!top){
             labels.add("‹  上一级");
             actions.add(()->browse(base,run?root:dir.getParent(),input));
@@ -119,13 +179,9 @@ final class RunFilePanel {
         });
     }
     private void pick(Selection selection){
-        Intent intent=new Intent(selection.tree?Intent.ACTION_OPEN_DOCUMENT_TREE:
-                selection.source==null?Intent.ACTION_OPEN_DOCUMENT:Intent.ACTION_CREATE_DOCUMENT);
-        if(!selection.tree){
-            intent.addCategory(Intent.CATEGORY_OPENABLE).setType(selection.source==null?"*/*":RunDocuments.mime(selection.name));
-            if(selection.source!=null)intent.putExtra(Intent.EXTRA_TITLE,selection.name);
-        }
-        intent.putExtra(Intent.EXTRA_LOCAL_ONLY,true);
+        Intent intent=RunDocuments.picker(selection.tree,false,selection.source==null?"*/*":RunDocuments.mime(selection.name),
+                selection.source==null?null:selection.name);
+        RunDirectory.clear(a);
         pending=selection;
         try{a.startActivityForResult(intent,PICK);}
         catch(ActivityNotFoundException e){pending=null;a.hint("未找到系统文件选择器");}
@@ -142,6 +198,7 @@ final class RunFilePanel {
             if(read)io.importOne(item.base,uri,item.tree);
             else if(item.tree)io.saveTree(item.source,uri,item.name);
             else io.save(item.source,uri);
+            if(!read&&!io.cancelled)a.runOnUiThread(()->saved(item.base,uri));
             return null;
         },read?"已导入 · 手动运行时可授权读取":"已保存 · "+item.name,
             read?"未导入":"未完成，目标可能有部分文件");

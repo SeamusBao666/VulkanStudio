@@ -1,14 +1,14 @@
 曙光号 · GLB 飞船	glb	OpenXR · 平面拖动旋转，VR 捏合旋转
-星环立方体	openxr	OpenXR · 画内 VR 开关、3D 摇杆与手追踪
-PICO Spatial · 1 控制台	spatial	纯 C++ · 飞船 Volume，3 秒后打开星球 Stage
 PICO Spatial · 2 平面交互	spatial_ui	Vulkan 2D + Volume · 拖动滑块旋转飞船
-PICO Spatial · 3 混合渲染	spatial_xr	Vulkan 2D + OpenXR + Volume · 点 VR 进入双目场景
-glTF · 生成三角形	gltf	纯 C++ · 写出 GLB、glTF 和外部 BIN，导入后验证
 轰！· 漫画爆破	comic	粒子爆炸 · 点击引爆，长按慢放，拖动旋转
 超级玛丽 第一关	mario	左右移动、长按跳跃 · 8 位合成 BGM 与音效
-纹理立方体	cube	拖动旋转 · 网格、贴图与深度测试
+glTF · 生成热气球	gltf	Vulkan · 现场建模，拖动旋转，点按导出 GLB 或 glTF
 第一个三角形	triangle	从创建设备到 vkQueuePresentKHR
 Hello World	hello	int main() · 输出一行文字
+星环立方体	openxr	OpenXR · 画内 VR 开关、3D 摇杆与手追踪
+PICO Spatial · 1 控制台	spatial	纯 C++ · 飞船 Volume，3 秒后打开星球 Stage
+PICO Spatial · 3 混合渲染	spatial_xr	Vulkan 2D + OpenXR + Volume · 点 VR 进入双目场景
+纹理立方体	cube	拖动旋转 · 网格、贴图与深度测试
 极光	fullscreen	触摸改变波形与音高 · C++ 实时合成
 霓虹弹球	neon	拖动挡板、反弹与碎砖
 星轨跑酷	vk_run	轻触起跳 · 越过障碍收集星币

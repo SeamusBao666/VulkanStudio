@@ -59,7 +59,8 @@ def check(apk, results=None):
             assert z.read('assets/examples.tsv').decode('utf8').splitlines() == catalog
     rows = [s.split('\t') for s in catalog]
     names, stems, descriptions = zip(*rows)
-    assert stems[:2] == ('glb', 'openxr'), 'The default ship must lead the catalog'
+    first = ('glb',) + (('spatial_ui',) if spatial else ()) + ('comic', 'mario', 'gltf', 'triangle', 'hello')
+    assert stems[:len(first)] == first, 'Featured examples out of order'
     spatial_stems = {'spatial', 'spatial_ui', 'spatial_xr'}
     assert {s for s in stems if s.startswith('spatial')} == (spatial_stems if spatial else set())
     assert len(set(names)) == len(set(stems)) == len(rows)
@@ -128,7 +129,7 @@ def check(apk, results=None):
                 assert b'audio::Player' in sources.get('preview.cpp', sources['main.cpp'])
             if name == 'mario':
                 assert b'music::play' in sources['main.cpp'] and 'music.hpp' in sources
-            if name in ('openxr', 'comic', 'glb', 'mario', 'spatial_ui', 'spatial_xr'):
+            if name in ('openxr', 'comic', 'glb', 'gltf', 'mario', 'spatial_ui', 'spatial_xr'):
                 check_shaders(name, sources)
             if name == 'comic':
                 assert {'src/mesh.cpp','src/mesh.hpp','assets/images/texture.png'} <= sources.keys()
@@ -160,10 +161,12 @@ def check(apk, results=None):
             for forbidden in ('studio.hpp', 'studioVk.', 'drawRect(', 'drawCircle(', 'android_main(', '__wasm32__'):
                 assert forbidden not in cpp, (name, forbidden)
             if name == 'gltf':
-                assert set(sources) == {'main.cpp'}
+                assert set(sources) == {'main.cpp','balloon.hpp','model.hpp','main.vert','main.frag'}
+                assert 'files::request_save(' in cpp and 'balloon::build()' in cpp
+                cpp += sources['model.hpp'].decode('utf8')
                 for call in ('<studio_files.hpp>', 'files::output(', 'files::input()', '<tiny_gltf_v3.h>', 'tg3_write_to_memory(', 'tinygltf3::parse(', 'tg3_write_free('):
                     assert call in cpp
-            if name in ('input','score','hello','probes','gltf'):
+            if name in ('input','score','hello','probes'):
                 assert 'int main(' in cpp
                 continue
             if name in spatial_stems:
@@ -188,7 +191,7 @@ def check(apk, results=None):
                            'vkAllocateCommandBuffers(', 'vkQueueSubmit(', 'vkQueuePresentKHR('):
                 assert symbol in cpp, (name,symbol)
             assert 'studio::frame_presented()' in cpp, name
-            if name == 'cube':
+            if name in ('cube','gltf'):
                 assert 'studio::window_info()' in cpp and 'studio::poll_motion(' in cpp
             else:
                 assert 'studio::window_size()' in cpp, name

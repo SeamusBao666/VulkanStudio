@@ -33,6 +33,14 @@ final class RuntimeChecks {
     String asset(String name)throws Exception{
         try(var in=test.getContext().getAssets().open(name)){return new String(in.readAllBytes(),UTF_8);}
     }
+    static Project consoleModel(Context context,String key)throws Exception{
+        var sample=Project.sample(context,"ondevice/gltf",key);
+        return new Project(key,"cpp",Map.of("model.hpp",sample.files.get("model.hpp"),
+            "balloon.hpp",sample.files.get("balloon.hpp"),"main.cpp","""
+            #include "model.hpp"
+            int main(){return balloon::build().empty();}
+            """)).check();
+    }
     void run(String mode)throws Exception{
         check(android.os.Build.SUPPORTED_ABIS[0].equals("x86_64"),"use test emulator");
         a=(StudioActivity)test.startActivitySync(new Intent(context,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -41,8 +49,30 @@ final class RuntimeChecks {
         try{
             test.awaitUi(a::foreground,"foreground");
             report("XR "+ui.xrAvailable+" Spatial "+ui.spatialAvailable);
+            if(mode.equals("runtime-documents")){
+                DocumentChecks.run(this);
+                consolePicker();
+                var code="""
+                    #include <studio_files.hpp>
+                    namespace f=studio::files;
+                    int main(){
+                        auto out=f::output("result.txt");
+                        f::write_text(out,"tested");
+                        if(f::pick_file().error!=EACCES || f::pick_files().error!=EACCES ||
+                           f::pick_folder().error!=EACCES || f::save_file(out).error!=EACCES ||
+                           f::save_folder(f::output()).error!=EACCES)return 2;
+                        puts("no picker on automated runs");
+                        return 0;
+                    }
+                    """;
+                var p=new Project("EmptyInput-"+System.currentTimeMillis(),"cpp",Map.of("main.cpp",code));
+                var output=execute(p,false,0);
+                check(new String(Files.readAllBytes(output.resolve("result.txt")),UTF_8).equals("tested"),"automated output");
+                return;
+            }
+            if(mode.equals("runtime-balloon")){balloon();return;}
             if(mode.equals("runtime-panel")){
-                var p=Project.sample(context,"ondevice/gltf","Panel"+System.currentTimeMillis());
+                var p=consoleModel(context,"Panel"+System.currentTimeMillis());
                 var in=Files.createDirectories(RunFiles.base(context,p).resolve("input"));
                 Files.write(in.resolve("plain.txt"),"ready".getBytes(UTF_8));
                 Project[] old=new Project[1];
@@ -51,12 +81,12 @@ final class RuntimeChecks {
                     test.press("信任并读取");
                     test.awaitUi(()->!runner.active()&&a.report().has("exitCode"),"manual run");
                     check(ui.console.getText().toString().contains("round-trip OK"),ui.console.getText().toString());
-                    test.press("运行文件");
+                    test.press("文件输入输出");
                     test.press("输出 · 保存");
                     try(var runs=Files.list(RunFiles.base(context,p).resolve("runs"))){
                         test.press(runs.findFirst().orElseThrow().getFileName().toString());
                     }
-                    test.press("triangle.glb");
+                    test.press("Balloon.glb");
                     test.press("保存文件到");
                     test.awaitUi(()->!a.foreground(),"picker");
                     // DocumentsUI may dismiss the keyboard or navigate up before closing.
@@ -212,6 +242,108 @@ final class RuntimeChecks {
             video(out.resolve(gpu?"vulkan.mp4":"cpu.mp4"),gpu);
         }finally{test.runOnMainSync(()->{runner.stop();a.finish();});}
     }
+    private void consolePicker()throws Exception{
+        var old=a.current().copy();
+        var p=new Project("ConsolePicker-"+System.currentTimeMillis(),"cpp",Map.of("main.cpp","""
+            #include <studio_files.hpp>
+            int main(){
+                namespace f=studio::files;
+                auto result=f::pick_file("image/png");
+                if(!result.cancelled())return 1;
+                f::write_text(f::output("after.txt"),"resumed");
+                return 0;
+            }
+            """)).check();
+        var results=new ArrayBlockingQueue<JSONObject>(1);
+        try{
+            test.runOnMainSync(()->{
+                a.loadDraft(p);
+                runner.start(p,"",false,true,results::offer);
+            });
+            test.awaitUi(()->!a.foreground()||!runner.active(),"console picker");
+            check(!a.foreground(),ui.console.getText().toString());
+            Thread.sleep(700);
+            for(int i=0;i<4&&!a.foreground();i++){
+                test.getUiAutomation().performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK);
+                Thread.sleep(500);
+            }
+            test.awaitUi(()->a.foreground()&&!runner.active(),"console resume");
+            check(results.element().optInt("exitCode",-1)==0&&ui.console.getText().toString().contains("isolated uid="),
+                ui.console.getText().toString());
+            try(var runs=Files.list(RunFiles.base(context,p).resolve("runs"))){
+                var out=runs.findFirst().orElseThrow().resolve("output/after.txt");
+                check(new String(Files.readAllBytes(out),UTF_8).equals("resumed"),"console result");
+            }
+            report("isolated console picked PNG dialog, cancelled and continued writing OK");
+        }finally{test.runOnMainSync(()->{runner.stop();a.loadDraft(old);a.persist();});}
+    }
+    private void balloon()throws Exception{
+        var p=Project.sample(context,"ondevice/gltf","Balloon-"+System.currentTimeMillis()).check();
+        var old=a.current().copy();
+        var automation=test.getUiAutomation();
+        try{
+            automation.setRotation(android.app.UiAutomation.ROTATION_FREEZE_0);
+            test.awaitUi(()->a.foreground()&&!ui.wide&&a.hasWindowFocus(),"portrait");
+            test.runOnMainSync(a::samples);
+            test.uiScreen("featured");
+            test.runOnMainSync(()->{
+                var tags=new Tags(a,ui,"examples");
+                check(tags.display("ondevice/glb").contains("#glTF")&&tags.display("ondevice/gltf").contains("#glTF"),
+                    "glTF tag");
+            });
+            test.runOnMainSync(()->{
+                a.loadDraft(p);
+                ui.setCollapsed(false);
+                runner.start(p,"",false,true,r->{});
+            });
+            test.awaitUi(()->!runner.active()||ui.console.getText().toString().contains("frame=1"),"glTF preview");
+            report(ui.console.getText().toString());
+            check(runner.running(),"no Vulkan preview");
+            test.uiScreen("balloon");
+            var frame=test.screenCopy(a,false);
+            check(frame!=null,"missing frame");
+            int w=frame.getWidth(),h=frame.getHeight();
+            try(var out=context.openFileOutput("test-balloon.png",Context.MODE_PRIVATE)){
+                frame.compress(Bitmap.CompressFormat.PNG,100,out);
+            }
+            frame.recycle();
+            Path output;
+            try(var runs=Files.list(RunFiles.base(context,p).resolve("runs"))){
+                output=runs.findFirst().orElseThrow().resolve("output");
+            }
+            for(String name:List.of("Balloon.glb","Balloon.gltf","scene/Balloon.gltf","scene/data/mesh.bin")){
+                Path src=output.resolve(name);
+                check(Files.size(src)>512,"missing export "+name);
+                Files.copy(src,context.getCacheDir().toPath().resolve("test-"+name.replace('/','-')),StandardCopyOption.REPLACE_EXISTING);
+            }
+            float d=Math.min(46*context.getResources().getDisplayMetrics().density,Math.min(.158f*w,.153f*h));
+            for(int sign:new int[]{-1,1}){
+                var sent=new ArrayBlockingQueue<Boolean>(1);
+                var tap=Protocol.obj("x",Math.round(500+sign*1470*d/w),"y",Math.round(1000-800*d/h),"durationMs",110);
+                test.runOnMainSync(()->runner.gesture(this,tap,()->true,sent::offer));
+                check(Boolean.TRUE.equals(sent.poll(3,java.util.concurrent.TimeUnit.SECONDS)),"button tap");
+                String name=sign<0?"Balloon.glb":"Balloon.gltf";
+                test.awaitUi(()->!a.foreground()||ui.console.getText().toString().contains("export failed"),"save picker");
+                check(!a.foreground()&&ui.console.getText().toString().contains("export request output/"+name),ui.console.getText().toString());
+                Thread.sleep(900);
+                // Back out, never submit a real document selection.
+                for(int i=0;i<4&&!a.foreground();i++){
+                    automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK);
+                    Thread.sleep(500);
+                }
+                test.awaitUi(()->a.foreground()&&a.hasWindowFocus()&&!runner.paused(),"resume after cancel");
+                test.awaitUi(()->ui.console.getText().toString().split("export cancelled",-1).length>=(sign<0?2:3),"cancel");
+            }
+            automation.setRotation(android.app.UiAutomation.ROTATION_FREEZE_90);
+            test.awaitUi(()->ui.wide&&runner.hasFrame(),"wide");
+            Thread.sleep(800);
+            test.uiScreen("balloon-wide");
+            report(ui.console.getText().toString());
+        }finally{
+            automation.setRotation(android.app.UiAutomation.ROTATION_UNFREEZE);
+            test.runOnMainSync(()->{runner.stop();a.loadDraft(old);a.persist();});
+        }
+    }
     Path execute(Project p,boolean grant,int exit)throws Exception{
         var results=new ArrayBlockingQueue<JSONObject>(1);
         p.check();
@@ -271,18 +403,18 @@ final class RuntimeChecks {
         var tree=selectFolder();
         var io=new RunDocuments(context.getContentResolver());
         String key="files-"+System.currentTimeMillis();
-        var p=Project.sample(context,"ondevice/gltf",key);
+        var p=consoleModel(context,key);
         Path src=execute(p,false,0);
         io.saveTree(src,tree,key);
         var doc=buildDocumentUriUsingTree(tree,getTreeDocumentId(tree)+"/"+key);
         Path base=RunFiles.base(context,p);
         var selected=selectFolder("/"+key);
         var target=io.importOne(base,selected,true);
-        for(String name:List.of("triangle.glb","triangle.gltf","scene/triangle.gltf","scene/data/positions.bin"))
+        for(String name:List.of("Balloon.glb","Balloon.gltf","scene/Balloon.gltf","scene/data/mesh.bin"))
             check(Arrays.equals(Files.readAllBytes(target.resolve(name)),Files.readAllBytes(src.resolve(name))),name);
         try{io.importDocument(base,doc,true);throw new AssertionError("conflict");}catch(IOException expected){}
         try{io.saveTree(src,tree,key);throw new AssertionError("overwrite");}catch(IOException expected){}
-        Path glb=src.resolve("triangle.glb");
+        Path glb=src.resolve("Balloon.glb");
         String single=key+".glb";
         var create=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/octet-stream")
                 .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,single).putExtra(EXTRA_INITIAL_URI,doc);

@@ -20,7 +20,8 @@ final class RunFiles extends Binder {
     private static final int OPEN=1, STAT=2, MKDIR=3, LIST=4, REMOVE=5;
     static final int MAX_ENTRIES=8192;
     final Path run;
-    private final Path input, temp, output;
+    private final Path input, temp, output, picked;
+    final RunPicker picker;
     private final boolean authorized;
     private volatile boolean closed;
     private int created;
@@ -38,7 +39,8 @@ final class RunFiles extends Binder {
         var list=base(c,p).resolve("input").toFile().list();
         return list!=null&&list.length>0;
     }
-    RunFiles(Context c,Project p,boolean authorized){
+    RunFiles(Context c,Project p,boolean authorized){this(c,p,authorized,null);}
+    RunFiles(Context c,Project p,boolean authorized,RunPicker.Launcher launcher){
         this.authorized=authorized;
         Path base=base(c,p);
         String id=LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss",Locale.ROOT))
@@ -46,6 +48,8 @@ final class RunFiles extends Binder {
         run=base.resolve("runs").resolve(id);
         output=run.resolve("output");
         temp=directory(c.getCacheDir()).resolve("runtime").resolve(id);
+        picked=temp.resolveSibling(id+"-selection").resolve("picked");
+        picker=launcher==null?null:new RunPicker(c.getContentResolver(),picked,launcher);
         input=authorized?base.resolve("input"):temp.resolveSibling(id+"-empty");
     }
     static String name(String part)throws IOException{
@@ -77,14 +81,17 @@ final class RunFiles extends Binder {
             long value=reply.readLong();
             if(value<0)return value;
             if(op==OPEN)return reply.readFileDescriptor().detachFd();
-            if(op==LIST)System.arraycopy(reply.createByteArray(),0,page,0,(int)value);
+            if(op==LIST||op==RunPicker.POLL){
+                if(page==null||value>page.length||op==RunPicker.POLL&&value>512)return -EIO;
+                System.arraycopy(reply.createByteArray(),0,page,0,(int)value);
+            }
             return value;
         }catch(RemoteException|RuntimeException e){return -EIO;}
         finally{data.recycle();reply.recycle();}
     }
 
     @Override protected synchronized boolean onTransact(int op,Parcel data,Parcel reply,int mode){
-        if(op<OPEN||op>REMOVE||reply==null||(mode&IBinder.FLAG_ONEWAY)!=0)return false;
+        if(op<OPEN||op>RunPicker.POLL||reply==null||(mode&IBinder.FLAG_ONEWAY)!=0)return false;
         try{
             if(closed||data.dataSize()>4112)throw new ErrnoException("request",EACCES);
             String raw=UTF_8.newDecoder().decode(ByteBuffer.wrap(data.createByteArray())).toString();
@@ -96,6 +103,11 @@ final class RunFiles extends Binder {
         return true;
     }
     private void handle(int op,String raw,int flags,Parcel reply)throws IOException,ErrnoException{
+        if(op>=RunPicker.FILE){
+            if(picker==null)throw new ErrnoException("manual run required",EACCES);
+            if(op==RunPicker.POLL){picker.poll(flags,reply);return;}
+            if(op<=RunPicker.FOLDER){reply.writeLong(picker.start(op,raw,null));return;}
+        }
         Path root=null, path=null;
         int depth=0;
         for(String part:raw.split("/")){
@@ -103,6 +115,7 @@ final class RunFiles extends Binder {
             if(root==null){
                 path=root=switch(part){
                     case "input" -> input;
+                    case "picked" -> picked;
                     case "output" -> output;
                     case "temp" -> temp;
                     default -> throw new ErrnoException("root",EACCES);
@@ -115,9 +128,16 @@ final class RunFiles extends Binder {
         }
         if(root==null||raw.startsWith("/"))throw new ErrnoException("path",EINVAL);
         boolean write=op==MKDIR||op==REMOVE||op==OPEN&&(flags&(O_ACCMODE|O_CREAT|O_TRUNC|O_APPEND))!=0;
-        if(write&&root==input)throw new ErrnoException("input",EROFS);
+        if(write&&(root==input||root==picked))throw new ErrnoException("input",EROFS);
         if(depth==0&&write)throw new ErrnoException("root",EACCES);
         safe(path);
+        if(op==RunPicker.SAVE||op==RunPicker.SAVE_FOLDER){
+            if(root!=output)throw new ErrnoException("export only output",EACCES);
+            boolean valid=op==RunPicker.SAVE?Files.isRegularFile(path,NOFOLLOW_LINKS):Files.isDirectory(path,NOFOLLOW_LINKS);
+            if(!valid)throw new ErrnoException("export type",EINVAL);
+            reply.writeLong(picker.start(op,"",path));
+            return;
+        }
         Files.createDirectories(root);
         if(op==OPEN){
             int allowed=O_ACCMODE|O_CREAT|O_TRUNC|O_EXCL|O_APPEND|O_CLOEXEC|O_NOFOLLOW;
@@ -171,6 +191,7 @@ final class RunFiles extends Binder {
 
     boolean finish(boolean success){
         closed=true;
+        if(picker!=null)picker.close();
         new Thread(()->{
             synchronized(this){
                 try{
@@ -178,6 +199,8 @@ final class RunFiles extends Binder {
                     else if(success)Files.createFile(run.resolve("complete"));
                 }catch(IOException ignored){} // No marker means possibly incomplete.
                 try{
+                    if(picker!=null)picker.clean();
+                    else erase(picked.getParent());
                     erase(temp);
                     if(!authorized)erase(input);
                 }catch(IOException ignored){}

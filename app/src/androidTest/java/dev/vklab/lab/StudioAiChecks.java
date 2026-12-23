@@ -891,8 +891,8 @@ public final class StudioAiChecks extends Instrumentation {
     private void verifyGltf(Context ctx)throws Exception{
         var hits=SdkHeaders.query(ctx.getAssets(),Protocol.obj("action","sdk_search","path","tiny_gltf_v3.h","text","tg3_write_to_memory("));
         check(hits.getJSONArray("matches").length()>0,"TinyGLTF header");
-        var sample=Project.sample(ctx,"ondevice/gltf","TinyGLTF").check();
-        check(!sample.graphics()&&!sample.spatial()&&sample.files.size()==1,"self-contained C++ example");
+        var sample=RuntimeChecks.consoleModel(ctx,"TinyGLTF");
+        check(!sample.graphics()&&!sample.spatial()&&sample.files.size()==3,"self-contained C++ example");
         var ship=Project.sample(ctx,"ondevice/glb","Dawn");
         var mesh=new Project("Mesh","cpp",Map.of("assets/dawn.glb",ship.files.get("assets/dawn.glb"),
             "glb.hpp",ship.files.get("glb.hpp"),"main.cpp","""

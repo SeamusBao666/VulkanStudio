@@ -1,12 +1,14 @@
 #pragma once
 // Studio C++17 runtime files. Available inside all entry points and callbacks.
 // input/ contains manually authorized raw copies, including the selected folder name.
-// output/ is a new, retained directory per run. temp/ is discarded at the end.
+// output/ is new and retained per run. temp/ and read-only picked/ last one run.
+// AI-initiated runs have empty input/ and cannot launch document pickers.
 // No content:// URIs or absolute Android paths. Only the user can export or share.
 // Use std::filesystem::directory_iterator, create_directories, file_size, ifstream,
 // ofstream or fopen(path.c_str(), "rb"). Large data: stream, check close, then report.
 // These paths work in code linked by Studio, not in system or prebuilt shared libraries.
 // For an SDK use file callbacks or pass an open fd. Close files before returning.
+#include <cerrno>
 #include <filesystem>
 #include <fstream>
 #include <fcntl.h>
@@ -34,7 +36,7 @@ inline path temp(const path& relative = {})   { return under("temp", relative); 
 inline bool is_file_path(const path& file) {
     const auto& s = file.native();
     return s.find('\0') == std::string::npos &&
-        (s.rfind("input/", 0) == 0 || s.rfind("output/", 0) == 0 || s.rfind("temp/", 0) == 0);
+        (s.rfind("input/", 0) == 0 || s.rfind("picked/", 0) == 0 || s.rfind("output/", 0) == 0 || s.rfind("temp/", 0) == 0);
 }
 
 // Seekable regular fd for SDKs (e.g. AMediaMuxer_new). Returns -1 and sets errno
@@ -81,4 +83,54 @@ inline void write_bytes(const path& file, const void* data, size_t size) {
 inline void write_text(const path& file, std::string_view text) {
     write_bytes(file, text.data(), text.size());
 }
+
+// Android system picker. Manual foreground runs only. A selection is a private,
+// read-only copy under picked/ for this run, never an Android path or URI.
+// Close the source under output/ before saving and do not change it until done.
+// One outstanding request per run. poll() on a frame loop, wait() in main or a worker.
+extern "C" int studio_document(int, const char*, int, char*);
+struct document_result {
+    path file; // pick_file: file; pick_files/pick_folder: directory. Empty after save.
+    int error = 0; // errno: ECANCELED, EACCES (e.g. AI run), EBUSY, EEXIST, EIO, ...
+    explicit operator bool() const { return error == 0; }
+    bool cancelled() const { return error == ECANCELED; }
+};
+
+class document_request {
+    int id = 0;
+    document_result result{{}, EINVAL};
+public:
+    document_request() = default;
+    document_request(int op, const std::string& argument) {
+        if (argument.find(char(0)) != std::string::npos) return;
+        int started = studio_document(op, argument.c_str(), 0, nullptr);
+        if (started > 0) id = started;
+        else result.error = -started;
+    }
+    bool poll() { // true on success, cancellation or failure; consume the result with wait()
+        if (!id) return true;
+        char name[512]; // picked/<ticket>/<one validated UTF-8 name>
+        int n = studio_document(11, "", id, name);
+        if (n == -EAGAIN) return false;
+        id = 0;
+        result.error = n < 0 ? -n : 0;
+        if (n > 0) result.file = std::string(name, n);
+        return true;
+    }
+    document_result wait() {
+        while (!poll()) ::usleep(30000);
+        return result;
+    }
+};
+inline document_request request_file(const std::string& mime = "*/*") { return {6, mime}; }
+inline document_request request_files(const std::string& mime = "*/*") { return {7, mime}; }
+inline document_request request_folder() { return {8, ""}; }
+inline document_request request_save(const path& source) { return {9, source.string()}; }
+// Select a parent directory. A new subfolder named after source is created inside.
+inline document_request request_save_folder(const path& source) { return {10, source.string()}; }
+inline document_result pick_file(const std::string& mime = "*/*") { return request_file(mime).wait(); }
+inline document_result pick_files(const std::string& mime = "*/*") { return request_files(mime).wait(); }
+inline document_result pick_folder() { return request_folder().wait(); }
+inline document_result save_file(const path& source) { return request_save(source).wait(); }
+inline document_result save_folder(const path& source) { return request_save_folder(source).wait(); }
 }

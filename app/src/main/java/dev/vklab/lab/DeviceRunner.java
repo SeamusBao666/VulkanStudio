@@ -77,6 +77,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             current.requestRate();
             refreshViewport();
             if(current!=null&&current.viewport!=null)current.bind();
+            resumeAfterDocument();
         }
     }
     @Override public void surfaceDestroyed(SurfaceHolder holder){
@@ -373,6 +374,23 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             catch(RemoteException e){task.lost();}
         }
     }
+    // Distinct codes prevent a late result from being delivered to a replacement run.
+    private int nextDocument=0x4000;
+    boolean documentResult(int request,Intent data){
+        if(request<0x4000||request>=0x8000)return false;
+        if(current!=null&&current.document==request){
+            current.document=0;
+            current.returning=true;
+            current.files.picker.receive(host.current().key().equals(current.p.key())?data:null);
+            resumeAfterDocument();
+        }
+        return true;
+    }
+    void resumeAfterDocument(){
+        if(current==null||!current.returning||!host.foreground()||current.graphics&&!attached)return;
+        current.returning=false;
+        current.resume();
+    }
     void stop() {
         if (current != null) current.finish(130, null);
     }
@@ -380,8 +398,11 @@ final class DeviceRunner implements SurfaceHolder.Callback {
         start(source,input,false,done);
     }
     void start(Project source,String input,boolean authorized,Consumer<JSONObject> done) {
+        start(source,input,authorized,false,done);
+    }
+    void start(Project source,String input,boolean authorized,boolean manual,Consumer<JSONObject> done) {
         reset();
-        Task task = current = new Task(source, input, authorized, done);
+        Task task = current = new Task(source, input, authorized, manual, done);
         if(!host.operator.chatting())ui.setConsolePage(true);
         ui.busy(true);
         ui.report("正在编译", "", LILAC);
@@ -529,8 +550,24 @@ final class DeviceRunner implements SurfaceHolder.Callback {
         String failure;
 
         final RunFiles files;
-        Task(Project p, String input, boolean authorized, Consumer<JSONObject> done) {
-            files=new RunFiles(host,p,authorized);
+        int document;
+        boolean returning;
+        boolean openDocument(Intent intent){
+            if(current!=this||!host.foreground()||host.isFinishing()||wantPause||inXr()||
+                    host.operator.active()||host.controls.clicking()||!host.current().key().equals(p.key()))return false;
+            if(nextDocument>=0x8000)nextDocument=0x4000;
+            document=nextDocument++;
+            try{host.startActivityForResult(intent,document);}
+            catch(RuntimeException error){document=0;throw error;}
+            return true;
+        }
+        Task(Project p, String input, boolean authorized, boolean manual, Consumer<JSONObject> done) {
+            files=new RunFiles(host,p,authorized,manual?new RunPicker.Launcher(){
+                public boolean open(Intent intent){return openDocument(intent);}
+                public void saved(android.net.Uri uri){
+                    if(!host.isDestroyed())host.runFiles.saved(RunFiles.base(host,p),uri);
+                }
+            }:null);
             this.p = p;
             this.input = input.getBytes(StandardCharsets.UTF_8);
             this.done = done;
@@ -799,7 +836,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             long runMs=executionTime(now);
             String summary = "编译 " + ms + " ms" + (started ? "  ·  运行 " + runMs + " ms" : "")
                 + (compiled == 0 ? "" : "  ·  exit=" + code);
-            if(files.finish(ok))ui.note("\n运行文件 → 输出 · "+files.run.getFileName()+(ok?"":" · 可能不完整")+"\n",LILAC);
+            if(files.finish(ok))ui.note("\n文件输入输出 → 输出 · "+files.run.getFileName()+(ok?"":" · 可能不完整")+"\n",LILAC);
             ui.busy(false);
             ui.note((ui.console.getText().toString().endsWith("\n") ? "" : "\n") + summary, color);
             ui.report(result, issue == null ? "" : issue, color);

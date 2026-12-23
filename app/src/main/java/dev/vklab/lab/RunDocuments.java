@@ -1,6 +1,7 @@
 package dev.vklab.lab;
 
 import android.content.ContentResolver;
+import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
 import android.provider.DocumentsContract;
@@ -32,6 +33,7 @@ final class RunDocuments {
     private long copy(InputStream in,OutputStream out)throws IOException{
         if(in==null||out==null)throw new IOException("无法打开文件");
         long total=0;
+        check();
         for(int n;(n=in.read(buffer))!=-1;){
             check();
             if((remaining-=n)<0)throw new IOException("存储空间不足");
@@ -43,8 +45,20 @@ final class RunDocuments {
     }
     static String mime(String name){
         String ext=name.substring(name.lastIndexOf('.')+1).toLowerCase(Locale.ROOT);
+        if(ext.equals("glb"))return "model/gltf-binary";
+        if(ext.equals("gltf"))return "model/gltf+json";
         String type=MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
         return type==null?"application/octet-stream":type;
+    }
+    static Intent picker(boolean tree,boolean multiple,String type,String saveName){
+        var intent=new Intent(tree?Intent.ACTION_OPEN_DOCUMENT_TREE:
+                saveName==null?Intent.ACTION_OPEN_DOCUMENT:Intent.ACTION_CREATE_DOCUMENT);
+        if(!tree){
+            intent.addCategory(Intent.CATEGORY_OPENABLE).setType(type);
+            if(multiple)intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
+            if(saveName!=null)intent.putExtra(Intent.EXTRA_TITLE,saveName);
+        }
+        return intent.putExtra(Intent.EXTRA_LOCAL_ONLY,true);
     }
     private static Uri treeRoot(Uri tree){
         return buildDocumentUriUsingTree(tree,getTreeDocumentId(tree));
@@ -92,6 +106,29 @@ final class RunDocuments {
             return target;
         }finally{RunFiles.erase(stage);}
     }
+    // A runtime pick never changes the persistent input folder. Publish a whole batch
+    // atomically, retaining names and rejecting collisions (including duplicate names).
+    Path pick(Path root,List<Uri> uris,boolean tree,boolean multiple)throws IOException{
+        check();
+        remaining=ProjectStorage.available();
+        RunFiles.safe(root);
+        Files.createDirectories(root.getParent());
+        Path stage=Files.createTempDirectory(root.getParent().getParent(),"picking-");
+        try{
+            String name=null;
+            for(Uri selected:uris){
+                check();
+                Uri uri=tree?treeRoot(selected):selected;
+                Info item=info(uri);
+                name=item.name;
+                read(uri,stage.resolve(name),tree,item.size,2);
+            }
+            check();
+            if(name==null)throw new IOException("未选择文件");
+            Files.move(stage,root);
+            return multiple?root:root.resolve(name);
+        }finally{RunFiles.erase(stage);}
+    }
     private void read(Uri uri,Path path,boolean dir,long expected,int depth)throws IOException{
         check();
         if(++entries>RunFiles.MAX_ENTRIES||depth>Project.MAX_DEPTH||path.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length>=4096)
@@ -134,6 +171,7 @@ final class RunDocuments {
         if(actual>=0&&actual!=Files.size(file))throw new IOException("目标文件大小不符");
     }
     void saveTree(Path source,Uri tree,String name)throws IOException{
+        check();
         check();
         Uri parent=treeRoot(tree);
         try(var c=children(parent)){

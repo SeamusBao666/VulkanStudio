@@ -27,6 +27,21 @@ final class Assistant {
     private int epoch;
     int grantEpoch(){return epoch;}
     boolean canRead(){return connected()&&a.foreground()&&session.verified;}
+    String traffic(){return session.traffic.summary();}
+    private final Runnable resetIndicator=this::restoreIndicator;
+    private void restoreIndicator(){
+        if(session.owner==this&&session.verified&&connected()&&!session.traffic.busy())
+            ui.indicator.setText(session.route!=null?R.string.mcp_status:R.string.wifi_status);
+    }
+    void trafficChanged(){
+        if(!connected())return;
+        codex.updateTraffic();
+        if(session.verified){
+            ui.indicator.removeCallbacks(resetIndicator);
+            ui.indicator.setText(session.traffic.active());
+            if(!session.traffic.busy())ui.indicator.postDelayed(resetIndicator,3500);
+        }
+    }
     String linkStatus(){
         boolean waiting=local.peer()==null;
         return (session.route==null?"兼容接口":session.route.title)+" · "+
@@ -396,6 +411,7 @@ final class Assistant {
         dismissLinkDialogs();
         if(session.owner!=this)return;
         expiredNotice|=local.expired();
+        ui.indicator.removeCallbacks(resetIndicator);
         session.stop();showExpiry();
         clearInvitation();
         ui.indicator.setOnClickListener(null);ui.debug(false);codex.refreshAccess();

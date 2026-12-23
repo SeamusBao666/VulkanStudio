@@ -47,9 +47,20 @@ final class AgentAccess {
         var slot=ui.params(-1,46);slot.bottomMargin=ui.dp(8);body.addView(row,slot);
         return row;
     }
+    private TextView recent;
+    void updateTraffic(){if(recent!=null)recent.setText(assistant.traffic());}
     private void connection(){
         boolean read=assistant.canRead(),running=a.operator.remote();
         note(assistant.linkStatus(),MINT);
+        var activity=ui.box(true,BG);
+        activity.setBackground(ui.round(BG,12));ui.pad(activity,12,8,12,8);
+        activity.addView(ui.label("最近请求",13,LILAC,true));
+        recent=ui.label("",13,INK,false);
+        recent.setSingleLine(false);recent.setLines(4);recent.setLineSpacing(ui.dp(3),1);
+        recent.setGravity(Gravity.TOP|Gravity.START);
+        activity.addView(recent);
+        var slot=ui.params(-1,-2);slot.bottomMargin=ui.dp(8);body.addView(activity,slot);
+        updateTraffic();
         var access=actions();
         button(access,running?"撤回执行授权":"允许外部 AI 操作",running?0xffffcc91:0xff0e2a26,
             running?0xff483629:MINT,read,()->assistant.changeExecution(running));

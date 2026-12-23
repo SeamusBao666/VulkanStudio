@@ -1,12 +1,12 @@
 # Vulkan Studio
 
-在 Android 14 及以上设备上编辑、编译和运行 C++17、Vulkan、OpenXR 与 AAudio 工程。预览版 **0.17.4** 默认提供 34 个示例，含 3 个使用[公开版 PICO Spatial Pack Native SDK](docs/PICO-SPATIAL.md) 的可编辑空间工程。首次运行会解压 SDK。安装完成后，编译和运行可以离线进行。
+在 Android 14 及以上设备上编辑、编译和运行 C++17、Vulkan、OpenXR 与 AAudio 工程。预览版 **0.17.5** 默认提供 34 个示例，含 3 个使用[公开版 PICO Spatial Pack Native SDK](docs/PICO-SPATIAL.md) 的可编辑空间工程。首次运行会解压 SDK。安装完成后，编译和运行可以离线进行。
 
 Studio 提供编译器、SDK、Android 窗口和运行控制。开发者和 AI 都可以从空工程写原生代码，自行管理 Vulkan、OpenXR 和 PICO Spatial 的初始化、渲染循环、输入与资源回收。每个内置示例都提供可编辑的完整工程。
 
 ## 升级与 AI 对话
 
-**Vulkan Studio 0.17.4-preview**（版本码 52）沿用常规版包名 `dev.vklab.lab`。同签名的 0.12.0 至 0.17.3 常规版可直接覆盖安装，保留工作区、存档、资源、标签和本机对话。请勿先卸载或清除应用数据。若系统提示签名不一致，请保留原应用，先导出工程。
+**Vulkan Studio 0.17.5-preview**（版本码 53）沿用常规版包名 `dev.vklab.lab`。同签名的 0.12.0 至 0.17.4 常规版可直接覆盖安装，保留工作区、存档、资源、标签和本机对话。请勿先卸载或清除应用数据。若系统提示签名不一致，请保留原应用，先导出工程。
 
 独立实验版 `dev.vklab.lab.operator` 仍可并排使用。要带回实验版工程，请在实验版「工程 → 分享」导出 ZIP，再用常规版打开，核对后另存。两个应用的登录和对话记录各自独立。
 
@@ -41,19 +41,22 @@ Studio 提供编译器、SDK、Android 窗口和运行控制。开发者和 AI �
 
 **直接编程**　在图形工程中包含 `<aaudio/AAudio.h>` 即可使用系统 AAudio，无需自行加载动态库。LLD 仅在引用 API 时添加依赖。示例在独立 C++ 线程分块写入双声道 PCM，按设备采样率计算音高。暂停时线程在工程检查点挂起，设备可播放完已缓冲的少量数据。设备断开时，示例保持画面运行并尝试重连。构建时将 [sound.hpp](native/Audio/sound.hpp) 复制进各个音频示例，导出工程时可一并编辑。空工程可自行管理 AAudio 流。
 
-## C++ 运行文件
+## C++ 文件输入输出
 
-打开控制台的「运行文件」（窄屏显示「文件」），或从文件栏「⋯ → 运行文件」进入。可导入单个文件或完整目录，按相对路径读取原始字节。手动运行时确认读取输入副本。运行结束后打开「输出」，选最近一次运行，点文件保存或分享，也可保存整个目录或按 ZIP 分享。输入与输出独立于工程附件，同名工程共用本机记录。
+- 在控制台点「文件输入输出」（窄屏显示「文件 I/O」），或从文件栏「⋯ → 文件输入输出」进入。导入的文件和整目录会保留原始字节和相对路径，用户手动运行时确认读取副本。运行结束后点「输出」，可以保存或分享单个文件、整目录或 ZIP。同名工程共用本机记录，输入输出和工程附件分开管理。
+- 点「在系统文件管理中打开」并选择输入或某次输出，可只读浏览该目录。保存到手机后可尝试「定位上次保存的位置」。系统组件对跳转的支持因设备和存储位置而异。
+- 在空白 C++ 工程里包含 `<studio_files.hpp>`。手动运行的控制台可以用 `studio::files::pick_file("image/*")` 选图，写入 `output()` 后调用 `save_file(path)` 让用户选择另存位置。Vulkan 可以在工程自己的按钮事件里发出 `request_save(path)`，逐帧查询结果。AI 运行时输入为空，选文件和另存请求会被拒绝。详见[文件接口和最小示例](docs/RUNTIME-FILES.md)及[媒体测试工程](samples/runtime)。
 
-从空白工程包含 `<studio_files.hpp>` 即可使用标准流、stdio、目录操作和可定位的文件描述符。详见[运行文件开发指南](docs/RUNTIME-FILES.md)和[媒体测试工程](samples/runtime)。AppFunctions 在 Android 16 及以上启用，其他系统不注册可用端点。
+## glTF · 生成热气球
 
-## glTF · 生成三角形
+公开版示例前七项依次为曙光号、PICO Spatial 平面交互、漫画爆破、超级玛丽、生成热气球、第一个三角形和 Hello World。「#glTF」可以筛选热气球和曙光号。升级保留已编辑的示例副本。
 
 新建 C++ 工程，包含 `<tiny_gltf_v3.h>` 即可使用 [TinyGLTF 3.0.1](https://github.com/syoyo/tinygltf/tree/v3.0.1)。构建 Studio 时使用 NDK 将[上游源码](native/TinyGLTF)分别编译成 arm64-v8a 和 x86_64 的静态库，端侧按需链接。无需定义实现宏，无需图形窗口或 PICO 设备。许可见 [TinyGLTF.txt](licenses/TinyGLTF.txt)。
 
-- [生成三角形](native/OnDevice/gltf/main.cpp) 从零构建顶点、网格和场景。用 `tg3_write_to_memory` 写出自包含的 glTF 和 GLB，再用 `tinygltf3::parse` 读回并比对顶点。同时输出带外部 `scene/data/positions.bin` 的 `scene/triangle.gltf`。保存整个目录，再从运行文件导入并授权重跑，可验证这三份三角形。
+- [热气球](native/OnDevice/gltf/main.cpp) 在运行时用[几何代码](native/OnDevice/gltf/balloon.hpp)生成气囊、吊索和吊篮。[模型读写](native/OnDevice/gltf/model.hpp)用 TinyGLTF 写出 `Balloon.glb`、自包含的 `Balloon.gltf` 和引用 `scene/data/mesh.bin` 的 `scene/Balloon.gltf`，再逐份读回校验。Vulkan 只上传从磁盘 GLB 解析的顶点。示例没有预制网格。
+- 拖动热气球旋转，点视口下方的 GLB 或 glTF 按钮选择保存位置。取消仍保留输出。若只需要控制台，在空白工程里复制这两个头文件，包含 `"model.hpp"`，在 `int main()` 里调用 `balloon::build();` 即可。
 - 导入自包含模型后可在工程里包含 `"studio_assets.hpp"`，将资源数组和 `sizeof` 传给 SDK。外部资源可由工程实现 `tg3_fs_callbacks` 解析相对引用。此构建使用默认的内存和回调接口，不自动读取本机文件夹或解码纹理。
-- 内置 Agent 和获操作授权的 MCP 可用 `sdk_search`、`sdk_read` 查阅 `tiny_gltf_v3.h`。Android 测试参数 `-e exercise gltf-sdk` 会实际编译运行三角形示例并检查飞船网格。
+- 内置 Agent 和获操作授权的 MCP 可用 `sdk_search`、`sdk_read` 查阅 `tiny_gltf_v3.h`。Android 测试参数 `-e exercise gltf-sdk` 会实际编译运行热气球的控制台版本并检查飞船网格。
 
 ## 曙光号 · GLB 飞船
 
@@ -228,6 +231,7 @@ Gradle 从 Maven Central 获取 Khronos `org.khronos.openxr:openxr_loader_for_an
 ### 外部 AI
 
 - 「分享导入」由用户决定发送哪些内容，导入时确认改动。输入框填满「复制文本」下方的可用空间，选择截图后自动让出预览位置，取消选择后恢复。
+- MCP 连上后，顶部短暂显示当前工具。进入「外置 AI → MCP」查看最近四条请求、执行状态与耗时。请求内容和回复正文不会出现在记录里。
 - 「MCP」开启后可一键分享或复制完整邀请。已授权 ADB 的电脑可自动取得邀请，无需同一局域网。局域网客户端需验证当次 TLS 证书。核对六位码后点「允许读取并操作」即可开始。也可选「仅读取」。授权、需求、查看和关闭连接都在 MCP 页。停止 Vulkan 预览或移除独立的 OpenXR、Spatial 任务会保留编辑器的 MCP 连接。移除编辑器主任务会断开。编辑器退到后台时保留配对并撤回执行。四种邀请生成后 10 分钟内只能首次连接一次。复制、分享、切后台和重建页面不会延长有效期。过期后请重新开启。连上后不限总时长和空闲时间，多轮对话共用连接。断开后请重新开启，分享新邀请。详见[直连指南](docs/AI-OPERATOR.md#直接连接-studio-mcp)。
 - 「AppFunctions」可复制函数标识和参数。同一调用方可一次申请读取当前工程状态、文件列表、源码和日志，需由你勾选。编辑、界面控制、视口试玩分别授权，切换工程或离开前台后重新确认。跨应用调用受 Android 平台权限限制。
 
@@ -395,6 +399,8 @@ java -cp build/diff-checks dev.vklab.lab.LineDiffChecks
 ```
 
 ## 验证范围
+
+0.17.5 在 Android 16 普通模拟器上检查文件选择、文件管理定位、控制台和 Vulkan 共用模型导出、横竖屏和系统保存取消。验证方法见[文件输入输出](docs/RUNTIME-FILES.md)。
 
 0.17.4 在普通 Android 16 手机模拟器上用 `exercise common-settings` 验证 OpenAI 接入菜单、通用和厂商限制、旧值兼容。四家 API 的目录查询、可选思考强度和请求使用内存 HTTPS 模拟，未提交真实密钥或产生推理费用。
 

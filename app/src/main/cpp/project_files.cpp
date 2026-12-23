@@ -1,4 +1,4 @@
-// Linked into the project, including its static libc++. Only intercept the three
+// Linked into the project, including its static libc++. Only intercept the
 // Studio roots. Once open, reads, seeks, writes and mmap use the actual kernel FD.
 #include <cerrno>
 #include <climits>
@@ -21,7 +21,7 @@ bool managed(const char* path) {
     while (!strncmp(path, "./", 2)) path += 2;
     auto n = strcspn(path, "/");
     return (n == 5 && !memcmp(path, "input", n)) || (n == 6 && !memcmp(path, "output", n))
-        || (n == 4 && !memcmp(path, "temp", n));
+        || (n == 4 && !memcmp(path, "temp", n)) || (n == 6 && !memcmp(path, "picked", n));
 }
 int64_t call(int op, const char* path, int flags=0, char* page=nullptr) {
     int64_t value = broker ? broker(op, path, flags, page) : -ENODEV;
@@ -36,7 +36,7 @@ int metadata(const char* path, struct stat* st) {
     bool dir = size == INT64_MAX;
     st->st_mode = (dir ? S_IFDIR | 0500 : S_IFREG | 0400);
     while (!strncmp(path, "./", 2)) path += 2;
-    if (strncmp(path, "input", 5)) st->st_mode |= 0200;
+    if (strncmp(path, "input", 5) && strncmp(path, "picked", 6)) st->st_mode |= 0200;
     st->st_size = dir ? 0 : size;
     st->st_nlink = 1;
     return 0;
@@ -53,6 +53,11 @@ std::mutex lock;
 
 extern "C" {
 __attribute__((visibility("default"))) void studio_bind_files(Call fn) { broker = fn; }
+// Starts and polls are short Binder calls. Never wait for Android UI in a Binder thread.
+int studio_document(int op, const char* arg, int id, char* result) {
+    if (op < 6 || op > 11 || (op == 11 && !result)) return -EINVAL;
+    return broker ? static_cast<int>(broker(op, arg, id, result)) : -ENODEV;
+}
 int __real_open(const char*, int, ...);
 FILE* __real_fopen(const char*, const char*);
 int __real_stat(const char*, struct stat*);

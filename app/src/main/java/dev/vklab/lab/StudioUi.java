@@ -142,10 +142,10 @@ final class StudioUi {
         output.setTooltipText("查看本次诊断");
         output.setOnClickListener(v->a.inspect());
         info.addView(output,weight(true,1));
-        runtimeFiles=action("运行文件",MINT,"",v->a.runFiles.show());
+        runtimeFiles=action("文件输入输出",MINT,"",v->a.runFiles.show());
         runtimeFiles.setTextSize(12);
-        runtimeFiles.setContentDescription("运行文件");
-        info.addView(runtimeFiles,params(66,match));
+        runtimeFiles.setContentDescription("文件输入输出");
+        info.addView(runtimeFiles,params(86,match));
         stdin=action("输入",LILAC,"",v->a.input());
         stdin.setTextSize(12.5f);
         info.addView(stdin,params(56,match));
@@ -211,8 +211,8 @@ final class StudioUi {
             if(r-l==or-ol)return;
             if(a.operator!=null)showChanges(a.operator.preview());
             boolean compact=r-l<dp(325);
-            runtimeFiles.setText(compact?"文件":"运行文件");
-            runtimeFiles.setLayoutParams(params(compact?44:66,match));
+            runtimeFiles.setText(compact?"文件 I/O":"文件输入输出");
+            runtimeFiles.setLayoutParams(params(compact?60:86,match));
             output.setVisibility(compact?View.GONE:View.VISIBLE);
             moreLog.setText(compact?"清空":"清空日志");
             moreLog.setLayoutParams(params(compact?45:70,match));

@@ -236,7 +236,7 @@ final class FileExplorer {
         ImageView v=icon(name,color,size);ui.pad(v,2,0,2,0);return v;
     }
     private void actions(){
-        a.controlMenu("文件",List.of("导入完整工程…","分享当前工程…","全部展开","全部折叠","查找与替换","运行文件 · 输入与输出…"),i->{
+        a.controlMenu("文件",List.of("导入完整工程…","分享当前工程…","全部展开","全部折叠","查找与替换","文件输入输出…"),i->{
             switch(i){
                 case 0 -> a.pick();
                 case 1 -> a.share(a.current().copy(),true);
