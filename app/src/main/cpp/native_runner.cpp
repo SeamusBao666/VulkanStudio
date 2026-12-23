@@ -25,6 +25,37 @@
 
 namespace {
 // The graphics service owns the library. A visit never loads or unloads it.
+// One broker per service process. Use real UTF-8 bytes, not JNI modified UTF-8.
+JavaVM* fileVm = nullptr;
+jobject fileService = nullptr;
+jmethodID fileMethod = nullptr;
+int64_t fileRequest(int op, const char* path, int flags, char* page) {
+    size_t length = strnlen(path, 4096);
+    if (length == 4096) return -ENAMETOOLONG;
+    JNIEnv* env = nullptr;
+    int state = fileVm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
+    if (state == JNI_EDETACHED) {
+        if (fileVm->AttachCurrentThread(&env, nullptr) != JNI_OK) return -EIO;
+    } else if (state != JNI_OK || env->ExceptionCheck()) return -EIO;
+    auto bytes = env->NewByteArray(length);
+    if (bytes) env->SetByteArrayRegion(bytes, 0, length, reinterpret_cast<const jbyte*>(path));
+    constexpr int capacity = 128 * 257;
+    auto out = page && bytes ? env->NewByteArray(capacity) : nullptr;
+    int64_t result = -EIO;
+    if (!env->ExceptionCheck()) {
+        result = env->CallLongMethod(fileService, fileMethod, op, bytes, flags, out);
+        if (!env->ExceptionCheck() && page && result > 0) {
+            if (result <= capacity) env->GetByteArrayRegion(out, 0, result, reinterpret_cast<jbyte*>(page));
+            else result = -EIO;
+        }
+    }
+    if (env->ExceptionCheck()) { env->ExceptionClear(); result = -EIO; }
+    env->DeleteLocalRef(bytes);
+    env->DeleteLocalRef(out);
+    if (state == JNI_EDETACHED) fileVm->DetachCurrentThread();
+    return result;
+}
+
 std::atomic<void*> activeProject{nullptr};
 std::atomic<bool> spatialStop{false};
 // One graphics project per process. The weak reference lets late user threads
@@ -428,6 +459,12 @@ Java_dev_vklab_lab_NativeRunService_runLibrary(JNIEnv* env, jobject service, jin
         if (!handle) return fail(env, dlerror());
         // Keep the mapping until process death. A returned entry may leave worker
         // threads or TLS destructors, making dlclose unsafe in a one-shot process.
+        using BindFiles = void (*)(decltype(&fileRequest));
+        auto bindFiles = reinterpret_cast<BindFiles>(dlsym(handle, "studio_bind_files"));
+        if (!bindFiles || env->GetJavaVM(&fileVm) != JNI_OK) return fail(env, "Missing file bridge");
+        fileMethod = env->GetMethodID(env->GetObjectClass(service), "fileRequest", "(I[BI[B)J");
+        if (!fileMethod || !(fileService = env->NewGlobalRef(service))) return 126;
+        bindFiles(fileRequest);
         using BindLifecycle = unsigned* (*)(void (*)());
         auto lifecycle = reinterpret_cast<BindLifecycle>(dlsym(handle, "studio_bind_lifecycle"));
         if (!lifecycle) return fail(env, "Missing Studio lifecycle");

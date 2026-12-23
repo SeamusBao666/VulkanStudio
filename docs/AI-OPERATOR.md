@@ -210,6 +210,12 @@ offset 是从零开始的 Long，value 为 Long，其余为字符串。编辑的
 
 配对后可以让 Codex 先用 pairing 显示核对码。允许读取后，请它用 inspect 的 actions 和 schema 查询所需的操作，再授权执行。比如“读取当前工程，用新的副本修改三角形颜色，编译并给我看运行截图”。出现后台提示时先回到 Studio，再让 Codex 查询状态，避免重复提交编辑。
 
+### 运行文件与授权
+
+内置 Agent、对话、手机和桌面 MCP、分享导入与 AppFunctions 的环境说明都包含 [C++ 文件接口](RUNTIME-FILES.md)。工程中的 `<studio_files.hpp>`、`android/bitmap.h`、`media/NdkMediaCodec.h` 和 `media/NdkMediaMuxer.h` 可按渠道权限查阅。让程序在结束前重新打开产物、校验格式、输出不含私有信息的统计。日志需要相应的读取授权，不能根据编译成功推断文件有效。
+
+AI 发起的运行获得空的 `input`。用户自行选择文件、手动运行并授权读取，完成后在「运行文件」中决定保存或分享。运行目录不会自动加入工程、AI 创作包、MCP 或 AppFunctions 的文件列表。不要将文件内容或文件名打印到将发给模型的日志。图形和空间进程仍与应用同 UID，只授权可信代码。
+
 ### 查阅 SDK 头文件
 
 内置 Agent 和获得操作授权的 MCP 客户端可以查阅当前安装包里的 C/C++、Android NDK、Vulkan、OpenXR、TinyGLTF 和 Studio 头文件。带 PICO Spatial SDK 的版本也能查到 `SpatialPack.h` 等文件。头文件存在仅表示能查阅编译接口，设备是否有相应运行时仍需单独检测。

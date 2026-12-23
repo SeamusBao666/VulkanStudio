@@ -1,0 +1,10 @@
+#version 450
+layout(local_size_x=8, local_size_y=8) in;
+layout(push_constant) uniform Time { uint frame; };
+layout(set=0, binding=0, std430) writeonly buffer Image { uint rgba[]; };
+void main() {
+    uvec2 p = gl_GlobalInvocationID.xy;
+    // Bright horizontal band moving down over a gradient.
+    float light = (p.y >= frame*7 && p.y < frame*7+28) ? 1.0 : 0.04 + 0.2*float(p.x)/320.0;
+    rgba[p.y*320 + p.x] = packUnorm4x8(vec4(vec3(light), 1.0));
+}

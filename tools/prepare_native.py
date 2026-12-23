@@ -32,13 +32,21 @@ def gltf_library(arch):
         subprocess.run([llvm/'bin/llvm-ar.exe', 'rcsD', archive, obj], check=True)
         return archive.read_bytes()
 
+def file_bridge(arch):
+    with TemporaryDirectory() as tmp:
+        obj = Path(tmp) / 'project_files.o'
+        subprocess.run([llvm/'bin/clang++.exe', '--target='+arch+'-linux-android35',
+                        '-std=c++17', '-O2', '-fPIC', '-fvisibility=hidden',
+                        '-c', root/'app/src/main/cpp/project_files.cpp', '-o', obj], check=True)
+        return obj.read_bytes()
+
 def headers(chosen,dest):
     with ZipFile(dest,'w',compression=ZIP_DEFLATED,compresslevel=2) as z:
         xr = root/'app/build/generated/openxr/openxr'
         for name in ('openxr.h','openxr_platform.h','openxr_platform_defines.h'):
             z.write(xr/name,'include/openxr/'+name)
         api=root/'app/src/main/assets/toolchain'
-        for name in ('studio_vr.hpp','studio_xr.hpp','studio_spatial.hpp'):
+        for name in ('studio_files.hpp','studio_vr.hpp','studio_xr.hpp','studio_spatial.hpp'):
             z.write(api/name,'include/'+name)
         z.write(tinygltf/'tiny_gltf_v3.h', 'include/tiny_gltf_v3.h')
         if len(sys.argv) > 1:
@@ -51,6 +59,7 @@ def headers(chosen,dest):
             arch=abis[abi]
             folder=sysroot/f'usr/lib/{arch}-linux-android'
             prefix='lib/'+abi+'/'
+            z.writestr(prefix+'project_files.o', file_bridge(arch))
             z.writestr(prefix+'libtinygltf.a', gltf_library(arch))
             for f in ['libc++_static.a','libc++abi.a','libcompiler_rt-extras.a']:
                 z.write(folder/f,prefix+f)

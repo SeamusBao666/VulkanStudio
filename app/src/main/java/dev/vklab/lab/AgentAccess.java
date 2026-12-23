@@ -73,11 +73,11 @@ final class AgentAccess {
             if(!assistant.connected())note(
                 "首次连接限 10 分钟，过期请重新开启。已连接不限时。核对时可选「允许读取并操作」或「仅读取」。",MUTED);
         }else{
-            boolean supported=a.getSystemService(android.app.appfunctions.AppFunctionManager.class)!=null;
+            boolean supported=android.os.Build.VERSION.SDK_INT>=36&&a.getSystemService(android.app.appfunctions.AppFunctionManager.class)!=null;
             note(supported?"系统服务可用 · 访问范围由你授权":"当前设备未提供 AppFunctions 服务",supported?MINT:RED);
             row("系统助手与第三方 Agent","跨应用调用需获 Android 平台授权。普通 Agent 可在 MCP 页选择安卓本机。",INK,null);
             row("工程与代码","读取状态、列出文件、分段读取源码或日志。可替换一处代码，按授权操作应用界面。",INK,null);
-            row("复制接口说明","包含包名、函数标识与参数，不含工程数据或连接密钥",LILAC,()->{
+            if(supported)row("复制接口说明","包含包名、函数标识与参数，不含工程数据或连接密钥",LILAC,()->{
                 if(assistant.copy(StudioFunctions.guide(a.getPackageName()),false))a.hint("已复制 AppFunctions 接口说明");
             });
             note("保持 Studio 在前台。已有 AI 任务或 MCP 连接时请先结束。",MUTED);

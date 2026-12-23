@@ -77,7 +77,8 @@ final class CodexPanel {
         bind(vendor);resetAccount(promptsByAccount.getOrDefault(accountId(),""));
     }
     private void resetAccount(String text){
-        StudioFunctions.revoke();a.operator.forgetPreview();
+        if(android.os.Build.VERSION.SDK_INT>=36)StudioFunctions.revoke();
+        a.operator.forgetPreview();
         selection=modelsByAccount.getOrDefault(accountId(),Selection.AUTO);
         modelTitle=titlesByAccount.getOrDefault(accountId(),"");
         lastModel=lastSummary=replyScope=replyRevision="";draft=null;
@@ -89,7 +90,7 @@ final class CodexPanel {
         var vendor=ApiVendor.selected;
         if(vendor==null||!a.foreground()||busy()||a.operator.active()||AiRequestService.available())return;
         if(!readyForRequest("配置密钥",this::apiSettings))return;
-        StudioFunctions.revoke();
+        if(android.os.Build.VERSION.SDK_INT>=36)StudioFunctions.revoke();
         var box=ui.box(true,0);ui.pad(box,22,8,22,6);
         var info=ui.label(vendor.host+" · "+(vendor.ready()?"已配置，仅本进程有效":"尚未配置")+
             "\n使用个人 API Key，可能按量计费。密钥仅保存在内存，退出进程后需重新输入。请只运行可信代码。"+
@@ -163,7 +164,7 @@ final class CodexPanel {
             if(mode==policyMode)return;
             policyMode=mode;
             a.controls.clear();
-            StudioFunctions.revoke();
+            if(android.os.Build.VERSION.SDK_INT>=36)StudioFunctions.revoke();
             a.operator.interrupt("权限审批已更改，请重新授权执行");
             updateTabs();
             a.hint("已切换为"+mode.title);

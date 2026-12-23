@@ -13,6 +13,7 @@ import static dev.vklab.lab.Protocol.obj;
 import static android.app.appfunctions.AppFunctionException.*;
 
 /** Android 16 platform endpoint. No generic command forwarding or implicit grants. */
+@android.annotation.TargetApi(36)
 public final class StudioFunctions extends AppFunctionService {
     static final String PREFIX="dev.vklab.lab.StudioFunctions#",STATE=PREFIX+"state";
     static String guide(String packageName){

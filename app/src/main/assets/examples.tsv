@@ -3,7 +3,7 @@
 PICO Spatial · 1 控制台	spatial	纯 C++ · 飞船 Volume，3 秒后打开星球 Stage
 PICO Spatial · 2 平面交互	spatial_ui	Vulkan 2D + Volume · 拖动滑块旋转飞船
 PICO Spatial · 3 混合渲染	spatial_xr	Vulkan 2D + OpenXR + Volume · 点 VR 进入双目场景
-glTF · 生成三角形	gltf	纯 C++ · 用 TinyGLTF 在内存中写出并读回 glTF 和 GLB
+glTF · 生成三角形	gltf	纯 C++ · 写出 GLB、glTF 和外部 BIN，导入后验证
 轰！· 漫画爆破	comic	粒子爆炸 · 点击引爆，长按慢放，拖动旋转
 超级玛丽 第一关	mario	左右移动、长按跳跃 · 8 位合成 BGM 与音效
 纹理立方体	cube	拖动旋转 · 网格、贴图与深度测试

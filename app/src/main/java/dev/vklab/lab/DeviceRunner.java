@@ -257,8 +257,11 @@ final class DeviceRunner implements SurfaceHolder.Callback {
         if (current != null) current.finish(130, null);
     }
     void start(Project source, String input, Consumer<JSONObject> done) {
+        start(source,input,false,done);
+    }
+    void start(Project source,String input,boolean authorized,Consumer<JSONObject> done) {
         reset();
-        Task task = current = new Task(source, input, done);
+        Task task = current = new Task(source, input, authorized, done);
         if(!host.operator.chatting())ui.setConsolePage(true);
         ui.busy(true);
         ui.report("正在编译", "", LILAC);
@@ -401,7 +404,9 @@ final class DeviceRunner implements SurfaceHolder.Callback {
         File program;
         String failure;
 
-        Task(Project p, String input, Consumer<JSONObject> done) {
+        final RunFiles files;
+        Task(Project p, String input, boolean authorized, Consumer<JSONObject> done) {
+            files=new RunFiles(host,p,authorized);
             this.p = p;
             this.input = input.getBytes(StandardCharsets.UTF_8);
             this.done = done;
@@ -496,6 +501,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                 Message m = Message.obtain(null, NativeRunService.RUN);
                 m.replyTo = inbox;
                 m.getData().putParcelable("elf", elf);
+                m.getData().putBinder("files",files);
                 if(assets!=null)m.getData().putParcelable("assets",assets);
                 m.getData().putByteArray("stdin", input);
                 if(graphics||events){
@@ -650,6 +656,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             long runMs=executionTime(now);
             String summary = "编译 " + ms + " ms" + (started ? "  ·  运行 " + runMs + " ms" : "")
                 + (compiled == 0 ? "" : "  ·  exit=" + code);
+            if(files.finish(ok))ui.note("\n运行文件 → 输出 · "+files.run.getFileName()+(ok?"":" · 可能不完整")+"\n",LILAC);
             ui.busy(false);
             ui.note((ui.console.getText().toString().endsWith("\n") ? "" : "\n") + summary, color);
             ui.report(result, issue == null ? "" : issue, color);

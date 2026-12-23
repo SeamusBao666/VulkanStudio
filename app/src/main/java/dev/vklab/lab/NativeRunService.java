@@ -46,6 +46,11 @@ public class NativeRunService extends Service {
     private volatile Messenger reply;
     private int owner = -1, emitted, outputEpoch;
 
+    private IBinder files;
+    // Called by native_runner on the entry thread or a project worker.
+    private long fileRequest(int op,byte[] path,int flags,byte[] page){
+        return RunFiles.request(files,op,path,flags,page);
+    }
     private native int runLibrary(int elf, int assets, Surface surface, int out, int err, byte[] input, boolean eventsOnly, Class<?> spatialActivity);
     private static native void stopSpatial();
     // Only the current bound graphics service can supply Activity callbacks.
@@ -185,6 +190,7 @@ public class NativeRunService extends Service {
         try {
             reply.getBinder().linkToDeath(this::terminate, 0);
             Bundle data = msg.getData();
+            files=data.getBinder("files");
             ParcelFileDescriptor elf = data.getParcelable("elf", ParcelFileDescriptor.class);
             ParcelFileDescriptor assets = data.getParcelable("assets", ParcelFileDescriptor.class);
             Surface surface = data.getParcelable("surface", Surface.class);

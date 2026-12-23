@@ -1,6 +1,6 @@
 # Vulkan Studio
 
-在 Android 16 设备上编辑、编译和运行 C++17、Vulkan、OpenXR 与 AAudio 工程。预览版 **0.17.1** 默认提供 34 个示例，含 3 个使用[公开版 PICO Spatial Pack Native SDK](docs/PICO-SPATIAL.md) 的可编辑空间工程。首次运行会解压 SDK。安装完成后，编译和运行可以离线进行。
+在 Android 14 及以上设备上编辑、编译和运行 C++17、Vulkan、OpenXR 与 AAudio 工程。预览版 **0.17.1** 默认提供 34 个示例，含 3 个使用[公开版 PICO Spatial Pack Native SDK](docs/PICO-SPATIAL.md) 的可编辑空间工程。首次运行会解压 SDK。安装完成后，编译和运行可以离线进行。
 
 Studio 提供编译器、SDK、Android 窗口和运行控制。开发者和 AI 都可以从空工程写原生代码，自行管理 Vulkan、OpenXR 和 PICO Spatial 的初始化、渲染循环、输入与资源回收。每个内置示例都提供可编辑的完整工程。
 
@@ -41,11 +41,17 @@ Studio 提供编译器、SDK、Android 窗口和运行控制。开发者和 AI �
 
 **直接编程**　在图形工程中包含 `<aaudio/AAudio.h>` 即可使用系统 AAudio，无需自行加载动态库。LLD 仅在引用 API 时添加依赖。示例在独立 C++ 线程分块写入双声道 PCM，按设备采样率计算音高。暂停时线程在工程检查点挂起，设备可播放完已缓冲的少量数据。设备断开时，示例保持画面运行并尝试重连。构建时将 [sound.hpp](native/Audio/sound.hpp) 复制进各个音频示例，导出工程时可一并编辑。空工程可自行管理 AAudio 流。
 
+## C++ 运行文件
+
+打开控制台的「运行文件」（窄屏显示「文件」），或从文件栏「⋯ → 运行文件」进入。可导入单个文件或完整目录，按相对路径读取原始字节。手动运行时确认读取输入副本。运行结束后打开「输出」，选最近一次运行，点文件保存或分享，也可保存整个目录或按 ZIP 分享。输入与输出独立于工程附件，同名工程共用本机记录。
+
+从空白工程包含 `<studio_files.hpp>` 即可使用标准流、stdio、目录操作和可定位的文件描述符。详见[运行文件开发指南](docs/RUNTIME-FILES.md)和[媒体测试工程](samples/runtime)。AppFunctions 在 Android 16 及以上启用，其他系统不注册可用端点。
+
 ## glTF · 生成三角形
 
 新建 C++ 工程，包含 `<tiny_gltf_v3.h>` 即可使用 [TinyGLTF 3.0.1](https://github.com/syoyo/tinygltf/tree/v3.0.1)。构建 Studio 时使用 NDK 将[上游源码](native/TinyGLTF)分别编译成 arm64-v8a 和 x86_64 的静态库，端侧按需链接。无需定义实现宏，无需图形窗口或 PICO 设备。许可见 [TinyGLTF.txt](licenses/TinyGLTF.txt)。
 
-- [生成三角形](native/OnDevice/gltf/main.cpp) 从零构建顶点、网格和场景。用 `tg3_write_to_memory` 写出自包含的 glTF 和 GLB，再用 `tinygltf3::parse` 读回并比对顶点。程序在内存中完成验证，结束时释放输出。
+- [生成三角形](native/OnDevice/gltf/main.cpp) 从零构建顶点、网格和场景。用 `tg3_write_to_memory` 写出自包含的 glTF 和 GLB，再用 `tinygltf3::parse` 读回并比对顶点。同时输出带外部 `scene/data/positions.bin` 的 `scene/triangle.gltf`。保存整个目录，再从运行文件导入并授权重跑，可验证这三份三角形。
 - 导入自包含模型后可在工程里包含 `"studio_assets.hpp"`，将资源数组和 `sizeof` 传给 SDK。外部资源可由工程实现 `tg3_fs_callbacks` 解析相对引用。此构建使用默认的内存和回调接口，不自动读取本机文件夹或解码纹理。
 - 内置 Agent 和获操作授权的 MCP 可用 `sdk_search`、`sdk_read` 查阅 `tiny_gltf_v3.h`。Android 测试参数 `-e exercise gltf-sdk` 会实际编译运行三角形示例并检查飞船网格。
 

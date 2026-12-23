@@ -137,10 +137,13 @@ final class LocalClang {
                     "--hash-style=gnu", "--eh-frame-hdr", "--no-undefined", "--lto-O2",
                     "-o", elf.getFileName().toString(), libs + "/crtbegin_so.o", "-L" + libs);
             link.addAll(objects);
+            link.add(libs + "/project_files.o");
+            for (String name : new String[]{"open","fopen","stat","lstat","mkdir","remove","opendir","readdir","closedir"})
+                link.add("--wrap=" + name);
             // Add each optional dependency only when the project uses its API.
             Collections.addAll(link, "-L" + context.getApplicationInfo().nativeLibraryDir, "--as-needed");
             if (Files.isRegularFile(sdk.resolve("include/SpatialPackLoader.h"))) link.add("-lspatial_pack_loader");
-            Collections.addAll(link, "-ltinygltf", "-lopenxr_loader", "-laaudio", "--no-as-needed");
+            Collections.addAll(link, "-ltinygltf", "-lopenxr_loader", "-laaudio", "-ljnigraphics", "-lmediandk", "--no-as-needed");
             Collections.addAll(link, "-lvulkan", "-landroid", "-llog", "-lnativewindow",
                     "--start-group", "-lc++_static", "-lc++abi", libs + "/builtins.a",
                     "-lunwind", "-latomic", "-lcompiler_rt-extras", "--end-group",

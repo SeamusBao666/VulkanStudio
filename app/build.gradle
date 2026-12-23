@@ -52,7 +52,7 @@ android {
             applicationIdSuffix '.spatial'
             manifestPlaceholders.studioLabel = 'Vulkan Studio Spatial'
         } else manifestPlaceholders.studioLabel = '@string/app_name'
-        minSdk 36
+        minSdk 34
         targetSdk 36
         testInstrumentationRunner "dev.vklab.lab.StudioAiChecks"
         versionCode 49
@@ -81,6 +81,7 @@ android {
     sourceSets.main.assets.setSrcDirs([layout.buildDirectory.dir('generated/device'), layout.buildDirectory.dir('generated/courses')])
     sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/lessons'))
     sourceSets.androidTest.assets.srcDir(rootProject.file('samples/spatial'))
+    sourceSets.androidTest.assets.srcDir(rootProject.file('samples/runtime'))
 }
 
 if (spatialEnabled) {
@@ -151,6 +152,8 @@ def courses = tasks.register('courses', Exec) {
 def deviceSdk = tasks.register('deviceSdk', Exec) {
     dependsOn xrHeaders
     inputs.dir layout.buildDirectory.dir('generated/openxr')
+    inputs.file file('src/main/assets/toolchain/studio_files.hpp')
+    inputs.file file('src/main/cpp/project_files.cpp')
     inputs.file file('src/main/assets/toolchain/studio_vr.hpp')
     inputs.file file('src/main/assets/toolchain/studio_xr.hpp')
     inputs.file file('src/main/assets/toolchain/studio_spatial.hpp')

@@ -46,7 +46,8 @@ final class ElfEntry {
                     while(lengthName<=32 && (long)name+lengthName<bytes && b.get(strings+name+lengthName)!=0)lengthName++;
                     if(lengthName>32||(long)name+lengthName>=bytes)continue;
                     byte[] data=new byte[lengthName];
-                    b.get(strings+name,data);
+                    b.position(strings+name);
+                    b.get(data);
                     String symbol=new String(data,StandardCharsets.US_ASCII);
                     if(type==1){
                         if(symbol.equals("studio_spatial_reader")&&b.getLong(at+16)==8)result.add(Entry.SPATIAL_CONTEXT);

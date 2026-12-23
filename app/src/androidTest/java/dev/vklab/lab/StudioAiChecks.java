@@ -25,6 +25,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 /** Run on a disposable emulator only. Never sign in or access an external provider during checks. */
 public final class StudioAiChecks extends Instrumentation {
+    private String runtime;
     private boolean chat,preview,slowChat,speechOnly,editorOnly,capabilitiesOnly,confirmationOnly,operatorOnly;
     private boolean exercise,glbOnly,largeOnly,treeOnly,windowOnly,framesOnly,layoutOnly,audioOnly;
     private int largeMiB,wifiPort;
@@ -33,6 +34,7 @@ public final class StudioAiChecks extends Instrumentation {
     @Override public void onCreate(Bundle extras){
         super.onCreate(extras);
         String mode=extras==null?null:extras.getString("exercise");
+        if(mode!=null&&mode.startsWith("runtime-"))runtime=mode;
         gltfSdk="gltf-sdk".equals(mode);
         if(mode!=null&&Set.of("spatial","spatial-single","spatial-double","spatial-close","spatial-sdk","spatial-ui","spatial-xr",
             "spatial-console","spatial-mixed","spatial-vr","spatial-fallback","spatial-phone","spatial-phone-loader").contains(mode))spatialExercise=mode;
@@ -247,6 +249,11 @@ public final class StudioAiChecks extends Instrumentation {
         Bundle status=new Bundle();
         try{
             Context ctx=getTargetContext();
+            if(runtime!=null){
+                new RuntimeChecks(this).run(runtime);
+                status.putString("runtime","PASS "+runtime);
+                finish(Activity.RESULT_OK,status);return;
+            }
             if(gltfSdk){
                 verifyGltf(ctx);
                 status.putString("gltf","PASS · TinyGLTF header, glTF/GLB round-trip, ship geometry");

@@ -232,7 +232,7 @@ final class Assistant {
             .setPositiveButton("开启 MCP",(d,i)->start(target.lan,target)).show();
     }
     private void start(boolean lan,McpRoute target){
-        StudioFunctions.revoke();
+        if(android.os.Build.VERSION.SDK_INT>=36)StudioFunctions.revoke();
         if(!a.foreground()||opening||connected()||a.operator.active()||busy())return;
         if(session.wifi!=null||session.secret!=null||session.route!=null)close();
         if(!lan){launch(null,target);return;}

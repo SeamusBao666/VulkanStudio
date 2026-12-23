@@ -22,6 +22,7 @@ public final class StudioActivity extends Activity {
     private int rate;
     private StudioUi ui;
     StudioControls controls;
+    final RunFilePanel runFiles=new RunFilePanel(this);
     private DeviceRunner deviceRunner;
     private String confirmedRevision="";
     enum RunConfirmation {
@@ -66,6 +67,7 @@ public final class StudioActivity extends Activity {
         getWindow().setDecorFitsSystemWindows(false);
         ui=new StudioUi(this);
         controls=new StudioControls(this,ui);
+        controls.protect(ui.runtimeFiles);
         setContentView(ui.root);
         deviceRunner=new DeviceRunner(this,ui);
         int savedRate=getPreferences(0).getInt("fps",60);
@@ -134,7 +136,7 @@ public final class StudioActivity extends Activity {
         return true;
     }
     private void load(Project p){
-        StudioFunctions.revoke();
+        if(android.os.Build.VERSION.SDK_INT>=36)StudioFunctions.revoke();
         stop();deviceRunner.reset();resetRunConfirmation();dirty=false;recent=null;
         if(ui.full)full(false);
         clearLog();
@@ -509,7 +511,7 @@ public final class StudioActivity extends Activity {
             scroll.put(tab,ui.editor.getScrollY());
         }
         boolean keep=ui.collapsed;
-        if(!p.key().equals(project.key())){resetRunConfirmation();StudioFunctions.revoke();}
+        if(!p.key().equals(project.key())){resetRunConfirmation();if(android.os.Build.VERSION.SDK_INT>=36)StudioFunctions.revoke();}
         stop();deviceRunner.reset();confirmedRevision="";recent=null;project=p;
         compareWith(savedRevision);
         clearLog();ui.showProject(p,examples.preview(p));
@@ -697,6 +699,9 @@ public final class StudioActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==RunFilePanel.PICK){
+            runFiles.receive(result==RESULT_OK&&data!=null?data.getData():null);return;
+        }
         if(request==StudioOperator.SPEECH){operator.dictated(result,data);return;}
         if(request==SAVE_AI_PACKAGE){
             Uri src=packageToSave,dst=data==null?null:data.getData();
@@ -882,13 +887,13 @@ public final class StudioActivity extends Activity {
     @Override protected void onResume(){
         super.onResume();
         foreground=true;
-        StudioFunctions.enter(this);
+        if(Build.VERSION.SDK_INT>=36)StudioFunctions.enter(this);
         assistant.resumePage();
     }
     @Override protected void onPause(){
         foreground=false;resetRunConfirmation();foregroundEpoch++;
         controls.clear();
-        StudioFunctions.leave(this);
+        if(Build.VERSION.SDK_INT>=36)StudioFunctions.leave(this);
         operator.pause();
         if(!deviceRunner.running()&&!deviceRunner.inXr())deviceRunner.stop();
         assistant.onPause();
@@ -902,6 +907,7 @@ public final class StudioActivity extends Activity {
         super.onStop();
     }
     @Override protected void onDestroy(){
+        runFiles.cancel();
         ui.diff.close();
         operator.destroy();
         ui.explorer.closeAudio();
@@ -999,6 +1005,21 @@ public final class StudioActivity extends Activity {
         ChatGptAuth auth=new ChatGptAuth(this);
         boolean temporaryLogin=auth.signedIn()&&!auth.temporary()&&!auth.kept();
         String key="regular:"+revision;
+        // Operator invocations always receive an empty input root. Only a physical
+        // click in this unregistered dialog can attach this project's private copies.
+        if(requester==null&&!controls.clicking()&&RunFiles.hasInput(this,snapshot)){
+            int epoch=foregroundEpoch;
+            new AlertDialog.Builder(this).setTitle("运行并读取输入副本？")
+                .setMessage(snapshot.name+" · 同名工程共用运行文件。仅允许信任的代码读取输入，避免在日志中打印隐私内容。图形、VR 和空间程序还拥有应用文件和网络权限。"+
+                    (temporaryLogin?"\n运行后，本次登录只在进程内有效。":""))
+                .setNegativeButton("取消",null)
+                .setPositiveButton("信任并读取",(d,i)->{
+                    if(foreground&&epoch==foregroundEpoch&&current().id().equals(revision)&&current().key().equals(snapshot.key())){
+                        try{startSnapshot(snapshot,revision,auth,false,true);}catch(IOException e){hint(e.getMessage());}
+                    }else hint("工程或前台状态已变化，请重新运行");
+                }).show();
+            return;
+        }
         if(consent==null&&(temporaryLogin||controls.clicking()&&approvalMode()==Approval.MANUAL||confirmation.prompt(key.equals(confirmedRevision)))){
             int epoch=foregroundEpoch;
             String note=temporaryLogin?"运行后，本次登录只在进程内有效。可在 AI 的账号设置中开启「保持登录」。":
@@ -1019,7 +1040,7 @@ public final class StudioActivity extends Activity {
         if((controls.clicking()||requester!=null)&&!operator.allowUiRun(requester)){
             controls.reject("任务已失效或已用完 5 次运行机会");hint("任务已失效或已用完 5 次运行机会");return;
         }
-        try{startSnapshot(snapshot,revision,auth,false);}
+        try{startSnapshot(snapshot,revision,auth,false,false);}
         catch(IOException e){hint(e.getMessage());return;}
         if(requester!=null)operator.startedUiRun(requester);
         confirmedRevision=key;
@@ -1034,9 +1055,9 @@ public final class StudioActivity extends Activity {
             ui.showProject(p,examples.preview(p));ui.highlight(p,tab,dirty);
         }
         if(ui.graphics)ui.setCollapsed(false);
-        startSnapshot(p,p.id(),new ChatGptAuth(this),operator.chatting());
+        startSnapshot(p,p.id(),new ChatGptAuth(this),operator.chatting(),false);
     }
-    private void startSnapshot(Project snapshot,String revision,ChatGptAuth auth,boolean keepChat)throws IOException{
+    private void startSnapshot(Project snapshot,String revision,ChatGptAuth auth,boolean keepChat,boolean authorized)throws IOException{
         if(!auth.prepareForExecution())throw new IOException("无法保护本机账号，已取消运行。请检查账号设置");
         if(!ui.graphics&&!keepChat){
             if(!ui.onPage(Page.CODE))codePage();
@@ -1045,7 +1066,7 @@ public final class StudioActivity extends Activity {
         stop();clearLog();
         loggedProject=revision;
         persist();
-        deviceRunner.start(snapshot,standardInput,result->{recent=result;loggedResult=result;});
+        deviceRunner.start(snapshot,standardInput,authorized,result->{recent=result;loggedResult=result;});
     }
     private String searchQuery="";
     private boolean wholeProject;

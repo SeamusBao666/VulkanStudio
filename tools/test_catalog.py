@@ -94,7 +94,9 @@ def check(apk, results=None):
                 headers[member] = int(offset)
             assert list(headers.values()) == sorted(headers.values())
             assert {'include/c++/v1/vector', 'include/vulkan/vulkan_core.h', 'include/openxr/openxr.h',
-                    'include/studio_spatial.hpp', 'include/tiny_gltf_v3.h', 'builtin/stddef.h'} <= headers.keys()
+                    'include/studio_spatial.hpp', 'include/studio_files.hpp', 'include/android/bitmap.h',
+                    'include/android/imagedecoder.h', 'include/media/NdkMediaCodec.h', 'include/media/NdkMediaMuxer.h',
+                    'include/tiny_gltf_v3.h', 'builtin/stddef.h'} <= headers.keys()
             assert sdk.read('include/tiny_gltf_v3.h') == (root/'native/TinyGLTF/tiny_gltf_v3.h').read_bytes()
             assert z.read('assets/licenses/TinyGLTF.txt') == (root/'licenses/TinyGLTF.txt').read_bytes()
             assert 'include/aaudio/AAudio.h' in sdk.namelist()
@@ -107,7 +109,9 @@ def check(apk, results=None):
                     assert sdk.read('include/' + header) == (root/'native/Spatial/include'/header).read_bytes()
             for abi in ('arm64-v8a', 'x86_64'):
                 assert sdk.read(f'lib/{abi}/libtinygltf.a').startswith(b'!<arch>\n')
-                assert 'lib/' + abi + '/libaaudio.so' in sdk.namelist()
+                for lib in ('libaaudio.so','libmediandk.so','libjnigraphics.so'):
+                    assert f'lib/{abi}/{lib}' in sdk.namelist() and f'lib/{abi}/{lib}' not in files
+                assert sdk.read(f'lib/{abi}/project_files.o')[:4] == b'\x7fELF'
                 if spatial:
                     loader = z.read(f'lib/{abi}/libspatial_pack_loader.so')
                     assert loader == (root/'native/Spatial/libs/release'/abi/'libspatial_pack_loader.so').read_bytes()
@@ -157,7 +161,7 @@ def check(apk, results=None):
                 assert forbidden not in cpp, (name, forbidden)
             if name == 'gltf':
                 assert set(sources) == {'main.cpp'}
-                for call in ('<tiny_gltf_v3.h>', 'tg3_write_to_memory(', 'tinygltf3::parse(', 'tg3_write_free('):
+                for call in ('<studio_files.hpp>', 'files::output(', 'files::input()', '<tiny_gltf_v3.h>', 'tg3_write_to_memory(', 'tinygltf3::parse(', 'tg3_write_free('):
                     assert call in cpp
             if name in ('input','score','hello','probes','gltf'):
                 assert 'int main(' in cpp

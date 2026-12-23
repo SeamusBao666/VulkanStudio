@@ -1,38 +1,62 @@
-// 不需要资源文件、窗口或头显。修改顶点后，记得同步更新包围盒。
+// 运行后点「运行文件」保存输出，再导入文件或整目录，重跑验证三角形。
+#include <studio_files.hpp>
 #include <tiny_gltf_v3.h>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
 
-// 同一个模型分别写成带 data URI 的 glTF 和带 BIN 块的 GLB。
-bool roundTrip(const tg3_model& source, bool binary) {
+namespace fs = std::filesystem;
+namespace files = studio::files;
+
+// SDK 传来相对引用。只在当前模型目录下查找，不把 URI 当成本地绝对路径。
+int32_t external(uint8_t** out, uint64_t* size, const char* uri, uint32_t n, void* user) {
+    try {
+        auto& base = *static_cast<fs::path*>(user);
+        auto data = files::read_bytes(files::under(base.c_str(), std::string(uri, n)));
+        auto copy = static_cast<uint8_t*>(std::malloc(data.size()));
+        if (!copy) return 0;
+        if (!data.empty()) std::memcpy(copy, data.data(), data.size());
+        *out = copy;
+        *size = data.size();
+        return 1;
+    } catch (...) { return 0; }
+}
+
+bool verify(const fs::path& file, const tg3_buffer& original) {
+    auto bytes = files::read_bytes(file);
+    auto base = file.parent_path();
+    tg3_parse_options opts;
+    tg3_parse_options_init(&opts);
+    opts.fs.user_data = &base;
+    opts.fs.read_file = external;
+    opts.fs.free_file = [](uint8_t* p, uint64_t, void*) { std::free(p); };
+    tinygltf3::ErrorStack errors;
+    tinygltf3::Model model;
+    auto result = tinygltf3::parse(model, errors, bytes.data(), bytes.size(), "", &opts);
+    bool ok = result == TG3_OK && model->meshes_count == 1 && model->nodes_count == 1 &&
+        model->buffers_count == 1 && model->buffers[0].data.count == original.data.count &&
+        !std::memcmp(model->buffers[0].data.data, original.data.data, original.data.count);
+    std::printf("%s · %zu bytes · %s\n", file.c_str(), bytes.size(), ok ? "triangle OK" : "invalid triangle");
+    return ok;
+}
+
+bool generate(const tg3_model& source, const fs::path& file) {
     tinygltf3::ErrorStack errors;
     tg3_write_options options;
     tg3_write_options_init(&options);
-    options.write_binary = binary;
-    options.embed_buffers = !binary;
+    options.write_binary = file.extension() == ".glb";
+    options.embed_buffers = !options.write_binary && !source.buffers[0].uri.len;
     uint8_t* bytes = nullptr;
     uint64_t length = 0;
-    auto result = tg3_write_to_memory(&source, errors.get(), &bytes, &length, &options);
-    tinygltf3::Model model;
-    if (result == TG3_OK)
-        result = tinygltf3::parse(model, errors, bytes, length);
-    // 默认读取方式会复制顶点数据。使用 borrow_input_buffers 时需保留输入。
+    if (tg3_write_to_memory(&source, errors.get(), &bytes, &length, &options) != TG3_OK)
+        return false;
+    try { files::write_bytes(file, bytes, length); }
+    catch (...) { tg3_write_free(bytes, &options); throw; }
     tg3_write_free(bytes, &options);
-    if (result != TG3_OK) {
-        std::fprintf(stderr, "TinyGLTF error %d\n", int(result));
-        return false;
-    }
-    auto original = source.buffers[0].data;
-    if (model->meshes_count != 1 || model->buffers_count != 1 ||
-        model->buffers[0].data.count != original.count ||
-        std::memcmp(model->buffers[0].data.data, original.data, original.count) != 0)
-        return false;
-    std::printf("%s: %llu bytes, %u mesh, %u node\n", binary ? "GLB" : "glTF",
-                (unsigned long long)length, model->meshes_count, model->nodes_count);
-    return true;
+    return verify(file, source.buffers[0]);
 }
 
-int main() {
+int main() try {
     // 一块二进制数据，一个视图，一个 POSITION 属性。每三个顶点组成一个三角形。
     const float xyz[] = {-1,-1,0,  1,-1,0,  0,1,0};
     const double lower[] = {-1,-1,0}, upper[] = {1,1,0};
@@ -78,7 +102,25 @@ int main() {
     model.meshes = &mesh;          model.meshes_count = 1;
     model.nodes = &node;           model.nodes_count = 1;
     model.scenes = &scene;         model.scenes_count = 1;
-    if (!roundTrip(model, false) || !roundTrip(model, true)) return 1;
-    std::puts("TinyGLTF round-trip OK");
+    // 两个独立文件，以及一个需要保留子目录的版本。
+    if (!generate(model, files::output("triangle.glb")) ||
+        !generate(model, files::output("triangle.gltf"))) return 1;
+    constexpr char uri[] = "data/positions.bin";
+    buffer.uri = {uri, sizeof(uri)-1};
+    files::write_bytes(files::output("scene/data/positions.bin"), xyz, sizeof(xyz));
+    if (!generate(model, files::output("scene/triangle.gltf"))) return 2;
+
+    int checked = 0;
+    for (auto& entry : fs::recursive_directory_iterator(files::input())) {
+        auto path = entry.path();
+        if (entry.is_regular_file() && (path.extension() == ".glb" || path.extension() == ".gltf")) {
+            if (!verify(path, buffer)) return 3;
+            ++checked;
+        }
+    }
+    std::printf("TinyGLTF round-trip OK · imported=%d\n", checked);
     return 0;
+} catch (const std::exception& e) {
+    std::fprintf(stderr, "File error: %s\n", e.what());
+    return 4;
 }

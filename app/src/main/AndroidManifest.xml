@@ -25,12 +25,13 @@
     <application android:theme="@style/Studio" android:label="${studioLabel}" android:icon="@drawable/ic_studio"
         android:extractNativeLibs="true" android:allowBackup="false" android:dataExtractionRules="@xml/data_extraction_rules"
         android:usesCleartextTraffic="false" android:hardwareAccelerated="true">
+        <uses-native-library android:name="libopenxr.google.so" android:required="false"/>
         <service android:name=".LinkService" android:exported="false"
             android:foregroundServiceType="connectedDevice|specialUse" android:stopWithTask="true">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="User-started loopback MCP session for another app on this phone. Retain one connection while switching apps, block project access in background, stop on disconnect or user action."/>
         </service>
-        <service android:name=".StudioFunctions" android:exported="true"
+        <service android:name=".StudioFunctions" android:exported="true" android:enabled="@bool/app_functions"
             android:permission="android.permission.BIND_APP_FUNCTION_SERVICE">
             <property android:name="android.app.appfunctions" android:value="app_functions.xml"/>
             <intent-filter><action android:name="android.app.appfunctions.AppFunctionService"/></intent-filter>

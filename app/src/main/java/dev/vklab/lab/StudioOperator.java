@@ -46,7 +46,10 @@ final class StudioOperator {
     }
     boolean active(){return current!=null;}
     boolean canRun(){return active()&&a.foreground();}
-    Object uiRunOwner(){return current!=null?current:StudioFunctions.budget(a.controls.clickOwner());}
+    Object uiRunOwner(){
+        if(current!=null)return current;
+        return android.os.Build.VERSION.SDK_INT>=36?StudioFunctions.budget(a.controls.clickOwner()):null;
+    }
     boolean allowUiRun(Object owner){
         if(owner instanceof StudioFunctions.RunBudget budget)return a.acceptsFunction()&&budget.available();
         return current==owner&&current!=null&&current.valid()&&current.runs<MAX_RUNS;
@@ -152,7 +155,7 @@ final class StudioOperator {
         assistant.codex.speech.stop();
         if(ui.full)a.full(false);
         if(planner==null)assistant.agentOptions();else a.ai();
-        StudioFunctions.revoke();
+        if(android.os.Build.VERSION.SDK_INT>=36)StudioFunctions.revoke();
         Session session=new Session(prompt,grant,planner);
         current=session;
         if(planner==null){session.progress("外部 AI 已连接");assistant.codex.refreshAccess();}

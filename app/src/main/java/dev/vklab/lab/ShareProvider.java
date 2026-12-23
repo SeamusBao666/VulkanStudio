@@ -40,7 +40,7 @@ public final class ShareProvider extends ContentProvider {
     private File find(Uri uri){
         String key=uri.getLastPathSegment();
         if(!authority(getContext()).equals(uri.getAuthority())||uri.getPathSegments().size()!=1||key==null||
-            !key.matches("[0-9a-f-]{36}-[^/\\\\]+\\.(txt|vkstudio|png|zip|json)"))return null;
+            !key.matches("[0-9a-f-]{36}-[^/\\\\\\p{Cntrl}]+"))return null;
         File file=new File(directory(getContext()),key);
         return file.isFile() && file.lastModified()>System.currentTimeMillis()-DAY?file:null;
     }
@@ -50,7 +50,7 @@ public final class ShareProvider extends ContentProvider {
         if(name!=null&&name.endsWith(".png"))return "image/png";
         if(name!=null&&name.endsWith(".zip"))return "application/zip";
         if(name!=null&&name.endsWith(".json"))return "application/json";
-        return name!=null&&name.endsWith(".txt")?"text/plain":"application/octet-stream";
+        return name==null?"application/octet-stream":RunDocuments.mime(name);
     }
     @Override public ParcelFileDescriptor openFile(Uri uri,String mode)throws FileNotFoundException {
         File f=find(uri);
