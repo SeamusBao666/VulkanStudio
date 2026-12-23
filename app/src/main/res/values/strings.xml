@@ -258,6 +258,10 @@
     <string name="ui_import_project_action">Import</string>
     <string name="ui_new">＋ New</string>
     <string name="ui_share_button">Share</string>
+    <string name="project_search">Search projects or tags</string>
+    <string name="project_search_clear">Clear project search</string>
+    <string name="project_no_matches">No matches. Change the search or tags.</string>
+    <string name="saved_project_count">Saved projects · %1$s</string>
     <string name="ui_saved_projects">Saved projects</string>
     <string name="ui_restore_previous">Restore previous</string>
     <string name="ui_current_edit">Editing</string>

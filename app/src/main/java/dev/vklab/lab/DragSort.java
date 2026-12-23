@@ -47,7 +47,11 @@ final class DragSort extends FrameLayout {
             target.set(origin);
             preview=Bitmap.createBitmap(row.getWidth(),row.getHeight(),Bitmap.Config.ARGB_8888);
             row.setPressed(false);
-            row.draw(new Canvas(preview));
+            // View.draw expects its parent to account for the child's own scroll. A centered
+            // single-line TextView can have a large scrollX even when all of its text fits.
+            Canvas canvas=new Canvas(preview);
+            canvas.translate(-row.getScrollX(),-row.getScrollY());
+            row.draw(canvas);
             invalidate();
             return true;
         });

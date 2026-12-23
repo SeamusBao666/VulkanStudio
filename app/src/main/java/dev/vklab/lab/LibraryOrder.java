@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import java.io.File;
 import java.util.*;
+import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONException;
 
@@ -68,12 +69,17 @@ final class LibraryOrder {
         save(result);
     }
 
+    private static final Pattern SAVE=Pattern.compile("saved-[a-f0-9]{64}\\.json");
+    private record Save(String name,long modified){}
     static List<String> projectFiles(Context context){
-        File[] files=context.getFilesDir().listFiles(f->f.getName().matches("saved-[a-f0-9]{64}\\.json"));
+        File[] files=context.getFilesDir().listFiles(f->SAVE.matcher(f.getName()).matches());
         if(files==null)return List.of();
-        Arrays.sort(files,Comparator.comparingLong(File::lastModified).reversed().thenComparing(File::getName));
-        var names=new ArrayList<String>();
-        for(File file:files)names.add(file.getName());
+        // Read each timestamp once. Comparisons should not touch disk or change during a save.
+        var saves=new ArrayList<Save>(files.length);
+        for(File file:files)saves.add(new Save(file.getName(),file.lastModified()));
+        saves.sort(Comparator.comparingLong(Save::modified).reversed().thenComparing(Save::name));
+        var names=new ArrayList<String>(saves.size());
+        for(Save save:saves)names.add(save.name());
         return names;
     }
 }

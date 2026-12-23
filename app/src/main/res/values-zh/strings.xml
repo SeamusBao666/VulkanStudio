@@ -255,6 +255,10 @@
     <string name="ui_import_project_action">导入</string>
     <string name="ui_new">＋ 新建</string>
     <string name="ui_share_button">分享</string>
+    <string name="project_search">搜索工程或标签</string>
+    <string name="project_search_clear">清空工程搜索</string>
+    <string name="project_no_matches">没有匹配工程，请修改搜索词或标签</string>
+    <string name="saved_project_count">本地工程 · %1$s</string>
     <string name="ui_saved_projects">本地工程</string>
     <string name="ui_restore_previous">恢复上一个工程</string>
     <string name="ui_current_edit">正在编辑</string>

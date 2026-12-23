@@ -143,11 +143,20 @@ final class Tags {
         LinearLayout.LayoutParams lp=ui.params(ui.wrap,31);
         lp.gravity=Gravity.CENTER_VERTICAL;lp.rightMargin=ui.dp(6);chips.addView(t,lp);
     }
-    TextView button(String key,String title){
-        TextView tag=ui.action(display(key).isEmpty()?host.getString(R.string.ui_tag):host.getString(R.string.ui_tags),LILAC,"",v->edit(key,title));
+    TextView button(){
+        TextView tag=ui.action("",LILAC,"",null);
         host.controls.library(tag);tag.setFocusable(false);tag.setTextSize(12);
-        tag.setContentDescription(host.getString(R.string.ui_edit_tags_for)+title);
         return tag;
+    }
+    TextView button(String key,String title){
+        TextView tag=button();
+        bindButton(tag,key,title);
+        return tag;
+    }
+    void bindButton(TextView tag,String key,String title){
+        tag.setText(values("item:"+key).isEmpty()?R.string.ui_tag:R.string.ui_tags);
+        tag.setContentDescription(host.getString(R.string.ui_edit_tags_for)+title);
+        tag.setOnClickListener(v->edit(key,title));
     }
     void edit(String key,String title){
         Set<String> pending=new HashSet<>(values("item:"+key));

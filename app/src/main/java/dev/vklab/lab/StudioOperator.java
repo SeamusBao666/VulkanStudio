@@ -697,8 +697,8 @@ final class StudioOperator {
                         for(String key:files){
                             if(Thread.interrupted()||n>=offset+(long)limit)break;
                             if(n++<offset)continue;
-                            Project p=Project.load(a,key);
-                            if(p!=null)names.put(p.name);
+                            Project.Summary p=Project.summary(a,key);
+                            if(p!=null)names.put(p.name());
                         }
                         result=obj("projects",names,"next",n<files.size()?n:null);
                     }

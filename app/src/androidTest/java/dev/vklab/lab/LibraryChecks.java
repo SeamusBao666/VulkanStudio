@@ -3,6 +3,8 @@ package dev.vklab.lab;
 import android.app.LocaleManager;
 import android.os.*;
 import android.view.*;
+import android.widget.EditText;
+import android.widget.TextView;
 import java.util.*;
 import static dev.vklab.lab.StudioAiChecks.check;
 
@@ -41,9 +43,124 @@ final class LibraryChecks {
             send(start,MotionEvent.ACTION_MOVE,p[0]+(q[0]-p[0])*i/8,p[1]+(q[1]-p[1])*i/8);
             Thread.sleep(28);
         }
-        send(start,cancel?MotionEvent.ACTION_CANCEL:MotionEvent.ACTION_UP,q[0],q[1]);
+        try{
+            if(cancel)test.uiScreen("tag-drag");
+        }finally{
+            send(start,cancel?MotionEvent.ACTION_CANCEL:MotionEvent.ACTION_UP,q[0],q[1]);
+        }
         test.waitForIdleSync();
         Thread.sleep(220);
+    }
+    private void checkTagPreview(int[] center){
+        var image=android.graphics.BitmapFactory.decodeFile(new java.io.File(a.getCacheDir(),"editor-tag-drag.png").getPath());
+        // Sample inside the moving chip, away from the insertion bar and the original label.
+        int ink=0;
+        for(int y=center[1]-ui.dp(7);y<center[1]+ui.dp(7);y++)
+            for(int x=center[0]-ui.dp(20);x<center[0]+ui.dp(20);x++)
+                if(android.graphics.Color.green(image.getPixel(x,y))>120)ink++;
+        image.recycle();
+        check(ink>ui.dp(8),"dragged tag has no visible caption ("+ink+" pixels)");
+    }
+    private void search(String query){
+        test.runOnMainSync(()->((EditText)find("project-search")).setText(query));
+        test.waitForIdleSync();
+    }
+    private void rank(String key,String expected)throws Exception{
+        test.awaitUi(()->{
+            var row=(ViewGroup)find(key);
+            if(row==null)return false;
+            var name=(ViewGroup)row.getChildAt(0);
+            return expected.contentEquals(((TextView)name.getChildAt(0)).getText());
+        },"project rank "+expected);
+    }
+    private void checkKeyboard(String key,String image)throws Exception{
+        if(a.getResources().getConfiguration().keyboard!=android.content.res.Configuration.KEYBOARD_NOKEYS&&
+            android.provider.Settings.Secure.getInt(a.getContentResolver(),"show_ime_with_hard_keyboard",0)!=1)return;
+        int[] at=point("project-search");
+        long start=SystemClock.uptimeMillis();
+        send(start,MotionEvent.ACTION_DOWN,at[0],at[1]);
+        send(start,MotionEvent.ACTION_UP,at[0],at[1]);
+        test.awaitUi(()->ui.ime,"project search keyboard");
+        test.sendStringSync("110");
+        rank(key,"110");
+        test.uiScreen(image);
+        test.awaitUi(()->{
+            var bounds=new android.graphics.Rect();
+            View match=find(key);
+            return match!=null&&match.getGlobalVisibleRect(bounds)&&bounds.height()>=ui.dp(40);
+        },"project above keyboard");
+        test.runOnMainSync(a::hideKeyboard);
+        test.awaitUi(()->!ui.ime,"keyboard dismissed");
+        rank(key,"110");
+        search("");
+        runtime.report(image+" OK");
+    }
+    private void checkSearchAccess()throws Exception{
+        // Inspect control visibility in isolation. No actual operator session or approval.
+        boolean[] visible={false,false};
+        test.runOnMainSync(()->{
+            try{
+                for(int pass=0;pass<2;pass++){
+                    var entries=a.controls.perform(Protocol.obj("action","ui_list"),this,pass==1).getJSONArray("controls");
+                    for(int i=0;i<entries.length();i++){
+                        var entry=entries.getJSONObject(i);
+                        if(a.getString(R.string.project_search).equals(entry.optString("label"))&&
+                            "ui_input".equals(entry.optString("action")))visible[pass]=true;
+                    }
+                }
+            }catch(Exception e){runtime.report(e.toString());}
+            finally{a.controls.clear();}
+        });
+        check(!visible[0]&&visible[1],"project search requires library access");
+    }
+    private void checkSearch(List<String> fixtures)throws Exception{
+        String top=fixtures.get(0),next=fixtures.get(1),third=fixtures.get(2);
+        rank(top,"01");rank(next,"02");
+        test.uiScreen("projects-zh");
+        checkSearchAccess();
+        String tail=fixtures.get(109);
+        test.runOnMainSync(()->{
+            var list=(android.widget.ListView)find(top).getParent();
+            list.setSelection(list.getHeaderViewsCount()+109);
+        });
+        rank(tail,"110");
+        String name=Project.load(a,tail).name;
+        test.awaitUi(()->{
+            var row=(ViewGroup)find(tail);
+            for(int i=0;i<3;i++)if(!row.getChildAt(i).getContentDescription().toString().endsWith(name))return false;
+            return true;
+        },"recycled project name, tags and actions");
+        test.runOnMainSync(()->((android.widget.ListView)find(tail).getParent()).setSelection(0));
+        rank(top,"01");
+        drag(top,next,false);
+        rank(next,"01");rank(top,"02");
+        search("星图");
+        rank(next,"01");rank(third,"03");
+        test.awaitUi(()->find(top)==null,"name filter");
+        test.uiScreen("projects-search");
+        test.runOnMainSync(()->find("OpenXR").performClick());
+        test.awaitUi(()->find(third)==null&&find(next)!=null,"tag and text together");
+        test.runOnMainSync(()->find("OpenXR").performClick());
+        rank(third,"03");
+        drag(next,third,false);
+        rank(third,"01");rank(next,"03");
+        search("");
+        rank(top,"02");rank(next,"03");rank(third,"01");
+        search("#gltf");
+        rank(third,"01");
+        test.awaitUi(()->find(next)==null,"search by tag");
+        search("  vUlKaN lAb 110 ");
+        rank(fixtures.get(109),"110");
+        search("No matches "+UUID.randomUUID());
+        test.awaitUi(()->find(fixtures.get(109))==null,"empty results");
+        test.press(a.getString(R.string.project_search_clear));
+        rank(third,"01");rank(top,"02");
+        search("星图");
+        drag(third,next,false);
+        search("");
+        rank(next,"01");rank(top,"02");rank(third,"03");
+        checkKeyboard(fixtures.get(109),"projects-keyboard");
+        runtime.report("110 saves, live numbering, name/tag search, filtered reorder and clear OK");
     }
     private void locale(String tag,boolean english)throws Exception{
         test.runOnMainSync(()->a.getSystemService(LocaleManager.class).setApplicationLocales(LocaleList.forLanguageTags(tag)));
@@ -115,7 +232,9 @@ final class LibraryChecks {
             String xr="OpenXR",spatial="PICO Spatial";
             String first="ondevice/glb",second="ondevice/spatial_ui";
             check(point(xr)[0]<point(spatial)[0],"default tags");
+            int[] destination=point(spatial);
             drag(xr,spatial,true);
+            checkTagPreview(destination);
             check(!prefs.contains("tags"),"cancel changed order");
             drag(xr,spatial,false);
             check(point(xr)[0]>point(spatial)[0],"tag order "+prefs.getAll());
@@ -136,19 +255,28 @@ final class LibraryChecks {
             test.uiScreen("library-zh");
             check(point(first)[1]>point(second)[1],"order lost on locale change");
             runtime.report("sample order and navigation OK");
-            for(int i=0;i<2;i++){
-                var p=new Project("QA"+i+"-"+UUID.randomUUID(),"cpp",Map.of("main.cpp","int main(){}"));
-                check(!a.getFileStreamPath(p.key()).exists(),"fixture collision");
+            String batch=" · "+UUID.randomUUID().toString().substring(0,6).replace('1','z');
+            long newest=System.currentTimeMillis()+110000;
+            for(int i=0;i<110;i++){
+                String name=switch(i){
+                    case 0 -> "极光 Aurora";
+                    case 1 -> "星图 · 月球轨道";
+                    case 2 -> "星图 · 星际飞船";
+                    default -> "Vulkan Lab "+(i+1);
+                };
+                var p=new Project(name+batch,"cpp",Map.of("main.cpp","int main(){}"));
+                var file=a.getFileStreamPath(p.key());
+                check(!file.exists(),"fixture collision");
                 fixtures.add(p.key());
                 p.store(a,p.key());
-                Thread.sleep(30);
+                check(file.setLastModified(newest-i*1000L),"fixture order");
             }
+            String top=fixtures.get(0),next=fixtures.get(1);
+            tags.edit().putStringSet("item:"+next,Set.of(xr))
+                .putStringSet("item:"+fixtures.get(2),Set.of("glTF")).apply();
             test.runOnMainSync(a::projects);
-            String top=fixtures.get(1),next=fixtures.get(0);
-            point(top);
             check(point(xr)[0]>point(spatial)[0],"shared order");
-            drag(top,next,false);
-            check(point(top)[1]>point(next)[1],"project order "+prefs.getAll());
+            checkSearch(fixtures);
             check(Project.load(a,top)!=null&&Project.load(a,next)!=null,"missing saved project");
             locale("en",true);
             test.uiScreen("projects-en");
@@ -165,6 +293,11 @@ final class LibraryChecks {
             try{
                 check(automation.setRotation(1),"rotate");
                 test.awaitUi(()->ui.wide,"wide");
+                test.runOnMainSync(a::projects);
+                checkKeyboard(fixtures.get(109),"projects-wide-keyboard");
+                search("Vulkan Lab 110");
+                rank(fixtures.get(109),"110");
+                test.uiScreen("projects-wide");
                 test.runOnMainSync(a::samples);
                 test.uiScreen("library-wide");
                 drag(second,first,false);
@@ -210,6 +343,7 @@ final class LibraryChecks {
             restore.commit();
             var filters=tags.edit();
             selected.forEach(filters::putStringSet);
+            for(String key:fixtures)filters.remove("item:"+key);
             filters.commit();
             for(String key:fixtures){ProjectShortcuts.forget(a,key);a.deleteFile(key);}
             test.runOnMainSync(()->a.getSystemService(LocaleManager.class).setApplicationLocales(original));

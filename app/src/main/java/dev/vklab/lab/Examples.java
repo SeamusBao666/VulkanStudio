@@ -1,7 +1,6 @@
 package dev.vklab.lab;
 
 import android.view.*;
-import android.view.inputmethod.EditorInfo;
 import android.widget.*;
 import android.text.*;
 import android.graphics.Typeface;
@@ -91,16 +90,7 @@ final class Examples {
         TextView title=ui.label(a.getString(R.string.ui_samples),17,INK,true);
         ui.pad(title,5,0,0,0);
         head.addView(title,ui.params(a.getResources().getBoolean(R.bool.english_ui)?80:53,ui.match));
-        EditText filter=new EditText(a);
-        filter.setSingleLine();
-        filter.setHint(a.getString(R.string.ui_search_samples_tags_or_apis));
-        filter.setTextSize(13.5f);
-        filter.setBackground(ui.round(BG,9));
-        filter.setTextColor(INK);
-        filter.setHintTextColor(MUTED);
-        filter.setImeOptions(EditorInfo.IME_ACTION_SEARCH|EditorInfo.IME_FLAG_NO_EXTRACT_UI|EditorInfo.IME_FLAG_NO_FULLSCREEN);
-        filter.setOnEditorActionListener((v,id,event)->{a.hideKeyboard();return true;});
-        ui.pad(filter,11,0,8,0);
+        EditText filter=ui.librarySearch(R.string.ui_search_samples_tags_or_apis);
         head.addView(filter,new LinearLayout.LayoutParams(0,ui.dp(38),1));
         head.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
             int visibility=r-l<ui.dp(280)?View.GONE:View.VISIBLE;

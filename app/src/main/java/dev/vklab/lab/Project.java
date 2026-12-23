@@ -21,6 +21,7 @@ final class Project {
         "AndroidManifest.xml","build.gradle","settings.gradle","gradle.properties","README.md");
     private static final List<String> WRAPPER=List.of("gradlew","gradlew.bat","gradle/wrapper/gradle-wrapper.jar",
         "gradle/wrapper/gradle-wrapper.properties");
+    private static final Set<String> DEVICE_MODES=Set.of("console","vulkan","cpp");
     final String name,mode;
     final LinkedHashMap<String,String> files;
     final LinkedHashSet<String> folders;
@@ -29,7 +30,7 @@ final class Project {
     }
     Project(String name,String mode,Map<String,String> files,Collection<String> folders){
         this.name=name;
-        this.mode=Set.of("console","vulkan","cpp").contains(mode)?"cpp":mode;
+        this.mode=DEVICE_MODES.contains(mode)?"cpp":mode;
         this.files=new LinkedHashMap<>(files);
         this.folders=new LinkedHashSet<>(folders);
     }
@@ -224,13 +225,16 @@ final class Project {
         return f.length()<=64&&!f.contains("..")&&!f.equals("studio.hpp")&&
             f.matches("[A-Za-z0-9_][A-Za-z0-9_.-]*[.](cpp|cc|cxx|h|hh|hpp)");
     }
-    Project check()throws IOException{return check(null);}
-    Project check(ProjectStorage.Batch batch)throws IOException {
+    private static void checkHeader(String name,String mode,boolean hasEntry,int count)throws IOException{
         if(name.isBlank()||name.length()>40||!UTF_8.newEncoder().canEncode(name)||name.matches("(?s).*[\\p{Cntrl}/\\\\].*"))
             throw new IOException("工程名为 1 至 40 字符，不能含路径或控制符");
-        if(!onDevice()&&!Set.of("single","course","game","android").contains(mode))
+        if(!DEVICE_MODES.contains(mode)&&!Set.of("single","course","game","android").contains(mode))
             throw new IOException("未知工程类型");
-        if(!files.containsKey(ENTRY)||files.size()>MAX_FILES)throw new IOException("工程需要 main.cpp，总文件数最多 "+MAX_FILES);
+        if(!hasEntry||count>MAX_FILES)throw new IOException("工程需要 main.cpp，总文件数最多 "+MAX_FILES);
+    }
+    Project check()throws IOException{return check(null);}
+    Project check(ProjectStorage.Batch batch)throws IOException {
+        checkHeader(name,mode,files.containsKey(ENTRY),files.size());
         long total=0;
         Set<String> symbols=new HashSet<>();
         for(var e:files.entrySet()){
@@ -308,9 +312,29 @@ final class Project {
         Files.write(tmp,manifest.toString().getBytes(UTF_8));
         Files.move(tmp,dst,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
     }
+    private static JSONObject readManifest(Context c,String file)throws IOException{
+        return decode(new String(Files.readAllBytes(c.getFileStreamPath(file).toPath()),UTF_8));
+    }
+    record Summary(String name,boolean onDevice,int fileCount){}
+    // Listing and filtering do not need to read the contents of every source file and asset.
+    // Opening a project still loads and validates all of its objects.
+    static Summary summary(Context c,String file){
+        try{
+            JSONObject manifest=readManifest(c,file);
+            JSONObject objects=manifest.optJSONObject("objects");
+            if(objects==null){
+                Project old=parse(manifest,false,null);
+                return new Summary(old.name,old.onDevice(),old.files.size());
+            }
+            String name=manifest.optString("name"),mode=manifest.optString("mode");
+            checkHeader(name,mode,objects.has(ENTRY),objects.length());
+            if(!key(name).equals(file))return null;
+            return new Summary(name,DEVICE_MODES.contains(mode),objects.length());
+        }catch(IOException e){return null;}
+    }
     static Project load(Context c,String file){
         try{
-            JSONObject manifest=decode(new String(Files.readAllBytes(c.getFileStreamPath(file).toPath()),UTF_8));
+            JSONObject manifest=readManifest(c,file);
             JSONObject objects=manifest.optJSONObject("objects");
             if(objects==null)return parse(manifest,false,null); // Pre-0.11 inline project.
             var values=new LinkedHashMap<String,String>();

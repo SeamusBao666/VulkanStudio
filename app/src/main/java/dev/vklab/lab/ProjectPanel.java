@@ -1,7 +1,12 @@
 package dev.vklab.lab;
 
 import android.app.AlertDialog;
+import android.graphics.Typeface;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.*;
 import java.util.*;
 import static dev.vklab.lab.StudioUi.*;
@@ -24,38 +29,35 @@ final class ProjectPanel {
         if(row.getChildCount()>0)slot.setMarginStart(ui.dp(6));
         row.addView(button,slot);
     }
-    private String describe(Project p){
-        return (p.onDevice()?"C++17":a.getString(R.string.ui_legacy_source))+"  ·  "+a.getResources().getQuantityString(R.plurals.file_count,p.files.size(),p.files.size());
+    private String describe(boolean onDevice,int count){
+        return (onDevice?"C++17":a.getString(R.string.ui_legacy_source))+"  ·  "+
+            a.getResources().getQuantityString(R.plurals.file_count,count,count);
     }
 
     View page(){
         LinearLayout page=ui.box(true,PANEL);
         ui.pad(page,12,0,12,0);
+        page.setFocusableInTouchMode(true);
+        page.setDescendantFocusability(ViewGroup.FOCUS_BEFORE_DESCENDANTS);
+        SavedList saved=new SavedList();
         LinearLayout head=ui.box(false,PANEL);
-        TextView title=ui.label(a.getString(R.string.ui_my_projects),18,INK,true);
-        ui.pad(title,5,0,0,0);
-        head.addView(title,ui.weight(true,1));
-        head.addView(button(a.getString(R.string.ui_import_project_action),"",LILAC,a::pick),ui.params(49,44));
+        head.addView(saved.searchBar(),new LinearLayout.LayoutParams(0,ui.dp(38),1));
+        head.addView(button(a.getString(R.string.ui_import_project_action),"",LILAC,a::pick),ui.params(60,44));
         TextView create=button(a.getString(R.string.ui_new),"",0xff0e2a26,a::newProject);
         create.setBackground(ui.touch(MINT,9));
         head.addView(create,ui.params(79,35));
         page.addView(head,ui.params(ui.match,48));
 
-        ScrollView scroll=new ScrollView(a);
+        LinearLayout cover=ui.box(true,PANEL);
         LinearLayout content=ui.box(true,PANEL);
-        ui.pad(content,0,2,0,10);
-        scroll.addView(content,new ScrollView.LayoutParams(ui.match,ui.wrap));
-        SavedList saved=new SavedList();
-        DragSort drag=saved.drag=new DragSort(ui,scroll,saved.rows,saved.order);
-        drag.reload=saved::display;
-        page.addView(drag,ui.weight(false,1));
+        page.addView(saved.drag,ui.weight(false,1));
         Project active=a.current().copy();
         LinearLayout current=ui.box(true,0);
         current.setBackground(ui.round(0xff202e40,12));
         ui.pad(current,10,6,10,6);
         LinearLayout meta=ui.box(false,0);
         meta.addView(saved.state,ui.weight(true,1));
-        meta.addView(ui.label(describe(active),12,MUTED,false),ui.params(ui.wrap,22));
+        meta.addView(ui.label(describe(active.onDevice(),active.files.size()),12,MUTED,false),ui.params(ui.wrap,22));
         current.addView(meta,ui.params(ui.match,22));
         current.addView(saved.editingName,ui.params(ui.match,27));
         LinearLayout actions=ui.box(false,0);
@@ -66,10 +68,10 @@ final class ProjectPanel {
         addAction(actions,button(a.getString(R.string.ui_share_button),"share",MINT,()->a.share(active,true)),0xff23454b);
         addAction(actions,saved.discard,0xff49323f);
         current.addView(actions,ui.params(ui.match,40));
-        content.addView(current,ui.params(ui.match,ui.wrap));
+        cover.addView(current,ui.params(ui.match,ui.wrap));
         LinearLayout section=ui.box(false,PANEL);
         ui.pad(section,5,4,0,0);
-        section.addView(ui.label(a.getString(R.string.ui_saved_projects),13,LILAC,true),ui.weight(true,1));
+        section.addView(saved.heading,ui.weight(true,1));
         if(a.getFileStreamPath("before.json").isFile()){
             TextView restore=button(a.getString(R.string.ui_restore_previous),"",MUTED,a::restoreWorkspace);
             restore.setTextSize(12);
@@ -77,10 +79,12 @@ final class ProjectPanel {
             section.addView(restore,ui.params(134,38));
         }
         content.addView(section,ui.params(ui.match,42));
-        a.controls.library(saved.rows);
         a.controls.library(saved.discard);
         saved.tags.mount(content,saved::display);
-        content.addView(saved.rows,ui.params(ui.match,ui.wrap));
+        saved.rows.setDividerHeight(0);
+        saved.rows.addHeaderView(cover,null,false);
+        saved.rows.addHeaderView(content,null,false);
+        saved.rows.setAdapter(saved);
         // Use the available width to keep the saved projects in sight on short screens.
         ScrollView column=new ScrollView(a);
         LinearLayout left=ui.box(true,PANEL);
@@ -91,7 +95,7 @@ final class ProjectPanel {
             if(side==(column.getParent()==page))return;
             if(side){
                 page.removeView(head);
-                content.removeView(current);
+                cover.removeView(current);
                 page.setOrientation(LinearLayout.HORIZONTAL);
                 page.addView(column,0,ui.params(302,ui.match));
                 left.addView(head,ui.params(ui.match,48));
@@ -101,9 +105,9 @@ final class ProjectPanel {
                 page.removeView(column);
                 page.setOrientation(LinearLayout.VERTICAL);
                 page.addView(head,0,ui.params(ui.match,48));
-                content.addView(current,0,ui.params(ui.match,ui.wrap));
+                cover.addView(current,0,ui.params(ui.match,ui.wrap));
             }
-            drag.setLayoutParams(ui.weight(side,1));
+            saved.drag.setLayoutParams(ui.weight(side,1));
             page.post(page::requestLayout);
         });
         page.addOnAttachStateChangeListener(saved);
@@ -112,16 +116,60 @@ final class ProjectPanel {
 
     // Keep only metadata between taps. A single saved file can contain several MiB of assets.
     private record Saved(String key,String name,String description){}
-    private final class SavedList implements View.OnAttachStateChangeListener {
+    private record Ranked(Saved saved,int number,String labels,String search){}
+    private final class SavedList extends BaseAdapter implements View.OnAttachStateChangeListener {
         final TextView state=ui.label(a.getString(R.string.ui_current_edit),12,MINT,true);
         final TextView editingName=ui.label("",16,INK,true);
         final TextView discard=button(a.getString(R.string.ui_discard),"",RED,this::confirmDiscard);
-        final LinearLayout rows=ui.box(true,PANEL);
+        final TextView heading=ui.label(a.getString(R.string.ui_saved_projects),13,LILAC,true);
+        final EditText filter=ui.librarySearch(R.string.project_search);
+        final ListView rows=new ListView(a);
         final Tags tags=new Tags(a,ui,"projects");
         final LibraryOrder order=new LibraryOrder(a,LibraryOrder.PROJECTS);
-        DragSort drag;
+        final DragSort drag=new DragSort(ui,rows,rows,order);
+        final List<Ranked> tagged=new ArrayList<>(),results=new ArrayList<>();
+        List<String> keys=List.of();
         Map<String,Saved> items;
         Thread reader;
+
+        SavedList(){
+            drag.reload=this::display;
+            rows.setOnScrollListener(new AbsListView.OnScrollListener(){
+                public void onScrollStateChanged(AbsListView view,int state){
+                    if(state==SCROLL_STATE_TOUCH_SCROLL&&filter.hasFocus())a.hideKeyboard();
+                }
+                public void onScroll(AbsListView view,int first,int visible,int total){}
+            });
+        }
+        View searchBar(){
+            LinearLayout bar=ui.box(false,BG);
+            bar.setBackground(ui.round(BG,9));
+            a.controls.library(bar);
+            filter.setTag("project-search");
+            var icon=new Glyph("search",MUTED);
+            icon.setBounds(0,0,ui.dp(16),ui.dp(16));
+            filter.setCompoundDrawables(icon,null,null,null);
+            filter.setCompoundDrawablePadding(ui.dp(6));
+            filter.setBackground(null);
+            ui.pad(filter,9,0,3,0);
+            bar.addView(filter,ui.weight(true,1));
+            var clear=button("×","",MUTED,()->filter.setText(""));
+            clear.setTextSize(20);
+            clear.setContentDescription(a.getString(R.string.project_search_clear));
+            clear.setVisibility(View.GONE);
+            bar.addView(clear,ui.params(36,ui.match));
+            filter.addTextChangedListener(new TextWatcher(){
+                public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+                public void onTextChanged(CharSequence s,int start,int before,int count){}
+                public void afterTextChanged(Editable e){
+                    clear.setVisibility(e.length()==0?View.GONE:View.VISIBLE);
+                    applyFilter();
+                    // Skip the current draft card to show matches above the keyboard.
+                    rows.setSelection(e.toString().isBlank()?0:rows.getHeight()<ui.dp(145)?2:1);
+                }
+            });
+            return bar;
+        }
 
         @Override public void onViewAttachedToWindow(View view){refresh();}
         @Override public void onViewDetachedFromWindow(View view){
@@ -138,8 +186,8 @@ final class ProjectPanel {
                 var result=new LinkedHashMap<String,Saved>();
                 for(String key:LibraryOrder.projectFiles(a)){
                     if(self.isInterrupted())return;
-                    Project p=Project.load(a,key);
-                    if(p!=null)result.put(key,new Saved(key,p.name,describe(p)));
+                    Project.Summary p=Project.summary(a,key);
+                    if(p!=null)result.put(key,new Saved(key,p.name(),describe(p.onDevice(),p.fileCount())));
                 }
                 rows.post(()->{
                     if(reader!=self||!rows.isAttachedToWindow())return;
@@ -151,27 +199,56 @@ final class ProjectPanel {
             reader.start();
         }
         void display(){
-            rows.removeAllViews();
-            if(items!=null){
-                var keys=order.arrange(items.keySet());
-                var visible=new ArrayList<>(keys);
-                visible.removeIf(key->!tags.matches(key));
-                drag.items(keys,visible);
-                for(String key:visible)addProject(items.get(key));
+            keys=items==null?List.of():order.arrange(items.keySet());
+            tagged.clear();
+            for(int i=0;i<keys.size();i++){
+                String key=keys.get(i);
+                if(!tags.matches(key))continue;
+                Saved saved=items.get(key);
+                String labels=tags.display(key);
+                tagged.add(new Ranked(saved,i+1,labels,(saved.name+" "+labels).toLowerCase(Locale.ROOT)));
             }
-            if(rows.getChildCount()==0){
-                String text=items==null?a.getString(R.string.ui_loading_projects):items.isEmpty()?a.getString(R.string.ui_saved_projects_will_appear_here):a.getString(R.string.ui_no_matches_tap_all_to_clear);
-                TextView empty=ui.label(text,13,MUTED,false);
-                ui.pad(empty,5,0,0,5);
-                rows.addView(empty,ui.params(ui.match,39));
+            applyFilter();
+        }
+        private void applyFilter(){
+            String query=filter.getText().toString().strip().toLowerCase(Locale.ROOT);
+            results.clear();
+            var visible=new ArrayList<String>();
+            for(Ranked row:tagged)if(row.search.contains(query)){
+                results.add(row);
+                visible.add(row.saved.key);
             }
+            drag.items(keys,visible);
+            String count=results.size()==keys.size()?String.valueOf(keys.size()):results.size()+"/"+keys.size();
+            heading.setText(items==null?a.getString(R.string.ui_saved_projects):a.getString(R.string.saved_project_count,count));
+            notifyDataSetChanged();
+        }
+        @Override public int getCount(){return Math.max(1,results.size());}
+        @Override public Ranked getItem(int i){return results.isEmpty()?null:results.get(i);}
+        @Override public long getItemId(int i){return i;}
+        @Override public boolean areAllItemsEnabled(){return false;}
+        @Override public boolean isEnabled(int i){return !results.isEmpty();}
+        @Override public View getView(int i,View recycled,ViewGroup parent){
+            Ranked row=getItem(i);
+            if(row!=null){
+                ProjectRow view=recycled instanceof ProjectRow existing?existing:new ProjectRow();
+                view.bind(row);
+                return view;
+            }
+            int message=items==null?R.string.ui_loading_projects:items.isEmpty()?R.string.ui_saved_projects_will_appear_here:
+                filter.getText().toString().isBlank()?R.string.ui_no_matches_tap_all_to_clear:R.string.project_no_matches;
+            TextView empty=ui.label(a.getString(message),13,MUTED,false);
+            ui.pad(empty,5,8,0,8);
+            empty.setSingleLine(false);
+            a.controls.library(empty);
+            return empty;
         }
         void use(Saved item,boolean share){
             Project p=Project.load(a,item.key);
             if(p==null){a.hint(a.getString(R.string.ui_cannot_read_project)+item.name);refresh();return;}
             if(share)a.share(p,false);else a.openSaved(p);
         }
-        void options(View anchor,Saved item){
+        void options(Saved item){
             a.controlMenu(item.name,List.of(a.getString(R.string.ui_share_project),a.getString(R.string.pin_project),
                 a.getString(R.string.ui_delete_project)),StudioControls.LIBRARY,i->{
                 if(i==0)use(item,true);
@@ -204,7 +281,7 @@ final class ProjectPanel {
                 .setPositiveButton(a.getString(R.string.ui_delete),(d,i)->{
                     if(!rows.isAttachedToWindow())return;
                     if(a.deleteSaved(item.key)){
-                        items.remove(item);
+                        items.remove(item.key);
                         display();
                         a.hint(current?a.getString(R.string.ui_save_deleted_draft_kept):a.getString(R.string.ui_deleted)+item.name);
                     }else a.hint(a.getString(R.string.ui_delete_failed_refreshing));
@@ -212,24 +289,46 @@ final class ProjectPanel {
                 }).show();
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(RED);
         }
-        void addProject(Saved item){
-            LinearLayout row=ui.box(false,PANEL);
-            LinearLayout name=ui.box(true,PANEL);
-            ui.pad(name,5,5,6,5);
-            name.setBackground(ui.touch(PANEL,9));
-            name.addView(ui.label(item.name,15,INK,true),ui.params(ui.match,25));
-            String labels=tags.display(item.key);
-            name.addView(ui.label(labels.isEmpty()?item.description:labels,12,MUTED,false),ui.params(ui.match,21));
-            name.setOnClickListener(v->use(item,false));
-            name.setContentDescription(a.getString(R.string.ui_open_project_prefix)+item.name);
-            drag.bind(row,name,item.key,item.name,null);
-            row.addView(name,ui.weight(true,1));
-            row.addView(tags.button(item.key,item.name),ui.params(52,46));
-            TextView more=ui.action(a.getString(R.string.ui_project_actions),INK,"more",v->options(v,item));
-            more.setContentDescription(a.getString(R.string.ui_project_action_label)+item.name);
-            more.setTooltipText(a.getString(R.string.ui_project_action_hint));
-            row.addView(more,ui.params(44,46));
-            rows.addView(row,ui.params(ui.match,56));
+        private final class ProjectRow extends LinearLayout {
+            final LinearLayout name=ui.box(false,PANEL);
+            final TextView number=ui.label("",12,LILAC,true);
+            final TextView title=ui.label("",15,INK,true);
+            final TextView description=ui.label("",12,MUTED,false);
+            final TextView tag,more;
+            ProjectRow(){
+                super(a);
+                setGravity(Gravity.CENTER_VERTICAL);
+                setLayoutParams(new AbsListView.LayoutParams(ui.match,ui.dp(56)));
+                a.controls.library(this);
+                name.setBackground(ui.touch(PANEL,9));
+                number.setGravity(Gravity.CENTER);
+                number.setTypeface(Typeface.MONOSPACE);
+                name.addView(number,ui.params(ui.wrap,ui.match));
+                var lines=ui.box(true,0);
+                ui.pad(lines,5,5,6,5);
+                lines.addView(title,ui.params(ui.match,25));
+                lines.addView(description,ui.params(ui.match,21));
+                name.addView(lines,ui.weight(true,1));
+                addView(name,ui.weight(true,1));
+                tag=tags.button();
+                addView(tag,ui.params(52,46));
+                more=ui.action(a.getString(R.string.ui_project_actions),INK,"more",null);
+                more.setTooltipText(a.getString(R.string.ui_project_action_hint));
+                addView(more,ui.params(44,46));
+            }
+            void bind(Ranked ranked){
+                Saved item=ranked.saved;
+                number.setMinWidth(ui.dp(Math.max(32,10+8*String.valueOf(keys.size()).length())));
+                number.setText(String.format(Locale.ROOT,"%02d",ranked.number));
+                title.setText(item.name);
+                description.setText(ranked.labels.isEmpty()?item.description:ranked.labels);
+                name.setOnClickListener(v->use(item,false));
+                name.setContentDescription(a.getString(R.string.ui_open_project_prefix)+item.name);
+                drag.bind(this,name,item.key,item.name,null);
+                tags.bindButton(tag,item.key,item.name);
+                more.setOnClickListener(v->options(item));
+                more.setContentDescription(a.getString(R.string.ui_project_action_label)+item.name);
+            }
         }
     }
 }

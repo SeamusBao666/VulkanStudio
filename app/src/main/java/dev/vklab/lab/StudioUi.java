@@ -914,6 +914,19 @@ final class StudioUi {
         b.setBackgroundColor(color);
         return b;
     }
+    EditText librarySearch(int hint){
+        EditText filter=new EditText(a);
+        filter.setSingleLine();
+        filter.setHint(hint);
+        filter.setTextSize(13.5f);
+        filter.setBackground(round(BG,9));
+        filter.setTextColor(INK);
+        filter.setHintTextColor(MUTED);
+        filter.setImeOptions(EditorInfo.IME_ACTION_SEARCH|EditorInfo.IME_FLAG_NO_EXTRACT_UI|EditorInfo.IME_FLAG_NO_FULLSCREEN);
+        filter.setOnEditorActionListener((v,id,event)->{a.hideKeyboard();return true;});
+        pad(filter,11,0,8,0);
+        return filter;
+    }
     TextView label(String text,float size,int color,boolean bold) {
         TextView t=new TextView(a);
         t.setTextSize(size);
