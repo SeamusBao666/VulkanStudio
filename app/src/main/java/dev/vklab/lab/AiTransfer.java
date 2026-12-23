@@ -68,7 +68,9 @@ final class AiTransfer implements ModelProvider.Observer {
             case SAVING -> "保存回复";
         };
     }
-    record Status(String title,String detail,String note){}
+    record Status(String title,String detail,String note,String line){
+        String description(){return title+"\n"+detail+(note.isEmpty()?"":"\n"+note);}
+    }
     Status status(){
         Stage step=stage;
         long now=SystemClock.elapsedRealtime(),last=lastData;
@@ -80,10 +82,24 @@ final class AiTransfer implements ModelProvider.Observer {
         else if(step==Stage.PREPARING||step==Stage.MODELS||step==Stage.AUTH)detail="尚未提交生成请求";
         else if(step==Stage.WAITING)detail="已上传 "+size(sent)+"  ·  尚未收到响应头";
         if(chars>0)note="回复文本已收到 "+chars+" 个字符";
-        if(total>0&&step!=Stage.CHECKING&&step!=Stage.SAVING&&!connected())
+        boolean offline=total>0&&step!=Stage.CHECKING&&step!=Stage.SAVING&&!connected();
+        if(offline)
             note="暂时无网络，仍在等待原连接";
         else if(last!=0&&chars==0)note="接收量含协议数据，尚无回复文字";
-        return new Status(title,detail,note);
+        long seconds=(now-started)/1000;
+        String phase=offline?"断网待恢复":switch(step){
+            case OFFLINE -> "等待联网";
+            case UPLOAD -> "已上传 "+size(sent);
+            case WAITING,HEADERS -> "等待回复";
+            case OUTPUT -> "已接收 "+size(received);
+            case THINKING -> "思考中";
+            case WORKING -> "处理中";
+            case QUEUED -> "排队中";
+            case CREATED -> "请求已提交";
+            default -> label(step);
+        };
+        if(received>0&&(offline||step!=Stage.OUTPUT))phase+=" "+size(received);
+        return new Status(title,detail,note,phase+String.format(Locale.ROOT," · %d:%02d",seconds/60,seconds%60));
     }
 
     boolean submissionStarted(){return total>0;}

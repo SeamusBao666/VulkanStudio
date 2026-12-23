@@ -53,23 +53,14 @@ final class AiExchangeDialog {
             ui.pad(notice,0,8,0,0);
             sheet.addView(notice,2,ui.params(ui.match,ui.wrap));
         }
-        // A project is independently importable. Choosing this route never sends the AI prompt.
-        var project=selection.project()!=null?selection.project():a.current().copy();
-        String formatsLabel=project.needsZip()?".zip":".vkstudio / .json / .zip";
-        var export=ui.action("导出工程文件 · "+formatsLabel,LILAC,"",v->{
-            dialog.dismiss();a.share(project,false);
-        });
-        var row=ui.params(ui.match,44);
-        row.topMargin=ui.dp(6);
-        sheet.addView(export,row);
         dialog.setOnDismissListener(d->closed.run());
         select(ShareFormat.ZIP);
         show();
     }
     AlertDialog reply(){
-        line("导入工程文件（.vkstudio / .json / .zip），也可以粘贴修改片段或完整代码。",INK);
-        line("导入 AI 创作包时只读取其中的工程。先预览，确认后载入。",MUTED);
-        buttons("粘贴回复",()->{dialog.dismiss();assistant.paste();},"导入文件",()->{dialog.dismiss();a.pick();});
+        line("粘贴 AI 返回的修改片段或完整代码，也可以选择 AI 生成的 .vkstudio、.json 或 .zip 文件。",INK);
+        line("先预览修改，确认后载入工程。",MUTED);
+        buttons("粘贴回复",()->{dialog.dismiss();assistant.paste();},"选择回复文件",()->{dialog.dismiss();a.pick();});
         show();
         return dialog;
     }

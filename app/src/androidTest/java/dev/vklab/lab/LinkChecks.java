@@ -19,7 +19,7 @@ final class LinkChecks {
         this.test=test;
         Context ctx=test.getTargetContext();
         check(java.util.Set.of("dev.vklab.lab","dev.vklab.lab.spatial").contains(ctx.getPackageName())&&"x86_64".equals(Build.SUPPORTED_ABIS[0])&&
-            (Build.FINGERPRINT.contains("generic")||Build.MODEL.contains("sdk_gphone")),"AVD only");
+            (Build.FINGERPRINT.contains("generic")||Build.MODEL.contains("sdk_gphone")||Build.PRODUCT.equals("gms_sdk_xr64_x86_64")),"AVD only");
         check(!new ChatGptAuth(ctx).signedIn(),"requires signed out");
         a=(StudioActivity)test.startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         test.waitForIdleSync();
@@ -27,6 +27,7 @@ final class LinkChecks {
     }
 
     void functions()throws Exception{
+        check(a.approvalMode()==Approval.MANUAL,"AppFunctions default approval");
         check(StudioFunctions.guide(a.getPackageName()).startsWith(SharePrompt.INTRO),"AppFunctions guide");
         var manager=a.getSystemService(AppFunctionManager.class);
         check(manager!=null,"no AppFunctionManager");
@@ -66,6 +67,7 @@ final class LinkChecks {
         test.uiScreen("functions-page");
         test.press("复制接口说明");
         var list=invoke("listFiles",null,true,true);
+        test.removeRunTask(a,SpatialContainerActivity.Graphics.class);
         check(invoke("state",null,false).has("active"),"grouped state");
         check(invoke("diagnostics",null,false).has("log"),"grouped diagnostics");
         check(list.getJSONArray("paths").toString().contains("main.cpp"),"list");
@@ -93,6 +95,12 @@ final class LinkChecks {
         check(rejectedClick(stale),"target replay");
         functionUi(target(functionUi(null,false),"关于 Vulkan Studio"),false);
         functionUi(target(functionUi(null,false),"关闭"),false);
+        for(String label:java.util.List.of("更多选项","Agent 任务限制","同一查询结果","5 次","保存限制"))
+            functionUi(target(functionUi(null,false),label),false);
+        check(new AgentLimits(a).get(AgentLimits.Option.REPEATS)==5&&a.approvalMode()==Approval.AUTO,"AppFunctions limits");
+        for(String label:java.util.List.of("更多选项","Agent 任务限制","恢复默认","保存限制"))
+            functionUi(target(functionUi(null,false),label),false);
+        check(new AgentLimits(a).get(AgentLimits.Option.REPEATS)==3,"AppFunctions restore limits");
         test.press("权限 · ");test.press("手动审批");test.press("完成");
         check(invoke("state",null,true).getString("approval").equals("手动审批"),"manual restored");
         test.runOnMainSync(a::finish);
@@ -103,7 +111,7 @@ final class LinkChecks {
             var item=controls.getJSONObject(i);
             if("ui_click".equals(item.getString("action"))&&item.getString("label").startsWith(label))return item.getString("target");
         }
-        throw new AssertionError("missing "+label+" in "+controls);
+        throw new AssertionError("missing "+label+" in "+screen);
     }
     private boolean rejectedClick(String target)throws Exception{
         var args=new android.app.appsearch.GenericDocument.Builder<>("","","params")
@@ -510,6 +518,7 @@ final class LinkChecks {
         return call("operate",Protocol.obj("action","ui_list"),false);
     }
     private JSONObject click(String label)throws Exception{
+        if(label.equals("更多选项"))test.awaitUi(a::hasWindowFocus,"editor regained focus before options");
         var command=Protocol.obj("action","ui_click","target",target(screen(),label));
         check(call("operate",command,false).has("performed"),"missing action");
         return command;
@@ -589,6 +598,68 @@ final class LinkChecks {
         status.putString("expiry","PASS · ten minutes, copy, recreate, simulated background expiry, stale path and callback");
         test.sendStatus(9,status);
     }
+    void tasks()throws Exception{
+        try{
+            check(a.approvalMode()==Approval.MANUAL,"MCP default approval");
+            test.runOnMainSync(a::ai);
+            test.press("权限 · ");test.press("自动审批");test.press("完成");
+            test.runOnMainSync(()->a.example("ondevice/triangle","MCP viewport",""));
+            // Exercise the ADB route locally, without handing the invitation to another process.
+            var start=Assistant.class.getDeclaredMethod("start",boolean.class,McpRoute.class);
+            start.setAccessible(true);
+            String[] invite={null};
+            test.runOnMainSync(()->{
+                try{start.invoke(assistant,false,McpRoute.ADB);}catch(Exception e){throw new AssertionError(e);}
+                invite[0]=assistant.adbInvitation();
+            });
+            URI uri=URI.create(new JSONObject(invite[0]).getString("url"));
+            mcpPort=uri.getPort();path=uri.getPath();
+            rpc("initialize",Protocol.obj("protocolVersion","2025-11-25","capabilities",new JSONObject(),
+                "clientInfo",Protocol.obj("name","task-test","version","1")),200);
+            rpc("notifications/initialized",new JSONObject(),202);
+            test.waitForIdleSync();
+            test.runOnMainSync(()->{
+                try{
+                    var dialog=(android.app.AlertDialog)field(assistant,"pairing");
+                    dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+                }catch(Exception e){throw new AssertionError(e);}
+            });
+            lifecycle("ready",true,true);
+            try(Socket stream=new Socket("127.0.0.1",mcpPort)){
+                stream.setSoTimeout(18000);
+                var in=eventStream(stream);
+                var original=session;
+                var runner=(DeviceRunner)field(a,"deviceRunner");
+                call("operate",Protocol.obj("action","run"),false);
+                test.awaitUi(()->runner.running()&&runner.hasFrame(),"MCP Vulkan preview");
+                for(var root:java.util.List.of(SpatialContainerActivity.Graphics.class,
+                        SpatialContainerActivity.class,XrRunActivity.class)){
+                    test.removeRunTask(a,root);
+                    lifecycle("ready",true,true);
+                    call("operate",Protocol.obj("action","state"),false);
+                }
+                test.runOnMainSync(a::stop);
+                test.awaitUi(()->!runner.active(),"Vulkan stopped");
+                test.runOnMainSync(()->a.example("ondevice/hello","Other",""));
+                lifecycle("ready",true,true);
+                check(call("operate",Protocol.obj("action","state"),true).toString().contains("请先返回原工程"),
+                    "manual switch let old execution apply to another project");
+                if(((StudioUi)field(a,"ui")).xrAvailable){
+                    test.runOnMainSync(runner::enterXr);
+                    test.awaitUi(runner::vrReady,"XR visit");
+                    test.runOnMainSync(runner::exitXr);
+                    test.awaitUi(()->!runner.inXr()&&a.foreground(),"XR return");
+                }
+                String line;
+                do{line=in.readLine();}while("".equals(line));
+                check(line!=null&&line.startsWith(":")&&original.equals(session),"MCP stream changed");
+                call("status",null,false);
+                test.runOnMainSync(a::finishAndRemoveTask);
+                test.awaitUi(()->a.isDestroyed()&&!assistant.connected(),"editor removal left MCP alive");
+                while(in.readLine()!=null){} // server must close this socket
+            }
+        }finally{test.runOnMainSync(()->{if(!a.isDestroyed()){assistant.close();a.finish();}});}
+    }
     void mcp()throws Exception{
         try{
             invitationExpiry();
@@ -617,6 +688,12 @@ final class LinkChecks {
             var old=click("更多选项");
             call("operate",old,true);
             click("运行前确认");click("每次都确认");click("确定");
+            click("更多选项");click("Agent 任务限制");click("全部不限");click("保存限制");
+            var unlimited=new AgentLimits(a);
+            for(var option:AgentLimits.Option.values())check(unlimited.get(option)==0,"MCP limit "+option);
+            click("更多选项");click("Agent 任务限制");click("恢复默认");click("保存限制");
+            var restored=new AgentLimits(a);
+            for(var option:AgentLimits.Option.values())check(restored.get(option)==option.initial,"MCP default "+option);
             test.runOnMainSync(a::rates);click("30 FPS");
             check(a.ratePreference()==30,"rate not applied");
             test.runOnMainSync(a::ai);

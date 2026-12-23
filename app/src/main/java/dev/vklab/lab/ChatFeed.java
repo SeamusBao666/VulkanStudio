@@ -15,7 +15,7 @@ final class ChatFeed {
     private final ScrollView scroll;
     private final LinearLayout past,live;
     private final LinearLayout intro;
-    private TextView partial,undo,resume;
+    private TextView partial,undo,resume,hint,inspect,run,create;
     private final EditText composer;
     private LinearLayout options;
     private boolean follow=true;
@@ -39,15 +39,19 @@ final class ChatFeed {
         TextView heading=text("想在这个工程里做什么？",20,INK);
         heading.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         intro.addView(heading);
-        TextView hint=text("可以边聊边改代码。需要看画面时，AI 能自己读取 Vulkan 视口。",13,MUTED);
+        hint=text("",13,MUTED);
         ui.pad(hint,0,6,0,12);
         intro.addView(hint);
         var examples=ui.box(false,PANEL);
         intro.addView(examples,ui.params(ui.match,44));
-        examples.addView(example("讲解当前工程","帮我梳理当前工程，从入口开始讲解代码。",input),ui.weight(true,1));
+        inspect=example("讲解当前工程","帮我梳理当前工程，从入口开始讲解代码。",input);
+        create=example("从零生成示例","请从零写一个完整的 C++ 工程，并说明如何运行。",input);
+        examples.addView(inspect,ui.weight(true,1));
+        examples.addView(create,ui.weight(true,1));
         examples.addView(new Space(a),ui.params(8,1));
-        examples.addView(ui.graphics?example("检查运行画面","运行当前工程，看看视口效果，分析可以改进的地方。",input):
-            example("检查运行结果","编译并运行当前工程，检查输出和报错。",input),ui.weight(true,1));
+        run=ui.graphics?example("检查运行画面","运行当前工程，看看视口效果，分析可以改进的地方。",input):
+            example("检查运行结果","编译并运行当前工程，检查输出和报错。",input);
+        examples.addView(run,ui.weight(true,1));
         view.addView(intro);
     }
     void resized(){
@@ -92,6 +96,28 @@ final class ChatFeed {
         return line;
     }
     boolean empty(){return intro.getVisibility()==View.VISIBLE;}
+    void display(boolean external,boolean chat){
+        view.setVisibility(external?View.GONE:View.VISIBLE);
+        if(hint!=null&&empty()&&(hint.length()==0||chat!=(create.getVisibility()==View.VISIBLE))){
+            hint.setText(chat?"用「＋」附上代码、日志或图片。只生成回复或预览，由你决定是否应用。":
+                "授权后可以边聊边改代码。用「＋」附上代码、日志或图片。");
+            create.setVisibility(chat?View.VISIBLE:View.GONE);
+            inspect.setVisibility(chat?View.GONE:View.VISIBLE);
+            run.setVisibility(chat?View.GONE:View.VISIBLE);
+        }
+        if(resume!=null)resume.setVisibility(chat?View.GONE:View.VISIBLE);
+        if(undo!=null)undo.setVisibility(chat?View.GONE:View.VISIBLE);
+    }
+    void reveal(){
+        follow=true;
+        bottom();
+    }
+    void beforeAnswer(AiRequestService.Transcript transcript){
+        history(transcript.previous());
+        if(!transcript.prompt().isEmpty())user(transcript.prompt());
+        // The result viewer scrolls to the start of the answer, including for long replies.
+        follow=false;
+    }
     void history(JSONArray turns){
         past.removeAllViews();
         earlier(turns,turns.length());

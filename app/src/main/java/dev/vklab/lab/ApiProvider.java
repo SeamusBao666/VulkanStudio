@@ -33,7 +33,7 @@ final class ApiProvider implements ModelProvider {
     private void check()throws IOException{
         if(closed||Thread.currentThread().isInterrupted())throw new InterruptedIOException();
     }
-    // A single flat declaration fits all three schema dialects. StudioActions validates the
+    // A single flat declaration fits the different schema dialects. StudioActions validates the
     // required and allowed fields for the chosen action again, after the final event.
     private static JSONObject parameters(String catalog)throws JSONException{
         var actions=new JSONObject(catalog);
@@ -76,14 +76,18 @@ final class ApiProvider implements ModelProvider {
                 else body.put("generationConfig",obj("responseMimeType","application/json"));
                 return body;
             }
-            case DEEPSEEK -> {
+            case OPENAI,DEEPSEEK -> {
                 if(image!=null)parts.put(obj("type","image_url","image_url",obj("url",image)));
                 parts.put(obj("type","text","text",r.input()));
                 var body=obj("model",model,"stream",true,"stream_options",obj("include_usage",true),
                     "messages",new JSONArray().put(obj("role","system","content",system))
                     .put(obj("role","user","content",image==null?r.input():parts)));
                 String effort=r.choice().effort();
-                if(effort.equals("none"))body.put("thinking",obj("type","disabled"));
+                if(vendor==ApiVendor.OPENAI){
+                    body.put("store",false);
+                    if(!effort.isEmpty())body.put("reasoning_effort",effort);
+                    if(agent)body.put("parallel_tool_calls",false).put("tool_choice","required");
+                }else if(effort.equals("none"))body.put("thinking",obj("type","disabled"));
                 else if(Set.of("low","high","max").contains(effort))
                     body.put("thinking",obj("type","enabled")).put("reasoning_effort",effort);
                 if(agent)body.put("tools",new JSONArray().put(obj("type","function","function",
@@ -131,7 +135,7 @@ final class ApiProvider implements ModelProvider {
                     connection.setRequestProperty("anthropic-version","2026-10-21");
                 }
                 case GEMINI -> connection.setRequestProperty("x-goog-api-key",key);
-                case DEEPSEEK -> connection.setRequestProperty("Authorization","Bearer "+key);
+                case OPENAI,DEEPSEEK -> connection.setRequestProperty("Authorization","Bearer "+key);
             }
             events.stage(Stage.UPLOAD);check();
             try(OutputStream out=connection.getOutputStream()){

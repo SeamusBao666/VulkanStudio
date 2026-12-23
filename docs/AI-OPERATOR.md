@@ -16,35 +16,42 @@ Vulkan Studio 0.17.1-preview 使用常规版包名 `dev.vklab.lab`，可从同�
 
 内置 AI 在手机上执行，访问模型时需要联网，无需电脑。
 
-点「内置 AI ▾」打开提供方菜单。可选 GPT、Claude、Gemini 或 DeepSeek。点输入框上方的齿轮进入当前提供方的设置。GPT 设置可管理 ChatGPT 账号、用量与额度和记住对话。GPT 未登录时点发送箭头直接打开浏览器登录，原文保留。登录后需再次点发送。已锁定的账号先通过系统验证。
+点「内置 AI ▾」打开提供方菜单。选 GPT 使用 ChatGPT 登录，选 OpenAI 使用个人 API Key。也可选择 Claude、Gemini 或 DeepSeek。点输入框上方的齿轮进入当前提供方的设置。GPT 设置可管理 ChatGPT 账号、用量与额度和记住对话。GPT 未登录时点发送箭头直接打开浏览器登录，原文保留。登录后需再次点发送。已锁定的账号先通过系统验证。
 
 历史和新对话位于模型选择和设置之间。输入框左下角可添加附件，右侧是麦克风和发送键。登录时左侧会显示准备登录、等待浏览器授权、连接 GPT 和验证身份等状态及耗时。切回应用后可以点红色停止键取消本次登录，关闭回调连接，保留输入。浏览器页面由系统管理。重新点发送可发起新的授权。
 
 执行任务时，输入框左下角显示当前进度，停止任务会保留登录。Agent 执行时，输入为空或只有空白字符时显示红色停止键。点一下直接结束任务，保留此前进度。输入追问后同一位置变为发送箭头，清空或发出补充后恢复停止键。对话模式等待回复时红色方块可取消本次传输。
 
-模式和模型在输入框上方直接选择。「对话」只生成回复或工程预览，点「应用到编辑器」才会写入。代码、截图、日志按勾选发送。若开启记住对话，仍可能附带最近的文字问答。
+模式和模型在输入框上方直接选择。「对话」只生成回复或工程预览，点「应用到编辑器」才会写入。若开启记住对话，仍可能附带最近的文字问答。
+
+两种模式都从输入框左下角的「＋」选择代码、日志、当前视口截图或本机图片。选中后可点摘要管理附件，切换模式保留当前输入和选择。「对话」只发送选择的附件。Agent 首次请求使用独立的 attachments 字段附带所选源码和日志，优先附当前文件和 main.cpp，长内容会截短。图片另行附带。授权后 Agent 仍可按需读取源码、日志和画面。发送日志前请确认其中没有敏感输入或报错源码。
+
+Agent 和对话共用同一账号下选中的历史。点「历史 → 继续对话」可在两种模式下查看问答，向上滚动可查看更早的轮次。再次选择当前对话会回到最新消息，保留尚未发送的文字。「丢弃」关闭待应用的预览，保留工程与已保存的文字问答。若要从空白上下文开始，先点「新对话」，再取消勾选附件。
+
+从零生成时可以不勾选「当前代码」。此时模型收到通用 SDK 和编译说明、最小示例、预览回复规范，不附当前源码和实时工程状态。模型可用 answer 回答、用 cpp 交付完整工程。局部 edit 需要已勾选的当前代码或预览代码。应用后保留「对话」选择。传输状态收在输入框下方一行，长按显示详情。
 
 ## 其他内置提供方
 
-Claude、Gemini 和 DeepSeek 支持内置 Agent 与对话预览。本版为实验性 API 接入，已用合成响应验证，未验证真实密钥、套餐、模型开放范围及计费。没有这些账号仍可照常使用 GPT 和外置 AI。
+OpenAI、Claude、Gemini 和 DeepSeek 均支持内置 Agent 与对话预览。本版为实验性 API 接入，已用合成响应验证，未验证真实密钥、套餐、模型开放范围及计费。没有这些账号仍可照常使用 GPT 和外置 AI。
 
 1. 选择提供方，点模型查看本地预设。自动使用表中第一个模型。列表不代表账号已获权限。没有后台探测、自动换模型或跨服务重发。
 2. 点齿轮，在安全输入框中填入自己的 API Key。点「完成」只在内存中配置，尚未验证密钥。回到输入框再发送。请勿把密钥写进工程、普通对话或分享邀请。API 可能按量计费，请在对应控制台核对限额。
 3. 选择 Agent 时逐轮授权，选择「对话」时手动应用。输入、日志、源码和截图的发送规则与 GPT 相同。切到后台后工具暂停，返回后核对状态再继续。切换服务不会带入另一家的问答、预览或附件。
 4. 密钥不写入配置或历史。切换服务、离开前台不主动注销，进程结束后需重新输入。对话按提供方和密钥的本地摘要划分，使用独立 Android Keystore 密钥加密。移除 API Key 后原记录保留，需用相同密钥找回。要删除记录，请先清空该账号的对话历史，再移除密钥。
-5. 这是个人设备直接访问官方 API 的模式。不要把共享密钥打包进分发版。图形程序和 Studio 共享应用权限，请只执行可信代码。密钥输入框禁止自动保存、内容捕获和窗口截图，仍需使用可信输入法和设备。参阅 [Google 的密钥使用说明](https://ai.google.dev/gemini-api/docs/api-key)。
+5. 这是个人设备直接访问官方 API 的模式。不要把共享密钥打包进分发版。图形程序和 Studio 共享应用权限，请只执行可信代码。密钥输入框禁止自动保存、内容捕获和窗口截图，仍需使用可信输入法和设备。OpenAI 建议将密钥放在后端，手机直连仍有暴露风险。请使用个人专用的受限密钥，避免在不可信设备上使用。参阅 [OpenAI 的密钥安全建议](https://help.openai.com/en/articles/5112595-best-practices-for-api-key-safety)和 [Google 的密钥使用说明](https://ai.google.dev/gemini-api/docs/api-key)。
 
 | 提供方 | 本地预设模型 | 接口与能力 |
 | --- | --- | --- |
+| OpenAI | gpt-5.4-mini、gpt-5.4 | [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)。支持图片、思考深度和流式回复。Agent 每轮要求单个工具调用，对话只接收 JSON。 |
 | Claude | claude-sonnet-5-6、claude-haiku-5-5 | [Messages](https://platform.claude.com/docs/en/api/messages/create) 与[流式事件](https://platform.claude.com/docs/en/build-with-claude/streaming)。支持图片，思考使用服务默认。 |
 | Gemini | gemini-3.1-flash-lite、gemini-3.5-flash-lite | [streamGenerateContent](https://ai.google.dev/api/generate-content) 的函数调用、内嵌图片和用量。思考使用服务默认。 |
 | DeepSeek | deepseek-flash、deepseek-v4-pro | [Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion)。[思考](https://api-docs.deepseek.com/guides/thinking_mode)可关闭或选档。[图片](https://api-docs.deepseek.com/quick_start/pricing)仅开放给 Flash。 |
 
-三家均使用单步本地工具。模型只返回下一条指令，手机按用户设置审批。每步都是独立请求，携带近期执行结果，不跨步续传厂商思考块。多工具、类型不符、缺少完成标记、内容拦截和截断均停止本次执行。模型不支持图片时，首轮显式附件会在提交前报错，后续自动取图可以只按文字诊断继续。额度不足或连接中断不会自动重发。用量只依据实际响应，余额需到服务商控制台查看。
+四家 API 的 Agent 均使用单步本地工具。模型只返回下一条指令，手机按用户设置审批。每步都是独立请求，携带近期执行结果，不跨步续传厂商思考块。多工具、类型不符、缺少完成标记、内容拦截和截断均停止本次执行。模型不支持图片时，首轮显式附件会在提交前报错，后续自动取图可以只按文字诊断继续。额度不足或连接中断不会自动重发。用量只依据实际响应，余额需到服务商控制台查看。
 
 ## 权限审批
 
-「AI → 权限」统一控制内置 Agent、MCP 和 AppFunctions。只有用户能更改。重新启动后默认手动。切换审批会中止正在执行的任务并撤回原操作权限，MCP 配对保留。
+「AI → 权限」统一控制内置 Agent、MCP 和 AppFunctions。只有用户能更改。新启动编辑器时默认手动审批。切换工程保留当前审批选择。切换审批会中止正在执行的任务并撤回原操作权限，MCP 配对保留。
 
 - 手动审批时，授权后可连续读取、定位、编辑草稿和填写普通表单。执行代码、清空文件、删除、覆盖存档、丢弃修改和外发等需确认。已有高风险弹窗时，由用户直接处理。
 - 自动审批允许 AI 在已授权范围内点击应用弹窗，包括「运行前确认」「不保存，继续」和删除确认。可能丢失草稿或执行有网络和文件访问能力的原生代码。请先确认任务可信。切换工程、导入和首次 AI 修改可能替换上一份备份。用「工程 → 恢复上一个工程」查看备份名称，同名时可以恢复先前版本。
@@ -109,10 +116,17 @@ Claude、Gemini 和 DeepSeek 支持内置 Agent 与对话预览。本版为实�
 - GPT 沿用现有 ChatGPT 登录和模型选择。一次任务可多次请求模型。每一步只接受一个符合参数规则的 JSON 指令，执行后把真实结果交给模型。源文件、目录名、工程名、日志和运行截图可按需发给模型。语音识别和朗读取决于设备的系统服务，服务也可能使用网络。
 - 普通提问保留运行中的程序。助手可以按需看视口、连续点击或拖动、长按、暂停、恢复和停止。修改源码、重新编译或切换工程仍可能结束原来的运行。点输入框的「+」可让第一条消息带上视口截图或本机图片。
 - 图形试跑默认取图后停止，也可只查日志或保持运行继续交互。只有文本模型时可用运行诊断继续，无法验证画面。用户明确附加的首张图片仍需要支持图片输入的模型。
-- 内置任务最多 20 次推理、6 次附图请求。单次上下文上限 48,000 个字符，累计文本含操作说明上限 160,000 个字符。字符限制与 Token 计数不同。连续三次指令错误或第三次读取完全相同的结果会终止任务。内置任务限 15 分钟。外部控制每次执行授权最多 100 条指令。两者每轮均限 5 次编译运行。外部任务结束后保留 MCP 连接，可再次授权。
+- 内置 Agent 默认不限模型请求次数。默认每轮最多 15 分钟、6 次附图请求、5 次编译运行，累计输入文本含操作说明最多 16 万字符。连续 3 次指令错误，或同一查询第 3 次得到相同结果时会停止。字符限制与 Token 计数不同。
+- 点提供方设置中的「Agent 任务限制」，或从「更多选项」打开同名设置。可单项选择上限或不限，也可点「全部不限」或「恢复默认」。点「保存限制」后从下一次内置任务生效，所有内置模型共用。关闭保护可能导致重复执行和额外费用。对话模式没有工具执行权。
+- 经你授权操作界面的内置 Agent、手机或桌面 MCP 和 AppFunctions 可按你的明确要求，通过「更多选项」调整这些设置。每次用 ui_list 获取可操作项后用 ui_click 点击，保存后重新打开核对。审批、配对、授权、密钥和系统确认仍由你处理。
+- 单次发送的任务上下文仍限 48,000 个字符。MCP 每次执行授权最多 100 条指令，MCP 和 AppFunctions 的外部运行授权各限 5 次编译运行。外部任务结束后保留 MCP 连接，可再次授权。
 - 内置任务切到后台或手动打开另一工程后会在步骤之间等待，回到原工程后继续。进程退出可能丢失尚未写入的进度。外部连接切后台时保持连接，暂停数据访问并撤回执行授权。
 - 开启「记住对话」后，需求、补充、答复、用量和差异预览加密保存在手机。首步通常取最近约 1,200 个字符的问答，后续约 640 个，可主动回查。截图、整份工具日志不会随对话历史自动发送。点「新对话」可解除当前历史关联。
 - 内置助手可以发起同名覆盖、恢复上一个工程、存档删除和目录树删除，手动审批时先确认。其他存档与标签管理需要单独勾选授权。可指定工程格式导出、分享、替换某个资源、试听音频、查看工程图片和 OpenXR 能力。交给系统选择器后任务结束，选择文件或接收方仍由用户完成。
+
+## 编辑器与运行窗口
+
+MCP 连接属于编辑器。停止 Vulkan 预览、退出 OpenXR 或移除 Spatial 容器不会关闭编辑器连接。编辑器真正离开前台时暂停读取、撤回执行权限，AppFunctions 的前台授权也会失效。手动切换工程后旧任务的操作仍受原工程限制。内置 Agent 在步骤边界等待。已提交的对话传输可独立完成，预览始终需要手动应用。分享导入由用户操作。
 
 ## 直接连接 Studio MCP
 
@@ -156,7 +170,7 @@ args = ["-B", "C:/path/to/VulkanStudio-MCP.pyz", "--adb-pair", "mcp"]
 - 新版邀请不附带账号、对话、工程、设备序列号或可复用的 Bearer。接收端能看到连接地址和端口。应用把剪贴内容标为敏感，在系统允许时尝试清除仍属于本次邀请的内容。其他应用或设备可能已保存副本。批准读取后，客户端可能把工程、日志和截图提交给模型，授权前请确认内容可分享。
 - 每次开启都会生成新的随机路径，配对后另发新会话标识。即使端口恰好相同，旧路径和旧标识也不能用于新连接。局域网还会生成新的密钥和证书。ADB 自动获取模式也需要在手机重新开启，电脑会取走新邀请。
 - 已连接时没有总时限或空闲超时。点「关闭连接」、客户端发出有效的 MCP `DELETE` 或兼容工具的 `DELETE /v1/session` 会撤销本次连接。任一端退出、监测到传输中断或手机的 Wi-Fi 链路丢失时也会断开。一次对话、一次工具请求、操作完成或切换应用均不会主动断开。若客户端在关闭聊天页时同时退出 MCP 进程，则属于客户端退出。
-- Studio 不按离开时长区分短后台和长后台。切到桌面即暂停工程访问、撤回执行授权，返回时如果连接仍在，已批准的读取可以继续，修改和试跑需重新允许执行。MCP 仅在用户主动开启后启动带关闭入口的前台服务。局域网和 ADB 使用 connectedDevice，本机回环使用 specialUse，已声明用途，发布到 Google Play 时需接受相应用途审核。ADB 自动获取邀请时请把 Studio 留在前台。长时间锁屏静置时，[Android 低电耗模式](https://developer.android.com/training/monitoring-device-state/doze-standby)可能暂停网络。只要双方仍保持同一连接，就无需重新配对。同一进程与任务内重建页面可接回原连接。若手动关闭、移除任务、网络实际断开或进程被回收，须生成新邀请。
+- Studio 不按离开时长区分短后台和长后台。切到桌面即暂停工程访问、撤回执行授权，返回时如果连接仍在，已批准的读取可以继续，修改和试跑需重新允许执行。MCP 仅在用户主动开启后启动带关闭入口的前台服务。局域网和 ADB 使用 connectedDevice，本机回环使用 specialUse，已声明用途，发布到 Google Play 时需接受相应用途审核。ADB 自动获取邀请时请把 Studio 留在前台。长时间锁屏静置时，[Android 低电耗模式](https://developer.android.com/training/monitoring-device-state/doze-standby)可能暂停网络。只要双方仍保持同一连接，就无需重新配对。同一进程与任务内重建页面可接回原连接。若手动关闭、移除编辑器主任务、网络实际断开或进程被回收，须生成新邀请。
 - 配套适配器及支持 GET 事件流的客户端通过一条持续打开的连接监测离线。发生静默网络故障时，系统检测断网需要时间。只发短请求且退出时未发送 DELETE 的客户端无法可靠区分崩溃与静默空闲，使用此类客户端时请在手机点「关闭连接」。切换应用可保留配对，系统回收进程会终止连接。
 
 ### 客户端怎么判断暂停
@@ -264,7 +278,7 @@ AI 发起的运行获得空的 `input`。用户自行选择文件、手动运行
 
 ## 接入边界
 
-- 模型通过 `ModelProvider.Factory` 为每次任务创建独立连接，提供模型目录、请求、图片、流式显示、用量、规范化错误和关闭操作。原生工具调用需转换为一条完整的 Studio JSON 指令，流式片段只供显示。`ChatGptProvider` 负责 OAuth、Responses 和 SSE，`StudioOperator` 负责历史、预算、任务状态及授权。`StudioAi` 的预览请求不提供工具。ApiProvider 和 ApiReply 处理 Claude、Gemini、DeepSeek 的请求和流式回复。
+- 模型通过 `ModelProvider.Factory` 为每次任务创建独立连接，提供模型目录、请求、图片、流式显示、用量、规范化错误和关闭操作。原生工具调用需转换为一条完整的 Studio JSON 指令，流式片段只供显示。`ChatGptProvider` 负责 OAuth、Responses 和 SSE，`StudioOperator` 负责历史、预算、任务状态及授权。`StudioAi` 的预览请求不提供工具。ApiProvider 和 ApiReply 处理 OpenAI、Claude、Gemini、DeepSeek 的请求和流式回复。
 - 厂商适配器仅在 `supportedApprovals(choice)` 声明所选模型和接口支持对应语义时接收 `nativeApproval`。缺省、未支持的模式和对话预览均传空。GPT 当前让模型返回 Studio 指令，由手机执行，未向 Responses 发送原生审批参数。[OpenAI 的远程 MCP 审批](https://developers.openai.com/api/docs/guides/tools-connectors-mcp/) 适用于模型服务直接调用远程 MCP 工具的情形。
 - `StudioActions` 的定义同时生成模型及 MCP 的动作参数表。手机端对单步 JSON 统一验证。执行授权、存档范围及用户手改保护留在手机。MCP 无内置专用的历史回查和直接删除存档命令。授权存档管理后可以操作对应的工程界面。
 - Wi-Fi 经用户主动开启的[设备连接前台服务](https://developer.android.com/develop/background-work/services/fgs/service-types)维持。仅在该网络的具体地址监听。TLS 1.3 每次开启生成独立 AndroidKeyStore 密钥，客户端在发送任何 HTTP 头之前核对完整证书摘要，不用代理、重定向或明文回退。原生 MCP 在初始化时发放独立的会话标识，后续验证邀请路径、客户端地址和会话标识。兼容工具的单次凭证经 `POST /v1/pair` 原子兑换独立的内存会话凭证。单次网络请求和操作保留错误处理及资源保护，连接没有应用设定的总时长或空闲期限。面向更高 Android 目标版本时需要重新核对[本地网络授权](https://developer.android.com/privacy-and-security/local-network-permission)。
@@ -284,12 +298,14 @@ adb -s emulator-5566 shell am instrument -w -e exercise editor dev.vklab.lab.tes
 python -X utf8 -B tools/test_operator_device.py
 # 实际空闲 190 秒，复用同一连接开始下一轮，模拟客户端异常退出
 python -X utf8 -B tools/test_operator_device.py --idle
-# 三家提供方的离线契约和 Android 端到端合成测试，不需密钥
+# 四家 API 提供方的离线契约和 Android 端到端合成测试，不需密钥
 adb -s emulator-5566 shell am instrument -w -e exercise providers dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
 adb -s emulator-5566 shell am instrument -w -e exercise functions dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
 # 仅在专用模拟器已开启 Wi-Fi 时运行
 python -X utf8 -B tools/test_wifi_device.py
 adb -s emulator-5566 shell am instrument -w -e exercise mcp dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
+# 真实移除独立 Android 任务，并检查同一连接和主任务退出
+adb -s emulator-5566 shell am instrument -w -e exercise mcp-tasks dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
 # 可选慢测。亮屏退到桌面超过两分钟，保持事件流并检查恢复后的访问权限。
 adb -s emulator-5566 shell am instrument -w -e exercise mcp-idle dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
 # 以下测试需要 Python mcp SDK 和 httpx

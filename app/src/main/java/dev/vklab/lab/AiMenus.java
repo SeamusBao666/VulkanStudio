@@ -17,8 +17,10 @@ final class AiMenus {
     private final StudioUi ui;
     private PopupWindow popup;
     private Dialog sheet;
+    private android.app.AlertDialog limitsDialog;
     AiMenus(StudioActivity a,StudioUi ui){this.a=a;this.ui=ui;}
     void dismiss(){
+        if(limitsDialog!=null){limitsDialog.dismiss();limitsDialog=null;}
         if(popup!=null){popup.dismiss();popup=null;}
         if(sheet!=null){sheet.dismiss();sheet=null;}
     }
@@ -70,7 +72,7 @@ final class AiMenus {
     }
     void providers(View anchor,Consumer<ApiVendor> select){
         var box=start("选择内置 AI");
-        option(box,"GPT",null,"ai",ApiVendor.selected==null,()->select.accept(null));
+        option(box,"GPT","ChatGPT 登录","ai",ApiVendor.selected==null,()->select.accept(null));
         for(ApiVendor vendor:ApiVendor.values())
             option(box,vendor.title,vendor.ready()?"已配置":"API Key","model",ApiVendor.selected==vendor,()->select.accept(vendor));
         display(anchor,box,false,false);
@@ -150,6 +152,62 @@ final class AiMenus {
         done(box,()->choose.accept((Approval)group.findViewById(group.getCheckedRadioButtonId()).getTag()));
     }
 
+    void addLimits(LinearLayout card){
+        var button=ui.action("Agent 任务限制",LILAC,"",v->editLimits());
+        button.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+        button.setTextSize(15);
+        button.setFilterTouchesWhenObscured(true);
+        card.addView(button,ui.params(-1,48));
+    }
+    void editLimits(){
+        if(!a.foreground()||limitsDialog!=null)return;
+        var current=new AgentLimits(a);
+        var choices=new java.util.EnumMap<AgentLimits.Option,Integer>(AgentLimits.Option.class);
+        var rows=new java.util.EnumMap<AgentLimits.Option,TextView>(AgentLimits.Option.class);
+        var scroll=new ScrollView(a);
+        var box=ui.box(true,0);
+        ui.pad(box,20,8,16,0);scroll.addView(box);
+        var hint=info("所有内置模型共用，从下一次 Agent 任务生效。选择不限可能增加费用或导致反复执行。审批和外部授权保持独立。");
+        hint.setTextColor(0xffffc481);box.addView(hint);
+        Runnable refresh=()->{
+            rows.forEach((option,row)->{
+                String label=option.label+"　"+option.display(choices.get(option));
+                row.setText(label+"  ▾");row.setContentDescription(label);
+            });
+            a.controls.clear();
+        };
+        var presets=ui.box(false,0);
+        box.addView(presets,ui.params(-1,46));
+        presets.addView(ui.action("全部不限",LILAC,"",v->{
+            choices.replaceAll((option,value)->0);refresh.run();
+        }),ui.weight(true,1));
+        presets.addView(ui.action("恢复默认",MINT,"",v->{
+            choices.replaceAll((option,value)->option.initial);refresh.run();
+        }),ui.weight(true,1));
+        for(var option:AgentLimits.Option.values()){
+            choices.put(option,current.get(option));
+            var row=ui.action(option.label,INK,"",v->a.controlMenu(option.label,List.of(option.labels()),index->{
+                choices.put(option,option.value(index));
+                refresh.run();
+            }));
+            row.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+            row.setTextSize(15);
+            rows.put(option,row);box.addView(row,ui.params(-1,48));
+        }
+        refresh.run();
+        var dialog=StudioControls.dialog(a,StudioControls.NORMAL).setTitle("Agent 任务限制").setView(scroll)
+            .setNegativeButton("取消",null)
+            .setPositiveButton("保存限制",(d,i)->{
+                if(!a.foreground()||limitsDialog!=d)return;
+                AgentLimits.save(a,choices);
+                a.hint("已保存，下一次 Agent 任务生效");
+            }).create();
+        limitsDialog=dialog;
+        dialog.setOnDismissListener(d->{if(limitsDialog==d)limitsDialog=null;});
+        dialog.show();
+        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
+    }
+
     // Provider-specific rows are supplied by the selected integration.
     void gpt(ChatGptAuth auth,AiHistory history,Runnable manage,Runnable usage,Consumer<Boolean> saveHistory){
         var box=sheet("GPT 设置");
@@ -163,6 +221,7 @@ final class AiMenus {
         var quota=ui.action("用量与额度   ↗",INK,"",v->{dismiss();usage.run();});
         quota.setTextSize(15);quota.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
         card.addView(quota,ui.params(-1,52));
+        addLimits(card);
         var remember=new Switch(a);
         remember.setText("记住对话");remember.setTextColor(INK);remember.setTextSize(15);
         remember.setChecked(history.enabled());remember.setEnabled(!auth.locked());

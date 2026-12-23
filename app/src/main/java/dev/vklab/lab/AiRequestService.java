@@ -23,7 +23,11 @@ public final class AiRequestService extends Service {
 
     record Request(String prompt,Project source,boolean code,String activePath,String state,String log,Bitmap image,ModelProvider.Factory provider,Selection choice,
                    String modelTitle,String scope,String revision,String conversation){}
-    record Reply(String message,Project project,String model,String scope,String revision,Exception error){
+    record Transcript(String prompt,JSONArray previous){}
+    record Reply(String message,Project project,String model,String scope,String revision,Exception error,Transcript transcript){
+        Reply(String message,Project project,String model,String scope,String revision,Exception error){
+            this(message,project,model,scope,revision,error,null);
+        }
         static Reply failure(Exception e){return new Reply("",null,"","","",e);}
     }
     // Ownership changes only on main. Workers can see cancellation before opening the connection.
@@ -103,8 +107,15 @@ public final class AiRequestService extends Service {
                         data.getString("revision"),new IOException(info));
                 }else{
                     Project p=data.has("project")?Project.local(data.getJSONObject("project")):null;
+                    JSONArray previous=new JSONArray();
+                    // The pending result can survive a process restart, even if appending its turn failed.
+                    try{
+                        JSONArray saved=history.turns(data.optString("conversation"));
+                        int end=Math.min(saved.length(),data.optInt("previous"));
+                        for(int i=0;i<end;i++)previous.put(saved.get(i));
+                    }catch(Exception ignored){} // Still recover the answer if history is unavailable.
                     result=new Reply(data.getString("message"),p,data.getString("model"),
-                        data.getString("scope"),data.getString("revision"),null);
+                        data.getString("scope"),data.getString("revision"),null,new Transcript(data.optString("prompt"),previous));
                 }
             }catch(Exception e){
                 result=Reply.failure(new IOException("无法读取上次回复，未重新发送。"));
@@ -219,7 +230,7 @@ public final class AiRequestService extends Service {
                 AiScreenshot.dataUrl(input.image()),input.choice(),rows);
             Project project=answer.project()==null?null:StudioAi.restoreFiles(answer.project(),input.source());
             Reply result=new Reply(answer.message(),project,job.ai.modelName()+" · 思考 "+CodexPanel.level(input.choice().effort()),
-                input.scope(),input.revision(),null);
+                input.scope(),input.revision(),null,new Transcript(input.prompt(),rows));
             MAIN.post(()->complete(job,result,history));
         }catch(Exception e){
             MAIN.post(()->{
@@ -243,12 +254,13 @@ public final class AiRequestService extends Service {
         DISK.execute(()->{
             try{
                 history.saveReply(obj("message",result.message(),"model",result.model(),"scope",result.scope(),
+                    "prompt",job.input.prompt(),"conversation",job.input.conversation(),"previous",result.transcript().previous().length(),
                     "revision",result.revision(),"project",result.project()==null?null:result.project().json()));
                 history.append(job.input.conversation(),job.input.prompt(),result.message());
                 MAIN.post(()->finish(job,result));
             }catch(Exception e){
                 MAIN.post(()->finish(job,new Reply(result.message(),result.project(),
-                    result.model()+" · 本机记录未完整保存",result.scope(),result.revision(),null)));
+                    result.model()+" · 本机记录未完整保存",result.scope(),result.revision(),null,result.transcript())));
             }
         });
     }

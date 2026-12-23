@@ -21,6 +21,26 @@ public final class LinkService extends Service {
         app.stopService(new Intent(app,LinkService.class));
     }
     @Override public IBinder onBind(Intent in){return null;}
+
+    // Android notifies services for every task rooted in this package. The editor
+    // owns the link, including while its Activity is being recreated.
+    @Override public void onTaskRemoved(Intent rootIntent){
+        if(owner!=generation||revoke==null)return;
+        ComponentName root=rootIntent==null?null:rootIntent.getComponent();
+        ComponentName editor=new ComponentName(this,StudioActivity.class);
+        if(root!=null){
+            if(!editor.equals(root))return;
+        }else{
+            // Some launchers omit the component. Keep the link only if the
+            // editor is still present, never merely because a renderer exists.
+            try{
+                for(var task:getSystemService(ActivityManager.class).getAppTasks()){
+                    if(editor.equals(task.getTaskInfo().baseActivity))return;
+                }
+            }catch(RuntimeException unavailable){ /* Cannot establish ownership. */ }
+        }
+        revoke.run();
+    }
     @Override public int onStartCommand(Intent in,int flags,int id){
         if(revoke==null){stopSelf(id);return START_NOT_STICKY;}
         if(in==null||in.getIntExtra("id",0)!=generation)return START_NOT_STICKY;

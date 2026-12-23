@@ -100,6 +100,19 @@ final class StudioControls {
         Surface current=surface(true);
         return current==null?null:current.view();
     }
+    // When one dialog replaces another Android may temporarily report no focused window.
+    // Only defer enumeration. The normal grant and protected-window checks still apply.
+    void afterWindowChange(Runnable list){
+        long end=android.os.SystemClock.uptimeMillis()+800;
+        var main=new android.os.Handler(android.os.Looper.getMainLooper());
+        new Runnable(){
+            public void run(){
+                if(a.foreground()&&focusedWindow()==null&&android.os.SystemClock.uptimeMillis()<end)
+                    main.postDelayed(this,32);
+                else list.run();
+            }
+        }.run();
+    }
     private Surface surface(boolean library){
         if(!a.foreground()||a.isFinishing()||a.isDestroyed())return null;
         for(PopupWindow menu:menus){

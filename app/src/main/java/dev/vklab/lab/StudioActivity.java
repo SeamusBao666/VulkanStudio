@@ -527,12 +527,13 @@ public final class StudioActivity extends Activity {
         return true;
     }
     void options(){
-        controlMenu("Vulkan Studio",List.of("运行前确认","Vulkan 兼容性","OpenXR 兼容性","关于 Vulkan Studio"),StudioControls.NORMAL,i->{
+        controlMenu("Vulkan Studio",List.of("运行前确认","Agent 任务限制","Vulkan 兼容性","OpenXR 兼容性","关于 Vulkan Studio"),StudioControls.NORMAL,i->{
             switch(i){
                 case 0 -> configureRunConfirmation();
-                case 1 -> capabilities(false);
-                case 2 -> capabilities(true);
-                case 3 -> about();
+                case 1 -> assistant.codex.agentLimits();
+                case 2 -> capabilities(false);
+                case 3 -> capabilities(true);
+                case 4 -> about();
             }
         });
     }
@@ -1038,7 +1039,8 @@ public final class StudioActivity extends Activity {
         }
         if(consent!=null&&!revision.equals(consent)){hint("工程已变化，请重新运行");return;}
         if((controls.clicking()||requester!=null)&&!operator.allowUiRun(requester)){
-            controls.reject("任务已失效或已用完 5 次运行机会");hint("任务已失效或已用完 5 次运行机会");return;
+            String why=operator.runLimitMessage(requester);
+            controls.reject(why);hint(why);return;
         }
         try{startSnapshot(snapshot,revision,auth,false,false);}
         catch(IOException e){hint(e.getMessage());return;}

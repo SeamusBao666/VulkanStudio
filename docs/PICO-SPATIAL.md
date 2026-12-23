@@ -1,6 +1,6 @@
 # 在 Vulkan Studio 里使用 PICO Spatial Pack Native
 
-在头显上打开 **Vulkan Studio Spatial → 示例 → PICO Spatial**，选一个工程后点「运行」。预览版包名为 `dev.vklab.lab.spatial`，可以和常规版并存。示例按普通 C++ 工程复制到编辑器，修改后在设备上重新编译。PICO 系统决定 Volume 的初始位置，默认容器保持原样。
+在头显上打开 **Vulkan Studio → 示例 → PICO Spatial**，选一个工程后点「运行」。通用版包名为 `dev.vklab.lab`。示例按普通 C++ 工程复制到编辑器，修改后在设备上重新编译。PICO 系统决定 Volume 的初始位置，默认容器保持原样。
 
 | 示例 | 操作 | 结果 |
 | --- | --- | --- |
@@ -41,6 +41,8 @@ Studio 负责端侧编译、按需链接 Loader、[JNI 上下文](../app/src/mai
 ## 模型和帧循环
 
 [gallery.hpp](../native/SpatialExamples/gallery.hpp) 作为可编辑源码随三个工程一起导出。把自包含的 GLB 导入 `assets`，然后向 `program.models` 添加一行。每一行会创建一个独立的 Volume，最后两个值是缩放和俯角。
+
+三个示例使用 `BoundsUtility::getVisualBounds(root, &root, true)` 读取模型及其子节点在根节点坐标系中的包围盒。以 Dawn 为例，中心位于 `(0, 0.136, -0.06)`。示例把经过缩放和旋转的中心偏移量从目标位置扣除，飞船转动时仍以 Volume 局部原点为中心。Stage 的目标位置由工程另行指定。示例只缓存静态模型的局部包围盒，动态变形的模型可按需重新测量。升级应用不会改写已保存的工程，重新打开示例可取得更新的源码。
 
 ```cpp
 program.models.push_back({"Robot", studio::assets_robot_glb, sizeof(studio::assets_robot_glb), .25f, 20.f});

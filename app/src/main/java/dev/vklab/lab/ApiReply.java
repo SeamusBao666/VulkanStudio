@@ -55,8 +55,12 @@ final class ApiReply {
                 input=u.optLong("promptTokenCount",input);cache=u.optLong("cachedContentTokenCount",cache);
                 if(u.has("candidatesTokenCount"))output=u.optLong("candidatesTokenCount")+u.optLong("thoughtsTokenCount");
             }
-            case DEEPSEEK -> {
-                input=u.optLong("prompt_tokens",input);cache=u.optLong("prompt_cache_hit_tokens",cache);
+            case OPENAI,DEEPSEEK -> {
+                input=u.optLong("prompt_tokens",input);
+                var details=u.optJSONObject("prompt_tokens_details");
+                if(vendor==ApiVendor.OPENAI){
+                    if(details!=null)cache=details.optLong("cached_tokens",cache);
+                }else cache=u.optLong("prompt_cache_hit_tokens",cache);
                 output=u.optLong("completion_tokens",output);
             }
         }
@@ -129,7 +133,7 @@ final class ApiReply {
         }
         reason(candidate.optString("finishReason",""));
     }
-    private void deepseek(JSONObject event,boolean stream)throws Exception{
+    private void chatCompletion(JSONObject event,boolean stream)throws Exception{
         usage(event.optJSONObject("usage"));
         var choices=event.getJSONArray("choices");
         if(choices.length()==0){require(event.has("usage"));return;}
@@ -157,7 +161,7 @@ final class ApiReply {
     }
     private void event(String value,boolean stream)throws Exception{
         require(!ended);
-        if(stream&&vendor==ApiVendor.DEEPSEEK&&value.equals("[DONE]")){ended=true;return;}
+        if(stream&&(vendor==ApiVendor.OPENAI||vendor==ApiVendor.DEEPSEEK)&&value.equals("[DONE]")){ended=true;return;}
         JSONObject row=strict(value);
         if(row.has("error")){
             var error=row.optJSONObject("error");
@@ -167,7 +171,7 @@ final class ApiReply {
         switch(vendor){
             case CLAUDE -> claude(row,stream);
             case GEMINI -> gemini(row);
-            case DEEPSEEK -> deepseek(row,stream);
+            case OPENAI,DEEPSEEK -> chatCompletion(row,stream);
         }
     }
     // Reject duplicate keys before JSONObject can silently overwrite a tool name or argument.
@@ -229,6 +233,7 @@ final class ApiReply {
         require(switch(vendor){
             case CLAUDE -> ended&&finish.equals(tool?"tool_use":"end_turn");
             case GEMINI -> finish.equals("STOP");
+            case OPENAI -> ended&&agent==tool&&finish.equals(tool?"tool_calls":"stop");
             case DEEPSEEK -> ended&&finish.equals(tool?"tool_calls":"stop");
         });
         if(input>=0&&output>=0)events.usage(input,cache,output);

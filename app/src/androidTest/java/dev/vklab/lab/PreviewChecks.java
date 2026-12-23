@@ -123,6 +123,13 @@ final class PreviewChecks {
             footer.getChildAt(footer.getChildCount()-1).performClick();
         });
     }
+    private boolean transcript(String text){
+        var feed=(ChatFeed)field("feed");
+        if(feed==null||!feed.view.isShown())return false;
+        var matches=new java.util.ArrayList<android.view.View>();
+        feed.view.findViewsWithText(matches,text,android.view.View.FIND_VIEWS_WITH_TEXT);
+        return matches.stream().anyMatch(v->v.isShown()&&v.getGlobalVisibleRect(new android.graphics.Rect()));
+    }
     private void screen(String name)throws Exception{
         test.waitForIdleSync();
         Thread.sleep(260);
@@ -217,7 +224,11 @@ final class PreviewChecks {
             check((boolean)field("previewOnly")&&((TextView)field("approval")).isShown(),"chat keeps global approval");
             screen("compose");
             click("speaker");
-            click("code");
+            check(((TextView)field("attach")).isShown()&&!((CheckBox)field("code")).isShown(),"chat attachment entry");
+            click("attach");
+            screen("attachments");
+            test.press("当前代码");test.press("完成");
+            check(((CheckBox)field("code")).isChecked()&&((TextView)field("attachmentSummary")).isShown(),"chat code attachment");
             connected=false;
             test.runOnMainSync(()->((EditText)field("input")).setText("local-question-751"));
             click("send");
@@ -227,12 +238,15 @@ final class PreviewChecks {
             connected=true;
             await("one upload",()->posts.size()==1&&posts.get(0).data.size()>0);
             Mock first=posts.get(0);
-            await("partial text",()->((TextView)field("transferNote")).getText().toString().contains("6 个字符"));
+            var line=(TextView)field("status");
+            await("partial text",()->String.valueOf(line.getContentDescription()).contains("6 个字符"));
             String amount=Mock.HEAD.getBytes(UTF_8).length+" B";
-            check(((TextView)field("transferDetail")).getText().toString().contains(amount),"body bytes");
             screen("progress");
+            check(line.isShown()&&line.getText().toString().contains(amount)&&line.getLineCount()==1&&
+                line.getLayout().getEllipsisCount(0)==0&&line.getTooltipText().toString().contains("6 个字符"),"compact transfer");
             connected=false;
-            await("preserve original socket",()->((TextView)field("transferNote")).getText().toString().contains("原连接"));
+            await("preserve original socket",()->line.getText().toString().contains("断网")&&
+                String.valueOf(line.getContentDescription()).contains("原连接"));
             check(!first.closed&&posts.size()==1,"network change canceled or duplicated POST");
             screen("network-loss");
             connected=true;
@@ -244,6 +258,8 @@ final class PreviewChecks {
             String[] scope={""};
             test.runOnMainSync(()->scope[0]=a.current().key());
             String id=history.selected(scope[0]);
+            test.removeRunTask(a,SpatialContainerActivity.Graphics.class);
+            check(!first.closed&&AiRequestService.busy(),"runtime task removal canceled chat");
             shell("input keyevent KEYCODE_HOME");
             await("Home",()->!a.foreground());
             shell("input keyevent KEYCODE_SLEEP");
@@ -300,6 +316,7 @@ final class PreviewChecks {
                 !payload.getString("工程上下文").contains("\n当前工程\n"),"repeated follow-up order");
             third.gate.countDown();
             answer();
+            await("previous questions above answer",()->transcript("second question")&&transcript("third question"));
             check(AiHistory.recent(rows,rows.getJSONObject(1).toString().length()+1).toString()
                 .equals(new JSONArray().put(rows.getJSONObject(1)).toString()),"keep the newest complete pair");
             var longAnswer=new JSONObject().put("user","recent").put("assistant","x".repeat(40000));
@@ -341,6 +358,27 @@ final class PreviewChecks {
             dialog("继续对话",AlertDialog.BUTTON_POSITIVE);
             click("speaker");
             await("selection",()->history.selected(scope[0]).equals(id));
+            await("chat history on screen",()->transcript("third question")&&transcript("local-answer-912"));
+            screen("continued");
+            test.runOnMainSync(()->((EditText)field("input")).setText("unsent"));
+            click("historyButton");
+            await("reopen history",()->field("popup") instanceof AlertDialog d&&d.isShowing()&&d.getListView()!=null);
+            test.runOnMainSync(()->{
+                var list=((AlertDialog)field("popup")).getListView();
+                list.performItemClick(list.getChildAt(0),0,list.getItemIdAtPosition(0));
+            });
+            dialog("继续对话",AlertDialog.BUTTON_POSITIVE);
+            await("continue same thread",()->transcript("third question")&&"unsent".contentEquals(((EditText)field("input")).getText()));
+            click("modePicker");test.press("Agent");
+            await("agent transcript",()->transcript("third question"));
+            click("modePicker");test.press("对话");
+            await("chat transcript",()->transcript("third question"));
+            Mock resumed=send("resume this history");
+            check(resumed.payload().getJSONArray("历史问答").getJSONObject(2).getString("user").equals("third question"),"resumed wrong thread");
+            resumed.gate.countDown();answer();
+            click("newButton");
+            await("empty chat",()->((ChatFeed)field("feed")).empty()&&!transcript("third question"));
+            report("PASS · visible history in chat and Agent, reselect preserves input, resumed context and new conversation");
             click("historyButton");
             dialog("清空全部历史",AlertDialog.BUTTON_NEUTRAL);
             dialog("取消",AlertDialog.BUTTON_NEGATIVE);
@@ -355,7 +393,7 @@ final class PreviewChecks {
             check(!clean.payload().has("历史问答"),"sent deleted history");
             click("send");
             await("final disconnect",()->clean.closed&&!panel.busy());
-            check(posts.size()==6,"unexpected POST");
+            check(posts.size()==7,"unexpected POST");
             report("PASS · carry only text after attaching source, opt out, new thread, explicit cancellation, clear cancel/confirm, no stale context");
             String old=history.begin(scope[0]);
             history.append(old,"removed","one");
@@ -374,7 +412,7 @@ final class PreviewChecks {
             click("send");
             connected=true;
             AiRequestService.DISK.submit(()->true).get();
-            check(!history.hasReply()&&posts.size()==6,"offline cancellation");
+            check(!history.hasReply()&&posts.size()==7,"offline cancellation");
             Mock lost=send("recover interrupted question");
             await("partial data before loss",()->AiRequestService.status().note().contains("6 个字符"));
             shell("input keyevent KEYCODE_HOME");
@@ -405,7 +443,7 @@ final class PreviewChecks {
                 shown[0]=warning.getLocalVisibleRect(visible)&&visible.height()==warning.getHeight();
             });
             check(shown[0],"interruption obscured");
-            check(posts.size()==7&&"recover interrupted question".contentEquals(((EditText)field("input")).getText()),"restored prompt or replay");
+            check(posts.size()==8&&"recover interrupted question".contentEquals(((EditText)field("input")).getText()),"restored prompt or replay");
             report("PASS · cancel offline, cut stream, restore local status and question after simulated sign-in, no POST replay");
             workspaceChecks();
         }finally{

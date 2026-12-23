@@ -9,13 +9,15 @@ import org.json.*;
 import java.io.*;
 import java.util.*;
 import java.util.function.Consumer;
+import static dev.vklab.lab.AgentLimits.Option.*;
 import static dev.vklab.lab.Protocol.obj;
 import static dev.vklab.lab.StudioActions.clip;
 
 /** A foreground grant belongs to a single Session object. The main thread is the
  * only writer. A cancelled or stale network/PixelCopy result cannot start work. */
 final class StudioOperator {
-    static final int SPEECH=47,MAX_STEPS=20;
+    static final int SPEECH=47;
+    // External authorizations have their own budget, independent of Agent preferences.
     static final int MAX_RUNS=5;
     private final StudioActivity a;
     private final StudioUi ui;
@@ -52,7 +54,11 @@ final class StudioOperator {
     }
     boolean allowUiRun(Object owner){
         if(owner instanceof StudioFunctions.RunBudget budget)return a.acceptsFunction()&&budget.available();
-        return current==owner&&current!=null&&current.valid()&&current.runs<MAX_RUNS;
+        return current==owner&&current!=null&&current.valid()&&current.hasRuns();
+    }
+    String runLimitMessage(Object owner){
+        int limit=current!=null&&current==owner?current.runLimit:MAX_RUNS;
+        return limit==0?"任务已失效":"任务已失效或已用完 "+limit+" 次运行机会";
     }
     void startedUiRun(Object owner){
         if(owner instanceof StudioFunctions.RunBudget budget){budget.started();return;}
@@ -117,13 +123,18 @@ final class StudioOperator {
         undo=null;after=null;panel.hide();a.hint("已恢复任务前的草稿");
     }
 
-    void request(String prompt,ModelProvider.Factory provider,ModelProvider.Selection choice,Bitmap image,Runnable accepted){
+    void request(String prompt,ModelProvider.Factory provider,ModelProvider.Selection choice,Bitmap image,
+                 boolean includeCode,boolean includeLog,Runnable accepted){
         if(active()||assistant.busy()||assistant.connected()||AiRequestService.available())return;
         Project base=a.current().copy();
+        String tab=a.activePath(),log=includeLog?a.debugText():"";
         int epoch=assistant.grantEpoch();
         panel.authorize(false,prompt,a.approvalMode(),grant->{
             if(!a.foreground()||epoch!=assistant.grantEpoch()||!a.unchanged(base)){a.hint("工作区已变化，请重新发出指令");return;}
             var planner=new ChatPlanner(provider,choice,grant.manual()?Approval.MANUAL:Approval.AUTO);
+            planner.source=includeCode?base:null;
+            planner.tab=tab;
+            planner.log=log;
             if(begin(prompt,grant,planner,image))accepted.run();else planner.close();
         });
     }
@@ -160,7 +171,8 @@ final class StudioOperator {
         current=session;
         if(planner==null){session.progress("外部 AI 已连接");assistant.codex.refreshAccess();}
         else{
-            main.postDelayed(()->session.finish("已到 15 分钟上限，已保留当前进度",false),session,900000);
+            int minutes=session.limits.get(MINUTES);
+            if(minutes>0)main.postDelayed(()->session.finish("已到 "+minutes+" 分钟上限，已保留当前进度",false),session,minutes*60000L);
             assistant.codex.started(prompt);
             session.start(image);
         }
@@ -217,7 +229,10 @@ final class StudioOperator {
         private final Approval approval;
         private final String conversation,origin;
         private JSONArray rows;
-        private int sentChars;
+        private final AgentLimits limits=new AgentLimits(a);
+        private Project source;
+        private String tab,log="";
+        private long sentChars;
         private String scope;
         private volatile boolean closed;
         ChatPlanner(ModelProvider.Factory provider,ModelProvider.Selection choice,Approval approval){
@@ -228,6 +243,31 @@ final class StudioOperator {
         public String next(JSONObject request,Bitmap image)throws Exception{
             stage=ModelProvider.Stage.PREPARING;
             stream=new StreamMessage();lastUpdate=0;
+            // Attach a bounded snapshot once. Never fold it into the user's prompt or saved history.
+            if(source!=null||!log.isEmpty()){
+                JSONObject attached=obj();
+                if(source!=null){
+                    var paths=new LinkedHashSet<String>();
+                    paths.add(tab);paths.add(Project.ENTRY);paths.addAll(source.files.keySet());
+                    var files=obj();
+                    int room=24000;
+                    for(String path:paths){
+                        if(path==null||!source.files.containsKey(path)||Project.binaryFile(path))continue;
+                        String content=clip(source.files.get(path),room);
+                        int size=JSONObject.quote(content).length()+JSONObject.quote(path).length()+2;
+                        if(size>room){content=clip(content,Math.max(1,room/6-300));size=JSONObject.quote(content).length()+JSONObject.quote(path).length()+2;}
+                        if(size>room)break;
+                        files.put(path,content);
+                        room-=size;
+                        if(room<256)break;
+                    }
+                    attached.put("files",files);
+                    attached.put("note","首条消息附带的源码片段，可能截短或省略文件，请用 read 获取最新原文。");
+                    source=null;
+                }
+                if(!log.isEmpty()){attached.put("log",clip(log,6000));log="";}
+                request.put("attachments",attached);
+            }
             if(rows==null)rows=AiRequestService.DISK.submit(()->history.turns(conversation)).get();
             if(rows.length()>0&&scope.equals(origin)){
                 int limit=request.getJSONArray("steps").length()==0?1200:640;
@@ -239,7 +279,9 @@ final class StudioOperator {
             if(closed)throw new IOException("已取消");
             String text=request.toString();
             sentChars+=text.length()+StudioActions.GUIDE.length();
-            if(text.length()>48000||sentChars>160000)throw new IOException("已达到本轮上下文预算，保留进度，可继续对话");
+            if(text.length()>48000)throw new IOException("本次上下文超过 48,000 字符，请缩小读取范围");
+            int budget=limits.get(CHARS);
+            if(budget>0&&sentChars>budget*10000L)throw new IOException("本轮累计输入将超过 "+budget+" 万字符，已保留进度");
             String tools=StudioActions.catalog(false).toString();
             try{return connection.complete(connection.agentRequest(StudioActions.GUIDE,text,data,selection,tools,approval));}
             catch(ModelProvider.Failure e){
@@ -275,7 +317,10 @@ final class StudioOperator {
         final long startTime=SystemClock.elapsedRealtime();
         String title="";
         String question;
-        final OperatorContext memory=new OperatorContext();
+        final AgentLimits limits;
+        final OperatorContext memory;
+        final int runLimit;
+        boolean hasRuns(){return runLimit==0||runs<runLimit;}
         android.app.AlertDialog confirmation;
         boolean quota;
         boolean progressed;
@@ -302,6 +347,9 @@ final class StudioOperator {
         JSONObject lastCommand;
         Session(String prompt,Grant grant,Planner planner){
             this.prompt=prompt;this.grant=grant;this.planner=planner;
+            limits=planner instanceof ChatPlanner chat?chat.limits:new AgentLimits(a);
+            runLimit=planner==null?MAX_RUNS:limits.get(RUNS);
+            memory=new OperatorContext(limits.get(REPEATS));
             dialogue.put(obj("user",prompt));
             actions=new StudioActions(a,ui,runner,grant.library());
             before=capture(a.current().copy());
@@ -404,16 +452,19 @@ final class StudioOperator {
         }
         void ask(Bitmap image){
             if(!valid())return;
-            if(count>=MAX_STEPS){finish("已到 20 步上限，保留当前进度",false);return;}
-            if(image!=null&&++imageCount>6){finish("本轮已发送 6 张图片，保留进度，可继续对话",false);return;}
+            if(limits.reached(STEPS,count)){finish("已到 "+count+" 次模型请求上限，已保留进度",false);return;}
+            if(image!=null){
+                if(limits.reached(IMAGES,imageCount)){finish("本轮已发送 "+imageCount+" 张图片，已保留进度",false);return;}
+                imageCount++;
+            }
             observeChanges();
             if(planner instanceof ChatPlanner chat)chat.scope=expected.key();
             sent=revision;
             progress("第 "+(++count)+" 步 · 正在思考");
             JSONObject packet=obj("task",prompt,"updates",new JSONArray(updates),"answeredUpdates",answered,"manualChanges",new JSONArray(manual),
                 "frameAvailable",initialFrame!=null||ui.graphics&&!ui.collapsed&&runner.hasFrame(),"imageAttached",image!=null,
-                "state",actions.state(),"remaining",MAX_STEPS-count+1,
-                "runsRemaining",MAX_RUNS-runs,"steps",memory.packet());
+                "state",actions.state(),"remaining",limits.get(STEPS)==0?null:limits.get(STEPS)-count+1,
+                "runsRemaining",runLimit==0?null:runLimit-runs,"steps",memory.packet());
             if(leftForeground){
                 leftForeground=false;
                 try{packet.put("lifecycle",obj("state","resumed","message",
@@ -473,7 +524,9 @@ final class StudioOperator {
                 if(planner==null&&StudioActions.internalOnly(c))throw new IOException("仅限内置 Agent");
                 String warning=actions.confirmation(c);
                 if(grant.manual()&&warning!=null){confirm(c,warning);return;}
-                execute(c);
+                if(op.equals("ui_list")&&a.controls.focusedWindow()==null){
+                    a.controls.afterWindowChange(()->advance(()->execute(c)));
+                }else execute(c);
             }catch(Exception e){failed(op,Objects.toString(e.getMessage(),"操作失败"));}
         }
         void confirm(JSONObject command,String warning){
@@ -510,11 +563,11 @@ final class StudioOperator {
                 if(Set.of("edit","write","remove","move").contains(op)&&!(op.equals("edit")&&reread.contains(path))&&
                         manual.stream().anyMatch(p->p.equals(path)||p.startsWith(path+"/")))
                     throw new IOException("用户已修改 "+path+"，请先 read 最新文件，再用 edit 局部修改");
-                if(c.has("then")&&(planner==null||runs>=MAX_RUNS))throw new IOException("无法同时试跑");
+                if(c.has("then")&&(planner==null||!hasRuns()))throw new IOException("无法同时试跑");
                 switch(op){
                     case "ask_user" -> {
                         if(planner==null)throw new IOException("仅内置 Agent 可提问");
-                        if(count>=MAX_STEPS)throw new IOException("已到任务步数上限");
+                        if(limits.reached(STEPS,count))throw new IOException("已到任务步数上限");
                         String text=clip(c.optString("message").strip(),2000);
                         if(text.isEmpty())throw new IOException("请提供问题");
                         var choices=new LinkedHashSet<String>();
@@ -616,7 +669,7 @@ final class StudioOperator {
             deliver(op,result,null);
         }
         void startRun(JSONObject c)throws IOException{
-            if(runs>=MAX_RUNS)throw new IOException("已用完 5 次运行机会");
+            if(!hasRuns())throw new IOException("已用完 "+runLimit+" 次运行机会");
             if(assistant.busy())throw new IOException("账号或请求正忙");
             initialFrame=null;
             a.runForOperator();ownRun=runner.runToken();runs++;progressed=true;
@@ -724,7 +777,7 @@ final class StudioOperator {
         void failed(String op,String why){
             if(!valid())return;
             if(planner!=null)assistant.codex.step(clip(why,160));
-            if(planner!=null&&++bad>=3){finish("连续三次指令失败 · "+clip(why,160),false);return;}
+            if(planner!=null&&limits.reached(ERRORS,++bad)){finish("连续 "+bad+" 次指令失败 · "+clip(why,160),false);return;}
             deliver(op,obj("status","error","error",clip(why,300)),null);
         }
         void deliver(String op,JSONObject result,Bitmap image){
@@ -754,7 +807,9 @@ final class StudioOperator {
             }
             if(!result.has("error"))progressed=true;
             if(!memory.add(op,lastCommand,result)){
-                finish("相同操作连续返回相同结果，已停止重复请求。可补充要求后继续",false);return;
+                String path=lastCommand==null?"":clip(lastCommand.optString("path"),96);
+                finish("「"+label(op)+(path.isBlank()?"":" "+path)+"」已 "+limits.get(REPEATS)+
+                    " 次返回相同结果。可补充要求后继续",false);return;
             }
             later(()->ask(image),120);
         }

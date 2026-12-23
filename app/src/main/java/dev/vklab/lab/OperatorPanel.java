@@ -94,7 +94,8 @@ final class OperatorPanel {
         var panel=ui.box(true,0);ui.pad(panel,22,8,22,8);
         String data=remote?"已配对的客户端可以持续发出操作指令，并读取工程源码、内置 SDK 头文件、日志和画面。":
             "将按需向 "+(ApiVendor.selected==null?"ChatGPT":ApiVendor.selected.title)+
-            " 发送工程源码、文件名、内置 SDK 头文件片段、日志和运行截图。最多 20 次模型请求，"+(ApiVendor.selected==null?"消耗套餐额度。":"按该服务的 API 规则计费。");
+            " 发送工程源码、文件名、内置 SDK 头文件片段、日志和运行截图。"+(ApiVendor.selected==null?"消耗套餐额度。":"按该服务的 API 规则计费。")+
+            "\n本轮限制 · "+new AgentLimits(a).summary()+"。";
         var intro=ui.label((prompt.isBlank()?"":StudioActions.clip(prompt,160)+"\n\n")+data+
             (!remote?"\nAI 可查看视口和工程图片、操作正在运行的程序。普通问答保留运行。":"")+
             "\n\n"+scope(mode)+

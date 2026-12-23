@@ -29,7 +29,7 @@ public final class StudioAiChecks extends Instrumentation {
     private boolean chat,preview,slowChat,speechOnly,editorOnly,capabilitiesOnly,confirmationOnly,operatorOnly;
     private boolean exercise,glbOnly,largeOnly,treeOnly,windowOnly,framesOnly,layoutOnly,audioOnly;
     private int largeMiB,wifiPort;
-    private boolean providers,functions,localMcp,idleMcp,nativeWifi,adbPair,autoAdb,phoneWifi,sdkHeaders,gltfSdk;
+    private boolean providers,functions,localMcp,idleMcp,taskMcp,nativeWifi,adbPair,autoAdb,phoneWifi,sdkHeaders,gltfSdk;
     private String xrExercise,spatialExercise,upgrade;
     @Override public void onCreate(Bundle extras){
         super.onCreate(extras);
@@ -46,7 +46,8 @@ public final class StudioAiChecks extends Instrumentation {
         providers="providers".equals(mode);
         functions="functions".equals(mode);
         idleMcp="mcp-idle".equals(mode);
-        localMcp=idleMcp||"mcp".equals(mode);nativeWifi="mcp-wifi".equals(mode);
+        taskMcp="mcp-tasks".equals(mode);
+        localMcp=idleMcp||taskMcp||"mcp".equals(mode);nativeWifi="mcp-wifi".equals(mode);
         autoAdb="mcp-usb".equals(mode);phoneWifi="mcp-phone".equals(mode);
         adbPair=autoAdb||"mcp-adb".equals(mode);
         nativeWifi|=phoneWifi;
@@ -70,6 +71,26 @@ public final class StudioAiChecks extends Instrumentation {
         start();
     }
     static void check(boolean ok,String what){if(!ok)throw new AssertionError(what);}
+
+    // Android dispatches actual task removal to the app's services. No headset SDK
+    // or synthetic service callback is involved. Only remove the task we created.
+    void removeRunTask(StudioActivity editor,Class<? extends Activity> root)throws Exception{
+        var manager=editor.getSystemService(ActivityManager.class);
+        var size=manager.getAppTaskThumbnailSize();
+        var image=android.graphics.Bitmap.createBitmap(size.getWidth(),size.getHeight(),android.graphics.Bitmap.Config.ARGB_8888);
+        int id;
+        try{
+            id=manager.addAppTask(editor,new Intent(editor,root).setAction(Intent.ACTION_MAIN)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_MULTIPLE_TASK),
+                new ActivityManager.TaskDescription.Builder().setLabel("Runtime test").build(),image);
+        }finally{image.recycle();}
+        check(id>=0&&id!=editor.getTaskId(),"could not create auxiliary task "+root);
+        var task=manager.getAppTasks().stream().filter(t->t.getTaskInfo().taskId==id).findFirst().orElseThrow();
+        check(new ComponentName(editor,root).equals(task.getTaskInfo().baseIntent.getComponent()),"wrong task root");
+        task.finishAndRemoveTask();
+        awaitUi(()->manager.getAppTasks().stream().noneMatch(t->t.getTaskInfo().taskId==id),"remove "+root);
+        waitForIdleSync();
+    }
     static void reject(String raw,String ctx)throws Exception{
         try{StudioAi.decode(raw,ctx);throw new AssertionError("unexpected edit");}
         catch(IOException expected){}
@@ -276,11 +297,16 @@ public final class StudioAiChecks extends Instrumentation {
             }
             if(providers){
                 new ApiChecks(this).run();
-                status.putString("providers","PASS · three synthetic HTTPS adapters, tools, images, preview, SSE and JSON, multi-call and duplicate rejection, usage, error and cancellation, key isolation, UI Agent pause/resume, model and history isolation");
+                status.putString("providers","PASS · four synthetic HTTPS adapters, tools, images, SSE and JSON, error and cancellation, key isolation, Agent pause/resume, OpenAI Agent and no-code manual preview, retained chat mode");
                 finish(Activity.RESULT_OK,status);return;
             }
             if(functions||wifiPort!=0||localMcp){
                 var links=new LinkChecks(this);
+                if(taskMcp){
+                    links.tasks();
+                    status.putString("links","PASS · same MCP stream after auxiliary tasks, closed on editor removal");
+                    finish(Activity.RESULT_OK,status);return;
+                }
                 if(idleMcp){
                     status.putString("links",links.backgroundIdle());
                     finish(Activity.RESULT_OK,status);
@@ -990,9 +1016,49 @@ public final class StudioAiChecks extends Instrumentation {
 
     // Run the shipped catalog copies on a stock Android AVD, with real package
     // discovery. A successful link alone doesn't exercise the Android linker.
+    private void verifyVolumePivot(Context ctx,DeviceRunner runner,StudioUi ui)throws Exception{
+        var p=Project.sample(ctx,"ondevice/spatial","Volume pivot");
+        byte[] glb;
+        try(var in=ctx.getAssets().open("ondevice/spatial/assets/dawn.glb")){glb=in.readAllBytes();}
+        var buffer=java.nio.ByteBuffer.wrap(glb).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        var doc=new JSONObject(new String(glb,20,buffer.getInt(12),UTF_8));
+        int index=doc.getJSONArray("meshes").getJSONObject(0).getJSONArray("primitives").getJSONObject(0)
+            .getJSONObject("attributes").getInt("POSITION");
+        var positions=doc.getJSONArray("accessors").getJSONObject(index);
+        String[] center=new String[3];
+        for(int i=0;i<3;i++)center[i]=Float.toString((float)((positions.getJSONArray("min").getDouble(i)
+            +positions.getJSONArray("max").getDouble(i))*.5))+"f";
+        // Independently rotate the real asset center using Rx followed by Ry.
+        p.files.put("main.cpp","""
+            #include "gallery.hpp"
+            int main(){
+                using namespace gallery;
+                Vector3f c{%s}, target{0,0,0};
+                if (std::abs(c.y)<.1f || std::abs(c.z)<.05f) return 2;
+                for(float x : {0.f, .663225f, -1.2f}) for(float y : {0.f, .436332f, 1.570796f, -2.1f}){
+                    float sx=std::sin(x/2), cx=std::cos(x/2), sy=std::sin(y/2), cy=std::cos(y/2);
+                    Quaternionf q; q.x=cy*sx; q.y=sy*cx; q.z=-sy*sx; q.w=cy*cx;
+                    auto t=centeredPosition(target,c,.23f,q);
+                    float h=c.y*std::cos(x)-c.z*std::sin(x), z=c.y*std::sin(x)+c.z*std::cos(x);
+                    if (std::abs(t.x+.23f*(c.x*std::cos(y)+z*std::sin(y)))>1e-6f ||
+                        std::abs(t.y+.23f*h)>1e-6f ||
+                        std::abs(t.z+.23f*(z*std::cos(y)-c.x*std::sin(y)))>1e-6f) return 3;
+                }
+                puts("Dawn pivot OK");
+            }
+            """.formatted(String.join(",",center)));
+        var results=new ArrayBlockingQueue<JSONObject>(1);
+        runOnMainSync(()->runner.start(p,"",results::offer));
+        awaitUi(()->!runner.active(),"volume pivot");
+        String log=ui.console.getText().toString();
+        check(log.contains("Dawn pivot OK")&&results.element().optInt("exitCode",-1)==0,log);
+        var status=new Bundle();status.putString("pivot","Dawn "+Arrays.toString(center)+" centered at 12 rotations");
+        sendStatus(1,status);
+    }
     private void verifySpatialPhone(Context ctx,boolean loaderOnly)throws Exception{
-        check(ctx.getPackageName().equals("dev.vklab.lab.spatial")&&
-            "x86_64".equals(android.os.Build.SUPPORTED_ABIS[0]),"use a disposable phone AVD with the preview APK");
+        check(Set.of("dev.vklab.lab","dev.vklab.lab.spatial").contains(ctx.getPackageName())&&
+            "x86_64".equals(android.os.Build.SUPPORTED_ABIS[0])&&android.os.Build.MODEL.contains("sdk_gphone"),
+            "use a disposable phone AVD");
         var a=(StudioActivity)startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         var ui=(StudioUi)field(a,"ui");
         var runner=(DeviceRunner)field(a,"deviceRunner");
@@ -1028,6 +1094,7 @@ public final class StudioAiChecks extends Instrumentation {
                 return;
             }
             runOnMainSync(()->original[0]=a.current().copy());
+            verifyVolumePivot(ctx,runner,ui);
             int tested=0;
             for(String row:Project.asset(ctx,"examples.tsv").split("\n")){
                 String[] cols=row.split("\t");
@@ -1994,6 +2061,7 @@ public final class StudioAiChecks extends Instrumentation {
             uiScreen("portrait-cover");
             check(ui.canvas.getChildAt(0) instanceof ImageView image&&image.getDrawable()!=null
                 &&ui.vr.isShown()&&!ui.xrAvailable&&!a.deviceActive(),"offline cover and VR entry without runtime");
+            awaitUi(a::hasWindowFocus,"portrait VR window");
             runOnMainSync(ui.vr::performClick);
             press("知道了");
             check(!a.deviceActive()&&!ui.vr.isSelected(),"unsupported VR did not start a program");
@@ -2005,6 +2073,13 @@ public final class StudioAiChecks extends Instrumentation {
                     label.equals(node.getContentDescription())&&node.isVisibleToUser()&&node.isClickable()),
                     "project action "+label);
             check(projectPage.findAccessibilityNodeInfosByText("运行前确认").isEmpty(),"duplicate project confirmation");
+            press("分享");
+            uiScreen("portrait-export");
+            var export=getUiAutomation().getRootInActiveWindow();
+            for(String label:List.of("分享 .vkstudio","保存 .vkstudio","分享 .json","保存 .json","分享 .zip","保存 .zip"))
+                check(!export.findAccessibilityNodeInfosByText(label).isEmpty(),"missing project action "+label);
+            automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK);
+            awaitUi(a::hasWindowFocus,"project export closed");
             check(projectPage.findAccessibilityNodeInfosByText("AI").stream().anyMatch(node->
                 "AI".contentEquals(node.getContentDescription())&&node.isVisibleToUser()&&node.isClickable()),"AI navigation label");
             var panel=field(field(a,"assistant"),"codex");
@@ -2044,7 +2119,7 @@ public final class StudioAiChecks extends Instrumentation {
             press("展开视窗");
             check(ui.onPage(StudioUi.Page.AI)&&ui.viewport.isShown(),"manual expand left chat");
             var tabs=(LinearLayout)field(panel,"routes");
-            check(tabs.getChildCount()==4,"missing direct import/export");
+            check(tabs.getChildCount()==5,"AI routes, approval and speech");
             for(int i=0;i<tabs.getChildCount();i++){
                 var button=(TextView)tabs.getChildAt(i);
                 check(button.getLineCount()==1&&button.getLayout().getEllipsisCount(0)==0&&button.getHeight()>=ui.dp(35),
@@ -2073,14 +2148,9 @@ public final class StudioAiChecks extends Instrumentation {
             awaitUi(()->input.getHeight()==height&&input.getTop()==top&&input.getSelectionStart()==3,"share space restored");
             press("分享给 AI");
             uiScreen("portrait-zip");
-            press("导出工程文件");
-            uiScreen("portrait-export");
-            var export=getUiAutomation().getRootInActiveWindow();
-            for(String label:List.of("分享 .vkstudio","保存 .vkstudio","分享 .json","保存 .json","分享 .zip","保存 .zip"))
-                check(!export.findAccessibilityNodeInfosByText(label).isEmpty(),"missing project action "+label);
-            automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK);
-            awaitUi(()->input.isShown()&&code.isChecked(),"project export preserves AI draft");
-            press("分享给 AI");
+            var exchange=automation.getRootInActiveWindow();
+            check(exchange.findAccessibilityNodeInfosByText("导出工程文件").isEmpty()&&
+                !exchange.findAccessibilityNodeInfosByText("保存创作包").isEmpty(),"AI creation package only");
             press(".vkstudio");
             uiScreen("portrait-vkstudio");
             press(".json");
@@ -2098,6 +2168,7 @@ public final class StudioAiChecks extends Instrumentation {
             check(ui.canvas.getWidth()>0&&ui.canvas.getWidth()<ui.body.getWidth()/2,"landscape preview width");
             press("导入回复");
             uiScreen("wide-reply");
+            check(!automation.getRootInActiveWindow().findAccessibilityNodeInfosByText("选择回复文件").isEmpty(),"AI reply import");
             press("取消");
             runOnMainSync(a::projects);uiScreen("wide-projects");
             check(ui.tools.getParent()==ui.body&&ui.tools.getOrientation()==LinearLayout.VERTICAL,"workspace rail");
@@ -2123,7 +2194,20 @@ public final class StudioAiChecks extends Instrumentation {
             uiScreen("wide-full");
             check(!ui.tools.isShown()&&ui.exit.isShown()&&ui.fullVr.isShown()
                 &&ui.canvas.getWidth()==ui.body.getWidth(),"landscape fullscreen");
+            // A fresh AVD displays Android's fullscreen navigation tip over the first immersive window.
+            if(!a.hasWindowFocus()){
+                var tip=automation.getRootInActiveWindow();
+                if(tip!=null&&"com.android.systemui".contentEquals(tip.getPackageName())){
+                    for(String label:List.of("Got it","知道了")){
+                        for(var item:tip.findAccessibilityNodeInfosByText(label))
+                            if(item.isClickable()&&item.isVisibleToUser()&&label.equalsIgnoreCase(String.valueOf(item.getText())))
+                                item.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK);
+                    }
+                }
+            }
+            awaitUi(()->a.hasWindowFocus()&&ui.fullVr.isEnabled(),"full VR window");
             runOnMainSync(ui.fullVr::performClick);
+            uiScreen("wide-vr-unavailable");
             press("知道了");
             check(ui.full&&!ui.fullVr.isSelected(),"unsupported VR stays in fullscreen");
             runOnMainSync(()->a.full(false));
@@ -2251,6 +2335,7 @@ public final class StudioAiChecks extends Instrumentation {
             uiScreen("operator-done");
             press("还原草稿");press("恢复");
             runOnMainSync(()->check(original[0].equals(a.current().id()),"rollback mismatch"));
+            verifyAgentLimits(a,grant);
             ProviderChecks.run(this,a,grant);
             var ready=new java.util.concurrent.CountDownLatch(1);
             var release=new java.util.concurrent.CountDownLatch(1);
@@ -2503,11 +2588,45 @@ public final class StudioAiChecks extends Instrumentation {
         }
     }
 
+    private void verifyAgentLimits(StudioActivity a,StudioOperator.Grant grant)throws Exception{
+        var approval=a.approvalMode();
+        for(String preset:List.of("全部不限","恢复默认")){
+            var labels=List.of("更多选项","Agent 任务限制",preset,"保存限制");
+            var step=new java.util.concurrent.atomic.AtomicInteger();
+            var error=new java.util.concurrent.atomic.AtomicReference<String>();
+            runOnMainSync(()->a.operator.begin("将 Agent 任务限制改成"+preset,grant,(packet,frame)->{
+                int n=step.getAndIncrement();
+                if(n==labels.size()*2)return Protocol.obj("action","done","message","finished").toString();
+                if(n%2==0)return Protocol.obj("action","ui_list").toString();
+                var steps=packet.getJSONArray("steps");
+                var result=steps.getJSONObject(steps.length()-1).getJSONObject("result");
+                var controls=result.optJSONArray("controls");
+                String label=labels.get(n/2);
+                for(int i=0;controls!=null&&i<controls.length();i++){
+                    var item=controls.getJSONObject(i);
+                    if(item.optString("action").equals("ui_click")&&item.optString("label").startsWith(label))
+                        return Protocol.obj("action","ui_click","target",item.getString("target")).toString();
+                }
+                error.set("missing "+label+" in "+result);
+                throw new IOException("missing control");
+            },null));
+            awaitUi(()->!a.operator.active(),"Agent settings");
+            if(error.get()!=null)throw new AssertionError(error.get());
+            var limits=new AgentLimits(a);
+            check(step.get()==9&&a.approvalMode()==approval,"Agent settings changed approval or stopped early");
+            for(var option:AgentLimits.Option.values())check(limits.get(option)==(preset.equals("全部不限")?0:option.initial),"limit "+option);
+        }
+    }
+
     private static void verifyContextBudget()throws Exception{
         var m=new OperatorContext();
         JSONObject cmd=Protocol.obj("action","read","path","main.cpp");
         JSONObject result=Protocol.obj("text","unique snippet");
         check(m.add("read",cmd,result)&&m.add("read",cmd,result)&&!m.add("read",cmd,result),"repeat guard");
+        var unlimited=new OperatorContext(0);
+        for(int i=0;i<30;i++)check(unlimited.add("read",cmd,result),"disabled repeat guard");
+        var five=new OperatorContext(5);
+        for(int i=1;i<=5;i++)check(five.add("find",cmd,result)==(i<5),"configured repeat guard");
         m.changed("main.cpp");
         check(!m.packet().toString().contains("unique snippet")&&m.add("read",cmd,result),"stale context");
         var log=Protocol.obj("log","x".repeat(16000));

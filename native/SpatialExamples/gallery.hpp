@@ -40,7 +40,22 @@ struct Display {
     AppFormId id{};
     bool identified = false, bound = false;
     SceneEntity root;
+    Vector3f center{};
+    bool measured = false;
 };
+
+// GLB 的原点不一定在模型中间。让局部包围盒中心经过缩放和旋转后仍落在目标点。
+inline Vector3f centeredPosition(Vector3f target, Vector3f center, float scale, Quaternionf q) {
+    auto cross = [](Vector3f a, Vector3f b) -> Vector3f {
+        return {a.y*b.z - a.z*b.y, a.z*b.x - a.x*b.z, a.x*b.y - a.y*b.x};
+    };
+    Vector3f axis{q.x, q.y, q.z};
+    auto t = cross(axis, center);
+    auto u = cross(axis, t);
+    return {target.x - scale * (center.x + 2*(q.w*t.x + u.x)),
+            target.y - scale * (center.y + 2*(q.w*t.y + u.y)),
+            target.z - scale * (center.z + 2*(q.w*t.z + u.z))};
+}
 
 using Displays = std::vector<Display>;
 template<class T>
@@ -168,7 +183,19 @@ bool render(const StudioSpatialContext* host, Session* session, Program& program
                 ++ready;
                 // Keep the ring and both wings visible as the model turns.
                 float yaw = 25.f + program.yaw + 18.f * std::sin(.75f * t);
-                v.root.getOrAddTransformComponent().setRotation(Quaternionf::euler(v.model.tilt + program.pitch, yaw, 0));
+                if (!v.measured) {
+                    // Include child meshes. Query in root space, independently of the previous frame's pose.
+                    auto box = BoundsUtility::getVisualBounds(v.root, &v.root, true);
+                    auto h = box.halfExtent, c = box.center;
+                    if (h.x + h.y + h.z > 0 && std::isfinite(c.x) && std::isfinite(c.y) && std::isfinite(c.z)) {
+                        v.center = c;
+                        v.measured = true;
+                    }
+                }
+                auto q = Quaternionf::euler(v.model.tilt + program.pitch, yaw, 0);
+                auto transform = v.root.getOrAddTransformComponent();
+                transform.setRotation(q);
+                transform.setPosition(centeredPosition(v.position, v.center, v.model.scale, q));
             } else if (Clock::now() - v.created > std::chrono::seconds(20)) {
                 fprintf(stderr, "Timed out: %s id=%llu foreground=%d activity=%d\n", v.model.name,
                         (unsigned long long)v.id, int(states.count(v.id)), int(activities.count(v.id)));

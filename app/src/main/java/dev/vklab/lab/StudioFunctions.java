@@ -21,7 +21,7 @@ public final class StudioFunctions extends AppFunctionService {
             "\nstate() · listFiles([offset]) · readFile(path,[offset]) · diagnostics([offset]) · edit(path,old,text)"+
             "\n参数为字符串，offset 为从 0 开始的 Long。edit 仅替换唯一匹配，每段最多 1200 字符。"+
             "\nui(action,[target],[text],[value]) 先 ui_list，再按返回的 action 和 target 单次 ui_click、ui_long、ui_input(text)、ui_scroll(value 为 Long 1 或 -1)。"+
-            "返回 JSON 字符串，environment 说明开发环境。仅可调用上述接口。Studio 须在前台。按调用方和功能授权，可勾选合并授权四项读取，切后台或更换工程失效，手动模式另确认高风险操作。跨应用须获平台授权。";
+            "返回 JSON 字符串，environment 说明开发环境。仅可调用上述接口。Studio 须在前台。按调用方和功能授权，可勾选合并授权四项读取，切后台或更换工程失效，手动模式另确认高风险操作。跨应用须获平台授权。"+AgentLimits.GUIDE;
     }
     private static final Set<String> FUNCTIONS=Set.of(STATE,PREFIX+"listFiles",PREFIX+"readFile",PREFIX+"diagnostics",PREFIX+"edit",PREFIX+"ui");
     private static final Set<String> READS=Set.of(STATE,PREFIX+"listFiles",PREFIX+"readFile",PREFIX+"diagnostics");
@@ -170,8 +170,12 @@ public final class StudioFunctions extends AppFunctionService {
                     reply.onResult(new ExecuteAppFunctionResponse(result));
                 }catch(Exception denied){reply.onError(new AppFunctionException(ERROR_DENIED,"当前不可用，请重新获取目标"));}
             };
-            if(!once&&allowed.containsKey(scope)){perform.run();return;}
             String operation=call.action().optString("action");
+            if(!once&&allowed.containsKey(scope)){
+                if(ui&&operation.equals("ui_list"))a.controls.afterWindowChange(perform);
+                else perform.run();
+                return;
+            }
             String detail=call.detail();
             if(ui&&!operation.equals("ui_list"))detail+="\n"+operation+" · "+a.controls.describe(call.action())+
                 (call.action().has("text")?"\n"+call.action().optString("text"):"");

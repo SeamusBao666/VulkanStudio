@@ -302,6 +302,8 @@ final class ConversationChecks {
                 a.codePage();
                 check(a.operator.active(),"navigating and typing cancelled a task");
             });
+            test.removeRunTask(a,SpatialContainerActivity.Graphics.class);
+            check(a.operator.active(),"runtime task removal interrupted Agent");
             screen("editor");
             test.runOnMainSync(()->{
                 a.ai();

@@ -11,6 +11,9 @@ final class OperatorContext {
         "state","samples","tools","help","log","projects","capabilities","recall","sdk_list","sdk_search","sdk_read");
     private final List<JSONObject> steps=new ArrayList<>();
     private final Map<String,Integer> repeats=new HashMap<>();
+    private final int repeatLimit;
+    OperatorContext(){this(AgentLimits.Option.REPEATS.initial);}
+    OperatorContext(int repeatLimit){this.repeatLimit=repeatLimit;}
     private final LinkedHashSet<String> changes=new LinkedHashSet<>();
     private String lastRun="";
     private String lastLog="";
@@ -84,11 +87,11 @@ final class OperatorContext {
     // file, a new log or new instructions permit the same request again.
     boolean add(String op,JSONObject cmd,JSONObject result){
         boolean reading=OBSERVATIONS.contains(op);
-        if(reading&&!result.has("error")){
+        if(reading&&repeatLimit>0&&!result.has("error")){
             String key=op+args(cmd)+Protocol.hash(result.toString());
             int count=repeats.merge(key,1,Integer::sum);
-            if(count>=3)return false;
-            if(count==2)result=obj("unchanged",true,"note","结果相同，请使用已有信息或缩小范围，不要重复查询");
+            if(count>=repeatLimit)return false;
+            if(count>=2)result=obj("unchanged",true,"note","第 "+count+" 次相同结果。请使用已有信息或缩小范围，第 "+repeatLimit+" 次将停止任务");
         }
         if(op.equals("run")||op.equals("play")||op.equals("log")){
             JSONObject nested=result.optJSONObject("result");
@@ -109,6 +112,7 @@ final class OperatorContext {
                 else try{result.put("result",compact);}catch(JSONException impossible){throw new IllegalStateException(impossible);}
             }
         }
+        if(steps.size()>=10)steps.remove(0);
         steps.add(obj("action",op,"command",cmd,"result",result));
         return true;
     }

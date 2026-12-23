@@ -7,6 +7,7 @@ import dev.vklab.lab.ModelProvider.Selection;
 
 /** Optional, user-supplied API accounts. No API key in preferences, saved state or an Intent. */
 enum ApiVendor {
+    OPENAI("OpenAI","api.openai.com","gpt-5.4-mini","gpt-5.4"),
     CLAUDE("Claude","api.anthropic.com","claude-sonnet-5-6","claude-haiku-5-5"),
     GEMINI("Gemini","generativelanguage.googleapis.com","gemini-3.1-flash-lite","gemini-3.5-flash-lite"),
     DEEPSEEK("DeepSeek","api.deepseek.com","deepseek-flash","deepseek-v4-pro");
@@ -37,6 +38,8 @@ enum ApiVendor {
     }
     boolean vision(String id){return !id.equals("deepseek-v4-pro");}
     List<Model> models(boolean image){
+        if(this==OPENAI)return ids.stream().map(id->new Model(id,id,
+            List.of("none","low","medium","high","xhigh"),"none")).toList();
         return ids.stream().filter(id->!image||vision(id)).map(id->new Model(id,id+(vision(id)?"":" · 仅文字"),
             this==DEEPSEEK?List.of("none","low","high","max"):List.of(),this==DEEPSEEK?"high":"")).toList();
     }
@@ -47,6 +50,7 @@ enum ApiVendor {
     }
     String url(String model){
         return "https://"+host+switch(this){
+            case OPENAI -> "/v1/chat/completions";
             case CLAUDE -> "/v1/messages";
             case GEMINI -> "/v1beta/models/"+model+":streamGenerateContent?alt=sse";
             case DEEPSEEK -> "/chat/completions";

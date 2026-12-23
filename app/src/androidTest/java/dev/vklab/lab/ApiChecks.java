@@ -46,14 +46,18 @@ final class ApiChecks {
                 return event(obj("candidates",new JSONArray().put(obj("finishReason","STOP","content",obj("parts",parts))),
                     "usageMetadata",obj("promptTokenCount",10,"cachedContentTokenCount",1,"candidatesTokenCount",4,"thoughtsTokenCount",2)));
             }
-            case DEEPSEEK -> {
+            case OPENAI,DEEPSEEK -> {
                 for(int i=0;i<2;i++){
                     var part=i==0?raw.substring(0,half):raw.substring(half);
                     var delta=tool?obj("tool_calls",new JSONArray().put(obj("index",0,"id",i==0?"a":null,"function",
                         obj("name",i==0?"studio_step":null,"arguments",part)))):obj("content",part);
-                    delta.put("reasoning_content","hidden-reasoning");
+                    if(vendor==ApiVendor.DEEPSEEK)delta.put("reasoning_content","hidden-reasoning");
                     result+=event(obj("choices",new JSONArray().put(obj("delta",delta,"finish_reason",JSONObject.NULL))));
                 }
+                if(vendor==ApiVendor.OPENAI)return result+
+                    event(obj("choices",new JSONArray().put(obj("delta",obj(),"finish_reason",tool?"tool_calls":"stop"))))+
+                    event(obj("choices",new JSONArray(),"usage",obj("prompt_tokens",10,
+                        "prompt_tokens_details",obj("cached_tokens",1),"completion_tokens",6)))+"data: [DONE]\n\n";
                 return result+event(obj("usage",obj("prompt_tokens",10,"prompt_cache_hit_tokens",1,"completion_tokens",6),
                     "choices",new JSONArray().put(obj("delta",obj(),"finish_reason",tool?"tool_calls":"stop"))))+"data: [DONE]\n\n";
             }
@@ -65,12 +69,12 @@ final class ApiChecks {
         for(int i=0;i<count;i++)parts.put(switch(vendor){
             case CLAUDE -> obj("type","tool_use","name","studio_step","input",new JSONObject(DONE));
             case GEMINI -> obj("functionCall",obj("name","studio_step","args",new JSONObject(DONE)));
-            case DEEPSEEK -> obj("type","function","id","t"+i,"function",obj("name","studio_step","arguments",DONE));
+            case OPENAI,DEEPSEEK -> obj("type","function","id","t"+i,"function",obj("name","studio_step","arguments",DONE));
         });
         return (switch(vendor){
             case CLAUDE -> obj("content",parts,"stop_reason","tool_use");
             case GEMINI -> obj("candidates",new JSONArray().put(obj("finishReason","STOP","content",obj("parts",parts))));
-            case DEEPSEEK -> obj("choices",new JSONArray().put(obj("finish_reason","tool_calls","message",obj("tool_calls",parts))));
+            case OPENAI,DEEPSEEK -> obj("choices",new JSONArray().put(obj("finish_reason","tool_calls","message",obj("tool_calls",parts))));
         }).toString();
     }
     private static final class Mock extends HttpsURLConnection {
@@ -108,7 +112,7 @@ final class ApiChecks {
         return switch(vendor){
             case CLAUDE -> json.getString("system");
             case GEMINI -> json.getJSONObject("systemInstruction").getJSONArray("parts").getJSONObject(0).getString("text");
-            case DEEPSEEK -> json.getJSONArray("messages").getJSONObject(0).getString("content");
+            case OPENAI,DEEPSEEK -> json.getJSONArray("messages").getJSONObject(0).getString("content");
         };
     }
     private static void contract(ApiVendor vendor)throws Exception{
@@ -127,12 +131,26 @@ final class ApiChecks {
         check(systemText(vendor,payload).startsWith(SharePrompt.INTRO)&&payload.contains("sdk_search"),"Agent environment "+vendor);
         check(!ok.getInstanceFollowRedirects()&&!payload.contains(KEY)&&!payload.contains("nativeApproval")&&
             payload.contains("studio_step")&&payload.contains("AA==")&&payload.contains("ask_user"),"wire isolation");
-        String header=switch(vendor){case CLAUDE->"x-api-key";case GEMINI->"x-goog-api-key";case DEEPSEEK->"Authorization";};
+        String header=switch(vendor){case CLAUDE->"x-api-key";case GEMINI->"x-goog-api-key";case OPENAI,DEEPSEEK->"Authorization";};
         check(ok.getRequestProperty(header).endsWith(KEY+vendor.name())&&!url.toString().contains(KEY),"auth");
         Mock preview=new Mock(url,wire(vendor,ANSWER,false),false);
         var chat=new StudioAi(o->new ApiProvider(vendor,o,u->preview),events);
         check(chat.ask("preview","",null,Selection.AUTO,new JSONArray()).message().equals("离线预览")&&
             !new JSONObject(preview.sent.toString("UTF-8")).has("tools")&&systemText(vendor,preview.sent.toString("UTF-8")).startsWith(SharePrompt.INTRO),"preview");
+        if(vendor==ApiVendor.OPENAI){
+            var body=new JSONObject(payload);
+            check(url.toString().equals("https://api.openai.com/v1/chat/completions")&&
+                ok.getRequestProperty(header).equals("Bearer "+KEY+"OPENAI")&&!body.getBoolean("store")&&
+                !body.getBoolean("parallel_tool_calls")&&body.getString("tool_choice").equals("required")&&
+                !body.has("thinking")&&body.getString("model").equals("gpt-5.4-mini"),"OpenAI API request");
+            check(new JSONObject(preview.sent.toString("UTF-8")).getJSONObject("response_format").getString("type")
+                .equals("json_object"),"OpenAI chat JSON");
+            var plain=new Mock(url,wire(vendor,DONE,false),false);
+            try{
+                new ApiProvider(vendor,events,u->plain).complete(request);
+                throw new AssertionError("text executed as an OpenAI tool call");
+            }catch(Failure expected){}
+        }
         for(int status:new int[]{302,401,403,429,503,200}){
             Mock error=new Mock(url,status==200?stream.substring(0,stream.lastIndexOf("data:")):KEY,false);
             error.status=status;int posts=events.posts;
@@ -181,6 +199,109 @@ final class ApiChecks {
     private void switchTo(String label)throws Exception{
         click("builtinTab");test.press(label);
     }
+    private static final String GENERATED="int main(){return 17;}";
+    private volatile boolean preview;
+    private void enterKey()throws Exception{
+        click("account");
+        var dialog=(AlertDialog)field(panel,"popup");
+        check((dialog.getWindow().getAttributes().flags&WindowManager.LayoutParams.FLAG_SECURE)!=0,"insecure settings");
+        test.runOnMainSync(()->{
+            var views=new ArrayList<View>();dialog.getWindow().getDecorView().addFocusables(views,View.FOCUS_FORWARD);
+            var input=(EditText)views.stream().filter(v->v instanceof EditText).findFirst().orElseThrow();
+            check(!input.isSaveEnabled(),"saved key");input.setText(KEY+"ui");
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        });
+        test.waitForIdleSync();
+    }
+    private void openAi()throws Exception{
+        test.runOnMainSync(()->{
+            activity.example("ondevice/hello","PrivateFixture","");
+            try{((StudioUi)field(activity,"ui")).editor.getText().append("\n// private-marker-168");}
+            catch(Exception e){throw new AssertionError(e);}
+            activity.ai();
+        });
+        switchTo("OpenAI");
+        check(ApiVendor.selected==ApiVendor.OPENAI&&!ApiVendor.selected.ready(),"OpenAI selection");
+        click("modelPicker");
+        var models=((AlertDialog)field(panel,"popup")).getListView();
+        test.runOnMainSync(()->{
+            check("gpt-5.4-mini".equals(models.getItemAtPosition(1)),"OpenAI model list");
+            models.performItemClick(models.getChildAt(1),1,models.getItemIdAtPosition(1));
+        });
+        test.press("中  (medium)");
+        enterKey();
+        check(ApiVendor.selected.ready()&&posts.size()==2,"implicit API request");
+        var history=(AiHistory)field(panel,"history");
+        history.enabled(false);
+        var input=(EditText)field(panel,"input");
+        click("attach");test.press("当前代码");test.press("完成");
+        Object transcript=field(panel,"feed");
+        click("modePicker");test.press("对话");
+        check(field(panel,"feed")==transcript&&((CheckBox)field(panel,"code")).isChecked(),"chat lost attachments or transcript");
+        click("modePicker");test.press("Agent");
+        check(field(panel,"feed")==transcript&&((CheckBox)field(panel,"code")).isChecked(),"Agent lost attachments or transcript");
+        test.runOnMainSync(()->input.setText("test Agent"));
+        click("send");test.press("允许执行");
+        test.awaitUi(()->activity.operator.waiting()||!activity.operator.active(),"OpenAI Agent at step 20");
+        test.runOnMainSync(()->check(posts.size()==22&&activity.operator.waiting()&&activity.operator.add("继续"),
+            "could not answer at step 20, requests "+(posts.size()-2)));
+        test.awaitUi(()->!activity.operator.active(),"OpenAI Agent completion");
+        check(posts.size()==24,"expected 22 Agent requests");
+        var agent=new JSONObject(posts.get(2).sent.toString("UTF-8"));
+        check(agent.has("tools")&&agent.getString("reasoning_effort").equals("medium"),"OpenAI Agent effort");
+        var firstPacket=new JSONObject(agent.getJSONArray("messages").getJSONObject(1).getString("content"));
+        check(firstPacket.getJSONObject("attachments").getJSONObject("files").getString("main.cpp").contains("private-marker-168")
+            &&!firstPacket.getString("task").contains("private-marker-168")&&!posts.get(3).sent.toString("UTF-8").contains("private-marker-168")
+            &&!((CheckBox)field(panel,"code")).isChecked(),"Agent first-packet attachment scope");
+        int beforeChat=posts.size();
+        preview=true;
+        click("modePicker");test.press("对话");
+        var question=(EditText)field(panel,"input");
+        test.runOnMainSync(()->{
+            try{for(String id:List.of("code","picture","log"))((CheckBox)field(panel,id)).setChecked(false);}
+            catch(Exception e){throw new AssertionError(e);}
+            question.setText("从零写一个完整工程");
+        });
+        click("send");
+        test.awaitUi(()->{
+            try{return posts.size()==beforeChat+1&&field(panel,"draft")!=null&&field(panel,"send")==null;}
+            catch(Exception e){throw new AssertionError(e);}
+        },"OpenAI chat preview");
+        var body=new JSONObject(posts.get(beforeChat).sent.toString("UTF-8"));
+        var messages=body.getJSONArray("messages");
+        var instructions=messages.getJSONObject(0).getString("content");
+        var data=new JSONObject(messages.getJSONObject(1).getString("content"));
+        String context=data.getString("工程上下文");
+        check(!body.has("tools")&&!body.toString().contains("private-marker-168")&&!body.toString().contains("PrivateFixture")
+            &&!data.has("历史问答")&&!context.contains("发送时的工程与运行时状态"),"no-code attachment isolation");
+        check(instructions.startsWith(SharePrompt.INTRO)&&instructions.contains("\"action\":\"cpp\"")
+            &&instructions.contains("studio_files.hpp")&&context.contains("最小文件示例")&&context.contains("studio_main")
+            &&!context.contains("请交付完整工程文件"),"no-code preview format");
+        test.runOnMainSync(()->check(activity.current().source().contains("private-marker-168"),"automatic overwrite"));
+        test.press("丢弃");
+        check(field(panel,"draft")==null&&(boolean)field(panel,"previewOnly")&&field(panel,"send")!=null
+            &&!((CheckBox)field(panel,"code")).isChecked()&&posts.size()==beforeChat+1,"discard left a preview");
+        var retry=(EditText)field(panel,"input");
+        test.runOnMainSync(()->{
+            check(activity.current().source().contains("private-marker-168"),"discard changed editor");
+            retry.setText("再生成一次");
+        });
+        click("send");
+        test.awaitUi(()->{
+            try{return posts.size()==beforeChat+2&&field(panel,"draft")!=null&&field(panel,"send")==null;}
+            catch(Exception e){throw new AssertionError(e);}
+        },"new chat preview");
+        test.press("应用到编辑器");test.press("不保存，继续");
+        test.runOnMainSync(()->check(activity.current().source().equals(GENERATED),"manual preview apply"));
+        test.runOnMainSync(activity::ai);
+        check((boolean)field(panel,"previewOnly")&&field(panel,"draft")==null&&
+            !((CheckBox)field(panel,"code")).isChecked(),"applying preview lost mode or retained attachments");
+        click("exchangeTab");switchTo("OpenAI");
+        check((boolean)field(panel,"previewOnly"),"share changed chat mode");
+        test.runOnMainSync(()->{activity.example("ondevice/hello","Other","");activity.ai();});
+        check((boolean)field(panel,"previewOnly")&&posts.size()==beforeChat+2,"project switch lost chat mode or sent a request");
+        history.clear();
+    }
     void run()throws Exception{
         Context ctx=test.getTargetContext();
         check("x86_64".equals(Build.SUPPORTED_ABIS[0])&&Build.MODEL.contains("sdk_gphone")&&
@@ -190,7 +311,14 @@ final class ApiChecks {
                 try{
                     var vendor=ApiVendor.selected;
                     check(url.getHost().equals(vendor.host),"wrong endpoint");
-                    Mock mock=new Mock(url,wire(vendor,posts.isEmpty()?"{\"action\":\"fps\",\"value\":30}":DONE,true),posts.isEmpty());
+                    String answer=preview?obj("action","cpp","name","Generated","files",new JSONArray().put(
+                        obj("path","main.cpp","source",GENERATED))).toString():posts.isEmpty()?"{\"action\":\"fps\",\"value\":30}":DONE;
+                    if(vendor==ApiVendor.OPENAI&&!preview){
+                        int step=posts.size()-1;
+                        if(step==20)answer=obj("action","ask_user","message","要继续吗？").toString();
+                        else if(step<22)answer=obj("action","read","path","main.cpp","offset",step,"limit",1).toString();
+                    }
+                    Mock mock=new Mock(url,wire(vendor,answer,!preview),posts.isEmpty());
                     posts.add(mock);return mock;
                 }catch(Exception e){throw new IOException();}
             }
@@ -208,16 +336,7 @@ final class ApiChecks {
             click("builtinTab");test.uiScreen("providers");test.press("Claude");
             check(ApiVendor.selected==ApiVendor.CLAUDE,"selection");
             click("modelPicker");test.press("claude-haiku-5-5");
-            click("account");
-            var dialog=(AlertDialog)field(panel,"popup");
-            check((dialog.getWindow().getAttributes().flags&WindowManager.LayoutParams.FLAG_SECURE)!=0,"insecure settings");
-            test.runOnMainSync(()->{
-                var views=new ArrayList<View>();dialog.getWindow().getDecorView().addFocusables(views,View.FOCUS_FORWARD);
-                var input=(EditText)views.stream().filter(v->v instanceof EditText).findFirst().orElseThrow();
-                check(!input.isSaveEnabled(),"saved key");input.setText(KEY+"ui");
-                dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
-            });
-            test.waitForIdleSync();
+            enterKey();
             check(posts.isEmpty()&&ApiVendor.selected.ready(),"implicit request");
             var history=(AiHistory)field(panel,"history");
             check(!history.enabled(),"restored key re-enabled history");
@@ -254,6 +373,7 @@ final class ApiChecks {
             switchTo("GPT");
             check(ApiVendor.selected==null&&((Selection)field(panel,"selection")).slug().isEmpty()&&
                 new AiHistory(ctx).list().isEmpty()&&posts.size()==2,"GPT isolation");
+            openAi();
         }finally{
             for(var v:ApiVendor.values())v.configure(null);
             ApiVendor.selected=null;

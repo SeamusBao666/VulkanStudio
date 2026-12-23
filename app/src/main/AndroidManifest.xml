@@ -27,7 +27,7 @@
         android:usesCleartextTraffic="false" android:hardwareAccelerated="true">
         <uses-native-library android:name="libopenxr.google.so" android:required="false"/>
         <service android:name=".LinkService" android:exported="false"
-            android:foregroundServiceType="connectedDevice|specialUse" android:stopWithTask="true">
+            android:foregroundServiceType="connectedDevice|specialUse" android:stopWithTask="false">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="User-started loopback MCP session for another app on this phone. Retain one connection while switching apps, block project access in background, stop on disconnect or user action."/>
         </service>

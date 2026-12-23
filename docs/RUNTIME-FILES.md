@@ -76,4 +76,4 @@ int main() try {
 - StudioPhone36（Android 16，x86_64）通过单文件和整目录往返、TinyGLTF 三角形及外部 BIN、32 MiB 分块文件、空目录、Unicode 文件名、拒绝写入与越界、取消和中止测试。分享仅检查应用内的只读 URI 和 ZIP，不发送给其他应用。
 - 两个模拟器都解码了 CPU 和 Vulkan 生成的 320×192 AVC 视频。各有 24 个样本，检查了尺寸、时长、时间戳以及第 0、12、22 帧的亮条位置。CPU 使用工程内 I_PCM 编码，Vulkan 使用系统 MediaCodec。
 - StudioAndroidXR（Android XR Preview，API 34，x86_64）使用 Android XR OpenXR 运行时创建了两条 2048×2048 交换链。SBS 图片和短片导出再导入后字节一致，编码后继续成功提交双目帧。左右眼位置的 x 坐标均为 0，标记只验证图像来自对应交换链，不证明头显上的实际视差。
-- 仅检查 arm64-v8a 的打包内容，没有在该架构或真实 PICO 空间容器上运行。
+- 文件和媒体验收限于上述两个模拟器。另在 arm64-v8a PICO 上用当前公开 SDK 实测了飞船 Volume 的局部包围盒中心和关闭容器后的 MCP 连接，未在头显上重复文件和媒体验收。

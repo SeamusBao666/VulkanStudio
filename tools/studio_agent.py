@@ -35,7 +35,7 @@ else:
 HOST = "127.0.0.1"
 # The standalone stdio adapter also works with older hosts. test_agent checks
 # this public description against the one shipped by the Android app.
-ENVIRONMENT = "Vulkan Studio 是 Android 上的原生 C++17 开发环境。可在端侧编辑、编译、运行，查 SDK 头文件、日志和截图。控制台、Vulkan 平面渲染、OpenXR 和 PICO Spatial 可按需组合。Spatial 由系统渲染，可从空白 C++ 工程写起。内置 TinyGLTF 3.0.1，可用 <tiny_gltf_v3.h> 读写 glTF/GLB。通用文件用 <studio_files.hpp> 的 studio::files，手动授权 input() 只读，output() 每次独立，temp() 临时，open_fd() 可定位。工程可用 NDK Bitmap、MediaCodec、MediaMuxer，隔离控制台可能无法使用编码器。仅按授权读回检查产物和摘要日志，用户在「运行文件」导入、保存或分享，勿外传私有数据。"
+ENVIRONMENT = "Vulkan Studio 在 Android 编译 C++17，查 SDK 头文件。空白 C++ 支持控制台、Vulkan、OpenXR、PICO Spatial，可按需组合。TinyGLTF<tiny_gltf_v3.h> 读写 glTF/GLB。<studio_files.hpp> 手动授权 input 只读，output 写，open_fd 定位。NDK Bitmap、MediaCodec、MediaMuxer。「运行文件」导出，勿外传。"
 MAX_INPUT, MAX_OUTPUT = 2 << 20, 16 << 20
 MAX_CODE, MAX_SHADER, MAX_FILES = 256 << 10, 16 << 10, 32
 CODE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*[.](?:cpp|cc|cxx|hpp|hh|h)")
