@@ -13,7 +13,7 @@ import java.nio.charset.StandardCharsets;
  * promote an ordinary main() to the app-UID graphics service.
  */
 final class ElfEntry {
-    enum Entry { WINDOW, VR, VR_CONTEXT, LEGACY_XR, CONSOLE }
+    enum Entry { WINDOW, SPATIAL, SPATIAL_CONTEXT, VR, VR_CONTEXT, LEGACY_XR, CONSOLE }
     static java.util.EnumSet<Entry> read(File file)throws IOException{
         var result=java.util.EnumSet.noneOf(Entry.class);
         try(FileInputStream stream=new FileInputStream(file)){
@@ -39,7 +39,8 @@ final class ElfEntry {
                     int name=b.getInt(at);
                     int binding=(b.get(at+4)&255)>>>4;
                     if(name<0||name>=bytes||(binding!=1&&binding!=2))continue;
-                    if(b.getShort(at+6)==0||(b.get(at+4)&15)!=2)continue; // defined STT_FUNC
+                    int type=b.get(at+4)&15;
+                    if(b.getShort(at+6)==0||(type!=2&&type!=1))continue; // defined function or object
                     if(b.get(strings+name)!='s' && b.get(strings+name)!='m')continue;
                     int lengthName=0;
                     while(lengthName<=32 && (long)name+lengthName<bytes && b.get(strings+name+lengthName)!=0)lengthName++;
@@ -47,8 +48,13 @@ final class ElfEntry {
                     byte[] data=new byte[lengthName];
                     b.get(strings+name,data);
                     String symbol=new String(data,StandardCharsets.US_ASCII);
+                    if(type==1){
+                        if(symbol.equals("studio_spatial_reader")&&b.getLong(at+16)==8)result.add(Entry.SPATIAL_CONTEXT);
+                        continue;
+                    }
                     switch(symbol){
                         case "studio_main" -> result.add(Entry.WINDOW);
+                        case "studio_spatial_main" -> result.add(Entry.SPATIAL);
                         case "studio_vr_enter","studio_vr_exit" -> result.add(Entry.VR);
                         case "studio_bind_vr" -> result.add(Entry.VR_CONTEXT);
                         case "studio_xr_main" -> result.add(Entry.LEGACY_XR);

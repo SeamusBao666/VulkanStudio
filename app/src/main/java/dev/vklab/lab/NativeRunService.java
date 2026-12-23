@@ -20,18 +20,19 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * One run per service process. Graphics is a separate explicit same-UID opt-in. The controller must bind with a
+ * One run per service process. Graphics and Spatial are explicit same-UID opt-ins. The controller must bind with a
  * fresh instance name, observe Binder death and unbind on all terminal paths.
  * RUN carries "elf" (read-only PFD), optionally "surface". The foreground binding owns the run lifetime.
  * replyTo receives OUTPUT (arg1 1/2), ERROR ("text"), then EXIT (arg1 status).
  */
 public class NativeRunService extends Service {
     public static final class Graphics extends NativeRunService {}
+    public static final class Spatial extends NativeRunService {}
 
     private boolean allowedProcess() {
-        if (this instanceof Graphics) {
+        if (this instanceof Graphics || this instanceof Spatial) {
             return !Process.isIsolated() && android.app.Application.getProcessName()
-                    .equals(getPackageName() + ":graphics");
+                    .equals(getPackageName() + (this instanceof Spatial ? ":spatial" : ":graphics"));
         }
         return Process.isIsolated();
     }
@@ -45,11 +46,12 @@ public class NativeRunService extends Service {
     private volatile Messenger reply;
     private int owner = -1, emitted, outputEpoch;
 
-    private native int runLibrary(int elf, int assets, Surface surface, int out, int err, byte[] input, boolean eventsOnly);
+    private native int runLibrary(int elf, int assets, Surface surface, int out, int err, byte[] input, boolean eventsOnly, Class<?> spatialActivity);
+    private static native void stopSpatial();
     // Only the current bound graphics service can supply Activity callbacks.
     private static volatile String loadedRun;
     private String runId;
-    private boolean eventsOnly;
+    private boolean eventsOnly, spatial, stoppingSpatial;
     private final java.util.concurrent.CountDownLatch untilStop = new java.util.concurrent.CountDownLatch(1);
     static boolean loaded(String id) { return id!=null && id.equals(loadedRun); }
 
@@ -63,7 +65,8 @@ public class NativeRunService extends Service {
         }
     }
     private void started(){
-        post(STARTED,Process.myPid(),(Process.isIsolated()?"isolated":"graphics")+" uid="+Process.myUid()+" pid="+Process.myPid());
+        String process=Process.isIsolated()?"isolated":this instanceof Spatial?"spatial":"graphics";
+        post(STARTED,Process.myPid(),process+" uid="+Process.myUid()+" pid="+Process.myPid());
     }
     private static native void setTargetFps(int fps);
     private static native void setVrWindowState(int state);
@@ -114,12 +117,19 @@ public class NativeRunService extends Service {
     }
 
     @Override public boolean onUnbind(Intent intent) {
-        terminate();
+        if (spatial && !finished.get()) {
+            // Let the SDK release the AppForms on the entry thread. Bound the wait
+            // even if the project never polls stop_requested or is blocked in IPC.
+            stoppingSpatial = true;
+            stopSpatial();
+            requestPause(false);
+            main.postDelayed(this::terminate, 1000);
+        } else terminate();
         return false;
     }
 
     @Override public void onDestroy() {
-        terminate();
+        if (!stoppingSpatial) terminate();
         super.onDestroy();
     }
 
@@ -189,10 +199,12 @@ public class NativeRunService extends Service {
                 setTargetFps(data.getInt("targetFps",60));
                 resizeWindow(data.getInt("width"),data.getInt("height"));
             }
-            if(this instanceof Graphics){
+            if(this instanceof Graphics || this instanceof Spatial){
                 runId=data.getString("runId");
                 setVrWindowState(data.getInt("vrState"));
-                eventsOnly=surface==null;
+                spatial=data.getBoolean("spatial");
+                if(spatial)SpatialContainerActivity.startRun();
+                eventsOnly=surface==null && data.getBoolean("eventsOnly");
                 vrOpen=data.getInt("vrState")==2;
                 monitoring=data.getBoolean("monitor");
                 updateMonitoring();
@@ -218,7 +230,8 @@ public class NativeRunService extends Service {
                 ParcelFileDescriptor[] err = ParcelFileDescriptor.createPipe();
                 try (ParcelFileDescriptor errWriter = err[1]) {
                     stderr = pump(err[0], 2);
-                    status = runLibrary(program.getFd(), assets==null?-1:assets.getFd(), surface, outWriter.getFd(), errWriter.getFd(), input, eventsOnly);
+                    Class<?> activity=!spatial?null:this instanceof Spatial?SpatialContainerActivity.class:SpatialContainerActivity.Graphics.class;
+                    status = runLibrary(program.getFd(), assets==null?-1:assets.getFd(), surface, outWriter.getFd(), errWriter.getFd(), input, eventsOnly, activity);
                 }
             }
         } catch (IllegalArgumentException e) {
@@ -228,6 +241,10 @@ public class NativeRunService extends Service {
         } catch (LinkageError | RuntimeException e) {
             error = "无法初始化原生运行器，请检查 ABI 和安装包\n" + e;
         } finally {
+            if (spatial) main.post(() -> {
+                SpatialContainerActivity.endRun();
+                if (stoppingSpatial) terminate();
+            });
             // A program may keep duplicate descriptors. Never wait indefinitely for EOF.
             try {
                 if (stdout != null) stdout.join(600);

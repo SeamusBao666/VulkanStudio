@@ -36,7 +36,9 @@ final class CodexPanel {
     private LinearLayout panel,head,dock,entry,activity;
     private TextView status;
     private LinearLayout routes;
-    private TextView builtinTab;
+    private TextView builtinTab,speaker;
+    final ReplySpeech speech;
+    private boolean awaitingReply;
     private ScrollView access;
     private boolean showingMcp,showingFunctions;
     private boolean accessOpen(){return showingMcp||showingFunctions;}
@@ -195,6 +197,7 @@ final class CodexPanel {
         this.assistant=assistant;
         this.a=a;
         this.ui=ui;
+        speech=new ReplySpeech(a,ui);
         auth=new ChatGptAuth(a);
         menus=new AiMenus(a,ui);
         bind(ApiVendor.selected);
@@ -245,6 +248,8 @@ final class CodexPanel {
                 tab.setAutoSizeTextTypeUniformWithConfiguration(10,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
                 routes.addView(tab,ui.weight(true,tab==approval?1.22f:1f));
             }
+            speaker=speech.toggle();
+            routes.addView(speaker,ui.params(42,ui.match));
             panel.addView(routes,ui.params(ui.match,40));
             access=new ScrollView(a);
             access.setVisibility(View.GONE);
@@ -351,6 +356,7 @@ final class CodexPanel {
             footer.setLayoutParams(ui.params(width,46));
     }
     private void resetComposer(){
+        speech.stop();
         scroll.setFillViewport(false);
         if(input!=null)entry.removeView(input);
         feed=null;
@@ -366,6 +372,7 @@ final class CodexPanel {
     }
     void showAccess(boolean mcp){
         if(busy()||assistant.preparing()||a.operator.chatting())return;
+        speech.stop();
         a.hideKeyboard();menus.dismiss();
         showingMcp=mcp;showingFunctions=!mcp;
         access.setVisibility(View.VISIBLE);
@@ -388,6 +395,7 @@ final class CodexPanel {
     }
     private void updateTabs(){
         activate(builtinTab,!accessOpen()&&!external);
+        speaker.setVisibility(!accessOpen()&&!external?View.VISIBLE:View.GONE);
         activate(externalTab,accessOpen());
         activate(exchangeTab,external&&!accessOpen());
         approval.setText(manualApproval()?R.string.ai_approval_manual:R.string.ai_approval_auto);
@@ -399,6 +407,7 @@ final class CodexPanel {
         if(busy()||assistant.preparing()||a.operator.chatting())return;
         leaveAccess();
         if(external==useExternal&&previewOnly==preview)return;
+        speech.stop();
         previewOnly=preview;
         a.hideKeyboard();
         external=useExternal;
@@ -574,12 +583,12 @@ final class CodexPanel {
         progress=paragraph("",13,MINT);
         progress.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         progress.setVisibility(View.GONE);
-        feed=new ChatFeed(a,ui,scroll,input);
+        feed=new ChatFeed(a,ui,scroll,input,speech);
         body.addView(feed.view,ui.params(ui.match,ui.wrap));
         loadHistory();
         cancel=button("导入回复",false,()->{
             if(external)importReply();
-            else if(draft!=null)showResult(lastSummary,draft,lastModel);
+            else if(draft!=null)showResult(lastSummary,draft,lastModel,false);
         });
         send=button("发送",true,this::primaryAction);
         voice=icon("语音","mic",INK,v->a.operator.dictate(input));
@@ -638,9 +647,9 @@ final class CodexPanel {
     void running(String label){
         status.setText(label);
     }
-    void finished(String summary,boolean ok,String stats,boolean quota,boolean interrupted,TaskChanges changes){
+    void finished(String summary,boolean ok,String stats,boolean quota,boolean interrupted,TaskChanges changes,String replyText){
         controls();
-        feed.finish(summary,ok);
+        feed.finish(summary,ok,replyText);
         feed.receipt(stats,quota,interrupted&&history.enabled(),changes);
     }
 
@@ -735,7 +744,7 @@ final class CodexPanel {
                 if(pending!=null){
                     stopRequest();controls();message("已取消，未更改工程。",MUTED);
                 }else if(AiRequestService.request()!=null&&!AiRequestService.saving()){
-                    AiRequestService.cancel();main.removeCallbacks(tick);
+                    awaitingReply=false;AiRequestService.cancel();main.removeCallbacks(tick);
                     controls();message("已取消，未更改工程。",MUTED);
                 }else refreshRequest();
             }
@@ -1102,13 +1111,15 @@ final class CodexPanel {
         // A follow-up on a preview still describes the snapshot that produced it.
         // Editing the workspace in the meantime must not remove the replacement warning.
         String revision=includeCode&&draft!=null?replyRevision:current.id();
-        var request=new AiRequestService.Request(prompt,p,includeCode,a.activePath(),logs,screenshot.selected(),provider(),selection,
+        String state=includeCode&&draft==null?a.status().toString():"";
+        var request=new AiRequestService.Request(prompt,p,includeCode,a.activePath(),state,logs,screenshot.selected(),provider(),selection,
             modelTitle,current.key(),revision,history.begin(current.key()));
         a.hideKeyboard();
         if(!AiRequestService.send(a,request)){
             message("暂时无法启动后台传输，请稍后重试。",RED);
             return;
         }
+        speech.stop();
         controls();
         refreshRequest();
     }
@@ -1121,6 +1132,8 @@ final class CodexPanel {
             external=false;previewOnly=true;
             var request=AiRequestService.request();
             if(request!=null&&send!=null&&request.scope().equals(a.current().key())){
+                // A turn can still be in flight when the editor returns to the foreground.
+                if(a.foreground())awaitingReply=true;
                 if(!input.getText().toString().equals(request.prompt()))input.setText(request.prompt());
                 selection=request.choice();
                 modelTitle=request.modelTitle();
@@ -1137,6 +1150,9 @@ final class CodexPanel {
             if(!ui.onPage(Page.AI))return;
             var reply=AiRequestService.take(history);
             if(reply==null)return;
+            // Only a new foreground turn can auto-play. Recovered and reopened replies stay silent.
+            boolean fresh=awaitingReply;
+            awaitingReply=false;
             controls();
             if(reply.error()!=null){
                 // Put recovery details above the draft, where the IME cannot hide them.
@@ -1149,7 +1165,7 @@ final class CodexPanel {
             }else{
                 replyScope=reply.scope();
                 replyRevision=reply.revision();
-                showResult(reply.message(),reply.project(),reply.model());
+                showResult(reply.message(),reply.project(),reply.model(),fresh);
             }
             return;
         }
@@ -1248,6 +1264,7 @@ final class CodexPanel {
     private void historyList(){
         if(ApiVendor.selected!=null&&!configured()){apiSettings();return;}
         if(busy())return;
+        speech.stop();
         a.hideKeyboard();
         disk(history::list,items->{
             var dialog=new AlertDialog.Builder(a).setTitle("对话历史")
@@ -1276,21 +1293,14 @@ final class CodexPanel {
 
     private void historyDetail(AiHistory.Entry entry){
         if(entry.count()==0){confirmDelete(entry.id());return;}
-        disk(()->{
-            var rows=history.turns(entry.id());
-            var text=new StringBuilder();
-            for(int i=0;i<rows.length();i++){
-                var row=rows.getJSONObject(i);
-                AiHistory.messages(row,(user,value)->text.append(user?"我\n":(ApiVendor.selected==null?"ChatGPT":builtin.name())+"\n").append(value).append("\n\n"));
-            }
-            return text.toString();
-        },text->{
+        disk(()->history.turns(entry.id()),rows->{
             ScrollView view=new ScrollView(a);
-            var lines=ui.label(text,14,INK,false);
-            lines.setSingleLine(false);lines.setEllipsize(null);lines.setTextIsSelectable(true);
-            lines.setLineSpacing(ui.dp(3),1);ui.pad(lines,22,10,22,6);
-            view.addView(lines);
+            var transcript=new ChatFeed(a,ui,view,null,speech);
+            ui.pad(transcript.view,18,10,18,6);
+            view.addView(transcript.view);
+            transcript.history(rows);
             popup=new AlertDialog.Builder(a).setTitle("对话历史 · "+entry.count()+" 轮").setView(view)
+                .setOnDismissListener(d->speech.stop())
                 .setNegativeButton("返回",(d,i)->historyList())
                 .setNeutralButton("删除",(d,i)->confirmDelete(entry.id()))
                 .setPositiveButton(history.enabled()?"继续对话":"开启保存并继续",(d,i)->beginConversation(entry.id())).show();
@@ -1367,7 +1377,7 @@ final class CodexPanel {
         reveal.run();
     }
 
-    private void showResult(String summary,Project p,String model){
+    private void showResult(String summary,Project p,String model,boolean fresh){
         lastSummary=summary;
         lastModel=model;
         draft=p;
@@ -1384,6 +1394,7 @@ final class CodexPanel {
         if(!sameProject)paragraph("这是另一工程的回复。当前工程不会自动接续那次对话。",13,LILAC);
         TextView answer=paragraph(summary.isBlank()?(p==null?"没有文字回复。":"工程已生成，请检查源码。"):summary,15,INK);
         answer.setTextIsSelectable(true);
+        speech.add(body,summary,fresh&&sameProject);
         if(p!=null){
             paragraph(p.name+"  ·  "+p.files.size()+" 个文件",14,MINT);
             LinearLayout files=ui.box(true,BG);
@@ -1416,8 +1427,9 @@ final class CodexPanel {
         compose(false,false);
     }
 
-    void onPause(){main.removeCallbacks(tick);main.removeCallbacks(loginTick);menus.dismiss();}
+    void onPause(){speech.stop();awaitingReply=false;main.removeCallbacks(tick);main.removeCallbacks(loginTick);menus.dismiss();}
     void close(){
+        speech.stop();awaitingReply=false;
         menus.dismiss();
         promptsByAccount.clear();
         draft=null;
@@ -1430,7 +1442,7 @@ final class CodexPanel {
         if(screenshot!=null){screenshot.clear();screenshot=null;}
         if(sharing!=null){sharing.close();sharing=null;}
         showingMcp=showingFunctions=false;
-        access=null;routes=null;builtinTab=null;
+        access=null;routes=null;builtinTab=speaker=null;
         policy=modePicker=approval=externalTab=exchangeTab=quickCopy=voice=attach=null;
         historyButton=newButton=null;
         account=usage=progress=send=cancel=null;

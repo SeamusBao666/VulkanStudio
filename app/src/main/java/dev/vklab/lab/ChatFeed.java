@@ -11,6 +11,7 @@ final class ChatFeed {
     final LinearLayout view;
     private final StudioActivity a;
     private final StudioUi ui;
+    private final ReplySpeech speech;
     private final ScrollView scroll;
     private final LinearLayout past,live;
     private final LinearLayout intro;
@@ -19,10 +20,21 @@ final class ChatFeed {
     private LinearLayout options;
     private boolean follow=true;
 
-    ChatFeed(StudioActivity a,StudioUi ui,ScrollView scroll,EditText input){
-        this.a=a;this.ui=ui;this.scroll=scroll;composer=input;
+    ChatFeed(StudioActivity a,StudioUi ui,ScrollView scroll,EditText input,ReplySpeech speech){
+        this.a=a;this.ui=ui;this.scroll=scroll;composer=input;this.speech=speech;
         view=ui.box(true,PANEL);
         intro=ui.box(true,PANEL);
+        if(input!=null)intro(input);
+        past=ui.box(true,PANEL);view.addView(past);
+        live=ui.box(true,PANEL);view.addView(live);
+        scroll.setOnScrollChangeListener((v,x,y,oldX,oldY)->{
+            if(y!=oldY)follow=!v.canScrollVertically(1)||scroll.getChildAt(0).getHeight()-v.getHeight()-y<ui.dp(48);
+        });
+        view.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+            if(follow&&b-t!=ob-ot)bottom();
+        });
+    }
+    private void intro(EditText input){
         ui.pad(intro,0,12,0,10);
         TextView heading=text("想在这个工程里做什么？",20,INK);
         heading.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
@@ -37,14 +49,6 @@ final class ChatFeed {
         examples.addView(ui.graphics?example("检查运行画面","运行当前工程，看看视口效果，分析可以改进的地方。",input):
             example("检查运行结果","编译并运行当前工程，检查输出和报错。",input),ui.weight(true,1));
         view.addView(intro);
-        past=ui.box(true,PANEL);view.addView(past);
-        live=ui.box(true,PANEL);view.addView(live);
-        scroll.setOnScrollChangeListener((v,x,y,oldX,oldY)->{
-            if(y!=oldY)follow=!v.canScrollVertically(1)||scroll.getChildAt(0).getHeight()-v.getHeight()-y<ui.dp(48);
-        });
-        view.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
-            if(follow&&b-t!=ob-ot)bottom();
-        });
     }
     void resized(){
         if(follow&&view.isShown())bottom();
@@ -108,8 +112,11 @@ final class ChatFeed {
         for(int i=first;i<end;i++){
             var row=turns.optJSONObject(i);
             if(row==null)continue;
-            AiHistory.messages(row,(user,value)->bubble(group,value,user));
-            receipt(group,row.optString("usage"),false,row.optBoolean("interrupted")&&i==turns.length()-1&&live.getChildCount()==0,TaskChanges.from(row.optJSONArray("changes")));
+            AiHistory.messages(row,(user,value)->{
+                bubble(group,value,user);
+                if(!user)speech.add(group,value,false);
+            });
+            if(composer!=null)receipt(group,row.optString("usage"),false,row.optBoolean("interrupted")&&i==turns.length()-1&&live.getChildCount()==0,TaskChanges.from(row.optJSONArray("changes")));
         }
     }
     void user(String value){
@@ -134,7 +141,9 @@ final class ChatFeed {
         else partial.setText(value);
     }
     void reply(String value){
-        if(!value.isBlank())bubble(live,value,false);
+        if(value.isBlank())return;
+        bubble(live,value,false);
+        speech.add(live,value,false);
     }
     void question(String value,java.util.List<String> choices){
         reply(value);
@@ -187,11 +196,12 @@ final class ChatFeed {
         }
         if(recovery.getChildCount()>0)group.addView(recovery,ui.params(ui.match,ui.wrap));
     }
-    void finish(String value,boolean ok){
+    void finish(String value,boolean ok,String replyText){
         clearOptions();
         partial("");
         TextView line=bubble(live,value,false);
         if(!ok)line.setTextColor(RED);
+        speech.add(live,replyText,true);
         if(a.operator.canUndo()){
             undo=ui.action("还原草稿",LILAC,"",v->StudioControls.dialog(a,StudioControls.RISK)
                 .setTitle("恢复到本轮修改前？")

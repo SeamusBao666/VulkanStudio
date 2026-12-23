@@ -143,6 +143,8 @@ final class PreviewChecks {
     }
 
     private void workspaceChecks()throws Exception{
+        var speech=new SpeechChecks(panel);
+        click("speaker");
         Mock previous=send("previous project question");
         test.runOnMainSync(()->{
             a.example("ondevice/hello","Other QA","");
@@ -151,6 +153,7 @@ final class PreviewChecks {
         });
         previous.gate.countDown();
         answer();
+        check(speech.spoken.isEmpty(),"previous project reply was spoken");
         test.press("当前工程提问");
         Mock preview=send("qa-preview");
         check(!preview.payload().has("历史问答"),"foreign history attached");
@@ -162,8 +165,13 @@ final class PreviewChecks {
         });
         preview.gate.countDown();
         await("visible preview",()->field("draft")!=null&&field("send")==null);
+        check(speech.spoken.equals(List.of("test preview")),"missing preview narration");
         check(!((TextView)field("modelPicker")).isEnabled(),"model query enabled while reviewing");
         test.press("继续修改");
+        click("cancel");
+        check(field("send")==null&&speech.spoken.size()==1&&speech.complete==null,"returning to preview replayed an old answer");
+        test.press("继续修改");
+        click("speaker");
         check(((TextView)field("modelPicker")).isEnabled(),"model query not restored");
         Mock followup=send("qa-preview again");
         check(followup.payload().getString("工程上下文").contains("int main(){return 0;}"),"missing preview source");
@@ -193,10 +201,11 @@ final class PreviewChecks {
         network.set(null,(java.util.function.Predicate<Context>)ignored->connected);
         launch();
         var prefs=a.getPreferences(0);
+        boolean auto=prefs.getBoolean(ReplySpeech.AUTO,false);
         boolean external=prefs.getBoolean("external-ai",false);
         boolean remember=history.enabled();
         try{
-            prefs.edit().putBoolean("external-ai",false).apply();
+            prefs.edit().putBoolean("external-ai",false).putBoolean(ReplySpeech.AUTO,false).apply();
             history.enabled(true);
             test.fixtureLogin(ctx,false);
             test.runOnMainSync(()->{
@@ -207,6 +216,7 @@ final class PreviewChecks {
             test.press("对话");
             check((boolean)field("previewOnly")&&((TextView)field("approval")).isShown(),"chat keeps global approval");
             screen("compose");
+            click("speaker");
             click("code");
             connected=false;
             test.runOnMainSync(()->((EditText)field("input")).setText("local-question-751"));
@@ -228,6 +238,8 @@ final class PreviewChecks {
             connected=true;
             report("PASS · offline wait, single submit, exact bytes and text count, live stream kept on signal loss");
             check(first.payload().getString("工程上下文").contains("\n当前工程\n"),"missing explicitly selected source");
+            check(new JSONObject(first.data.toString("UTF-8")).getString("instructions").startsWith(SharePrompt.INTRO)
+                &&first.payload().getString("工程上下文").contains("spatialAvailable"),"GPT preview environment");
             check(!first.payload().has("历史问答"),"fresh chat");
             String[] scope={""};
             test.runOnMainSync(()->scope[0]=a.current().key());
@@ -248,6 +260,8 @@ final class PreviewChecks {
             check(!first.closed&&AiRequestService.busy(),"task removal canceled turn");
             launch();
             await("reattach",()->panel.busy()&&"local-question-751".contentEquals(((EditText)field("input")).getText()));
+            var speech=new SpeechChecks(panel);
+            check(((TextView)field("speaker")).isSelected(),"auto-read preference after relaunch");
             screen("waiting");
             check(((TextView)field("policy")).getText().toString().contains("工程代码"),"reattached attachment summary");
             check(posts.size()==1,"duplicate POST after relaunch");
@@ -258,6 +272,7 @@ final class PreviewChecks {
             test.runOnMainSync(()->a.startActivity(new Intent(a,StudioActivity.class)));
             answer();
             screen("answer");
+            check(speech.spoken.isEmpty(),"spoke recovered background answer");
             check(history.turns(id).length()==1,"lost history");
             byte[] record=java.nio.file.Files.readAllBytes(new File(ctx.getNoBackupFilesDir(),"ai-history/"+id).toPath());
             check(!new String(record,UTF_8).contains("local-question-751"),"plaintext history");
@@ -265,11 +280,16 @@ final class PreviewChecks {
             next();
             Mock second=send("second question");
             check(!second.payload().getString("工程上下文").contains("\n当前工程\n"),"unselected source sent again");
+            check(!second.payload().getString("工程上下文").contains("spatialAvailable")
+                &&new JSONObject(second.data.toString("UTF-8")).getString("instructions").startsWith(SharePrompt.INTRO),"static context only");
             var rows=second.payload().getJSONArray("历史问答");
             check(rows.length()==1&&rows.getJSONObject(0).length()==2&&rows.getJSONObject(0).getString("user").equals("local-question-751")&&
                 rows.getJSONObject(0).getString("assistant").equals("local-answer-912"),"context");
             second.gate.countDown();
             answer();
+            check(speech.spoken.equals(List.of("local-answer-912")),"exactly one complete chat answer");
+            test.runOnMainSync(()->SpeechChecks.buttons((LinearLayout)field("body"),true).get(0).performClick());
+            check(speech.complete==null,"could not stop chat narration");
             next();
             Mock third=send("third question");
             JSONObject payload=third.payload();
@@ -310,11 +330,16 @@ final class PreviewChecks {
             click("historyButton");
             await("history list",()->field("popup") instanceof AlertDialog d&&d.isShowing()&&d.getListView()!=null);
             screen("history");
+            speech.spoken.clear();
             test.runOnMainSync(()->{
                 var list=((AlertDialog)field("popup")).getListView();
                 list.performItemClick(list.getChildAt(0),0,list.getItemIdAtPosition(0));
             });
+            await("history detail",()->field("popup") instanceof AlertDialog d&&d.isShowing()&&d.getListView()==null);
+            test.runOnMainSync(()->speech.switchReplies(((AlertDialog)field("popup")).getWindow().getDecorView()));
+            report("PASS · retained speaker setting, chat completion, silent history, switching and stopping replay");
             dialog("继续对话",AlertDialog.BUTTON_POSITIVE);
+            click("speaker");
             await("selection",()->history.selected(scope[0]).equals(id));
             click("historyButton");
             dialog("清空全部历史",AlertDialog.BUTTON_NEUTRAL);
@@ -390,7 +415,7 @@ final class PreviewChecks {
             test.runOnMainSync(AiRequestService::cancel);
             AiRequestService.DISK.submit(()->{history.clear();return true;}).get();
             if(new ChatGptAuth(ctx).signedIn())new ChatGptAuth(ctx).deleteAccount();
-            prefs.edit().putBoolean("external-ai",external).apply();
+            prefs.edit().putBoolean("external-ai",external).putBoolean(ReplySpeech.AUTO,auto).apply();
             history.enabled(remember);
         }
     }

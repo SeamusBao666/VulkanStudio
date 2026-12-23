@@ -1,8 +1,8 @@
 # Vulkan Studio
 
-在 Android 16 设备上编辑、编译和运行 C++17、Vulkan、OpenXR 与 AAudio 工程。预览版 **0.17.1** 在手机和头显上提供相同的 30 个示例。首次运行会解压 SDK。安装完成后，编译和运行可以离线进行。
+在 Android 16 设备上编辑、编译和运行 C++17、Vulkan、OpenXR 与 AAudio 工程。预览版 **0.17.1** 默认提供 34 个示例，含 3 个使用[公开版 PICO Spatial Pack Native SDK](docs/PICO-SPATIAL.md) 的可编辑空间工程。首次运行会解压 SDK。安装完成后，编译和运行可以离线进行。
 
-Studio 提供编译器、SDK、Android 窗口和运行控制。开发者和 AI 都可以从空工程写原生代码，自行管理 Vulkan 和 OpenXR 的初始化、渲染循环、输入与资源回收。每个内置示例都提供可编辑的完整工程。
+Studio 提供编译器、SDK、Android 窗口和运行控制。开发者和 AI 都可以从空工程写原生代码，自行管理 Vulkan、OpenXR 和 PICO Spatial 的初始化、渲染循环、输入与资源回收。每个内置示例都提供可编辑的完整工程。
 
 ## 升级与 AI 对话
 
@@ -14,7 +14,7 @@ Studio 提供编译器、SDK、Android 窗口和运行控制。开发者和 AI �
 
 从桌面打开应用即进入「AI」。登录 ChatGPT 后，输入或口述目标，点「发送」并允许执行。例如「把盒子改成渐变色，运行并检查画面」。执行期间可以在同一输入框追问「现在改到哪了？」或补充「再快一倍，别改背景」。也可以随时去看代码、改文件、操作预览。输入框左下角会显示进度，输入为空时点右下角的停止键即可结束任务。
 
-「AI」顶部是「内置 AI」「外置 AI」「分享导入」「权限」。分享导入可直接打开。外置 AI 下有 MCP 和 AppFunctions。三种外部使用方式均无需登录 GPT。
+「AI」顶部是「内置 AI」「外置 AI」「分享导入」「权限」。选择内置 AI 时，最右侧还有自动播报开关。分享导入可直接打开。外置 AI 下有 MCP 和 AppFunctions。三种外部使用方式均无需登录 GPT。
 
 | 入口 | 用法 |
 | --- | --- |
@@ -41,6 +41,14 @@ Studio 提供编译器、SDK、Android 窗口和运行控制。开发者和 AI �
 
 **直接编程**　在图形工程中包含 `<aaudio/AAudio.h>` 即可使用系统 AAudio，无需自行加载动态库。LLD 仅在引用 API 时添加依赖。示例在独立 C++ 线程分块写入双声道 PCM，按设备采样率计算音高。暂停时线程在工程检查点挂起，设备可播放完已缓冲的少量数据。设备断开时，示例保持画面运行并尝试重连。构建时将 [sound.hpp](native/Audio/sound.hpp) 复制进各个音频示例，导出工程时可一并编辑。空工程可自行管理 AAudio 流。
 
+## glTF · 生成三角形
+
+新建 C++ 工程，包含 `<tiny_gltf_v3.h>` 即可使用 [TinyGLTF 3.0.1](https://github.com/syoyo/tinygltf/tree/v3.0.1)。构建 Studio 时使用 NDK 将[上游源码](native/TinyGLTF)分别编译成 arm64-v8a 和 x86_64 的静态库，端侧按需链接。无需定义实现宏，无需图形窗口或 PICO 设备。许可见 [TinyGLTF.txt](licenses/TinyGLTF.txt)。
+
+- [生成三角形](native/OnDevice/gltf/main.cpp) 从零构建顶点、网格和场景。用 `tg3_write_to_memory` 写出自包含的 glTF 和 GLB，再用 `tinygltf3::parse` 读回并比对顶点。程序在内存中完成验证，结束时释放输出。
+- 导入自包含模型后可在工程里包含 `"studio_assets.hpp"`，将资源数组和 `sizeof` 传给 SDK。外部资源可由工程实现 `tg3_fs_callbacks` 解析相对引用。此构建使用默认的内存和回调接口，不自动读取本机文件夹或解码纹理。
+- 内置 Agent 和获操作授权的 MCP 可用 `sdk_search`、`sdk_read` 查阅 `tiny_gltf_v3.h`。Android 测试参数 `-e exercise gltf-sdk` 会实际编译运行三角形示例并检查飞船网格。
+
 ## 曙光号 · GLB 飞船
 
 首次安装默认打开示例列表第一项「曙光号 · GLB 飞船」的副本。已有工作区继续恢复上次的草稿。点「运行」后，在手机上拖动飞船可旋转观察，松手后继续缓慢自转。在支持 OpenXR 的头显里点 VR，左右眼会按各自的视角和位置绘制同一个模型。平面窗口会切换为移动摇杆。
@@ -49,13 +57,19 @@ Studio 提供编译器、SDK、Android 窗口和运行控制。开发者和 AI �
 
 ![飞船的 Android Vulkan 平面预览](app/src/main/res/drawable-nodpi/glb_preview.png)
 
-[模型文件](native/OnDevice/glb/assets/dawn.glb) 由 [dawn_glb.py](tools/dawn_glb.py) 生成。示例运行时直接读取 GLB 的 JSON 和 BIN 块。[glb.hpp](native/OnDevice/glb/glb.hpp) 读取首个网格的第一组三角形，使用 float VEC3 的位置、法线和顶点色，以及 16 或 32 位无符号索引。节点变换需烘焙进模型，示例未实现动画、压缩网格和材质贴图。[mesh.hpp](native/OnDevice/glb/mesh.hpp) 创建顶点与索引缓冲、深度附件并调用 `vkCmdDrawIndexed`。构建 APK 时复用[星环的窗口与 OpenXR 源码](native/OnDevice/openxr)，打开示例后得到可独立编辑、导出和运行的完整工程。
+[模型文件](native/OnDevice/glb/assets/dawn.glb) 由 [dawn_glb.py](tools/dawn_glb.py) 生成。示例用 [glb.hpp](native/OnDevice/glb/glb.hpp) 调用 TinyGLTF 解析 GLB，读取首个网格的第一组三角形，使用 float VEC3 的位置、法线和顶点色，以及 16 或 32 位无符号索引。节点变换需烘焙进模型，示例未实现动画、压缩网格和材质贴图。[mesh.hpp](native/OnDevice/glb/mesh.hpp) 创建顶点与索引缓冲、深度附件并调用 `vkCmdDrawIndexed`。构建 APK 时复用[星环的窗口与 OpenXR 源码](native/OnDevice/openxr)，打开示例后得到可独立编辑、导出和运行的完整工程。
 
 文件管理器可导入、替换、重命名和查看 GLB 文件信息。模型解析和渲染完全由示例源码实现。PNG 和 JPEG 文件信息中保留图片预览，缩略图按显示尺寸采样。
 
 ## 轰！· 漫画爆破
 
 从「示例」打开 [轰！· 漫画爆破](native/OnDevice/comic) 并运行。点击引爆粒子，长按慢放，拖动旋转视角。爆炸的时间轴、网格、着色器和纹理都在工程里，手机与头显的平面窗口均可运行。
+
+## 在 PICO 上开发空间容器
+
+打开「示例 → PICO Spatial」。控制台示例以普通 `int main()` 创建飞船 Volume，约 3 秒后动态打开带星球的 Stage。运行前在「输入」填 `volume` 可只看飞船，填 `two` 可同时打开两个独立 Volume。平面交互示例使用 Vulkan 2D 滑块控制飞船。混合渲染示例点「VR」后同时运行平面摇杆、OpenXR 双目场景和飞船 Volume。后两个示例均只使用 Volume。
+
+开发者或 AI 可以从空工程调用 `studio::spatial_context()`，直接使用 Spatial Pack 的 C++ API。Studio 提供 [JNI 上下文](app/src/main/assets/toolchain/studio_spatial.hpp) 和 [透明 Activity](app/src/main/java/dev/vklab/lab/SpatialContainerActivity.java)。初始化、帧循环、实体和资源管理都在工程中。详见[使用说明与真机验证](docs/PICO-SPATIAL.md)。
 
 ## 在头显上开发 OpenXR
 
@@ -92,7 +106,7 @@ extern "C" void studio_vr_exit(const StudioVrContext*)  { inVr.store(false); }
 - 保留 `mode="cpp"`。窗口主循环和回调在同一图形进程的不同线程运行，共享同一份全局状态。两个回调在同一工作线程依次执行，进入回调返回后仍可留在 VR。长循环要检查 `host->stop_requested()` 并及时返回，退出回调才能继续。调用 `host->request_exit()` 可主动关闭窗口。`host->activity` 只在本次访问期间有效，退出回调返回前应释放资源并结束引用它的线程。
 - `host->vm` 和 `host->activity` 可传给 `XrInstanceCreateInfoAndroidKHR`。`host->env` 只用于收到回调的线程。其他图形工程线程可通过 `studio::java_vm()` 获取 VM，附加线程后用 `studio::vr_activity(env)` 获取当前窗口的局部引用。检查空值，用完调用 `DeleteLocalRef`。不要把旧窗口的引用留到下一次访问。
 - 工程暂停时，Studio 在项目代码的检查点暂停执行。关闭窗口时允许 VR 回调完成清理。暂停期间开窗会等到继续运行才派发进入事件。终止会结束运行进程，若 VR 仍开着，Studio 尝试重建空窗口。重新运行时应获取新的 Activity 实例。
-- 只有回调的工程也可点「运行」先加载。普通控制台 `main()` 始终使用隔离进程。图形进程与应用共享 UID，能访问文件和网络，只运行可信工程。未发现标准 OpenXR Broker 或服务时，双模式工程仍可平面运行。仅有 VR 回调的工程可以编译，运行时会提示需要头显。
+- 只有回调的工程也可点「运行」先加载。未使用空间上下文的普通控制台 `main()` 使用隔离进程。图形和空间进程与应用共享 UID，能访问文件和网络，只运行可信工程。未发现标准 OpenXR Broker 或服务时，双模式工程仍可平面运行。仅有 VR 回调的工程可以编译，运行时会提示需要头显。
 
 ### 星环立方体
 
@@ -168,11 +182,15 @@ Gradle 从 Maven Central 获取 Khronos `org.khronos.openxr:openxr_loader_for_an
 
 ## AI 和工程交换
 
+内置 Agent 和获操作授权的 MCP 客户端可以[查阅当前版本的 SDK 头文件](docs/AI-OPERATOR.md#查阅-sdk-头文件)。例如可以让 AI 先查 Spatial 容器的创建参数，再从空白 C++ 工程写起。查询使用本机安装包里的声明，无需先编译工程。
+
 点「内置 AI ▾」可选 GPT、Claude、Gemini 或 DeepSeek。GPT 继续使用 ChatGPT 登录。后三项为实验性 API 接入，只用合成响应验证过，尚未做真实账号验证。使用自己的 API Key 可能产生费用。提供方的应用订阅与 API 用量分开管理。
 
 选择新提供方后点齿轮，或点发送箭头打开配置。密钥仅在当前进程内保留，切到后台不会主动清除。输入密钥不会立即联网。退出进程后需重新输入。不同服务和密钥的加密历史分开保存。切换服务会清除附件，发送前请核对当前模型和工程。详见[提供方设置与限制](docs/AI-OPERATOR.md#其他内置提供方)。
 
 输入框上方可切换模式和模型，旁边是历史、新对话和设置。点齿轮打开当前提供方的设置。GPT 设置提供 ChatGPT 账号、用量与额度和记住对话。未登录时点发送箭头会直接打开浏览器登录，草稿保留，登录后需再次发送。输入框左下角显示登录或任务进度。等待授权时点右下角的停止键会关闭本次登录连接。任务执行时点停止键只结束任务，保留登录。
+
+在「内置 AI」页面，点顶部最右侧的扬声器可开关自动播报。默认关闭，应用会记住设置。开启后，对话和 Agent 只自动朗读本次收到的完整答复，跳过执行步骤和日志。点回复下方的扬声器可单独朗读或停止，历史回复也支持重播。
 
 ### 权限审批
 
@@ -289,7 +307,7 @@ for (const auto& p : fingers) {
 
 ## 运行前确认和账号
 
-**仅编译和运行可信代码。** 控制台程序在隔离进程运行。编译器可读应用文件，图形进程与应用共享 UID，可读写工程并使用网络。右上角「⋮ → 运行前确认」只控制手动点「运行」后的提示。选择一项后点「确定」生效。
+**仅编译和运行可信代码。** 普通控制台程序在隔离进程运行。编译器可读应用文件，使用 Spatial 上下文的程序和图形程序与应用共享 UID，可读写工程并使用网络。右上角「⋮ → 运行前确认」只控制手动点「运行」后的提示。选择一项后点「确定」生效。
 
 - 「首次或改动后确认」为默认选项。首次运行、工程有改动或切回应用后会再次询问。
 - 「每次都确认」在工程没有改动时也会询问。

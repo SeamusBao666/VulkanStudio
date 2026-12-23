@@ -18,7 +18,7 @@ final class LinkChecks {
     LinkChecks(StudioAiChecks test)throws Exception{
         this.test=test;
         Context ctx=test.getTargetContext();
-        check(ctx.getPackageName().equals("dev.vklab.lab")&&"x86_64".equals(Build.SUPPORTED_ABIS[0])&&
+        check(java.util.Set.of("dev.vklab.lab","dev.vklab.lab.spatial").contains(ctx.getPackageName())&&"x86_64".equals(Build.SUPPORTED_ABIS[0])&&
             (Build.FINGERPRINT.contains("generic")||Build.MODEL.contains("sdk_gphone")),"AVD only");
         check(!new ChatGptAuth(ctx).signedIn(),"requires signed out");
         a=(StudioActivity)test.startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -27,6 +27,7 @@ final class LinkChecks {
     }
 
     void functions()throws Exception{
+        check(StudioFunctions.guide(a.getPackageName()).startsWith(SharePrompt.INTRO),"AppFunctions guide");
         var manager=a.getSystemService(AppFunctionManager.class);
         check(manager!=null,"no AppFunctionManager");
         var request=new ExecuteAppFunctionRequest.Builder(a.getPackageName(),StudioFunctions.STATE).build();
@@ -45,6 +46,7 @@ final class LinkChecks {
                 test.uiScreen("function");
                 test.press("允许本次前台");
                 var state=new JSONObject(result.get(5,TimeUnit.SECONDS));
+                check(state.getString("environment").equals(SharePrompt.INTRO)&&state.has("spatialAvailable")&&state.has("vrAvailable"),"AppFunctions environment");
                 check(state.has("name")&&state.has("active")&&!state.has("source")&&!state.getBoolean("runAllowed"),"unsafe state");
             }else if(step==1){
                 test.press("拒绝");
@@ -133,7 +135,9 @@ final class LinkChecks {
             });
         if(group)test.press("同时允许读取本工程状态、文件列表、源码和日志");
         if(approve)test.press("允许本次前台");
-        return new JSONObject(future.get(6,TimeUnit.SECONDS));
+        var response=new JSONObject(future.get(6,TimeUnit.SECONDS));
+        check(response.has("error")||SharePrompt.INTRO.equals(response.optString("environment")),"no AppFunctions intro for "+name);
+        return response;
     }
     private void home()throws Exception{
         test.runOnMainSync(()->a.startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
@@ -145,7 +149,7 @@ final class LinkChecks {
     private void back()throws Exception{back(true);}
     private void back(boolean connected)throws Exception{
         try(var in=new ParcelFileDescriptor.AutoCloseInputStream(test.getUiAutomation().executeShellCommand(
-            "am start -W -n dev.vklab.lab/dev.vklab.lab.StudioActivity"))){in.readAllBytes();}
+            "am start -W -n "+a.getPackageName()+"/dev.vklab.lab.StudioActivity"))){in.readAllBytes();}
         test.awaitUi(()->a.foreground()&&assistant.connected()==connected,"return");
         test.waitForIdleSync();
     }
@@ -422,7 +426,7 @@ final class LinkChecks {
             path=fresh;
         }
         String intro=rpc("initialize",init,200).getString("instructions");
-        check(intro.contains("actions")&&intro.contains("schema")&&intro.contains("C++17")&&intro.contains("request")&&intro.contains("operate")&&
+        check(intro.contains(SharePrompt.ENVIRONMENT)&&intro.contains("actions")&&intro.contains("schema")&&intro.contains("C++17")&&intro.contains("request")&&intro.contains("operate")&&
             intro.length()<350&&!intro.contains("轮询 state")&&!intro.contains("first client only")&&!intro.contains("main.cpp")&&
             !intro.contains("projectName")&&!intro.contains("vkstudio"),"short static MCP introduction");
         check(!session.isEmpty()&&!session.equals(previousSession),"reused session id");
@@ -455,6 +459,7 @@ final class LinkChecks {
         }
         var actions=inspect(Protocol.obj("topic","actions")).getJSONObject("actions");
         check(actions.has("ui_click")&&actions.has("edit")&&!actions.has("delete_saved")&&!actions.has("ask_user"),"action index");
+        check(actions.has("sdk_list")&&actions.has("sdk_search")&&actions.has("sdk_read"),"SDK header actions");
         check(inspect(Protocol.obj("topic","schema","action","edit")).getJSONArray("required").length()==4,"single schema");
         if(inBackground){lifecycle("background",false,false);call("status",null,true);back();}
         lifecycle("awaiting_consent",false,false);
@@ -595,12 +600,20 @@ final class LinkChecks {
             postRequest();
             var request=inspect(Protocol.obj("topic","request"));
             String api=request.getString("api");
+            var snapshot=request.getJSONObject("state");
+            check(api.startsWith(SharePrompt.INTRO)&&snapshot.has("active")&&snapshot.has("running")&&
+                snapshot.has("vrAvailable")&&snapshot.has("spatialAvailable"),"MCP authorized environment");
             check(api.contains("studio_main")&&api.contains("vr_frame_presented")&&
                 !api.contains("请交付完整工程文件")&&!api.contains("JSON 序列化器")&&!api.contains("不要使用游戏框架"),"MCP development guidance");
             check(request.getString("prompt").equals("first client only")&&!request.getString("requestId").isEmpty(),"request");
             call("operate",Protocol.obj("action","state"),true);
             test.press("允许外部 AI 操作");test.press("允许执行");
             test.awaitUi(a.operator::remote,"MCP execute");
+            check(call("operate",Protocol.obj("action","sdk_list","path","openxr/"),false).getInt("total")>=3,"MCP header list");
+            var header=call("operate",Protocol.obj("action","sdk_search","path","openxr/","text","xrCreateInstance("),false)
+                .getJSONArray("matches").getJSONObject(0);
+            check(call("operate",Protocol.obj("action","sdk_read","path",header.getString("path"),"line",header.getInt("line")),false)
+                .getString("text").startsWith("XRAPI_ATTR XrResult XRAPI_CALL xrCreateInstance("),"MCP header read");
             var old=click("更多选项");
             call("operate",old,true);
             click("运行前确认");click("每次都确认");click("确定");

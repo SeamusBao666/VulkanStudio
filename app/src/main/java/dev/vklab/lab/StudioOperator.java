@@ -31,7 +31,7 @@ final class StudioOperator {
     TaskChanges preview(){return previewProject!=null&&previewProject.equals(a.projectName())?preview:emptyPreview;}
     void forgetPreview(){previewProject=null;preview=emptyPreview;ui.showChanges(preview);}
     void manualEdit(String path){if(!preserveEditor())preview().manual(List.of(path));}
-    record Grant(boolean library,boolean speak,boolean manual){}
+    record Grant(boolean library,boolean manual){}
     record Snapshot(Project project,String tab,String input,int fps){}
     interface Planner {
         String next(JSONObject request,Bitmap image)throws Exception;
@@ -68,14 +68,13 @@ final class StudioOperator {
         return true;
     }
     boolean remote(){return active()&&current.planner==null;}
-    void dictate(EditText target){panel.dictate(target);}
+    void dictate(EditText target){assistant.codex.speech.stop();panel.dictate(target);}
     void dictated(int code,Intent data){panel.dictated(code,data);}
     boolean chatting(){return active()&&!remote();}
     boolean waiting(){return chatting()&&current.question!=null;}
     boolean preserveEditor(){return chatting()&&current.applying;}
     void pageChanged(){panel.pageChanged();}
     void pause(){
-        panel.stopSpeaking();
         if(chatting())current.leftForeground=true;
     }
     boolean add(String prompt){
@@ -98,7 +97,6 @@ final class StudioOperator {
     }
     void interrupt(String reason){
         if(current!=null)current.finish(reason,false,false);
-        if(!a.foreground())panel.stopSpeaking();
     }
     void destroy(){
         interrupt("已结束");main.removeCallbacksAndMessages(null);panel.destroy();
@@ -151,7 +149,7 @@ final class StudioOperator {
             a.hint("请先结束其他请求、连接或 VR 窗口");return false;
         }
         a.hideKeyboard();
-        panel.stopSpeaking();
+        assistant.codex.speech.stop();
         if(ui.full)a.full(false);
         if(planner==null)assistant.agentOptions();else a.ai();
         StudioFunctions.revoke();
@@ -371,7 +369,8 @@ final class StudioOperator {
             main.postDelayed(this::tick,this,1000);
         }
         void finish(String message,boolean ok){finish(message,ok,true);}
-        void finish(String message,boolean ok,boolean show){
+        void finish(String message,boolean ok,boolean show){finish(message,ok,show,"");}
+        void finish(String message,boolean ok,boolean show,String replyText){
             if(current!=this)return;
             current=null;
             if(planner==null)assistant.codex.refreshAccess();
@@ -397,8 +396,8 @@ final class StudioOperator {
                 undo=before;after=new Snapshot(expected,a.activePath(),expectedInput,expectedFps);
             }else{undo=null;after=null;}
             changes.seal();
-            if(planner!=null)assistant.codex.finished(message,ok,stats,quota,interrupted,changes);
-            panel.result(message,ok,grant.speak(),show&&planner!=null);
+            if(planner!=null)assistant.codex.finished(message,ok,stats,quota,interrupted,changes,replyText);
+            panel.result(ok,show&&planner!=null);
         }
         void ask(Bitmap image){
             if(!valid())return;
@@ -553,7 +552,8 @@ final class StudioOperator {
                     case "done" -> {
                         String message=c.getString("message").strip();
                         if(message.isEmpty())throw new IOException("请总结结果");
-                        finish(clip(message,12000),true);
+                        String answer=clip(message,12000);
+                        finish(answer,true,true,answer);
                     }
                     case "handoff" -> {
                         Runnable open=actions.handoff(c);
@@ -566,7 +566,7 @@ final class StudioOperator {
                         if(planner!=null||!ui.xrAvailable)throw new IOException("需要外部操作授权与 OpenXR 设备");
                         deliver(op,obj("requested",true),null);a.runVr();
                     }
-                    case "projects","capabilities" -> lookup(c);
+                    case "projects","capabilities","sdk_list","sdk_search","sdk_read" -> lookup(c);
                     default -> {
                         JSONObject result;
                         applying=true;
@@ -626,7 +626,9 @@ final class StudioOperator {
             worker=new Thread(()->{
                 try{
                     JSONObject result;
-                    if(op.equals("capabilities")){
+                    if(op.startsWith("sdk_")){
+                        result=SdkHeaders.query(a.getAssets(),c);
+                    }else if(op.equals("capabilities")){
                         String all=("xr".equals(c.optString("target"))?OpenXrCapabilities.query(a):StudioActivity.queryCapabilities()).toString();
                         int offset=Math.min(all.length(),c.optInt("offset"));
                         String part=clip(all.substring(offset),planner==null?16000:3600);
@@ -647,7 +649,10 @@ final class StudioOperator {
                         result=obj("projects",names,"next",files!=null&&n<files.length?n:null);
                     }
                     main.post(()->advance(()->{worker=null;deliver(op,result,null);}));
-                }catch(Exception e){main.post(()->advance(()->failed(op,"读取失败")));}
+                }catch(Exception e){
+                    String why=op.startsWith("sdk_")&&e instanceof IOException?Objects.toString(e.getMessage(),"读取失败"):"读取失败";
+                    main.post(()->advance(()->{worker=null;failed(op,why);}));
+                }
             },"Studio-Lookup");
             worker.start();
         }
@@ -666,7 +671,8 @@ final class StudioOperator {
             }
             if(!runner.running()){later(()->waitForRun(c,0),120);return;}
             if(sent==revision&&op.equals("play")){
-                finish("程序已启动。"+clip(c.optString("message"),1500),true);return;
+                String answer=clip(c.optString("message"),1500);
+                finish("程序已启动。"+answer,true,true,answer);return;
             }
             long now=SystemClock.elapsedRealtime();
             if(started==0){later(()->waitForRun(c,now),200);return;}
@@ -757,6 +763,7 @@ final class StudioOperator {
             case "ui_input" -> "填写";case "ui_scroll" -> "滚动";
             case "state" -> "查看状态";case "help" -> "查看开发规范";case "list" -> "列出文件";
             case "read" -> "读取";case "select" -> "定位";case "write" -> "写入";case "edit" -> "替换";
+            case "sdk_list" -> "列出 SDK 头文件";case "sdk_search" -> "搜索 SDK 声明";case "sdk_read" -> "读取 SDK 头文件";
             case "new" -> "新建";case "sample" -> "打开示例";case "open" -> "打开存档";
             case "mkdir" -> "创建目录";case "move" -> "移动";case "remove" -> "移除草稿文件";
             case "projects" -> "查看存档";case "find" -> "查找";case "save" -> "另存";case "clear" -> "清空日志";

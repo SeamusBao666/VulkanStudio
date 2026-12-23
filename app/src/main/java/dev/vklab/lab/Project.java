@@ -42,9 +42,14 @@ final class Project {
         "\\bstudio_main\\s*\\([^;{}]*\\)\\s*(?:noexcept\\s*)?\\{");
     private static final java.util.regex.Pattern XR=java.util.regex.Pattern.compile("\\b(?:studio_xr_main|studio_init_openxr)\\s*\\(");
     private static final java.util.regex.Pattern PROGRAM=java.util.regex.Pattern.compile(
-        "\\b(?:main|studio_main|studio_xr_main|studio_vr_enter|studio_vr_exit|android_main)\\s*\\([^;{}]*\\)\\s*(?:noexcept\\s*)?(?:->\\s*int\\s*)?\\{");
+        "\\b(?:main|studio_main|studio_spatial_main|studio_xr_main|studio_vr_enter|studio_vr_exit|android_main)\\s*\\([^;{}]*\\)\\s*(?:noexcept\\s*)?(?:->\\s*int\\s*)?\\{");
     private static final java.util.regex.Pattern FENCE=java.util.regex.Pattern.compile("(?m)^[ \\t]*```([^\\r\\n]*)");
     boolean graphics(){return contains(GRAPHICS);}
+    private static final java.util.regex.Pattern SPATIAL=java.util.regex.Pattern.compile(
+        "\\bstudio_spatial_main\\s*\\([^;{}]*\\)\\s*(?:noexcept\\s*)?\\{");
+    private static final java.util.regex.Pattern SPATIAL_CONTEXT=java.util.regex.Pattern.compile(
+        "\\bspatial_context\\s*\\(");
+    boolean spatial(){return contains(SPATIAL)||contains(SPATIAL_CONTEXT,true);}
     private static final java.util.regex.Pattern VR=java.util.regex.Pattern.compile("\\bstudio_vr_(?:enter|exit)\\s*\\(");
     // UI hints only. Linkage and service selection depend on actual symbols.
     boolean xr(){return contains(XR) || contains(OPENXR_INCLUDE,true);}

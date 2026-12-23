@@ -33,6 +33,9 @@ else:
     from studioctl import find_adb, save_png
 
 HOST = "127.0.0.1"
+# The standalone stdio adapter also works with older hosts. test_agent checks
+# this public description against the one shipped by the Android app.
+ENVIRONMENT = "Vulkan Studio 是 Android 上的原生 C++17 开发环境。可在端侧编辑、编译、运行，查 SDK 头文件、日志和截图。控制台、Vulkan 平面渲染、OpenXR 和 PICO Spatial 可按需组合。Spatial 由系统渲染，可从空白 C++ 工程写起。内置 TinyGLTF 3.0.1，可用 <tiny_gltf_v3.h> 读写 glTF/GLB。"
 MAX_INPUT, MAX_OUTPUT = 2 << 20, 16 << 20
 MAX_CODE, MAX_SHADER, MAX_FILES = 256 << 10, 16 << 10, 32
 CODE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*[.](?:cpp|cc|cxx|hpp|hh|h)")
@@ -697,8 +700,7 @@ def serve_mcp(call, stdin, stdout, catalog=None, pairing=None):
                 send(ident, {"protocolVersion": requested if requested in VERSIONS else VERSIONS[0],
                              "capabilities": {"tools": {"listChanged": False}},
                              "serverInfo": {"name": "studio-lab", "version": "1.0.0"},
-                             "instructions": ("Vulkan Studio 是 Android 上的原生 C++17 开发环境。工程编辑、编译运行、设备查询等操作可按需组合，示例仅供参考。"
-                                              "inspect 的 actions 列出可用操作，schema 提供参数，request 提供需求与开发参考。operate 执行单个操作。"
+                             "instructions": ENVIRONMENT + "\n" + ("inspect 查 actions、schema、request，operate 执行操作。"
                                               if catalog else "request 提供用户需求与当前版本的开发参考。")})
             elif not ready:
                 send(ident, code=-32002, message="Not initialized")

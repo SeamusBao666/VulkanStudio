@@ -8,6 +8,7 @@
 #include <jni.h>
 #include <condition_variable>
 #include "studio_vr.hpp"
+#include "studio_spatial.hpp"
 #include <sys/stat.h>
 #include <sys/mman.h>
 #include <sys/sendfile.h>
@@ -25,6 +26,7 @@
 namespace {
 // The graphics service owns the library. A visit never loads or unloads it.
 std::atomic<void*> activeProject{nullptr};
+std::atomic<bool> spatialStop{false};
 // One graphics project per process. The weak reference lets late user threads
 // drop requests after their service has been destroyed.
 JavaVM* graphicsVm=nullptr;
@@ -106,6 +108,31 @@ unsigned readResumes() { return resumes.load(std::memory_order_relaxed); }
 unsigned initialPause = 0;
 unsigned* pauseState = &initialPause;
 thread_local bool visitWorker = false;
+// One project per process. Publish immutable JNI globals before ready(), never
+// a JNIEnv from another thread. Keep them alive for the VR worker and any
+// attached project threads until the single-use service process exits.
+JavaVM* spatialVm = nullptr;
+jobject spatialApplication = nullptr;
+jclass spatialClass = nullptr;
+jmethodID spatialPoll = nullptr;
+bool stopSpatial() { return spatialStop.load() || (visitWorker && stopXr()); }
+JNIEnv* spatialEnv() {
+    JNIEnv* env = nullptr;
+    if (!spatialVm || spatialVm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK)
+        return nullptr;
+    return env;
+}
+jobject pollSpatialActivity() {
+    auto env = spatialEnv();
+    return env ? env->CallStaticObjectMethod(spatialClass, spatialPoll) : nullptr;
+}
+const StudioSpatialContext* readSpatial() {
+    auto env = spatialEnv();
+    if (!env) return nullptr;
+    thread_local StudioSpatialContext host;
+    host = {spatialVm, env, spatialApplication, spatialClass, pollSpatialActivity, stopSpatial};
+    return &host;
+}
 void parkProjectThread() {
     std::unique_lock<std::mutex> lock(vrMutex);
     while (__atomic_load_n(pauseState, __ATOMIC_RELAXED) != 0 && !(visitWorker && stopXr())) {
@@ -232,6 +259,10 @@ jint fail(JNIEnv* env, const char* reason) {
 } // namespace
 
 extern "C" JNIEXPORT void JNICALL
+Java_dev_vklab_lab_NativeRunService_stopSpatial(JNIEnv*, jclass) {
+    spatialStop.store(true);
+}
+extern "C" JNIEXPORT void JNICALL
 Java_dev_vklab_lab_NativeRunService_setTargetFps(JNIEnv*, jclass, jint fps) {
     targetFps.store(fps > 0 ? static_cast<unsigned>(fps) : 60U, std::memory_order_relaxed);
 }
@@ -356,7 +387,8 @@ Java_dev_vklab_lab_XrRunActivity_visit(JNIEnv* env, jobject activity) {
 
 extern "C" JNIEXPORT jint JNICALL
 Java_dev_vklab_lab_NativeRunService_runLibrary(JNIEnv* env, jobject service, jint fd, jint assets, jobject surface,
-                                               jint outPipe, jint errPipe, jbyteArray input, jboolean eventsOnly) {
+                                               jint outPipe, jint errPipe, jbyteArray input, jboolean eventsOnly,
+                                               jclass spatialActivity) {
     // The service is single use. Provide EOF immediately after the supplied input.
     Program data;
     data.fd = memfd_create("studio-stdin", MFD_CLOEXEC);
@@ -431,6 +463,21 @@ Java_dev_vklab_lab_NativeRunService_runLibrary(JNIEnv* env, jobject service, jin
             env->CallVoidMethod(service, method);
             return !env->ExceptionCheck();
         };
+        if (spatialActivity) {
+            spatialPoll = env->GetStaticMethodID(spatialActivity, "pollActivity", "()Ldev/vklab/lab/SpatialContainerActivity;");
+            if (!spatialPoll) return 126;
+            auto getApp = env->GetMethodID(env->GetObjectClass(service), "getApplication", "()Landroid/app/Application;");
+            if (!getApp) return 126;
+            auto app = env->CallObjectMethod(service, getApp);
+            if (env->ExceptionCheck() || !app) return 126;
+            if (env->GetJavaVM(&spatialVm) != JNI_OK) return fail(env, "Missing JavaVM");
+            spatialClass = static_cast<jclass>(env->NewGlobalRef(spatialActivity));
+            if (!spatialClass) return 126;
+            spatialApplication = env->NewGlobalRef(app);
+            if (!spatialApplication) return 126;
+            auto reader = static_cast<StudioSpatialReader*>(dlsym(handle, "studio_spatial_reader"));
+            if (reader) *reader = readSpatial;
+        }
         if (eventsOnly) return ready() ? 0 : 126;
         using Render = int (*)(ANativeWindow*);
         using Console = int (*)();
@@ -452,7 +499,16 @@ Java_dev_vklab_lab_NativeRunService_runLibrary(JNIEnv* env, jobject service, jin
             return render(window.get());
         }
         auto console = reinterpret_cast<Console>(dlsym(handle, "main"));
-        if (console) return console();
+        if (console) {
+            if (spatialActivity && !ready()) return 126;
+            return console();
+        }
+        if (spatialActivity) {
+            auto entry = reinterpret_cast<decltype(&studio_spatial_main)>(dlsym(handle,"studio_spatial_main"));
+            if (!entry) return fail(env, "Missing exported studio_spatial_main");
+            auto host = readSpatial();
+            return host && ready() ? entry(host) : 126;
+        }
         if (render) return fail(env, "studio_main requires a Surface");
         return fail(env, "Missing exported studio_main(ANativeWindow*) or main()");
     } catch (...) {

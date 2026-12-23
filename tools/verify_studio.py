@@ -111,7 +111,7 @@ def package_check(apk):
         with ZipFile(io.BytesIO(z.read('assets/sdk.zip'))) as sdk:
             for header in ('openxr.h','openxr_platform.h','openxr_platform_defines.h'):
                 assert sdk.getinfo('include/openxr/'+header).file_size > 0
-            for header in ('studio_xr.hpp','studio_vr.hpp'):
+            for header in ('studio_xr.hpp','studio_vr.hpp','studio_spatial.hpp'):
                 assert sdk.read('include/'+header) == (root/'app/src/main/assets/toolchain'/header).read_bytes()
             assert not any(name.endswith('xr_exit.o') for name in sdk.namelist())
         assert z.getinfo('assets/licenses/OpenXR.txt').file_size > 0

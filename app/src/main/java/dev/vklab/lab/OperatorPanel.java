@@ -3,7 +3,6 @@ package dev.vklab.lab;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.speech.RecognizerIntent;
-import android.speech.tts.TextToSpeech;
 import android.view.*;
 import android.widget.*;
 import java.util.function.Consumer;
@@ -16,7 +15,6 @@ final class OperatorPanel {
     private final LinearLayout strip;
     private final TextView status,button;
     private final ProgressBar spinner;
-    private TextToSpeech speech;
     private AlertDialog dialog;
     private EditText destination;
     private boolean result;
@@ -66,12 +64,11 @@ final class OperatorPanel {
         spinner.setVisibility(View.VISIBLE);
         caption((a.operator.remote()?"":"Agent  ·  ")+s,"终止");
     }
-    void result(String summary,boolean ok,boolean speak,boolean show){
+    void result(boolean ok,boolean show){
         result=show;
         if(dialog!=null)dialog.dismiss();
         spinner.setVisibility(View.GONE);
         caption((ok?"已完成":"已停止")+" · 查看对话","收起");
-        if(speak&&a.foreground())speak(summary);
     }
     void hide(){result=false;strip.setVisibility(View.GONE);}
     private void confirmStop(){
@@ -87,7 +84,7 @@ final class OperatorPanel {
             case AUTO -> "可自动修改、编译、运行、操作界面和弹窗，可能丢弃未保存内容。可覆盖当前存档。访问其他存档需另行授权。";
         };
     }
-    static final String WARNING="仅授权可信任务。图形程序能读写应用文件并联网。未开启保持登录时，运行后登录仅在进程内有效。";
+    static final String WARNING="仅授权可信任务。图形和 Spatial 程序能读写应用文件并联网。未开启保持登录时，运行后登录仅在进程内有效。";
     static CheckBox library(StudioActivity a,LinearLayout panel){
         var library=new CheckBox(a);library.setText("允许访问本地存档和管理标签");library.setTextColor(INK);
         library.setFilterTouchesWhenObscured(true);panel.addView(library);return library;
@@ -95,9 +92,9 @@ final class OperatorPanel {
     void authorize(boolean remote,String prompt,Approval mode,Consumer<StudioOperator.Grant> start){
         a.hideKeyboard();
         var panel=ui.box(true,0);ui.pad(panel,22,8,22,8);
-        String data=remote?"已配对的客户端可以持续发出操作指令，并读取源码、日志和画面。":
+        String data=remote?"已配对的客户端可以持续发出操作指令，并读取工程源码、内置 SDK 头文件、日志和画面。":
             "将按需向 "+(ApiVendor.selected==null?"ChatGPT":ApiVendor.selected.title)+
-            " 发送当前工程的源码、文件名、日志和运行截图。最多 20 次模型请求，"+(ApiVendor.selected==null?"消耗套餐额度。":"按该服务的 API 规则计费。");
+            " 发送工程源码、文件名、内置 SDK 头文件片段、日志和运行截图。最多 20 次模型请求，"+(ApiVendor.selected==null?"消耗套餐额度。":"按该服务的 API 规则计费。");
         var intro=ui.label((prompt.isBlank()?"":StudioActions.clip(prompt,160)+"\n\n")+data+
             (!remote?"\nAI 可查看视口和工程图片、操作正在运行的程序。普通问答保留运行。":"")+
             "\n\n"+scope(mode)+
@@ -107,15 +104,12 @@ final class OperatorPanel {
         warning.setSingleLine(false);warning.setEllipsize(null);
         ui.pad(warning,0,12,0,8);panel.addView(warning);
         var library=library(a,panel);
-        var speak=new CheckBox(a);speak.setText("用系统语音朗读结果");speak.setTextColor(INK);
-        if(!remote)panel.addView(speak);
         var scroll=new ScrollView(a);scroll.addView(panel);
         dialog=new AlertDialog.Builder(a).setTitle(remote?"允许外部 AI 操作？":"在「"+a.current().name+"」中执行？")
             .setView(scroll).setNegativeButton("取消",null)
-            .setPositiveButton("允许执行",(d,i)->start.accept(new StudioOperator.Grant(library.isChecked(),speak.isChecked(),mode==Approval.MANUAL))).show();
+            .setPositiveButton("允许执行",(d,i)->start.accept(new StudioOperator.Grant(library.isChecked(),mode==Approval.MANUAL))).show();
     }
     void dictate(EditText target){
-        stopSpeaking();
         destination=target;
         Intent intent=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -132,19 +126,8 @@ final class OperatorPanel {
         target.append((target.length()>0?"\n":"")+words.get(0));
         target.setSelection(target.length());
     }
-    private void speak(String text){
-        stopSpeaking();
-        speech=new TextToSpeech(a,code->{
-            if(speech==null||!a.foreground())return;
-            if(code!=TextToSpeech.SUCCESS||speech.speak(StudioActions.clip(text,1800),TextToSpeech.QUEUE_FLUSH,null,"result")==TextToSpeech.ERROR)
-                a.hint("系统语音不可用，请查看文字结果");
-        });
-    }
-    void stopSpeaking(){
-        if(speech!=null){speech.stop();speech.shutdown();speech=null;}
-    }
     void destroy(){
         if(dialog!=null)dialog.dismiss();
-        destination=null;stopSpeaking();
+        destination=null;
     }
 }

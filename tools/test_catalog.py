@@ -48,10 +48,20 @@ def check_shaders(project, sources):
 
 
 def check(apk, results=None):
-    rows = [s.split('\t') for s in index.read_text(encoding='utf8').splitlines()]
-    assert len(rows) == 30
+    catalog = index.read_text(encoding='utf8').splitlines()
+    assert len(catalog) == 34
+    spatial = True
+    if apk:
+        with ZipFile(apk) as z:
+            spatial = any(n.endswith('/libspatial_pack_loader.so') for n in z.namelist())
+            if not spatial:
+                catalog = [s for s in catalog if '\tspatial' not in s]
+            assert z.read('assets/examples.tsv').decode('utf8').splitlines() == catalog
+    rows = [s.split('\t') for s in catalog]
     names, stems, descriptions = zip(*rows)
-    assert stems[:3] == ('glb', 'openxr', 'comic'), 'The default ship must lead the catalog'
+    assert stems[:2] == ('glb', 'openxr'), 'The default ship must lead the catalog'
+    spatial_stems = {'spatial', 'spatial_ui', 'spatial_xr'}
+    assert {s for s in stems if s.startswith('spatial')} == (spatial_stems if spatial else set())
     assert len(set(names)) == len(set(stems)) == len(rows)
     assert all(descriptions)
     if results:
@@ -61,23 +71,48 @@ def check(apk, results=None):
         return
     with ZipFile(apk) as z:
         assert not z.testzip()
-        assert z.read('assets/examples.tsv') == index.read_bytes()
         files = z.namelist()
         assert not any(n.endswith(('.wasm','/studio.hpp','/libhello_preview.so','/libcourse.so'))
                        or n.startswith(('assets/api/', 'assets/compiler/', 'assets/legacy/')) for n in files)
         programs = {n.split('/')[2] for n in files if n.startswith('assets/ondevice/')}
         assert programs == set(stems), programs.symmetric_difference(stems)
         audio = {'openxr','glb','comic','fullscreen','neon','vk_run','arcade','touch','target','mario'}
+        if spatial:
+            audio.update(('spatial_ui', 'spatial_xr'))
         assert {n.split('/')[2] for n in files if n.endswith('/sound.hpp')} == audio
         assert [n for n in files if n.endswith('.wav')] == ['assets/ondevice/target/assets/click.wav']
         with wave.open(io.BytesIO(z.read('assets/ondevice/target/assets/click.wav'))) as clip:
             assert clip.getnchannels() == 1 and clip.getsampwidth() == 2
             assert 0 < clip.getnframes() < clip.getframerate() // 4
         with ZipFile(io.BytesIO(z.read('assets/sdk.zip'))) as sdk:
+            assert not any('symbols/' in n or n.endswith('.aar') for n in files + sdk.namelist())
+            headers = {}
+            for row in z.read('assets/sdk.headers').decode('utf8').splitlines():
+                offset, member = row.split('\t')
+                assert member.startswith(('include/', 'builtin/')) and member not in headers
+                assert int(offset) == sdk.getinfo(member).header_offset
+                headers[member] = int(offset)
+            assert list(headers.values()) == sorted(headers.values())
+            assert {'include/c++/v1/vector', 'include/vulkan/vulkan_core.h', 'include/openxr/openxr.h',
+                    'include/studio_spatial.hpp', 'include/tiny_gltf_v3.h', 'builtin/stddef.h'} <= headers.keys()
+            assert sdk.read('include/tiny_gltf_v3.h') == (root/'native/TinyGLTF/tiny_gltf_v3.h').read_bytes()
+            assert z.read('assets/licenses/TinyGLTF.txt') == (root/'licenses/TinyGLTF.txt').read_bytes()
             assert 'include/aaudio/AAudio.h' in sdk.namelist()
             assert b'vr_frame_presented()' in sdk.read('include/studio_vr.hpp')
+            assert b'studio_spatial_main(' in sdk.read('include/studio_spatial.hpp')
+            for header in ('SpatialPackLoader.h', 'SpatialPack.h', 'SpatialPackValidator.h'):
+                assert ('include/' + header in sdk.namelist()) == spatial
+                assert ('include/' + header in headers) == spatial
+                if spatial:
+                    assert sdk.read('include/' + header) == (root/'native/Spatial/include'/header).read_bytes()
             for abi in ('arm64-v8a', 'x86_64'):
+                assert sdk.read(f'lib/{abi}/libtinygltf.a').startswith(b'!<arch>\n')
                 assert 'lib/' + abi + '/libaaudio.so' in sdk.namelist()
+                if spatial:
+                    loader = z.read(f'lib/{abi}/libspatial_pack_loader.so')
+                    assert loader == (root/'native/Spatial/libs/release'/abi/'libspatial_pack_loader.so').read_bytes()
+                    assert loader[:4] == b'\x7fELF'
+                    assert int.from_bytes(loader[18:20], 'little') == (183 if abi == 'arm64-v8a' else 62)
         for name in stems:
             prefix = 'assets/ondevice/' + name + '/'
             sources = {n[len(prefix):]: z.read(n) for n in files if n.startswith(prefix)}
@@ -89,17 +124,18 @@ def check(apk, results=None):
                 assert b'audio::Player' in sources.get('preview.cpp', sources['main.cpp'])
             if name == 'mario':
                 assert b'music::play' in sources['main.cpp'] and 'music.hpp' in sources
-            if name in ('openxr', 'comic', 'glb', 'mario'):
+            if name in ('openxr', 'comic', 'glb', 'mario', 'spatial_ui', 'spatial_xr'):
                 check_shaders(name, sources)
             if name == 'comic':
                 assert {'src/mesh.cpp','src/mesh.hpp','assets/images/texture.png'} <= sources.keys()
                 assert 'studio::touches()' in cpp
             if name == 'glb':
+                assert b'tg3_parse_glb(' in sources['glb.hpp']
                 assert {'pinch.hpp', 'rings.frag'} <= sources.keys() and 'grab.update(' in cpp
                 assert sources['assets/dawn.glb'][:8] == b'glTF\x02\x00\x00\x00'
                 assert b'vkCmdDrawIndexed' in sources['mesh.hpp']
                 assert b'studio::assets_dawn_glb' in sources['mesh.hpp']
-            if name in ('openxr', 'glb'):
+            if name in ('openxr', 'glb', 'spatial_xr'):
                 assert cpp.count('studio::vr_frame_presented()') == 1
                 assert cpp.index('xrEndFrame(') < cpp.index('studio::vr_frame_presented()')
                 assert 'studio::target_fps()' not in cpp
@@ -119,8 +155,28 @@ def check(apk, results=None):
                 cpp += sources['preview.cpp'].decode('utf8') + sources['scene.hpp'].decode('utf8')
             for forbidden in ('studio.hpp', 'studioVk.', 'drawRect(', 'drawCircle(', 'android_main(', '__wasm32__'):
                 assert forbidden not in cpp, (name, forbidden)
-            if name in ('input','score','hello','probes'):
+            if name == 'gltf':
+                assert set(sources) == {'main.cpp'}
+                for call in ('<tiny_gltf_v3.h>', 'tg3_write_to_memory(', 'tinygltf3::parse(', 'tg3_write_free('):
+                    assert call in cpp
+            if name in ('input','score','hello','probes','gltf'):
                 assert 'int main(' in cpp
+                continue
+            if name in spatial_stems:
+                spatial_code = '\n'.join(s.decode('utf8') for k, s in sources.items() if k.endswith(('.cpp','.hpp')))
+                assert ('StageCreateArgs' in spatial_code) == (name == 'spatial')
+                assert ('studio_vr_enter(' in spatial_code) == (name == 'spatial_xr')
+                assert b'studio::spatial_context()' in sources['main.cpp' if name == 'spatial' else 'volume.cpp']
+                for token in ('SpatialPackLoader::load(', 'WindowContainerCreateArgs',
+                              'scene->create(', 'AppForm::bindEntity(', 'loadFromMemoryNoExternalDependencies(',
+                              'studio::assets_dawn_glb', 'host->stop_requested()'):
+                    assert token in spatial_code, token
+                assert 'scene->bind(' not in spatial_code
+                assert ('assets/rhea.glb' in sources) == (name == 'spatial')
+            if name == 'spatial':
+                assert 'int main(' in cpp and 'studio_main(' not in cpp and 'vkCreateInstance' not in cpp
+                models = [sources[f'assets/{model}.glb'] for model in ('dawn','rhea')]
+                assert models[0] != models[1] and all(m[:8] == b'glTF\x02\0\0\0' for m in models)
                 continue
             for symbol in ('studio_main(', 'vkCreateInstance(', 'vkCreateAndroidSurfaceKHR(',
                            'vkCreateDevice(', 'vkCreateSwapchainKHR(', 'vkCreateGraphicsPipelines(',
@@ -137,7 +193,7 @@ def check(apk, results=None):
         for abi in ('arm64-v8a','x86_64'):
             for lib in ('studio','native_runner','clang-tool','lld-tool','openxr_loader'):
                 assert z.read(f'lib/{abi}/lib{lib}.so')[:4] == b'\x7fELF'
-    print(f'PASS: {len(rows)} C++ projects, direct Vulkan and editable GLSL for all graphics samples')
+    print(f'PASS: {len(rows)} C++ projects, direct Vulkan and editable GLSL, PICO Spatial={spatial}')
 
 
 if __name__ == '__main__':

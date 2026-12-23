@@ -154,9 +154,10 @@ public final class StudioActivity extends Activity {
         ui.showProject(p,examples.preview(p));
         showFile(Project.ENTRY);
         if(p.onDevice()){
-            ui.report("本机编译",p.vr()?"先运行，再点 VR":p.graphics()?"点运行启动 Vulkan":"点运行执行 main()",MINT);
+            ui.report("本机编译",p.spatial()?"点运行启动 Spatial":p.vr()?"先运行，再点 VR":p.graphics()?"点运行启动 Vulkan":"点运行执行 main()",MINT);
             ui.device.setText("待编译");
-            if(!p.graphics())ui.note(p.vr()?(ui.xrAvailable?"先点「运行」加载工程，再点「VR」打开窗口。":"此设备未发现 OpenXR 运行时，仍可编辑或分享源码。"):
+            if(!p.graphics())ui.note(p.spatial()?(p.vr()?"点「运行」加载工程。VR 回调在进入 VR 时执行。":"点「运行」启动工程。动态容器需要 PICO 空间运行时，无需点 VR。"):
+                p.vr()?(ui.xrAvailable?"先点「运行」加载工程，再点「VR」打开窗口。":"此设备未发现 OpenXR 运行时，仍可编辑或分享源码。"):
                 "点「运行」执行 main()，可先点「输入」准备 stdin。",MUTED);
         }else{
             ui.device.setText("待迁移");
@@ -1002,9 +1003,10 @@ public final class StudioActivity extends Activity {
             int epoch=foregroundEpoch;
             String note=temporaryLogin?"运行后，本次登录只在进程内有效。可在 AI 的账号设置中开启「保持登录」。":
                 confirmation==RunConfirmation.ALWAYS?"已设置为每次都确认。":"工程改动或切回应用后会再次确认。";
-            StudioControls.dialog(this,StudioControls.RISK).setTitle(snapshot.vr()?"运行含 VR 回调的工程？":snapshot.graphics()?"运行原生 Vulkan 工程？":"编译原生 C++ 工程？")
+            StudioControls.dialog(this,StudioControls.RISK).setTitle(snapshot.spatial()?"运行 PICO Spatial 工程？":snapshot.vr()?"运行含 VR 回调的工程？":snapshot.graphics()?"运行原生 Vulkan 工程？":"编译原生 C++ 工程？")
                 .setMessage(snapshot.name+" · "+snapshot.files.size()+" 个文件\n\n"+
-                    (snapshot.vr()?"图形程序能读写本应用文件并联网。点 VR 时可执行工程的回调、使用头部追踪。退出 VR 后程序继续运行。":
+                    (snapshot.spatial()?"空间程序可以打开多个空间容器、读写本应用文件并联网。":
+                    snapshot.vr()?"图形程序能读写本应用文件并联网。点 VR 时可执行工程的回调、使用头部追踪。退出 VR 后程序继续运行。":
                     snapshot.graphics()?"图形程序在独立进程运行，拥有本应用的文件和网络权限，能读取或修改工程。":
                     "程序将在隔离进程运行。编译器有权读取应用文件。")+
                     "只运行你已检查并信任的代码。\n\n"+note)
@@ -1097,7 +1099,9 @@ public final class StudioActivity extends Activity {
         return list==null?null:list.optJSONObject(0);
     }
     JSONObject status(){
-        return obj("status","ok","name",project.name,"mode",project.mode,"foreground",foreground,
-            "backend","native","running",deviceRunner.active()&&!deviceRunner.paused(),"paused",deviceRunner.paused(),"diagnostics",new JSONArray());
+        return obj("status","ok","name",project.name,"active",activePath(),"mode",project.mode,"foreground",foreground,
+            "backend","native","running",deviceRunner.running()&&!deviceRunner.paused(),"paused",deviceRunner.paused(),
+            "building",deviceRunner.active()&&!deviceRunner.running(),"vrAvailable",ui.xrAvailable,
+            "spatialAvailable",ui.spatialAvailable,"diagnostics",new JSONArray());
     }
 }

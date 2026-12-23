@@ -25,18 +25,22 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 /** Run on a disposable emulator only. Never sign in or access an external provider during checks. */
 public final class StudioAiChecks extends Instrumentation {
-    private boolean chat,preview,slowChat,editorOnly,capabilitiesOnly,confirmationOnly,operatorOnly;
+    private boolean chat,preview,slowChat,speechOnly,editorOnly,capabilitiesOnly,confirmationOnly,operatorOnly;
     private boolean exercise,glbOnly,largeOnly,treeOnly,windowOnly,framesOnly,layoutOnly,audioOnly;
     private int largeMiB,wifiPort;
-    private boolean providers,functions,localMcp,idleMcp,nativeWifi,adbPair,autoAdb,phoneWifi;
-    private String xrExercise,upgrade;
+    private boolean providers,functions,localMcp,idleMcp,nativeWifi,adbPair,autoAdb,phoneWifi,sdkHeaders,gltfSdk;
+    private String xrExercise,spatialExercise,upgrade;
     @Override public void onCreate(Bundle extras){
         super.onCreate(extras);
         String mode=extras==null?null:extras.getString("exercise");
+        gltfSdk="gltf-sdk".equals(mode);
+        if(mode!=null&&Set.of("spatial","spatial-single","spatial-double","spatial-close","spatial-sdk","spatial-ui","spatial-xr",
+            "spatial-console","spatial-mixed","spatial-vr","spatial-fallback","spatial-phone","spatial-phone-loader").contains(mode))spatialExercise=mode;
         if(mode!=null && Set.of("xr-sdk","vr-switch","vr-playback","vr-rate","vr-fps","vr-panel","glb-pinch","xr-stick","xr-unavailable","vr-only",
                 "vr-plain","vr-events","xr","xr-flat","xr-edit").contains(mode))xrExercise=mode;
         confirmationOnly="confirmation".equals(mode);
         operatorOnly="operator".equals(mode);
+        sdkHeaders="sdk-headers".equals(mode);
         providers="providers".equals(mode);
         functions="functions".equals(mode);
         idleMcp="mcp-idle".equals(mode);
@@ -49,6 +53,7 @@ public final class StudioAiChecks extends Instrumentation {
         capabilitiesOnly="capabilities".equals(mode);
         editorOnly="editor".equals(mode);
         slowChat="chat-long".equals(mode)||"preview-long".equals(mode);
+        speechOnly="speech".equals(mode);
         preview="preview".equals(mode)||"preview-long".equals(mode);
         chat="chat-long".equals(mode)||"chat".equals(mode);
         glbOnly="glb".equals(mode);
@@ -242,6 +247,26 @@ public final class StudioAiChecks extends Instrumentation {
         Bundle status=new Bundle();
         try{
             Context ctx=getTargetContext();
+            if(gltfSdk){
+                verifyGltf(ctx);
+                status.putString("gltf","PASS · TinyGLTF header, glTF/GLB round-trip, ship geometry");
+                finish(Activity.RESULT_OK,status);return;
+            }
+            if(speechOnly){
+                SpeechChecks.systemVoice(this);
+                status.putString("speech","PASS · Android TTS completed a multi-part reply");
+                finish(Activity.RESULT_OK,status);return;
+            }
+            if(sdkHeaders){
+                verifySdkHeaders(ctx);
+                status.putString("headers","PASS · "+ctx.getPackageName()+" · SDK lookup, pagination, isolation, Agent and native compile");
+                finish(Activity.RESULT_OK,status);return;
+            }
+            if(spatialExercise!=null){
+                verifySpatial(ctx,spatialExercise);
+                status.putString("spatial","PASS · "+spatialExercise);
+                finish(Activity.RESULT_OK,status);return;
+            }
             if(providers){
                 new ApiChecks(this).run();
                 status.putString("providers","PASS · three synthetic HTTPS adapters, tools, images, preview, SSE and JSON, multi-call and duplicate rejection, usage, error and cancellation, key isolation, UI Agent pause/resume, model and history isolation");
@@ -352,7 +377,7 @@ public final class StudioAiChecks extends Instrumentation {
             status.putString("external","PASS · verbatim prompt, selected ZIP contents, size fallback, checked edits and whole replies");
             status.putString("tree","PASS · nested paths, empty folders, image/model bytes, ZIP, JSON, conflicts");
             String[] rows=Project.asset(ctx,"examples.tsv").strip().split("\n");
-            check(rows.length==30,"catalog size");
+            check(rows.length==(Arrays.stream(rows).anyMatch(x->x.contains("\tspatial\t"))?34:31),"catalog size");
             for(String row:rows){
                 String[] cols=row.split("\t");
                 Project p=Project.sample(ctx,"ondevice/"+cols[1],cols[0]).check();
@@ -630,6 +655,520 @@ public final class StudioAiChecks extends Instrumentation {
         check(entries.equals(Set.of(entry)),"expected "+entry+", got "+entries);
         String binary=new String(java.nio.file.Files.readAllBytes(file.toPath()),java.nio.charset.StandardCharsets.ISO_8859_1);
         check(binary.contains("libopenxr_loader.so")==usesLoader,"unexpected loader linkage for "+entry);
+    }
+
+    // Fixture supplied by the test APK only, independent of the app's catalog.
+    private void verifySpatialContext(Context ctx,String mode)throws Exception{
+        boolean mixed=mode.equals("spatial-mixed"),vr=mode.equals("spatial-vr"),fallback=mode.equals("spatial-fallback");
+        String source=Project.asset(getContext(),"volume.cpp");
+        var a=(StudioActivity)startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        var ui=(StudioUi)field(a,"ui");
+        var runner=(DeviceRunner)field(a,"deviceRunner");
+        var results=new ArrayBlockingQueue<JSONObject>(1);
+        Project[] original={null};
+        try{
+            awaitUi(a::foreground,"editor foreground");
+            if(fallback){
+                // Simulate failed package discovery without changing the installed runtime.
+                var available=StudioUi.class.getDeclaredField("spatialAvailable");
+                available.setAccessible(true);
+                available.setBoolean(ui,false);
+                var standalone=new Project("Unsupported","cpp",Map.of("main.cpp","#include <studio_spatial.hpp>\nextern \"C\" int studio_spatial_main(const StudioSpatialContext*){return 7;}")).check();
+                runOnMainSync(()->runner.start(standalone,"",results::offer));
+                awaitUi(()->!runner.active(),"skip unsupported standalone");
+                check(results.remove().optInt("exitCode",-1)==0&&ui.console.getText().toString().contains("已跳过空间容器"),"skip");
+            }else check(ui.spatialAvailable,"no spatial runtime");
+            if(mixed){
+                Project p=Project.sample(ctx,"ondevice/touch","Mixed");
+                p.files.put("volume.cpp",source.replace("int main()", "int runVolume()"));
+                p.files.compute("main.cpp",(k,v)->"""
+                    #include <studio_spatial.hpp>
+                    #include <thread>
+                    int runVolume();
+                    """+v.replace("audio::Player player;", """
+                        auto* host = studio::spatial_context();
+                        int volumeResult = 0;
+                        std::thread worker;
+                        if (host) worker = std::thread([&]{
+                            JNIEnv* env = nullptr;
+                            if (host->vm->AttachCurrentThread(&env, nullptr) != JNI_OK) { volumeResult=1; return; }
+                            auto* local = studio::spatial_context();
+                            volumeResult = local && local->env == env ? runVolume() : 1;
+                            host->vm->DetachCurrentThread();
+                        });
+                        """).replace("int idle = scene.finish();","int idle = scene.finish(); if(worker.joinable()) worker.join();")
+                        .replace("auto bounds = studio::window_size();","if(auto* h=studio::spatial_context(); h && h->stop_requested()) break; auto bounds=studio::window_size();")
+                        .replace("studio::frame_presented();","studio::frame_presented(); if(frames==90) puts(\"Vulkan frame 90\");"));
+                check(p.check().graphics()&&p.spatial(),"hybrid source");
+                runOnMainSync(()->runner.start(p,"",results::offer));
+            }else if(vr){
+                check(ui.xrAvailable,"requires OpenXR runtime");
+                var p=new Project("VR + Spatial","cpp",Map.of("volume.cpp",source.replace("int main()", "int runVolume()"),"main.cpp","""
+                    #define XR_USE_PLATFORM_ANDROID
+                    #include <studio_vr.hpp>
+                    #include <studio_spatial.hpp>
+                    #include <openxr/openxr.h>
+                    #include <openxr/openxr_platform.h>
+                    #include <cstdio>
+                    int runVolume();
+                    extern "C" void studio_vr_enter(const StudioVrContext* vr) {
+                        auto* host = studio::spatial_context();
+                        if (!host || host->env != vr->env) return;
+                        PFN_xrInitializeLoaderKHR init = nullptr;
+                        xrGetInstanceProcAddr(XR_NULL_HANDLE,"xrInitializeLoaderKHR",reinterpret_cast<PFN_xrVoidFunction*>(&init));
+                        XrLoaderInitInfoAndroidKHR info{XR_TYPE_LOADER_INIT_INFO_ANDROID_KHR};
+                        info.applicationVM=vr->vm; info.applicationContext=vr->activity;
+                        if (!init || XR_FAILED(init(reinterpret_cast<XrLoaderInitInfoBaseHeaderKHR*>(&info)))) return;
+                        uint32_t count = 0;
+                        if (XR_FAILED(xrEnumerateInstanceExtensionProperties(nullptr,0,&count,nullptr))) return;
+                        printf("OpenXR extensions=%u\\n",count);
+                        runVolume();
+                    }
+                    """)).check();
+                runOnMainSync(()->runner.start(p,"",results::offer));
+                awaitUi(()->runner.running()||!runner.active(),"VR load");
+                check(runner.running(),ui.console.getText().toString());
+                runOnMainSync(runner::enterXr);
+            }else{
+                check(ctx.getPackageName().equals("dev.vklab.lab.spatial"),"preview only");
+                Project hello=Project.sample(ctx,"ondevice/hello","Hello ECS");
+                runOnMainSync(()->{
+                    original[0]=a.current().copy();
+                    a.loadDraft(hello);
+                    runner.start(hello,"",results::offer);
+                });
+                awaitUi(()->!runner.active(),"console before edit");
+                String before=ui.console.getText().toString();
+                check(results.remove().optInt("exitCode",-1)==0&&before.contains("isolated uid=")&&before.contains("Hello World"),before);
+                var command=StudioActions.parse(Protocol.obj("action","write","path","main.cpp","text",source).toString());
+                runOnMainSync(()->{
+                    var actions=new StudioActions(a,ui,runner,false);
+                    actions.backed=true; // original draft retained in memory, leave before.json untouched
+                    try{actions.execute(command);}catch(Exception e){throw new AssertionError(e);}
+                    Project next=a.current().copy();
+                    check(next.spatial()&&!next.graphics()&&next.name.equals(hello.name)&&next.files.size()==1,"AI write");
+                    runner.start(next,"",results::offer);
+                });
+            }
+            for(int n=0;n<200;n++){
+                String log=ui.console.getText().toString();
+                if(!runner.active()||log.contains("ECS ring presented")&&(!mixed||log.contains("Vulkan frame 90")))break;
+                Thread.sleep(100);
+            }
+            String log=ui.console.getText().toString();
+            var report=new Bundle();report.putString("project",log);sendStatus(1,report);
+            if(fallback){
+                check(!runner.active()&&results.remove().optInt("exitCode",-1)==0&&log.contains("Spatial unavailable")&&log.contains("isolated uid="),log);
+            }else{
+                check(runner.running()&&log.contains("ECS ring presented")&&log.contains(mixed||vr?"graphics uid=":"spatial uid="),log);
+                if(mixed)check(log.contains("Vulkan frame 90")&&log.contains("vkQueuePresentKHR=0"),log);
+                if(vr)check(log.contains("OpenXR extensions="),log);
+                Thread.sleep(3400);
+                if(vr){runOnMainSync(runner::exitXr);awaitUi(()->!runner.inXr(),"exit VR");}
+                check(runner.running(),"early exit");
+            }
+        }finally{
+            runOnMainSync(()->{
+                if(runner.inXr())runner.exitXr();
+                runner.stop();
+                if(original[0]!=null){a.loadDraft(original[0]);a.persist();}
+                a.finish();
+            });
+        }
+    }
+
+    private void verifyGalleryGraphics(Context ctx,boolean xr)throws Exception{
+        var p=Project.sample(ctx,xr?"ondevice/spatial_xr":"ondevice/spatial_ui",
+            xr?"PICO Spatial · 3 混合渲染":"PICO Spatial · 2 平面交互").check();
+        check(p.graphics()&&p.spatial()&&p.vr()==xr,"graphic entry");
+        check(p.files.values().stream().noneMatch(v->v.contains("StageCreateArgs")),"only volume");
+        check(Project.read(p.archive()).id().equals(p.id()),"hybrid ZIP");
+        if(xr){
+            // Confirm all three loops progress after a real non-empty xrEndFrame.
+            p.files.compute("main.cpp",(k,v)->"#include <atomic>\nstd::atomic<bool> stereoSubmitted{false};\n"+
+                v.replace("studio::vr_frame_presented();","studio::vr_frame_presented(); stereoSubmitted=true;"));
+            for(String file:List.of("preview.cpp","volume.cpp")){
+                String anchor=file.equals("preview.cpp")?"studio::frame_presented();":"program.yaw = yaw.load();";
+                p.files.compute(file,(k,v)->"#include <atomic>\nextern std::atomic<bool> stereoSubmitted;\n"+
+                    v.replace(anchor,anchor+" static bool counted=false; if(stereoSubmitted && !counted){counted=true;puts(\"After stereo "+file+"\");}"));
+            }
+        }
+        var a=(StudioActivity)startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        var ui=(StudioUi)field(a,"ui");
+        var runner=(DeviceRunner)field(a,"deviceRunner");
+        Project[] original={null};
+        try{
+            awaitUi(a::foreground,"editor foreground");
+            runOnMainSync(()->{
+                original[0]=a.current().copy();
+                a.loadDraft(p);
+                runner.start(p,"",r->{});
+            });
+            awaitUi(()->!runner.active()||(ui.console.getText().toString().contains("Spatial presenting 1")&&
+                ui.console.getText().toString().contains("vkQueuePresentKHR=0")),"volume loaded");
+            String first=ui.console.getText().toString();
+            check(runner.running()&&first.contains("graphics uid=")&&first.contains("vkQueuePresentKHR=0"),first);
+            if(xr){
+                check(ui.xrAvailable,"needs OpenXR");
+                runOnMainSync(runner::enterXr);
+                for(int i=0;i<200&&runner.active();i++){
+                    Thread.sleep(100);
+                    String s=ui.console.getText().toString();
+                    if(s.contains("After stereo preview.cpp")&&s.contains("After stereo volume.cpp"))break;
+                }
+            }else{
+                // A horizontal drag on the cyan track must reach the Vulkan program.
+                long down=android.os.SystemClock.uptimeMillis();
+                runOnMainSync(()->{
+                    check(runner.previewTouch(0,500,290,down),"yaw down");
+                    check(runner.previewTouch(2,640,290,down),"yaw drag");
+                });
+                Thread.sleep(200);
+                runOnMainSync(()->check(runner.previewTouch(1,640,290,down),"yaw up"));
+            }
+            Thread.sleep(3200);
+            String log=ui.console.getText().toString();
+            Bundle progress=new Bundle();progress.putString("render",log);sendStatus(1,progress);
+            check(runner.running()&&!runner.paused()&&!log.contains("Spatial requested Stage"),log);
+            if(xr){
+                check(log.contains("xrEndFrame=0 stereo=")&&log.contains("After stereo preview.cpp")&&log.contains("After stereo volume.cpp"),log);
+                runOnMainSync(runner::exitXr);
+                awaitUi(()->!runner.inXr(),"VR closed");
+                check(runner.running(),"2D survived VR");
+            }else check(log.contains("ball=0"),log);
+        }finally{
+            runOnMainSync(()->{
+                if(runner.inXr())runner.exitXr();
+                runner.stop();
+                if(original[0]!=null){a.loadDraft(original[0]);a.persist();}
+                a.finish();
+            });
+        }
+    }
+
+    private void verifyGltf(Context ctx)throws Exception{
+        var hits=SdkHeaders.query(ctx.getAssets(),Protocol.obj("action","sdk_search","path","tiny_gltf_v3.h","text","tg3_write_to_memory("));
+        check(hits.getJSONArray("matches").length()>0,"TinyGLTF header");
+        var sample=Project.sample(ctx,"ondevice/gltf","TinyGLTF").check();
+        check(!sample.graphics()&&!sample.spatial()&&sample.files.size()==1,"self-contained C++ example");
+        var ship=Project.sample(ctx,"ondevice/glb","Dawn");
+        var mesh=new Project("Mesh","cpp",Map.of("assets/dawn.glb",ship.files.get("assets/dawn.glb"),
+            "glb.hpp",ship.files.get("glb.hpp"),"main.cpp","""
+                #include "studio_assets.hpp"
+                #include "glb.hpp"
+                int main() {
+                    glb::Mesh ship(studio::assets_dawn_glb,sizeof(studio::assets_dawn_glb));
+                    return ship.vertices.size()!=4380 || ship.indices.size()!=2252*3;
+                }
+                """)).check();
+        var a=(StudioActivity)startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        var ui=(StudioUi)field(a,"ui");
+        var runner=(DeviceRunner)field(a,"deviceRunner");
+        try{
+            awaitUi(a::foreground,"editor foreground");
+            for(var p:List.of(sample,mesh)){
+                var results=new ArrayBlockingQueue<JSONObject>(1);
+                runOnMainSync(()->runner.start(p,"",results::offer));
+                awaitUi(()->!runner.active(),"glTF console");
+                String output=ui.console.getText().toString();
+                check(output.contains("isolated uid=")&&output.contains(p==sample?"TinyGLTF round-trip OK":"GLB: 4380 vertices, 2252 triangles")
+                    &&results.element().optInt("exitCode",-1)==0,output);
+                Bundle progress=new Bundle();
+                progress.putString("console",output);
+                sendStatus(1,progress);
+            }
+        }finally{runOnMainSync(()->{runner.stop();a.finish();});}
+    }
+
+    private void verifySdkHeaders(Context ctx)throws Exception{
+        check("x86_64".equals(android.os.Build.SUPPORTED_ABIS[0])&&android.os.Build.MODEL.contains("sdk_gphone")
+            &&!new ChatGptAuth(ctx).signedIn(),"use the signed-out phone AVD");
+        var assets=ctx.getAssets();
+        check(StudioFunctions.guide(ctx.getPackageName()).contains("AppFunctions · "+ctx.getPackageName()+"\n"),"AppFunctions target package");
+        for(boolean remote:List.of(true,false)){
+            JSONObject catalog=StudioActions.catalog(remote);
+            for(String name:List.of("sdk_list","sdk_search","sdk_read"))
+                check(catalog.has(name)&&StudioActions.GUIDE.contains(name)&&SharePrompt.DIRECT.contains(name),"missing "+name);
+        }
+        for(String path:List.of("../main.cpp","/proc/self/maps","lib/x86_64/libvulkan.so","sdk.version",
+                "main.cpp","include/../SpatialPack.h","toolchain/studio_pause.c","assets/examples.tsv","")){
+            invalid(path,()->SdkHeaders.query(assets,Protocol.obj("action","sdk_read","path",path)));
+        }
+        var page=SdkHeaders.query(assets,Protocol.obj("action","sdk_list","path","c++/v1/"));
+        var next=SdkHeaders.query(assets,Protocol.obj("action","sdk_list","path","c++/v1/","offset",page.getInt("next")));
+        check(page.getInt("total")>48&&!page.getJSONArray("paths").getString(0).equals(next.getJSONArray("paths").getString(0)),"list page");
+        for(var entry:Map.of("vulkan/","vkCreateInstance(","openxr/openxr.h","xrCreateInstance(",
+                "c++/v1/vector","class vector","studio_input.hpp","target_fps(","studio_spatial.hpp","spatial_context(").entrySet()){
+            var hits=SdkHeaders.query(assets,Protocol.obj("action","sdk_search","path",entry.getKey(),"text",entry.getValue()));
+            var hit=hits.getJSONArray("matches").getJSONObject(0);
+            var text=SdkHeaders.query(assets,Protocol.obj("action","sdk_read","path",hit.getString("path"),
+                "line",hit.getInt("line"),"limit",160)).getString("text");
+            check(text.split("\n")[0].contains(entry.getValue()),"wrong line "+hit);
+            android.util.Log.i("StudioHeaders",hit.toString());
+        }
+        var query=Protocol.obj("action","sdk_search","text","typedef","path","openxr/openxr.h");
+        var hits=SdkHeaders.query(assets,query);
+        var hit=SdkHeaders.query(assets,query.put("offset",hits.getInt("next"))).getJSONArray("matches").getJSONObject(0);
+        var read=Protocol.obj("action","sdk_read","path",hit.getString("path"),"line",hit.getInt("line"),"limit",7);
+        var first=SdkHeaders.query(assets,read);
+        read.remove("line");
+        var rest=SdkHeaders.query(assets,read.put("offset",first.getInt("next")).put("limit",300));
+        check((first.getString("text")+rest.getString("text")).split("\n")[0].strip().equals(hit.getString("context")),"search / read page "+hit);
+        long start=android.os.SystemClock.elapsedRealtime();
+        check(SdkHeaders.query(assets,Protocol.obj("action","sdk_search","text","__studio_missing_symbol_98"))
+            .getJSONArray("matches").length()==0,"absent symbol");
+        android.util.Log.i("StudioHeaders","full scan ms="+(android.os.SystemClock.elapsedRealtime()-start));
+
+        var a=(StudioActivity)startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        Project[] before={null};
+        class Script implements StudioOperator.Planner {
+            volatile int step;
+            volatile boolean complete;
+            volatile Throwable failure;
+            public void completed(String answer){complete="verified".equals(answer);}
+            public String next(JSONObject packet,android.graphics.Bitmap frame)throws Exception{
+                try{
+                    var steps=packet.getJSONArray("steps");
+                    var result=steps.length()==0?new JSONObject():steps.getJSONObject(steps.length()-1).getJSONObject("result");
+                    check(!result.has("error"),"step "+step+" "+result.optString("error"));
+                    return switch(step++){
+                        case 0 -> Protocol.obj("action","sdk_list","path","spatialpack").toString();
+                        case 1 -> {
+                            check(result.getJSONArray("paths").toString().contains("SpatialPack.h"),"Spatial missing");
+                            yield Protocol.obj("action","sdk_search","path","SpatialPack.h","text","WindowContainerCreateArgs& setActivityClass(").toString();
+                        }
+                        case 2 -> {
+                            var found=result.getJSONArray("matches").getJSONObject(0);
+                            android.util.Log.i("StudioHeaders","Agent "+found);
+                            yield Protocol.obj("action","sdk_read","path",found.getString("path"),"line",found.getInt("line")).toString();
+                        }
+                        case 3 -> {
+                            String declaration=result.getString("text").split("\n")[0].strip();
+                            check(declaration.contains("setActivityClass(void* activityClass"),declaration);
+                            String method=declaration.substring(declaration.indexOf("& ")+2,declaration.indexOf('('));
+                            String code="#include <SpatialPackLoader.h>\n#include <type_traits>\n#include <cstdio>\n"+
+                                "using Args=spatialpack::WindowContainerCreateArgs;\n"+
+                                "static_assert(std::is_same_v<decltype(&Args::"+method+"), Args& (Args::*)(void*)>);\n"+
+                                "int main(){puts(\"SDK signature OK\");return 0;}\n";
+                            yield Protocol.obj("action","write","path","main.cpp","text",code,"then","run","capture",0).toString();
+                        }
+                        case 4 -> {
+                            check(result.getJSONObject("report").getInt("exitCode")==0&&result.getString("log").contains("SDK signature OK"),result.toString());
+                            yield Protocol.obj("action","done","message","verified").toString();
+                        }
+                        default -> throw new AssertionError("extra step");
+                    };
+                }catch(Throwable t){failure=t;throw new IOException("SDK check failed");}
+            }
+        }
+        var script=new Script();
+        try{
+            awaitUi(a::foreground,"foreground");
+            runOnMainSync(()->{
+                before[0]=a.current().copy();
+                a.loadDraft(new Project("HeaderCheck","cpp",Map.of("main.cpp","int main() { return 0; }\n")));
+                a.operator.begin("检查 SDK",new StudioOperator.Grant(false,false),script,null);
+            });
+            awaitUi(()->!a.operator.active(),"header agent");
+            if(script.failure!=null)throw new AssertionError("SDK step "+script.step,script.failure);
+            check(script.complete,"did not complete at step "+script.step);
+        }finally{
+            runOnMainSync(()->{
+                a.operator.interrupt("test complete");
+                if(before[0]!=null){a.loadDraft(before[0]);a.persist();}
+                a.finish();
+            });
+        }
+    }
+
+    // Run the shipped catalog copies on a stock Android AVD, with real package
+    // discovery. A successful link alone doesn't exercise the Android linker.
+    private void verifySpatialPhone(Context ctx,boolean loaderOnly)throws Exception{
+        check(ctx.getPackageName().equals("dev.vklab.lab.spatial")&&
+            "x86_64".equals(android.os.Build.SUPPORTED_ABIS[0]),"use a disposable phone AVD with the preview APK");
+        var a=(StudioActivity)startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        var ui=(StudioUi)field(a,"ui");
+        var runner=(DeviceRunner)field(a,"deviceRunner");
+        Project[] original={null};
+        try{
+            awaitUi(a::foreground,"phone editor");
+            check(!ui.spatialAvailable&&!ui.xrAvailable,"requires a phone without Spatial or OpenXR");
+            if(loaderOnly){
+                // Separate probe: supply a real JNI context despite the missing
+                // runtime. Don't change the catalog test's discovery result.
+                var available=StudioUi.class.getDeclaredField("spatialAvailable");
+                available.setAccessible(true);
+                available.setBoolean(ui,true);
+                var probe=new Project("Loader probe","cpp",Map.of("main.cpp","""
+                    #include <studio_spatial.hpp>
+                    #include <SpatialPackLoader.h>
+                    #include <cstdio>
+                    int main(){
+                        auto* host = studio::spatial_context();
+                        if (!host) return 4;
+                        bool ok = spatialpack::SpatialPackLoader::load(host->env,host->application);
+                        bool pending = host->env->ExceptionCheck();
+                        printf("SpatialPackLoader::load returned %d, pending JNI exception=%d\\n", int(ok), int(pending));
+                        return pending ? 2 : ok ? 3 : 0;
+                    }
+                    """)).check();
+                var results=new ArrayBlockingQueue<JSONObject>(1);
+                runOnMainSync(()->runner.start(probe,"",results::offer));
+                awaitUi(()->!runner.active(),"loader probe complete");
+                String log=ui.console.getText().toString();
+                Bundle progress=new Bundle();progress.putString("loaderProbe",log);sendStatus(1,progress);
+                check(log.contains("returned 0, pending JNI exception=0")&&results.element().optInt("exitCode",-1)==0,log);
+                return;
+            }
+            runOnMainSync(()->original[0]=a.current().copy());
+            int tested=0;
+            for(String row:Project.asset(ctx,"examples.tsv").split("\n")){
+                String[] cols=row.split("\t");
+                String id=cols[1];
+                if(!id.startsWith("spatial"))continue;
+                Project p=Project.sample(ctx,"ondevice/"+id,cols[0]).check();
+                runOnMainSync(()->{a.loadDraft(p);a.runCurrent();});
+                clickButton("信任并运行");
+                awaitUi(()->(!runner.active()&&a.report().has("exitCode"))||
+                    ui.console.getText().toString().contains("vkQueuePresentKHR=0"),id+" launch");
+                String log=ui.console.getText().toString();
+                Bundle progress=new Bundle();progress.putString(id,log);sendStatus(1,progress);
+                check(log.contains("LLD exit=0")&&!log.contains("Spatial session started"),log);
+                if(id.equals("spatial")){
+                    check(!runner.active()&&a.report().optInt("exitCode",-1)==0&&
+                        log.contains("isolated uid=")&&log.contains("已跳过空间容器"),log);
+                }else{
+                    check(log.contains("Spatial unavailable. Vulkan continues.")&&log.contains("vkQueuePresentKHR=0"),log);
+                    if(id.equals("spatial_xr")){
+                        runOnMainSync(ui.vr::performClick);
+                        press("知道了");
+                    }
+                    Thread.sleep(5000);
+                    runOnMainSync(()->check(runner.running()&&!runner.paused()&&!runner.inXr(),id+" lost preview"));
+                    saveScreen(a,ctx.getCacheDir(),id+"-viewport");
+                }
+                uiScreen(id+"-phone");
+                runOnMainSync(a::stopButton);
+                tested++;
+            }
+            check(tested==3,"expected three Spatial samples");
+        }finally{
+            runOnMainSync(()->{
+                runner.stop();
+                if(original[0]!=null){a.loadDraft(original[0]);a.persist();}
+                a.finish();
+            });
+        }
+    }
+
+    private void verifySpatial(Context ctx, String mode)throws Exception{
+        check(!new ChatGptAuth(ctx).signedIn(),"requires signed-out test device");
+        if(mode.startsWith("spatial-phone")){verifySpatialPhone(ctx,mode.equals("spatial-phone-loader"));return;}
+        if(mode.equals("spatial-ui")||mode.equals("spatial-xr")){verifyGalleryGraphics(ctx,mode.equals("spatial-xr"));return;}
+        if(Set.of("spatial-console","spatial-mixed","spatial-vr","spatial-fallback").contains(mode)){
+            verifySpatialContext(ctx,mode);
+            return;
+        }
+        boolean single=mode.equals("spatial-single");
+        boolean close=mode.equals("spatial-close");
+        int expected=single?1:2;
+        Project sample=Project.sample(ctx,"ondevice/spatial","Gallery").check();
+        check(sample.spatial()&&!sample.vr()&&!sample.graphics(),"independent spatial entry");
+        check(Project.read(sample.archive()).id().equals(sample.id()),"Spatial ZIP");
+        if(close){
+            // Finish only the first Android host. Its sibling must keep presenting.
+            sample.files.compute("gallery.hpp",(k,v)->v.replace("if (!alive) break;", """
+                static bool sent = false;
+                if (!sent && ready == 2) {
+                    sent = true;
+                    auto first = activities.at(volumes[0].id);
+                    auto finish = env->GetMethodID(host->activity_class, "finish", "()V");
+                    env->CallVoidMethod(first, finish);
+                }
+                if (sent && !volumes[0].window && ready == 1 && volumes[1].bound) {
+                    puts("Rhea survived");
+                    break;
+                }
+                if (!alive) break;
+                """));
+        }
+        var info=ctx.getPackageManager().getActivityInfo(new ComponentName(ctx,SpatialContainerActivity.class),
+                android.content.pm.PackageManager.GET_META_DATA);
+        check(!info.exported&&info.processName.equals(ctx.getPackageName()+":spatial")&&
+                "2d".equals(info.metaData.getString("pvr.app.type")),"spatial host declaration");
+        if(mode.equals("spatial-sdk")){
+            var console=new Project("Includes","cpp",Map.of("main.cpp","""
+                #include <studio_spatial.hpp>
+                #include <SpatialPackLoader.h>
+                int main(){return 0;}
+                """)).check();
+            check(!console.spatial(),"include only");
+            var elf=new LocalClang(ctx).build(console,s->android.util.Log.i("QA",s));
+            check(ElfEntry.read(elf).equals(Set.of(ElfEntry.Entry.CONSOLE)),"console isolation");
+            check(!new String(java.nio.file.Files.readAllBytes(elf.toPath()),
+                java.nio.charset.StandardCharsets.ISO_8859_1).contains("libspatial_pack_loader.so"),"unused loader");
+            var raw=new Project("Direct","cpp",Map.of("main.cpp","""
+                #include <studio_spatial.hpp>
+                #include <SpatialPackLoader.h>
+                extern "C" int studio_spatial_main(const StudioSpatialContext* host) {
+                    return spatialpack::SpatialPackLoader::load(host->env, host->application) ? 0 : 1;
+                }
+                """)).check();
+            elf=new LocalClang(ctx).build(raw,s->android.util.Log.i("QA",s));
+            check(ElfEntry.read(elf).equals(Set.of(ElfEntry.Entry.SPATIAL)),"direct Spatial entry");
+            check(new String(java.nio.file.Files.readAllBytes(elf.toPath()),
+                java.nio.charset.StandardCharsets.ISO_8859_1).contains("libspatial_pack_loader.so"),"missing loader");
+            return;
+        }
+        var a=(StudioActivity)startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        var ui=(StudioUi)field(a,"ui");
+        var runner=(DeviceRunner)field(a,"deviceRunner");
+        try{
+            awaitUi(a::foreground,"editor foreground");
+            // On a fresh side-by-side preview also exercise the catalog copy/restore
+            // path. Never replace an edited draft or a regular Studio workspace.
+            if(mode.equals("spatial")&&ctx.getPackageName().equals("dev.vklab.lab.spatial")){
+                var examples=(Examples)field(a,"examples");
+                runOnMainSync(()->{
+                    Project initial=examples.firstCopy();
+                    if(a.current().name.equals(initial.name)&&a.current().id().equals(initial.id())){
+                        a.example("ondevice/spatial","PICO Spatial · 1 控制台","");
+                        check(a.current().id().equals(sample.id()),"editable catalog copy");
+                    }
+                });
+            }
+            var results=new ArrayBlockingQueue<JSONObject>(1);
+            String input=single?"volume":mode.equals("spatial")?"":"two";
+            runOnMainSync(()->runner.start(sample,input,results::offer));
+            awaitUi(()->!runner.active()||(!close&&ui.console.getText().toString().contains("Spatial presenting "+expected)),"Spatial run");
+            String log=ui.console.getText().toString();
+            android.util.Log.i("QA",log);
+            check(log.contains("LLD exit=0")&&log.contains("spatial uid="),log);
+            check(log.contains("Spatial requested Stage Rhea")==mode.equals("spatial"),log);
+            if(close){
+                check(log.contains("Rhea survived")&&results.element().optInt("exitCode",-1)==0,log);
+            }else{
+                var ids=new HashSet<String>();
+                var names=new HashSet<String>();
+                var matches=java.util.regex.Pattern.compile("Spatial bound (\\w+) id=(\\d+)").matcher(log);
+                while(matches.find()){names.add(matches.group(1));ids.add(matches.group(2));}
+                check(runner.running()&&ids.size()==expected&&names.equals(single?Set.of("Dawn"):Set.of("Dawn","Rhea"))&&
+                    log.contains("Spatial presenting "+expected),log);
+                var progress=new Bundle();
+                progress.putString("containers",log);
+                sendStatus(1,progress);
+                if(single){
+                    runOnMainSync(runner::toggle);
+                    awaitUi(runner::paused,"pause Spatial");
+                    runOnMainSync(runner::toggle);
+                    awaitUi(()->!runner.paused(),"resume Spatial");
+                }
+                Thread.sleep(4000);
+                runOnMainSync(()->check(runner.running()&&!runner.paused(),"spatial session exited or paused early"));
+            }
+        }finally{
+            runOnMainSync(()->{runner.stop();a.finish();});
+        }
     }
 
     private void verifyAudio(Context ctx)throws Exception{
@@ -1631,7 +2170,7 @@ public final class StudioAiChecks extends Instrumentation {
         StudioActivity a=(StudioActivity)startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         waitForIdleSync();
         StudioUi ui=(StudioUi)field(a,"ui");
-        var grant=new StudioOperator.Grant(false,false,false);
+        var grant=new StudioOperator.Grant(false,false);
         var failure=new java.util.concurrent.atomic.AtomicReference<Throwable>();
         String[] original=new String[1];
         class Script implements StudioOperator.Planner{
@@ -1927,7 +2466,7 @@ public final class StudioAiChecks extends Instrumentation {
             });
             waitForIdleSync();
             check(zip.getHits()==1&&replace.getHits()==1,"picker MIME");
-            runOnMainSync(()->a.operator.begin("覆盖测试存档",new StudioOperator.Grant(false,false,true),(packet,frame)->{
+            runOnMainSync(()->a.operator.begin("覆盖测试存档",new StudioOperator.Grant(false,true),(packet,frame)->{
                 return switch(script.getAndIncrement()){
                     case 0 -> Protocol.obj("action","edit","path","main.cpp","old","spin = -0.32f","text","spin = -0.8f").toString();
                     case 1 -> Protocol.obj("action","overwrite").toString();
@@ -2711,7 +3250,10 @@ public final class StudioAiChecks extends Instrumentation {
             }
             boolean ok=output[0].contains("LLD exit=0")&&
                 (p.graphics()?presented[0]&&visible:done[0]&&a.report().optInt("exitCode",-1)==0);
+            if(id.equals("spatial"))ok=ok&&
+                output[0].contains("已跳过空间容器");
             if(id.equals("glb"))ok&=output[0].contains("GLB: 4380 vertices, 2252 triangles");
+            if(id.equals("gltf"))ok&=output[0].contains("TinyGLTF round-trip OK");
             if(tree)ok&=output[0].contains("TREE answer=42 GLB=glTF bytes=48 sum=3067");
             if(id.equals("hello"))runOnMainSync(()->{
                 check(a.hasLog(),"missing output");

@@ -4,7 +4,15 @@ Vulkan Studio 0.17.1-preview 使用常规版包名 `dev.vklab.lab`，可从同�
 
 「内置 AI」提供 Agent 和对话两种模式。同一栏的「分享导入」可直接手动交换文件与文字。「外置 AI」下的「MCP」让本机、电脑或另一部手机上的 Agent 连接 Studio。「AppFunctions」显示系统调用能力和参数。详见[使用说明](../README.md#ai-和工程交换)。
 
-MCP 在初始化响应的 `instructions` 里附一次简短的通用开发说明。是否提供给模型由客户端决定。说明不含需求、工程名或源码。允许读取后，可用 `inspect` 的 `request` 主题按需读取需求和开发参考。工具可按需组合，直接操作工程时无需返回分享用的 JSON 文件。
+各入口使用同一段环境简介，说明 Android 设备上的 C++17 编译运行、日志、截图、SDK 头文件和渲染方式。可直接包含 `<tiny_gltf_v3.h>`，用 TinyGLTF 3.0.1 在内存中读写 glTF 和 GLB。装有 PICO Spatial SDK 时可从空白 `main.cpp` 创建空间容器，由系统渲染。开发者可按需组合 Vulkan 平面渲染与 OpenXR。可操作范围由当前入口和授权决定。
+
+| 入口 | AI 收到的环境信息 |
+|---|---|
+| 内置 Agent | 从首轮开始，每次请求都带环境简介和当前工程、活动文件、运行状态、VR 和 Spatial 可用性。 |
+| 内置对话预览 | 每轮带简介。勾选当前代码时附上发送时的工程状态。追问未应用的预览时沿用预览内容。对话预览没有操作工具。 |
+| MCP | 初始化的 `instructions` 含通用简介和工具用法。客户端决定是否转交模型。配对前不含工程或设备状态。授权读取后用 `inspect` 的 `request` 取需求、开发参考和状态，或用 `status` 查当前状态。 |
+| 分享导入 | 纯文本、图文、创作包开发规范、ZIP 的 README 和复制引导语都含简介。按勾选项附上工程、日志和图片。 |
+| AppFunctions | 复制接口说明时带简介。任意成功调用的 JSON 返回值含 `environment`。授权后调用 `state` 可读当前状态。 |
 
 内置 AI 在手机上执行，访问模型时需要联网，无需电脑。
 
@@ -48,11 +56,15 @@ Claude、Gemini 和 DeepSeek 支持内置 Agent 与对话预览。本版为实�
 图形工程在「工程」「示例」「代码」「AI」四页共用同一个视口。竖屏时上方看画面、下方切页。横屏宽度充足时左侧看画面、右侧切页。点「收起」可以给当前页面腾出空间，切页后保持收起，点「展开」即可恢复。也可以让 AI 收起或展开视口。运行中的程序收起后会暂停，点播放按钮继续。
 
 1. 启动后进入「AI」。选择 Agent 并登录 ChatGPT 或配置当前提供方，输入指令或点麦克风，核对文字后点发送箭头。
-2. 阅读本轮授权，按需勾选访问其他工程或语音朗读，点「允许执行」。对话中会显示进度、实时回复和运行结果。
+2. 阅读本轮授权，按需勾选访问其他工程，点「允许执行」。对话中会显示进度、实时回复和运行结果。
 3. 切到「代码」继续编辑、看预览或浏览其他页面。状态条显示当前步骤和时间，点它可以回到对话。触摸和系统返回键不会取消任务。要结束任务，清空输入框后点右下角的停止键。已发出的网络请求可能已经计入用量。
 4. 随时在同一输入框追问或补充，例如「现在改到哪了？」「再快一倍，别动背景」。已执行的操作保留。模型还在回复时，应用会等这次回复结束，丢弃其中待执行的动作，连同补充重新请求。编译或试跑中的补充在下一步处理。多条补充按发送顺序合并。
 5. AI 需要你做选择时，会在对话中提问。点一个选项即可发送，也可以自己输入或口述回答。等待时不会继续发模型请求，同一任务的授权和计时仍然有效。
 6. 人和 AI 共用草稿与运行窗口。手动修改会同步给 AI，涉及同一文件的写入需要先重读。改动仍可能冲突。AI 修改后若工作区没有再变动，可点「还原草稿」回到本轮修改前或最近同步到的手动版本。另存的工程会保留。
+
+点「内置 AI」顶部最右侧的扬声器即可开关自动播报，默认关闭，重启后保留设置。对话和 Agent 共用这个设置。开启后，应用在前台收到完整答复时会自动朗读，跳过流式片段、中间步骤、工具调用和日志。打开历史记录或重新查看预览时不会自动朗读。
+
+每条回复下方都有单独的朗读按钮，关闭自动播报时也可使用。再点一次停止，点另一条则切换到那条回复。应用切到后台时停止朗读。
 
 可以先试两条指令。
 
@@ -198,6 +210,36 @@ offset 是从零开始的 Long，value 为 Long，其余为字符串。编辑的
 
 配对后可以让 Codex 先用 pairing 显示核对码。允许读取后，请它用 inspect 的 actions 和 schema 查询所需的操作，再授权执行。比如“读取当前工程，用新的副本修改三角形颜色，编译并给我看运行截图”。出现后台提示时先回到 Studio，再让 Codex 查询状态，避免重复提交编辑。
 
+### 查阅 SDK 头文件
+
+内置 Agent 和获得操作授权的 MCP 客户端可以查阅当前安装包里的 C/C++、Android NDK、Vulkan、OpenXR、TinyGLTF 和 Studio 头文件。带 PICO Spatial SDK 的版本也能查到 `SpatialPack.h` 等文件。头文件存在仅表示能查阅编译接口，设备是否有相应运行时仍需单独检测。
+
+三个动作都是只读的。内置 Agent 查询时会将命中结果发给所选模型，MCP 会将结果交给调用方。查询范围限于打包的头文件，不包括工程文件、设备存储中的其他目录或二进制库。对话预览和导出的 AI 创作包没有这些工具。
+
+| 动作 | 用法 |
+|---|---|
+| `sdk_list([path],[offset])` | 按路径片段筛选，忽略大小写，每页最多 48 个路径。可用 `vector` 查找没有扩展名的 C++ 标准库头文件。 |
+| `sdk_search(text,[path],[offset])` | 按单行原文查找，区分大小写。可限定一个文件或以 `/` 结尾的目录，如 `vulkan/`。每页最多 8 行，返回路径、行号和命中片段。 |
+| `sdk_read(path,[line],[offset],[limit])` | 用返回的完整路径读取，行号从 1 起。每次默认读取 1800 个 UTF-16 代码单元，最多 8000 个。 |
+
+例如在 MCP 中依次调用 `operate`，先定位头文件，再找方法声明。
+
+```json
+{"command":{"action":"sdk_list","path":"SpatialPack"}}
+```
+
+```json
+{"command":{"action":"sdk_search","path":"SpatialPack.h","text":"WindowContainerCreateArgs& setActivityClass("}}
+```
+
+将命中的 `path` 和 `line` 交给 `sdk_read`。以下行号对应本次测试使用的 SDK。切换版本后以实际结果为准。
+
+```json
+{"command":{"action":"sdk_read","path":"SpatialPack.h","line":57165,"limit":400}}
+```
+
+如果返回了 `next`，续页时保留原查询条件，把 `next` 填入 `offset` 并移除 `line`。三个动作的偏移分别按路径数、命中行数、UTF-16 代码单元计。
+
 ### 操作参考
 
 每条指令都带 `action`。参数放在同一层，方括号表示可省略。MCP 的 operate 工具接收 command 对象。
@@ -207,6 +249,7 @@ offset 是从零开始的 Long，value 为 Long，其余为字符串。编辑的
 | 状态和设备 | `state`、`capabilities`、`help` |
 | 创建或切换 | `new(name)`、`sample(sample,[name])`、`projects`、`open(name)`、`save([name])`。示例 ID 在 state 的 samples 中。访问其他存档需单独勾选。 |
 | 查阅 | `list([offset])`、`read(path,[offset])`、`find(text)`、`stat(path)`、`select(path,[line])`。read 以 UTF-16 偏移分页，续读使用 next。 |
+| [SDK 头文件](#查阅-sdk-头文件) | `sdk_list`、`sdk_search`、`sdk_read` |
 | 修改 | `write(path,text)`、`edit(path,old,text)`、`mkdir(path)`、`move(path,to)`、`remove(path)`。edit 要求唯一原文。禁止移动或删除 main.cpp，目录只能空删。 |
 | 运行 | `stdin(text)`、`run`、`play`、`log`、`clear`、`stop`、`fps(value)`。外部 run 和 play 发起编译后立即返回，轮询 state 查看 building、running，读取 log 查看具体结果。 |
 | 预览 | 外部客户端用 `pause`、`resume`、`vr`、`tap(x,y,[endX,endY])`，另用 screenshot 工具取图。左上角为 0,0，右下角为 1000,1000。内置试跑可给 run 附带同样的坐标与 waitMs。 |
@@ -246,6 +289,8 @@ adb -s emulator-5566 shell am instrument -w -e exercise mcp-idle dev.vklab.lab.t
 # 以下测试需要 Python mcp SDK 和 httpx
 python -X utf8 -B tools/test_wifi_device.py --native
 python -X utf8 -B tools/test_wifi_device.py --phone
+# 可选。使用专用模拟器的离线系统语音，检查超过单次朗读长度的回复能否分段完成。
+adb -s emulator-5566 shell am instrument -w -e exercise speech dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
 ```
 
 第一项以预设模型回复验证编译修复、输入输出、提问、连续触摸、暂停恢复、上下文、存档确认、标签、资源替换和导出。第二项使用合成登录和内存 HTTPS，通过正式界面发出任务，验证模式和提供方菜单、两种审批、发送与停止切换、流式回复、并行编辑、中途追加、文字回答、新对话、历史和取消。第三项验证对话模式的手动应用、后台传输和恢复。第四项比对保存基准、草稿重开和横竖屏切换。后续分别验证本机协议、平台 AppFunctionManager 和 Wi-Fi 直连。模拟器只允许向宿主主动连接，测试 APK 用两端 TCP 转发原始 TLS 字节，主机只替换套接字路由。Wi-Fi 测试中 ADB 仅安装和控制专用模拟器，不传配对数据或工程请求。局域网另一部手机的测试由电脑上的 SDK 模拟客户端。ADB 自动配对和旧版回环测试单独使用端口转发。线上模型、真实语音服务和头显体验需要分别验证。

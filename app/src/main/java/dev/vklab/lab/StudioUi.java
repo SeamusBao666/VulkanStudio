@@ -33,7 +33,7 @@ final class StudioUi {
     enum VrState { IDLE, ENTERING, ACTIVE, LEAVING }
     private VrState vrState=VrState.IDLE;
     private boolean compiling;
-    final boolean xrAvailable;
+    final boolean xrAvailable,spatialAvailable;
     private final TextView save,fullStop,brand,rate,fullRate;
     boolean consolePage,collapsed;
     private boolean error;
@@ -53,6 +53,7 @@ final class StudioUi {
     StudioUi(StudioActivity host){
         a=host;
         xrAvailable=XrRunActivity.available(a);
+        spatialAvailable=SpatialContainerActivity.available(a);
         root=new FrameLayout(a);
         main=box(true,BG);
         root.addView(main,new FrameLayout.LayoutParams(match,match));
@@ -596,7 +597,7 @@ final class StudioUi {
         error=false;
         idle.setVisibility(graphics?View.VISIBLE:View.GONE);
         idle.setText(p.vr()?"点运行预览  ·  用头显体验 VR":"点运行  ·  本机离线编译");
-        heading.setText(p.xr()?"OpenXR":p.onDevice()?"C++17":"旧版源码");
+        heading.setText(p.spatial()?"Spatial":p.xr()?"OpenXR":p.onDevice()?"C++17":"旧版源码");
         device.setTextColor(MINT);device.setText("");
         console.setText("");
         collapsed=!graphics;
@@ -918,6 +919,16 @@ final class StudioUi {
                         if(i==0)p.moveTo(x,y);else p.lineTo(x,y);
                     }
                     p.close();c.drawPath(p,ink);c.drawCircle(12,12,3.3f,ink);
+                }
+                case "speaker","muted" -> {
+                    p.moveTo(3,9);p.lineTo(7,9);p.lineTo(12,5);p.lineTo(12,19);
+                    p.lineTo(7,15);p.lineTo(3,15);p.close();c.drawPath(p,ink);
+                    if(type.equals("speaker")){
+                        c.drawArc(9,7,18,17,-48,96,false,ink);
+                        c.drawArc(5,3,22,21,-48,96,false,ink);
+                    }else{
+                        c.drawLine(16,10,21,15,ink);c.drawLine(16,15,21,10,ink);
+                    }
                 }
                 case "mic" -> {
                     c.drawRoundRect(9,2,15,15,3,3,ink);c.drawArc(5,5,19,19,0,180,false,ink);

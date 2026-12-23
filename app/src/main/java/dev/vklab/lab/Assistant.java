@@ -180,7 +180,7 @@ final class Assistant {
     private JSONObject project(){Project p=a.current();return p.needsZip()?p.context(true):p.shareData();}
     private JSONObject request(){
         return obj("requestId",session.requestId,"prompt",session.prompt,"mode","cpp","projectName",a.current().name,
-            "language","C++17","api",SharePrompt.DIRECT);
+            "language","C++17","api",SharePrompt.DIRECT,"state",a.status());
     }
     // A random marker lets us remove only our own invitation. Never read the user's clipboard text.
     private static final String CLIP_ID="dev.vklab.lab.invitation";
@@ -356,7 +356,7 @@ final class Assistant {
             }
             boolean execute=button==AlertDialog.BUTTON_POSITIVE;
             session.verified=true;
-            if(execute&&!a.operator.startExternal(new StudioOperator.Grant(library.isChecked(),false,mode==Approval.MANUAL))){
+            if(execute&&!a.operator.startExternal(new StudioOperator.Grant(library.isChecked(),mode==Approval.MANUAL))){
                 session.verified=false;pair();return;
             }
             clearInvitation();ui.indicator.setText(R.string.mcp_status);

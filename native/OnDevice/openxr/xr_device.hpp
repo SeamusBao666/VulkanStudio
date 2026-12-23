@@ -54,10 +54,12 @@ struct XrDevice {
             if(!found){printf("Missing %s\n",name); throw 1;}
         }
         // 只启用运行时公布的标准可选扩展，不假设设备支持手部追踪。
+#if !__has_include("pico_volume.hpp")
         for(const auto& p:props)if(!strcmp(p.extensionName,XR_EXT_HAND_TRACKING_EXTENSION_NAME)){
             extensions.push_back(XR_EXT_HAND_TRACKING_EXTENSION_NAME);
             break;
         }
+#endif
         XrInstanceCreateInfoAndroidKHR android{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR};
         android.applicationVM=vm;
         android.applicationActivity=activity;

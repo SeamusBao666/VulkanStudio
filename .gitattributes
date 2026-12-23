@@ -2,3 +2,5 @@
 *.jar binary
 *.bat text eol=crlf
 licenses/*.txt -whitespace
+# Keep the upstream generated header byte-identical to the distribution.
+native/Spatial/include/SpatialPack.h -text -whitespace

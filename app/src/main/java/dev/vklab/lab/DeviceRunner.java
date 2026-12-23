@@ -273,7 +273,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
     private final class Task implements ServiceConnection, DisplayManager.DisplayListener {
         final Project p;
         final String runId=UUID.randomUUID().toString();
-        boolean events;
+        boolean events, eventsOnly, spatial;
         boolean graphics;
         android.app.AlertDialog permission;
         final byte[] input;
@@ -417,21 +417,30 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                 var entries=ElfEntry.read(elf);
                 boolean window=entries.contains(ElfEntry.Entry.WINDOW);
                 boolean callbacks=entries.contains(ElfEntry.Entry.VR)||entries.contains(ElfEntry.Entry.LEGACY_XR);
-                // A console entry always keeps its isolated UID. Only a window or
-                // a callback-only project may bind the trusted graphics service.
-                boolean eventOnly=callbacks&&!window&&!entries.contains(ElfEntry.Entry.CONSOLE);
+                // A secondary entry never selects the service for an existing main.
+                // A linked spatial_context() request opts in independently of entry.
+                boolean standalone=!window&&!entries.contains(ElfEntry.Entry.CONSOLE);
+                boolean spatialOnly=standalone&&entries.contains(ElfEntry.Entry.SPATIAL);
+                boolean eventOnly=standalone&&callbacks&&!spatialOnly;
                 main.post(() -> {
                     if (current != this) return;
                     program = elf;
+                    spatial=ui.spatialAvailable&&(spatialOnly||entries.contains(ElfEntry.Entry.SPATIAL_CONTEXT));
+                    eventsOnly=eventOnly;
                     compiled = SystemClock.elapsedRealtime();
+                    if(spatialOnly&&!spatial){
+                        ui.note("此设备没有可用的 PICO Spatial 运行时，已跳过空间容器。",MUTED);
+                        finish(0,null);
+                        return;
+                    }
                     if(eventOnly&&!ui.xrAvailable){
                         finish(126,"编译成功。此工程仅提供 VR 回调，请在支持 OpenXR 的头显上运行。");
                         return;
                     }
-                    events=eventOnly||window&&(callbacks||entries.contains(ElfEntry.Entry.VR_CONTEXT));
-                    if ((window && !graphics) || (eventOnly && !p.vr() && !graphics)) {
-                        permission = StudioControls.dialog(host,StudioControls.RISK).setTitle("发现图形或 VR 入口")
-                            .setMessage("图形进程拥有本应用的文件和网络权限。仅继续运行你信任的代码。")
+                    events=eventOnly||(window||spatial)&&(callbacks||entries.contains(ElfEntry.Entry.VR_CONTEXT));
+                    if ((window && !graphics) || (eventOnly && !p.vr() && !graphics) || (spatial && !p.spatial())) {
+                        permission = StudioControls.dialog(host,StudioControls.RISK).setTitle("发现图形、空间或 VR 入口")
+                            .setMessage("图形或空间进程拥有本应用的文件和网络权限。仅继续运行你信任的代码。")
                             .setNegativeButton("取消",(d,i)->finish(130,null))
                             .setOnCancelListener(d->finish(130,null))
                             .setPositiveButton("信任并运行",(d,i)->prepare(window)).show();
@@ -468,10 +477,11 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             if (current != this || bound || program == null || (graphics && !attached)) return;
             try {
                 int flags = Context.BIND_AUTO_CREATE;
-                bound = graphics || events
-                    ? host.bindService(new Intent(host, NativeRunService.Graphics.class), flags, host.getMainExecutor(), this)
-                    : host.bindIsolatedService(new Intent(host, NativeRunService.class), flags,
-                        "run" + UUID.randomUUID().toString().replace("-", ""), host.getMainExecutor(), this);
+                if(graphics||events||spatial){
+                    Class<?> service=graphics||events?NativeRunService.Graphics.class:NativeRunService.Spatial.class;
+                    bound=host.bindService(new Intent(host,service),flags,host.getMainExecutor(),this);
+                }else bound=host.bindIsolatedService(new Intent(host, NativeRunService.class), flags,
+                    "run" + UUID.randomUUID().toString().replace("-", ""), host.getMainExecutor(), this);
                 if (!bound) finish(126, "无法启动运行进程");
             } catch (RuntimeException e) { finish(126, e.toString()); }
         }
@@ -493,6 +503,8 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                     m.getData().putBoolean("monitor",editorVisible);
                 }
                 if(events)m.getData().putString("runId",runId);
+                if(eventsOnly)m.getData().putBoolean("eventsOnly",true);
+                if(spatial)m.getData().putBoolean("spatial",true);
                 if (graphics) {
                     sentRate=host.targetFps();
                     m.getData().putInt("targetFps",sentRate);
@@ -534,6 +546,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                     ui.device.setTextColor(MINT);
                     ui.report("运行中", "", MINT);
                     if(graphics)ui.idle.setVisibility(View.GONE);
+                    else if(spatial&&!eventsOnly)ui.idle.setText("Spatial · 运行中");
                     else if(events)ui.note(inXr()?"VR 回调已就绪":"VR 回调已就绪，点 VR 打开窗口。", MINT);
                     else ui.idle.setText("控制台 · 运行中");
                 }
@@ -603,7 +616,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             if (runner != null) {
                 try { runner.getBinder().unlinkToDeath(death, 0); } catch (RuntimeException ignored) {}
             }
-            // onUnbind terminates this one-shot process, even if main() is stuck.
+            // Spatial gets a bounded cleanup interval. All processes are single-use.
             if (bound) {
                 if(visit!=null && visit.activity!=null && (graphics||events) &&
                         !visit.cancelling && (code==130||code==0))visit.replacing=true;

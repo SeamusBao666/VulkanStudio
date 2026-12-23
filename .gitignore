@@ -15,3 +15,7 @@ app/src/main/assets/compiler/
 *.log
 
 /LOCAL-ENV.md
+/native/Spatial/*.aar
+/native/Spatial/*-header.zip
+/native/Spatial/symbols/
+/native/Spatial/public_loader.zip

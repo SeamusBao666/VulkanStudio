@@ -1,0 +1,227 @@
+#pragma once
+// Shared editable project source. All SDK calls run on the owning scene thread.
+#include <studio_spatial.hpp>
+#include <SpatialPackLoader.h>
+#include "studio_assets.hpp"
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <mutex>
+#include <functional>
+#include <unordered_map>
+#include <vector>
+
+namespace gallery {
+using namespace spatialpack;
+using Clock = std::chrono::steady_clock;
+
+struct Model {
+    const char* name;
+    const unsigned char* glb;
+    size_t bytes;
+    float scale, tilt;
+};
+// Android notifications and SDK callbacks can arrive in either order.
+// Only the entry thread calls the scene API, including during teardown.
+enum class Event { Foreground, Destroyed };
+std::mutex eventLock;
+std::vector<std::pair<AppFormId, Event>> events;
+void notify(AppFormId id, Event e) {
+    std::lock_guard<std::mutex> lock(eventLock);
+    events.emplace_back(id, e);
+}
+
+struct Display {
+    Model model;
+    AppForm* window;
+    std::function<void()> release;
+    Vector3f position;
+    Clock::time_point created = Clock::now();
+    AppFormId id{};
+    bool identified = false, bound = false;
+    SceneEntity root;
+};
+
+using Displays = std::vector<Display>;
+template<class T>
+bool track(Displays& items, AppScene* scene, T* form, Model model, Vector3f position = {0,0,0}) {
+    if (!form) return false;
+    items.push_back({model, form, [scene, form]{ scene->destroy(form); }, position});
+    return true;
+}
+
+struct Program {
+    std::vector<Model> models;
+    std::function<bool(AppScene*, Displays&, float)> update;
+    std::function<bool()> stopped = []{ return false; };
+    std::function<void()> cleanup;
+    float yaw = 0, pitch = 0;
+};
+
+bool attach(AppForm* window, SceneEntity entity) {
+    if (!window->containsEntity(entity) && !window->addEntity(entity)) return false;
+    if (!window->containsEntity(entity)) return false;
+    for (auto child = entity.getFirstChild(); child.isValid(); child = child.getNextSibling())
+        if (!attach(window, child)) return false;
+    return true;
+}
+
+bool show(AppScene* scene, Display& v, jobject activity) {
+    auto& m = v.model;
+    // GLB is self-contained. The SDK's format string for binary glTF is "gltf".
+    v.root = SceneEntity::loadFromMemoryNoExternalDependencies(scene, m.glb, m.bytes, "gltf");
+    if (!v.root.isValid()) {
+        fprintf(stderr, "GLB load failed: %s (%zu bytes)\n", m.name, m.bytes);
+        return false;
+    }
+    auto transform = v.root.getOrAddTransformComponent();
+    transform.setPosition(v.position);
+    transform.setScale({m.scale, m.scale, m.scale});
+    AppForm::bindEntity(activity, v.root.getEntityUUID());
+    v.bound = true;
+    v.root.getOrAddEnvironmentLightingSettingsComponent().setScale(2.2f);
+    if (!attach(v.window, v.root)) {
+        fprintf(stderr, "addEntity failed: %s\n", m.name);
+        return false;
+    }
+    printf("Spatial bound %s id=%llu bytes=%zu\n", m.name, (unsigned long long)v.id, m.bytes);
+    return true;
+}
+
+bool render(const StudioSpatialContext* host, Session* session, Program& program) {
+    auto* scene = session->getAppScene();
+    if (!scene) { fprintf(stderr, "getAppScene failed\n"); return false; }
+    WindowContainer::setOnForegroundCallback([](AppFormId id){ notify(id, Event::Foreground); });
+    WindowContainer::setOnDestroyCallback([](AppFormId id){ notify(id, Event::Destroyed); });
+    Displays volumes;
+    std::unordered_map<AppFormId, jobject> activities;
+    std::unordered_map<AppFormId, Event> states;
+    auto env = host->env;
+    auto close = [&](Display& v) {
+        if (!v.window) return;
+        auto it = activities.find(v.id);
+        if (v.bound && it != activities.end()) AppForm::unbindEntity(it->second);
+        if (v.root.isValid()) v.root.destroyRecursively();
+        v.release();
+        v.window = nullptr;
+        if (v.identified && it != activities.end()) {
+            env->DeleteGlobalRef(it->second);
+            activities.erase(it);
+        }
+    };
+    // 52 cm cube. Keep the editor's default container untouched.
+    const float factor = MeasureUtility::getPixelToMeterFactor();
+    bool ok = factor > 0;
+    if (!ok) fprintf(stderr, "Invalid pixel-to-meter factor\n");
+    const int side = ok ? int(.52f / factor) : 0;
+    Int3 size{side, side, side};
+    for (auto& m : program.models) {
+        if (!ok || host->stop_requested()) break;
+        WindowContainerCreateArgs args;
+        args.setAndroidApplicationContext(host->application)
+            .setActivityClass(host->activity_class).setName(m.name)
+            .setStyle(WindowContainerStyle::VOLUMETRIC)
+            .setSize(size).setMinSize(size).setMaxSize(size);
+        auto* window = scene->create(args);
+        if (!window) {
+            fprintf(stderr, "AppScene::create failed: %s\n", m.name);
+            ok = false;
+            break;
+        }
+        track(volumes, scene, window, m);
+        printf("Spatial requested %s (%d px)\n", m.name, side);
+    }
+    auto start = Clock::now();
+    int presented = 0;
+    while (ok && !host->stop_requested() && !program.stopped()) {
+        if (session->waitFrame(false) != SpatialResult::SUCCESS ||
+            session->beginFrame() != SpatialResult::SUCCESS) {
+            fprintf(stderr, "Spatial frame start failed\n");
+            ok = false;
+            break;
+        }
+        std::vector<std::pair<AppFormId, Event>> batch;
+        { std::lock_guard<std::mutex> lock(eventLock); batch.swap(events); }
+        for (auto [id, e] : batch) states[id] = e;
+        while (auto activity = host->poll_activity()) {
+            auto id = AppForm::getIdByActivityContext(activity);
+            auto& ref = activities[id];
+            if (ref) env->DeleteGlobalRef(ref);
+            ref = env->NewGlobalRef(activity);
+            env->DeleteLocalRef(activity);
+            printf("Spatial Activity id=%llu\n", (unsigned long long)id);
+        }
+        float t = std::chrono::duration<float>(Clock::now() - start).count();
+        int alive = 0, ready = 0;
+        for (auto& v : volumes) {
+            if (!v.window) continue;
+            if (!v.identified) v.identified = v.window->tryGetId(v.id);
+            if (v.identified && states.count(v.id) && states.at(v.id) == Event::Destroyed) {
+                close(v);
+                continue;
+            }
+            ++alive;
+            if (!v.bound && v.identified && states.count(v.id) && activities.count(v.id)) {
+                if (!show(scene, v, activities.at(v.id))) { ok = false; break; }
+            }
+            if (v.bound) {
+                ++ready;
+                // Keep the ring and both wings visible as the model turns.
+                float yaw = 25.f + program.yaw + 18.f * std::sin(.75f * t);
+                v.root.getOrAddTransformComponent().setRotation(Quaternionf::euler(v.model.tilt + program.pitch, yaw, 0));
+            } else if (Clock::now() - v.created > std::chrono::seconds(20)) {
+                fprintf(stderr, "Timed out: %s id=%llu foreground=%d activity=%d\n", v.model.name,
+                        (unsigned long long)v.id, int(states.count(v.id)), int(activities.count(v.id)));
+                ok = false;
+            }
+        }
+        if (session->endFrame() != SpatialResult::SUCCESS) {
+            fprintf(stderr, "Spatial endFrame failed\n");
+            ok = false;
+        }
+        if (ok && ready != presented) {
+            presented = ready;
+            printf("Spatial presenting %d\n", presented);
+        }
+        if (!alive) break;
+        if (ok && ready && program.update) ok = program.update(scene, volumes, t);
+    }
+    if (program.cleanup) program.cleanup();
+    WindowContainer::setOnForegroundCallback(nullptr);
+    WindowContainer::setOnDestroyCallback(nullptr);
+    for (auto& v : volumes) close(v);
+    for (auto [id, ref] : activities) env->DeleteGlobalRef(ref);
+    return ok;
+}
+
+int run(const StudioSpatialContext* host, Program& program) {
+    if (!host || !SpatialPackLoader::load(host->env, host->application)) {
+        puts("此设备没有可用的 PICO Spatial 运行时，已跳过空间容器。");
+        return 0;
+    }
+    auto* instance = SpatialInstance::createInstance();
+    if (!instance) { fprintf(stderr, "createInstance failed\n"); return 2; }
+    auto init = SpatialInstanceInitInfoBuilder::create();
+    init.setJavaEnv(host->env).setAndroidContext(host->application).setInstanceName("Vulkan Studio");
+    auto result = instance->initInstanceWithInfo(init.build());
+    Session* session = nullptr;
+    if (result == SpatialResult::SUCCESS) {
+        auto info = SpatialSessionCreateInfoBuilder::create();
+        info.setSessionName("Gallery");
+        result = instance->createSessionWithInfo(info.build(), &session);
+    }
+    bool ok = false;
+    if (session && result == SpatialResult::SUCCESS) {
+        result = session->beginSession();
+        if (result == SpatialResult::SUCCESS) {
+            puts("Spatial session started");
+            ok = render(host, session, program);
+            session->endSession();
+        }
+    }
+    if (result != SpatialResult::SUCCESS) fprintf(stderr, "Spatial init error %lld\n", (long long)result);
+    if (session) instance->destroySession(&session);
+    SpatialInstance::destroyInstance(instance);
+    return ok ? 0 : 3;
+}
+} // namespace gallery

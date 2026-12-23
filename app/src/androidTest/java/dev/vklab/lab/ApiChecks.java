@@ -102,6 +102,15 @@ final class ApiChecks {
         public void delta(String s){message.append(s);}
         public void usage(long in,long cached,long out){check(in==10&&cached==1&&out==6,"token accounting");usage++;}
     }
+    // Read what the model receives, independent of JSON escaping of slashes or Unicode.
+    private static String systemText(ApiVendor vendor,String payload)throws Exception{
+        var json=new JSONObject(payload);
+        return switch(vendor){
+            case CLAUDE -> json.getString("system");
+            case GEMINI -> json.getJSONObject("systemInstruction").getJSONArray("parts").getJSONObject(0).getString("text");
+            case DEEPSEEK -> json.getJSONArray("messages").getJSONObject(0).getString("content");
+        };
+    }
     private static void contract(ApiVendor vendor)throws Exception{
         vendor.configure(KEY+vendor.name());
         var url=new URL(vendor.url(vendor.ids.get(0)));
@@ -110,11 +119,12 @@ final class ApiChecks {
         Mock ok=new Mock(url,stream,false);
         ApiProvider provider=new ApiProvider(vendor,events,u->{check(u.toExternalForm().equals(url.toExternalForm()),"endpoint");return ok;});
         String catalog=StudioActions.catalog(false).toString();
-        Request request=provider.agentRequest("instructions","prompt","data:image/png;base64,AA==",Selection.AUTO,catalog,Approval.AUTO);
+        Request request=provider.agentRequest(StudioActions.GUIDE,"prompt","data:image/png;base64,AA==",Selection.AUTO,catalog,Approval.AUTO);
         check(request.nativeApproval()==null&&provider.supportedApprovals(Selection.AUTO).isEmpty(),"approval downgrade");
         check(new JSONObject(provider.complete(request)).getString("message").equals("离线完成"),"tool");
         check(events.posts==1&&events.usage==1&&!events.message.toString().contains("hidden"),"events");
         String payload=ok.sent.toString("UTF-8");
+        check(systemText(vendor,payload).startsWith(SharePrompt.INTRO)&&payload.contains("sdk_search"),"Agent environment "+vendor);
         check(!ok.getInstanceFollowRedirects()&&!payload.contains(KEY)&&!payload.contains("nativeApproval")&&
             payload.contains("studio_step")&&payload.contains("AA==")&&payload.contains("ask_user"),"wire isolation");
         String header=switch(vendor){case CLAUDE->"x-api-key";case GEMINI->"x-goog-api-key";case DEEPSEEK->"Authorization";};
@@ -122,7 +132,7 @@ final class ApiChecks {
         Mock preview=new Mock(url,wire(vendor,ANSWER,false),false);
         var chat=new StudioAi(o->new ApiProvider(vendor,o,u->preview),events);
         check(chat.ask("preview","",null,Selection.AUTO,new JSONArray()).message().equals("离线预览")&&
-            !new JSONObject(preview.sent.toString("UTF-8")).has("tools"),"preview");
+            !new JSONObject(preview.sent.toString("UTF-8")).has("tools")&&systemText(vendor,preview.sent.toString("UTF-8")).startsWith(SharePrompt.INTRO),"preview");
         for(int status:new int[]{302,401,403,429,503,200}){
             Mock error=new Mock(url,status==200?stream.substring(0,stream.lastIndexOf("data:")):KEY,false);
             error.status=status;int posts=events.posts;
@@ -219,13 +229,15 @@ final class ApiChecks {
             click("send");test.press("允许执行");
             test.awaitUi(()->posts.size()==1,"synthetic agent POST");
             check(posts.get(0).entered.await(3,TimeUnit.SECONDS),"waiting for first response");
+            String first=posts.get(0).sent.toString("UTF-8");
+            check(systemText(ApiVendor.CLAUDE,first).startsWith(SharePrompt.INTRO)&&first.contains("vrAvailable")&&first.contains("spatialAvailable"),"first Agent request");
             test.runOnMainSync(()->activity.startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
             test.awaitUi(()->!activity.foreground(),"background");
             posts.get(0).gate.countDown();Thread.sleep(750);
             check(activity.ratePreference()==60&&posts.size()==1,"background control");
             try(var in=new ParcelFileDescriptor.AutoCloseInputStream(test.getUiAutomation().executeShellCommand(
-                "am start -W -n dev.vklab.lab/dev.vklab.lab.StudioActivity"))){in.readAllBytes();}
+                "am start -W -n "+ctx.getPackageName()+"/dev.vklab.lab.StudioActivity"))){in.readAllBytes();}
             test.awaitUi(()->activity.foreground()&&!activity.operator.active(),"resume");
             check(activity.ratePreference()==30&&posts.size()==2&&posts.get(1).sent.toString("UTF-8").contains("resumed"),"resume packet");
             check(AiRequestService.DISK.submit(history::list).get().size()==1,"history");

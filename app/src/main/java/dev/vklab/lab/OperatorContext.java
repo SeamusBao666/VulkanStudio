@@ -8,7 +8,7 @@ import static dev.vklab.lab.StudioActions.clip;
 /** One task's model context. UI transcript and encrypted history have independent lifetimes. */
 final class OperatorContext {
     private static final Set<String> OBSERVATIONS=Set.of("read","find","list","stat","selection","input",
-        "state","samples","tools","help","log","projects","capabilities","recall");
+        "state","samples","tools","help","log","projects","capabilities","recall","sdk_list","sdk_search","sdk_read");
     private final List<JSONObject> steps=new ArrayList<>();
     private final Map<String,Integer> repeats=new HashMap<>();
     private final LinkedHashSet<String> changes=new LinkedHashSet<>();

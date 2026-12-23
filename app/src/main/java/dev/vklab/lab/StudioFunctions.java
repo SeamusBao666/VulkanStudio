@@ -15,12 +15,12 @@ import static android.app.appfunctions.AppFunctionException.*;
 /** Android 16 platform endpoint. No generic command forwarding or implicit grants. */
 public final class StudioFunctions extends AppFunctionService {
     static final String PREFIX="dev.vklab.lab.StudioFunctions#",STATE=PREFIX+"state";
-    static String guide(){
-        return "Android AppFunctions · dev.vklab.lab\n标识前缀 "+PREFIX+
+    static String guide(String packageName){
+        return SharePrompt.INTRO+"Android AppFunctions · "+packageName+"\n标识前缀 "+PREFIX+
             "\nstate() · listFiles([offset]) · readFile(path,[offset]) · diagnostics([offset]) · edit(path,old,text)"+
             "\n参数为字符串，offset 为从 0 开始的 Long。edit 仅替换唯一匹配，每段最多 1200 字符。"+
             "\nui(action,[target],[text],[value]) 先 ui_list，再按返回的 action 和 target 单次 ui_click、ui_long、ui_input(text)、ui_scroll(value 为 Long 1 或 -1)。"+
-            "返回 JSON 字符串。Studio 须在前台。按调用方和功能授权，可勾选合并授权四项读取，切后台或更换工程失效，手动模式另确认高风险操作。跨应用须获平台授权。";
+            "返回 JSON 字符串，environment 说明开发环境。仅可调用上述接口。Studio 须在前台。按调用方和功能授权，可勾选合并授权四项读取，切后台或更换工程失效，手动模式另确认高风险操作。跨应用须获平台授权。";
     }
     private static final Set<String> FUNCTIONS=Set.of(STATE,PREFIX+"listFiles",PREFIX+"readFile",PREFIX+"diagnostics",PREFIX+"edit",PREFIX+"ui");
     private static final Set<String> READS=Set.of(STATE,PREFIX+"listFiles",PREFIX+"readFile",PREFIX+"diagnostics");
@@ -56,7 +56,7 @@ public final class StudioFunctions extends AppFunctionService {
                     command.put("value",values[0]);
                 }
                 title="授权操作 Studio 界面？";
-                detail="可操作按钮和应用弹窗，包括编译运行和丢弃未保存内容。本次授权最多启动 5 次运行。图形程序可读写应用文件并联网。仅授权可信调用方。";
+                detail="可操作按钮和应用弹窗，包括编译运行和丢弃未保存内容。本次授权最多启动 5 次运行。图形和 Spatial 程序可读写应用文件并联网。仅授权可信调用方。";
             }
             case "readFile","edit" -> {
                 names.remove("path");
@@ -157,8 +157,11 @@ public final class StudioFunctions extends AppFunctionService {
                 }
                 try{
                     boolean access=ui&&allowed.getOrDefault(scope,library.isChecked());
+                    // AppFunctions has no initialize exchange. Any function can be the caller's first.
+                    var data=a.functionCall(call.action(),approved,scope,access);
+                    data.put("environment",SharePrompt.INTRO);
                     var result=new GenericDocument.Builder<>("","","studioState")
-                        .setPropertyString(ExecuteAppFunctionResponse.PROPERTY_RETURN_VALUE,a.functionCall(call.action(),approved,scope,access).toString()).build();
+                        .setPropertyString(ExecuteAppFunctionResponse.PROPERTY_RETURN_VALUE,data.toString()).build();
                     if(!once&&epoch==generation){
                         allowed.put(scope,access);
                         if(reads.isChecked())for(String id:READS)allowed.put(new Scope(caller,id),false);

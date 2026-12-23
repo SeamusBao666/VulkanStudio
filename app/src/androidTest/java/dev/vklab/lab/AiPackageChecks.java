@@ -36,6 +36,12 @@ final class AiPackageChecks {
         var jsonBytes=new ByteArrayOutputStream();
         blank.writeJson(jsonBytes);
         var json=new org.json.JSONObject(jsonBytes.toString(UTF_8));
+        for(String expected:List.of("Android","C++17","Vulkan","OpenXR","PICO Spatial","空白 C++","SDK 头文件",
+                "TinyGLTF","<tiny_gltf_v3.h>","glTF/GLB"))
+            check(SharePrompt.ENVIRONMENT.contains(expected),"missing environment detail "+expected);
+        for(String part:List.of(blank.copyText(),json.getString("开发规范"),new String(bare.get("开发规范.md"),UTF_8),
+                new String(bare.get("README.md"),UTF_8),ShareFormat.ZIP.caption(),ShareFormat.STUDIO.caption(),ShareFormat.JSON.caption()))
+            check(part.contains(SharePrompt.INTRO),"missing environment on AI export");
         check(prompt.equals(json.getString("prompt"))&&!json.has("project")&&!json.has("log")&&!json.has("screenshot"),"JSON opt-in");
         check(bare.keySet().equals(Set.of("创作需求.txt","开发规范.md","交付说明.md","README.md")),"no source, log or image");
         check(Arrays.equals(bare.get("创作需求.txt"),prompt.getBytes(UTF_8)),"verbatim request");

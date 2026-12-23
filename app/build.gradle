@@ -1,5 +1,22 @@
 apply plugin: 'com.android.application'
 
+// Only the five public release files from public_loader.zip. Never package symbols or a local AAR.
+def spatialDir = rootProject.file(findProperty('spatialSdkDir') ?: 'native/Spatial')
+def spatialHeaders = new File(spatialDir, 'include')
+def spatialLibs = new File(spatialDir, 'libs/release')
+def spatialEnabled = !hasProperty('withoutSpatial')
+if (spatialEnabled) {
+    def verify = { File f, String expected ->
+        if (!f.isFile() || java.security.MessageDigest.getInstance('SHA-256').digest(f.bytes).encodeHex().toString() != expected)
+            throw new GradleException("Missing or mismatched PICO Spatial SDK file: $f")
+    }
+    verify(new File(spatialHeaders, 'SpatialPack.h'), '9616a820c7709f74d52aaf4bfaec282ff0516bea01a7e92ada92315066327864')
+    verify(new File(spatialHeaders, 'SpatialPackLoader.h'), 'adcac188f562e5aa35cb197760ba15a058cc2e29fcd87e1e7f6b4fae67572393')
+    verify(new File(spatialHeaders, 'SpatialPackValidator.h'), 'c010b0728619e5becdb660ae450dfb816168b00a5ac7eb2e8a78f730a8eeae0d')
+    verify(new File(spatialLibs, 'arm64-v8a/libspatial_pack_loader.so'), '30f9dc811d37a2fd45b29c2a00b02de6d41f55f6497ade4ff402938bbef6d710')
+    verify(new File(spatialLibs, 'x86_64/libspatial_pack_loader.so'), '76528beec35c6438aeba134cb6f0ded719788fb1d6730e42d8d9ad84ab058812')
+}
+
 // Use the very same Loader AAR for the installed libraries and the on-device C API.
 configurations { openxrSdk }
 def xrLoader = project.hasProperty("openxrAar") ? files(project.property("openxrAar")) :
@@ -29,6 +46,12 @@ android {
     ndkVersion '27.2.12479018'
     defaultConfig {
         applicationId 'dev.vklab.lab'
+        // Allow testing on a headset without replacing an existing workspace.
+        if (project.hasProperty('spatialPreview')) {
+            if (!spatialEnabled) throw new GradleException('spatialPreview requires the PICO Spatial SDK')
+            applicationIdSuffix '.spatial'
+            manifestPlaceholders.studioLabel = 'Vulkan Studio Spatial'
+        } else manifestPlaceholders.studioLabel = '@string/app_name'
         minSdk 36
         targetSdk 36
         testInstrumentationRunner "dev.vklab.lab.StudioAiChecks"
@@ -48,14 +71,26 @@ android {
     }
     androidResources { noCompress += ['zip'] }
     sourceSets.main.jniLibs.srcDir(rootProject.file('native/Experiment/toolchain/jniLibs'))
+    if (spatialEnabled) sourceSets.main.jniLibs.srcDir(layout.buildDirectory.dir('generated/spatial'))
     packagingOptions {
         jniLibs {
             useLegacyPackaging true
-            keepDebugSymbols += ['**/libclang*.so', '**/liblld-tool.so', '**/libt*.so']
+            keepDebugSymbols += ['**/libclang*.so', '**/liblld-tool.so', '**/libt*.so', '**/libspatial_pack_loader.so']
         }
     }
     sourceSets.main.assets.setSrcDirs([layout.buildDirectory.dir('generated/device'), layout.buildDirectory.dir('generated/courses')])
     sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/lessons'))
+    sourceSets.androidTest.assets.srcDir(rootProject.file('samples/spatial'))
+}
+
+if (spatialEnabled) {
+    def loaders = tasks.register('copySpatialLoaders', Sync) {
+        from(spatialLibs) {
+            include 'arm64-v8a/libspatial_pack_loader.so', 'x86_64/libspatial_pack_loader.so'
+        }
+        into layout.buildDirectory.dir('generated/spatial')
+    }
+    tasks.named('preBuild').configure { dependsOn loaders }
 }
 
 def copyLessons = tasks.register('copyLessons', Sync) {
@@ -63,7 +98,26 @@ def copyLessons = tasks.register('copyLessons', Sync) {
     from(rootProject.file('native/OnDevice/probes.cpp')) { into 'ondevice/probes'; rename { 'main.cpp' } }
     from(rootProject.file('native/OnDevice')) {
         include '*/**/*.cpp','*/**/*.hpp','*/**/*.frag','*/**/*.vert','*/**/*.comp','*/**/*.png','*/**/*.glb','*/**/*.wav'
+        if (!spatialEnabled) exclude 'spatial/**'
         into 'ondevice'
+    }
+    inputs.property('spatialEnabled', spatialEnabled)
+    if (spatialEnabled) {
+        from(rootProject.file('native/OnDevice/glb/assets/dawn.glb')) { into 'ondevice/spatial/assets' }
+        from(rootProject.file('native/SpatialExamples/gallery.hpp')) { into 'ondevice/spatial' }
+        // Each exported project has all its rendering and SDK sources.
+        ['spatial_ui':'touch', 'spatial_xr':'openxr'].each { stem, renderer ->
+            from(rootProject.file("native/OnDevice/$renderer")) {
+                if (stem == 'spatial_ui') exclude 'main.frag'
+                into "ondevice/$stem"
+            }
+            from(rootProject.file('native/Audio/sound.hpp')) { into "ondevice/$stem" }
+            from(rootProject.file('native/SpatialExamples')) {
+                if (stem != 'spatial_ui') exclude 'main.frag'
+                into "ondevice/$stem"
+            }
+            from(rootProject.file('native/OnDevice/glb/assets/dawn.glb')) { into "ondevice/$stem/assets" }
+        }
     }
     // Each copy keeps the complete C++ audio source when exported or shared with AI.
     ['openxr','glb','comic','fullscreen','neon','vk_run','arcade','touch','target','mario'].each { stem ->
@@ -78,8 +132,14 @@ def copyLessons = tasks.register('copyLessons', Sync) {
     from(rootProject.file('samples/input.cpp')) { into 'ondevice/input'; rename { 'main.cpp' } }
     from(rootProject.file('samples/score.cpp')) { into 'ondevice/score'; rename { 'main.cpp' } }
     from(rootProject.file('samples')) { include 'score.hpp','sum.cpp'; into 'ondevice/score' }
-    from(file('src/main/assets')) { include 'app_functions.xml','examples.tsv','toolchain/studio_input.hpp','toolchain/studio_mapped.hpp','toolchain/studio_pause.c' }
-    from(rootProject.file('licenses')) { include 'shaderc-ndk.txt','LLVM.txt','libcxx*.txt','compiler-rt.txt','OpenXR.txt'; into 'licenses' }
+    from(file('src/main/assets')) { include 'app_functions.xml','toolchain/studio_input.hpp','toolchain/studio_mapped.hpp','toolchain/studio_pause.c' }
+    from(file('src/main/assets/examples.tsv')) {
+        if (!spatialEnabled) {
+            filteringCharset = 'UTF-8'
+            filter { line -> line.contains('\tspatial') ? null : line }
+        }
+    }
+    from(rootProject.file('licenses')) { include 'shaderc-ndk.txt','LLVM.txt','libcxx*.txt','compiler-rt.txt','OpenXR.txt','TinyGLTF.txt'; into 'licenses' }
     into layout.buildDirectory.dir('generated/lessons')
 }
 def courses = tasks.register('courses', Exec) {
@@ -93,12 +153,17 @@ def deviceSdk = tasks.register('deviceSdk', Exec) {
     inputs.dir layout.buildDirectory.dir('generated/openxr')
     inputs.file file('src/main/assets/toolchain/studio_vr.hpp')
     inputs.file file('src/main/assets/toolchain/studio_xr.hpp')
+    inputs.file file('src/main/assets/toolchain/studio_spatial.hpp')
+    inputs.property('spatialEnabled', spatialEnabled)
+    if (spatialEnabled) inputs.dir spatialHeaders
+    inputs.dir rootProject.file('native/TinyGLTF')
     workingDir rootDir
     inputs.files(rootProject.file('tools/prepare_native.py'),
                  rootProject.fileTree('native/Experiment/toolchain') { include 'manifest-*.json','jniLibs/**/*.so' })
     inputs.property('ndk', android.ndkVersion)
     outputs.dir layout.buildDirectory.dir('generated/device')
     commandLine 'python', '-B', 'tools/prepare_native.py'
+    if (spatialEnabled) args spatialHeaders.absolutePath
 }
 tasks.named('preBuild').configure { dependsOn copyLessons, courses, deviceSdk }
 

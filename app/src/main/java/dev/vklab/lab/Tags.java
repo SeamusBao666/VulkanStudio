@@ -38,6 +38,8 @@ final class Tags {
             addCategory("lessons-v1",LESSONS,lessons);
         }
         if(!store.contains("openxr-v1"))addCategory("openxr-v1",XR,List.of("openxr"));
+        if(!store.contains("spatial-v2")&&new java.io.File(host.getApplicationInfo().nativeLibraryDir,
+                "libspatial_pack_loader.so").isFile())addCategory("spatial-v2","PICO Spatial",List.of("spatial","spatial_ui","spatial_xr"));
         if(!store.contains("openxr-v2")){
             if(values("catalog").stream().anyMatch(XR::equalsIgnoreCase))addCategory("openxr-v2",XR,List.of("glb"));
             else store.edit().putStringSet("openxr-v2",Set.of()).apply();
