@@ -3,7 +3,6 @@ package dev.vklab.lab;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.speech.RecognizerIntent;
-import android.speech.tts.TextToSpeech;
 import android.view.*;
 import android.widget.*;
 import java.util.function.Consumer;
@@ -16,7 +15,6 @@ final class OperatorPanel {
     private final LinearLayout strip;
     private final TextView status,button;
     private final ProgressBar spinner;
-    private TextToSpeech speech;
     private AlertDialog dialog;
     private EditText destination;
     private boolean result;
@@ -35,7 +33,7 @@ final class OperatorPanel {
         status.setEllipsize(android.text.TextUtils.TruncateAt.END);
         ui.pad(status,10,0,4,0);
         strip.addView(status,ui.weight(true,1));
-        button=ui.action("终止",INK,"",v->{
+        button=ui.action(a.getString(R.string.ui_stop_task_button),INK,"",v->{
             if(a.operator.active())confirmStop();
             else hide();
         });
@@ -64,65 +62,62 @@ final class OperatorPanel {
     void progress(String s){
         result=false;
         spinner.setVisibility(View.VISIBLE);
-        caption((a.operator.remote()?"":"Agent  ·  ")+s,"终止");
+        caption((a.operator.remote()?"":"Agent  ·  ")+s,a.getString(R.string.ui_stop_task_button));
     }
-    void result(String summary,boolean ok,boolean speak,boolean show){
+    void result(boolean ok,boolean show){
         result=show;
         if(dialog!=null)dialog.dismiss();
         spinner.setVisibility(View.GONE);
-        caption((ok?"已完成":"已停止")+" · 查看对话","收起");
-        if(speak&&a.foreground())speak(summary);
+        caption((ok?a.getString(R.string.ui_completed):a.getString(R.string.ui_stopped))+a.getString(R.string.ui_view_chat),a.getString(R.string.ui_hide));
     }
     void hide(){result=false;strip.setVisibility(View.GONE);}
     private void confirmStop(){
         if(!a.operator.active())return;
-        dialog=new AlertDialog.Builder(a).setTitle("终止当前任务？")
-            .setMessage("将取消后续步骤，保留已完成的修改。")
-            .setNegativeButton("继续执行",null)
-            .setPositiveButton("确认终止",(d,i)->a.operator.interrupt("已主动终止任务")).show();
+        dialog=new AlertDialog.Builder(a).setTitle(a.getString(R.string.ui_stop_this_task))
+            .setMessage(a.getString(R.string.ui_cancel_remaining_steps_and_keep_changes))
+            .setNegativeButton(a.getString(R.string.ui_continue_task),null)
+            .setPositiveButton(a.getString(R.string.ui_stop_task),(d,i)->a.operator.interrupt(a.getString(R.string.ui_task_stopped))).show();
     }
-    static String scope(Approval mode){
-        return mode.title+" · "+switch(mode){
-            case MANUAL -> "可直接编辑草稿和操作界面。运行、覆盖、删除或放弃未保存内容时会询问。";
-            case AUTO -> "可自动修改、编译、运行、操作界面和弹窗，可能丢弃未保存内容。可覆盖当前存档。访问其他存档需另行授权。";
+    static String scope(StudioActivity a,Approval mode){
+        return a.getString(mode==Approval.MANUAL?R.string.ui_manual:R.string.ui_approval_auto_short)+" · "+switch(mode){
+            case MANUAL -> a.getString(R.string.ui_edit_drafts_use_controls_and_test);
+            case AUTO -> a.getString(R.string.ui_allow_editing_building_running_testing_and);
         };
     }
-    static final String WARNING="仅授权可信任务。图形程序能读写应用文件并联网。未开启保持登录时，运行后登录仅在进程内有效。";
+    static final int WARNING=R.string.ui_only_authorize_trusted_tasks_graphics_and;
     static CheckBox library(StudioActivity a,LinearLayout panel){
-        var library=new CheckBox(a);library.setText("允许访问本地存档和管理标签");library.setTextColor(INK);
+        var library=new CheckBox(a);library.setText(a.getString(R.string.ui_allow_saved_projects_and_tag_management));library.setTextColor(INK);
         library.setFilterTouchesWhenObscured(true);panel.addView(library);return library;
     }
     void authorize(boolean remote,String prompt,Approval mode,Consumer<StudioOperator.Grant> start){
         a.hideKeyboard();
         var panel=ui.box(true,0);ui.pad(panel,22,8,22,8);
-        String data=remote?"已配对的客户端可以持续发出操作指令，并读取源码、日志和画面。":
-            "将按需向 "+(ApiVendor.selected==null?"ChatGPT":ApiVendor.selected.title)+
-            " 发送当前工程的源码、文件名、日志和运行截图。最多 20 次模型请求，"+(ApiVendor.selected==null?"消耗套餐额度。":"按该服务的 API 规则计费。");
+        String data=remote?a.getString(R.string.ui_a_paired_client_can_issue_repeated):
+            a.getString(R.string.ui_share_with)+(ApiVendor.selected==null?"ChatGPT":ApiVendor.selected.title)+
+            a.getString(R.string.ui_as_needed_project_code_file_names)+(ApiVendor.selected==null?a.getString(R.string.ui_uses_plan_allowance):a.getString(R.string.ui_provider_api_charges_apply));
+        data+=a.getString(R.string.ui_task_limits_caption)+new AgentLimits(a).summary(remote)+"。";
         var intro=ui.label((prompt.isBlank()?"":StudioActions.clip(prompt,160)+"\n\n")+data+
-            (!remote?"\nAI 可查看视口和工程图片、操作正在运行的程序。普通问答保留运行。":"")+
-            "\n\n"+scope(mode)+
-            (remote?"离开前台会撤回执行授权，保留配对。":"可随时编辑和补充要求。切到后台会暂停执行，回到原工程后自动继续。点「终止」结束。"),14,INK,false);
+            (!remote?a.getString(R.string.ui_agent_access_scope):"")+
+            "\n\n"+scope(a,mode)+
+            (remote?a.getString(R.string.ui_leaving_the_app_revokes_execution_but):a.getString(R.string.ui_edit_or_add_requests_at_any)),14,INK,false);
         intro.setSingleLine(false);intro.setEllipsize(null);panel.addView(intro);
-        var warning=ui.label(WARNING,13,0xffffbb94,false);
+        var warning=ui.label(a.getString(WARNING)+"\n"+a.getString(R.string.permission_scope),13,0xffffbb94,false);
         warning.setSingleLine(false);warning.setEllipsize(null);
         ui.pad(warning,0,12,0,8);panel.addView(warning);
         var library=library(a,panel);
-        var speak=new CheckBox(a);speak.setText("用系统语音朗读结果");speak.setTextColor(INK);
-        if(!remote)panel.addView(speak);
         var scroll=new ScrollView(a);scroll.addView(panel);
-        dialog=new AlertDialog.Builder(a).setTitle(remote?"允许外部 AI 操作？":"在「"+a.current().name+"」中执行？")
-            .setView(scroll).setNegativeButton("取消",null)
-            .setPositiveButton("允许执行",(d,i)->start.accept(new StudioOperator.Grant(library.isChecked(),speak.isChecked(),mode==Approval.MANUAL))).show();
+        dialog=new AlertDialog.Builder(a).setTitle(remote?a.getString(R.string.ui_external_control_confirmation):a.getString(R.string.ui_run_in)+a.current().name+a.getString(R.string.ui_run_suffix))
+            .setView(scroll).setNegativeButton(a.getString(R.string.ui_cancel),null)
+            .setPositiveButton(a.getString(R.string.ui_allow_execution),(d,i)->start.accept(new StudioOperator.Grant(library.isChecked(),mode==Approval.MANUAL))).show();
     }
     void dictate(EditText target){
-        stopSpeaking();
         destination=target;
         Intent intent=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_PROMPT,"说出要让 Vulkan Studio 完成的任务")
+            .putExtra(RecognizerIntent.EXTRA_PROMPT,a.getString(R.string.ui_describe_a_task_for_vulkan_studio))
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,1);
         try{a.startActivityForResult(intent,StudioOperator.SPEECH);}
-        catch(RuntimeException e){destination=null;a.hint("未找到系统语音识别服务，可用键盘语音输入");}
+        catch(RuntimeException e){destination=null;a.hint(a.getString(R.string.ui_no_speech_recognition_service_try_keyboard));}
     }
     void dictated(int result,Intent data){
         EditText target=destination;destination=null;
@@ -132,19 +127,8 @@ final class OperatorPanel {
         target.append((target.length()>0?"\n":"")+words.get(0));
         target.setSelection(target.length());
     }
-    private void speak(String text){
-        stopSpeaking();
-        speech=new TextToSpeech(a,code->{
-            if(speech==null||!a.foreground())return;
-            if(code!=TextToSpeech.SUCCESS||speech.speak(StudioActions.clip(text,1800),TextToSpeech.QUEUE_FLUSH,null,"result")==TextToSpeech.ERROR)
-                a.hint("系统语音不可用，请查看文字结果");
-        });
-    }
-    void stopSpeaking(){
-        if(speech!=null){speech.stop();speech.shutdown();speech=null;}
-    }
     void destroy(){
         if(dialog!=null)dialog.dismiss();
-        destination=null;stopSpeaking();
+        destination=null;
     }
 }

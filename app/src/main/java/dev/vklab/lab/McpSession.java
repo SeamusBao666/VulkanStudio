@@ -13,6 +13,7 @@ final class McpSession {
     private final Context app;
     private final int task;
     final LocalBridge bridge;
+    final McpTraffic traffic=new McpTraffic();
     Assistant owner;
     WifiLink wifi;
     McpRoute route;
@@ -58,6 +59,7 @@ final class McpSession {
     }
     private void handle(String op,JSONObject body,LocalBridge.Reply reply){
         if(active!=this||!reply.active()){reply.error("会话已撤销");return;}
+        traffic.track(op,body,reply,()->{if(owner!=null)owner.trafficChanged();});
         boolean front=owner!=null&&owner.inForeground()&&!restoring;
         boolean execute=front&&verified&&owner.executing();
         if(op.equals("lifecycle")){
@@ -73,6 +75,7 @@ final class McpSession {
     }
     void stop(){
         generation++;
+        traffic.clear();
         bridge.close();
         secret=project=null;requestId=prompt="";verified=restoring=false;
         if(wifi!=null){wifi.close();wifi=null;}

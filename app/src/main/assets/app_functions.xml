@@ -24,4 +24,16 @@
         <function_id>dev.vklab.lab.StudioFunctions#ui</function_id>
         <enabled_by_default>true</enabled_by_default>
     </appfunction>
+    <appfunction>
+        <function_id>dev.vklab.lab.StudioFunctions#tap</function_id>
+        <enabled_by_default>true</enabled_by_default>
+    </appfunction>
+    <appfunction>
+        <function_id>dev.vklab.lab.StudioFunctions#listSkills</function_id>
+        <enabled_by_default>true</enabled_by_default>
+    </appfunction>
+    <appfunction>
+        <function_id>dev.vklab.lab.StudioFunctions#readSkill</function_id>
+        <enabled_by_default>true</enabled_by_default>
+    </appfunction>
 </appfunctions>

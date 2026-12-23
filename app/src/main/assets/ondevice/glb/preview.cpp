@@ -6,6 +6,9 @@
 #include "settings.hpp"
 #include "movement.hpp"
 #include "sound.hpp"
+#if __has_include("pico_volume.hpp")
+#include "pico_volume.hpp"
+#endif
 #include <algorithm>
 #include <chrono>
 #include <thread>
@@ -75,6 +78,9 @@ struct Swap {
 
 extern "C" int studio_main(ANativeWindow* window){
     try{
+#ifdef PICO_VOLUME_DEMO
+        volume::Worker volumeThread; // 切换 VR 不重启 Volume 会话
+#endif
         audio::Player player;
         Window w;
         w.init(window);
@@ -125,6 +131,9 @@ extern "C" int studio_main(ANativeWindow* window){
             controls.publish({});
             for(;;){
                 auto now=Clock::now();
+#ifdef PICO_VOLUME_DEMO
+                if(volume::stopping())return 0;
+#endif
                 auto resumed=studio::resume_count();
                 if(resume==resumed)time+=std::chrono::duration<float>(now-last).count();
                 resume=resumed;last=now;
@@ -184,6 +193,11 @@ extern "C" int studio_main(ANativeWindow* window){
                 if(r==VK_ERROR_OUT_OF_DATE_KHR)break;
                 if(r!=VK_SUBOPTIMAL_KHR)VK(r);
                 studio::frame_presented();
+#ifdef PICO_VOLUME_DEMO
+                volume::rotate(stick.x * 90, stick.z * 45);
+                static bool logged=false;
+                if(panel && !logged){puts("Vulkan 2D joystick presented");logged=true;}
+#endif
                 if(first){printf("vkQueuePresentKHR=%d · preview\n",r);first=false;}
                 // 平面预览和摇杆共用用户选择的档位，双目由 OpenXR 独立控帧。
                 const unsigned fps=studio::target_fps();

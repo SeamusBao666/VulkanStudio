@@ -63,6 +63,7 @@ final class NativeAssets {
             for (var entry : files.entrySet()) {
                 check.run();
                 String file = entry.getKey();
+                if(Project.document(file))continue;
                 boolean binaryAsset = Project.binaryFile(file);
                 if (!binaryAsset && stage(file) < 0) continue;
                 String id = Project.assetSymbol(file);

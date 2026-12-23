@@ -64,11 +64,11 @@ final class CodeSearch {
         panel.addView(controls,ui.params(ui.match,ui.wrap));
         LinearLayout scope=ui.box(false,BG);
         scope.setBackground(ui.round(BG,10));ui.pad(scope,3,3,3,3);
-        file=ui.action("当前文件",INK,"",v->scope(false));
-        project=ui.action("整个工程",INK,"",v->scope(true));
+        file=ui.action(a.getString(R.string.ui_this_file),INK,"",v->scope(false));
+        project=ui.action(a.getString(R.string.ui_project),INK,"",v->scope(true));
         scope.addView(file,ui.weight(true,1));scope.addView(project,ui.weight(true,1));
         box.addView(scope,ui.params(ui.match,42));
-        query=input("搜索代码");
+        query=input(a.getString(R.string.ui_find_code));
         query.setImeOptions(query.getImeOptions()|EditorInfo.IME_ACTION_SEARCH);
         query.setOnEditorActionListener((view,id,event)->{
             if(id!=EditorInfo.IME_ACTION_SEARCH)return false;
@@ -76,16 +76,16 @@ final class CodeSearch {
             return true;
         });
         box.addView(query,ui.params(ui.match,48));
-        replacement=input("替换为");
+        replacement=input(a.getString(R.string.ui_replace_with));
         box.addView(replacement,ui.params(ui.match,46));
         replacement.setVisibility(View.GONE);
         LinearLayout bar=ui.box(false,PANEL);
         summary=ui.label("",12,MUTED,false);ui.pad(summary,6,0,0,0);
         bar.addView(summary,ui.weight(true,1));
-        replace=ui.action("替换",LILAC,"",v->{
+        replace=ui.action(a.getString(R.string.ui_replace),LILAC,"",v->{
             if(replacement.getVisibility()==View.GONE){
                 replacement.setVisibility(View.VISIBLE);
-                ((TextView)v).setText("替换一处");
+                ((TextView)v).setText(a.getString(R.string.ui_replace_one));
                 replacement.requestFocus();
             }else next(true);
         });
@@ -113,8 +113,12 @@ final class CodeSearch {
             pane.setLayoutParams(new LinearLayout.LayoutParams(side?0:ui.match,side?ui.wrap:ui.dp(260),1));
             panel.post(panel::requestLayout);
         });
-        dialog=StudioControls.dialog(a,StudioControls.NORMAL).setView(panel).setNegativeButton("关闭",null)
-            .setPositiveButton("下一处",null).create();
+        // A result can contain a literal excerpt of an unselected document. Keep
+        // the user's full search local; automated search uses StudioActions.find.
+        var builder=source.hasDocuments()?
+            new AlertDialog.Builder(a):StudioControls.dialog(a,StudioControls.NORMAL);
+        dialog=builder.setView(panel).setNegativeButton(a.getString(R.string.ui_close),null)
+            .setPositiveButton(a.getString(R.string.ui_next),null).create();
         dialog.setOnDismissListener(d->revision++);
         query.addTextChangedListener(new TextWatcher(){
             public void beforeTextChanged(CharSequence text,int start,int count,int after){}
@@ -152,9 +156,9 @@ final class CodeSearch {
             tab.setSelected(on);tab.setTextColor(on?MINT:MUTED);
             tab.setBackground(ui.touch(on?0xff203c40:BG,7));
         }
-        query.setHint(all?"搜索文件名、路径或代码":"搜索 "+a.fileLabel(active,false));
+        query.setHint(all?a.getString(R.string.ui_find_file_names_paths_or_code):a.getString(R.string.ui_search)+a.fileLabel(active,false));
         replace.setVisibility(all?View.GONE:View.VISIBLE);
-        replace.setText("替换");
+        replace.setText(a.getString(R.string.ui_replace));
         replacement.setVisibility(View.GONE);
         update();
     }
@@ -166,8 +170,8 @@ final class CodeSearch {
         hits=List.of();
         results.notifyDataSetChanged();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
-        summary.setText(text.isEmpty()?(all?"搜索目录和所有文本文件":a.fileLabel(active,false)):"正在搜索…");
-        empty.setText(text.isEmpty()?"输入关键词查看匹配位置":"正在搜索…");
+        summary.setText(text.isEmpty()?(all?a.getString(R.string.ui_search_folders_and_all_text_files):a.fileLabel(active,false)):a.getString(R.string.ui_searching));
+        empty.setText(text.isEmpty()?a.getString(R.string.ui_enter_a_search_term):a.getString(R.string.ui_searching));
         if(text.isEmpty())return;
         query.postDelayed(()->{
             if(revision!=request)return;
@@ -176,8 +180,8 @@ final class CodeSearch {
                 a.runOnUiThread(()->{
                     if(revision!=request||!dialog.isShowing()||a.isDestroyed())return;
                     hits=found;
-                    summary.setText(found.isEmpty()?"没有匹配项":found.size()+" 处匹配");
-                    if(found.isEmpty())empty.setText("没有匹配项，请换个关键词");
+                    summary.setText(found.isEmpty()?a.getString(R.string.ui_no_results):found.size()+a.getString(R.string.ui_matches));
+                    if(found.isEmpty())empty.setText(a.getString(R.string.ui_no_matches_try_a_different_search));
                     results.notifyDataSetChanged();
                     dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(!hits.isEmpty());
                     list.setSelection(0);
@@ -200,7 +204,7 @@ final class CodeSearch {
     private void open(Hit hit,boolean change){
         dialog.dismiss();
         if(!source.name.equals(a.current().name)||!source.id().equals(a.current().id())){
-            a.hint("工程已变化，请重新搜索");return;
+            a.hint(a.getString(R.string.ui_project_changed_search_again));return;
         }
         a.searchState(query.getText().toString(),whole);
         if(source.folders.contains(hit.path())){a.files();ui.explorer.showFolder(hit.path());return;}
@@ -211,7 +215,7 @@ final class CodeSearch {
         if(change){
             String value=replacement.getText().toString();
             if(!ui.editor.accepts(value,0,value.length(),ui.editor.getText(),hit.start(),end)){
-                a.hint("未替换 · 源码超出工程容量或含空字符");return;
+                a.hint(a.getString(R.string.ui_replacement_exceeds_project_size_or_contains));return;
             }
             ui.editor.getText().replace(hit.start(),end,value);
             end=hit.start()+value.length();
@@ -236,7 +240,7 @@ final class CodeSearch {
             Hit hit=getItem(position);
             String path=hit.path();
             boolean name=hit.line()==0;
-            ((TextView)row.getChildAt(0)).setText(name?(source.folders.contains(path)?"目录":"文件")+"  ·  "+a.fileLabel(path,false):a.fileLabel(path,true)+"  ·  第 "+hit.line()+" 行");
+            ((TextView)row.getChildAt(0)).setText(name?(source.folders.contains(path)?a.getString(R.string.ui_folder):a.getString(R.string.ui_file_tree))+"  ·  "+a.fileLabel(path,false):a.fileLabel(path,true)+a.getString(R.string.ui_line)+hit.line()+a.getString(R.string.ui_line_suffix));
             String value=name?path:source.files.get(path);
             int start=hit.start(),end=hit.end();
             while(start>0&&hit.start()-start<10&&value.charAt(start-1)!='\n')start--;

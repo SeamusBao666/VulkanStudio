@@ -7,10 +7,24 @@ import static dev.vklab.lab.StudioActions.clip;
 
 /** One task's model context. UI transcript and encrypted history have independent lifetimes. */
 final class OperatorContext {
-    private static final Set<String> OBSERVATIONS=Set.of("read","find","list","stat","selection","input",
-        "state","samples","tools","help","log","projects","capabilities","recall");
+    static final Set<String> OBSERVATIONS=Set.of("skill_list","skill_read","read","find","list","stat","selection","input",
+        "state","samples","tools","help","log","projects","capabilities","recall","sdk_list","sdk_search","sdk_read");
     private final List<JSONObject> steps=new ArrayList<>();
-    private final Map<String,Integer> repeats=new HashMap<>();
+    static final class Observations {
+        // Only keep fingerprints, never an external caller's source or UI transcript.
+        private final Map<String,Integer> seen=new LinkedHashMap<>();
+        void clear(){seen.clear();}
+        int record(String op,JSONObject cmd,JSONObject result){
+            if(!OBSERVATIONS.contains(op)||result.has("error"))return 0;
+            String key=Protocol.hash(op+args(cmd)+Protocol.hash(result.toString()));
+            if(seen.size()>=512&&!seen.containsKey(key))seen.remove(seen.keySet().iterator().next());
+            return seen.merge(key,1,Integer::sum);
+        }
+    }
+    private final Observations repeats=new Observations();
+    private final int repeatLimit;
+    OperatorContext(){this(AgentLimits.Option.REPEATS.initial);}
+    OperatorContext(int repeatLimit){this.repeatLimit=repeatLimit;}
     private final LinkedHashSet<String> changes=new LinkedHashSet<>();
     private String lastRun="";
     private String lastLog="";
@@ -19,7 +33,7 @@ final class OperatorContext {
         lastLog="";
         for(int i=0;i<steps.size();i++){
             var row=steps.get(i);
-            if(Set.of("read","find","stat","list","selection","input","log","run","play","diff").contains(row.optString("action")))
+            if(Set.of("skill_list","skill_read","read","find","stat","list","selection","input","log","run","play","diff").contains(row.optString("action")))
                 steps.set(i,summary(row,true));
         }
     }
@@ -83,12 +97,10 @@ final class OperatorContext {
     // Repeated observations with an identical result cannot make progress. A changed
     // file, a new log or new instructions permit the same request again.
     boolean add(String op,JSONObject cmd,JSONObject result){
-        boolean reading=OBSERVATIONS.contains(op);
-        if(reading&&!result.has("error")){
-            String key=op+args(cmd)+Protocol.hash(result.toString());
-            int count=repeats.merge(key,1,Integer::sum);
-            if(count>=3)return false;
-            if(count==2)result=obj("unchanged",true,"note","结果相同，请使用已有信息或缩小范围，不要重复查询");
+        if(repeatLimit>0){
+            int count=repeats.record(op,cmd,result);
+            if(count>=repeatLimit)return false;
+            if(count>=2)result=obj("unchanged",true,"note","第 "+count+" 次相同结果。请使用已有信息或缩小范围，第 "+repeatLimit+" 次将停止任务");
         }
         if(op.equals("run")||op.equals("play")||op.equals("log")){
             JSONObject nested=result.optJSONObject("result");
@@ -109,6 +121,7 @@ final class OperatorContext {
                 else try{result.put("result",compact);}catch(JSONException impossible){throw new IllegalStateException(impossible);}
             }
         }
+        if(steps.size()>=10)steps.remove(0);
         steps.add(obj("action",op,"command",cmd,"result",result));
         return true;
     }

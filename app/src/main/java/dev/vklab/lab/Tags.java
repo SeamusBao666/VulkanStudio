@@ -15,6 +15,10 @@ final class Tags {
     private final StudioUi ui;
     private final SharedPreferences store;
     private final String selectionKey;
+    private final LibraryOrder order;
+    private DragSort drag;
+    private List<String> sorted;
+    private static final List<String> DEFAULTS=List.of(XR,"PICO Spatial",GAMES,LESSONS,"glTF");
     private final LinearLayout chips;
     private final LinkedHashSet<String> selected=new LinkedHashSet<>();
     private Runnable changed=()->{};
@@ -23,6 +27,7 @@ final class Tags {
         this.host=host;
         this.ui=ui;
         store=host.getSharedPreferences(STORE,0);
+        order=new LibraryOrder(host,LibraryOrder.TAGS);
         selectionKey="filter:"+collection;
         chips=ui.box(false,PANEL);
         if(!store.contains("catalog")){
@@ -38,6 +43,8 @@ final class Tags {
             addCategory("lessons-v1",LESSONS,lessons);
         }
         if(!store.contains("openxr-v1"))addCategory("openxr-v1",XR,List.of("openxr"));
+        if(!store.contains("spatial-v2")&&new java.io.File(host.getApplicationInfo().nativeLibraryDir,
+                "libspatial_pack_loader.so").isFile())addCategory("spatial-v2","PICO Spatial",List.of("spatial","spatial_ui","spatial_xr"));
         if(!store.contains("openxr-v2")){
             if(values("catalog").stream().anyMatch(XR::equalsIgnoreCase))addCategory("openxr-v2",XR,List.of("glb"));
             else store.edit().putStringSet("openxr-v2",Set.of()).apply();
@@ -46,6 +53,7 @@ final class Tags {
             if(values("catalog").stream().anyMatch(GAMES::equalsIgnoreCase))addCategory("games-v2",GAMES,List.of("mario"));
             else store.edit().putStringSet("games-v2",Set.of()).apply();
         }
+        if(!store.contains("gltf-v1"))addCategory("gltf-v1","glTF",List.of("gltf","glb"));
         if(!store.contains("audio-v1"))addCategory("audio-v1","音频",
             List.of("mario","target","comic","fullscreen","neon","vk_run","arcade","touch","openxr","glb"));
         selected.addAll(values(selectionKey));
@@ -68,15 +76,32 @@ final class Tags {
     private List<String> labels(){
         var names=new ArrayList<>(values("catalog"));
         names.sort(String.CASE_INSENSITIVE_ORDER);
-        return names;
+        names.sort(Comparator.comparingInt(name->{
+            for(int i=0;i<DEFAULTS.size();i++)if(DEFAULTS.get(i).equalsIgnoreCase(name))return i;
+            return DEFAULTS.size();
+        }));
+        return order.arrange(names);
     }
     static void forgetProject(StudioActivity host,String key){
+        new LibraryOrder(host,LibraryOrder.PROJECTS).forget(key);
         host.getSharedPreferences(STORE,0).edit().remove("item:"+key).apply();
     }
     boolean matches(String key){return values("item:"+key).containsAll(selected);}
+    private String title(String name){
+        String label=switch(name){
+            case GAMES -> host.getString(R.string.tag_games);
+            case LESSONS -> host.getString(R.string.tag_lesson);
+            case "音频" -> host.getString(R.string.tag_audio);
+            default -> name;
+        };
+        // A custom tag can legitimately have the same spelling as a translation.
+        return !label.equals(name)&&values("catalog").stream().anyMatch(label::equalsIgnoreCase)?name:label;
+    }
     String display(String key){
-        var names=new ArrayList<>(values("item:"+key));
-        names.sort(String.CASE_INSENSITIVE_ORDER);
+        if(sorted==null)sorted=labels();
+        var names=new ArrayList<>(sorted);
+        names.retainAll(values("item:"+key));
+        names.replaceAll(this::title);
         return names.isEmpty()?"":"#"+String.join("  #",names);
     }
     void mount(LinearLayout parent,Runnable onChange){
@@ -84,7 +109,9 @@ final class Tags {
         HorizontalScrollView scroller=new HorizontalScrollView(host);
         scroller.setHorizontalScrollBarEnabled(false);
         host.controls.library(scroller);scroller.addView(chips);
-        parent.addView(scroller,ui.params(ui.match,43));
+        drag=new DragSort(ui,scroller,chips,order);
+        drag.reload=this::refresh;
+        parent.addView(drag,ui.params(ui.match,43));
         drawChips();
     }
     private void refresh(){
@@ -94,37 +121,48 @@ final class Tags {
     private void drawChips(){
         chips.removeAllViews();
         chip("",selected.isEmpty());
-        for(String name:labels())chip(name,selected.contains(name));
+        sorted=labels();
+        if(drag!=null)drag.items(sorted,sorted);
+        for(String name:sorted)chip(name,selected.contains(name));
     }
     private static boolean category(String name){
         return LESSONS.equalsIgnoreCase(name)||GAMES.equals(name)||XR.equalsIgnoreCase(name);
     }
     private void chip(String name,boolean active){
         boolean all=name.isEmpty();
-        TextView t=ui.action(all?"全部":"#"+name,active?MINT:MUTED,"",v->{
+        TextView t=ui.action(all?host.getString(R.string.ui_all):"#"+title(name),active?MINT:MUTED,"",v->{
             if(all)selected.clear();
             else if(!selected.add(name))selected.remove(name);
             else if(selectionKey.equals("filter:examples")&&category(name))
                 selected.removeIf(other->!other.equals(name)&&category(other));
             refresh();
         });
-        if(!all)t.setOnLongClickListener(v->{manage(name);return true;});
+        if(!all&&drag!=null)drag.bind(t,t,name,name,()->manage(name));
         t.setSelected(active);t.setTextSize(12.5f);t.setBackground(ui.touch(active?0xff203d40:BG,10));
         ui.pad(t,10,0,10,0);
         LinearLayout.LayoutParams lp=ui.params(ui.wrap,31);
         lp.gravity=Gravity.CENTER_VERTICAL;lp.rightMargin=ui.dp(6);chips.addView(t,lp);
     }
-    TextView button(String key,String title){
-        TextView tag=ui.action(display(key).isEmpty()?"＋标签":"标签",LILAC,"",v->edit(key,title));
+    TextView button(){
+        TextView tag=ui.action("",LILAC,"",null);
         host.controls.library(tag);tag.setFocusable(false);tag.setTextSize(12);
-        tag.setContentDescription("编辑标签 "+title);
         return tag;
+    }
+    TextView button(String key,String title){
+        TextView tag=button();
+        bindButton(tag,key,title);
+        return tag;
+    }
+    void bindButton(TextView tag,String key,String title){
+        tag.setText(values("item:"+key).isEmpty()?R.string.ui_tag:R.string.ui_tags);
+        tag.setContentDescription(host.getString(R.string.ui_edit_tags_for)+title);
+        tag.setOnClickListener(v->edit(key,title));
     }
     void edit(String key,String title){
         Set<String> pending=new HashSet<>(values("item:"+key));
         LinearLayout box=ui.box(true,PANEL);
         EditText input=new EditText(host);
-        input.setSingleLine();input.setHint("新标签名，例如 work");
+        input.setSingleLine();input.setHint(host.getString(R.string.ui_new_tag_name_e_g_work));
         input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         LinearLayout addLine=ui.box(false,PANEL);
         addLine.addView(input,ui.weight(true,1));box.addView(addLine,ui.params(ui.match,48));
@@ -140,21 +178,21 @@ final class Tags {
         for(String name:labels())addOption(entries,pending,name);
         Runnable add=()->{
             String name=clean(input);if(name==null)return;
-            for(String known:pending)if(known.equalsIgnoreCase(name)){input.setError("已选此标签");return;}
+            for(String known:pending)if(known.equalsIgnoreCase(name)){input.setError(host.getString(R.string.ui_tag_already_selected));return;}
             for(int i=0;i<entries.getChildCount();i++){
                 CheckBox cb=(CheckBox)entries.getChildAt(i);
-                if(cb.getText().toString().equalsIgnoreCase(name)){
+                if(cb.getText().toString().equalsIgnoreCase(name)||name.equalsIgnoreCase((String)cb.getTag())){
                     cb.setChecked(true);input.setText("");return;
                 }
             }
             pending.add(name);addOption(entries,pending,name);
             input.setText("");scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));
         };
-        TextView create=ui.action("添加",MINT,"",v->add.run());
+        TextView create=ui.action(host.getString(R.string.ui_add),MINT,"",v->add.run());
         addLine.addView(create,ui.params(60,48));
         input.setOnEditorActionListener((v,id,e)->{add.run();return true;});
-        AlertDialog d=ui.editDialog("标签 · "+title,input,box,"")
-            .setNegativeButton("取消",null).setPositiveButton("保存",null).create();
+        AlertDialog d=ui.editDialog(host.getString(R.string.ui_tag_editor_title)+title,input,box,"")
+            .setNegativeButton(host.getString(R.string.ui_cancel),null).setPositiveButton(host.getString(R.string.ui_save),null).create();
         d.setOnShowListener(ignored->d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             if(!input.getText().toString().trim().isEmpty()){
                 add.run();if(input.getText().length()>0)return;
@@ -171,9 +209,9 @@ final class Tags {
     org.json.JSONObject operate(String key,String target,String text,String to)throws java.io.IOException{
         String tag=text.trim(),dest=to.trim();
         if(!target.equals("list")){
-            if(!valid(tag))throw new java.io.IOException("标签需要 1 至 20 个字符");
-            String existing=labels().stream().filter(tag::equalsIgnoreCase).findFirst().orElse(null);
-            if(existing==null&&!target.equals("add"))throw new java.io.IOException("找不到标签");
+            if(!valid(tag))throw new java.io.IOException(host.getString(R.string.ui_use_1_to_20_characters));
+            String existing=labels().stream().filter(v->tag.equalsIgnoreCase(v)||tag.equalsIgnoreCase(title(v))).findFirst().orElse(null);
+            if(existing==null&&!target.equals("add"))throw new java.io.IOException(host.getString(R.string.ui_tag_not_found));
             switch(target){
                 case "add","remove" -> {
                     var catalog=new HashSet<>(values("catalog"));
@@ -185,44 +223,49 @@ final class Tags {
                     store.edit().putStringSet("catalog",catalog).putStringSet("item:"+key,item).apply();
                 }
                 case "rename" -> {
-                    if(!valid(dest)||labels().stream().anyMatch(v->!v.equals(existing)&&v.equalsIgnoreCase(dest)))
-                        throw new java.io.IOException("新标签名无效或已存在");
+                    if(!valid(dest)||labels().stream().anyMatch(v->!v.equals(existing)&&(v.equalsIgnoreCase(dest)||title(v).equalsIgnoreCase(dest))))
+                        throw new java.io.IOException(host.getString(R.string.ui_invalid_or_duplicate_tag_name));
                     change(existing,dest);
                 }
                 case "delete" -> change(existing,null);
-                default -> throw new java.io.IOException("未知标签操作");
+                default -> throw new java.io.IOException(host.getString(R.string.ui_unknown_tag_action));
             }
         }
-        return Protocol.obj("tags",StudioActions.clip(display(key),500),"catalog",StudioActions.clip(String.join("、",labels()),900));
+        sorted=null;
+        var names=labels();
+        names.replaceAll(this::title);
+        return Protocol.obj("tags",StudioActions.clip(display(key),500),"catalog",StudioActions.clip(String.join("、",names),900));
     }
     private String clean(EditText input){
         String name=input.getText().toString().trim();
         if(!valid(name)){
-            input.setError("请输入 1 至 20 个字符");return null;
+            input.setError(host.getString(R.string.ui_enter_1_to_20_characters));return null;
         }
         return name;
     }
     private void addOption(LinearLayout entries,Set<String> pending,String name){
         CheckBox option=new CheckBox(host);
-        option.setText(name);option.setTextColor(INK);option.setChecked(pending.contains(name));
+        option.setText(title(name));option.setTag(name);option.setTextColor(INK);option.setChecked(pending.contains(name));
         option.setOnCheckedChangeListener((v,checked)->{if(checked)pending.add(name);else pending.remove(name);});
         entries.addView(option,ui.params(ui.match,44));
     }
     private void manage(String old){
-        host.controlMenu("#"+old,List.of("重命名","删除标签…"),StudioControls.LIBRARY,i->{
+        host.controlMenu("#"+title(old),List.of(host.getString(R.string.ui_rename),host.getString(R.string.ui_delete_tag),host.getString(R.string.ui_reorder)),StudioControls.LIBRARY,i->{
+            if(i==2){drag.options(old,"#"+title(old));return;}
             if(i==1){
-                StudioControls.dialog(host,StudioControls.LIBRARY|StudioControls.RISK).setTitle("删除 #"+old+"？")
-                    .setMessage("同时从所有示例和工程移除此标签，保留文件。")
-                    .setNegativeButton("取消",null).setPositiveButton("删除",(d,b)->change(old,null)).show();
+                StudioControls.dialog(host,StudioControls.LIBRARY|StudioControls.RISK).setTitle(host.getString(R.string.ui_delete_tag_prefix)+title(old)+"？")
+                    .setMessage(host.getString(R.string.ui_remove_this_tag_from_all_samples))
+                    .setNegativeButton(host.getString(R.string.ui_cancel),null).setPositiveButton(host.getString(R.string.ui_delete),(d,b)->change(old,null)).show();
                 return;
             }
-            EditText input=new EditText(host);input.setSingleLine();input.setText(old);input.selectAll();
-            AlertDialog d=ui.editDialog("重命名标签",input,input,"")
-                .setNegativeButton("取消",null).setPositiveButton("保存",null).create();
+            EditText input=new EditText(host);input.setSingleLine();input.setText(title(old));input.selectAll();
+            AlertDialog d=ui.editDialog(host.getString(R.string.ui_rename_tag),input,input,"")
+                .setNegativeButton(host.getString(R.string.ui_cancel),null).setPositiveButton(host.getString(R.string.ui_save),null).create();
             d.setOnShowListener(ignored->d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
                 String next=clean(input);if(next==null)return;
-                for(String name:labels())if(!name.equals(old)&&name.equalsIgnoreCase(next)){
-                    input.setError("标签已存在");return;
+                if(next.equals(title(old))){d.dismiss();return;}
+                for(String name:labels())if(!name.equals(old)&&(name.equalsIgnoreCase(next)||title(name).equalsIgnoreCase(next))){
+                    input.setError(host.getString(R.string.ui_tag_already_exists));return;
                 }
                 change(old,next);d.dismiss();
             }));
@@ -230,6 +273,7 @@ final class Tags {
         });
     }
     private void change(String old,String next){
+        if(next==null)order.forget(old);else order.rename(labels(),old,next);
         var writer=store.edit();
         for(String key:store.getAll().keySet()){
             var names=new HashSet<>(values(key));

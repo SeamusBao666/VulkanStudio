@@ -8,7 +8,7 @@ import re
 import subprocess as sp
 import sys
 import xml.etree.ElementTree as ET
-from zipfile import ZipFile
+from zipfile import ZIP_STORED, ZipFile
 from PIL import Image
 
 root = Path(__file__).resolve().parents[1]
@@ -107,14 +107,18 @@ def package_check(apk):
             for name in ('native_runner', 'studio', 'openxr_loader'):
                 assert z.getinfo(f'lib/{abi}/lib{name}.so').file_size > 0
             print(abi, 'checked', len(json.loads(meta.read_text(encoding='utf8'))), 'tool binaries')
-        assert z.read('assets/sdk.version').decode() == hashlib.sha256(z.read('assets/sdk.zip')).hexdigest()
-        with ZipFile(io.BytesIO(z.read('assets/sdk.zip'))) as sdk:
+        assert z.getinfo('assets/sdk.zip').compress_type == ZIP_STORED
+        archive = z.read('assets/sdk.zip')
+        assert z.read('assets/sdk.version').decode() == hashlib.sha256(archive).hexdigest()
+        with ZipFile(io.BytesIO(archive)) as sdk:
             for header in ('openxr.h','openxr_platform.h','openxr_platform_defines.h'):
                 assert sdk.getinfo('include/openxr/'+header).file_size > 0
-            for header in ('studio_xr.hpp','studio_vr.hpp'):
+            for header in ('studio_xr.hpp','studio_vr.hpp','studio_spatial.hpp','studio_permissions.hpp', 'studio_files.hpp'):
                 assert sdk.read('include/'+header) == (root/'app/src/main/assets/toolchain'/header).read_bytes()
             assert not any(name.endswith('xr_exit.o') for name in sdk.namelist())
         assert z.getinfo('assets/licenses/OpenXR.txt').file_size > 0
+        for number in range(1, 14):
+            assert z.getinfo(f'assets/ondevice/lesson{number:02}/main.cpp').file_size > 0
         for name in project()['files']:
             assert z.read('assets/ondevice/cube/'+name) == (root/'native/OnDevice/cube'/name).read_bytes()
     print(apk.name, apk.stat().st_size, hashlib.sha256(apk.read_bytes()).hexdigest())

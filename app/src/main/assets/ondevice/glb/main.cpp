@@ -253,7 +253,11 @@ extern "C" void studio_vr_enter(const StudioVrContext* host){
 #ifdef DAWN_GLB
     printf("单手捏合显示三轴环，左右或上下移动手来旋转飞船，松开隐藏圆环并保留角度。\n");
 #endif
+#if __has_include("pico_volume.hpp")
+    puts("拖动橙色摇杆移动并旋转 Volume 飞船，松手即停。");
+#else
     printf("拖动橙色摇杆移动，松手即停。双手捏合时指尖变为金色。\n");
+#endif
     if(renderStereo(host)!=0)
         fprintf(stderr,"OpenXR unavailable, returning to preview\n");
     host->request_exit();

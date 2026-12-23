@@ -23,6 +23,10 @@ final class StudioControls {
     void menu(PopupWindow menu){menus.add(menu);}
     private final Map<View,Integer> exclusions=new WeakHashMap<>();
     private final Map<View,String> sensitive=new WeakHashMap<>();
+    private final Set<View> saveButtons=Collections.newSetFromMap(new WeakHashMap<>());
+    private final Set<View> libraryLongPress=Collections.newSetFromMap(new WeakHashMap<>());
+    void saveButton(View button){saveButtons.add(button);}
+    void libraryLong(View row){libraryLongPress.add(row);}
     private Object clickOwner;
     void sensitive(View v,String reason){sensitive.put(v,reason);}
     boolean clicking(){return clickOwner!=null;}
@@ -33,7 +37,7 @@ final class StudioControls {
         View v=target.view();
         if(v==ui.vr||v==ui.fullVr)return "进入 VR 并执行工程的头显回调？";
         if(sensitive.containsKey(v))return sensitive.get(v);
-        if("保存".equals(target.label())&&a.getFileStreamPath(a.current().key()).exists())return "用当前内容覆盖同名存档？";
+        if(saveButtons.contains(v)&&a.getFileStreamPath(a.current().key()).exists())return a.getString(R.string.overwrite_save);
         return null;
     }
     private record Target(View view,String action,String label,int position,boolean checked,String draft){}
@@ -100,6 +104,19 @@ final class StudioControls {
         Surface current=surface(true);
         return current==null?null:current.view();
     }
+    // When one dialog replaces another Android may temporarily report no focused window.
+    // Only defer enumeration. The normal grant and protected-window checks still apply.
+    void afterWindowChange(Runnable list){
+        long end=android.os.SystemClock.uptimeMillis()+800;
+        var main=new android.os.Handler(android.os.Looper.getMainLooper());
+        new Runnable(){
+            public void run(){
+                if(a.foreground()&&focusedWindow()==null&&android.os.SystemClock.uptimeMillis()<end)
+                    main.postDelayed(this,32);
+                else list.run();
+            }
+        }.run();
+    }
     private Surface surface(boolean library){
         if(!a.foreground()||a.isFinishing()||a.isDestroyed())return null;
         for(PopupWindow menu:menus){
@@ -147,6 +164,7 @@ final class StudioControls {
         targets.put(generation+"-"+targets.size(),new Target(v,op,name,position(v),checked(v),v instanceof EditText edit?edit.getText().toString():null));
     }
     private void collect(View v,boolean library){
+        if(v==ui.activeTab&&Project.document(a.activePath()))return;
         if(v==ui.undo||v==ui.redo||v==ui.indicator||v==ui.editor||v==ui.console||!shown(v)||targets.size()>=80)return;
         if(exclusions.containsKey(v)&&(!library||exclusions.get(v)!=LIBRARY))return;
         if(v instanceof EditText edit){
@@ -163,7 +181,7 @@ final class StudioControls {
             String name=label(v);
             if(!name.isEmpty()){
                 if(click)add(v,"ui_click",name);
-                if(v.hasOnLongClickListeners())add(v,"ui_long",name);
+                if(v.hasOnLongClickListeners()&&(library||!libraryLongPress.contains(v)))add(v,"ui_long",name);
             }
         }
         if(v instanceof ViewGroup group)

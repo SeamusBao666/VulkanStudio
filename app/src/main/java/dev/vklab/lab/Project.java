@@ -21,6 +21,7 @@ final class Project {
         "AndroidManifest.xml","build.gradle","settings.gradle","gradle.properties","README.md");
     private static final List<String> WRAPPER=List.of("gradlew","gradlew.bat","gradle/wrapper/gradle-wrapper.jar",
         "gradle/wrapper/gradle-wrapper.properties");
+    private static final Set<String> DEVICE_MODES=Set.of("console","vulkan","cpp");
     final String name,mode;
     final LinkedHashMap<String,String> files;
     final LinkedHashSet<String> folders;
@@ -29,7 +30,7 @@ final class Project {
     }
     Project(String name,String mode,Map<String,String> files,Collection<String> folders){
         this.name=name;
-        this.mode=Set.of("console","vulkan","cpp").contains(mode)?"cpp":mode;
+        this.mode=DEVICE_MODES.contains(mode)?"cpp":mode;
         this.files=new LinkedHashMap<>(files);
         this.folders=new LinkedHashSet<>(folders);
     }
@@ -42,9 +43,14 @@ final class Project {
         "\\bstudio_main\\s*\\([^;{}]*\\)\\s*(?:noexcept\\s*)?\\{");
     private static final java.util.regex.Pattern XR=java.util.regex.Pattern.compile("\\b(?:studio_xr_main|studio_init_openxr)\\s*\\(");
     private static final java.util.regex.Pattern PROGRAM=java.util.regex.Pattern.compile(
-        "\\b(?:main|studio_main|studio_xr_main|studio_vr_enter|studio_vr_exit|android_main)\\s*\\([^;{}]*\\)\\s*(?:noexcept\\s*)?(?:->\\s*int\\s*)?\\{");
+        "\\b(?:main|studio_main|studio_spatial_main|studio_xr_main|studio_vr_enter|studio_vr_exit|android_main)\\s*\\([^;{}]*\\)\\s*(?:noexcept\\s*)?(?:->\\s*int\\s*)?\\{");
     private static final java.util.regex.Pattern FENCE=java.util.regex.Pattern.compile("(?m)^[ \\t]*```([^\\r\\n]*)");
     boolean graphics(){return contains(GRAPHICS);}
+    private static final java.util.regex.Pattern SPATIAL=java.util.regex.Pattern.compile(
+        "\\bstudio_spatial_main\\s*\\([^;{}]*\\)\\s*(?:noexcept\\s*)?\\{");
+    private static final java.util.regex.Pattern SPATIAL_CONTEXT=java.util.regex.Pattern.compile(
+        "\\bspatial_context\\s*\\(");
+    boolean spatial(){return contains(SPATIAL)||contains(SPATIAL_CONTEXT,true);}
     private static final java.util.regex.Pattern VR=java.util.regex.Pattern.compile("\\bstudio_vr_(?:enter|exit)\\s*\\(");
     // UI hints only. Linkage and service selection depend on actual symbols.
     boolean xr(){return contains(XR) || contains(OPENXR_INCLUDE,true);}
@@ -55,7 +61,7 @@ final class Project {
     private boolean contains(java.util.regex.Pattern pattern,boolean headers){
         if(!onDevice())return false;
         for(var f:files.entrySet()){
-            if(!f.getKey().matches(headers?".*[.](cpp|cc|cxx|h|hh|hpp)":".*[.](cpp|cc|cxx)"))continue;
+            if(document(f.getKey())||!f.getKey().matches(headers?".*[.](cpp|cc|cxx|h|hh|hpp)":".*[.](cpp|cc|cxx)"))continue;
             if(pattern.matcher(COMMENTS.matcher(f.getValue()).replaceAll(" ")).find())return true;
         }
         return false;
@@ -84,11 +90,58 @@ final class Project {
             return false;
         return s.matches("[a-zA-Z0-9_\u3400-\u9fff][a-zA-Z0-9_\u3400-\u9fff. -]*");
     }
+    static final String SKILLS=".agents/skills/";
+    static boolean skillPath(String path){
+        return path!=null&&(path.equals(".agents")||path.startsWith(".agents/"));
+    }
+    static boolean document(String path){
+        return path!=null&&(skillPath(path)||path.toLowerCase(Locale.ROOT).endsWith(".md"));
+    }
+    boolean hasDocuments(){return files.keySet().stream().anyMatch(Project::document);}
+    // A private note can be the only reason a folder exists. Hide its ancestors
+    // from AI as well, unless shared with code, runtime assets or an empty folder.
+    Set<String> documentFolders(){
+        var hidden=new HashSet<String>();
+        for(String dir:folders)if(skillPath(dir))hidden.add(dir);
+        for(String file:files.keySet())if(document(file))addParents(hidden,file);
+        if(hidden.isEmpty())return hidden;
+        var visible=new HashSet<String>();
+        for(String file:files.keySet())if(!document(file))addParents(visible,file);
+        for(String dir:folders)if(!hidden.contains(dir))addParents(visible,dir);
+        hidden.removeAll(visible);
+        return hidden;
+    }
+    Project codeOnly(){
+        Project code=buildInputs();
+        code.folders.removeAll(documentFolders());
+        return code;
+    }
+    // Local compiler inputs keep ordinary folders, including empty ones.
+    Project buildInputs(){
+        Project code=copy();
+        code.files.keySet().removeIf(Project::document);
+        code.folders.removeIf(Project::skillPath);
+        return code;
+    }
+    boolean sameCode(Project other){
+        if(!name.equals(other.name)||!mode.equals(other.mode))return false;
+        Project left=buildInputs(),right=other.buildInputs();
+        return left.files.equals(right.files);
+    }
+    static boolean skillName(String name){
+        return name.length()<=64&&name.matches("[a-z0-9]+(?:-[a-z0-9]+)*");
+    }
     static boolean folderName(String path){
         if(path==null||path.isEmpty()||path.length()>200)return false;
         String[] parts=path.split("/",-1);
         if(parts.length>MAX_DEPTH)return false;
-        for(String s:parts)if(!segment(s))return false;
+        int start=0;
+        if(parts[0].equals(".agents")){
+            if(parts.length>1&&!parts[1].equals("skills"))return false;
+            if(parts.length>2&&!skillName(parts[2]))return false;
+            start=1;
+        }
+        for(int i=start;i<parts.length;i++)if(!segment(parts[i]))return false;
         return true;
     }
     static boolean deviceFileName(String path){
@@ -96,7 +149,12 @@ final class Project {
         int slash=path.lastIndexOf('/');
         if(slash>=0&&!folderName(path.substring(0,slash)))return false;
         String file=path.substring(slash+1);
-        return segment(file)&&(modelFile(file)||audioFile(file)||
+        if(!segment(file))return false;
+        if(skillPath(path)){
+            if(!path.startsWith(SKILLS)||path.indexOf('/',SKILLS.length())<0)return false;
+            if(file.matches(".*[.](txt|yaml|yml|json)"))return true;
+        }
+        return file.toLowerCase(Locale.ROOT).endsWith(".md")||(modelFile(file)||audioFile(file)||
             file.matches("[A-Za-z0-9_][A-Za-z0-9_.-]*[.](cpp|cc|cxx|h|hh|hpp|vert|frag|comp|(?i:png|jpg|jpeg))"));
     }
     static String assetSymbol(String path){
@@ -125,6 +183,12 @@ final class Project {
         if(all.size()>MAX_FOLDERS)throw new IOException("文件夹最多 "+MAX_FOLDERS+" 个");
         for(String dir:all)if(files.containsKey(dir))throw new IOException("路径同时用作文件和目录 · "+dir);
         if(!all.equals(folders)){folders.clear();folders.addAll(all);}
+    }
+    Project preserveDocuments(Project base)throws IOException{
+        Project next=copy();
+        for(var e:base.files.entrySet())if(document(e.getKey()))next.files.putIfAbsent(e.getKey(),e.getValue());
+        for(String dir:base.folders)if(skillPath(dir))next.folders.add(dir);
+        return next.check();
     }
     String source(){return files.get(ENTRY);}
     private boolean separateShader(String path){
@@ -219,13 +283,16 @@ final class Project {
         return f.length()<=64&&!f.contains("..")&&!f.equals("studio.hpp")&&
             f.matches("[A-Za-z0-9_][A-Za-z0-9_.-]*[.](cpp|cc|cxx|h|hh|hpp)");
     }
-    Project check()throws IOException{return check(null);}
-    Project check(ProjectStorage.Batch batch)throws IOException {
+    private static void checkHeader(String name,String mode,boolean hasEntry,int count)throws IOException{
         if(name.isBlank()||name.length()>40||!UTF_8.newEncoder().canEncode(name)||name.matches("(?s).*[\\p{Cntrl}/\\\\].*"))
             throw new IOException("工程名为 1 至 40 字符，不能含路径或控制符");
-        if(!onDevice()&&!Set.of("single","course","game","android").contains(mode))
+        if(!DEVICE_MODES.contains(mode)&&!Set.of("single","course","game","android").contains(mode))
             throw new IOException("未知工程类型");
-        if(!files.containsKey(ENTRY)||files.size()>MAX_FILES)throw new IOException("工程需要 main.cpp，总文件数最多 "+MAX_FILES);
+        if(!hasEntry||count>MAX_FILES)throw new IOException("工程需要 main.cpp，总文件数最多 "+MAX_FILES);
+    }
+    Project check()throws IOException{return check(null);}
+    Project check(ProjectStorage.Batch batch)throws IOException {
+        checkHeader(name,mode,files.containsKey(ENTRY),files.size());
         long total=0;
         Set<String> symbols=new HashSet<>();
         for(var e:files.entrySet()){
@@ -233,7 +300,7 @@ final class Project {
             if(n==null||s==null)throw new IOException("文件名或内容无效");
             if(onDevice()){
                 if(!deviceFileName(n))throw new IOException("不支持的文件名或保留名 · "+n);
-                if(binaryFile(n)||n.matches(".*[.](vert|frag|comp)")){
+                if(!document(n)&&(binaryFile(n)||n.matches(".*[.](vert|frag|comp)"))){
                     if(!symbols.add(assetSymbol(n)))throw new IOException("资源名重复 · "+n);
                 }
                 if(binaryFile(n)){
@@ -303,9 +370,29 @@ final class Project {
         Files.write(tmp,manifest.toString().getBytes(UTF_8));
         Files.move(tmp,dst,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
     }
+    private static JSONObject readManifest(Context c,String file)throws IOException{
+        return decode(new String(Files.readAllBytes(c.getFileStreamPath(file).toPath()),UTF_8));
+    }
+    record Summary(String name,boolean onDevice,int fileCount){}
+    // Listing and filtering do not need to read the contents of every source file and asset.
+    // Opening a project still loads and validates all of its objects.
+    static Summary summary(Context c,String file){
+        try{
+            JSONObject manifest=readManifest(c,file);
+            JSONObject objects=manifest.optJSONObject("objects");
+            if(objects==null){
+                Project old=parse(manifest,false,null);
+                return new Summary(old.name,old.onDevice(),old.files.size());
+            }
+            String name=manifest.optString("name"),mode=manifest.optString("mode");
+            checkHeader(name,mode,objects.has(ENTRY),objects.length());
+            if(!key(name).equals(file))return null;
+            return new Summary(name,DEVICE_MODES.contains(mode),objects.length());
+        }catch(IOException e){return null;}
+    }
     static Project load(Context c,String file){
         try{
-            JSONObject manifest=decode(new String(Files.readAllBytes(c.getFileStreamPath(file).toPath()),UTF_8));
+            JSONObject manifest=readManifest(c,file);
             JSONObject objects=manifest.optJSONObject("objects");
             if(objects==null)return parse(manifest,false,null); // Pre-0.11 inline project.
             var values=new LinkedHashMap<String,String>();
@@ -520,7 +607,7 @@ final class Project {
     }
     // ZipInputStream alone accepts a download cut short between complete entries.
     // Require an end record and check its entry count before accepting a partial project.
-    private static int zipEntryCount(byte[] bytes)throws IOException{
+    static int zipEntryCount(byte[] bytes)throws IOException{
         ByteBuffer buf=ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN);
         int end=bytes.length-22;
         for(int i=end;i>=Math.max(0,end-65535);i--){
@@ -570,7 +657,7 @@ final class Project {
         var entries=new LinkedHashMap<String,String>();
         String prefix=null;
         long left=ProjectStorage.available();
-        int sourceLeft=LIMIT,notesLeft=4*1024*1024;
+        int sourceLeft=LIMIT,notesLeft=4*1024*1024,ambiguousBytes=0;
         ZipTail tail=new ZipTail(input,left);
         try(ZipInputStream z=new ZipInputStream(new BufferedInputStream(tail,65536))){
             for(ZipEntry entry;(entry=z.getNextEntry())!=null;){
@@ -592,12 +679,19 @@ final class Project {
                     entries.put(n,value);
                 }else{
                     boolean wrapper=WRAPPER.stream().anyMatch(w->n.equals(w)||n.endsWith("/"+w));
-                    boolean note=PACKAGE_DOCS.contains(n)||n.equals("log.txt");
+                    // A plain project can have the same root Markdown filenames as an AI package.
+                    // Decide which budget they consume once the whole ZIP directory is known.
+                    boolean ambiguous=PACKAGE_DOCS.contains(n)&&document(n);
+                    boolean note=!ambiguous&&PACKAGE_DOCS.contains(n)||n.equals("log.txt");
                     int cap=entry.isDirectory()?0:manifest||wrapper?4*1024*1024:note?notesLeft:sourceLeft;
+                    if(ambiguous)cap=Math.max(notesLeft,sourceLeft)-ambiguousBytes;
+                    if(cap<0)throw new IOException("源码、工程清单或解压数据过大");
                     byte[] bytes=z.readNBytes(cap+1);
                     if(bytes.length>cap||(left-=bytes.length)<0)throw new IOException("源码、工程清单或解压数据过大");
-                    if(note)notesLeft-=bytes.length;
+                    if(ambiguous)ambiguousBytes+=bytes.length;
+                    else if(note)notesLeft-=bytes.length;
                     else if(!manifest&&!wrapper)sourceLeft-=bytes.length;
+                    if(ambiguousBytes>Math.max(notesLeft,sourceLeft))throw new IOException("源码、工程清单或解压数据过大");
                     entries.put(n,wrapper?"":UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString());
                 }
             }
@@ -606,6 +700,7 @@ final class Project {
             if(entries.size()!=tail.count())throw new IOException("ZIP 文件清单与内容不符，请重新下载");
         }
         boolean packaged=entries.keySet().containsAll(PACKAGE_DOCS);
+        if(ambiguousBytes>(packaged?notesLeft:sourceLeft))throw new IOException(packaged?"创作包说明过大":"源码过大");
         if(packaged&&prefix==null)throw new IOException("此 AI 创作包未附工程，请勾选「当前工程」后重新导出");
         if(prefix==null)throw new IOException("工程 ZIP 缺少 project.json，请让 AI 返回完整工程");
         JSONObject manifest=readMetadata(entries.get(prefix+"project.json").replaceFirst("^\uFEFF",""),true);

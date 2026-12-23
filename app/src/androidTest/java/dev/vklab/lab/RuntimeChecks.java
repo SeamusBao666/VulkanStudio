@@ -1,0 +1,541 @@
+package dev.vklab.lab;
+
+import android.content.*;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.media.*;
+import android.os.Bundle;
+import android.net.Uri;
+import android.view.accessibility.AccessibilityNodeInfo;
+import static android.provider.DocumentsContract.*;
+import java.io.*;
+import java.nio.file.*;
+import java.nio.file.Path;
+import java.util.*;
+import java.util.concurrent.ArrayBlockingQueue;
+import org.json.JSONObject;
+import static dev.vklab.lab.StudioAiChecks.*;
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+final class RuntimeChecks {
+    final StudioAiChecks test;
+    final Context context;
+    StudioActivity a;
+    DeviceRunner runner;
+    StudioUi ui;
+    RuntimeChecks(StudioAiChecks test){this.test=test;context=test.getTargetContext();}
+    void report(String s){
+        Bundle status=new Bundle();
+        status.putString("runtime",s);
+        test.sendStatus(1,status);
+    }
+    String asset(String name)throws Exception{
+        try(var in=test.getContext().getAssets().open(name)){return new String(in.readAllBytes(),UTF_8);}
+    }
+    static Project consoleModel(Context context,String key)throws Exception{
+        var sample=Project.sample(context,"ondevice/gltf",key);
+        return new Project(key,"cpp",Map.of("model.hpp",sample.files.get("model.hpp"),
+            "balloon.hpp",sample.files.get("balloon.hpp"),"main.cpp","""
+            #include "model.hpp"
+            int main(){return balloon::build().empty();}
+            """)).check();
+    }
+    void run(String mode)throws Exception{
+        check(android.os.Build.SUPPORTED_ABIS[0].equals("x86_64"),"use test emulator");
+        a=(StudioActivity)test.startActivitySync(new Intent(context,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        runner=(DeviceRunner)field(a,"deviceRunner");
+        ui=(StudioUi)field(a,"ui");
+        try{
+            test.awaitUi(a::foreground,"foreground");
+            report("XR "+ui.xrAvailable+" Spatial "+ui.spatialAvailable);
+            if(mode.equals("runtime-library")){new LibraryChecks(this).run();return;}
+            if(mode.equals("runtime-permissions")){
+                String source="""
+                    #include <studio_files.hpp>
+                    #include <studio_permissions.hpp>
+                    #include <aaudio/AAudio.h>
+                    #include <camera/NdkCameraManager.h>
+                    #include <android/native_window.h>
+                    #include <cstdio>
+                    using namespace studio;
+                    """;
+                execute(new Project("PermissionConsole","cpp",Map.of("main.cpp",source+"""
+                    int main(){
+                        studio::files::write_text(studio::files::output("probe.txt"),"console");
+                        return check_permission(permission::camera)!=ENOTSUP ||
+                            request_permission(permission::microphone)!=ENOTSUP;
+                    }
+                    """)),false,0);
+                execute(new Project("PermissionWindow","cpp",Map.of("main.cpp",source+"""
+                    extern "C" int studio_main(ANativeWindow*){
+                        studio::files::write_text(studio::files::output("probe.txt"),"graphics");
+                        int mic=check_permission(permission::microphone),camera=check_permission(permission::camera);
+                        printf("mic=%d camera=%d\\n",mic,camera);
+                        ACameraManager_delete(ACameraManager_create());
+                        AAudioStreamBuilder* builder=nullptr;
+                        if(AAudio_createStreamBuilder(&builder)==AAUDIO_OK) AAudioStreamBuilder_delete(builder);
+                        return (mic && mic!=EACCES)||(camera && camera!=EACCES)||
+                            request_permission(permission::microphone)!=EPERM||
+                            request_permission(permission::camera)!=EPERM||
+                            check_permission(static_cast<permission>(99))!=EINVAL;
+                    }
+                    """)),false,0);
+                return;
+            }
+            if(mode.equals("runtime-documents")){
+                DocumentChecks.run(this);
+                consolePicker();
+                var code="""
+                    #include <studio_files.hpp>
+                    namespace f=studio::files;
+                    int main(){
+                        auto out=f::output("result.txt");
+                        f::write_text(out,"tested");
+                        if(f::pick_file().error!=EACCES || f::pick_files().error!=EACCES ||
+                           f::pick_folder().error!=EACCES || f::save_file(out).error!=EACCES ||
+                           f::save_folder(f::output()).error!=EACCES)return 2;
+                        puts("no picker on automated runs");
+                        return 0;
+                    }
+                    """;
+                var p=new Project("EmptyInput-"+System.currentTimeMillis(),"cpp",Map.of("main.cpp",code));
+                var output=execute(p,false,0);
+                check(new String(Files.readAllBytes(output.resolve("result.txt")),UTF_8).equals("tested"),"automated output");
+                return;
+            }
+            if(mode.equals("runtime-balloon")){balloon();return;}
+            if(mode.equals("runtime-panel")){
+                var p=consoleModel(context,"Panel"+System.currentTimeMillis());
+                var in=Files.createDirectories(RunFiles.base(context,p).resolve("input"));
+                Files.write(in.resolve("plain.txt"),"ready".getBytes(UTF_8));
+                Project[] old=new Project[1];
+                try{
+                    test.runOnMainSync(()->{old[0]=a.current().copy();a.loadDraft(p);a.runCurrent();});
+                    test.press("信任并读取");
+                    test.awaitUi(()->!runner.active()&&a.report().has("exitCode"),"manual run");
+                    check(ui.console.getText().toString().contains("round-trip OK"),ui.console.getText().toString());
+                    test.press("文件输入输出");
+                    test.press("输出 · 保存");
+                    try(var runs=Files.list(RunFiles.base(context,p).resolve("runs"))){
+                        test.press(runs.findFirst().orElseThrow().getFileName().toString());
+                    }
+                    test.press("Balloon.glb");
+                    test.press("保存文件到");
+                    test.awaitUi(()->!a.foreground(),"picker");
+                    // DocumentsUI may dismiss the keyboard or navigate up before closing.
+                    for(int n=0;n<12&&!a.foreground();n++){
+                        Thread.sleep(550);
+                        var root=test.getUiAutomation().getRootInActiveWindow();
+                        if(root!=null&&String.valueOf(root.getPackageName()).endsWith("documentsui"))
+                            test.getUiAutomation().performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK);
+                    }
+                    test.awaitUi(a::foreground,"cancel");
+                    check(field(a.runFiles,"pending")==null,"pending picker");
+                }finally{test.runOnMainSync(()->{if(old[0]!=null){a.loadDraft(old[0]);a.persist();}});}
+                return;
+            }
+            if(mode.equals("runtime-spatial")){
+                check(!ui.spatialAvailable,"requires a device without PICO Spatial");
+                var p=Project.sample(context,"ondevice/spatial","RuntimeSpatial");
+                p.files.put("main.cpp","#include <studio_files.hpp>\n"+p.files.get("main.cpp").replace("if (!host) {",
+                        "if (!host) {studio::files::write_text(studio::files::output(\"fallback.txt\"),\"skipped\");"));
+                var dir=execute(p,false,0);
+                check(new String(Files.readAllBytes(dir.resolve("fallback.txt")),UTF_8).equals("skipped"),"Spatial fallback");
+                // Test the service + file descriptors without claiming a Spatial runtime.
+                var available=StudioUi.class.getDeclaredField("spatialAvailable");
+                available.setAccessible(true);
+                available.setBoolean(ui,true);
+                var service=new Project("RuntimeService","cpp",Map.of("main.cpp","""
+                    #include <studio_spatial.hpp>
+                    #include <studio_files.hpp>
+                    extern "C" int studio_spatial_main(const StudioSpatialContext* context){
+                        if(!context)return 2;
+                        studio::files::write_text(studio::files::output("service.txt"),"bound");
+                        return 0;
+                    }
+                    """));
+                check(Files.size(execute(service,false,0).resolve("service.txt"))==5,"Spatial service");
+                return;
+            }
+            if(mode.equals("runtime-stop")){
+                var p=new Project("Stop"+System.currentTimeMillis(),"cpp",Map.of("main.cpp","""
+                    #include <studio_files.hpp>
+                    #include <cstdio>
+                    int main(){
+                        studio::files::write_text(studio::files::temp("transient"),"test");
+                        studio::files::write_text(studio::files::output("partial"),"abc");
+                        puts("ready to stop");fflush(stdout);
+                        for(;;)usleep(10000);
+                    }
+                    """));
+                test.runOnMainSync(()->{a.clearLog();runner.start(p,"",r->{});});
+                test.awaitUi(()->ui.console.getText().toString().contains("ready to stop"),"stop");
+                test.runOnMainSync(runner::stop);
+                try(var runs=Files.list(RunFiles.base(context,p).resolve("runs"))){
+                    var run=runs.findFirst().orElseThrow();
+                    test.awaitUi(()->!Files.exists(context.getCacheDir().toPath().resolve("runtime").resolve(run.getFileName())),"temp");
+                    check(!Files.exists(run.resolve("complete"))&&Files.size(run.resolve("output/partial"))==3,"stop marker");
+                }
+                return;
+            }
+            if(mode.equals("runtime-files")){
+                var hits=SdkHeaders.query(context.getAssets(),Protocol.obj("action","sdk_search","path","studio_files.hpp","text","open_fd("));
+                check(hits.getJSONArray("matches").length()>0,"File SDK header");
+                Path out=execute(new Project("Raw","cpp",Map.of("main.cpp",asset("files.cpp"))),false,0);
+                check(Arrays.equals(Files.readAllBytes(out.resolve("data.raw")),new byte[]{97,0,98,-1}),"bytes");
+                check(Files.isDirectory(out.resolve("目录/empty")),"empty");
+                var io=new RunDocuments(context.getContentResolver());
+                var uri=ShareProvider.create(a,"data.raw",s->io.share(out.resolve("data.raw"),s));
+                try(var in=context.getContentResolver().openInputStream(uri)){
+                    check(Arrays.equals(in.readAllBytes(),Files.readAllBytes(out.resolve("data.raw"))),"share raw");
+                }
+                try{context.getContentResolver().openOutputStream(uri);throw new AssertionError("write share");}
+                catch(FileNotFoundException expected){}
+                var zip=new ByteArrayOutputStream();
+                io.share(out.resolve("目录"),zip);
+                try(var in=new java.util.zip.ZipInputStream(new ByteArrayInputStream(zip.toByteArray()))){
+                    var names=new HashSet<String>();
+                    for(var e=in.getNextEntry();e!=null;e=in.getNextEntry())names.add(e.getName());
+                    check(names.equals(Set.of("empty/","📊.csv")),"zip");
+                }
+                check(new String(Files.readAllBytes(out.resolve("目录/📊.csv")),UTF_8).equals("a,b\r\n1,2\r\n"),"CSV");
+                return;
+            }
+            if(mode.equals("runtime-export")){
+                var tree=selectFolder();
+                for(String project:ui.xrAvailable?List.of("RuntimeXR"):List.of("RuntimeCPU","RuntimeGPU","Raw")){
+                    var base=RunFiles.base(context,new Project(project,"cpp",Map.of()));
+                    try(var runs=Files.list(base.resolve("runs"))){
+                        Path dir=runs.max(Comparator.naturalOrder()).orElseThrow().resolve("output");
+                        String key=project+"-"+System.currentTimeMillis();
+                        new RunDocuments(context.getContentResolver()).saveTree(dir,tree,key);
+                        var uri=buildDocumentUriUsingTree(tree,getTreeDocumentId(tree)+"/"+key);
+                        var copy=new RunDocuments(context.getContentResolver()).importDocument(
+                                RunFiles.base(context,new Project(key,"cpp",Map.of())),uri,true);
+                        try(var files=Files.walk(dir)){
+                            for(Path p:(Iterable<Path>)files::iterator){
+                                Path dst=copy.resolve(dir.relativize(p));
+                                if(Files.isDirectory(p)){check(Files.isDirectory(dst),"folder");continue;}
+                                try(var src=Files.newInputStream(p);var target=Files.newInputStream(dst)){
+                                    while(true){
+                                        byte[] chunk=src.readNBytes(65536);
+                                        check(Arrays.equals(chunk,target.readNBytes(65536)),"raw bytes");
+                                        if(chunk.length==0)break;
+                                    }
+                                }
+                                report(key+"/"+p.getFileName()+" identical "+Files.size(dst));
+                            }
+                        }
+                    }
+                }
+                return;
+            }
+            if(mode.equals("runtime-saf")){saf();return;}
+            if(mode.equals("runtime-xr")){
+                Project xr=stereoProject();
+                check(ui.xrAvailable,"no XR runtime");
+                test.runOnMainSync(()->{
+                    a.clearLog();
+                    ui.showProject(xr,0);ui.setCollapsed(false);
+                    runner.start(xr,"",r->{});
+                });
+                test.awaitUi(()->runner.running()||!runner.active(),"preview");
+                report(ui.console.getText().toString());
+                check(runner.running(),"preview");
+                test.runOnMainSync(runner::enterXr);
+                for(int i=0;i<220&&!ui.console.getText().toString().contains("SBS complete");i++)Thread.sleep(100);
+                Thread.sleep(1500);
+                String log=ui.console.getText().toString();
+                report(log);
+                check(log.contains("xrEndFrame=0 stereo=")&&log.contains("SBS complete")&&log.contains("xrEndFrame OK after recording"),"no stereo");
+                try(var runs=Files.list(RunFiles.base(context,xr).resolve("runs"))){
+                    Path out=runs.max(Comparator.naturalOrder()).orElseThrow().resolve("output");
+                    var png=BitmapFactory.decodeFile(out.resolve("frame.png").toString());
+                    stereoCheck(png,null);
+                    video(out.resolve("stereo.mp4"),true);
+                }
+                return;
+            }
+            check(mode.equals("runtime-gpu")||mode.equals("runtime-cpu"),"unknown exercise");
+            boolean gpu=mode.equals("runtime-gpu");
+            Project p=new Project(gpu?"RuntimeGPU":"RuntimeCPU","cpp",
+                Map.of("main.cpp",asset(gpu?"gpu.cpp":"cpu.cpp"),"video.hpp",asset("video.hpp")));
+            if(!gpu)p.files.put("intra.hpp",asset("intra.hpp"));
+            if(gpu)p.files.put("picture.hpp",asset("picture.hpp"));
+            if(gpu)p.files.put("frame.comp",asset("frame.comp"));
+            Path out=execute(p,false,0);
+            if(gpu){
+                var png=BitmapFactory.decodeFile(out.resolve("frame.png").toString());
+                check(png!=null&&png.getWidth()==320&&png.getHeight()==192&&bright(png,160,10)&&!bright(png,160,96),"PNG frame");
+                png.recycle();
+            }else{
+                byte[] wav=Files.readAllBytes(out.resolve("tone.wav"));
+                check(wav.length==32044&&new String(wav,0,4,UTF_8).equals("RIFF")&&wav[46]!=0,"PCM WAV");
+            }
+            video(out.resolve(gpu?"vulkan.mp4":"cpu.mp4"),gpu);
+        }finally{test.runOnMainSync(()->{runner.stop();a.finish();});}
+    }
+    private void consolePicker()throws Exception{
+        var old=a.current().copy();
+        var p=new Project("ConsolePicker-"+System.currentTimeMillis(),"cpp",Map.of("main.cpp","""
+            #include <studio_files.hpp>
+            int main(){
+                namespace f=studio::files;
+                auto result=f::pick_file("image/png");
+                if(!result.cancelled())return 1;
+                f::write_text(f::output("after.txt"),"resumed");
+                return 0;
+            }
+            """)).check();
+        var results=new ArrayBlockingQueue<JSONObject>(1);
+        try{
+            test.runOnMainSync(()->{
+                a.loadDraft(p);
+                runner.start(p,"",false,true,results::offer);
+            });
+            test.awaitUi(()->!a.foreground()||!runner.active(),"console picker");
+            check(!a.foreground(),ui.console.getText().toString());
+            Thread.sleep(700);
+            for(int i=0;i<4&&!a.foreground();i++){
+                test.getUiAutomation().performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK);
+                Thread.sleep(500);
+            }
+            test.awaitUi(()->a.foreground()&&!runner.active(),"console resume");
+            check(results.element().optInt("exitCode",-1)==0&&ui.console.getText().toString().contains("isolated uid="),
+                ui.console.getText().toString());
+            try(var runs=Files.list(RunFiles.base(context,p).resolve("runs"))){
+                var out=runs.findFirst().orElseThrow().resolve("output/after.txt");
+                check(new String(Files.readAllBytes(out),UTF_8).equals("resumed"),"console result");
+            }
+            report("isolated console picked PNG dialog, cancelled and continued writing OK");
+        }finally{test.runOnMainSync(()->{runner.stop();a.loadDraft(old);a.persist();});}
+    }
+    private void balloon()throws Exception{
+        var p=Project.sample(context,"ondevice/gltf","Balloon-"+System.currentTimeMillis()).check();
+        var old=a.current().copy();
+        var automation=test.getUiAutomation();
+        try{
+            automation.setRotation(android.app.UiAutomation.ROTATION_FREEZE_0);
+            test.awaitUi(()->a.foreground()&&!ui.wide&&a.hasWindowFocus(),"portrait");
+            test.runOnMainSync(a::samples);
+            test.uiScreen("featured");
+            test.runOnMainSync(()->{
+                var tags=new Tags(a,ui,"examples");
+                check(tags.display("ondevice/glb").contains("#glTF")&&tags.display("ondevice/gltf").contains("#glTF"),
+                    "glTF tag");
+            });
+            test.runOnMainSync(()->{
+                a.loadDraft(p);
+                ui.setCollapsed(false);
+                runner.start(p,"",false,true,r->{});
+            });
+            test.awaitUi(()->!runner.active()||ui.console.getText().toString().contains("frame=1"),"glTF preview");
+            report(ui.console.getText().toString());
+            check(runner.running(),"no Vulkan preview");
+            test.uiScreen("balloon");
+            var frame=test.screenCopy(a,false);
+            check(frame!=null,"missing frame");
+            int w=frame.getWidth(),h=frame.getHeight();
+            try(var out=context.openFileOutput("test-balloon.png",Context.MODE_PRIVATE)){
+                frame.compress(Bitmap.CompressFormat.PNG,100,out);
+            }
+            frame.recycle();
+            Path output;
+            try(var runs=Files.list(RunFiles.base(context,p).resolve("runs"))){
+                output=runs.findFirst().orElseThrow().resolve("output");
+            }
+            for(String name:List.of("Balloon.glb","Balloon.gltf","scene/Balloon.gltf","scene/data/mesh.bin")){
+                Path src=output.resolve(name);
+                check(Files.size(src)>512,"missing export "+name);
+                Files.copy(src,context.getCacheDir().toPath().resolve("test-"+name.replace('/','-')),StandardCopyOption.REPLACE_EXISTING);
+            }
+            float d=Math.min(46*context.getResources().getDisplayMetrics().density,Math.min(.158f*w,.153f*h));
+            for(int sign:new int[]{-1,1}){
+                var sent=new ArrayBlockingQueue<Boolean>(1);
+                var tap=Protocol.obj("x",Math.round(500+sign*1470*d/w),"y",Math.round(1000-800*d/h),"durationMs",110);
+                test.runOnMainSync(()->runner.gesture(this,tap,()->true,sent::offer));
+                check(Boolean.TRUE.equals(sent.poll(3,java.util.concurrent.TimeUnit.SECONDS)),"button tap");
+                String name=sign<0?"Balloon.glb":"Balloon.gltf";
+                test.awaitUi(()->!a.foreground()||ui.console.getText().toString().contains("export failed"),"save picker");
+                check(!a.foreground()&&ui.console.getText().toString().contains("export request output/"+name),ui.console.getText().toString());
+                Thread.sleep(900);
+                // Back out, never submit a real document selection.
+                for(int i=0;i<4&&!a.foreground();i++){
+                    automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK);
+                    Thread.sleep(500);
+                }
+                test.awaitUi(()->a.foreground()&&a.hasWindowFocus()&&!runner.paused(),"resume after cancel");
+                test.awaitUi(()->ui.console.getText().toString().split("export cancelled",-1).length>=(sign<0?2:3),"cancel");
+            }
+            automation.setRotation(android.app.UiAutomation.ROTATION_FREEZE_90);
+            test.awaitUi(()->ui.wide&&runner.hasFrame(),"wide");
+            Thread.sleep(800);
+            test.uiScreen("balloon-wide");
+            report(ui.console.getText().toString());
+        }finally{
+            automation.setRotation(android.app.UiAutomation.ROTATION_UNFREEZE);
+            test.runOnMainSync(()->{runner.stop();a.loadDraft(old);a.persist();});
+        }
+    }
+    Path execute(Project p,boolean grant,int exit)throws Exception{
+        var results=new ArrayBlockingQueue<JSONObject>(1);
+        p.check();
+        test.runOnMainSync(()->{
+            a.clearLog();
+            ui.showProject(p,0);
+            if(p.graphics())ui.setCollapsed(false);
+            runner.start(p,"",grant,results::offer);
+        });
+        test.awaitUi(()->!runner.active(),"runtime");
+        String log=ui.console.getText().toString();
+        report(log);
+        check(results.element().optInt("exitCode",-1)==exit&&log.contains(p.graphics()?"graphics uid=":ui.spatialAvailable&&p.spatial()?"spatial uid=":"isolated uid="),log);
+        try(var runs=Files.list(RunFiles.base(context,p).resolve("runs"))){
+            return runs.max(Comparator.naturalOrder()).orElseThrow().resolve("output");
+        }
+    }
+    void clickPicker(String pattern)throws Exception{
+        StringBuilder seen=new StringBuilder();
+        for(int i=0;i<90;i++){
+            Thread.sleep(200);
+            var root=test.getUiAutomation().getRootInActiveWindow();
+            if(root==null||!String.valueOf(root.getPackageName()).endsWith("documentsui"))continue;
+            var nodes=new ArrayDeque<AccessibilityNodeInfo>();
+            nodes.add(root);
+            seen.setLength(0);
+            while(!nodes.isEmpty()){
+                var node=nodes.remove();
+                if(node.getText()!=null){
+                    seen.append(node.getText()).append(' ');
+                    if(node.isEnabled()&&node.isClickable()&&node.getText().toString().matches("(?i)"+pattern)
+                            &&node.performAction(AccessibilityNodeInfo.ACTION_CLICK))return;
+                }
+                for(int j=0;j<node.getChildCount();j++){
+                    var child=node.getChild(j);if(child!=null)nodes.add(child);
+                }
+            }
+        }
+        throw new AssertionError("picker "+pattern+" "+seen);
+    }
+    Uri selectFolder()throws Exception{return selectFolder("");}
+    Uri selectFolder(String sub)throws Exception{
+        // Only on disposable test AVDs, never select a user's folder.
+        String auth="com.android.externalstorage.documents",id="primary:Documents/StudioTests"+sub;
+        var initial=buildDocumentUri(auth,id);
+        var tree=buildTreeDocumentUri(auth,id);
+        var intent=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).putExtra(EXTRA_INITIAL_URI,initial);
+        test.runOnMainSync(()->a.startActivityForResult(intent,95));
+        clickPicker("Use this folder|使用此文件夹");
+        clickPicker("Allow|允许");
+        test.awaitUi(a::foreground,"tree selection");
+        check(context.checkUriPermission(tree,android.os.Process.myPid(),android.os.Process.myUid(),
+            Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION)==0,"tree permission");
+        return tree;
+    }
+    void saf()throws Exception{
+        var tree=selectFolder();
+        var io=new RunDocuments(context.getContentResolver());
+        String key="files-"+System.currentTimeMillis();
+        var p=consoleModel(context,key);
+        Path src=execute(p,false,0);
+        io.saveTree(src,tree,key);
+        var doc=buildDocumentUriUsingTree(tree,getTreeDocumentId(tree)+"/"+key);
+        Path base=RunFiles.base(context,p);
+        var selected=selectFolder("/"+key);
+        var target=io.importOne(base,selected,true);
+        for(String name:List.of("Balloon.glb","Balloon.gltf","scene/Balloon.gltf","scene/data/mesh.bin"))
+            check(Arrays.equals(Files.readAllBytes(target.resolve(name)),Files.readAllBytes(src.resolve(name))),name);
+        try{io.importDocument(base,doc,true);throw new AssertionError("conflict");}catch(IOException expected){}
+        try{io.saveTree(src,tree,key);throw new AssertionError("overwrite");}catch(IOException expected){}
+        Path glb=src.resolve("Balloon.glb");
+        String single=key+".glb";
+        var create=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/octet-stream")
+                .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,single).putExtra(EXTRA_INITIAL_URI,doc);
+        test.runOnMainSync(()->a.startActivityForResult(create,96));
+        clickPicker("Save|保存");
+        test.awaitUi(a::foreground,"single selection");
+        var file=buildDocumentUriUsingTree(tree,getDocumentId(doc)+"/"+single);
+        io.save(glb,file);
+        io.importOne(base,file,false);
+        try{io.save(glb,file);throw new AssertionError("nonempty");}catch(IOException expected){}
+        execute(p,true,0);
+        check(ui.console.getText().toString().contains("imported=4"),"model reimport");
+        execute(p,false,0);
+        check(ui.console.getText().toString().contains("imported=0"),"private input");
+        io.cancelled=true;
+        var other=RunFiles.base(context,new Project(key+"-cancel","cpp",Map.of()));
+        try{io.importOne(other,file,false);throw new AssertionError("cancel");}catch(InterruptedIOException expected){}
+        check(!Files.exists(other.resolve("input").resolve(single)),"partial import");
+        report("SAF "+key+" nested + single, conflicts, cancellation, denied run");
+    }
+    Project stereoProject()throws Exception{
+        Project p=Project.sample(context,"ondevice/openxr","RuntimeXR");
+        for(String name:List.of("stereo.hpp","video.hpp","picture.hpp"))p.files.put(name,asset(name));
+        // Apply only to the test copy. Leave the sample's preview and frame submission intact.
+        // Some emulators report identical poses. Draw a small, eye-specific calibration
+        // patch in each application image, before the copy and the XR submission.
+        p.files.put("main.frag",p.files.get("main.frag").replace("color=vec4(col,1.);",
+            "color=vec4(col,1.); if(uv.x<.1 && uv.y<.08) color=vec4(vec3(c.motion.z),1.);"));
+        p.files.put("main.cpp",p.files.get("main.cpp")
+            .replace("struct Eye {","#include \"stereo.hpp\"\nstruct Eye {\n    EyeCopy copy;")
+            .replace("ci.usageFlags=XR_","ci.usageFlags=XR_SWAPCHAIN_USAGE_TRANSFER_SRC_BIT | XR_")
+            .replace("handles,true,d.gpu,hands);","handles,true,d.gpu,hands);\n        copy.init(d,*scene,handles);")
+            .replace("bool rotating){","bool rotating,Frame* dst,int side){")
+            .replace("scene->draw(index","cam.motion[2]=side==0?1.f:.1f; scene->draw(index")
+            .replace("float seconds=sceneSeconds.load();","if(!frames)printf(\"XR view x L=%f R=%f\\n\",views[0].pose.position.x,views[1].pose.position.x); float seconds=sceneSeconds.load();")
+            .replace("XR(xrReleaseSwapchainImage","if(dst)copy.read(index,*dst,side);\n        XR(xrReleaseSwapchainImage")
+            .replace("Eye eyes[2];","Eye eyes[2]; StereoClip capture;")
+            .replace("walk,hands,rotating);","walk,hands,rotating,capture.sample(end.displayTime)?&capture.image:nullptr,i);")
+            .replace("++frames;","++frames; capture.submitted(end.displayTime);"));
+        return p.check();
+    }
+    void stereoCheck(Bitmap b,Bitmap previous){
+        check(b!=null&&b.getWidth()==320&&b.getHeight()==192,"SBS decode");
+        int disparity=0,left=0,right=0;
+        for(int y=0;y<192;y++)for(int x=0;x<160;x++){
+            if(Math.abs(Color.green(b.getPixel(x,y))-Color.green(b.getPixel(x+160,y)))>8)disparity++;
+            if(previous!=null){
+                if(Math.abs(Color.green(b.getPixel(x,y))-Color.green(previous.getPixel(x,y)))>8)left++;
+                if(Math.abs(Color.green(b.getPixel(x+160,y))-Color.green(previous.getPixel(x+160,y)))>8)right++;
+            }
+        }
+        report("SBS different pixels="+disparity+" motion="+left+"/"+right);
+        check(bright(b,6,6)&&!bright(b,166,6),"left/right calibration patches");
+        check(disparity>50&&(previous==null||left>50&&right>50),"stereo signal");
+    }
+    private static boolean bright(Bitmap b,int x,int y){return Color.red(b.getPixel(x,y))>180;}
+    void video(Path mp4,boolean gpu)throws Exception{
+        MediaExtractor e=new MediaExtractor();
+        try{
+            e.setDataSource(mp4.toString());
+            check(e.getTrackCount()==1,"track count");
+            var f=e.getTrackFormat(0);
+            check(f.getString("mime").equals("video/avc")&&f.getInteger("width")==320&&f.getInteger("height")==192,"AVC dimensions");
+            e.selectTrack(0);
+            int count=0;
+            do{
+                check(e.getSampleSize()>0&&Math.abs(e.getSampleTime()-count*1000000L/12)<1000,"sample "+count);
+                count++;
+            }while(e.advance());
+            report(mp4.getFileName()+" "+f+" samples="+count);
+            check(count==24&&Math.abs(f.getLong("durationUs")-2000000L)<100000,"duration");
+        }finally{e.release();}
+        try(var r=new MediaMetadataRetriever()){
+            r.setDataSource(mp4.toString());
+            Bitmap prev=null;
+            for(int frame:new int[]{0,12,22}){
+                Bitmap b=r.getFrameAtTime(frame*1000000L/12,MediaMetadataRetriever.OPTION_CLOSEST);
+                check(b!=null,"decode frame "+frame);
+                if(mp4.endsWith("stereo.mp4")){
+                    stereoCheck(b,prev);prev=b;continue;
+                }
+                int x=gpu?80:frame*12+18, y=gpu?frame*7+12:80;
+                int dx=gpu?x:(x+160)%320,dy=gpu?(y+96)%192:y;
+                report("frame "+frame+" signal="+Color.red(b.getPixel(x,y))+" background="+Color.red(b.getPixel(dx,dy)));
+                check(bright(b,x,y)&&!bright(b,dx,dy),"motion "+frame);
+                b.recycle();
+            }
+        }
+    }
+}

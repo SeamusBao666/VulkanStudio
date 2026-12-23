@@ -4,6 +4,7 @@
 #define VK_USE_PLATFORM_ANDROID_KHR
 #endif
 #include <android/native_window.h>
+#include <android/input.h>
 #include <vulkan/vulkan.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -586,10 +587,12 @@ struct Cube {
         int width = 0, height = 0, retries = 0;
         double previous = now(), deadline = previous, elapsed = 0;
         unsigned resumes = studio::resume_count();
-        bool dragging = false, logged = false;
+        int dragging = -1;
+        bool logged = false;
         float lastX = 0, lastY = 0;
         while (duration <= 0 || elapsed < duration) {
-            auto bounds = studio::window_size();
+            // 键盘可能只改变显示区域。这里选择由合成器处理旋转，按目标像素更新投影。
+            auto bounds = studio::window_info();
             if (bounds.width <= 0 || bounds.height <= 0) {
                 timespec wait{0, 16000000};
                 nanosleep(&wait, nullptr);
@@ -614,24 +617,39 @@ struct Cube {
             resumes = generation;
             elapsed += dt;
             previous = t;
-            auto point = studio::touch();
-            if (point.down) {
-                if (dragging) {
-                    camera.yaw += (point.x - lastX) * 5.0f;
-                    camera.pitch += (point.y - lastY) * 4.0f;
-                    camera.pitch = fminf(1.48f, fmaxf(-1.48f, camera.pitch));
+            // 只用第一根手指转动。下标可变，按 id 匹配，取消后等待新的 DOWN。
+            studio::MotionEvent event;
+            while (studio::poll_motion(event)) {
+                if (event.action == AMOTION_EVENT_ACTION_CANCEL) {
+                    dragging = -1;
+                } else if (event.action == AMOTION_EVENT_ACTION_DOWN) {
+                    auto& point = event.points[event.action_index];
+                    dragging = point.id;
+                    lastX = point.x;
+                    lastY = point.y;
+                    if (!logged) {
+                        printf("touch down x=%.3f y=%.3f frame=%u rotation=%d\n",
+                               lastX / width, lastY / height, frames, bounds.rotation);
+                        fflush(stdout);
+                        logged = true;
+                    }
+                } else if (event.action == AMOTION_EVENT_ACTION_MOVE) {
+                    for (int i = 0; i < event.count; ++i) {
+                        auto& point = event.points[i];
+                        if (point.id != dragging) continue;
+                        camera.yaw += (point.x - lastX) * 5.0f / width;
+                        camera.pitch += (point.y - lastY) * 4.0f / height;
+                        camera.pitch = fminf(1.48f, fmaxf(-1.48f, camera.pitch));
+                        lastX = point.x;
+                        lastY = point.y;
+                    }
+                } else if (event.action == AMOTION_EVENT_ACTION_UP ||
+                           (event.action == AMOTION_EVENT_ACTION_POINTER_UP &&
+                            event.points[event.action_index].id == dragging)) {
+                    dragging = -1;
                 }
-                if (!logged) {
-                    printf("touch down x=%.3f y=%.3f frame=%u\n", point.x, point.y, frames);
-                    fflush(stdout);
-                    logged = true;
-                }
-                lastX = point.x;
-                lastY = point.y;
-            } else {
-                camera.yaw += dt * spin;
             }
-            dragging = point.down;
+            if (dragging < 0) camera.yaw += dt * spin;
             int result = draw();
             if (result == VK_ERROR_OUT_OF_DATE_KHR && ++retries <= 4) continue;
             CHECK(result);

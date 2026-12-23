@@ -12,6 +12,7 @@ import static dev.vklab.lab.Protocol.obj;
 final class ApiProvider implements ModelProvider {
     interface Open { HttpsURLConnection connection(URL url)throws IOException; }
     private final ApiVendor vendor;
+    private final String owner;
     private final Observer events;
     private final Open open;
     private volatile boolean closed;
@@ -21,19 +22,77 @@ final class ApiProvider implements ModelProvider {
         this(vendor,events,url->(HttpsURLConnection)url.openConnection());
     }
     ApiProvider(ApiVendor vendor,Observer events,Open open){
-        this.vendor=vendor;this.events=events;this.open=open;
+        this.vendor=vendor;this.owner=vendor.profile();this.events=events;this.open=open;
     }
     public String modelName(){return name;}
-    public List<Model> models(boolean image){return vendor.models(image);}
-    public void close(){
+    private void authenticate(HttpsURLConnection connection,String key){
+        switch(vendor){
+            case CLAUDE -> {
+                connection.setRequestProperty("x-api-key",key);
+                connection.setRequestProperty("anthropic-version","2026-10-21");
+            }
+            case GEMINI -> connection.setRequestProperty("x-goog-api-key",key);
+            case OPENAI,DEEPSEEK -> connection.setRequestProperty("Authorization","Bearer "+key);
+        }
+    }
+    @Override public List<Model> models(boolean image)throws Exception{
+        final String key;
+        synchronized(vendor){
+            check();
+            key=vendor.credential();
+        }
+        try{
+            check();
+            bytesRead=0;
+            events.stage(Stage.MODELS);
+            ApiCatalog catalog=ApiCatalog.fetch(vendor,path->readPage(path,key));
+            synchronized(this){
+                check();
+                vendor.install(owner,catalog);
+            }
+            return catalog.list(image,false);
+        }catch(Failure safe){throw safe;}
+        catch(Exception bad){
+            throw new Failure(vendor.title+(closed?" 已取消":" 模型目录未更新，请检查网络和模型权限"),Reason.INTERRUPTED);
+        }
+    }
+    private int bytesRead;
+    private JSONObject readPage(String path,String key)throws Exception{
+        check();
+        var connection=open.connection(new URL("https://"+vendor.host+path));
+        active=connection;
+        try{
+            check();
+            connection.setConnectTimeout(10000);connection.setReadTimeout(15000);
+            connection.setInstanceFollowRedirects(false);connection.setUseCaches(false);
+            connection.setRequestMethod("GET");connection.setRequestProperty("Accept","application/json");
+            authenticate(connection,key);
+            int status=connection.getResponseCode();
+            if(status!=200)throw http(status);
+            try(var in=connection.getInputStream();var out=new ByteArrayOutputStream()){
+                byte[] buffer=new byte[8192];
+                for(int n;(n=in.read(buffer))!=-1;){
+                    check();
+                    if((bytesRead+=n)>4*1024*1024)throw new IOException();
+                    out.write(buffer,0,n);
+                }
+                return new JSONObject(out.toString("UTF-8"));
+            }
+        }finally{
+            active=null;
+            connection.disconnect();
+        }
+    }
+    public synchronized void close(){
         closed=true;
         var connection=active;
         if(connection!=null)new Thread(connection::disconnect,"Studio-Disconnect").start();
     }
     private void check()throws IOException{
         if(closed||Thread.currentThread().isInterrupted())throw new InterruptedIOException();
+        if(!owner.equals(vendor.profile()))throw new IOException("账号已切换，请重新提交");
     }
-    // A single flat declaration fits all three schema dialects. StudioActions validates the
+    // A single flat declaration fits the different schema dialects. StudioActions validates the
     // required and allowed fields for the chosen action again, after the final event.
     private static JSONObject parameters(String catalog)throws JSONException{
         var actions=new JSONObject(catalog);
@@ -63,6 +122,7 @@ final class ApiProvider implements ModelProvider {
                 parts.put(obj("type","text","text",r.input()));
                 var body=obj("model",model,"stream",true,"max_tokens",16384,"system",system,
                     "messages",new JSONArray().put(obj("role","user","content",parts)));
+                if(!r.choice().effort().isEmpty())body.put("output_config",obj("effort",r.choice().effort()));
                 if(agent)body.put("tools",new JSONArray().put(obj("name","studio_step","description",description,"input_schema",schema)));
                 return body;
             }
@@ -73,18 +133,26 @@ final class ApiProvider implements ModelProvider {
                     "contents",new JSONArray().put(obj("role","user","parts",parts)));
                 if(agent)body.put("tools",new JSONArray().put(obj("functionDeclarations",new JSONArray().put(
                     obj("name","studio_step","description",description,"parameters",schema)))));
-                else body.put("generationConfig",obj("responseMimeType","application/json"));
+                var config=new JSONObject();
+                if(!agent)config.put("responseMimeType","application/json");
+                if(!r.choice().effort().isEmpty())
+                    config.put("thinkingConfig",obj("thinkingLevel",r.choice().effort().toUpperCase(Locale.ROOT)));
+                if(config.length()>0)body.put("generationConfig",config);
                 return body;
             }
-            case DEEPSEEK -> {
+            case OPENAI,DEEPSEEK -> {
                 if(image!=null)parts.put(obj("type","image_url","image_url",obj("url",image)));
                 parts.put(obj("type","text","text",r.input()));
                 var body=obj("model",model,"stream",true,"stream_options",obj("include_usage",true),
                     "messages",new JSONArray().put(obj("role","system","content",system))
                     .put(obj("role","user","content",image==null?r.input():parts)));
                 String effort=r.choice().effort();
-                if(effort.equals("none"))body.put("thinking",obj("type","disabled"));
-                else if(Set.of("low","high","max").contains(effort))
+                if(vendor==ApiVendor.OPENAI){
+                    body.put("store",false);
+                    if(!effort.isEmpty())body.put("reasoning_effort",effort);
+                    if(agent)body.put("parallel_tool_calls",false).put("tool_choice","required");
+                }else if(effort.equals("none"))body.put("thinking",obj("type","disabled"));
+                else if(!effort.isEmpty())
                     body.put("thinking",obj("type","enabled")).put("reasoning_effort",effort);
                 if(agent)body.put("tools",new JSONArray().put(obj("type","function","function",
                     obj("name","studio_step","description",description,"parameters",schema))));
@@ -107,10 +175,18 @@ final class ApiProvider implements ModelProvider {
             status==429||status==402?Reason.QUOTA:Reason.OTHER);
     }
     public String complete(Request request)throws Exception{
-        String model=vendor.resolve(request.choice());
-        if(request.image()!=null&&!vendor.vision(model))
+        final String model,key;
+        final ApiCatalog.Entry entry;
+        synchronized(vendor){
+            check();
+            model=vendor.resolve(request.choice());
+            entry=vendor.entry(model);
+            key=vendor.credential();
+        }
+        if(request.image()!=null&&Boolean.FALSE.equals(entry.image()))
             throw new Failure("该模型仅支持文字，请取消图片或切换模型",Reason.NO_VISION);
-        String key=vendor.credential();
+        if(request.tools()!=null&&Boolean.FALSE.equals(entry.tools()))
+            throw new Failure("该模型不支持工具调用，请切换到对话或选择其他模型",Reason.OTHER);
         name=vendor.title+" · "+model;
         check();
         byte[] payload=body(request,model).toString().getBytes(UTF_8);
@@ -125,14 +201,7 @@ final class ApiProvider implements ModelProvider {
             connection.setFixedLengthStreamingMode(payload.length);
             connection.setRequestProperty("Content-Type","application/json");
             connection.setRequestProperty("Accept","text/event-stream, application/json");
-            switch(vendor){
-                case CLAUDE -> {
-                    connection.setRequestProperty("x-api-key",key);
-                    connection.setRequestProperty("anthropic-version","2026-10-21");
-                }
-                case GEMINI -> connection.setRequestProperty("x-goog-api-key",key);
-                case DEEPSEEK -> connection.setRequestProperty("Authorization","Bearer "+key);
-            }
+            authenticate(connection,key);
             events.stage(Stage.UPLOAD);check();
             try(OutputStream out=connection.getOutputStream()){
                 for(int at=0;at<payload.length;){

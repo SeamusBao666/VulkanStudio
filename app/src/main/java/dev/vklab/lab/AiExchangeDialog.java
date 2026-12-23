@@ -30,7 +30,7 @@ final class AiExchangeDialog {
         dialog=new AlertDialog.Builder(a).setView(scroll).create();
         var head=ui.box(false,0);
         head.addView(ui.label(title,18,INK,true),ui.weight(true,1));
-        head.addView(ui.action("取消",MUTED,"",v->dialog.dismiss()),ui.params(52,46));
+        head.addView(ui.action(a.getString(R.string.ui_cancel),MUTED,"",v->dialog.dismiss()),ui.params(52,46));
         sheet.addView(head,ui.params(ui.match,48));
         details=ui.box(true,0);
         sheet.addView(details,ui.params(ui.match,ui.wrap));
@@ -48,28 +48,19 @@ final class AiExchangeDialog {
         }
         sheet.addView(formats,1,ui.params(ui.match,48));
         if(!reason.isEmpty()){
-            var notice=ui.label(reason+"。可保存或分享完整创作包。",13,LILAC,false);
+            var notice=ui.label(reason+a.getString(R.string.ui_save_or_share_the_full_package),13,LILAC,false);
             notice.setSingleLine(false);
             ui.pad(notice,0,8,0,0);
             sheet.addView(notice,2,ui.params(ui.match,ui.wrap));
         }
-        // A project is independently importable. Choosing this route never sends the AI prompt.
-        var project=selection.project()!=null?selection.project():a.current().copy();
-        String formatsLabel=project.needsZip()?".zip":".vkstudio / .json / .zip";
-        var export=ui.action("导出工程文件 · "+formatsLabel,LILAC,"",v->{
-            dialog.dismiss();a.share(project,false);
-        });
-        var row=ui.params(ui.match,44);
-        row.topMargin=ui.dp(6);
-        sheet.addView(export,row);
         dialog.setOnDismissListener(d->closed.run());
         select(ShareFormat.ZIP);
         show();
     }
     AlertDialog reply(){
-        line("导入工程文件（.vkstudio / .json / .zip），也可以粘贴修改片段或完整代码。",INK);
-        line("导入 AI 创作包时只读取其中的工程。先预览，确认后载入。",MUTED);
-        buttons("粘贴回复",()->{dialog.dismiss();assistant.paste();},"导入文件",()->{dialog.dismiss();a.pick();});
+        line(a.getString(R.string.ui_paste_a_patch_or_full_code),INK);
+        line(a.getString(R.string.ui_preview_changes_before_loading),MUTED);
+        buttons(a.getString(R.string.ui_paste_reply),()->{dialog.dismiss();assistant.paste();},a.getString(R.string.ui_choose_reply_file),()->{dialog.dismiss();a.pick();});
         show();
         return dialog;
     }
@@ -81,7 +72,7 @@ final class AiExchangeDialog {
     void close(){dialog.dismiss();}
     void imageChanged(){
         if(!dialog.isShowing()||screenshot==null||selection.image()==screenshot.selected())return;
-        selection=new AiPackage(selection.prompt(),selection.project(),selection.log(),screenshot.selected());
+        selection=new AiPackage(selection.prompt(),selection.project(),selection.log(),screenshot.selected(),selection.baseRevision());
         select(format);
     }
     private void line(String text,int color){
@@ -116,62 +107,62 @@ final class AiExchangeDialog {
         }
         details.removeAllViews();
         var header=ui.box(false,0);
-        header.addView(ui.label(f.file()?"AI 创作包 · "+f.title:f==ShareFormat.TEXT?"纯文本":"图片和文字",16,INK,true),ui.weight(true,1));
-        if(f.file())header.addView(ui.action("复制引导语",LILAC,"",v->{
-            if(assistant.copy(f.caption(),false))a.hint("已复制，请与 "+f.title+" 一起发给 AI");
+        header.addView(ui.label(f.file()?a.getString(R.string.ui_ai_package)+f.title:f==ShareFormat.TEXT?a.getString(R.string.ui_text):a.getString(R.string.ui_image_and_text),16,INK,true),ui.weight(true,1));
+        if(f.file())header.addView(ui.action(a.getString(R.string.ui_copy_instructions),LILAC,"",v->{
+            if(assistant.copy(f.caption(),false))a.hint(a.getString(R.string.ui_copied_send_to_ai_with)+f.title+a.getString(R.string.ui_send_suffix));
         }),ui.params(88,44));
         if(f==ShareFormat.PHOTO&&selection.image()!=null){
             ImageView thumb=new ImageView(a);
             thumb.setImageBitmap(selection.image());
-            thumb.setContentDescription("预览已选图片");
+            thumb.setContentDescription(a.getString(R.string.ui_preview_image));
             thumb.setOnClickListener(v->screenshot.inspect());
             header.addView(thumb,ui.params(64,44));
         }
         details.addView(header,ui.params(ui.match,48));
         if(f==ShareFormat.STUDIO&&selection.project()==null){
-            line("请先勾选「当前工程」再生成 .vkstudio。只发送需求时可选 .json 或 .zip。",MUTED);
+            line(a.getString(R.string.ui_select_current_project_to_create_a),MUTED);
             return;
         }
         if(f.document()&&selection.project()!=null&&selection.project().needsZip()){
-            line("工程较大，请选 .zip 保留完整资源并支持导回 Studio。",LILAC);
-            buttons("切换到 .zip",()->select(ShareFormat.ZIP),"",null);
+            line(a.getString(R.string.ui_use_zip_to_preserve_all_assets),LILAC);
+            buttons(a.getString(R.string.ui_switch_to_zip),()->select(ShareFormat.ZIP),"",null);
             return;
         }
         if(f==ShareFormat.PHOTO&&selection.image()==null){
-            line("先截取当前运行画面，或从本机选择图片。",MUTED);
-            buttons("选择图片",screenshot::pick,"截取画面",screenshot::capture);
+            line(a.getString(R.string.ui_capture_a_running_frame_or_choose),MUTED);
+            buttons(a.getString(R.string.ui_choose_image_action),screenshot::pick,a.getString(R.string.ui_capture_frame),screenshot::capture);
             return;
         }
         var included=new ArrayList<String>();
-        if(!selection.prompt().isBlank())included.add("需求");
-        included.add("开发规范与交付说明");
-        if(selection.project()!=null)included.add("完整工程（"+selection.project().files.size()+" 个文件）");
-        if(selection.image()!=null&&f!=ShareFormat.TEXT)included.add("图片");
-        if(!selection.log().isEmpty())included.add("运行日志");
+        if(!selection.prompt().isBlank())included.add(a.getString(R.string.ui_request));
+        included.add(a.getString(R.string.ui_development_and_delivery_instructions));
+        if(selection.project()!=null)included.add(a.getString(R.string.ui_full_project)+selection.project().files.size()+a.getString(R.string.ui_attachment_count_end));
+        if(selection.image()!=null&&f!=ShareFormat.TEXT)included.add(a.getString(R.string.ui_image));
+        if(!selection.log().isEmpty())included.add(a.getString(R.string.ui_run_log));
         line(String.join("、",included),INK);
-        if(selection.project()==null)line("未附工程。续写请勾选「当前工程」。",LILAC);
+        if(selection.project()==null)line(a.getString(R.string.ui_attach_project_hint),LILAC);
         line(switch(f){
-            case ZIP -> selection.project()==null?"可先保存创作包，再上传给 AI。":"工程在 project/ 目录中，模型和图片保留为原文件。";
-            case STUDIO,JSON -> selection.project()==null?"适合只接收 JSON 附件的应用。":".vkstudio 和 .json 内容相同。若 AI 不识别 .vkstudio，请选 .json。";
+            case ZIP -> selection.project()==null?a.getString(R.string.ui_save_a_package_and_upload_it):a.getString(R.string.ui_project_in_project_with_original_models);
+            case STUDIO,JSON -> selection.project()==null?a.getString(R.string.ui_for_apps_accepting_json_attachments_only):a.getString(R.string.ui_vkstudio_and_json_have_identical_contents);
             case LOG -> throw new IllegalStateException();
-            case TEXT -> selection.image()==null?"可直接粘贴到对话中。内容过长时请用 .zip。":"仅发送文字，不含已选图片。要一起发，请选「图文」。";
-            case PHOTO -> "部分应用只接收图片，可先复制文字再分享。";
+            case TEXT -> selection.image()==null?a.getString(R.string.ui_paste_into_chat_or_use_zip):a.getString(R.string.ui_text_only_choose_image_and_text);
+            case PHOTO -> a.getString(R.string.ui_some_apps_only_accept_images_copy);
         },MUTED);
         var targets=receivers(f);
-        String share=f.file()?"分享创作包":"分享"+f.title;
+        String share=f.file()?a.getString(R.string.ui_share_package):a.getString(R.string.ui_share_button)+f.title;
         if(targets.isEmpty()){
-            line(f.file()?"未找到接收应用，请保存文件或切换格式。":"未找到接收应用，请复制文字或切换格式。",LILAC);
+            line(f.file()?a.getString(R.string.ui_no_receiving_app_save_the_file):a.getString(R.string.ui_no_receiving_app_copy_text_or),LILAC);
         }else if(targets.size()==1){
             String name=targets.onlyLabel();
-            line("仅「"+name+"」可接收，分享后可能直接打开。",LILAC);
-        }else line("有 "+targets.size()+" 个应用可接收，下一步选择应用。",MINT);
-        buttons(f.file()?"保存创作包":"复制文本",()->{
+            line(a.getString(R.string.ui_only)+name+a.getString(R.string.ui_accepts_this_format_and_may_open),LILAC);
+        }else line(a.getString(R.string.ui_available_apps)+targets.size()+a.getString(R.string.ui_choose_one_next),MINT);
+        buttons(f.file()?a.getString(R.string.ui_save_package):a.getString(R.string.ui_copy_text),()->{
             if(f.file()){dialog.dismiss();assistant.external(selection,f,true);}
             else if(f==ShareFormat.PHOTO)assistant.copyBrief(selection);
             else{dialog.dismiss();assistant.copyBrief(selection);}
         },share,targets.isEmpty()?null:()->{
             // A package may have been enabled, installed or removed while the sheet was open.
-            if(!receivers(f).equals(targets)){select(f);a.hint("可用应用已变化，请重新确认");return;}
+            if(!receivers(f).equals(targets)){select(f);a.hint(a.getString(R.string.ui_available_apps_changed_check_again));return;}
             dialog.dismiss();
             assistant.external(selection,f,false);
         });

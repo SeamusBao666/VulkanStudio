@@ -13,6 +13,49 @@ final class TouchPacket {
 
     TouchPacket(Context context){ slop=ViewConfiguration.get(context).getScaledTouchSlop(); }
     void reset(){ tracked=active=0; }
+    boolean active(){return active!=0;}
+
+    // One IPC per dispatch including batched MOVE samples. Keep the Android
+    // pointer array and action index intact. Coordinates can leave the view.
+    static int[] events(MotionEvent e,int generation){
+        int count=e.getPointerCount();
+        int history=e.getHistorySize();
+        // More samples than the native FIFO can retain: signal overflow without
+        // constructing an unbounded Binder transaction.
+        if(history>=256)return new int[0];
+        int stride=14+12*count;
+        int[] packet=new int[stride*(history+1)];
+        for(int h=0,k=0;h<=history;h++){
+            boolean last=h==history;
+            long time=last?e.getEventTime():e.getHistoricalEventTime(h);
+            packet[k++]=last||e.getActionMasked()==MotionEvent.ACTION_HOVER_MOVE?e.getActionMasked():MotionEvent.ACTION_MOVE;
+            packet[k++]=last?e.getActionIndex():0;
+            packet[k++]=count;
+            packet[k++]=(int)time;
+            packet[k++]=(int)(time>>>32);
+            packet[k++]=e.getSource();
+            packet[k++]=e.getButtonState();
+            packet[k++]=e.getMetaState();
+            packet[k++]=e.getFlags();
+            packet[k++]=e.getActionButton();
+            packet[k++]=generation;
+            packet[k++]=e.getDeviceId();
+            packet[k++]=(int)e.getDownTime();
+            packet[k++]=(int)(e.getDownTime()>>>32);
+            for(int i=0;i<count;i++){
+                packet[k++]=e.getPointerId(i);
+                packet[k++]=e.getToolType(i);
+                for(int axis:AXES){
+                    float value=last?e.getAxisValue(axis,i):e.getHistoricalAxisValue(axis,i,h);
+                    packet[k++]=Float.floatToRawIntBits(value);
+                }
+            }
+        }
+        return packet;
+    }
+    private static final int[] AXES={MotionEvent.AXIS_X,MotionEvent.AXIS_Y,MotionEvent.AXIS_PRESSURE,
+        MotionEvent.AXIS_SIZE,MotionEvent.AXIS_TOUCH_MAJOR,MotionEvent.AXIS_TOUCH_MINOR,
+        MotionEvent.AXIS_ORIENTATION,MotionEvent.AXIS_TILT,MotionEvent.AXIS_HSCROLL,MotionEvent.AXIS_VSCROLL};
 
     long[] encode(MotionEvent event,int width,int height){
         int action=event.getActionMasked(),changed=event.getActionIndex();

@@ -12,7 +12,6 @@ from textwrap import dedent, indent
 
 ROOT = Path(__file__).resolve().parents[1]
 COURSE = (ROOT / 'native/Course/main.cpp').read_text(encoding='utf-8')
-DEST = ROOT / 'app/build/generated/courses/ondevice'
 GLSL = dict(re.findall(r'constexpr char (\w+)\[\] = R"glsl\((.*?)\)glsl";', COURSE, re.S))
 TOPICS = [
     '顶点缓冲 · 修改 geometry 中的三个顶点位置和颜色。',
@@ -356,10 +355,11 @@ def check(files):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true')
+    parser.add_argument('--generated-dir', type=Path, default=ROOT / 'app/build/generated')
     args = parser.parse_args()
     for n in range(1, 14):
         files = generate(n)
-        directory = DEST / f'lesson{n:02}'
+        directory = args.generated_dir / 'courses/ondevice' / f'lesson{n:02}'
         directory.mkdir(parents=True, exist_ok=True)
         for name, text in files.items():
             (directory / name).write_bytes(text.encode())

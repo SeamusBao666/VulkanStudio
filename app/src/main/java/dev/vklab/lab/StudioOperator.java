@@ -3,20 +3,19 @@ package dev.vklab.lab;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.os.*;
-import android.view.MotionEvent;
 import android.widget.EditText;
 import org.json.*;
 import java.io.*;
 import java.util.*;
 import java.util.function.Consumer;
+import static dev.vklab.lab.AgentLimits.Option.*;
 import static dev.vklab.lab.Protocol.obj;
 import static dev.vklab.lab.StudioActions.clip;
 
 /** A foreground grant belongs to a single Session object. The main thread is the
  * only writer. A cancelled or stale network/PixelCopy result cannot start work. */
 final class StudioOperator {
-    static final int SPEECH=47,MAX_STEPS=20;
-    static final int MAX_RUNS=5;
+    static final int SPEECH=47;
     private final StudioActivity a;
     private final StudioUi ui;
     private final Assistant assistant;
@@ -31,7 +30,7 @@ final class StudioOperator {
     TaskChanges preview(){return previewProject!=null&&previewProject.equals(a.projectName())?preview:emptyPreview;}
     void forgetPreview(){previewProject=null;preview=emptyPreview;ui.showChanges(preview);}
     void manualEdit(String path){if(!preserveEditor())preview().manual(List.of(path));}
-    record Grant(boolean library,boolean speak,boolean manual){}
+    record Grant(boolean library,boolean manual){}
     record Snapshot(Project project,String tab,String input,int fps){}
     interface Planner {
         String next(JSONObject request,Bitmap image)throws Exception;
@@ -45,15 +44,23 @@ final class StudioOperator {
         panel=new OperatorPanel(a,ui);
     }
     boolean active(){return current!=null;}
-    boolean canRun(){return active()&&a.foreground();}
-    Object uiRunOwner(){return current!=null?current:StudioFunctions.budget(a.controls.clickOwner());}
+    boolean canRun(){return active()&&a.foreground()&&current.budget.canRun();}
+    JSONObject taskBudget(){return current==null?null:current.budget.state();}
+    Object uiRunOwner(){
+        if(current!=null)return current;
+        return android.os.Build.VERSION.SDK_INT>=36?StudioFunctions.budget(a.controls.clickOwner()):null;
+    }
     boolean allowUiRun(Object owner){
-        if(owner instanceof StudioFunctions.RunBudget budget)return a.acceptsFunction()&&budget.available();
-        return current==owner&&current!=null&&current.valid()&&current.runs<MAX_RUNS;
+        if(owner instanceof TaskBudget budget)return a.acceptsFunction()&&StudioFunctions.valid(budget)&&budget.canRun();
+        return current==owner&&current!=null&&current.valid()&&current.hasRuns();
+    }
+    String runLimitMessage(Object owner){
+        if(owner instanceof TaskBudget budget&&StudioFunctions.valid(budget))return budget.runDenial();
+        return current!=null&&current==owner?current.budget.runDenial():"任务已失效";
     }
     void startedUiRun(Object owner){
-        if(owner instanceof StudioFunctions.RunBudget budget){budget.started();return;}
-        current.runs++;current.ownRun=runner.runToken();current.progressed=true;
+        if(owner instanceof TaskBudget budget){budget.startedRun();return;}
+        current.budget.startedRun();current.ownRun=runner.runToken();current.progressed=true;
     }
     boolean prepareUiEdit(Project next){
         if(current==null)return a.backup();
@@ -68,14 +75,17 @@ final class StudioOperator {
         return true;
     }
     boolean remote(){return active()&&current.planner==null;}
-    void dictate(EditText target){panel.dictate(target);}
+    void dictate(EditText target){assistant.codex.speech.stop();panel.dictate(target);}
     void dictated(int code,Intent data){panel.dictated(code,data);}
     boolean chatting(){return active()&&!remote();}
     boolean waiting(){return chatting()&&current.question!=null;}
     boolean preserveEditor(){return chatting()&&current.applying;}
     void pageChanged(){panel.pageChanged();}
+    void beforeProjectLoad(){
+        // A name match cannot authorize a pending response against a reloaded workspace.
+        if(active()&&!current.applying&&current.withSkills)interrupt("工程已重新加载，请重新选择 Skill");
+    }
     void pause(){
-        panel.stopSpeaking();
         if(chatting())current.leftForeground=true;
     }
     boolean add(String prompt){
@@ -98,7 +108,6 @@ final class StudioOperator {
     }
     void interrupt(String reason){
         if(current!=null)current.finish(reason,false,false);
-        if(!a.foreground())panel.stopSpeaking();
     }
     void destroy(){
         interrupt("已结束");main.removeCallbacksAndMessages(null);panel.destroy();
@@ -116,13 +125,18 @@ final class StudioOperator {
         undo=null;after=null;panel.hide();a.hint("已恢复任务前的草稿");
     }
 
-    void request(String prompt,ModelProvider.Factory provider,ModelProvider.Selection choice,Bitmap image,Runnable accepted){
+    void request(String prompt,ModelProvider.Factory provider,ModelProvider.Selection choice,Bitmap image,
+                 boolean includeCode,boolean includeLog,Runnable accepted){
         if(active()||assistant.busy()||assistant.connected()||AiRequestService.available())return;
         Project base=a.current().copy();
+        String tab=a.activePath(),log=includeLog?a.debugText():"";
         int epoch=assistant.grantEpoch();
         panel.authorize(false,prompt,a.approvalMode(),grant->{
             if(!a.foreground()||epoch!=assistant.grantEpoch()||!a.unchanged(base)){a.hint("工作区已变化，请重新发出指令");return;}
             var planner=new ChatPlanner(provider,choice,grant.manual()?Approval.MANUAL:Approval.AUTO);
+            planner.source=includeCode?base.codeOnly():null;
+            planner.tab=tab;
+            planner.log=log;
             if(begin(prompt,grant,planner,image))accepted.run();else planner.close();
         });
     }
@@ -151,15 +165,17 @@ final class StudioOperator {
             a.hint("请先结束其他请求、连接或 VR 窗口");return false;
         }
         a.hideKeyboard();
-        panel.stopSpeaking();
+        assistant.codex.speech.stop();
         if(ui.full)a.full(false);
         if(planner==null)assistant.agentOptions();else a.ai();
-        StudioFunctions.revoke();
+        if(android.os.Build.VERSION.SDK_INT>=36)StudioFunctions.revoke();
         Session session=new Session(prompt,grant,planner);
+        a.skills.begin();
         current=session;
+        int minutes=session.limits.get(MINUTES);
+        if(minutes>0)main.postDelayed(()->session.finish("已到 "+minutes+" 分钟上限，已保留当前进度",false),session,minutes*60000L);
         if(planner==null){session.progress("外部 AI 已连接");assistant.codex.refreshAccess();}
         else{
-            main.postDelayed(()->session.finish("已到 15 分钟上限，已保留当前进度",false),session,900000);
             assistant.codex.started(prompt);
             session.start(image);
         }
@@ -216,7 +232,10 @@ final class StudioOperator {
         private final Approval approval;
         private final String conversation,origin;
         private JSONArray rows;
-        private int sentChars;
+        private final AgentLimits limits=new AgentLimits(a);
+        private Project source;
+        private String tab,log="";
+        private long sentChars;
         private String scope;
         private volatile boolean closed;
         ChatPlanner(ModelProvider.Factory provider,ModelProvider.Selection choice,Approval approval){
@@ -227,6 +246,32 @@ final class StudioOperator {
         public String next(JSONObject request,Bitmap image)throws Exception{
             stage=ModelProvider.Stage.PREPARING;
             stream=new StreamMessage();lastUpdate=0;
+            // Attach a bounded snapshot once. Never fold it into the user's prompt or saved history.
+            if(source!=null||!log.isEmpty()){
+                JSONObject attached=obj();
+                if(source!=null){
+                    var paths=new LinkedHashSet<String>();
+                    paths.add(tab);paths.add(Project.ENTRY);paths.addAll(source.files.keySet());
+                    var files=obj();
+                    int room=Math.max(0,Math.min(24000,38000-request.toString().length()));
+                    for(String path:paths){
+                        if(path==null||!source.files.containsKey(path)||Project.binaryFile(path))continue;
+                        if(room<256)break;
+                        String content=clip(source.files.get(path),room);
+                        int size=JSONObject.quote(content).length()+JSONObject.quote(path).length()+2;
+                        if(size>room){content=clip(content,Math.max(1,room/6-300));size=JSONObject.quote(content).length()+JSONObject.quote(path).length()+2;}
+                        if(size>room)break;
+                        files.put(path,content);
+                        room-=size;
+                        if(room<256)break;
+                    }
+                    attached.put("files",files);
+                    attached.put("note","首条消息附带的源码片段，可能截短或省略文件，请用 read 获取最新原文。");
+                    source=null;
+                }
+                if(!log.isEmpty()){attached.put("log",clip(log,6000));log="";}
+                request.put("attachments",attached);
+            }
             if(rows==null)rows=AiRequestService.DISK.submit(()->history.turns(conversation)).get();
             if(rows.length()>0&&scope.equals(origin)){
                 int limit=request.getJSONArray("steps").length()==0?1200:640;
@@ -238,7 +283,9 @@ final class StudioOperator {
             if(closed)throw new IOException("已取消");
             String text=request.toString();
             sentChars+=text.length()+StudioActions.GUIDE.length();
-            if(text.length()>48000||sentChars>160000)throw new IOException("已达到本轮上下文预算，保留进度，可继续对话");
+            if(text.length()>48000)throw new IOException("本次上下文超过 48,000 字符，请缩小读取范围");
+            int budget=limits.get(CHARS);
+            if(budget>0&&sentChars>budget*10000L)throw new IOException("本轮累计输入将超过 "+budget+" 万字符，已保留进度");
             String tools=StudioActions.catalog(false).toString();
             try{return connection.complete(connection.agentRequest(StudioActions.GUIDE,text,data,selection,tools,approval));}
             catch(ModelProvider.Failure e){
@@ -263,6 +310,7 @@ final class StudioOperator {
     private final class Session {
         final String prompt;
         final Grant grant;
+        final boolean withSkills;
         final Planner planner;
         final StudioActions actions;
         Snapshot before;
@@ -274,13 +322,13 @@ final class StudioOperator {
         final long startTime=SystemClock.elapsedRealtime();
         String title="";
         String question;
-        final OperatorContext memory=new OperatorContext();
+        final AgentLimits limits;
+        final OperatorContext memory;
+        final TaskBudget budget;
+        boolean hasRuns(){return budget.canRun();}
         android.app.AlertDialog confirmation;
         boolean quota;
         boolean progressed;
-        boolean gestureDown;
-        Object gestureRun;
-        long gestureTime;
         Project expected;
         String expectedInput;
         int expectedFps;
@@ -293,14 +341,17 @@ final class StudioOperator {
         LocalBridge.Reply reply;
         Thread worker;
         boolean leftForeground;
-        int count,runs,bad;
         Object ownRun;
         Bitmap initialFrame;
         final TaskChanges changes=new TaskChanges();
-        int imageCount;
         JSONObject lastCommand;
         Session(String prompt,Grant grant,Planner planner){
             this.prompt=prompt;this.grant=grant;this.planner=planner;
+            withSkills=planner==null?!a.skills.names(ProjectSkills.Use.EXTERNAL).isEmpty():
+                !a.skills.names(ProjectSkills.Use.ATTACH).isEmpty()||!a.skills.names(ProjectSkills.Use.AUTO).isEmpty();
+            limits=planner instanceof ChatPlanner chat?chat.limits:new AgentLimits(a);
+            budget=new TaskBudget(limits);
+            memory=new OperatorContext(limits.get(REPEATS));
             dialogue.put(obj("user",prompt));
             actions=new StudioActions(a,ui,runner,grant.library());
             before=capture(a.current().copy());
@@ -316,6 +367,7 @@ final class StudioOperator {
         }
         boolean valid(){
             if(current!=this)return false;
+            if(budget.expired()){finish("已到任务时长上限",false);return false;}
             if(planner==null&&(!a.foreground()||reply!=null&&!reply.active())){
                 finish("外部连接已关闭",false);return false;
             }
@@ -336,12 +388,13 @@ final class StudioOperator {
             Set<String> paths=new LinkedHashSet<>(latest.files.keySet());
             paths.addAll(expected.files.keySet());
             paths.removeIf(path->Objects.equals(expected.files.get(path),latest.files.get(path)));
+            paths.removeIf(Project::document);
             manual.addAll(paths);
             changes.manual(paths);
             reread.removeAll(paths);
             if(!expectedInput.equals(a.standardInput()))paths.add("标准输入");
             if(expectedFps!=a.ratePreference())paths.add("帧率");
-            memory.invalidate();
+            memory.invalidate();budget.changed();
             initialFrame=null;
             before=capture(latest);
             actions.backed=actions.changed=false;
@@ -359,7 +412,7 @@ final class StudioOperator {
             ModelProvider.Stage stage=planner instanceof ChatPlanner chat?chat.stage:null;
             if(worker!=null&&stage!=null&&a.foreground()
                     &&a.projectName().equals(expected.name)){
-                phase=sent!=revision?"已收到补充，等待本次回复结束":"第 "+count+" 步 · "+AiTransfer.label(stage);
+                phase=sent!=revision?"已收到补充，等待本次回复结束":"第 "+budget.steps()+" 步 · "+AiTransfer.label(stage);
             }
             String status=phase+" · "+AiTransfer.duration(SystemClock.elapsedRealtime()-startTime);
             panel.progress(status);
@@ -371,7 +424,8 @@ final class StudioOperator {
             main.postDelayed(this::tick,this,1000);
         }
         void finish(String message,boolean ok){finish(message,ok,true);}
-        void finish(String message,boolean ok,boolean show){
+        void finish(String message,boolean ok,boolean show){finish(message,ok,show,"");}
+        void finish(String message,boolean ok,boolean show,String replyText){
             if(current!=this)return;
             current=null;
             if(planner==null)assistant.codex.refreshAccess();
@@ -379,39 +433,52 @@ final class StudioOperator {
             main.removeCallbacksAndMessages(this);
             if(worker!=null)worker.interrupt();
             if(confirmation!=null)confirmation.dismiss();
-            cancelGesture();
+            runner.cancelGesture(this);
             String stats="";
             boolean interrupted=!ok&&progressed;
             if(planner!=null){
                 planner.close();
                 if(planner instanceof ChatPlanner chat){
                     stats=chat.stats();
+                    if(!a.skills.used().isEmpty())stats+=" · Skill "+a.skills.used();
                     if(interrupted)message="任务已中断 · "+message+memory.checkpoint();
                     if(ok||interrupted)chat.save(instructions(),message,dialogue,interrupted,changes.archive());
                 }else if(ok)planner.completed(instructions(),message,dialogue);
             }
             if(!ok&&ownRun!=null&&runner.runToken()==ownRun)a.stop();
-            if(reply!=null&&reply.active())reply.json(obj("status",ok?"ok":"error","message",message));
+            if(reply!=null&&reply.active())reply.json(obj("status",ok?"ok":"error","message",message,"taskBudget",budget.state()));
             reply=null;
             if(actions.changed){
                 undo=before;after=new Snapshot(expected,a.activePath(),expectedInput,expectedFps);
             }else{undo=null;after=null;}
             changes.seal();
-            if(planner!=null)assistant.codex.finished(message,ok,stats,quota,interrupted,changes);
-            panel.result(message,ok,grant.speak(),show&&planner!=null);
+            if(planner!=null)assistant.codex.finished(message,ok,stats,quota,interrupted,changes,replyText);
+            panel.result(ok,show&&planner!=null);
         }
         void ask(Bitmap image){
             if(!valid())return;
-            if(count>=MAX_STEPS){finish("已到 20 步上限，保留当前进度",false);return;}
-            if(image!=null&&++imageCount>6){finish("本轮已发送 6 张图片，保留进度，可继续对话",false);return;}
+            String reason=budget.beginStep();
+            if(reason!=null){finish(reason+"，已保留进度",false);return;}
+            if(image!=null&&!budget.beginImage()){
+                finish("本次任务已达 "+limits.get(IMAGES)+" 次带图请求上限，已保留进度",false);return;
+            }
             observeChanges();
             if(planner instanceof ChatPlanner chat)chat.scope=expected.key();
             sent=revision;
-            progress("第 "+(++count)+" 步 · 正在思考");
+            progress("第 "+budget.steps()+" 步 · 正在思考");
             JSONObject packet=obj("task",prompt,"updates",new JSONArray(updates),"answeredUpdates",answered,"manualChanges",new JSONArray(manual),
                 "frameAvailable",initialFrame!=null||ui.graphics&&!ui.collapsed&&runner.hasFrame(),"imageAttached",image!=null,
-                "state",actions.state(),"remaining",MAX_STEPS-count+1,
-                "runsRemaining",MAX_RUNS-runs,"steps",memory.packet());
+                "state",actions.state(),"remaining",limits.get(STEPS)==0?null:limits.get(STEPS)-budget.steps()+1,
+                "runsRemaining",budget.runsRemaining(),"taskBudget",budget.agentState(),"steps",memory.packet());
+            try{
+                JSONObject available=a.skills.catalog(expected,false,0);
+                if(available.getJSONArray("skills").length()>0)packet.put("availableSkills",available);
+                JSONArray selected=a.skills.attached(expected,ProjectSkills.Use.ATTACH,false,12000);
+                if(selected.length()>0){
+                    packet.put("selectedSkills",selected);
+                    a.skills.recordAttachments();
+                }
+            }catch(Exception invalid){finish(invalid.getMessage(),false);return;}
             if(leftForeground){
                 leftForeground=false;
                 try{packet.put("lifecycle",obj("state","resumed","message",
@@ -443,7 +510,10 @@ final class StudioOperator {
         void command(String raw){
             if(!valid())return;
             lastCommand=null;
-            if(planner==null&&++count>100){finish("任务已到操作上限",false);return;}
+            if(planner==null){
+                String reason=budget.beginStep();
+                if(reason!=null){finish(reason,false);return;}
+            }
             JSONObject c;
             try{c=StudioActions.parse(raw);}
             catch(Exception invalid){
@@ -463,15 +533,19 @@ final class StudioOperator {
                     String update=clip(c.optString("message").strip(),12000);
                     assistant.codex.reply(update);
                     if(responding&&!update.isEmpty())dialogue.put(obj("assistant",update));
-                    assistant.codex.step(count+"   "+detail);
+                    assistant.codex.step(budget.steps()+"   "+detail);
                 }
             }
-            progress("第 "+count+" 步 · "+label(op));
+            progress("第 "+budget.steps()+" 步 · "+label(op));
             try{
                 if(planner==null&&StudioActions.internalOnly(c))throw new IOException("仅限内置 Agent");
+                if(planner==null&&op.equals("run")&&c.has("x"))
+                    throw new IOException("请先单独 run，在 status 确认视口可见后用 tap 试玩");
                 String warning=actions.confirmation(c);
                 if(grant.manual()&&warning!=null){confirm(c,warning);return;}
-                execute(c);
+                if(op.equals("ui_list")&&a.controls.focusedWindow()==null){
+                    a.controls.afterWindowChange(()->advance(()->execute(c)));
+                }else execute(c);
             }catch(Exception e){failed(op,Objects.toString(e.getMessage(),"操作失败"));}
         }
         void confirm(JSONObject command,String warning){
@@ -508,11 +582,11 @@ final class StudioOperator {
                 if(Set.of("edit","write","remove","move").contains(op)&&!(op.equals("edit")&&reread.contains(path))&&
                         manual.stream().anyMatch(p->p.equals(path)||p.startsWith(path+"/")))
                     throw new IOException("用户已修改 "+path+"，请先 read 最新文件，再用 edit 局部修改");
-                if(c.has("then")&&(planner==null||runs>=MAX_RUNS))throw new IOException("无法同时试跑");
+                if(c.has("then")&&(planner==null||!hasRuns()))throw new IOException("无法同时试跑");
                 switch(op){
                     case "ask_user" -> {
                         if(planner==null)throw new IOException("仅内置 Agent 可提问");
-                        if(count>=MAX_STEPS)throw new IOException("已到任务步数上限");
+                        if(limits.reached(STEPS,budget.steps()))throw new IOException("已到任务步数上限");
                         String text=clip(c.optString("message").strip(),2000);
                         if(text.isEmpty())throw new IOException("请提供问题");
                         var choices=new LinkedHashSet<String>();
@@ -544,7 +618,7 @@ final class StudioOperator {
                         deliver(op,source.diff(path,c.optInt("offset")),null);
                     }
                     case "image" -> {
-                        if(!Project.imageFile(path)||!expected.files.containsKey(path))throw new IOException("请选择工程图片");
+                        if(Project.document(path)||!Project.imageFile(path)||!expected.files.containsKey(path))throw new IOException("请选择工程图片");
                         String data=expected.files.get(path);
                         var bitmap=ProjectStorage.thumbnail(data,ProjectStorage.bounds(path,data),800);
                         if(bitmap==null)throw new IOException("无法预览");
@@ -553,7 +627,8 @@ final class StudioOperator {
                     case "done" -> {
                         String message=c.getString("message").strip();
                         if(message.isEmpty())throw new IOException("请总结结果");
-                        finish(clip(message,12000),true);
+                        String answer=clip(message,12000);
+                        finish(answer,true,true,answer);
                     }
                     case "handoff" -> {
                         Runnable open=actions.handoff(c);
@@ -566,7 +641,7 @@ final class StudioOperator {
                         if(planner!=null||!ui.xrAvailable)throw new IOException("需要外部操作授权与 OpenXR 设备");
                         deliver(op,obj("requested",true),null);a.runVr();
                     }
-                    case "projects","capabilities" -> lookup(c);
+                    case "projects","capabilities","sdk_list","sdk_search","sdk_read" -> lookup(c);
                     default -> {
                         JSONObject result;
                         applying=true;
@@ -590,7 +665,8 @@ final class StudioOperator {
             }else if(!a.unchanged(expected)){
                 initialFrame=null;
                 changes.record(expected,next);
-                memory.changed(path.isEmpty()?a.activePath():path);
+                String changedPath=path.isEmpty()?a.activePath():path;
+                memory.changed(Project.document(changedPath)?"":changedPath);
             }
             if(op.equals("read")&&result.optInt("offset")==0&&result.optInt("next")==result.optInt("length"))
                 manual.remove(path);
@@ -613,10 +689,10 @@ final class StudioOperator {
             deliver(op,result,null);
         }
         void startRun(JSONObject c)throws IOException{
-            if(runs>=MAX_RUNS)throw new IOException("已用完 5 次运行机会");
+            if(!hasRuns())throw new IOException(budget.runDenial());
             if(assistant.busy())throw new IOException("账号或请求正忙");
             initialFrame=null;
-            a.runForOperator();ownRun=runner.runToken();runs++;progressed=true;
+            a.runForOperator();ownRun=runner.runToken();budget.startedRun();progressed=true;
             if(planner==null)deliver(c.optString("action"),obj("startedBuild",true),null);
             else waitForRun(c,0);
         }
@@ -626,7 +702,9 @@ final class StudioOperator {
             worker=new Thread(()->{
                 try{
                     JSONObject result;
-                    if(op.equals("capabilities")){
+                    if(op.startsWith("sdk_")){
+                        result=SdkHeaders.query(a.getAssets(),c);
+                    }else if(op.equals("capabilities")){
                         String all=("xr".equals(c.optString("target"))?OpenXrCapabilities.query(a):StudioActivity.queryCapabilities()).toString();
                         int offset=Math.min(all.length(),c.optInt("offset"));
                         String part=clip(all.substring(offset),planner==null?16000:3600);
@@ -634,20 +712,22 @@ final class StudioOperator {
                     }
                     else{
                         JSONArray names=new JSONArray();
-                        File[] files=a.getFilesDir().listFiles(f->f.getName().matches("saved-[a-f0-9]{64}\\.json"));
+                        var files=new LibraryOrder(a,LibraryOrder.PROJECTS).arrange(LibraryOrder.projectFiles(a));
                         int offset=c.optInt("offset"),limit=planner==null?128:40;
-                        if(files!=null)Arrays.sort(files);
                         int n=0;
-                        if(files!=null)for(File f:files){
+                        for(String key:files){
                             if(Thread.interrupted()||n>=offset+(long)limit)break;
                             if(n++<offset)continue;
-                            Project p=Project.load(a,f.getName());
-                            if(p!=null)names.put(p.name);
+                            Project.Summary p=Project.summary(a,key);
+                            if(p!=null)names.put(p.name());
                         }
-                        result=obj("projects",names,"next",files!=null&&n<files.length?n:null);
+                        result=obj("projects",names,"next",n<files.size()?n:null);
                     }
                     main.post(()->advance(()->{worker=null;deliver(op,result,null);}));
-                }catch(Exception e){main.post(()->advance(()->failed(op,"读取失败")));}
+                }catch(Exception e){
+                    String why=op.startsWith("sdk_")&&e instanceof IOException?Objects.toString(e.getMessage(),"读取失败"):"读取失败";
+                    main.post(()->advance(()->{worker=null;failed(op,why);}));
+                }
             },"Studio-Lookup");
             worker.start();
         }
@@ -666,7 +746,8 @@ final class StudioOperator {
             }
             if(!runner.running()){later(()->waitForRun(c,0),120);return;}
             if(sent==revision&&op.equals("play")){
-                finish("程序已启动。"+clip(c.optString("message"),1500),true);return;
+                String answer=clip(c.optString("message"),1500);
+                finish("程序已启动。"+answer,true,true,answer);return;
             }
             long now=SystemClock.elapsedRealtime();
             if(started==0){later(()->waitForRun(c,now),200);return;}
@@ -690,42 +771,30 @@ final class StudioOperator {
             if(c.optInt("capture",1)==0)complete.accept(null);
             else a.currentFrame(complete);
         }
-        void cancelGesture(){
-            if(gestureDown&&gestureRun==runner.runToken())runner.previewTouch(MotionEvent.ACTION_CANCEL,0,0,gestureTime);
-            gestureDown=false;
-        }
         void gesture(JSONObject c,Consumer<Boolean> done){
-            int x=c.optInt("x"),y=c.optInt("y");
-            long down=SystemClock.uptimeMillis();
-            if(!runner.previewTouch(MotionEvent.ACTION_DOWN,x,y,down)){done.accept(false);return;}
-            gestureDown=true;gestureRun=runner.runToken();gestureTime=down;
-            int frames=c.has("endX")?12:1;
-            int duration=c.optInt("durationMs",frames==1?75:288);
-            for(int i=1;i<=frames;i++){
-                int frame=i;
-                later(()->{
-                    if(!gestureDown)return;
-                    if(gestureRun!=runner.runToken()){gestureDown=false;done.accept(false);return;}
-                    int px=x+(c.optInt("endX",x)-x)*frame/frames,py=y+(c.optInt("endY",y)-y)*frame/frames;
-                    boolean sent=runner.previewTouch(frame==frames?MotionEvent.ACTION_UP:MotionEvent.ACTION_MOVE,px,py,down);
-                    if(frame==frames){gestureDown=false;done.accept(sent);}
-                },frame*duration/frames);
-            }
+            runner.gesture(this,c,()->current==this&&!budget.expired()&&(reply==null||reply.active())
+                    &&a.projectName().equals(expected.name),sent->advance(()->done.accept(sent)));
         }
         void failed(String op,String why){
             if(!valid())return;
             if(planner!=null)assistant.codex.step(clip(why,160));
-            if(planner!=null&&++bad>=3){finish("连续三次指令失败 · "+clip(why,160),false);return;}
+            String reason=budget.failed();
+            if(reason!=null){finish(reason+" · "+clip(why,160),false);return;}
             deliver(op,obj("status","error","error",clip(why,300)),null);
         }
         void deliver(String op,JSONObject result,Bitmap image){
             if(!valid())return;
-            if(!result.has("error"))bad=0;
             if(planner==null){
+                if(!result.has("error")){
+                    String reason=budget.externalResult(op,lastCommand,result,a.building());
+                    if(reason!=null){finish(reason,false);return;}
+                }
+                try{result.put("taskBudget",budget.state());}catch(JSONException impossible){throw new IllegalStateException(impossible);}
                 var pending=reply;reply=null;
                 if(pending!=null&&pending.active())pending.json(result);
-                progress("外部 AI · "+count+" · "+label(op));return;
+                progress("外部 AI · "+budget.steps()+" · "+label(op));return;
             }
+            if(!result.has("error"))budget.succeeded();
             if(op.equals("run")||op.equals("play")){
                 JSONObject out=result.optJSONObject("result");
                 if(out==null)out=result;
@@ -745,7 +814,9 @@ final class StudioOperator {
             }
             if(!result.has("error"))progressed=true;
             if(!memory.add(op,lastCommand,result)){
-                finish("相同操作连续返回相同结果，已停止重复请求。可补充要求后继续",false);return;
+                String path=lastCommand==null?"":clip(lastCommand.optString("path"),96);
+                finish("「"+label(op)+(path.isBlank()?"":" "+path)+"」已 "+limits.get(REPEATS)+
+                    " 次返回相同结果。可补充要求后继续",false);return;
             }
             later(()->ask(image),120);
         }
@@ -756,7 +827,9 @@ final class StudioOperator {
             case "ui_list" -> "查看界面";case "ui_click" -> "点击";case "ui_long" -> "长按";
             case "ui_input" -> "填写";case "ui_scroll" -> "滚动";
             case "state" -> "查看状态";case "help" -> "查看开发规范";case "list" -> "列出文件";
+            case "skill_list" -> "查询 Skill";case "skill_read" -> "读取 Skill";
             case "read" -> "读取";case "select" -> "定位";case "write" -> "写入";case "edit" -> "替换";
+            case "sdk_list" -> "列出 SDK 头文件";case "sdk_search" -> "搜索 SDK 声明";case "sdk_read" -> "读取 SDK 头文件";
             case "new" -> "新建";case "sample" -> "打开示例";case "open" -> "打开存档";
             case "mkdir" -> "创建目录";case "move" -> "移动";case "remove" -> "移除草稿文件";
             case "projects" -> "查看存档";case "find" -> "查找";case "save" -> "另存";case "clear" -> "清空日志";

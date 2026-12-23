@@ -214,8 +214,13 @@ final class ConversationChecks {
             }
         });
         launch();
+        SpeechChecks.chunks();
+        var speech=new SpeechChecks(panel);
+        var prefs=a.getPreferences(0);
+        boolean auto=prefs.getBoolean(ReplySpeech.AUTO,false);
         boolean remember=history.enabled();
         try{
+            prefs.edit().remove(ReplySpeech.AUTO).apply();
             history.enabled(true);
             sessionStorage();
             test.fixtureLogin(ctx,false);
@@ -229,14 +234,22 @@ final class ConversationChecks {
                 var fresh=(TextView)field("newButton");
                 var mic=(TextView)field("voice");
                 var primary=(TextView)field("send");
+                var speaker=(TextView)field("speaker");
+                check(speaker.isShown()&&!speaker.isSelected()&&speaker.getParent()==field("routes")&&
+                    speaker.getLeft()>=((TextView)field("approval")).getRight(),"auto-read off at right edge");
                 check(history.getParent()==field("head")&&fresh.getParent()==field("head")&&
                     history.getRight()<=fresh.getLeft()&&fresh.getRight()<=((TextView)field("account")).getLeft()&&
                     mic.getParent()==field("footer")&&mic.getRight()<=primary.getLeft(),"history and new by settings, mic and send below");
             });
             check(panel.manualApproval()&&((TextView)field("modePicker")).getText().toString().contains("Agent"),"manual by default");
+            click("exchangeTab");
+            check(!((TextView)field("speaker")).isShown(),"speaker visible on sharing tab");
+            test.runOnMainSync(()->panel.showAccess(true));
+            check(!((TextView)field("speaker")).isShown(),"speaker visible on MCP tab");
             click("builtinTab");
             screen("providers");
-            test.press("GPT");
+            test.press("OpenAI");test.press("ChatGPT 登录");
+            check(((TextView)field("speaker")).isShown(),"speaker missing on return to built-in AI");
             click("modePicker");screen("mode");
             test.press("对话");
             check((boolean)field("previewOnly")&&((TextView)field("approval")).isShown(),"preview controls");
@@ -250,6 +263,10 @@ final class ConversationChecks {
             AiRequestService.DISK.submit(()->{}).get();
             check(posts.size()==3,"expected three turns, received "+posts.size());
             check(posts.get(0).payload().getJSONArray("steps").length()==0,"first turn");
+            check(new JSONObject(posts.get(0).data.toString("UTF-8")).getString("instructions").startsWith(SharePrompt.INTRO),"ChatGPT Agent environment");
+            var initial=posts.get(0).payload().getJSONObject("state");
+            for(String key:List.of("name","active","running","building","vrAvailable","spatialAvailable"))
+                check(initial.has(key),"missing initial state "+key);
             check(posts.get(2).payload().toString().contains("operator live"),"console feedback");
             String id=history.list().get(0).id();
             check("已运行，控制台输出了 operator live。".equals(history.turns(id).getJSONObject(0).getString("assistant")),"history");
@@ -257,12 +274,16 @@ final class ConversationChecks {
             var ui=(StudioUi)StudioAiChecks.field(a,"ui");
             check(ui.onPage(StudioUi.Page.AI),"chat stays open after run");
             screen("reply");
+            test.runOnMainSync(()->speech.replay(((ChatFeed)field("feed")).view));
+            click("speaker");
+            check(prefs.getBoolean(ReplySpeech.AUTO,false)&&speech.spoken.isEmpty(),"toggle should not speak old messages");
             send("检查一下刚才的代码");
             await("partial SSE",()->{
                 if(posts.size()!=4||!posts.get(3).hold)return false;
                 return contains("正在检查\n主文件");
             });
             screen("stream");
+            check(speech.spoken.isEmpty(),"partial text was spoken");
             screen("stop");
             var status=(TextView)field("status");
             check(status.isShown()&&!status.getText().toString().isBlank()&&
@@ -281,6 +302,8 @@ final class ConversationChecks {
                 a.codePage();
                 check(a.operator.active(),"navigating and typing cancelled a task");
             });
+            test.removeRunTask(a,SpatialContainerActivity.Graphics.class);
+            check(a.operator.active(),"runtime task removal interrupted Agent");
             screen("editor");
             test.runOnMainSync(()->{
                 a.ai();
@@ -317,6 +340,7 @@ final class ConversationChecks {
                 .getString("text").endsWith("// human"),"manual edit not observed");
             test.runOnMainSync(()->check(a.current().source().endsWith("// human"),"stale action executed"));
             screen("supplement");
+            check(speech.spoken.equals(List.of("已保留你的修改")),"only speak the final Agent answer");
             send("follow-up");
             await("follow up response",()->!a.operator.active());
             AiRequestService.DISK.submit(()->{}).get();
@@ -335,6 +359,7 @@ final class ConversationChecks {
             click("newButton");
             send("先问我想要什么颜色");
             await("question",a.operator::waiting);
+            check(speech.spoken.equals(List.of("已保留你的修改","follow-up verified")),"spoke question or cancellation");
             check(posts.size()==9&&!posts.get(8).payload().has("history"),"new thread reused history");
             screen("ask");
             test.runOnMainSync(()->((EditText)field("input")).setText("改成薄荷绿"));
@@ -349,6 +374,10 @@ final class ConversationChecks {
             check(!nextId.equals(id)&&history.turns(nextId).getJSONObject(0).getString("user").contains("改成薄荷绿"),
                 "answer not saved");
             screen("answered");
+            check(speech.spoken.get(2).equals("已收到你的回答。"),"no narration of final answer");
+            click("speaker");
+            check(speech.complete==null&&!prefs.getBoolean(ReplySpeech.AUTO,true),"disable stops playback");
+            report("PASS · auto-read off by default, replay/stop, final Agent answers only, long speech boundaries");
             JSONArray longTurn=AiHistory.recent(new JSONArray().put(Protocol.obj("user","初始"+"🌅".repeat(5000)+"追问",
                 "assistant","回复".repeat(5000))),8000);
             check(longTurn.toString().length()<=8000&&longTurn.getJSONObject(0).getString("user").endsWith("追问"),
@@ -425,7 +454,7 @@ final class ConversationChecks {
             test.press("取消操作");
             await("cancel manual",()->!a.operator.active());
             test.runOnMainSync(()->check(!a.deviceActive()&&a.current().source().contains("operator live"),"cancel must retain draft and prevent execution"));
-            report("PASS · GPT and mode menus, automatic draft and manual run, combined actions, auto, deny, one-tap stop, supplement and Home");
+            report("PASS · ChatGPT and mode menus, automatic draft and manual run, combined actions, auto, deny, one-tap stop, supplement and Home");
             report("PASS · bounded context, combined run, usage receipt, both usage links, diff, interrupted checkpoint, no quota retry");
             report("PASS · synthetic HTTPS, streamed text, edit/run, concurrent edits, steering, history, cancellation");
         }finally{
@@ -433,6 +462,7 @@ final class ConversationChecks {
             AiRequestService.DISK.submit(()->{history.clear();return true;}).get();
             if(new ChatGptAuth(ctx).signedIn())new ChatGptAuth(ctx).deleteAccount();
             history.enabled(remember);
+            prefs.edit().putBoolean(ReplySpeech.AUTO,auto).apply();
         }
     }
 }

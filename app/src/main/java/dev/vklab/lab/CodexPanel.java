@@ -36,20 +36,23 @@ final class CodexPanel {
     private LinearLayout panel,head,dock,entry,activity;
     private TextView status;
     private LinearLayout routes;
-    private TextView builtinTab;
+    private TextView builtinTab,speaker;
+    final ReplySpeech speech;
+    private boolean awaitingReply;
     private ScrollView access;
     private boolean showingMcp,showingFunctions;
     private boolean accessOpen(){return showingMcp||showingFunctions;}
     private ChatFeed feed;
-    private TextView modePicker,approval,externalTab,exchangeTab,policy,quickCopy,voice,attach;
+    private TextView modePicker,approval,externalTab,exchangeTab,policy,quickCopy,voice,attach,attachmentSummary;
     private final AiMenus menus;
     private AiMenus.Provider builtin;
+    private final java.util.Map<Boolean,List<Model>> chatCatalog=new java.util.HashMap<>();
     private final java.util.Map<String,Selection> modelsByAccount=new java.util.HashMap<>();
     private final java.util.Map<String,String> titlesByAccount=new java.util.HashMap<>();
     private final java.util.Map<String,String> promptsByAccount=new java.util.HashMap<>();
     private String accountId(){
         var vendor=ApiVendor.selected;
-        return vendor==null?"GPT":vendor.name()+vendor.profile();
+        return vendor==null?"ChatGPT":vendor.name()+vendor.profile();
     }
     private boolean configured(){
         return ApiVendor.selected==null?auth.signedIn()&&auth.planGranted():ApiVendor.selected.ready();
@@ -57,16 +60,16 @@ final class CodexPanel {
     private void bind(ApiVendor vendor){
         ApiVendor.selected=vendor;
         history=new AiHistory(a,vendor);
-        builtin=vendor==null?new AiMenus.Provider("GPT",observer->new ChatGptProvider(auth,observer),this::gptSettings):
-            new AiMenus.Provider(vendor.title,observer->new ApiProvider(vendor,observer),this::apiSettings);
+        builtin=vendor==null?new AiMenus.Provider("ChatGPT",observer->new ChatGptProvider(auth,observer),this::gptSettings):
+            new AiMenus.Provider(vendor==ApiVendor.OPENAI?"OpenAI API":vendor.title,observer->new ApiProvider(vendor,observer),this::apiSettings);
     }
     private void selectProvider(ApiVendor vendor){
         if(!a.foreground()||busy()||a.operator.active()||AiRequestService.available())return;
         if(vendor==ApiVendor.selected){mode(false,previewOnly);return;}
         if(draft!=null){
-            popup=new AlertDialog.Builder(a).setTitle("离开当前预览？")
-                .setMessage("切换后会关闭未应用的工程预览，附件不会发给新的提供方。")
-                .setNegativeButton("取消",null).setPositiveButton("切换",(d,i)->{
+            popup=new AlertDialog.Builder(a).setTitle(a.getString(R.string.ui_leave_this_preview))
+                .setMessage(a.getString(R.string.ui_switching_closes_the_unapplied_preview_attachments))
+                .setNegativeButton(a.getString(R.string.ui_cancel),null).setPositiveButton(a.getString(R.string.ui_switch),(d,i)->{
                     if(a.foreground()){draft=null;selectProvider(vendor);}
                 }).show();return;
         }
@@ -74,8 +77,13 @@ final class CodexPanel {
         if(send!=null)promptsByAccount.put(accountId(),input.getText().toString());
         bind(vendor);resetAccount(promptsByAccount.getOrDefault(accountId(),""));
     }
+    private void clearAccountAccess(){
+        a.skills.clear();
+        if(android.os.Build.VERSION.SDK_INT>=36)StudioFunctions.revoke();
+    }
     private void resetAccount(String text){
-        StudioFunctions.revoke();a.operator.forgetPreview();
+        clearAccountAccess();
+        a.operator.forgetPreview();
         selection=modelsByAccount.getOrDefault(accountId(),Selection.AUTO);
         modelTitle=titlesByAccount.getOrDefault(accountId(),"");
         lastModel=lastSummary=replyScope=replyRevision="";draft=null;
@@ -86,15 +94,16 @@ final class CodexPanel {
     private void apiSettings(){
         var vendor=ApiVendor.selected;
         if(vendor==null||!a.foreground()||busy()||a.operator.active()||AiRequestService.available())return;
-        if(!readyForRequest("配置密钥",this::apiSettings))return;
-        StudioFunctions.revoke();
+        if(!readyForRequest(a.getString(R.string.ui_set_api_key),this::apiSettings))return;
+        if(android.os.Build.VERSION.SDK_INT>=36)StudioFunctions.revoke();
         var box=ui.box(true,0);ui.pad(box,22,8,22,6);
-        var info=ui.label(vendor.host+" · "+(vendor.ready()?"已配置，仅本进程有效":"尚未配置")+
-            "\n使用个人 API Key，可能按量计费。密钥仅保存在内存，退出进程后需重新输入。请只运行可信代码。"+
-            "\n历史按服务和密钥分别加密。更换或移除密钥后，原历史保留，重新输入同一密钥可恢复。",14,MUTED,false);
+        var info=ui.label(vendor.host+" · "+(vendor.ready()?a.getString(R.string.ui_configured_for_this_process):a.getString(R.string.ui_not_configured))+
+            (vendor==ApiVendor.OPENAI?a.getString(R.string.ui_nopenai_api_usage_is_billed_separately):"")+
+            a.getString(R.string.ui_personal_key_notice)+
+            a.getString(R.string.ui_history_encryption_notice),14,MUTED,false);
         info.setSingleLine(false);info.setEllipsize(null);box.addView(info);
         EditText secret=new EditText(a);
-        secret.setHint(vendor.ready()?"留空保留当前密钥":"API Key");secret.setSingleLine();
+        secret.setHint(vendor.ready()?a.getString(R.string.ui_leave_blank_to_keep_current_key):"API Key");secret.setSingleLine();
         secret.setContentDescription(vendor.title+" API Key");
         secret.setSaveEnabled(false);secret.setLongClickable(true);
         secret.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
@@ -103,13 +112,23 @@ final class CodexPanel {
         secret.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         secret.setFilters(new InputFilter[]{new InputFilter.LengthFilter(513)});
         box.addView(secret,ui.params(-1,56));
-        var remember=new CheckBox(a);remember.setText("记住对话");remember.setChecked(history.enabled());box.addView(remember);
+        menus.addLimits(box);
+        var remember=new CheckBox(a);remember.setText(a.getString(R.string.ui_remember_chats));remember.setChecked(history.enabled());box.addView(remember);
         var scrollBox=new ScrollView(a);scrollBox.addView(box);
-        var builder=new AlertDialog.Builder(a).setTitle(vendor.title+" 设置").setView(scrollBox)
-            .setNegativeButton("取消",null).setPositiveButton("完成",null);
-        if(vendor.ready())builder.setNeutralButton("移除密钥",null);
+        var builder=new AlertDialog.Builder(a).setTitle(builtin.name()+a.getString(R.string.ui_settings)).setView(scrollBox)
+            .setNegativeButton(a.getString(R.string.ui_cancel),null).setPositiveButton(a.getString(R.string.ui_done),null);
+        if(vendor.ready())builder.setNeutralButton(a.getString(R.string.ui_remove_key),null);
         var dialog=builder.create();popup=dialog;
         dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        if(vendor==ApiVendor.OPENAI){
+            var chat=ui.action(a.getString(R.string.ai_use_chatgpt),LILAC,"",v->{
+                if(!a.foreground()||vendor!=ApiVendor.selected)return;
+                if(secret.length()!=0){secret.setError(a.getString(R.string.ui_save_or_clear_the_entered_key));return;}
+                dialog.dismiss();selectProvider(null);
+            });
+            chat.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);chat.setTextSize(15);
+            box.addView(chat,ui.params(-1,48));
+        }
         dialog.setOnDismissListener(ignored->secret.getText().clear());
         dialog.setOnShowListener(ignored->{
             for(int id:new int[]{AlertDialog.BUTTON_POSITIVE,AlertDialog.BUTTON_NEUTRAL}){
@@ -127,16 +146,21 @@ final class CodexPanel {
                     dialog.dismiss();
                     if(before.equals(vendor.profile())){history.enabled(remember.isChecked());if(send!=null)controls();return;}
                     String prompt=before.isEmpty()&&send!=null?input.getText().toString():"";
-                    promptsByAccount.remove(vendor.name()+before);
+                    String oldId=vendor.name()+before;
+                    promptsByAccount.remove(oldId);
+                    if(!before.isEmpty()){
+                        modelsByAccount.put(oldId,selection);
+                        titlesByAccount.put(oldId,modelTitle);
+                    }
                     bind(vendor);
-                    if(before.isEmpty()){
+                    if(before.isEmpty()&&(!selection.slug().isEmpty()||!modelsByAccount.containsKey(accountId()))){
                         modelsByAccount.put(accountId(),selection);
                         titlesByAccount.put(accountId(),modelTitle);
                     }
                     // An unchecked preference for this key survives process death and key removal.
                     if(vendor.ready()&&!remember.isChecked())history.enabled(false);
                     resetAccount(prompt);
-                    message(vendor.ready()?"密钥只保存在本进程，尚未联网验证。":"已移除内存中的密钥。",MUTED);
+                    message(vendor.ready()?a.getString(R.string.ui_key_stored_in_memory_not_yet):a.getString(R.string.ui_key_removed_from_memory),MUTED);
                 });
             }
         });
@@ -144,13 +168,12 @@ final class CodexPanel {
     }
     // Memory only. Automatic approval never comes from a saved Bundle or external intent.
     record Choices(Approval approval,Selection model,String title,boolean preview){}
-    private boolean restorePreview;
     Choices choices(){return new Choices(policyMode,selection,modelTitle,previewOnly);}
     void restoreChoices(Choices choices){
         policyMode=choices.approval();
         selection=choices.model();
         modelTitle=choices.title();
-        restorePreview=choices.preview();
+        previewOnly=choices.preview();
     }
     private Approval policyMode=Approval.MANUAL;
     boolean manualApproval(){return policyMode==Approval.MANUAL;}
@@ -161,20 +184,20 @@ final class CodexPanel {
             if(mode==policyMode)return;
             policyMode=mode;
             a.controls.clear();
-            StudioFunctions.revoke();
-            a.operator.interrupt("权限审批已更改，请重新授权执行");
+            if(android.os.Build.VERSION.SDK_INT>=36)StudioFunctions.revoke();
+            a.operator.interrupt(a.getString(R.string.ui_approval_mode_changed_authorize_execution_again));
             updateTabs();
-            a.hint("已切换为"+mode.title);
+            a.hint(a.getString(R.string.ui_switched_to)+mode.title);
         });
     }
     private AiScreenshot screenshot;
     private boolean external,previewOnly;
     private AiExchangeDialog sharing;
     private TextView account,usage,progress,send,cancel;
-    private LinearLayout body,footer,transferBox,options;
-    private TextView transferDetail,transferNote;
+    private LinearLayout body,footer,options;
     private ScrollView scroll;
     private EditText input;
+    private TextView skillShare;
     private CheckBox code,log,picture;
     private TextView modelPicker;
     private Selection selection=Selection.AUTO;
@@ -188,6 +211,7 @@ final class CodexPanel {
     private long phaseStarted;
     private final Runnable loginTick=this::loginStatus;
     private Project draft;
+    private AiRequestService.Transcript draftThread;
     private String lastModel="",lastSummary="";
     private final Runnable tick=this::elapsed;
 
@@ -195,6 +219,7 @@ final class CodexPanel {
         this.assistant=assistant;
         this.a=a;
         this.ui=ui;
+        speech=new ReplySpeech(a,ui);
         auth=new ChatGptAuth(a);
         menus=new AiMenus(a,ui);
         bind(ApiVendor.selected);
@@ -203,54 +228,66 @@ final class CodexPanel {
     boolean busy(){return signingIn||pending!=null||historyBusy||AiRequestService.busy()||ChatGptAuth.authorizing();}
     boolean externalMode(){return external;}
     void continueProject(){
-        if(busy()||AiRequestService.available()){a.hint("请先处理内置 AI 的请求");return;}
-        if(draft!=null||send==null){a.hint("请先处理当前 AI 预览");return;}
+        if(busy()||AiRequestService.available()){a.hint(a.getString(R.string.ui_finish_the_built_in_ai_request));return;}
+        if(draft!=null||send==null){a.hint(a.getString(R.string.ui_resolve_the_ai_preview_first));return;}
         mode(true);
         if(code!=null)code.setChecked(true);
     }
     void preparing(boolean active){
         if(send==null)return;
-        if(active)message("正在准备附件…",MINT);
+        if(active)message(a.getString(R.string.ui_preparing_attachments),MINT);
         else progress.setVisibility(View.GONE);
         controls();
     }
 
     View page(boolean repair){
         if(panel==null){
-            external=false;previewOnly=restorePreview||AiRequestService.available();restorePreview=false;
+            // Loading a project replaces the views and draft, not the editor's AI mode.
+            external=false;
+            if(AiRequestService.available())previewOnly=true;
             panel=ui.box(true,PANEL);
             panel.setClickable(true);
             ui.pad(panel,15,6,15,9);
             routes=ui.box(false,BG);
             routes.setBackground(ui.round(BG,12));ui.pad(routes,2,2,2,2);
-            builtinTab=ui.action("内置 AI ▾",MUTED,"",v->{
+            builtinTab=ui.action(a.getString(R.string.ui_built_in),MUTED,"",v->{
                 if(busy()||assistant.preparing()||a.operator.chatting())return;
                 if(external||accessOpen())mode(false,previewOnly);
                 a.hideKeyboard();
                 menus.providers(builtinTab,this::selectProvider);
             });
-            builtinTab.setContentDescription("内置 AI");
-            externalTab=ui.action("外置 AI ▾",MUTED,"",v->{
+            builtinTab.setContentDescription(a.getString(R.string.ui_built_in_ai));
+            externalTab=ui.action(a.getString(R.string.ui_external),MUTED,"",v->{
                 if(busy()||assistant.preparing()||a.operator.chatting())return;
                 a.hideKeyboard();
                 menus.external(v,showingMcp?0:showingFunctions?1:-1,index->showAccess(index==0));
             });
-            externalTab.setContentDescription("外置 AI");
-            exchangeTab=ui.action("分享导入",MUTED,"",v->mode(true));
+            externalTab.setContentDescription(a.getString(R.string.ui_external_ai));
+            exchangeTab=ui.action(a.getString(R.string.ui_share_and_import),MUTED,"",v->mode(true));
             approval=ui.action("",INK,"",v->chooseApproval());
             a.controls.protect(approval);
             approval.setFilterTouchesWhenObscured(true);
-            for(var tab:List.of(builtinTab,externalTab,exchangeTab,approval)){
+            var general=ui.action(a.getString(R.string.ai_general),LILAC,"",v->menus.editLimits());
+            general.setFilterTouchesWhenObscured(true);
+            routes.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+                boolean compact=r-l<ui.dp(340);
+                var title=a.getString(compact?R.string.ai_general_short:R.string.ai_general);
+                if(!title.contentEquals(general.getText()))general.setText(title);
+            });
+            for(var tab:List.of(builtinTab,externalTab,exchangeTab,general,approval)){
                 tab.setHorizontallyScrolling(false);
+                tab.setMaxLines(1);
                 tab.setAutoSizeTextTypeUniformWithConfiguration(10,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
                 routes.addView(tab,ui.weight(true,tab==approval?1.22f:1f));
             }
+            speaker=speech.toggle();
+            routes.addView(speaker,ui.params(42,ui.match));
             panel.addView(routes,ui.params(ui.match,40));
             access=new ScrollView(a);
             access.setVisibility(View.GONE);
             panel.addView(access,ui.weight(false,1));
-            usage=ui.action("用量",LILAC,"",v->manageUsage());
-            usage.setContentDescription("管理用量");
+            usage=ui.action(a.getString(R.string.ui_usage),LILAC,"",v->manageUsage());
+            usage.setContentDescription(a.getString(R.string.ui_manage_usage));
             usage.setVisibility(View.GONE);
             scroll=new ScrollView(a);
             // One listener per scroller, including after new conversations and preview replies.
@@ -265,6 +302,9 @@ final class CodexPanel {
             modePicker=ui.action("Agent ▾",MINT,"",v->{
                 if(!busy()&&!a.operator.chatting())menus.mode(v,previewOnly,chat->mode(false,chat));
             });
+            // A long press exposes only this provider's budget. Account and key UI stay protected.
+            modePicker.setOnLongClickListener(v->{menus.editLimits(true);return true;});
+            modePicker.setTooltipText(a.getString(R.string.ai_limits_internal));
             modelPicker=ui.action("",INK,"",v->models());
             modelPicker.setEllipsize(android.text.TextUtils.TruncateAt.END);
             for(TextView item:List.of(modePicker,modelPicker)){
@@ -272,7 +312,7 @@ final class CodexPanel {
                 item.setAutoSizeTextTypeUniformWithConfiguration(11,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
                 head.addView(item,ui.weight(true,item==modePicker?.8f:1.4f));
             }
-            account=icon(builtin.name()+" 设置","gear",INK,v->builtin.settings().run());
+            account=icon(builtin.name()+a.getString(R.string.ui_settings),"gear",INK,v->builtin.settings().run());
             head.addView(account,ui.params(42,42));
             // Keep navigation and model controls available. A project grant must never
             // expose account UI, connection permissions, private prompts or chat history.
@@ -297,7 +337,7 @@ final class CodexPanel {
             else{
                 code.setChecked(true);
                 log.setChecked(a.hasLog());
-                if(input.getText().toString().isBlank())input.setText("请定位第一个错误并修复，保留原有功能。");
+                if(input.getText().toString().isBlank())input.setText(a.getString(R.string.ui_fix_the_first_error_and_keep));
                 controls();
             }
         }else if(send!=null)controls();
@@ -351,6 +391,7 @@ final class CodexPanel {
             footer.setLayoutParams(ui.params(width,46));
     }
     private void resetComposer(){
+        speech.stop();
         scroll.setFillViewport(false);
         if(input!=null)entry.removeView(input);
         feed=null;
@@ -366,39 +407,66 @@ final class CodexPanel {
     }
     void showAccess(boolean mcp){
         if(busy()||assistant.preparing()||a.operator.chatting())return;
+        speech.stop();
         a.hideKeyboard();menus.dismiss();
         showingMcp=mcp;showingFunctions=!mcp;
         access.setVisibility(View.VISIBLE);
         scroll.setVisibility(View.GONE);dock.setVisibility(View.GONE);entry.setVisibility(View.GONE);
         refreshAccess();fitComposer();
     }
+    private AgentAccess accessPage;
+    void updateTraffic(){
+        if(showingMcp&&accessPage!=null)accessPage.updateTraffic();
+    }
     void refreshAccess(){
         if(panel==null||!accessOpen())return;
         access.removeAllViews();
-        access.addView(new AgentAccess(a,ui,assistant).page(showingMcp));
+        accessPage=new AgentAccess(a,ui,assistant);
+        access.addView(accessPage.page(showingMcp));
         access.scrollTo(0,0);
         updateTabs();
     }
     private void leaveAccess(){
         if(!accessOpen())return;
+        accessPage=null;
         showingMcp=showingFunctions=false;
         access.setVisibility(View.GONE);access.removeAllViews();
         scroll.setVisibility(View.VISIBLE);dock.setVisibility(View.VISIBLE);entry.setVisibility(View.VISIBLE);
         updateTabs();fitComposer();
     }
+    void languageChanged(){
+        if(panel==null)return;
+        builtinTab.setText(R.string.ui_built_in);
+        builtinTab.setContentDescription(a.getString(R.string.ui_built_in_ai));
+        externalTab.setText(R.string.ui_external);
+        externalTab.setContentDescription(a.getString(R.string.ui_external_ai));
+        exchangeTab.setText(R.string.ui_share_and_import);
+        exchangeTab.setContentDescription(exchangeTab.getText());
+        var general=(TextView)routes.getChildAt(3);
+        general.setText(routes.getWidth()<ui.dp(340)?R.string.ai_general_short:R.string.ai_general);
+        general.setContentDescription(general.getText());
+        modePicker.setTooltipText(a.getString(R.string.ai_limits_internal));
+        usage.setText(R.string.ui_usage);usage.setContentDescription(a.getString(R.string.ui_manage_usage));
+        if(feed!=null)feed.languageChanged();
+        updateTabs();
+        if(send!=null)controls();
+        if(accessOpen())refreshAccess();
+    }
     private void updateTabs(){
         activate(builtinTab,!accessOpen()&&!external);
+        speaker.setVisibility(!accessOpen()&&!external?View.VISIBLE:View.GONE);
         activate(externalTab,accessOpen());
         activate(exchangeTab,external&&!accessOpen());
         approval.setText(manualApproval()?R.string.ai_approval_manual:R.string.ai_approval_auto);
-        approval.setContentDescription("权限 · "+(manualApproval()?"手动":"自动"));
+        approval.setContentDescription(a.getString(R.string.ui_approval)+(manualApproval()?a.getString(R.string.ui_manual):a.getString(R.string.ui_approval_auto_short)));
         approval.setTextColor(manualApproval()?INK:0xffffc481);
     }
-    private void mode(boolean useExternal){mode(useExternal,false);}
+    private void mode(boolean useExternal){mode(useExternal,previewOnly);}
     private void mode(boolean useExternal,boolean preview){
         if(busy()||assistant.preparing()||a.operator.chatting())return;
         leaveAccess();
         if(external==useExternal&&previewOnly==preview)return;
+        speech.stop();
         previewOnly=preview;
         a.hideKeyboard();
         external=useExternal;
@@ -422,26 +490,27 @@ final class CodexPanel {
     }
     private void updateShortcuts(){
         boolean locked=busy()||a.operator.chatting();
-        modePicker.setText(previewOnly?"对话 ▾":"Agent ▾");
-        modePicker.setContentDescription(previewOnly?"对话":"Agent");
-        for(var item:List.of(modePicker,account,modelPicker)){
-            item.setEnabled(!locked);item.setAlpha(locked?.65f:1);
-        }
+        modePicker.setText(previewOnly?a.getString(R.string.ui_chat):"Agent ▾");
+        modePicker.setContentDescription(previewOnly?a.getString(R.string.ui_chat_mode):"Agent");
+        // Mode changes remain locked during a task, but its limits shortcut remains available.
+        modePicker.setEnabled(!busy()||a.operator.chatting());
+        modePicker.setAlpha(locked?.65f:1);
+        account.setEnabled(!locked);account.setAlpha(locked?.65f:1);
         // The result viewer has no active request composer or cancellation control.
         modelPicker.setEnabled(send!=null&&!locked&&(ApiVendor.selected!=null||configured()));
-        if(!modelPicker.isEnabled())modelPicker.setAlpha(.62f);
-        modelPicker.setText(selection.slug().isEmpty()?a.getString(R.string.ai_model,ApiVendor.selected==null?"自动":builtin.name()):
-            a.getString(R.string.ai_selected_model,modelTitle,level(selection.effort())));
+        modelPicker.setAlpha(modelPicker.isEnabled()?1:.62f);
+        modelPicker.setText(selection.slug().isEmpty()?a.getString(R.string.ai_model,ApiVendor.selected==null?a.getString(R.string.ui_approval_auto_short):builtin.name()):
+            a.getString(R.string.ai_selected_model,modelTitle,level(a,selection.effort())));
         modelPicker.setTooltipText(modelPicker.getText());
         modelPicker.setContentDescription(modelPicker.getText());
-        account.setContentDescription(builtin.name()+" 设置");account.setTooltipText(builtin.name()+" 设置");
+        account.setContentDescription(builtin.name()+a.getString(R.string.ui_settings));account.setTooltipText(builtin.name()+a.getString(R.string.ui_settings));
     }
     private void gptSettings(){
         if(panel==null||busy()||a.operator.chatting())return;
         a.hideKeyboard();
         menus.gpt(auth,history,()->{
             if(auth.signedIn())accounts();else signIn();
-        },this::manageUsage,on->{
+        },this::manageUsage,()->selectProvider(ApiVendor.OPENAI),on->{
             history.enabled(on);
             if(on&&feed!=null&&feed.empty())loadHistory();
             if(send!=null)attachmentsChanged();
@@ -478,48 +547,90 @@ final class CodexPanel {
         return c;
     }
 
-    private TextView transferLabel(float size,int color){
-        var label=ui.label("",size,color,false);
-        label.setSingleLine(false);
-        label.setEllipsize(null);
-        ui.pad(label,0,2,0,2);
-        return label;
-    }
-    private void transferPanel(){
-        transferBox=ui.box(true,0);
-        transferBox.setBackground(ui.round(0xff142f34,11));
-        ui.pad(transferBox,12,8,12,8);
-        transferDetail=transferLabel(13,INK);
-        transferNote=transferLabel(12,MUTED);
-        transferBox.addView(transferDetail,ui.params(ui.match,ui.wrap));
-        transferBox.addView(transferNote,ui.params(ui.match,ui.wrap));
-        transferBox.setVisibility(View.GONE);
-        body.addView(transferBox,ui.params(ui.match,ui.wrap));
+    private void attachments(){
+        if(send==null||external||busy()||a.operator.chatting())return;
+        a.hideKeyboard();
+        var box=ui.box(true,0);
+        ui.pad(box,20,4,20,0);
+        var note=ui.label(previewOnly?a.getString(R.string.ui_only_selected_attachments_are_sent_apply):
+            a.getString(R.string.ui_attachments_go_with_the_first_request),13,MUTED,false);
+        note.setSingleLine(false);note.setEllipsize(null);box.addView(note);
+        for(var source:List.of(code,log)){
+            var choice=new CheckBox(a);
+            choice.setText(source==log&&!log.isEnabled()?a.getString(R.string.ui_run_log_empty):source.getText());
+            choice.setEnabled(source.isEnabled());
+            choice.setChecked(source.isChecked());
+            choice.setOnCheckedChangeListener((v,on)->source.setChecked(on));
+            box.addView(choice,ui.params(ui.match,48));
+        }
+        if(log.isEnabled())box.addView(ui.label(a.getString(R.string.ui_logs_can_contain_input_and_source),12,MUTED,false));
+        var card=new ScrollView(a);card.addView(box);
+        var dialog=new AlertDialog.Builder(a).setTitle(a.getString(R.string.ui_attachments)).setView(card).setPositiveButton(a.getString(R.string.ui_done),null).create();
+        var target=screenshot;
+        var actions=new java.util.LinkedHashMap<String,Runnable>();
+        actions.put(a.getString(R.string.skill_manage),()->a.skillPanel.choose(ProjectSkills.Use.ATTACH,this::attachmentsChanged));
+        if(!previewOnly)actions.put(a.getString(R.string.skill_auto),()->a.skillPanel.choose(ProjectSkills.Use.AUTO,this::attachmentsChanged));
+        actions.put(a.getString(R.string.ui_capture_viewport),target::capture);
+        actions.put(a.getString(R.string.ui_choose_image),target::pick);
+        if(picture.isChecked())actions.put(a.getString(R.string.ui_remove_image),target::clear);
+        actions.forEach((label,action)->{
+            var item=ui.action(label,LILAC,"",v->{
+                dialog.dismiss();
+                if(a.foreground()&&target==screenshot&&!busy())action.run();
+            });
+            item.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+            box.addView(item,ui.params(ui.match,48));
+        });
+        popup=dialog;
+        dialog.show();
     }
 
-    private void showTransfer(AiTransfer.Status status){
-        boolean first=transferBox.getVisibility()!=View.VISIBLE;
-        transferBox.setVisibility(View.VISIBLE);
+    private void showTransfer(AiTransfer.Status transfer){
         progress.setVisibility(View.GONE);
-        this.status.setText(status.title());
-        transferDetail.setText(status.detail());
-        transferNote.setVisibility(status.note().isEmpty()?View.GONE:View.VISIBLE);
-        transferNote.setText(status.note());
-        if(first)scroll.scrollTo(0,0);
+        status.setMaxLines(1);
+        status.setText(transfer.line());
+        status.setContentDescription(transfer.description());
+        status.setTooltipText(transfer.description());
     }
 
     private void compose(boolean includeCode,boolean includeLog){
+        compose(includeCode,includeLog,null);
+    }
+    void refreshSkills(Project p){
+        if(!(input instanceof MultiAutoCompleteTextView mentions))return;
+        mentions.dismissDropDown();
+        mentions.setAdapter(new ArrayAdapter<>(a,android.R.layout.simple_dropdown_item_1line,ProjectSkills.completions(p)));
+        if(skillShare!=null)skillShare.setVisibility(p.hasDocuments()?View.VISIBLE:View.GONE);
+    }
+    private void compose(boolean includeCode,boolean includeLog,org.json.JSONArray selectedRows){
+        if(draft==null)draftThread=null;
         if(screenshot!=null){send=null;screenshot.clear();screenshot=null;}
         body.removeAllViews();
         resetComposer();
         scroll.scrollTo(0,0);
-        transferPanel();
-        input=new EditText(a);
+        {
+            var mentions=new MultiAutoCompleteTextView(a);
+            input=mentions;
+            mentions.setThreshold(1);
+            mentions.setTokenizer(new MultiAutoCompleteTextView.Tokenizer(){
+                public int findTokenStart(CharSequence text,int cursor){
+                    int start=cursor;
+                    while(start>0&&idPart(text.charAt(start-1)))start--;
+                    return start>0&&text.charAt(start-1)=='$'?start-1:cursor;
+                }
+                public int findTokenEnd(CharSequence text,int cursor){
+                    while(cursor<text.length()&&idPart(text.charAt(cursor)))cursor++;
+                    return cursor;
+                }
+                private boolean idPart(char c){return c>='a'&&c<='z'||c>='0'&&c<='9'||c=='-';}
+                public CharSequence terminateToken(CharSequence token){return token+" ";}
+            });
+        }
         input.setTextSize(15);
         input.setTextColor(INK);
         input.setHintTextColor(MUTED);
-        input.setHint("例如，打开三角形示例，把背景改成深蓝色，运行并检查画面");
-        input.setContentDescription("输入需求");
+        input.setHint(a.getString(R.string.ui_for_example_open_the_triangle_sample));
+        input.setContentDescription(a.getString(R.string.ui_enter_request));
         input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         input.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI|EditorInfo.IME_FLAG_NO_FULLSCREEN);
         input.setMinLines(1);
@@ -527,7 +638,7 @@ final class CodexPanel {
         input.setFilters(new InputFilter[]{(s,start,end,dest,from,to)->{
             int limit=external?16000:3000;
             if(dest.length()-(to-from)+(end-start)<=limit||end==start)return null;
-            a.hint("需求最多 "+limit+" 个字符，本次输入未插入");
+            a.hint(a.getString(R.string.ui_limit)+limit+a.getString(R.string.ui_characters_text_not_inserted));
             return dest.subSequence(from,to);
         }});
         input.setGravity(Gravity.START|Gravity.TOP);
@@ -548,22 +659,26 @@ final class CodexPanel {
         activity.addView(usage,ui.params(42,42));
         options=ui.box(false,PANEL);
         boolean logs=draft==null&&a.hasLog();
-        code=option(options,draft==null?"当前代码":"预览代码",includeCode);
-        picture=option(options,"当前截图",false);
-        picture.setTooltipText("勾选时截取当前帧，取消勾选移除截图");
-        log=option(options,"运行日志",logs&&includeLog);
+        code=option(options,draft==null?a.getString(R.string.ui_current_code):a.getString(R.string.ui_preview_code),includeCode);
+        picture=option(options,a.getString(R.string.ui_screenshot),false);
+        picture.setTooltipText(a.getString(R.string.ui_select_to_capture_this_frame_clear));
+        log=option(options,a.getString(R.string.ui_run_log),logs&&includeLog);
         log.setEnabled(logs);
         if(!logs)log.setAlpha(.45f);
         if(logs&&includeLog&&includeCode){
-            input.setText("请根据日志修复错误，保留原有功能，重新运行并验证。");
+            input.setText(a.getString(R.string.ui_use_the_log_to_fix_errors));
             input.setSelection(input.length());
         }
+        skillShare=ui.action("Skills",MINT,"",v->a.skillPanel.choose(ProjectSkills.Use.SHARE,this::attachmentsChanged));
+        a.controls.protect(skillShare);
+        options.addView(skillShare,ui.params(60,48));
+        refreshSkills(a.current());
         body.addView(options,ui.params(ui.match,48));
         screenshot=new AiScreenshot(a,ui,picture,dock,this::attachmentsChanged);
         entry.addView(input,0,ui.params(ui.match,ui.wrap));
 
         policy=paragraph("",12,MUTED);
-        quickCopy=ui.action("复制文本",LILAC,"",v->{
+        quickCopy=ui.action(a.getString(R.string.ui_copy_text),LILAC,"",v->{
             var selection=externalSelection();
             if(selection!=null)assistant.copyBrief(selection);
         });
@@ -574,23 +689,24 @@ final class CodexPanel {
         progress=paragraph("",13,MINT);
         progress.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         progress.setVisibility(View.GONE);
-        feed=new ChatFeed(a,ui,scroll,input);
+        feed=new ChatFeed(a,ui,scroll,input,speech);
         body.addView(feed.view,ui.params(ui.match,ui.wrap));
-        loadHistory();
-        cancel=button("导入回复",false,()->{
+        if(selectedRows==null)loadHistory();
+        else feed.history(selectedRows);
+        cancel=button(a.getString(R.string.ui_import_reply),false,()->{
             if(external)importReply();
-            else if(draft!=null)showResult(lastSummary,draft,lastModel);
+            else if(draft!=null)showResult(lastSummary,draft,lastModel,false);
         });
-        send=button("发送",true,this::primaryAction);
-        voice=icon("语音","mic",INK,v->a.operator.dictate(input));
+        send=button(a.getString(R.string.ui_send),true,this::primaryAction);
+        voice=icon(a.getString(R.string.ui_voice),"mic",INK,v->a.operator.dictate(input));
         footer.addView(voice,footer.indexOfChild(send),ui.params(42,44));
-        attach=icon("附图","plus",INK,v->{
-            if(picture.isChecked()){screenshot.clear();return;}
-            a.menu("附在第一条消息中",List.of("截取当前视口","选择本机图片"),i->{
-                if(i==0)picture.setChecked(true);else screenshot.pick();
-            });
-        });
+        attach=icon(a.getString(R.string.ui_add_attachment),"plus",INK,v->attachments());
         footer.addView(attach,0,ui.params(42,44));
+        attachmentSummary=ui.action("",MINT,"",v->attachments());
+        attachmentSummary.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+        attachmentSummary.setTextSize(12);
+        attachmentSummary.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        footer.addView(attachmentSummary,1,ui.weight(true,1));
         footer.addView(activity,footer.indexOfChild(voice),ui.weight(true,1));
         conversationControls();
         input.addTextChangedListener(new android.text.TextWatcher(){
@@ -610,9 +726,13 @@ final class CodexPanel {
         AiRequestService.DISK.execute(()->{
             try{
                 var rows=source.turns(id);
-                main.post(()->{if(feed==target)target.history(rows);});
+                main.post(()->{
+                    if(feed!=target||source!=history||!source.enabled()||!id.equals(source.selected(a.current().key())))return;
+                    target.history(rows);
+                    target.display(external,previewOnly);
+                });
             }catch(Exception ignored){
-                main.post(()->{if(feed==target)message("未能读取当前对话，请重试或新建对话。",RED);});
+                main.post(()->{if(feed==target)message(a.getString(R.string.ui_cannot_read_this_chat_retry_or),RED);});
             }
         });
     }
@@ -630,7 +750,7 @@ final class CodexPanel {
     void supplement(String prompt,boolean answer){
         feed.user(prompt);
         if(answer)controls();
-        else feed.step("已补充，下一步会一起处理");
+        else feed.step(a.getString(R.string.ui_added_for_the_next_step));
     }
     void step(String label){feed.step(label);}
     void reply(String value){feed.reply(value);}
@@ -638,9 +758,9 @@ final class CodexPanel {
     void running(String label){
         status.setText(label);
     }
-    void finished(String summary,boolean ok,String stats,boolean quota,boolean interrupted,TaskChanges changes){
+    void finished(String summary,boolean ok,String stats,boolean quota,boolean interrupted,TaskChanges changes,String replyText){
         controls();
-        feed.finish(summary,ok);
+        feed.finish(summary,ok,replyText);
         feed.receipt(stats,quota,interrupted&&history.enabled(),changes);
     }
 
@@ -649,32 +769,49 @@ final class CodexPanel {
         boolean hasImage=screenshot.selected()!=null;
         String info;
         if(external){
-            info="AI 创作包附带开发规范和交付说明。";
+            info=a.getString(R.string.ui_packages_include_development_and_delivery_instructions);
             if(code.isChecked()){
-                Project p=a.current();
-                info+="已附完整工程（"+p.files.size()+" 个文件）。"+
-                    (AiPackage.preferZip(p)?"建议使用 .zip。":"");
-            }else info+="未附工程，续写请勾选「当前工程」。";
-            quickCopy.setText(hasImage?"仅复制文字（不含图片）":"复制文本");
+                Project p=a.current().codeOnly();
+                info+=a.getString(R.string.ui_full_project_attached)+p.files.size()+a.getString(R.string.ui_attached_files_end)+
+                    (AiPackage.preferZip(p)?a.getString(R.string.ui_zip_recommended):"");
+            }else info+=a.getString(R.string.ui_no_project_attached_select_current_project);
+            quickCopy.setText(hasImage?a.getString(R.string.ui_copy_text_only_no_images):a.getString(R.string.ui_copy_text));
             quickCopy.setContentDescription(quickCopy.getText());
             if(sharing!=null)sharing.imageChanged();
         }
-        else info=history.enabled()?"":"对话保存已关闭，本轮不会附带历史。可在「"+builtin.name()+" 设置」中开启。";
-        if(previewOnly)info+="只发送勾选的附件，回复须手动应用，不执行代码。";
-        if((external||previewOnly)&&log.isChecked())info+=" 日志可能含输入和报错处源码。";
+        else info=history.enabled()?"":a.getString(R.string.ui_history_disabled_enable_it_in)+builtin.name()+a.getString(R.string.ui_settings_suffix);
+        if(external&&!a.skills.names(ProjectSkills.Use.SHARE).isEmpty())
+            info+=" · "+a.getString(R.string.skill_share)+" "+String.join(", ",a.skills.names(ProjectSkills.Use.SHARE));
+        if(external&&log.isChecked())info+=a.getString(R.string.ui_logs_may_contain_input_and_code);
         var active=AiRequestService.request();
-        options.setVisibility(active==null&&(external||previewOnly)?View.VISIBLE:View.GONE);
-        symbol(attach,picture.isChecked()?"pic":"plus",picture.isChecked()?MINT:INK);
-        attach.setContentDescription(picture.isChecked()?"移除图片":"附图");
+        options.setVisibility(external?View.VISIBLE:View.GONE);
+        var selected=new java.util.ArrayList<String>();
+        if(code.isChecked())selected.add(draft==null?a.getString(R.string.ui_code):a.getString(R.string.ui_preview_code));
+        if(log.isChecked())selected.add(a.getString(R.string.ui_log));
+        if(picture.isChecked())selected.add(a.getString(R.string.ui_image));
+        if(!external){
+            selected.addAll(a.skills.names(ProjectSkills.Use.ATTACH));
+            if(!previewOnly)for(String id:a.skills.names(ProjectSkills.Use.AUTO))selected.add("$"+id);
+        }
+        String summary=String.join(" · ",selected);
+        symbol(attach,"plus",selected.isEmpty()?INK:MINT);
+        attach.setContentDescription(selected.isEmpty()?a.getString(R.string.ui_add_attachment):a.getString(R.string.ui_attachments_title)+summary);
+        attach.setTooltipText(attach.getContentDescription());
+        attachmentSummary.setText(summary);
+        boolean show=!external&&!progressActive()&&!selected.isEmpty();
+        attachmentSummary.setVisibility(show?View.VISIBLE:View.GONE);
+        if(show)activity.setVisibility(View.GONE);
+        else if(!external&&!progressActive())activity.setVisibility(View.INVISIBLE);
         if(active!=null){
             var included=new java.util.ArrayList<String>();
-            if(active.code())included.add("工程代码");
-            if(active.image()!=null)included.add("截图");
-            if(!active.log().isBlank())included.add("运行日志");
-            info=(active.scope().equals(a.current().key())?"":"正在等待另一工程的回复。\n")+
-                (included.isEmpty()?"本次无附件":"本次附件 · "+String.join("、",included))+
-                (active.conversation().isEmpty()?" · 不记录对话":"")+
-                "\n可以切到后台，重新打开 AI 页查看进度。";
+            if(active.selectedSkills().length()>0)included.add("Skill × "+active.selectedSkills().length());
+            if(active.code())included.add(a.getString(R.string.ui_project_code));
+            if(active.image()!=null)included.add(a.getString(R.string.ui_screenshot_option));
+            if(!active.log().isBlank())included.add(a.getString(R.string.ui_run_log));
+            info=(active.scope().equals(a.current().key())?"":a.getString(R.string.ui_waiting_for_a_reply_for_another))+
+                (included.isEmpty()?a.getString(R.string.ui_no_attachments):a.getString(R.string.ui_attached)+String.join("、",included))+
+                (active.conversation().isEmpty()?a.getString(R.string.ui_history_off):"")+
+                a.getString(R.string.ui_background_request_hint);
         }
         policy.setText(info);
         policy.setVisibility(info.isEmpty()||a.operator.chatting()?View.GONE:View.VISIBLE);
@@ -698,13 +835,13 @@ final class CodexPanel {
             (!AiRequestService.busy()||AiRequestService.request()!=null)&&
             !(external&&assistant.preparing())&&(!busy()||stop);
         String label=switch(action){
-            case CANCEL_LOGIN -> "停止登录";
-            case CANCEL -> "取消";
-            case STOP -> "停止";
-            case FOLLOW_UP -> "发送补充";
-            case SHARE -> "分享给 AI";
-            case ACCOUNT -> ApiVendor.selected!=null?"配置 "+builtin.name():auth.locked()?"解锁 ChatGPT":auth.signedIn()?"重新授权":"登录 GPT";
-            case SEND -> "发送";
+            case CANCEL_LOGIN -> a.getString(R.string.ui_cancel_sign_in);
+            case CANCEL -> a.getString(R.string.ui_cancel);
+            case STOP -> a.getString(R.string.ui_stop);
+            case FOLLOW_UP -> a.getString(R.string.ui_add_request);
+            case SHARE -> a.getString(R.string.ui_share_with_ai);
+            case ACCOUNT -> ApiVendor.selected!=null?a.getString(R.string.ui_set_up)+builtin.name():auth.locked()?a.getString(R.string.ui_unlock_chatgpt):auth.signedIn()?a.getString(R.string.ui_reauthorize):a.getString(R.string.ui_sign_in_to_chatgpt);
+            case SEND -> a.getString(R.string.ui_send);
         };
         send.setEnabled(enabled);send.setAlpha(enabled?1:.4f);
         if(label.contentEquals(send.getContentDescription())&&send.getTag()==action)return;
@@ -723,20 +860,20 @@ final class CodexPanel {
         Action action=primary();
         if(send.getTag()!=action){controls();refreshRequest();return;}
         switch(action){
-            case STOP -> a.operator.interrupt("已主动终止任务");
+            case STOP -> a.operator.interrupt(a.getString(R.string.ui_task_stopped));
             case FOLLOW_UP, SHARE, SEND -> submit();
             case ACCOUNT -> {
                 if(ApiVendor.selected!=null)apiSettings();else if(auth.locked())verifyLogin();else signIn();
             }
             case CANCEL_LOGIN -> {
-                cancelLogin();controls();message("已取消登录，已停止等待授权。",MUTED);
+                cancelLogin();controls();message(a.getString(R.string.ui_sign_in_canceled_no_longer_waiting),MUTED);
             }
             case CANCEL -> {
                 if(pending!=null){
-                    stopRequest();controls();message("已取消，未更改工程。",MUTED);
+                    stopRequest();controls();message(a.getString(R.string.ui_canceled_project_unchanged),MUTED);
                 }else if(AiRequestService.request()!=null&&!AiRequestService.saving()){
-                    AiRequestService.cancel();main.removeCallbacks(tick);
-                    controls();message("已取消，未更改工程。",MUTED);
+                    awaitingReply=false;AiRequestService.cancel();main.removeCallbacks(tick);
+                    controls();message(a.getString(R.string.ui_canceled_project_unchanged),MUTED);
                 }else refreshRequest();
             }
         }
@@ -760,8 +897,12 @@ final class CodexPanel {
         boolean active=progressActive();
         activity.setVisibility(external?View.GONE:active?View.VISIBLE:View.INVISIBLE);
         if(!active)status.setText("");
-        feed.view.setVisibility(external||previewOnly?View.GONE:View.VISIBLE);
-        if(!AiRequestService.busy())transferBox.setVisibility(View.GONE);
+        feed.display(external,previewOnly);
+        if(!AiRequestService.busy()){
+            status.setMaxLines(2);
+            status.setContentDescription(null);
+            status.setTooltipText(null);
+        }
         boolean allowed=configured();
         updateTabs();
         updateShortcuts();
@@ -772,20 +913,13 @@ final class CodexPanel {
         send.setLayoutParams(external?ui.weight(true,1.25f):ui.params(42,42));
         cancel.setLayoutParams(external?ui.weight(true,1):ui.params(76,42));
         if(working){builtinTab.setEnabled(false);externalTab.setEnabled(false);exchangeTab.setEnabled(false);}
-        if(previewOnly&&options.getParent()!=dock){
-            body.removeView(options);dock.addView(options,0,ui.params(ui.match,40));
-        }else if(!previewOnly&&options.getParent()==dock){
-            dock.removeView(options);body.addView(options,1,ui.params(ui.match,48));
-        }
         quickCopy.setVisibility(external?View.VISIBLE:View.GONE);
         voice.setEnabled(!busy&&!assistant.preparing());
         voice.setVisibility(external?View.GONE:View.VISIBLE);
-        code.setVisibility(external||previewOnly?View.VISIBLE:View.GONE);
-        log.setVisibility(external||previewOnly?View.VISIBLE:View.GONE);
-        attach.setVisibility(!external&&!previewOnly&&!active&&allowed?View.VISIBLE:View.GONE);
+        attach.setVisibility(!external&&!active?View.VISIBLE:View.GONE);
         attach.setEnabled(!busy);
         quickCopy.setEnabled(!busy&&!assistant.preparing());
-        code.setText(external?"当前工程":draft==null?"当前代码":"预览代码");
+        code.setText(external?a.getString(R.string.ui_current_project):draft==null?a.getString(R.string.ui_current_code):a.getString(R.string.ui_preview_code));
         if(signingIn)loginStatus();
         updateConversationControls();
         cancel.setVisibility(external||!busy&&!working&&draft!=null?View.VISIBLE:View.GONE);
@@ -794,11 +928,11 @@ final class CodexPanel {
         externalTab.setEnabled(!busy&&!working);
         exchangeTab.setEnabled(!busy&&!working&&!assistant.preparing());
         input.setEnabled(!busy);
-        input.setHint(external?"补充你的需求（可选）…":a.operator.waiting()?"回复 AI 或选择上面的选项…":
-            working?"追问或补充要求…":!allowed?(ApiVendor.selected!=null?"点发送配置 "+builtin.name()+" API Key…":auth.locked()?"点箭头解锁 ChatGPT…":"输入需求，点发送登录 GPT…"):previewOnly?"输入问题或描述要预览的修改…":"描述任务或继续追问…");
+        input.setHint(external?a.getString(R.string.ui_add_details_optional):a.operator.waiting()?a.getString(R.string.ui_reply_or_choose_an_option_above):
+            working?a.getString(R.string.ui_ask_a_follow_up_or_add):!allowed?(ApiVendor.selected!=null?a.getString(R.string.ui_tap_send_to_set_up)+ApiVendor.selected.title+" API Key…":auth.locked()?a.getString(R.string.ui_tap_the_arrow_to_unlock_chatgpt):a.getString(R.string.ui_enter_a_request_and_tap_send)):previewOnly?a.getString(R.string.ui_ask_a_question_or_describe_a):a.getString(R.string.ui_describe_a_task_or_ask_a));
         code.setEnabled(!busy);screenshot.enabled(!busy&&!working);
         logChanged();
-        cancel.setText(external?"导入回复":"返回预览");
+        cancel.setText(external?a.getString(R.string.ui_import_reply):a.getString(R.string.ui_back_to_preview));
         cancel.setContentDescription(cancel.getText());
         cancel.setEnabled(!busy);
         if(external&&assistant.preparing()){
@@ -816,7 +950,7 @@ final class CodexPanel {
         progress.setText(text);
         if(color==RED)scroll.post(()->{
             if(scroll==null||progress==null||body==null)return;
-            if(body.indexOfChild(progress)==1)scroll.scrollTo(0,0);
+            if(body.indexOfChild(progress)==0)scroll.scrollTo(0,0);
             else scroll.fullScroll(View.FOCUS_DOWN);
         });
     }
@@ -842,14 +976,15 @@ final class CodexPanel {
 
     private void signIn(){
         if(busy()||!a.foreground())return;
-        if(assistant.connected()){message("请在 MCP 页点「关闭连接」。",RED);return;}
+        if(assistant.connected()){message(a.getString(R.string.ui_tap_disconnect_on_the_mcp_page),RED);return;}
         if(a.deviceActive()){
-            popup=new AlertDialog.Builder(a).setTitle("停止运行并登录？")
-                .setMessage("为保护登录信息，请先终止本次原生程序。已选截图和工程仍会保留。")
-                .setNegativeButton("取消",null)
-                .setPositiveButton("停止并登录",(d,i)->{a.stopButton();signIn();}).show();
+            popup=new AlertDialog.Builder(a).setTitle(a.getString(R.string.ui_stop_and_sign_in))
+                .setMessage(a.getString(R.string.ui_stop_the_native_program_to_protect))
+                .setNegativeButton(a.getString(R.string.ui_cancel),null)
+                .setPositiveButton(a.getString(R.string.ui_stop_and_login_button),(d,i)->{a.stopButton();signIn();}).show();
             return;
         }
+        chatCatalog.clear();
         selection=Selection.AUTO;
         modelTitle="";
         a.hideKeyboard();
@@ -867,6 +1002,7 @@ final class CodexPanel {
         },error->{
             if(id!=attempt||panel==null)return;
             // Authorization may finish while the browser still has focus.
+            if(error==null)clearAccountAccess();
             signingIn=false;
             main.removeCallbacks(loginTick);
             controls();
@@ -877,7 +1013,7 @@ final class CodexPanel {
                 refreshRequest();
                 showWelcome=true;
                 welcome();
-            }else message("请在登录时允许本应用使用 ChatGPT 套餐。",RED);
+            }else message(a.getString(R.string.ui_allow_access_to_your_chatgpt_plan),RED);
         });
     }
 
@@ -886,28 +1022,28 @@ final class CodexPanel {
         showWelcome=false;
         var prefs=a.getPreferences(0);
         if(prefs.getBoolean(WELCOME,false))return;
-        popup=new AlertDialog.Builder(a).setTitle("正在使用 ChatGPT 套餐")
-            .setMessage("本应用中符合条件的 AI 请求会使用你的 ChatGPT 套餐额度或点数。可随时打开「管理用量」，在 ChatGPT 设置中查看和调整限额。")
-            .setPositiveButton("知道了",null).show();
+        popup=new AlertDialog.Builder(a).setTitle(a.getString(R.string.ui_using_your_chatgpt_plan))
+            .setMessage(a.getString(R.string.ui_eligible_requests_use_your_chatgpt_plan))
+            .setPositiveButton(a.getString(R.string.ui_got_it),null).show();
         prefs.edit().putBoolean(WELCOME,true).apply();
     }
 
     void manageUsage(){
-        if(ApiVendor.selected!=null){a.hint("本机仅显示返回的 Token 用量，余额和限额请在 "+builtin.name()+" 控制台查看。");return;}
+        if(ApiVendor.selected!=null){a.hint(a.getString(R.string.ui_only_returned_token_usage_is_shown)+builtin.name()+a.getString(R.string.ui_console_suffix));return;}
         try{a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(USAGE)));}
-        catch(RuntimeException e){a.hint("无法打开浏览器，请在 ChatGPT 设置中查看用量。");}
+        catch(RuntimeException e){a.hint(a.getString(R.string.ui_cannot_open_browser_check_usage_in));}
     }
 
-    static String level(String effort){
+    static String level(android.content.Context a,String effort){
         return switch(effort){
-            case "" -> "默认";
-            case "none" -> "关";
-            case "minimal" -> "极低";
-            case "low" -> "低";
-            case "medium" -> "中";
-            case "high" -> "高";
-            case "max" -> "最高";
-            case "xhigh" -> "极高";
+            case "" -> a.getString(R.string.ui_default);
+            case "none" -> a.getString(R.string.ui_off);
+            case "minimal" -> a.getString(R.string.ui_minimal);
+            case "low" -> a.getString(R.string.ui_low);
+            case "medium" -> a.getString(R.string.ui_medium);
+            case "high" -> a.getString(R.string.ui_high);
+            case "max" -> a.getString(R.string.ui_max);
+            case "xhigh" -> a.getString(R.string.ui_extra_high);
             default -> effort;
         };
     }
@@ -917,13 +1053,15 @@ final class CodexPanel {
     }
     private void models(){
         if(send==null||busy()||a.operator.chatting()||!a.foreground()||external)return;
-        if(ApiVendor.selected!=null){
-            chooseModel(ApiVendor.selected.models(picture.isChecked()),picture.isChecked());return;
-        }
-        if(!auth.planGranted())return;
-        if(!readyForRequest("查询模型",this::models))return;
-        a.hideKeyboard();
+        var vendor=ApiVendor.selected;
         boolean image=picture.isChecked();
+        if(vendor!=null&&!vendor.ready()){
+            chooseModel(vendor.models(image,!previewOnly),image,a.getString(R.string.ui_preset));
+            return;
+        }
+        if(vendor==null&&!auth.planGranted())return;
+        if(!readyForRequest(a.getString(R.string.ui_query_models),this::models))return;
+        a.hideKeyboard();
         ModelProvider ai=provider().open(new ModelProvider.Observer(){});
         pending=ai;listing=true;
         started=SystemClock.elapsedRealtime();
@@ -934,55 +1072,82 @@ final class CodexPanel {
                 if(pending!=ai)return;
                 List<Model> available=ai.models(image);
                 main.post(()->{
-                    if(!complete(ai))return;
+                    if(!complete(ai)||vendor!=ApiVendor.selected)return;
                     progress.setVisibility(View.GONE);
-                    if(panel.isShown()&&a.foreground())chooseModel(available,image);
+                    if(vendor==null)chatCatalog.put(image,available);
+                    if(panel.isShown()&&a.foreground()&&!external)
+                        chooseModel(vendor==null?available:vendor.models(image,!previewOnly),image,"");
                 });
             }catch(Exception e){
-                main.post(()->{if(complete(ai))failed(e);});
+                main.post(()->{
+                    if(!complete(ai)||vendor!=ApiVendor.selected)return;
+                    progress.setVisibility(View.GONE);
+                    if(!panel.isShown()||!a.foreground()||external)return;
+                    if(vendor==null){
+                        if(auth.signedIn()&&!auth.locked()&&chatCatalog.containsKey(image)
+                                &&e instanceof ModelProvider.Failure f&&f.reason==ModelProvider.Reason.INTERRUPTED){
+                            a.hint(a.getString(R.string.ui_refresh_failed_showing_cached_models));
+                            chooseModel(chatCatalog.get(image),image,a.getString(R.string.ui_last_query));
+                        }else failed(e);
+                    }else{
+                        a.hint(e instanceof ModelProvider.Failure?e.getMessage():a.getString(R.string.ui_cannot_refresh_model_list));
+                        chooseModel(vendor.models(image,!previewOnly),image,vendor.cached()?a.getString(R.string.ui_last_query):a.getString(R.string.ui_preset));
+                    }
+                });
             }
         },"Studio-Models").start();
     }
 
-    private void chooseModel(List<Model> available,boolean image){
-        String[] labels=new String[available.size()+1];
-        labels[0]=ApiVendor.selected==null?"自动选择":"自动 · "+ApiVendor.selected.ids.get(0);
-        int checked=selection.slug().isEmpty()?0:-1;
+    private void chooseModel(List<Model> available,boolean image,String source){
+        var vendor=ApiVendor.selected;
+        String autoId=vendor==null?"":vendor.ids.get(0);
+        boolean automatic=vendor==null||available.stream().anyMatch(m->m.slug().equals(autoId));
+        int offset=automatic?1:0;
+        String[] labels=new String[available.size()+offset];
+        if(automatic)labels[0]=vendor==null?a.getString(R.string.ui_auto_select):a.getString(R.string.ui_auto_prefix)+autoId;
+        int checked=selection.slug().isEmpty()&&automatic?0:-1;
         for(int i=0;i<available.size();i++){
             Model m=available.get(i);
-            labels[i+1]=m.title();
-            if(m.slug().equals(selection.slug()))checked=i+1;
+            labels[i+offset]=m.title();
+            if(m.slug().equals(selection.slug()))checked=i+offset;
         }
-        popup=new AlertDialog.Builder(a).setTitle(image?"选择模型 · 已附图":"选择模型")
-            .setSingleChoiceItems(labels,checked,(d,index)->{
+        var dialog=new AlertDialog.Builder(a).setTitle(a.getString(R.string.ui_choose_model)+(source.isEmpty()?"":" · "+source))
+            .setNegativeButton(a.getString(R.string.ui_cancel),null);
+        if(configured())dialog.setNeutralButton(R.string.ai_refresh_models,(d,i)->models());
+        if(labels.length==0)dialog.setMessage(image?a.getString(R.string.ui_no_model_supports_this_mode_and):a.getString(R.string.ui_no_compatible_model_switch_modes));
+        else{
+            if(checked<0)a.hint(a.getString(R.string.ui_selection_unavailable_choose_another_model));
+            dialog.setSingleChoiceItems(labels,checked,(d,index)->{
                 d.dismiss();
-                if(index==0){
+                if(vendor!=ApiVendor.selected||!a.foreground())return;
+                if(automatic&&index==0){
                     selection=Selection.AUTO;
                     modelTitle="";
                     controls();
-                }else chooseEffort(available.get(index-1));
-            }).setNegativeButton("取消",null).show();
+                }else chooseEffort(available.get(index-offset));
+            });
+        }
+        popup=dialog.show();
     }
 
     private void chooseEffort(Model model){
         if(model.efforts().isEmpty()){
             setModel(model,"");
-            message("该模型未提供可选思考深度，将使用服务默认值。",MUTED);
             return;
         }
         String[] labels=new String[model.efforts().size()+1];
-        labels[0]="服务默认"+(model.efforts().contains(model.defaultEffort())?" · "+level(model.defaultEffort()):"");
+        labels[0]=a.getString(R.string.ui_provider_default)+(model.efforts().contains(model.defaultEffort())?" · "+level(a,model.defaultEffort()):"");
         int checked=0;
         for(int i=0;i<model.efforts().size();i++){
             String value=model.efforts().get(i);
-            labels[i+1]=level(value)+"  ("+value+")";
+            labels[i+1]=level(a,value)+"  ("+value+")";
             if(model.slug().equals(selection.slug())&&value.equals(selection.effort()))checked=i+1;
         }
-        popup=new AlertDialog.Builder(a).setTitle(model.title()+" · 思考深度\n越高通常等待越久")
+        popup=new AlertDialog.Builder(a).setTitle(model.title()+a.getString(R.string.ui_reasoning_effort_nhigher_levels_usually_take))
             .setSingleChoiceItems(labels,checked,(d,index)->{
                 d.dismiss();
                 setModel(model,index==0?"":model.efforts().get(index-1));
-            }).setNegativeButton("取消",null).show();
+            }).setNegativeButton(a.getString(R.string.ui_cancel),null).show();
     }
 
     private void setModel(Model model,String effort){
@@ -993,7 +1158,7 @@ final class CodexPanel {
 
     private void verifyLogin(){
         if(busy()||!a.foreground())return;
-        if(!readyForRequest("验证登录",this::verifyLogin))return;
+        if(!readyForRequest(a.getString(R.string.ui_verify_sign_in),this::verifyLogin))return;
         boolean locked=auth.locked();
         auth.authenticate(a,ok->{
             if(panel==null)return;
@@ -1001,30 +1166,32 @@ final class CodexPanel {
             controls();
             if(ok){
                 if(locked)loadHistory();
-                message(locked?"登录已解锁。":"已开启保持登录，重启后可用系统验证解锁。",MINT);
+                message(locked?a.getString(R.string.ui_unlocked):a.getString(R.string.ui_stay_signed_in_enabled_use_device),MINT);
                 AiRequestService.restore(a);
                 refreshRequest();
-            }else message(locked?"未解锁。可重试，或在账号设置清除本机登录后重新授权。":
-                "未开启。请先设置安全锁屏，再完成系统验证。当前登录未更改。",RED);
+            }else message(locked?a.getString(R.string.ui_locked_retry_or_clear_the_local):
+                a.getString(R.string.ui_set_a_secure_screen_lock_and),RED);
         });
     }
 
     private void accounts(){
         if(!auth.signedIn())return;
-        String state=auth.locked()?"登录已锁定。只清除本机记录不能撤销服务端授权。":
-            auth.kept()?"保持登录已开启。进程重启后使用系统验证解锁。":
-            "开启「保持登录」后，试跑代码也能保留加密登录。下次启动只需用指纹或锁屏密码解锁。";
-        var dialog=new AlertDialog.Builder(a).setTitle(auth.locked()?"ChatGPT 账号":auth.label())
-            .setMessage(state+"\n\n退出会清除本机登录凭据、账号和对话记录，保留本地工程。")
-            .setPositiveButton(auth.locked()?"清除本机登录":"退出登录",(d,i)->{
+        String state=auth.locked()?a.getString(R.string.ui_locked_clearing_local_data_does_not):
+            auth.kept()?a.getString(R.string.ui_stay_signed_in_enabled_authenticate_after):
+            a.getString(R.string.ui_stay_signed_in_keeps_encrypted_login);
+        var dialog=new AlertDialog.Builder(a).setTitle(auth.locked()?a.getString(R.string.ui_chatgpt_account):auth.label())
+            .setMessage(state+a.getString(R.string.ui_sign_out_notice))
+            .setPositiveButton(auth.locked()?a.getString(R.string.ui_clear_local_login):a.getString(R.string.ui_sign_out),(d,i)->{
                 auth.deleteAccount();
+                clearAccountAccess();
+                chatCatalog.clear();
                 clearConversations(null);
                 selection=Selection.AUTO;modelTitle="";
                 draft=null;
                 if(send==null)compose(false,false);else controls();
-                message("已退出登录。",MUTED);
-            }).setNegativeButton("返回",null);
-        if(!auth.kept()||auth.locked())dialog.setNeutralButton(auth.locked()?"解锁":"保持登录",(d,i)->verifyLogin());
+                message(a.getString(R.string.ui_signed_out),MUTED);
+            }).setNegativeButton(a.getString(R.string.ui_back),null);
+        if(!auth.kept()||auth.locked())dialog.setNeutralButton(auth.locked()?a.getString(R.string.ui_unlock):a.getString(R.string.ui_stay_signed_in),(d,i)->verifyLogin());
         popup=dialog.show();
     }
 
@@ -1037,12 +1204,12 @@ final class CodexPanel {
     }
 
     private boolean readyForRequest(String purpose,Runnable proceed){
-        if(assistant.connected()){message("请在 MCP 页点「关闭连接」。",RED);return false;}
+        if(assistant.connected()){message(a.getString(R.string.ui_tap_disconnect_on_the_mcp_page),RED);return false;}
         if(!a.deviceActive())return true;
-        popup=new AlertDialog.Builder(a).setTitle("停止程序并"+purpose+"？")
-            .setMessage("为保护账号，访问 "+(ApiVendor.selected==null?"ChatGPT":builtin.name())+" 期间需要停止本机程序。已选截图、工程和日志都会保留。")
-            .setNegativeButton("取消",null)
-            .setPositiveButton("停止并"+purpose,(d,i)->{
+        popup=new AlertDialog.Builder(a).setTitle(a.getString(R.string.ui_stop_program_and)+purpose+"？")
+            .setMessage(a.getString(R.string.ui_to_protect_your_account_using)+(ApiVendor.selected==null?"ChatGPT":builtin.name())+a.getString(R.string.ui_requires_stopping_the_program_selected_screenshots))
+            .setNegativeButton(a.getString(R.string.ui_cancel),null)
+            .setPositiveButton(a.getString(R.string.ui_stop_and)+purpose,(d,i)->{
                 if(panel==null||!panel.isShown()||!a.foreground())return;
                 a.stopButton();
                 proceed.run();
@@ -1052,19 +1219,21 @@ final class CodexPanel {
 
     private AiPackage externalSelection(){
         if(!external||busy()||assistant.preparing()||!a.foreground()||sharing!=null)return null;
-        if(picture.isChecked()&&screenshot.selected()==null){a.hint("正在准备截图，请稍候");return null;}
-        return new AiPackage(input.getText().toString(),code.isChecked()?a.current().copy():null,
-            log.isChecked()?a.debugText():"",screenshot.selected());
+        if(picture.isChecked()&&screenshot.selected()==null){a.hint(a.getString(R.string.ui_preparing_screenshot));return null;}
+        String prompt=input.getText().toString();
+        if(!a.skillPanel.mentionsReady(prompt,ProjectSkills.Use.SHARE,this::attachmentsChanged))return null;
+        try{return a.skills.share(a.current(),code.isChecked(),prompt,log.isChecked()?a.debugText():"",screenshot.selected());}
+        catch(java.io.IOException e){a.hint(e.getMessage());return null;}
     }
     private void importReply(){
         if(!external||busy()||assistant.preparing()||!a.foreground())return;
         a.hideKeyboard();
-        popup=new AiExchangeDialog(a,ui,assistant,"导入 AI 回复").reply();
+        popup=new AiExchangeDialog(a,ui,assistant,a.getString(R.string.ui_import_ai_reply)).reply();
     }
     void share(AiPackage selection,String reason){
         a.hideKeyboard();
         if(sharing!=null)sharing.close();
-        var sheet=new AiExchangeDialog(a,ui,assistant,"分享给外部 AI");
+        var sheet=new AiExchangeDialog(a,ui,assistant,a.getString(R.string.ui_share_with_external_ai));
         sharing=sheet;
         sheet.share(selection,external&&ui.onPage(Page.AI)?screenshot:null,reason,()->{
             if(sharing==sheet)sharing=null;
@@ -1077,24 +1246,25 @@ final class CodexPanel {
             return;
         }
         if(busy()||!a.foreground())return;
-        if(picture.isChecked()&&screenshot.selected()==null){a.hint("正在准备截图，请稍候");return;}
+        if(picture.isChecked()&&screenshot.selected()==null){a.hint(a.getString(R.string.ui_preparing_screenshot));return;}
         String prompt=input.getText().toString().strip();
-        if(prompt.length()>3000){a.hint("内置 AI 的需求最多 3000 个字符");return;}
-        if(prompt.isEmpty()){input.requestFocus();a.hint("请先输入需求");return;}
+        if(prompt.length()>3000){a.hint(a.getString(R.string.ui_requests_are_limited_to_3_000));return;}
+        if(prompt.isEmpty()){input.requestFocus();a.hint(a.getString(R.string.ui_enter_a_request_first));return;}
         if(a.operator.chatting()){
             if(a.operator.add(prompt))input.setText("");
             return;
         }
         if(!configured()){controls();return;}
-        if(assistant.connected()){message("请先断开外部 AI 连接。",RED);return;}
+        if(assistant.connected()){message(a.getString(R.string.ui_disconnect_external_ai_first),RED);return;}
+        if(!a.skillPanel.mentionsReady(prompt,ProjectSkills.Use.ATTACH,this::attachmentsChanged))return;
         if(previewOnly){submitPreview(prompt);return;}
-        a.operator.request(prompt,provider(),selection,screenshot.selected(),()->{
-            input.setText("");screenshot.clear();
+        a.operator.request(prompt,provider(),selection,screenshot.selected(),code.isChecked(),log.isChecked(),()->{
+            input.setText("");code.setChecked(false);log.setChecked(false);screenshot.clear();
         });
     }
 
     private void submitPreview(String prompt){
-        if(!readyForRequest("发送",this::submit))return;
+        if(!readyForRequest(a.getString(R.string.ui_send),this::submit))return;
         boolean includeCode=code.isChecked();
         Project p=includeCode?(draft==null?a.current():draft).copy():Project.sample(a,"ondevice/hello","Hello");
         String logs=log.isChecked()?a.debugText():"";
@@ -1102,13 +1272,18 @@ final class CodexPanel {
         // A follow-up on a preview still describes the snapshot that produced it.
         // Editing the workspace in the meantime must not remove the replacement warning.
         String revision=includeCode&&draft!=null?replyRevision:current.id();
-        var request=new AiRequestService.Request(prompt,p,includeCode,a.activePath(),logs,screenshot.selected(),provider(),selection,
-            modelTitle,current.key(),revision,history.begin(current.key()));
+        String state=includeCode&&draft==null?a.status().toString():"";
+        org.json.JSONArray selected;
+        try{selected=a.skills.attached(current,ProjectSkills.Use.ATTACH,true,96000);}
+        catch(java.io.IOException e){a.hint(e.getMessage());return;}
+        var request=new AiRequestService.Request(prompt,p,includeCode,a.activePath(),state,logs,screenshot.selected(),provider(),selection,
+            modelTitle,current.key(),revision,history.begin(current.key()),selected);
         a.hideKeyboard();
         if(!AiRequestService.send(a,request)){
-            message("暂时无法启动后台传输，请稍后重试。",RED);
+            message(a.getString(R.string.ui_cannot_start_background_transfer_try_again),RED);
             return;
         }
+        speech.stop();
         controls();
         refreshRequest();
     }
@@ -1121,6 +1296,8 @@ final class CodexPanel {
             external=false;previewOnly=true;
             var request=AiRequestService.request();
             if(request!=null&&send!=null&&request.scope().equals(a.current().key())){
+                // A turn can still be in flight when the editor returns to the foreground.
+                if(a.foreground())awaitingReply=true;
                 if(!input.getText().toString().equals(request.prompt()))input.setText(request.prompt());
                 selection=request.choice();
                 modelTitle=request.modelTitle();
@@ -1137,26 +1314,30 @@ final class CodexPanel {
             if(!ui.onPage(Page.AI))return;
             var reply=AiRequestService.take(history);
             if(reply==null)return;
+            // Only a new foreground turn can auto-play. Recovered and reopened replies stay silent.
+            boolean fresh=awaitingReply;
+            awaitingReply=false;
             controls();
             if(reply.error()!=null){
                 // Put recovery details above the draft, where the IME cannot hide them.
                 a.hideKeyboard();
                 body.removeView(progress);
-                body.addView(progress,1,ui.params(ui.match,ui.wrap));
+                body.addView(progress,0,ui.params(ui.match,ui.wrap));
                 if(!reply.message().isEmpty()&&reply.scope().equals(a.current().key())&&input.length()==0)
                     input.setText(reply.message());
                 failed(reply.error());
             }else{
                 replyScope=reply.scope();
                 replyRevision=reply.revision();
-                showResult(reply.message(),reply.project(),reply.model());
+                draftThread=reply.transcript();
+                showResult(reply.message(),reply.project(),reply.model(),fresh);
             }
             return;
         }
         if(pending!=null)showStage(R.string.ai_query_models,started);
         else{
             var status=AiRequestService.status();
-            if(status==null)this.status.setText("正在读取上次回复…");
+            if(status==null)this.status.setText(a.getString(R.string.ui_reading_last_reply));
             else showTransfer(status);
         }
         main.postDelayed(tick,1000);
@@ -1180,22 +1361,22 @@ final class CodexPanel {
 
     private void failed(Exception e){
         String text=e.getMessage();
-        if(!(e instanceof IOException)||text==null||text.isBlank())text="请求失败，请检查网络后重试。";
+        if(!(e instanceof IOException)||text==null||text.isBlank())text=a.getString(R.string.ui_request_failed_check_your_connection_and);
         if(ApiVendor.selected==null&&e instanceof ModelProvider.Failure f&&f.reason==ModelProvider.Reason.QUOTA){
             message(text,RED);
             if(panel==null||!panel.isShown()||!a.foreground())return;
-            popup=new AlertDialog.Builder(a).setTitle("ChatGPT 用量受限")
-                .setMessage("请在 ChatGPT 设置中查看套餐或本应用的限额。")
-                .setPositiveButton("管理用量",(d,i)->manageUsage()).setNegativeButton("关闭",null).show();
-        }else if(e instanceof java.net.SocketTimeoutException)message("请求超时，请稍后重试。",RED);
-        else if(e instanceof java.net.UnknownHostException)message("无法连接 OpenAI，请检查网络。",RED);
+            popup=new AlertDialog.Builder(a).setTitle(a.getString(R.string.ui_chatgpt_usage_limit))
+                .setMessage(a.getString(R.string.ui_check_your_plan_or_app_limits))
+                .setPositiveButton(a.getString(R.string.ui_manage_usage),(d,i)->manageUsage()).setNegativeButton(a.getString(R.string.ui_close),null).show();
+        }else if(e instanceof java.net.SocketTimeoutException)message(a.getString(R.string.ui_request_timed_out_retry_later),RED);
+        else if(e instanceof java.net.UnknownHostException)message(a.getString(R.string.ui_cannot_connect_to_openai_check_your),RED);
         else message(text,RED);
     }
 
     private void conversationControls(){
         if(historyButton==null){
-            historyButton=icon("对话历史","history",LILAC,v->historyList());
-            newButton=icon("新对话","compose",MINT,v->beginConversation(""));
+            historyButton=icon(a.getString(R.string.ui_chat_history),"history",LILAC,v->historyList());
+            newButton=icon(a.getString(R.string.ui_new_chat),"compose",MINT,v->beginConversation("",null));
             a.controls.protect(historyButton);a.controls.protect(newButton);
             head.addView(historyButton,head.indexOfChild(account),ui.params(42,42));
             head.addView(newButton,head.indexOfChild(account),ui.params(42,42));
@@ -1213,16 +1394,22 @@ final class CodexPanel {
         if(send==null)updateShortcuts();
     }
 
-    private void beginConversation(String id){
+    private void beginConversation(String id,org.json.JSONArray rows){
         if(busy())return;
-        if(!id.isEmpty()&&id.equals(history.selected(a.current().key()))&&history.enabled()&&send!=null&&draft==null)return;
+        if(!id.isEmpty()&&id.equals(history.selected(a.current().key()))&&history.enabled()&&send!=null&&draft==null){
+            // Keep unsent input and live turns, which can already be in the saved transcript.
+            if(feed.empty())feed.history(rows);
+            feed.display(external,previewOnly);
+            feed.reveal();
+            return;
+        }
         a.operator.forgetPreview();
         history.select(a.current().key(),id);
         if(!id.isEmpty())history.enabled(true);
         draft=null;
         lastSummary=lastModel="";
-        compose(false,false);
-        message(id.isEmpty()?"新对话不会附带此前记录。":"已切换对话，接下来会附带最近的需求和结果。",MINT);
+        compose(false,false,rows);
+        message(id.isEmpty()?a.getString(R.string.ui_starting_without_previous_messages):a.getString(R.string.ui_switched_chats_recent_messages_will_be),MINT);
     }
 
     private <T> void disk(java.util.concurrent.Callable<T> work,java.util.function.Consumer<T> done){
@@ -1239,7 +1426,7 @@ final class CodexPanel {
                 if(panel==null||a.isDestroyed())return;
                 if(send!=null)controls();else updateConversationControls();
                 if(panel!=original||!a.foreground()||!panel.isShown())return;
-                if(result==null)a.hint("未能完成本机对话操作，请重试");
+                if(result==null)a.hint(a.getString(R.string.ui_cannot_update_local_chats_retry));
                 else done.accept(result);
             });
         });
@@ -1248,17 +1435,18 @@ final class CodexPanel {
     private void historyList(){
         if(ApiVendor.selected!=null&&!configured()){apiSettings();return;}
         if(busy())return;
+        speech.stop();
         a.hideKeyboard();
         disk(history::list,items->{
-            var dialog=new AlertDialog.Builder(a).setTitle("对话历史")
-                .setNegativeButton("关闭",null)
-                .setNeutralButton("清空全部历史",(d,i)->confirmDelete(null));
-            if(items.isEmpty())dialog.setMessage(history.enabled()?"还没有完成的对话。":"可在「"+builtin.name()+" 设置」开启「记住对话」。");
+            var dialog=new AlertDialog.Builder(a).setTitle(a.getString(R.string.ui_chat_history))
+                .setNegativeButton(a.getString(R.string.ui_close),null)
+                .setNeutralButton(a.getString(R.string.ui_clear_history),(d,i)->confirmDelete(null));
+            if(items.isEmpty())dialog.setMessage(history.enabled()?a.getString(R.string.ui_no_completed_chats):a.getString(R.string.ui_enable_history_in)+builtin.name()+a.getString(R.string.ui_settings_under_remember_chats));
             else{
                 String selected=history.selected(a.current().key());
-                String[] labels=items.stream().map(e->(selected.equals(e.id())?"当前 · ":"")+
+                String[] labels=items.stream().map(e->(selected.equals(e.id())?a.getString(R.string.ui_current):"")+
                     e.title()+"\n"+android.text.format.DateFormat.format("yyyy-MM-dd HH:mm",e.time())+
-                    "   ·   "+e.count()+" 轮").toArray(String[]::new);
+                    "   ·   "+e.count()+a.getString(R.string.ui_turns)).toArray(String[]::new);
                 dialog.setAdapter(new ArrayAdapter<String>(a,android.R.layout.simple_list_item_1,labels){
                     @Override public View getView(int i,View old,ViewGroup parent){
                         TextView label=(TextView)super.getView(i,old,parent);
@@ -1276,32 +1464,25 @@ final class CodexPanel {
 
     private void historyDetail(AiHistory.Entry entry){
         if(entry.count()==0){confirmDelete(entry.id());return;}
-        disk(()->{
-            var rows=history.turns(entry.id());
-            var text=new StringBuilder();
-            for(int i=0;i<rows.length();i++){
-                var row=rows.getJSONObject(i);
-                AiHistory.messages(row,(user,value)->text.append(user?"我\n":(ApiVendor.selected==null?"ChatGPT":builtin.name())+"\n").append(value).append("\n\n"));
-            }
-            return text.toString();
-        },text->{
+        disk(()->history.turns(entry.id()),rows->{
             ScrollView view=new ScrollView(a);
-            var lines=ui.label(text,14,INK,false);
-            lines.setSingleLine(false);lines.setEllipsize(null);lines.setTextIsSelectable(true);
-            lines.setLineSpacing(ui.dp(3),1);ui.pad(lines,22,10,22,6);
-            view.addView(lines);
-            popup=new AlertDialog.Builder(a).setTitle("对话历史 · "+entry.count()+" 轮").setView(view)
-                .setNegativeButton("返回",(d,i)->historyList())
-                .setNeutralButton("删除",(d,i)->confirmDelete(entry.id()))
-                .setPositiveButton(history.enabled()?"继续对话":"开启保存并继续",(d,i)->beginConversation(entry.id())).show();
+            var transcript=new ChatFeed(a,ui,view,null,speech);
+            ui.pad(transcript.view,18,10,18,6);
+            view.addView(transcript.view);
+            transcript.history(rows);
+            popup=new AlertDialog.Builder(a).setTitle(a.getString(R.string.ui_history)+entry.count()+a.getString(R.string.ui_turns)).setView(view)
+                .setOnDismissListener(d->speech.stop())
+                .setNegativeButton(a.getString(R.string.ui_back),(d,i)->historyList())
+                .setNeutralButton(a.getString(R.string.ui_delete),(d,i)->confirmDelete(entry.id()))
+                .setPositiveButton(history.enabled()?a.getString(R.string.ui_continue_chat):a.getString(R.string.ui_enable_history_and_continue),(d,i)->beginConversation(entry.id(),rows)).show();
         });
     }
 
     private void confirmDelete(String id){
-        popup=new AlertDialog.Builder(a).setTitle(id==null?"清空全部历史？":"删除这段对话？")
-            .setMessage((id==null?"将删除本机所有对话和当前上下文。":"这段对话将从本机移除。")+
-                "删除后无法恢复。工程和登录状态会保留。")
-            .setNegativeButton("取消",null).setPositiveButton(id==null?"确认清空":"确认删除",
+        popup=new AlertDialog.Builder(a).setTitle(id==null?a.getString(R.string.ui_clear_all_history):a.getString(R.string.ui_delete_chat))
+            .setMessage((id==null?a.getString(R.string.ui_remove_all_local_chats_and_current):a.getString(R.string.ui_remove_this_chat_from_this_device))+
+                a.getString(R.string.ui_this_cannot_be_undone_projects_and))
+            .setNegativeButton(a.getString(R.string.ui_cancel),null).setPositiveButton(id==null?a.getString(R.string.ui_clear_all):a.getString(R.string.ui_confirm_delete),
                 (d,i)->clearConversations(id)).show();
     }
 
@@ -1317,25 +1498,42 @@ final class CodexPanel {
                 lastSummary=lastModel="";
                 compose(false,false);
             }
-            a.hint(id==null?"已清空本机对话历史":"已删除对话");
+            a.hint(id==null?a.getString(R.string.ui_local_history_cleared):a.getString(R.string.ui_chat_deleted));
         });
     }
 
     private void applyPreview(Project p){
         Project current=a.current();
+        if(replyScope.equals(current.key())&&current.files.keySet().stream().anyMatch(k->Project.document(k)&&!p.files.containsKey(k))){
+            Project base=current.copy();
+            popup=new AlertDialog.Builder(a).setTitle(R.string.skill_keep).setMessage(R.string.skill_keep_note)
+                .setNegativeButton(android.R.string.cancel,null)
+                .setNeutralButton(R.string.skill_original,(d,i)->applyCheckedPreview(p))
+                .setPositiveButton(R.string.skill_merge,(d,i)->{
+                    if(!a.unchanged(base)){a.hint(a.getString(R.string.ui_workspace_changed_or_busy));return;}
+                    try{applyCheckedPreview(p.preserveDocuments(base));}
+                    catch(java.io.IOException e){a.hint(e.getMessage());}
+                }).show();
+            return;
+        }
+        applyCheckedPreview(p);
+    }
+
+    private void applyCheckedPreview(Project p){
+        Project current=a.current();
         if(replyScope.equals(current.key())&&replyRevision.equals(current.id())){
             String id=history.selected(replyScope);
-            a.beforeSwitch("应用 AI 预览",false,()->{
+            a.beforeSwitch(a.getString(R.string.ui_apply_ai_preview),false,()->{
                 a.applyCodex(p);
                 if(a.current()==p&&history.enabled())history.select(p.key(),id);
             });
             return;
         }
         Project approved=current.copy();
-        popup=new AlertDialog.Builder(a).setTitle("当前工程已变化")
-            .setMessage("这份回复基于发送时的工程。要用预览内容替换当前编辑器吗？"+(a.atRisk()?"\n\n"+a.draftNotice():""))
-            .setNegativeButton("取消",null).setPositiveButton("应用预览",(d,i)->{
-                if(a.unchanged(approved))a.applyCodex(p);else a.hint("工程再次变化，未应用");
+        popup=new AlertDialog.Builder(a).setTitle(a.getString(R.string.ui_project_changed))
+            .setMessage(a.getString(R.string.ui_this_reply_uses_an_earlier_version)+(a.atRisk()?"\n\n"+a.draftNotice():""))
+            .setNegativeButton(a.getString(R.string.ui_cancel),null).setPositiveButton(a.getString(R.string.ui_apply_preview),(d,i)->{
+                if(a.unchanged(approved))a.applyCodex(p);else a.hint(a.getString(R.string.ui_project_changed_again_preview_not_applied));
             }).show();
     }
 
@@ -1345,7 +1543,7 @@ final class CodexPanel {
         files.addView(file,ui.params(ui.match,38));
         TextView content=ui.label("",12,INK,false);
         if(Project.binaryFile(name)){
-            content.setText("二进制资源 · studio::"+Project.assetSymbol(name));
+            content.setText(a.getString(R.string.ui_binary_asset_studio)+Project.assetSymbol(name));
             ui.pad(content,10,0,10,4);files.addView(content,ui.params(ui.match,34));return;
         }
         content.setSingleLine(false);
@@ -1355,7 +1553,7 @@ final class CodexPanel {
         ui.pad(content,10,0,10,11);
         files.addView(content,ui.params(ui.match,ui.wrap));
         // Avoid laying out an entire native source file when opening the preview.
-        TextView more=ui.action("继续显示源码",LILAC,"",null);
+        TextView more=ui.action(a.getString(R.string.ui_show_source),LILAC,"",null);
         Runnable reveal=()->{
             int end=Math.min(content.length()+8192,source.length());
             if(end<source.length()&&Character.isLowSurrogate(source.charAt(end)))end--;
@@ -1367,7 +1565,7 @@ final class CodexPanel {
         reveal.run();
     }
 
-    private void showResult(String summary,Project p,String model){
+    private void showResult(String summary,Project p,String model,boolean fresh){
         lastSummary=summary;
         lastModel=model;
         draft=p;
@@ -1379,48 +1577,65 @@ final class CodexPanel {
         conversationControls();
         entry.setBackground(null);ui.pad(entry,0,0,0,0);
         updateShortcuts();fitComposer();
-        if(!model.isBlank())paragraph(model,12,MUTED);
         boolean sameProject=replyScope.equals(a.current().key());
-        if(!sameProject)paragraph("这是另一工程的回复。当前工程不会自动接续那次对话。",13,LILAC);
-        TextView answer=paragraph(summary.isBlank()?(p==null?"没有文字回复。":"工程已生成，请检查源码。"):summary,15,INK);
+        if(sameProject&&draftThread!=null){
+            feed=new ChatFeed(a,ui,scroll,null,speech);
+            body.addView(feed.view,ui.params(ui.match,ui.wrap));
+            feed.beforeAnswer(draftThread);
+        }
+        if(!model.isBlank())paragraph(model,12,MUTED);
+        if(!sameProject)paragraph(a.getString(R.string.ui_this_reply_is_for_another_project),13,LILAC);
+        TextView answer=paragraph(summary.isBlank()?(p==null?a.getString(R.string.ui_no_text_reply):a.getString(R.string.ui_project_generated_review_the_source)):summary,15,INK);
         answer.setTextIsSelectable(true);
+        answer.addOnLayoutChangeListener(new View.OnLayoutChangeListener(){
+            public void onLayoutChange(View v,int l,int t,int r,int b,int ol,int ot,int or,int ob){
+                v.removeOnLayoutChangeListener(this);
+                v.post(()->{if(v.getParent()==body&&scroll!=null)scroll.scrollTo(0,Math.max(0,v.getTop()-ui.dp(34)));});
+            }
+        });
+        speech.add(body,summary,fresh&&sameProject);
         if(p!=null){
-            paragraph(p.name+"  ·  "+p.files.size()+" 个文件",14,MINT);
+            paragraph(p.name+"  ·  "+a.getResources().getQuantityString(R.plurals.file_count,p.files.size(),p.files.size()),14,MINT);
             LinearLayout files=ui.box(true,BG);
             files.setVisibility(View.GONE);
-            TextView preview=ui.action("展开源码预览  ▾",LILAC,"",null);
+            TextView preview=ui.action(a.getString(R.string.ui_show_source_action),LILAC,"",null);
             preview.setOnClickListener(v->{
                 boolean open=files.getVisibility()!=View.VISIBLE;
                 if(open&&files.getChildCount()==0)
                     p.files.forEach((name,source)->filePreview(files,name,source));
                 files.setVisibility(open?View.VISIBLE:View.GONE);
-                preview.setText(open?"收起源码预览  ▴":"展开源码预览  ▾");
+                preview.setText(open?a.getString(R.string.ui_hide_source):a.getString(R.string.ui_show_source_action));
                 preview.setContentDescription(preview.getText());
             });
             LinearLayout actions=ui.box(false,PANEL);
             actions.addView(preview,ui.weight(true,1.35f));
-            if(sameProject)actions.addView(ui.action("继续修改",LILAC,"",v->compose(true,false)),ui.weight(true,1));
-            else actions.addView(ui.action("当前工程提问",LILAC,"",v->currentQuestion()),ui.weight(true,1));
+            if(sameProject)actions.addView(ui.action(a.getString(R.string.ui_keep_editing),LILAC,"",v->compose(true,false)),ui.weight(true,1));
+            else actions.addView(ui.action(a.getString(R.string.ui_ask_about_project),LILAC,"",v->currentQuestion()),ui.weight(true,1));
             body.addView(actions,ui.params(ui.match,44));
             body.addView(files,ui.params(ui.match,ui.wrap));
-            button("返回代码",false,a::codePage);
-            button("应用到编辑器",true,()->applyPreview(p));
+            button(a.getString(R.string.ui_discard),false,()->{
+                currentQuestion();
+                a.hint(a.getString(R.string.ui_preview_discarded_project_unchanged));
+            });
+            button(a.getString(R.string.ui_apply_to_editor),true,()->applyPreview(p));
         }else{
-            button("返回代码",false,a::codePage);
-            button(sameProject?"继续提问":"当前工程提问",true,this::currentQuestion);
+            button(sameProject?a.getString(R.string.ui_ask_more):a.getString(R.string.ui_ask_about_project),true,this::currentQuestion);
         }
     }
 
     private void currentQuestion(){
         draft=null;
+        lastSummary=lastModel=replyScope=replyRevision="";
         compose(false,false);
     }
 
-    void onPause(){main.removeCallbacks(tick);main.removeCallbacks(loginTick);menus.dismiss();}
+    void onPause(){speech.stop();awaitingReply=false;main.removeCallbacks(tick);main.removeCallbacks(loginTick);menus.dismiss();}
     void close(){
+        speech.stop();awaitingReply=false;
         menus.dismiss();
         promptsByAccount.clear();
         draft=null;
+        draftThread=null;
         lastSummary=lastModel="";
         showWelcome=false;
         panel=null;feed=null;
@@ -1429,13 +1644,13 @@ final class CodexPanel {
         send=null;
         if(screenshot!=null){screenshot.clear();screenshot=null;}
         if(sharing!=null){sharing.close();sharing=null;}
+        accessPage=null;
         showingMcp=showingFunctions=false;
-        access=null;routes=null;builtinTab=null;
-        policy=modePicker=approval=externalTab=exchangeTab=quickCopy=voice=attach=null;
+        access=null;routes=null;builtinTab=speaker=null;
+        policy=modePicker=approval=externalTab=exchangeTab=quickCopy=voice=attach=attachmentSummary=skillShare=null;
         historyButton=newButton=null;
         account=usage=progress=send=cancel=null;
-        body=head=dock=entry=activity=footer=transferBox=options=null;
-        transferDetail=transferNote=null;
+        body=head=dock=entry=activity=footer=options=null;
         input=null;
         modelPicker=null;
         picture=log=code=null;

@@ -14,6 +14,9 @@
 #include <vector>
 #include "studio_assets.hpp"
 #include "sound.hpp"
+#if __has_include("pico_volume.hpp")
+#include "pico_volume.hpp"
+#endif
 
 namespace {
 constexpr double duration = 0.0; // 0 表示持续运行，也可指定秒数
@@ -99,6 +102,10 @@ struct TouchBall {
             if (!p.down && !p.pressed) continue; // 已处理的抬起事件不能重新绑定小球
             int i = owner[0] == p.id ? 0 : owner[1] == p.id ? 1 : -1;
             if (i < 0) {
+#ifdef PICO_VOLUME_DEMO
+                i = p.y < .5f ? 0 : 1;
+                if (owner[i] >= 0) continue;
+#else
                 float nearest = INFINITY;
                 for (int j = 0; j < 2; ++j) {
                     if (owner[j] >= 0) continue;
@@ -107,6 +114,7 @@ struct TouchBall {
                     if (d < nearest) { nearest = d; i = j; }
                 }
                 if (i < 0) continue; // 已有两个手指在拖动
+#endif
                 owner[i] = p.id;
                 float pitch=(i?660.f:440.f)*(1.2f-.4f*p.y);
                 audio::tone(pitch*1.5f,pitch,.25f,.16f,2*p.x-1);
@@ -120,6 +128,9 @@ struct TouchBall {
         float weight = 1.0f - expf(-follow * dt);
         for (int i = 0; i < 2; ++i) {
             auto& b = pc.balls[i];
+#ifdef PICO_VOLUME_DEMO
+            b.goalX = fminf(.90f, fmaxf(.10f, b.goalX));
+#endif
             b.pressed = owner[i] >= 0 ? 1.f : 0.f;
             b.x += (b.goalX - b.x) * weight;
             b.y += (b.goalY - b.y) * weight;
@@ -453,6 +464,9 @@ struct TouchBall {
         double previous = now(), deadline = previous, elapsed = 0;
         unsigned resumes = studio::resume_count();
         while (duration <= 0 || elapsed < duration) {
+#ifdef PICO_VOLUME_DEMO
+            if (volume::stopping()) break;
+#endif
             auto bounds = studio::window_size();
             if (bounds.width <= 0 || bounds.height <= 0) {
                 timespec wait{0, 16000000};
@@ -479,6 +493,10 @@ struct TouchBall {
             elapsed += dt;
             previous = t;
             advance(float(elapsed), dt);
+#ifdef PICO_VOLUME_DEMO
+            // 两条滑轨分别控制 Volume 飞船的偏航和俯仰。
+            volume::rotate((pc.balls[0].x - .5f) * 450, (pc.balls[1].x - .5f) * 180);
+#endif
             int result = draw();
             if (result == VK_ERROR_OUT_OF_DATE_KHR && ++retries <= 4) continue;
             CHECK(result);
@@ -549,8 +567,14 @@ struct TouchBall {
 
 extern "C" int studio_main(ANativeWindow* window) {
     if (!window) return 1;
+#ifdef PICO_VOLUME_DEMO
+    volume::Worker volumeThread;
+#endif
     audio::Player player;
     TouchBall scene;
+#ifdef PICO_VOLUME_DEMO
+    for(auto& knob : scene.pc.balls) knob.x = knob.goalX = .5f;
+#endif
     scene.window = window;
     int status = scene.run();
     int idle = scene.finish();

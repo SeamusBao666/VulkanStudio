@@ -33,6 +33,7 @@ public final class LocalBridge implements AutoCloseable {
 
     public interface Reply {
         boolean active();
+        default void observe(java.util.function.Consumer<Boolean> done){}
         void json(JSONObject result);
         /** Transfers ownership. Don't reuse the bitmap after calling this. */
         void png(Bitmap bitmap);
@@ -41,7 +42,7 @@ public final class LocalBridge implements AutoCloseable {
 
     private static final int MAX_REQUEST = 2 << 20;
     private static final int MAX_HEADER = 8192;
-    private static final Set<String> OPS = Set.of("lifecycle","catalog","status","request","project","diagnostics","screenshot","import","stop","operate");
+    private static final Set<String> OPS = Set.of("lifecycle","catalog","status","request","project","diagnostics","screenshot","import","stop","operate","skills");
     private static final Set<String> RUN_FIELDS = Set.of("name","mode","files");
     private final Handler main;
     private final Controller controller;
@@ -355,7 +356,7 @@ public final class LocalBridge implements AutoCloseable {
                         return;
                     }
                     if (!OPS.contains(r.op)) throw new Problem(404, "未知操作");
-                    boolean post = r.op.equals("import") || r.op.equals("stop") || r.op.equals("operate");
+                    boolean post = r.op.equals("import") || r.op.equals("stop") || r.op.equals("operate") || r.op.equals("skills");
                     if (!r.method.equals(post ? "POST" : "GET")) throw new Problem(405, "请求方法不符");
                     if (!post && r.length != 0) throw invalid();
                     JSONObject body = new JSONObject();
@@ -449,7 +450,7 @@ public final class LocalBridge implements AutoCloseable {
             if (!calls.take()) throw new Problem(429, "请求过于频繁");
             if (!OPS.contains(op)) throw new Problem(404, "未知操作");
             boolean run = op.equals("import"), capture = op.equals("screenshot");
-            if(op.equals("operate")){
+            if(op.equals("operate")||op.equals("skills")){
                 if(body.length()!=1||!(body.opt("command") instanceof String))throw invalid();
             }else if (run) {
                 if(body.has("command"))throw invalid();
@@ -462,6 +463,7 @@ public final class LocalBridge implements AutoCloseable {
 
             // Only the bounded worker waits. All UI callbacks are tied to this session.
             Pending pending = new Pending();
+            boolean success=false;
             try {
                 synchronized (this) {
                     if (closed || !main.postAtTime(() -> {
@@ -480,23 +482,31 @@ public final class LocalBridge implements AutoCloseable {
                         ByteArrayOutputStream data = new ByteArrayOutputStream();
                         if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, data) || data.size() > (16<<20))
                             throw new Problem(422, "预览编码失败");
+                        success=true;
                         return new Result(200, true, data.toByteArray());
                     } finally { bitmap.recycle(); }
                 }
                 if (value instanceof Result) return (Result) value;
-                return json(200, (JSONObject)value);
+                Result response=json(200,(JSONObject)value);
+                success=!"error".equals(((JSONObject)value).optString("status"));
+                return response;
             } catch (TimeoutException e) {
                 throw new Problem(504, "操作超时");
             } catch (InterruptedException | ExecutionException e) {
                 throw new Problem(503, "会话已关闭");
             } finally {
                 pending.finish();
+                var observer=pending.observer;
+                boolean ok=success;
+                if(observer!=null)main.postAtTime(()->observer.accept(ok),this,SystemClock.uptimeMillis());
                 if (run) running.set(false);
                 if (capture) capturing.set(false);
             }
         }
 
         final class Pending implements Reply {
+            volatile java.util.function.Consumer<Boolean> observer;
+            @Override public void observe(java.util.function.Consumer<Boolean> done){observer=done;}
             final CompletableFuture<Object> value = new CompletableFuture<>();
             @Override public boolean active() { return live() && !value.isDone(); }
             @Override public void json(JSONObject result) { value.complete(Objects.requireNonNull(result)); }

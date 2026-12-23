@@ -11,32 +11,20 @@ final class ChatFeed {
     final LinearLayout view;
     private final StudioActivity a;
     private final StudioUi ui;
+    private final ReplySpeech speech;
     private final ScrollView scroll;
     private final LinearLayout past,live;
     private final LinearLayout intro;
-    private TextView partial,undo,resume;
+    private TextView partial,undo,resume,hint,inspect,run,create;
     private final EditText composer;
     private LinearLayout options;
     private boolean follow=true;
 
-    ChatFeed(StudioActivity a,StudioUi ui,ScrollView scroll,EditText input){
-        this.a=a;this.ui=ui;this.scroll=scroll;composer=input;
+    ChatFeed(StudioActivity a,StudioUi ui,ScrollView scroll,EditText input,ReplySpeech speech){
+        this.a=a;this.ui=ui;this.scroll=scroll;composer=input;this.speech=speech;
         view=ui.box(true,PANEL);
         intro=ui.box(true,PANEL);
-        ui.pad(intro,0,12,0,10);
-        TextView heading=text("想在这个工程里做什么？",20,INK);
-        heading.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        intro.addView(heading);
-        TextView hint=text("可以边聊边改代码。需要看画面时，AI 能自己读取 Vulkan 视口。",13,MUTED);
-        ui.pad(hint,0,6,0,12);
-        intro.addView(hint);
-        var examples=ui.box(false,PANEL);
-        intro.addView(examples,ui.params(ui.match,44));
-        examples.addView(example("讲解当前工程","帮我梳理当前工程，从入口开始讲解代码。",input),ui.weight(true,1));
-        examples.addView(new Space(a),ui.params(8,1));
-        examples.addView(ui.graphics?example("检查运行画面","运行当前工程，看看视口效果，分析可以改进的地方。",input):
-            example("检查运行结果","编译并运行当前工程，检查输出和报错。",input),ui.weight(true,1));
-        view.addView(intro);
+        if(input!=null)intro(input);
         past=ui.box(true,PANEL);view.addView(past);
         live=ui.box(true,PANEL);view.addView(live);
         scroll.setOnScrollChangeListener((v,x,y,oldX,oldY)->{
@@ -45,6 +33,32 @@ final class ChatFeed {
         view.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
             if(follow&&b-t!=ob-ot)bottom();
         });
+    }
+    private void intro(EditText input){
+        ui.pad(intro,0,12,0,10);
+        TextView heading=text(a.getString(R.string.ui_what_would_you_like_to_do),20,INK);
+        heading.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        intro.addView(heading);
+        hint=text("",13,MUTED);
+        ui.pad(hint,0,6,0,12);
+        intro.addView(hint);
+        var examples=ui.box(false,PANEL);
+        intro.addView(examples,ui.params(ui.match,44));
+        inspect=example(a.getString(R.string.ui_explain_project),a.getString(R.string.ui_walk_me_through_this_project_starting),input);
+        create=example(a.getString(R.string.ui_build_from_scratch),a.getString(R.string.ui_write_a_complete_c_project_from),input);
+        examples.addView(inspect,ui.weight(true,1));
+        examples.addView(create,ui.weight(true,1));
+        examples.addView(new Space(a),ui.params(8,1));
+        run=ui.graphics?example(a.getString(R.string.ui_check_viewport),a.getString(R.string.ui_run_this_project_inspect_the_viewport),input):
+            example(a.getString(R.string.ui_check_results),a.getString(R.string.ui_build_and_run_this_project_and),input);
+        examples.addView(run,ui.weight(true,1));
+        view.addView(intro,0);
+    }
+    void languageChanged(){
+        if(composer==null||!empty())return;
+        view.removeView(intro);
+        intro.removeAllViews();
+        intro(composer);
     }
     void resized(){
         if(follow&&view.isShown())bottom();
@@ -88,6 +102,28 @@ final class ChatFeed {
         return line;
     }
     boolean empty(){return intro.getVisibility()==View.VISIBLE;}
+    void display(boolean external,boolean chat){
+        view.setVisibility(external?View.GONE:View.VISIBLE);
+        if(hint!=null&&empty()&&(hint.length()==0||chat!=(create.getVisibility()==View.VISIBLE))){
+            hint.setText(chat?a.getString(R.string.ui_attach_code_logs_or_images_with):
+                a.getString(R.string.ui_authorize_edits_and_keep_chatting_use));
+            create.setVisibility(chat?View.VISIBLE:View.GONE);
+            inspect.setVisibility(chat?View.GONE:View.VISIBLE);
+            run.setVisibility(chat?View.GONE:View.VISIBLE);
+        }
+        if(resume!=null)resume.setVisibility(chat?View.GONE:View.VISIBLE);
+        if(undo!=null)undo.setVisibility(chat?View.GONE:View.VISIBLE);
+    }
+    void reveal(){
+        follow=true;
+        bottom();
+    }
+    void beforeAnswer(AiRequestService.Transcript transcript){
+        history(transcript.previous());
+        if(!transcript.prompt().isEmpty())user(transcript.prompt());
+        // The result viewer scrolls to the start of the answer, including for long replies.
+        follow=false;
+    }
     void history(JSONArray turns){
         past.removeAllViews();
         earlier(turns,turns.length());
@@ -98,7 +134,7 @@ final class ChatFeed {
         var group=ui.box(true,PANEL);
         past.addView(group,0);
         if(first>0){
-            var more=ui.action("↑  查看更早的对话（还剩 "+first+" 轮）",LILAC,"",v->{
+            var more=ui.action(a.getString(R.string.ui_earlier_messages)+first+a.getString(R.string.ui_turns_left),LILAC,"",v->{
                 group.removeView(v);
                 follow=false;
                 earlier(turns,first);
@@ -108,8 +144,11 @@ final class ChatFeed {
         for(int i=first;i<end;i++){
             var row=turns.optJSONObject(i);
             if(row==null)continue;
-            AiHistory.messages(row,(user,value)->bubble(group,value,user));
-            receipt(group,row.optString("usage"),false,row.optBoolean("interrupted")&&i==turns.length()-1&&live.getChildCount()==0,TaskChanges.from(row.optJSONArray("changes")));
+            AiHistory.messages(row,(user,value)->{
+                bubble(group,value,user);
+                if(!user)speech.add(group,value,false);
+            });
+            if(composer!=null)receipt(group,row.optString("usage"),false,row.optBoolean("interrupted")&&i==turns.length()-1&&live.getChildCount()==0,TaskChanges.from(row.optJSONArray("changes")));
         }
     }
     void user(String value){
@@ -134,7 +173,9 @@ final class ChatFeed {
         else partial.setText(value);
     }
     void reply(String value){
-        if(!value.isBlank())bubble(live,value,false);
+        if(value.isBlank())return;
+        bubble(live,value,false);
+        speech.add(live,value,false);
     }
     void question(String value,java.util.List<String> choices){
         reply(value);
@@ -173,30 +214,31 @@ final class ChatFeed {
         }
         var files=ui.box(false,PANEL);
         if(!changes.empty()){
-            var open=ui.action("查看修改",MINT,"",v->changes.show(a,ui,""));
+            var open=ui.action(a.getString(R.string.ui_view_edits),MINT,"",v->changes.show(a,ui,""));
             open.setBackground(ui.touch(0xff203c40,8));
             files.addView(open,ui.params(96,40));
         }
         if(group==live&&undo!=null)files.addView(undo,ui.params(98,40));
         if(files.getChildCount()>0)group.addView(files,ui.params(ui.match,ui.wrap));
         var recovery=ui.box(false,PANEL);
-        if(quota)recovery.addView(ui.action("管理用量 ↗",LILAC,"",v->a.openUsage()),ui.params(116,44));
+        if(quota)recovery.addView(ui.action(a.getString(R.string.ui_usage_link),LILAC,"",v->a.openUsage()),ui.params(116,44));
         if(interrupted){
-            resume=example("继续任务","继续上一次中断的任务。先核对当前工程的改动，接着完成未完成部分。",composer);
+            resume=example(a.getString(R.string.ui_resume_task),a.getString(R.string.ui_resume_the_interrupted_task_check_current),composer);
             recovery.addView(resume,ui.params(108,44));
         }
         if(recovery.getChildCount()>0)group.addView(recovery,ui.params(ui.match,ui.wrap));
     }
-    void finish(String value,boolean ok){
+    void finish(String value,boolean ok,String replyText){
         clearOptions();
         partial("");
         TextView line=bubble(live,value,false);
         if(!ok)line.setTextColor(RED);
+        speech.add(live,replyText,true);
         if(a.operator.canUndo()){
-            undo=ui.action("还原草稿",LILAC,"",v->StudioControls.dialog(a,StudioControls.RISK)
-                .setTitle("恢复到本轮修改前？")
-                .setMessage("会保留已另存的工程。如果期间手动改过文件，只恢复到最近一次手动修改后的版本。")
-                .setPositiveButton("恢复",(d,i)->a.operator.undo()).setNegativeButton("取消",null).show());
+            undo=ui.action(a.getString(R.string.ui_restore_draft),LILAC,"",v->StudioControls.dialog(a,StudioControls.RISK)
+                .setTitle(a.getString(R.string.ui_restore_the_draft_from_before_these))
+                .setMessage(a.getString(R.string.ui_saved_projects_stay_intact_manual_edits))
+                .setPositiveButton(a.getString(R.string.ui_restore),(d,i)->a.operator.undo()).setNegativeButton(a.getString(R.string.ui_cancel),null).show());
         }
     }
 }

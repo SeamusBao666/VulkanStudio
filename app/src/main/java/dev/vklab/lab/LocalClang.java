@@ -60,6 +60,7 @@ final class LocalClang {
             if (!project.onDevice())
                 throw new IOException("请先迁移旧版源码");
             project.check();
+            project=project.buildInputs();
             Path elf = work.resolve("libstudio_user.so");
             resetDirectory();
             Files.createDirectory(sources);
@@ -120,7 +121,7 @@ final class LocalClang {
                         // Retain even non-returning loops. Basic blocks avoid splitting edges.
                         "-fno-finite-loops", "-fsanitize-coverage=bb,trace-pc,no-prune",
                         "-fno-color-diagnostics", "-ferror-limit=12", "-nostdinc",
-                        "-iquote", ".", "-iquote", headers.toString(), "-I", "include",
+                        "-iquote", ".", "-I", headers.toString(), "-I", "include",
                         "-isystem", inc + "/c++/v1", "-isystem", sdk + "/builtin",
                         "-isystem", inc + "/" + triple, "-isystem", inc,
                         "-c", file, "-o", work.resolve(object).toString());
@@ -137,9 +138,13 @@ final class LocalClang {
                     "--hash-style=gnu", "--eh-frame-hdr", "--no-undefined", "--lto-O2",
                     "-o", elf.getFileName().toString(), libs + "/crtbegin_so.o", "-L" + libs);
             link.addAll(objects);
+            link.add(libs + "/project_files.o");
+            for (String name : new String[]{"open","fopen","stat","lstat","mkdir","remove","opendir","readdir","closedir"})
+                link.add("--wrap=" + name);
             // Add each optional dependency only when the project uses its API.
-            Collections.addAll(link, "-L" + context.getApplicationInfo().nativeLibraryDir,
-                    "--as-needed", "-lopenxr_loader", "-laaudio", "--no-as-needed");
+            Collections.addAll(link, "-L" + context.getApplicationInfo().nativeLibraryDir, "--as-needed");
+            if (Files.isRegularFile(sdk.resolve("include/SpatialPackLoader.h"))) link.add("-lspatial_pack_loader");
+            Collections.addAll(link, "-ltinygltf", "-lopenxr_loader", "-laaudio", "-lcamera2ndk", "-ljnigraphics", "-lmediandk", "--no-as-needed");
             Collections.addAll(link, "-lvulkan", "-landroid", "-llog", "-lnativewindow",
                     "--start-group", "-lc++_static", "-lc++abi", libs + "/builtins.a",
                     "-lunwind", "-latomic", "-lcompiler_rt-extras", "--end-group",

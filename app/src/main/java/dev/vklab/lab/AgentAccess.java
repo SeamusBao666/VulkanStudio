@@ -47,20 +47,31 @@ final class AgentAccess {
         var slot=ui.params(-1,46);slot.bottomMargin=ui.dp(8);body.addView(row,slot);
         return row;
     }
+    private TextView recent;
+    void updateTraffic(){if(recent!=null)recent.setText(assistant.traffic());}
     private void connection(){
         boolean read=assistant.canRead(),running=a.operator.remote();
         note(assistant.linkStatus(),MINT);
+        var activity=ui.box(true,BG);
+        activity.setBackground(ui.round(BG,12));ui.pad(activity,12,8,12,8);
+        activity.addView(ui.label(a.getString(R.string.ui_recent_requests),13,LILAC,true));
+        recent=ui.label("",13,INK,false);
+        recent.setSingleLine(false);recent.setLines(4);recent.setLineSpacing(ui.dp(3),1);
+        recent.setGravity(Gravity.TOP|Gravity.START);
+        activity.addView(recent);
+        var slot=ui.params(-1,-2);slot.bottomMargin=ui.dp(8);body.addView(activity,slot);
+        updateTraffic();
         var access=actions();
-        button(access,running?"撤回执行授权":"允许外部 AI 操作",running?0xffffcc91:0xff0e2a26,
+        button(access,running?a.getString(R.string.ui_revoke_execution):a.getString(R.string.ui_allow_external_ai_control),running?0xffffcc91:0xff0e2a26,
             running?0xff483629:MINT,read,()->assistant.changeExecution(running));
         var request=actions();
-        button(request,"写下需求",INK,0xff2b4056,read,assistant::compose);
-        button(request,"清空当前需求",INK,0xff2b4056,read&&assistant.hasRequest(),assistant::clearRequest);
+        button(request,a.getString(R.string.ui_write_request),INK,0xff2b4056,read,assistant::compose);
+        button(request,a.getString(R.string.ui_clear_request),INK,0xff2b4056,read&&assistant.hasRequest(),assistant::clearRequest);
         var link=actions();
-        button(link,"查看连接",LILAC,0xff262d42,true,assistant::pair);
-        button(link,"关闭连接",RED,0xff422933,true,assistant::close);
-        note(read?"切到后台保留连接，暂停工程访问。返回后需重新允许执行。":
-            "点「查看连接」可复制或分享邀请。核对时可直接允许读取并操作。",MUTED);
+        button(link,a.getString(R.string.ui_connection),LILAC,0xff262d42,true,assistant::pair);
+        button(link,a.getString(R.string.ui_disconnect),RED,0xff422933,true,assistant::close);
+        note(read?a.getString(R.string.ui_backgrounding_keeps_the_connection_but_suspends):
+            a.getString(R.string.ui_open_connection_to_copy_or_share),MUTED);
     }
     View page(boolean mcp){
         if(mcp){
@@ -71,16 +82,16 @@ final class AgentAccess {
                     row(route.title,route.subtitle,MINT,()->assistant.startMcp(route));
             }
             if(!assistant.connected())note(
-                "首次连接限 10 分钟，过期请重新开启。已连接不限时。核对时可选「允许读取并操作」或「仅读取」。",MUTED);
+                a.getString(R.string.ui_pair_within_10_minutes_connections_have),MUTED);
         }else{
-            boolean supported=a.getSystemService(android.app.appfunctions.AppFunctionManager.class)!=null;
-            note(supported?"系统服务可用 · 访问范围由你授权":"当前设备未提供 AppFunctions 服务",supported?MINT:RED);
-            row("系统助手与第三方 Agent","跨应用调用需获 Android 平台授权。普通 Agent 可在 MCP 页选择安卓本机。",INK,null);
-            row("工程与代码","读取状态、列出文件、分段读取源码或日志。可替换一处代码，按授权操作应用界面。",INK,null);
-            row("复制接口说明","包含包名、函数标识与参数，不含工程数据或连接密钥",LILAC,()->{
-                if(assistant.copy(StudioFunctions.guide(),false))a.hint("已复制 AppFunctions 接口说明");
+            boolean supported=android.os.Build.VERSION.SDK_INT>=36&&a.getSystemService(android.app.appfunctions.AppFunctionManager.class)!=null;
+            note(supported?a.getString(R.string.ui_service_available_you_choose_access):a.getString(R.string.ui_appfunctions_unavailable),supported?MINT:RED);
+            row(a.getString(R.string.ui_system_assistants_and_third_party_agents),a.getString(R.string.ui_android_authorization_is_required_for_cross),INK,null);
+            row(a.getString(R.string.ui_projects_and_code),a.getString(R.string.ui_read_status_files_source_and_logs),INK,null);
+            if(supported)row(a.getString(R.string.ui_copy_api_guide),a.getString(R.string.ui_package_name_function_ids_and_parameters),LILAC,()->{
+                if(assistant.copy(StudioFunctions.guide(a.getPackageName()),false))a.hint(a.getString(R.string.ui_appfunctions_guide_copied));
             });
-            note("保持 Studio 在前台。已有 AI 任务或 MCP 连接时请先结束。",MUTED);
+            note(a.getString(R.string.ui_keep_studio_in_the_foreground_end),MUTED);
         }
         return body;
     }
