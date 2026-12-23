@@ -152,39 +152,36 @@ final class AiMenus {
         done(box,()->choose.accept((Approval)group.findViewById(group.getCheckedRadioButtonId()).getTag()));
     }
 
-    void addLimits(LinearLayout card){
-        var button=ui.action("Agent 任务限制",LILAC,"",v->editLimits());
-        button.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
-        button.setTextSize(15);
-        button.setFilterTouchesWhenObscured(true);
-        card.addView(button,ui.params(-1,48));
-    }
     void editLimits(){
         if(!a.foreground()||limitsDialog!=null)return;
+        a.hideKeyboard();
         var current=new AgentLimits(a);
         var choices=new java.util.EnumMap<AgentLimits.Option,Integer>(AgentLimits.Option.class);
         var rows=new java.util.EnumMap<AgentLimits.Option,TextView>(AgentLimits.Option.class);
         var scroll=new ScrollView(a);
         var box=ui.box(true,0);
         ui.pad(box,20,8,16,0);scroll.addView(box);
-        var hint=info("所有内置模型共用，从下一次 Agent 任务生效。选择不限可能增加费用或导致反复执行。审批和外部授权保持独立。");
-        hint.setTextColor(0xffffc481);box.addView(hint);
+        box.addView(info(a.getString(R.string.ai_limits_note)));
         Runnable refresh=()->{
             rows.forEach((option,row)->{
                 String label=option.label+"　"+option.display(choices.get(option));
-                row.setText(label+"  ▾");row.setContentDescription(label);
+                row.setText(a.getString(R.string.ai_limits_option,label));row.setContentDescription(label);
             });
             a.controls.clear();
         };
         var presets=ui.box(false,0);
         box.addView(presets,ui.params(-1,46));
-        presets.addView(ui.action("全部不限",LILAC,"",v->{
+        presets.addView(ui.action(a.getString(R.string.ai_limits_unlimited),LILAC,"",v->{
             choices.replaceAll((option,value)->0);refresh.run();
         }),ui.weight(true,1));
-        presets.addView(ui.action("恢复默认",MINT,"",v->{
+        presets.addView(ui.action(a.getString(R.string.ai_limits_restore),MINT,"",v->{
             choices.replaceAll((option,value)->option.initial);refresh.run();
         }),ui.weight(true,1));
+        box.addView(ui.label(a.getString(R.string.ai_limits_shared),15,MINT,true),ui.params(-1,34));
+        box.addView(info(a.getString(R.string.ai_limits_steps)));
         for(var option:AgentLimits.Option.values()){
+            if(option==AgentLimits.Option.CHARS)
+                box.addView(ui.label(a.getString(R.string.ai_limits_internal),15,MINT,true),ui.params(-1,34));
             choices.put(option,current.get(option));
             var row=ui.action(option.label,INK,"",v->a.controlMenu(option.label,List.of(option.labels()),index->{
                 choices.put(option,option.value(index));
@@ -195,12 +192,12 @@ final class AiMenus {
             rows.put(option,row);box.addView(row,ui.params(-1,48));
         }
         refresh.run();
-        var dialog=StudioControls.dialog(a,StudioControls.NORMAL).setTitle("Agent 任务限制").setView(scroll)
+        var dialog=StudioControls.dialog(a,StudioControls.NORMAL).setTitle(a.getString(R.string.ai_general_title)).setView(scroll)
             .setNegativeButton("取消",null)
-            .setPositiveButton("保存限制",(d,i)->{
+            .setPositiveButton(a.getString(R.string.ai_limits_save),(d,i)->{
                 if(!a.foreground()||limitsDialog!=d)return;
                 AgentLimits.save(a,choices);
-                a.hint("已保存，下一次 Agent 任务生效");
+                a.hint(a.getString(R.string.ai_limits_saved));
             }).create();
         limitsDialog=dialog;
         dialog.setOnDismissListener(d->{if(limitsDialog==d)limitsDialog=null;});
@@ -221,7 +218,6 @@ final class AiMenus {
         var quota=ui.action("用量与额度   ↗",INK,"",v->{dismiss();usage.run();});
         quota.setTextSize(15);quota.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
         card.addView(quota,ui.params(-1,52));
-        addLimits(card);
         var remember=new Switch(a);
         remember.setText("记住对话");remember.setTextColor(INK);remember.setTextSize(15);
         remember.setChecked(history.enabled());remember.setEnabled(!auth.locked());

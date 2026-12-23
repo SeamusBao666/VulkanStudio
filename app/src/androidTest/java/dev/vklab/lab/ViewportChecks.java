@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import static dev.vklab.lab.Protocol.obj;
 import static dev.vklab.lab.StudioAiChecks.check;
 import static dev.vklab.lab.StudioAiChecks.field;
 
@@ -192,6 +193,12 @@ final class ViewportChecks {
             automation.setRotation(UiAutomation.ROTATION_UNFREEZE);
         }
     }
+    private ArrayBlockingQueue<Boolean> play(DeviceRunner runner,JSONObject command)throws Exception{
+        var parsed=StudioActions.parse(command.toString());
+        var result=new ArrayBlockingQueue<Boolean>(1);
+        test.runOnMainSync(()->runner.gesture(this,parsed,()->true,result::offer));
+        return result;
+    }
     private void verifyMotion(StudioUi ui,DeviceRunner runner)throws Exception{
         var view=ui.canvas.getChildAt(0);
         long t=android.os.SystemClock.uptimeMillis();
@@ -235,27 +242,46 @@ final class ViewportChecks {
         test.waitLog(ui,"event8 n1 id4 tool3");
         test.waitLog(ui,"event7 n1 id4 tool3");
         // Real pause terminates a held stream; a stale MOVE must not revive it.
-        test.runOnMainSync(()->check(runner.previewTouch(0,300,300,t),"hold"));
+        var held=play(runner,obj("action","tap","x",300,"y",300,"durationMs",3000));
         test.waitLog(ui,"at 0.30 0.30");
         test.runOnMainSync(runner::toggle);
         test.awaitUi(runner::paused,"input pause");
         test.runOnMainSync(runner::toggle);
         test.awaitUi(()->!runner.paused(),"input resume");
-        test.runOnMainSync(()->check(!runner.previewTouch(2,500,500,t),"stale drag"));
+        check(Boolean.FALSE.equals(held.poll(2,TimeUnit.SECONDS)),"stale drag");
         test.waitLog(ui,"event3 n0",2);
 
         // A physical DOWN supersedes the synthetic stream. Late synthetic
         // moves and cancels must not affect this real pointer.
         long now=android.os.SystemClock.uptimeMillis();
-        test.runOnMainSync(()->check(runner.previewTouch(0,400,400,now),"synthetic down"));
+        var pending=play(runner,obj("action","tap","x",400,"y",400,"x2",700,"y2",300,"durationMs",3000));
         test.waitLog(ui,"at 0.40 0.40");
         int[] origin=new int[2];
         test.runOnMainSync(()->view.getLocationOnScreen(origin));
         test.inputEvent(now,0,new int[]{8},origin[0]+100,origin[1]+100);
         test.waitLog(ui,"event0 n1 id8 tool1");
-        test.runOnMainSync(()->check(!runner.previewTouch(3,0,0,now),"stale synthetic cancel"));
+        check(Boolean.FALSE.equals(pending.poll(2,TimeUnit.SECONDS)),"stale synthetic cancel");
+        check(Boolean.FALSE.equals(play(runner,obj("action","tap","x",0,"y",0)).poll(2,TimeUnit.SECONDS)),"overrode physical finger");
         test.inputEvent(now,1,new int[]{8},origin[0]+100,origin[1]+100);
         test.waitLog(ui,"event1 n1 id8 tool1");
+
+        check(Boolean.TRUE.equals(play(runner,obj("action","tap","x",170,"y",780)).poll(2,TimeUnit.SECONDS)),"tap");
+        test.waitLog(ui,"at 0.17 0.78 pressure0.0");
+        test.waitLog(ui,"tap id=0 x=0.170");
+        var pair=play(runner,obj("action","tap","x",200,"y",800,"endX",370,"endY",710,
+            "x2",820,"y2",280,"endX2",630,"endY2",450,"durationMs",350));
+        check(Boolean.TRUE.equals(pair.poll(2,TimeUnit.SECONDS)),"two finger drag");
+        String pairLog=test.waitLog(ui,"at 0.37 0.71 pressure0.0");
+        for(String part:List.of("event5 n2 id1 tool1","event2 n2 id0 tool1","event6 n2 id1 tool1",
+                "at 0.63 0.45 pressure0.0","event1 n1 id0 tool1"))
+            check(pairLog.contains(part),"missing "+part);
+        var allowed=new java.util.concurrent.atomic.AtomicBoolean(true);
+        var revoked=new ArrayBlockingQueue<Boolean>(1);
+        test.runOnMainSync(()->runner.gesture(this,obj("x",530,"y",660,"durationMs",2000),allowed::get,revoked::offer));
+        test.waitLog(ui,"at 0.53 0.66");
+        allowed.set(false);
+        check(Boolean.FALSE.equals(revoked.poll(2,TimeUnit.SECONDS)),"expired gesture");
+        test.waitLog(ui,"event3 n1 id0 tool1");
     }
     private JSONObject sample(StudioActivity a,StudioUi ui,DeviceRunner runner){
         JSONObject[] sample={null};

@@ -173,6 +173,7 @@ def check(apk, results=None):
                 assert b'studio::spatial_context()' in sources['main.cpp' if name == 'spatial' else 'volume.cpp']
                 for token in ('SpatialPackLoader::load(', 'WindowContainerCreateArgs',
                               'scene->create(', 'AppForm::bindEntity(', 'loadFromMemoryNoExternalDependencies(',
+                              'WindowContainer::setOnResizeCallback(', 'MeasureUtility::getPixelToMeterFactor(',
                               'studio::assets_dawn_glb', 'host->stop_requested()'):
                     assert token in spatial_code, token
                 assert 'scene->bind(' not in spatial_code

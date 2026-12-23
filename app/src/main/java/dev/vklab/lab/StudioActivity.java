@@ -527,13 +527,12 @@ public final class StudioActivity extends Activity {
         return true;
     }
     void options(){
-        controlMenu("Vulkan Studio",List.of("运行前确认","Agent 任务限制","Vulkan 兼容性","OpenXR 兼容性","关于 Vulkan Studio"),StudioControls.NORMAL,i->{
+        controlMenu("Vulkan Studio",List.of("运行前确认","Vulkan 兼容性","OpenXR 兼容性","关于 Vulkan Studio"),StudioControls.NORMAL,i->{
             switch(i){
                 case 0 -> configureRunConfirmation();
-                case 1 -> assistant.codex.agentLimits();
-                case 2 -> capabilities(false);
-                case 3 -> capabilities(true);
-                case 4 -> about();
+                case 1 -> capabilities(false);
+                case 2 -> capabilities(true);
+                case 3 -> about();
             }
         });
     }
@@ -867,6 +866,12 @@ public final class StudioActivity extends Activity {
     }
 
     Approval approvalMode(){return assistant.codex.approvalMode();}
+    Object previewRun(){
+        return deviceRunner.running()&&!deviceRunner.paused()&&ui.graphics?deviceRunner.runToken():null;
+    }
+    void previewGesture(Object owner,JSONObject action,java.util.function.BooleanSupplier valid,Consumer<Boolean> done){
+        deviceRunner.gesture(owner,action,valid,done);
+    }
     boolean acceptsFunction(){
         return foreground&&!operator.active()&&!assistant.connected()&&!assistant.busy()&&!deviceRunner.inXr();
     }
@@ -931,6 +936,7 @@ public final class StudioActivity extends Activity {
         ui.main.requestFocus();
     }
     boolean deviceActive(){return deviceRunner.active();}
+    boolean building(){return deviceRunner.active()&&!deviceRunner.running();}
     private void configureRunConfirmation(){
         int epoch=foregroundEpoch;
         Project target=project;
@@ -1124,7 +1130,7 @@ public final class StudioActivity extends Activity {
     JSONObject status(){
         return obj("status","ok","name",project.name,"active",activePath(),"mode",project.mode,"foreground",foreground,
             "backend","native","running",deviceRunner.running()&&!deviceRunner.paused(),"paused",deviceRunner.paused(),
-            "building",deviceRunner.active()&&!deviceRunner.running(),"vrAvailable",ui.xrAvailable,
-            "spatialAvailable",ui.spatialAvailable,"viewport",deviceRunner.viewport(),"diagnostics",new JSONArray());
+            "building",building(),"vrAvailable",ui.xrAvailable,
+            "spatialAvailable",ui.spatialAvailable,"viewport",deviceRunner.viewport(),"taskBudget",operator.taskBudget(),"diagnostics",new JSONArray());
     }
 }

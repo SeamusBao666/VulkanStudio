@@ -1,6 +1,6 @@
 # 用文字或语音指挥 Vulkan Studio
 
-Vulkan Studio 0.17.2-preview 使用常规版包名 `dev.vklab.lab`，可从同签名的 0.12.0 至 0.17.1 常规版直接升级。保留原应用和数据，安装时选择更新。独立实验版 `dev.vklab.lab.operator` 的工程可用 ZIP 分享到常规版再另存。登录和对话不会跨包迁移。
+Vulkan Studio 0.17.3-preview 使用常规版包名 `dev.vklab.lab`，可从同签名的 0.12.0 至 0.17.2 常规版直接升级。保留原应用和数据，安装时选择更新。独立实验版 `dev.vklab.lab.operator` 的工程可用 ZIP 分享到常规版再另存。登录和对话不会跨包迁移。
 
 「内置 AI」提供 Agent 和对话两种模式。同一栏的「分享导入」可直接手动交换文件与文字。「外置 AI」下的「MCP」让本机、电脑或另一部手机上的 Agent 连接 Studio。「AppFunctions」显示系统调用能力和参数。详见[使用说明](../README.md#ai-和工程交换)。
 
@@ -120,10 +120,11 @@ OpenAI、Claude、Gemini 和 DeepSeek 均支持内置 Agent 与对话预览。�
 - GPT 沿用现有 ChatGPT 登录和模型选择。一次任务可多次请求模型。每一步只接受一个符合参数规则的 JSON 指令，执行后把真实结果交给模型。源文件、目录名、工程名、日志和运行截图可按需发给模型。语音识别和朗读取决于设备的系统服务，服务也可能使用网络。
 - 普通提问保留运行中的程序。助手可以按需看视口、连续点击或拖动、长按、暂停、恢复和停止。修改源码、重新编译或切换工程仍可能结束原来的运行。点输入框的「+」可让第一条消息带上视口截图或本机图片。
 - 图形试跑默认取图后停止，也可只查日志或保持运行继续交互。只有文本模型时可用运行诊断继续，无法验证画面。用户明确附加的首张图片仍需要支持图片输入的模型。
-- 内置 Agent 默认不限模型请求次数。默认每轮最多 15 分钟、6 次附图请求、5 次编译运行，累计输入文本含操作说明最多 16 万字符。连续 3 次指令错误，或同一查询第 3 次得到相同结果时会停止。字符限制与 Token 计数不同。
-- 点提供方设置中的「Agent 任务限制」，或从「更多选项」打开同名设置。可单项选择上限或不限，也可点「全部不限」或「恢复默认」。点「保存限制」后从下一次内置任务生效，所有内置模型共用。关闭保护可能导致重复执行和额外费用。对话模式没有工具执行权。
-- 经你授权操作界面的内置 Agent、手机或桌面 MCP 和 AppFunctions 可按你的明确要求，通过「更多选项」调整这些设置。每次用 ui_list 获取可操作项后用 ui_click 点击，保存后重新打开核对。审批、配对、授权、密钥和系统确认仍由你处理。
-- 单次发送的任务上下文仍限 48,000 个字符。MCP 每次执行授权最多 100 条指令，MCP 和 AppFunctions 的外部运行授权各限 5 次编译运行。外部任务结束后保留 MCP 连接，可再次授权。
+- 在「AI → 通用设置」管理任务限制。内置模型旁的齿轮只管理该提供方。修改单项或选「全部不限」「恢复默认」，点「保存限制」后从下次内置任务或新外部授权生效。保留已有配置，不改变当前授权的额度。
+- 内置 Agent、手机和桌面 MCP、AppFunctions 共用上限，各自计数。默认不限步数，任务时长 15 分钟，编译运行 5 次。同一查询第 3 次返回相同结果或连续 3 次指令失败会结束任务。编译期间查询状态和日志仍计步，暂不计重复。MCP 可用只读 `status` 跟踪进度，不占操作步数。启动编译即计一次，编译报错也计入。直接运行和通过界面启动共用次数，用户手动运行不计入。任务限制与审批、系统权限独立。
+- 内置 Agent 按模型请求计步，MCP 按每轮执行授权中的 `operate` 指令计步。AppFunctions 按同一调用方在当前前台工程授权中实际执行的函数调用计步，切换函数不重置。累计模型输入（默认 16 万字符）和附图请求（默认 6 次）仅适用于内置 Agent，外部模型的输入和费用由客户端管理。对话模式没有工具执行权。
+- 经你授权操作界面的内置 Agent、手机或桌面 MCP 和 AppFunctions 可按你的明确要求，通过「AI → 通用设置」调整这些设置。每次用 ui_list 获取可操作项后用 ui_click 点击，保存后重新打开核对。审批、配对、授权、密钥和系统确认仍由你处理。
+- 内置单次任务上下文仍限 48,000 个字符。内置 Agent 请求、MCP 在执行期间的 `status`、常规 `operate` 结果和 AppFunctions 成功返回值含 `taskBudget`，`stepsUsed` 和 `runsUsed` 表示已用步数和运行次数，`stepLimit`、`runLimit`、`minuteLimit`、`repeatLimit` 和 `errorLimit` 为本轮上限。上限为 0 表示不限。停止外部任务后保留 MCP 连接，可重新授权。
 - 内置任务切到后台或手动打开另一工程后会在步骤之间等待，回到原工程后继续。进程退出可能丢失尚未写入的进度。外部连接切后台时保持连接，暂停数据访问并撤回执行授权。
 - 开启「记住对话」后，需求、补充、答复、用量和差异预览加密保存在手机。首步通常取最近约 1,200 个字符的问答，后续约 640 个，可主动回查。截图、整份工具日志不会随对话历史自动发送。点「新对话」可解除当前历史关联。
 - 内置助手可以发起同名覆盖、恢复上一个工程、存档删除和目录树删除，手动审批时先确认。其他存档与标签管理需要单独勾选授权。可指定工程格式导出、分享、替换某个资源、试听音频、查看工程图片和 OpenXR 能力。交给系统选择器后任务结束，选择文件或接收方仍由用户完成。
@@ -147,7 +148,7 @@ MCP 连接属于编辑器。停止 Vulkan 预览、退出 OpenXR 或移除 Spati
 
 1. 点「分享连接信息」或「复制连接信息」。把整段交给自己信任的客户端的连接设置。支持导入 Studio 邀请的 Agent 可以直接连接。只有聊天功能的 AI 无法靠一段文字自行增加 MCP 服务。不要把邀请存入聊天记录、日志、命令行或长期配置。
 2. 客户端用 Streamable HTTP 连接。每份邀请仅可初始化一次。查看初始化指引或调用 `pairing`，把六位码显示给用户。回到 Studio 核对一致后点「允许读取并操作」。确认一次就会显示「已连接 · 可操作」，可直接开始。也可选「仅读取」，不会获得执行权。四个入口的操作相同。核对码不一致请点「关闭连接」。
-3. MCP 页直接显示「写下需求」「清空当前需求」「查看连接」「关闭连接」。未允许读取时需求和执行按钮不可用。点顶部连接状态可回到该页。已授权时可点「撤回执行授权」。选择了仅读取、上轮完成或切后台回来后，如需操作，在 MCP 页点「允许外部 AI 操作 → 允许执行」。查看其他存档需额外勾选。通过 `operate` 逐步发出动作，`run` 后轮询 `state`，用 `screenshot` 取 PNG。完成后用 `done` 交还执行权限，点「关闭连接」可彻底撤销。
+3. MCP 页直接显示「写下需求」「清空当前需求」「查看连接」「关闭连接」。未允许读取时需求和执行按钮不可用。点顶部连接状态可回到该页。已授权时可点「撤回执行授权」。选择了仅读取、上轮完成或切后台回来后，如需操作，在 MCP 页点「允许外部 AI 操作 → 允许执行」。查看其他存档需额外勾选。通过 `operate` 逐步发出动作，`run` 后通过只读 `status` 检查进度，用 `screenshot` 取 PNG。完成后用 `done` 交还执行权限，点「关闭连接」可彻底撤销。
 4. 可以先切到其他应用私发邀请，再回 Studio。后台可以握手、列工具、查看核对码。工程访问暂停，执行授权撤回。返回前台后可继续读取，执行需要重新允许。通过 MCP 页的「写下需求」提交的文字仅限本次连接，断开时清空。
 
 ### 电脑端自动配对
@@ -207,9 +208,25 @@ args = ["-B", "C:/path/to/VulkanStudio-MCP.pyz", "--adb-pair", "mcp"]
 2. 查有哪些动作时用 `inspect`，传 `{"topic":"actions"}`。问号表示可选参数。
 3. 需要精确类型时用 `inspect`，传 `{"topic":"schema","action":"edit"}`。只返回这一项的参数要求。手机执行前仍会校验全部字段、前台状态和授权。
 
+## 视口试玩
+
+内置 Agent 用 `run` 并设置 `keep=1` 让游戏继续运行。手机和桌面 MCP 先用 `operate` 启动 `run`，查只读 `status`，等运行中的平面视口可见、有焦点后再发 `tap`。AppFunctions 的 `tap` 独立授权，只接收下列坐标和时长参数。纯对话与分享导入没有执行权。
+
+下面三条分别是点击中心、按住 600 毫秒、左侧保持按下同时向右拖动第二指。每行是一条独立的指令。
+
+```jsonl
+{"action":"tap","x":500,"y":500}
+{"action":"tap","x":200,"y":800,"durationMs":600}
+{"action":"tap","x":200,"y":800,"x2":630,"y2":650,"endX2":900,"endY2":650,"durationMs":350}
+```
+
+坐标按平面视口内容归一化到整数 0 至 1000，左上角为原点。给任一手指提供成对的终点坐标即可拖动。双指同时操作，共用 40 至 5000 毫秒的时长。用户手动按下优先，暂停、视口坐标系变化、切到后台或撤权会中断操作。事件只发送到当前运行的工程，不能点击编辑器、系统或头显界面。工程用 `studio::touches()` 或 `studio::poll_motion()` 接收，C++ SDK 不提供注入接口。
+
+`sent=true` 表示发送完成。核对游戏是否响应时，内置 Agent 可查 `frame`，MCP 可取 `screenshot`，也可查看日志。AppFunctions 只能查已授权的状态和日志，建议工程在关键操作后打印状态。未收到画面时不能声称看到了结果。
+
 ## Android AppFunctions
 
-「AI → 外置 AI → AppFunctions → 复制接口说明」可获得包名、标识和参数。包名为 `dev.vklab.lab`，函数标识以 `dev.vklab.lab.StudioFunctions#` 开头。Android 16 使用平台静态索引与 AppFunctionService，返回值为 `PROPERTY_RETURN_VALUE` 对应的 JSON 字符串。首次调用显示调用包、工程和功能范围。勾选「同时允许读取本工程状态、文件列表、源码和日志」可一次授权四项读取，默认不勾选。编辑和界面控制需各自授权。允许后，同一调用方可在当前工程前台期间复用这项许可。切后台、换工程、切换审批或开始其他控制任务后失效。存在其他控制会话、工作区已变化、用户拒绝、切后台、取消或超时都会阻止执行。
+「AI → 外置 AI → AppFunctions → 复制接口说明」可获得包名、标识和参数。包名为 `dev.vklab.lab`，函数标识以 `dev.vklab.lab.StudioFunctions#` 开头。Android 16 使用平台静态索引与 AppFunctionService，返回值为 `PROPERTY_RETURN_VALUE` 对应的 JSON 字符串。首次调用显示调用包、工程和功能范围。勾选「同时允许读取本工程状态、文件列表、源码和日志」可一次授权四项读取，默认不勾选。编辑、界面控制和视口试玩需各自授权。允许后，同一调用方可在当前工程前台期间复用这项许可。切后台、换工程、切换审批或开始其他控制任务后失效。存在其他控制会话、工作区已变化、用户拒绝、切后台、取消或超时都会阻止执行。
 
 | 后缀 | 参数 | 结果 |
 | --- | --- | --- |
@@ -219,8 +236,9 @@ args = ["-B", "C:/path/to/VulkanStudio-MCP.pyz", "--adb-pair", "mcp"]
 | diagnostics | 可选 offset | 最多 1800 字符的日志 |
 | edit | path、old、text | 展示原文与替换内容，确认后只改草稿中的唯一匹配，不保存、不运行 |
 | ui | action，按动作附 target、text 或 value | 仅允许上文五种 UI 动作。在授权范围内可能通过界面启动运行或删除操作 |
+| tap | x、y，可选 endX、endY、durationMs、x2、y2、endX2、endY2 | 在当前工程运行中的平面视口内模拟单指或双指，返回 sent |
 
-offset 是从零开始的 Long，value 为 Long，其余为字符串。编辑的每段文字上限 1200 字符。每个调用方在一次前台 UI 授权内最多启动 5 次运行。未开放任意指令转发或截屏。系统助手与获平台授权的第三方 Agent 使用同一接口。[Android 官方说明](https://developer.android.com/ai/appfunctions) 和[权限说明](https://developer.android.com/reference/android/Manifest.permission#EXECUTE_APP_FUNCTIONS)列明跨应用访问的运行时限制。仅安装 Agent 或声明权限不足以保证访问。手机界面显示服务可用仅表示系统提供此服务。
+offset 是从零开始的 Long，value 和 tap 的全部参数为 Long，其余为字符串。编辑的每段文字上限 1200 字符。每个调用方按「AI → 通用设置」中的任务限制计数。未开放任意指令转发或截屏。系统助手与获平台授权的第三方 Agent 使用同一接口。[Android 官方说明](https://developer.android.com/ai/appfunctions) 和[权限说明](https://developer.android.com/reference/android/Manifest.permission#EXECUTE_APP_FUNCTIONS)列明跨应用访问的运行时限制。仅安装 Agent 或声明权限不足以保证访问。手机界面显示服务可用仅表示系统提供此服务。
 
 ## 电脑 Codex 通过 MCP 操作
 
@@ -275,8 +293,8 @@ AI 发起的运行获得空的 `input`。用户自行选择文件、手动运行
 | 查阅 | `list([offset])`、`read(path,[offset])`、`find(text)`、`stat(path)`、`select(path,[line])`。read 以 UTF-16 偏移分页，续读使用 next。 |
 | [SDK 头文件](#查阅-sdk-头文件) | `sdk_list`、`sdk_search`、`sdk_read` |
 | 修改 | `write(path,text)`、`edit(path,old,text)`、`mkdir(path)`、`move(path,to)`、`remove(path)`。edit 要求唯一原文。禁止移动或删除 main.cpp，目录只能空删。 |
-| 运行 | `stdin(text)`、`run`、`play`、`log`、`clear`、`stop`、`fps(value)`。外部 run 和 play 发起编译后立即返回，轮询 state 查看 building、running，读取 log 查看具体结果。 |
-| 预览 | 外部客户端用 `pause`、`resume`、`vr`、`tap(x,y,[endX,endY])`，另用 screenshot 工具取图。左上角为 0,0，右下角为 1000,1000。内置试跑可给 run 附带同样的坐标与 waitMs。 |
+| 运行 | `stdin(text)`、`run`、`play`、`log`、`clear`、`stop`、`fps(value)`。外部 run 和 play 发起编译后立即返回，用只读 status 查看 building、running，读取 log 查看具体结果。 |
+| 预览 | 外部客户端用 `pause`、`resume`、`vr`、`tap`，另用 screenshot 工具取图。内置 Agent 也可给 run 附带手势参数与 waitMs。 |
 | 视图 | `view(target)` 支持 code、console、files、projects、samples、full、expand、collapse。 |
 | 结束 | `done(message)` 或 `handoff(target,[path])`。后者打开 share、import、asset、details、vr，asset 的 path 指向已有目录，details 的 path 指向已有文件。 |
 

@@ -107,7 +107,6 @@ final class CodexPanel {
         secret.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         secret.setFilters(new InputFilter[]{new InputFilter.LengthFilter(513)});
         box.addView(secret,ui.params(-1,56));
-        menus.addLimits(box);
         var remember=new CheckBox(a);remember.setText("记住对话");remember.setChecked(history.enabled());box.addView(remember);
         var scrollBox=new ScrollView(a);scrollBox.addView(box);
         var builder=new AlertDialog.Builder(a).setTitle(vendor.title+" 设置").setView(scrollBox)
@@ -247,8 +246,16 @@ final class CodexPanel {
             approval=ui.action("",INK,"",v->chooseApproval());
             a.controls.protect(approval);
             approval.setFilterTouchesWhenObscured(true);
-            for(var tab:List.of(builtinTab,externalTab,exchangeTab,approval)){
+            var general=ui.action(a.getString(R.string.ai_general),LILAC,"",v->menus.editLimits());
+            general.setFilterTouchesWhenObscured(true);
+            routes.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+                boolean compact=r-l<ui.dp(340);
+                var title=a.getString(compact?R.string.ai_general_short:R.string.ai_general);
+                if(!title.contentEquals(general.getText()))general.setText(title);
+            });
+            for(var tab:List.of(builtinTab,externalTab,exchangeTab,general,approval)){
                 tab.setHorizontallyScrolling(false);
+                tab.setMaxLines(1);
                 tab.setAutoSizeTextTypeUniformWithConfiguration(10,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
                 routes.addView(tab,ui.weight(true,tab==approval?1.22f:1f));
             }
@@ -460,7 +467,6 @@ final class CodexPanel {
             if(send!=null)attachmentsChanged();
         });
     }
-    void agentLimits(){menus.editLimits();}
     private TextView paragraph(String text,float size,int color){
         TextView t=ui.label(text,size,color,false);
         t.setSingleLine(false);

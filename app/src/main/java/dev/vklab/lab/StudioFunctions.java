@@ -21,9 +21,10 @@ public final class StudioFunctions extends AppFunctionService {
             "\nstate() · listFiles([offset]) · readFile(path,[offset]) · diagnostics([offset]) · edit(path,old,text)"+
             "\n参数为字符串，offset 为从 0 开始的 Long。edit 仅替换唯一匹配，每段最多 1200 字符。"+
             "\nui(action,[target],[text],[value]) 先 ui_list，再按返回的 action 和 target 单次 ui_click、ui_long、ui_input(text)、ui_scroll(value 为 Long 1 或 -1)。"+
+            "\ntap(x,y,[endX,endY],[durationMs],[x2,y2],[endX2,endY2]) 单独授权操作运行中的平面视口。参数均为 Long，坐标从左上 0,0 到右下 1000,1000，第二指可选，时长 40 到 5000 毫秒。sent 仅表示已发送，可用 diagnostics 查询游戏日志。"+
             "返回 JSON 字符串，environment 说明开发环境。仅可调用上述接口。Studio 须在前台。按调用方和功能授权，可勾选合并授权四项读取，切后台或更换工程失效，手动模式另确认高风险操作。跨应用须获平台授权。"+AgentLimits.GUIDE;
     }
-    private static final Set<String> FUNCTIONS=Set.of(STATE,PREFIX+"listFiles",PREFIX+"readFile",PREFIX+"diagnostics",PREFIX+"edit",PREFIX+"ui");
+    private static final Set<String> FUNCTIONS=Set.of(STATE,PREFIX+"listFiles",PREFIX+"readFile",PREFIX+"diagnostics",PREFIX+"edit",PREFIX+"ui",PREFIX+"tap");
     private static final Set<String> READS=Set.of(STATE,PREFIX+"listFiles",PREFIX+"readFile",PREFIX+"diagnostics");
     private record Call(JSONObject action,String title,String detail){}
     private static String string(GenericDocument args,String key)throws Exception{
@@ -46,6 +47,16 @@ public final class StudioFunctions extends AppFunctionService {
             case "diagnostics" -> {
                 command=obj("action","log","limit",1800);title="允许读取日志？";detail="最多 1800 字符，可能包含输入、诊断和部分源码。";
             }
+            case "tap" -> {
+                command=obj("action","tap");
+                for(String field:Set.of("x","y","endX","endY","durationMs","x2","y2","endX2","endY2")){
+                    if(!names.remove(field))continue;
+                    if(!(args.getProperty(field) instanceof long[] values)||values.length!=1)throw new IllegalArgumentException();
+                    command.put(field,Math.toIntExact(values[0]));
+                }
+                title="允许试玩当前工程？";
+                detail="可在运行中的平面视口内模拟单指或双指点按、长按和拖动。不能用它操作编辑器、弹窗或系统界面。";
+            }
             case "ui" -> {
                 String op=string(args,"action");
                 if(!Set.of("ui_list","ui_click","ui_long","ui_input","ui_scroll").contains(op))throw new IllegalArgumentException();
@@ -57,7 +68,7 @@ public final class StudioFunctions extends AppFunctionService {
                     command.put("value",values[0]);
                 }
                 title="授权操作 Studio 界面？";
-                detail="可操作按钮和应用弹窗，包括编译运行和丢弃未保存内容。本次授权最多启动 5 次运行。图形和 Spatial 程序可读写应用文件并联网。仅授权可信调用方。";
+                detail="可操作按钮和应用弹窗，包括编译运行和丢弃未保存内容。图形和 Spatial 程序可读写应用文件并联网。仅授权可信调用方。";
             }
             case "readFile","edit" -> {
                 names.remove("path");
@@ -88,23 +99,24 @@ public final class StudioFunctions extends AppFunctionService {
     }
     private static StudioActivity visible;
     private static AlertDialog pending;
+    private static boolean touching;
     // The platform supplies caller. Never accept an identity or approval mode from parameters.
     private record Scope(String caller,String function){}
     private static final java.util.Map<Scope,Boolean> allowed=new java.util.HashMap<>();
     private static Object generation=new Object();
-    private static final java.util.Map<Scope,RunBudget> runs=new java.util.HashMap<>();
-    static final class RunBudget {
-        private final Object grant=generation;
-        private int used;
-        boolean available(){return grant==generation&&used<StudioOperator.MAX_RUNS;}
-        void started(){used++;}
+    // Permissions remain scoped per function. Limits span all functions of one
+    // caller in this foreground/project, so changing functions cannot reset them.
+    private static final java.util.Map<String,TaskBudget> tasks=new java.util.HashMap<>();
+    static TaskBudget budget(Object caller){
+        return caller instanceof Scope scope&&allowed.containsKey(scope)&&scope.function.equals(PREFIX+"ui")
+            ?tasks.get(scope.caller):null;
     }
-    static RunBudget budget(Object caller){
-        return caller instanceof Scope scope&&allowed.containsKey(scope)?
-            runs.computeIfAbsent(scope,ignored->new RunBudget()):null;
+    static boolean valid(TaskBudget task){return tasks.containsValue(task);}
+    private static void end(String caller,TaskBudget task){
+        if(tasks.remove(caller,task))allowed.keySet().removeIf(scope->scope.caller.equals(caller));
     }
     static void revoke(){
-        generation=new Object();allowed.clear();runs.clear();
+        generation=new Object();allowed.clear();tasks.clear();
         if(visible!=null)visible.controls.clear();
         if(pending!=null)pending.cancel();
     }
@@ -129,7 +141,7 @@ public final class StudioFunctions extends AppFunctionService {
             try{call=parse(request.getFunctionIdentifier(),request.getParameters());}
             catch(Exception invalid){reply.onError(new AppFunctionException(ERROR_INVALID_ARGUMENT,"参数无效"));return;}
             StudioActivity a=visible;
-            if(a==null||pending!=null||!a.acceptsFunction()){
+            if(a==null||pending!=null||touching||!a.acceptsFunction()){
                 reply.onError(new AppFunctionException(ERROR_DENIED,a==null?
                     "STUDIO_BACKGROUND · 等待用户回到 Studio，重新申请本次前台访问，请勿自动重放操作":"Studio 正忙或有其他控制会话"));return;
             }
@@ -137,7 +149,18 @@ public final class StudioFunctions extends AppFunctionService {
             Project approved=a.current().copy();
             var scope=new Scope(caller,request.getFunctionIdentifier());
             Object epoch=generation;
+            TaskBudget prior=tasks.get(caller);
+            AgentLimits limits=prior==null?new AgentLimits(a):prior.limits;
+            if(prior!=null&&prior.expired()){
+                end(caller,prior);
+                reply.onError(new AppFunctionException(ERROR_DENIED,"已到任务时长上限，需要重新授权"));return;
+            }
             boolean ui=scope.function().equals(PREFIX+"ui");
+            boolean tap=scope.function().equals(PREFIX+"tap");
+            Object run=tap?a.previewRun():null;
+            if(tap&&run==null){
+                reply.onError(new AppFunctionException(ERROR_DENIED,"平面视口未运行或已暂停"));return;
+            }
             if(ui&&!"ui_list".equals(call.action().optString("action"))&&
                     (!allowed.containsKey(scope)||!a.controls.owns(call.action(),scope))){
                 reply.onError(new AppFunctionException(ERROR_DENIED,"请重新获取目标"));return;
@@ -153,22 +176,59 @@ public final class StudioFunctions extends AppFunctionService {
             library.setText("允许访问本地存档和管理标签");
             Runnable perform=()->{
                 if(cancel.isCanceled()){reply.onError(new AppFunctionException(ERROR_CANCELLED,"已取消"));return;}
-                if(a!=visible||epoch!=generation||!a.acceptsFunction()||!a.unchanged(approved)){
+                if(a!=visible||epoch!=generation||tasks.get(caller)!=prior||touching||!a.acceptsFunction()
+                        ||!a.unchanged(approved)||tap&&a.previewRun()!=run){
                     reply.onError(new AppFunctionException(ERROR_DENIED,"工程或权限已变化"));return;
                 }
-                try{
-                    boolean access=ui&&allowed.getOrDefault(scope,library.isChecked());
+                var task=prior==null?new TaskBudget(limits):prior;
+                String blocked=task.beginStep();
+                if(blocked!=null){
+                    end(caller,task);
+                    reply.onError(new AppFunctionException(ERROR_DENIED,blocked+"，需要重新授权"));return;
+                }
+                boolean access=ui&&allowed.getOrDefault(scope,library.isChecked());
+                java.util.function.Consumer<JSONObject> complete=data->{
+                    String reason=task.externalResult(call.action.optString("action"),OperatorContext.command(call.action),data,a.building());
+                    if(reason!=null){
+                        end(caller,task);
+                        reply.onError(new AppFunctionException(ERROR_DENIED,reason+"，需要重新授权"));return;
+                    }
                     // AppFunctions has no initialize exchange. Any function can be the caller's first.
-                    var data=a.functionCall(call.action(),approved,scope,access);
-                    data.put("environment",SharePrompt.INTRO);
+                    try{
+                        data.put("taskBudget",task.state());
+                        data.put("environment",SharePrompt.INTRO);
+                    }catch(org.json.JSONException impossible){throw new IllegalStateException(impossible);}
                     var result=new GenericDocument.Builder<>("","","studioState")
                         .setPropertyString(ExecuteAppFunctionResponse.PROPERTY_RETURN_VALUE,data.toString()).build();
                     if(!once&&epoch==generation){
+                        tasks.put(caller,task);
                         allowed.put(scope,access);
                         if(reads.isChecked())for(String id:READS)allowed.put(new Scope(caller,id),false);
                     }
                     reply.onResult(new ExecuteAppFunctionResponse(result));
-                }catch(Exception denied){reply.onError(new AppFunctionException(ERROR_DENIED,"当前不可用，请重新获取目标"));}
+                };
+                if(tap){
+                    touching=true;
+                    java.util.function.BooleanSupplier valid=()->!cancel.isCanceled()&&a==visible&&generation==epoch
+                        &&a.acceptsFunction()&&!task.expired()&&tasks.get(caller)==prior&&a.previewRun()==run;
+                    a.previewGesture(task,call.action(),valid,sent->{
+                        touching=false;
+                        if(!valid.getAsBoolean()){
+                            reply.onError(new AppFunctionException(cancel.isCanceled()?ERROR_CANCELLED:ERROR_DENIED,"已取消或当前运行已变化"));
+                            return;
+                        }
+                        complete.accept(obj("sent",sent));
+                    });
+                    return;
+                }
+                try{
+                    complete.accept(a.functionCall(call.action(),approved,scope,access));
+                }catch(Exception denied){
+                    String reason=task.failed();
+                    if(reason!=null)end(caller,task);
+                    else if(ui&&task.runDenial().equals(denied.getMessage()))reason=task.runDenial();
+                    reply.onError(new AppFunctionException(ERROR_DENIED,reason!=null?reason:"当前不可用，请重新获取目标"));
+                }
             };
             String operation=call.action().optString("action");
             if(!once&&allowed.containsKey(scope)){
@@ -176,7 +236,7 @@ public final class StudioFunctions extends AppFunctionService {
                 else perform.run();
                 return;
             }
-            String detail=call.detail();
+            String detail=call.detail()+"\n本轮限制 · "+limits.summary(true)+"。";
             if(ui&&!operation.equals("ui_list"))detail+="\n"+operation+" · "+a.controls.describe(call.action())+
                 (call.action().has("text")?"\n"+call.action().optString("text"):"");
             if(once)detail+="\n\n"+warning;
@@ -193,7 +253,7 @@ public final class StudioFunctions extends AppFunctionService {
                 if(options.getChildCount()>0)builder.setView(options);
             }
             // Retain only a weak reference to the target window across user confirmation.
-            var previous=new java.lang.ref.WeakReference<View>(ui?a.controls.focusedWindow():null);
+            var previous=new java.lang.ref.WeakReference<View>(ui||tap?a.controls.focusedWindow():null);
             AlertDialog dialog=builder.setNegativeButton("拒绝",(d,i)->d.cancel())
                 .setPositiveButton(once?"允许一次":"允许本次前台",(d,i)->{
                     if(pending!=d)return;

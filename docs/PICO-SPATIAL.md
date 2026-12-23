@@ -42,14 +42,16 @@ Studio 负责端侧编译、按需链接 Loader、[JNI 上下文](../app/src/mai
 
 [gallery.hpp](../native/SpatialExamples/gallery.hpp) 作为可编辑源码随三个工程一起导出。把自包含的 GLB 导入 `assets`，然后向 `program.models` 添加一行。每一行会创建一个独立的 Volume，最后两个值是缩放和俯角。
 
-三个示例使用 `BoundsUtility::getVisualBounds(root, &root, true)` 读取模型及其子节点在根节点坐标系中的包围盒。以 Dawn 为例，中心位于 `(0, 0.136, -0.06)`。示例把经过缩放和旋转的中心偏移量从目标位置扣除，飞船转动时仍以 Volume 局部原点为中心。Stage 的目标位置由工程另行指定。示例只缓存静态模型的局部包围盒，动态变形的模型可按需重新测量。升级应用不会改写已保存的工程，重新打开示例可取得更新的源码。
+Volume 背面的中心是局部原点。创建容器前注册 `WindowContainer::setOnResizeCallback`。回调按 `AppFormId` 暂存最新有效宽、高、深，可能早于前台通知和 Activity 到达。场景线程在绑定前和后续帧消费尺寸，按 `z = depth * MeasureUtility::getPixelToMeterFactor() / 2` 更新目标点。收到有效尺寸前暂用请求值。多次调整尺寸从实际深度重新计算，避免偏移累加。退出时注销回调。
+
+三个示例使用 `BoundsUtility::getVisualBounds(root, &root, true)` 读取模型及其子节点在根节点坐标系中的包围盒。以 Dawn 为例，中心位于 `(0, 0.136, -0.06)`。示例把经过缩放和旋转的中心偏移量从目标位置扣除，飞船转动时仍以实际 Volume 的几何中心为轴。Stage 的目标位置由工程另行指定。示例只缓存静态模型的局部包围盒，动态变形的模型可按需重新测量。升级应用不会改写已保存的工程，重新打开示例可取得更新的源码。
 
 ```cpp
 program.models.push_back({"Robot", studio::assets_robot_glb, sizeof(studio::assets_robot_glb), .25f, 20.f});
 ```
 
-1. 使用应用 Context 加载 SDK，初始化 `SpatialInstance`、`Session` 和 `AppScene`。示例中的 Volume 边长为 0.52 米。
-2. 注册前台和销毁回调，设置 `WindowContainerCreateArgs` 的应用 Context、Activity 类、名称、尺寸和 `VOLUMETRIC` 样式，调用 `scene->create(args)`。示例 1 在运行时另用 `StageCreateArgs` 和 `StageStyle::MIXED` 创建 Stage。
+1. 使用应用 Context 加载 SDK，初始化 `SpatialInstance`、`Session` 和 `AppScene`。示例按 0.52 米估算初始请求，实际尺寸由系统决定。
+2. 注册前台、销毁和尺寸回调，设置 `WindowContainerCreateArgs` 的应用 Context、Activity 类、名称、尺寸和 `VOLUMETRIC` 样式，调用 `scene->create(args)`。示例 1 在运行时另用 `StageCreateArgs` 和 `StageStyle::MIXED` 创建 Stage。
 3. 在同一线程调用 `waitFrame(false)`、`beginFrame()`、`endFrame()`。用 `tryGetId`、回调中的 ID 和 `AppForm::getIdByActivityContext` 匹配容器与 `host->poll_activity()` 返回的 Activity。后者是 JNI 局部引用，跨帧保存需创建全局引用并删除局部引用。
 4. 调用 `SceneEntity::loadFromMemoryNoExternalDependencies` 加载单文件 GLB，格式传 `"gltf"`。调用 `AppForm::bindEntity` 后，将模型节点递归加入对应容器。模型旋转和 Stage 模型坐标均由工程控制。
 5. 关闭时按 ID 解除绑定，销毁实体和容器，清理 JNI 引用、回调、会话和实例。用户主动停止时宿主会解除暂停，设置 `host->stop_requested()`，并给单次运行进程约一秒清理时间。
@@ -93,12 +95,13 @@ adb -s $device shell am instrument -w -e exercise spatial dev.vklab.lab.spatial.
 | `spatial-mixed`、`spatial-vr` | 附加线程和 VR 事件线程分别取得本线程上下文，并创建圆环 |
 | `spatial-sdk`、`spatial-fallback` | 头文件与链接隔离、独立入口、模拟无运行时时跳过并返回 0 |
 
-上表各项已在 PICO B3110、PICO OS 6.5.0、Android API 36、arm64-v8a 上验证。导出工程包含源码与资源，接收端需要带对应 SDK 的 Studio。
+上表为此前版本的测试记录，各项已在 PICO B3110、PICO OS 6.5.0、Android API 36、arm64-v8a 上验证。导出工程包含源码与资源，接收端需要带对应 SDK 的 Studio。
 
 以下测试分别运行在普通 Pixel 6 模拟器的独立预览安装中。系统为 Android 16 Google APIs、API 36、x86_64，没有 PICO Spatial 和 OpenXR 运行时。
 
 | exercise | 实测结果 |
 | --- | --- |
+| `spatial-centers` | 0.17.3 在普通模拟器中用实际 Dawn 模型中心、4 次模拟尺寸回调和 12 组旋转校验偏移，检查多容器、Stage、销毁和提前送达的回调。三个示例编译、链接并执行无运行时路径。未在 PICO 设备上验证本次回调的实际单位、方向和显示效果 |
 | `spatial-phone` | 按系统实际检测结果运行三个原始示例。控制台跳过容器并返回 0。两个混合示例均成功提交 Vulkan 画面，关闭 VR 不支持提示后预览继续运行 |
 | `spatial-phone-loader` | 仅在测试进程中跳过宿主预检，使用真实 JNI 上下文直接调用 `SpatialPackLoader::load`。SDK 记录找不到 `com.pico.spatial.runtime` 的日志，返回 false，无挂起的 JNI 异常，程序返回 0 |
 | `sdk-headers` | 在未登录的模拟器上用脚本驱动内置 Agent，从最小 C++ 工程查找并读取 `WindowContainerCreateArgs::setActivityClass`，用实际 Clang 编译检查方法签名，运行控制台程序。另测 [SDK 查询](AI-OPERATOR.md#查阅-sdk-头文件)的分页、路径限制、C++、Vulkan 和 OpenXR 头文件。 |

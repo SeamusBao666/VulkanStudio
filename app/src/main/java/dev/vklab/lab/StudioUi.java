@@ -16,7 +16,7 @@ import java.util.*;
 final class StudioUi {
     static final int BG=0xff0d111a,PANEL=0xff181f2c,INK=0xffedf3ff,MUTED=0xffa3b1c6,
         LINE=0xff2a3344,MINT=0xff70e5ca,LILAC=0xffadbdff,RED=0xffff9696;
-    private static final int PHONE_BAR=42, PROJECT_ROW=38, PHONE_NAV=58;
+    private static final int PHONE_BAR=42, PROJECT_ROW=38, PHONE_NAV=48;
     final StudioActivity a;
     enum Page { PROJECTS, SAMPLES, CODE, AI }
     private final FrameLayout pages,buffer;
@@ -237,10 +237,10 @@ final class StudioUi {
         right.addView(terminal,weight(false,1));
 
         tools=box(false,BG);
-        pad(tools,5,3,5,3);
-        nav("工程","project",v->a.projects());
-        nav("示例","samples",v->a.samples());
-        code=nav("代码","code",v->a.showCode());
+        pad(tools,5,0,5,0);
+        nav(a.getString(R.string.nav_projects),"project",v->a.projects());
+        nav(a.getString(R.string.nav_samples),"samples",v->a.samples());
+        code=nav(a.getString(R.string.nav_code),"code",v->a.showCode());
         nav("AI","ai",v->a.ai());
         main.addView(tools,params(match,PHONE_NAV));
         showPage(Page.CODE,null);
@@ -369,17 +369,30 @@ final class StudioUi {
     private TextView nav(String label,String icon,View.OnClickListener click){
         int color=icon.equals("code")?MINT:INK;
         TextView t=action(label,color,"",click);
-        t.setTextSize(11.5f);
-        Glyph glyph=new Glyph(icon,color);
-        glyph.setBounds(0,0,dp(21),dp(21));
-        t.setCompoundDrawables(null,glyph,null,null);
-        t.setCompoundDrawablePadding(dp(2));
+        t.setTag(new Glyph(icon,color));
+        navLayout(t,false);
         t.addOnLayoutChangeListener((v,l,top,r,b,ol,ot,or,ob)->{
-            int inset=Math.max(0,(b-top-dp(42))/2);
+            int inset=tools.getOrientation()==LinearLayout.VERTICAL?Math.max(0,(b-top-dp(42))/2):0;
             if(v.getPaddingTop()!=inset)v.setPadding(0,inset,0,inset);
         });
         tools.addView(t,weight(true,1));
         return t;
+    }
+    private void navLayout(TextView tab,boolean rail){
+        Glyph glyph=(Glyph)tab.getTag();
+        int size=dp(rail?21:19);
+        glyph.setBounds(0,0,size,size);
+        tab.setCompoundDrawables(null,rail?glyph:null,null,null);
+        tab.setCompoundDrawablePadding(rail?dp(2):0);
+        tab.setPadding(0,0,0,0);
+        tab.setTextSize(rail?11.5f:13);
+        CharSequence label=tab.getContentDescription();
+        if(rail)tab.setText(label);
+        else{
+            var text=new SpannableString("\uFFFC\u2002"+label);
+            text.setSpan(new ImageSpan(glyph,ImageSpan.ALIGN_CENTER),0,1,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            tab.setText(text);
+        }
     }
     boolean onPage(Page id){return page==id;}
     Page currentPage(){return page;}
@@ -397,7 +410,7 @@ final class StudioUi {
             int tint=active?MINT:MUTED;
             item.setSelected(active);
             item.setTextColor(tint);
-            Glyph icon=(Glyph)item.getCompoundDrawables()[1];
+            Glyph icon=(Glyph)item.getTag();
             icon.ink.setColor(tint);icon.invalidateSelf();
             item.setBackground(touch(active?0xff14292c:BG,12));
         }
@@ -442,11 +455,15 @@ final class StudioUi {
         if(rail!=(tools.getParent()==body)){
             ((ViewGroup)tools.getParent()).removeView(tools);
             tools.setOrientation(rail?LinearLayout.VERTICAL:LinearLayout.HORIZONTAL);
-            for(int i=0;i<tools.getChildCount();i++)tools.getChildAt(i).setLayoutParams(weight(!rail,1));
+            for(int i=0;i<tools.getChildCount();i++){
+                var tab=(TextView)tools.getChildAt(i);
+                navLayout(tab,rail);
+                tab.setLayoutParams(weight(!rail,1));
+            }
             if(rail)body.addView(tools,0,params(58,match));
             else main.addView(tools,params(match,PHONE_NAV));
         }
-        if(!rail)tools.setLayoutParams(params(match,wide?48:PHONE_NAV));
+        if(!rail)tools.setLayoutParams(params(match,PHONE_NAV));
         tools.setVisibility(full||(ime&&wide)?View.GONE:View.VISIBLE);
     }
     void layout(){
@@ -544,7 +561,8 @@ final class StudioUi {
         int saved=dp(54)-dp(PHONE_BAR);
         if(width<=0||space<=saved)return .415f;
         // Spend only the freed toolbar space on approaching 16:9. Neither pane loses height.
-        float baseline=(space-saved)*.415f;
+        // Give the 10 dp reclaimed from the former stacked tabs to the workspace.
+        float baseline=(space-saved-(dp(58)-dp(PHONE_NAV)))*.415f;
         float target=dp(PROJECT_ROW)+width*9f/16;
         return Math.max(baseline,Math.min(target,baseline+saved))/space;
     }

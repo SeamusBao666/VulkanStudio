@@ -341,7 +341,7 @@ final class Assistant {
         var code=ui.label(peer,18,MINT,true);
         code.setSingleLine(false);code.setEllipsize(null);panel.addView(code);
         var detail=ui.label("请核对客户端的 6 位码。两种授权都可读取「"+project.name+"」的源码、需求、日志和截图。"+
-            "\n\n允许操作后，客户端可连续发出指令。\n"+OperatorPanel.scope(mode)+
+            "\n\n允许操作后，客户端可连续发出指令。\n本轮限制 · "+new AgentLimits(a).summary(true)+"。\n"+OperatorPanel.scope(mode)+
             "\n切到后台保留连接，暂停读取并撤回执行权限。",14,INK,false);
         detail.setSingleLine(false);detail.setEllipsize(null);ui.pad(detail,0,10,0,8);panel.addView(detail);
         var warning=ui.label(OperatorPanel.WARNING,13,0xffffbb94,false);

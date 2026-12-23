@@ -3,7 +3,6 @@ package dev.vklab.lab;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.os.*;
-import android.view.MotionEvent;
 import android.widget.EditText;
 import org.json.*;
 import java.io.*;
@@ -17,8 +16,6 @@ import static dev.vklab.lab.StudioActions.clip;
  * only writer. A cancelled or stale network/PixelCopy result cannot start work. */
 final class StudioOperator {
     static final int SPEECH=47;
-    // External authorizations have their own budget, independent of Agent preferences.
-    static final int MAX_RUNS=5;
     private final StudioActivity a;
     private final StudioUi ui;
     private final Assistant assistant;
@@ -47,22 +44,23 @@ final class StudioOperator {
         panel=new OperatorPanel(a,ui);
     }
     boolean active(){return current!=null;}
-    boolean canRun(){return active()&&a.foreground();}
+    boolean canRun(){return active()&&a.foreground()&&current.budget.canRun();}
+    JSONObject taskBudget(){return current==null?null:current.budget.state();}
     Object uiRunOwner(){
         if(current!=null)return current;
         return android.os.Build.VERSION.SDK_INT>=36?StudioFunctions.budget(a.controls.clickOwner()):null;
     }
     boolean allowUiRun(Object owner){
-        if(owner instanceof StudioFunctions.RunBudget budget)return a.acceptsFunction()&&budget.available();
+        if(owner instanceof TaskBudget budget)return a.acceptsFunction()&&StudioFunctions.valid(budget)&&budget.canRun();
         return current==owner&&current!=null&&current.valid()&&current.hasRuns();
     }
     String runLimitMessage(Object owner){
-        int limit=current!=null&&current==owner?current.runLimit:MAX_RUNS;
-        return limit==0?"任务已失效":"任务已失效或已用完 "+limit+" 次运行机会";
+        if(owner instanceof TaskBudget budget&&StudioFunctions.valid(budget))return budget.runDenial();
+        return current!=null&&current==owner?current.budget.runDenial():"任务已失效";
     }
     void startedUiRun(Object owner){
-        if(owner instanceof StudioFunctions.RunBudget budget){budget.started();return;}
-        current.runs++;current.ownRun=runner.runToken();current.progressed=true;
+        if(owner instanceof TaskBudget budget){budget.startedRun();return;}
+        current.budget.startedRun();current.ownRun=runner.runToken();current.progressed=true;
     }
     boolean prepareUiEdit(Project next){
         if(current==null)return a.backup();
@@ -169,10 +167,10 @@ final class StudioOperator {
         if(android.os.Build.VERSION.SDK_INT>=36)StudioFunctions.revoke();
         Session session=new Session(prompt,grant,planner);
         current=session;
+        int minutes=session.limits.get(MINUTES);
+        if(minutes>0)main.postDelayed(()->session.finish("已到 "+minutes+" 分钟上限，已保留当前进度",false),session,minutes*60000L);
         if(planner==null){session.progress("外部 AI 已连接");assistant.codex.refreshAccess();}
         else{
-            int minutes=session.limits.get(MINUTES);
-            if(minutes>0)main.postDelayed(()->session.finish("已到 "+minutes+" 分钟上限，已保留当前进度",false),session,minutes*60000L);
             assistant.codex.started(prompt);
             session.start(image);
         }
@@ -319,14 +317,11 @@ final class StudioOperator {
         String question;
         final AgentLimits limits;
         final OperatorContext memory;
-        final int runLimit;
-        boolean hasRuns(){return runLimit==0||runs<runLimit;}
+        final TaskBudget budget;
+        boolean hasRuns(){return budget.canRun();}
         android.app.AlertDialog confirmation;
         boolean quota;
         boolean progressed;
-        boolean gestureDown;
-        Object gestureRun;
-        long gestureTime;
         Project expected;
         String expectedInput;
         int expectedFps;
@@ -339,7 +334,6 @@ final class StudioOperator {
         LocalBridge.Reply reply;
         Thread worker;
         boolean leftForeground;
-        int count,runs,bad;
         Object ownRun;
         Bitmap initialFrame;
         final TaskChanges changes=new TaskChanges();
@@ -348,7 +342,7 @@ final class StudioOperator {
         Session(String prompt,Grant grant,Planner planner){
             this.prompt=prompt;this.grant=grant;this.planner=planner;
             limits=planner instanceof ChatPlanner chat?chat.limits:new AgentLimits(a);
-            runLimit=planner==null?MAX_RUNS:limits.get(RUNS);
+            budget=new TaskBudget(limits);
             memory=new OperatorContext(limits.get(REPEATS));
             dialogue.put(obj("user",prompt));
             actions=new StudioActions(a,ui,runner,grant.library());
@@ -365,6 +359,7 @@ final class StudioOperator {
         }
         boolean valid(){
             if(current!=this)return false;
+            if(budget.expired()){finish("已到任务时长上限",false);return false;}
             if(planner==null&&(!a.foreground()||reply!=null&&!reply.active())){
                 finish("外部连接已关闭",false);return false;
             }
@@ -390,7 +385,7 @@ final class StudioOperator {
             reread.removeAll(paths);
             if(!expectedInput.equals(a.standardInput()))paths.add("标准输入");
             if(expectedFps!=a.ratePreference())paths.add("帧率");
-            memory.invalidate();
+            memory.invalidate();budget.changed();
             initialFrame=null;
             before=capture(latest);
             actions.backed=actions.changed=false;
@@ -408,7 +403,7 @@ final class StudioOperator {
             ModelProvider.Stage stage=planner instanceof ChatPlanner chat?chat.stage:null;
             if(worker!=null&&stage!=null&&a.foreground()
                     &&a.projectName().equals(expected.name)){
-                phase=sent!=revision?"已收到补充，等待本次回复结束":"第 "+count+" 步 · "+AiTransfer.label(stage);
+                phase=sent!=revision?"已收到补充，等待本次回复结束":"第 "+budget.steps()+" 步 · "+AiTransfer.label(stage);
             }
             String status=phase+" · "+AiTransfer.duration(SystemClock.elapsedRealtime()-startTime);
             panel.progress(status);
@@ -429,7 +424,7 @@ final class StudioOperator {
             main.removeCallbacksAndMessages(this);
             if(worker!=null)worker.interrupt();
             if(confirmation!=null)confirmation.dismiss();
-            cancelGesture();
+            runner.cancelGesture(this);
             String stats="";
             boolean interrupted=!ok&&progressed;
             if(planner!=null){
@@ -441,7 +436,7 @@ final class StudioOperator {
                 }else if(ok)planner.completed(instructions(),message,dialogue);
             }
             if(!ok&&ownRun!=null&&runner.runToken()==ownRun)a.stop();
-            if(reply!=null&&reply.active())reply.json(obj("status",ok?"ok":"error","message",message));
+            if(reply!=null&&reply.active())reply.json(obj("status",ok?"ok":"error","message",message,"taskBudget",budget.state()));
             reply=null;
             if(actions.changed){
                 undo=before;after=new Snapshot(expected,a.activePath(),expectedInput,expectedFps);
@@ -452,7 +447,8 @@ final class StudioOperator {
         }
         void ask(Bitmap image){
             if(!valid())return;
-            if(limits.reached(STEPS,count)){finish("已到 "+count+" 次模型请求上限，已保留进度",false);return;}
+            String reason=budget.beginStep();
+            if(reason!=null){finish(reason+"，已保留进度",false);return;}
             if(image!=null){
                 if(limits.reached(IMAGES,imageCount)){finish("本轮已发送 "+imageCount+" 张图片，已保留进度",false);return;}
                 imageCount++;
@@ -460,11 +456,11 @@ final class StudioOperator {
             observeChanges();
             if(planner instanceof ChatPlanner chat)chat.scope=expected.key();
             sent=revision;
-            progress("第 "+(++count)+" 步 · 正在思考");
+            progress("第 "+budget.steps()+" 步 · 正在思考");
             JSONObject packet=obj("task",prompt,"updates",new JSONArray(updates),"answeredUpdates",answered,"manualChanges",new JSONArray(manual),
                 "frameAvailable",initialFrame!=null||ui.graphics&&!ui.collapsed&&runner.hasFrame(),"imageAttached",image!=null,
-                "state",actions.state(),"remaining",limits.get(STEPS)==0?null:limits.get(STEPS)-count+1,
-                "runsRemaining",runLimit==0?null:runLimit-runs,"steps",memory.packet());
+                "state",actions.state(),"remaining",limits.get(STEPS)==0?null:limits.get(STEPS)-budget.steps()+1,
+                "runsRemaining",budget.runsRemaining(),"taskBudget",budget.state(),"steps",memory.packet());
             if(leftForeground){
                 leftForeground=false;
                 try{packet.put("lifecycle",obj("state","resumed","message",
@@ -496,7 +492,10 @@ final class StudioOperator {
         void command(String raw){
             if(!valid())return;
             lastCommand=null;
-            if(planner==null&&++count>100){finish("任务已到操作上限",false);return;}
+            if(planner==null){
+                String reason=budget.beginStep();
+                if(reason!=null){finish(reason,false);return;}
+            }
             JSONObject c;
             try{c=StudioActions.parse(raw);}
             catch(Exception invalid){
@@ -516,12 +515,14 @@ final class StudioOperator {
                     String update=clip(c.optString("message").strip(),12000);
                     assistant.codex.reply(update);
                     if(responding&&!update.isEmpty())dialogue.put(obj("assistant",update));
-                    assistant.codex.step(count+"   "+detail);
+                    assistant.codex.step(budget.steps()+"   "+detail);
                 }
             }
-            progress("第 "+count+" 步 · "+label(op));
+            progress("第 "+budget.steps()+" 步 · "+label(op));
             try{
                 if(planner==null&&StudioActions.internalOnly(c))throw new IOException("仅限内置 Agent");
+                if(planner==null&&op.equals("run")&&c.has("x"))
+                    throw new IOException("请先单独 run，在 status 确认视口可见后用 tap 试玩");
                 String warning=actions.confirmation(c);
                 if(grant.manual()&&warning!=null){confirm(c,warning);return;}
                 if(op.equals("ui_list")&&a.controls.focusedWindow()==null){
@@ -567,7 +568,7 @@ final class StudioOperator {
                 switch(op){
                     case "ask_user" -> {
                         if(planner==null)throw new IOException("仅内置 Agent 可提问");
-                        if(limits.reached(STEPS,count))throw new IOException("已到任务步数上限");
+                        if(limits.reached(STEPS,budget.steps()))throw new IOException("已到任务步数上限");
                         String text=clip(c.optString("message").strip(),2000);
                         if(text.isEmpty())throw new IOException("请提供问题");
                         var choices=new LinkedHashSet<String>();
@@ -669,10 +670,10 @@ final class StudioOperator {
             deliver(op,result,null);
         }
         void startRun(JSONObject c)throws IOException{
-            if(!hasRuns())throw new IOException("已用完 "+runLimit+" 次运行机会");
+            if(!hasRuns())throw new IOException(budget.runDenial());
             if(assistant.busy())throw new IOException("账号或请求正忙");
             initialFrame=null;
-            a.runForOperator();ownRun=runner.runToken();runs++;progressed=true;
+            a.runForOperator();ownRun=runner.runToken();budget.startedRun();progressed=true;
             if(planner==null)deliver(c.optString("action"),obj("startedBuild",true),null);
             else waitForRun(c,0);
         }
@@ -752,42 +753,30 @@ final class StudioOperator {
             if(c.optInt("capture",1)==0)complete.accept(null);
             else a.currentFrame(complete);
         }
-        void cancelGesture(){
-            if(gestureDown&&gestureRun==runner.runToken())runner.previewTouch(MotionEvent.ACTION_CANCEL,0,0,gestureTime);
-            gestureDown=false;
-        }
         void gesture(JSONObject c,Consumer<Boolean> done){
-            int x=c.optInt("x"),y=c.optInt("y");
-            long down=SystemClock.uptimeMillis();
-            if(!runner.previewTouch(MotionEvent.ACTION_DOWN,x,y,down)){done.accept(false);return;}
-            gestureDown=true;gestureRun=runner.runToken();gestureTime=down;
-            int frames=c.has("endX")?12:1;
-            int duration=c.optInt("durationMs",frames==1?75:288);
-            for(int i=1;i<=frames;i++){
-                int frame=i;
-                later(()->{
-                    if(!gestureDown)return;
-                    if(gestureRun!=runner.runToken()){gestureDown=false;done.accept(false);return;}
-                    int px=x+(c.optInt("endX",x)-x)*frame/frames,py=y+(c.optInt("endY",y)-y)*frame/frames;
-                    boolean sent=runner.previewTouch(frame==frames?MotionEvent.ACTION_UP:MotionEvent.ACTION_MOVE,px,py,down);
-                    if(frame==frames){gestureDown=false;done.accept(sent);}
-                },frame*duration/frames);
-            }
+            runner.gesture(this,c,()->current==this&&!budget.expired()&&(reply==null||reply.active())
+                    &&a.projectName().equals(expected.name),sent->advance(()->done.accept(sent)));
         }
         void failed(String op,String why){
             if(!valid())return;
             if(planner!=null)assistant.codex.step(clip(why,160));
-            if(planner!=null&&limits.reached(ERRORS,++bad)){finish("连续 "+bad+" 次指令失败 · "+clip(why,160),false);return;}
+            String reason=budget.failed();
+            if(reason!=null){finish(reason+" · "+clip(why,160),false);return;}
             deliver(op,obj("status","error","error",clip(why,300)),null);
         }
         void deliver(String op,JSONObject result,Bitmap image){
             if(!valid())return;
-            if(!result.has("error"))bad=0;
             if(planner==null){
+                if(!result.has("error")){
+                    String reason=budget.externalResult(op,lastCommand,result,a.building());
+                    if(reason!=null){finish(reason,false);return;}
+                }
+                try{result.put("taskBudget",budget.state());}catch(JSONException impossible){throw new IllegalStateException(impossible);}
                 var pending=reply;reply=null;
                 if(pending!=null&&pending.active())pending.json(result);
-                progress("外部 AI · "+count+" · "+label(op));return;
+                progress("外部 AI · "+budget.steps()+" · "+label(op));return;
             }
+            if(!result.has("error"))budget.succeeded();
             if(op.equals("run")||op.equals("play")){
                 JSONObject out=result.optJSONObject("result");
                 if(out==null)out=result;

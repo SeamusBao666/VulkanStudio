@@ -4,17 +4,27 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <mutex>
+#include <unordered_map>
 using namespace spatialpack;
 
 // One volume, one foreground event and one Android Activity, in either order.
 static std::atomic<AppFormId> foreground, destroyed;
 static std::atomic<bool> hasForeground, hasDestroyed;
+static std::mutex sizeLock;
+static std::unordered_map<AppFormId, int> depths;
 
 static bool ring(const StudioSpatialContext* host, Session* session) {
     auto* scene = session->getAppScene();
     const float factor = MeasureUtility::getPixelToMeterFactor();
     if (!scene || !(factor > 0)) return false;
     hasForeground = hasDestroyed = false;
+    { std::lock_guard<std::mutex> lock(sizeLock); depths.clear(); }
+    WindowContainer::setOnResizeCallback([](AppFormId id, int w, int h, int d){
+        if (w <= 0 || h <= 0 || d <= 0) return;
+        std::lock_guard<std::mutex> lock(sizeLock);
+        depths[id] = d;
+    });
     WindowContainer::setOnForegroundCallback([](AppFormId id){ foreground = id; hasForeground = true; });
     WindowContainer::setOnDestroyCallback([](AppFormId id){ destroyed = id; hasDestroyed = true; });
     const int side = int(.50f / factor);
@@ -22,14 +32,14 @@ static bool ring(const StudioSpatialContext* host, Session* session) {
     WindowContainerCreateArgs args;
     args.setAndroidApplicationContext(host->application).setActivityClass(host->activity_class)
         .setName("Hello ECS").setStyle(WindowContainerStyle::VOLUMETRIC)
-        .setSize(size).setMinSize(size).setMaxSize(size);
+        .setSize(size);
     auto* volume = scene->create(args);
     auto* env = host->env;
     jobject activity = nullptr;
     SceneEntity entity;
     AppFormId id{};
     bool bound = false, ok = volume != nullptr;
-    int frames = 0;
+    int frames = 0, depth = side;
     using Clock = std::chrono::steady_clock;
     auto start = Clock::now();
     while (ok && !host->stop_requested()) {
@@ -59,11 +69,26 @@ static bool ring(const StudioSpatialContext* host, Session* session) {
                 ok = volume->containsEntity(entity);
             } else ok = false;
         }
+        if (bound && identified && !closed) {
+            // Consume early and subsequent resizes on the scene thread, in the volume's local +Z direction.
+            int next = depth;
+            {
+                std::lock_guard<std::mutex> lock(sizeLock);
+                auto it = depths.find(id);
+                if (it != depths.end()) { next = it->second; depths.erase(it); }
+            }
+            if (!frames || depth != next) {
+                depth = next;
+                entity.getOrAddTransformComponent().setPosition({0, 0, .5f * depth * factor});
+            }
+        }
         if (session->endFrame() != SpatialResult::SUCCESS) ok = false;
         if (closed) break;
         if (ok && bound && ++frames == 2) printf("ECS ring presented id=%llu\n", (unsigned long long)id);
         if (!bound && Clock::now() - start > std::chrono::seconds(15)) ok = false;
     }
+    WindowContainer::setOnResizeCallback(nullptr);
+    { std::lock_guard<std::mutex> lock(sizeLock); depths.clear(); }
     WindowContainer::setOnForegroundCallback(nullptr);
     WindowContainer::setOnDestroyCallback(nullptr);
     if (bound) AppForm::unbindEntity(activity);

@@ -27,7 +27,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 public final class StudioAiChecks extends Instrumentation {
     private String runtime;
     private boolean chat,preview,slowChat,speechOnly,editorOnly,capabilitiesOnly,confirmationOnly,operatorOnly;
-    private boolean viewportOnly,exercise,glbOnly,largeOnly,treeOnly,windowOnly,framesOnly,layoutOnly,audioOnly;
+    private boolean settingsOnly,viewportOnly,exercise,glbOnly,largeOnly,treeOnly,windowOnly,framesOnly,layoutOnly,audioOnly;
     private int largeMiB,wifiPort;
     private boolean providers,functions,localMcp,idleMcp,taskMcp,nativeWifi,adbPair,autoAdb,phoneWifi,sdkHeaders,gltfSdk;
     private String xrExercise,spatialExercise,upgrade;
@@ -37,7 +37,7 @@ public final class StudioAiChecks extends Instrumentation {
         if(mode!=null&&mode.startsWith("runtime-"))runtime=mode;
         gltfSdk="gltf-sdk".equals(mode);
         if(mode!=null&&Set.of("spatial","spatial-single","spatial-double","spatial-close","spatial-sdk","spatial-ui","spatial-xr",
-            "spatial-console","spatial-mixed","spatial-vr","spatial-fallback","spatial-phone","spatial-phone-loader").contains(mode))spatialExercise=mode;
+            "spatial-console","spatial-mixed","spatial-vr","spatial-fallback","spatial-phone","spatial-phone-loader","spatial-centers").contains(mode))spatialExercise=mode;
         if(mode!=null && Set.of("xr-sdk","vr-switch","vr-playback","vr-rate","vr-fps","vr-panel","glb-pinch","xr-stick","xr-unavailable","vr-only",
                 "vr-plain","vr-events","xr","xr-flat","xr-edit").contains(mode))xrExercise=mode;
         confirmationOnly="confirmation".equals(mode);
@@ -63,6 +63,7 @@ public final class StudioAiChecks extends Instrumentation {
         largeMiB="large512".equals(mode)?512:24;
         largeOnly="large".equals(mode)||"large512".equals(mode);
         treeOnly=largeOnly||"tree".equals(mode);
+        settingsOnly="common-settings".equals(mode);
         viewportOnly="viewport".equals(mode);
         windowOnly="window".equals(mode);
         framesOnly="frames".equals(mode);
@@ -271,6 +272,11 @@ public final class StudioAiChecks extends Instrumentation {
         Bundle status=new Bundle();
         try{
             Context ctx=getTargetContext();
+            if(settingsOnly){
+                new CommonSettingsChecks(this).run(ctx);
+                status.putString("settings","PASS · task counters, general settings, navigation, rotation");
+                finish(Activity.RESULT_OK,status);return;
+            }
             if(viewportOnly){
                 new ViewportChecks(this).run(ctx);
                 status.putString("viewport","PASS · native events, rotation, IME, fullscreen, PixelCopy and display");
@@ -658,7 +664,7 @@ public final class StudioAiChecks extends Instrumentation {
     }
     // A live Vulkan viewport can keep the main queue busy indefinitely on software GPUs.
     // Synchronize with a traversal instead of waiting for an empty message queue.
-    private void waitForUiFrame()throws Exception{
+    void waitForUiFrame()throws Exception{
         if(!operatorOnly){waitForIdleSync();return;}
         var done=new java.util.concurrent.CountDownLatch(1);
         var main=new android.os.Handler(android.os.Looper.getMainLooper());
@@ -857,13 +863,10 @@ public final class StudioAiChecks extends Instrumentation {
                 }
             }else{
                 // A horizontal drag on the cyan track must reach the Vulkan program.
-                long down=android.os.SystemClock.uptimeMillis();
-                runOnMainSync(()->{
-                    check(runner.previewTouch(0,500,290,down),"yaw down");
-                    check(runner.previewTouch(2,640,290,down),"yaw drag");
-                });
-                Thread.sleep(200);
-                runOnMainSync(()->check(runner.previewTouch(1,640,290,down),"yaw up"));
+                var drag=new ArrayBlockingQueue<Boolean>(1);
+                runOnMainSync(()->runner.gesture(this,Protocol.obj("x",500,"y",290,"endX",640,"endY",290,
+                    "durationMs",200),()->true,drag::offer));
+                check(Boolean.TRUE.equals(drag.poll(2,TimeUnit.SECONDS)),"yaw drag");
             }
             Thread.sleep(3200);
             String log=ui.console.getText().toString();
@@ -1039,17 +1042,45 @@ public final class StudioAiChecks extends Instrumentation {
             #include "gallery.hpp"
             int main(){
                 using namespace gallery;
-                Vector3f c{%s}, target{0,0,0};
-                if (std::abs(c.y)<.1f || std::abs(c.z)<.05f) return 2;
-                for(float x : {0.f, .663225f, -1.2f}) for(float y : {0.f, .436332f, 1.570796f, -2.1f}){
-                    float sx=std::sin(x/2), cx=std::cos(x/2), sy=std::sin(y/2), cy=std::cos(y/2);
-                    Quaternionf q; q.x=cy*sx; q.y=sy*cx; q.z=-sy*sx; q.w=cy*cx;
-                    auto t=centeredPosition(target,c,.23f,q);
-                    float h=c.y*std::cos(x)-c.z*std::sin(x), z=c.y*std::sin(x)+c.z*std::cos(x);
-                    if (std::abs(t.x+.23f*(c.x*std::cos(y)+z*std::sin(y)))>1e-6f ||
-                        std::abs(t.y+.23f*h)>1e-6f ||
-                        std::abs(t.z+.23f*(z*std::cos(y)-c.x*std::sin(y)))>1e-6f) return 3;
+                Vector3f c{%s};
+                constexpr float factor=.001f;
+                Placement first{volumeCenter(520,factor),true}, second=first;
+                Placement stage{{.55f,1.45f,-1.8f},false};
+                // Early resize, unrelated ID, coalescing, invalid size, non-cubic volume.
+                resizeVolume(11,600,700,300);
+                resizeVolume(22,500,450,840);
+                resizeVolume(11,630,320,400);
+                resizeVolume(11,630,320,0);
+                if (!events.empty()) return 4;
+                notify(11,Event::Foreground);
+                first.applyResize(11,factor);
+                second.applyResize(22,factor);
+                if (std::abs(first.position.z-.2f)>1e-6f || std::abs(second.position.z-.42f)>1e-6f) return 5;
+                resizeVolume(33,600,300,500);
+                stage.applyResize(33,factor);
+                if (stage.position.z!=-1.8f) return 6;
+                resizeVolume(22,300,300,100);
+                notify(22,Event::Destroyed);
+                second.applyResize(22,factor);
+                if (std::abs(second.position.z-.42f)>1e-6f) return 7;
+                for (int depth : {400,760,350,350}) {
+                    resizeVolume(11,560,380,depth);
+                    first.applyResize(11,factor);
+                    Vector3f target=first.position;
+                    if (target.x || target.y || std::abs(target.z-depth*.0005f)>1e-6f) return 8;
+                    if (std::abs(c.y)<.1f || std::abs(c.z)<.05f) return 2;
+                    for(float x : {0.f, .663225f, -1.2f}) for(float y : {0.f, .436332f, 1.570796f, -2.1f}){
+                        float sx=std::sin(x/2), cx=std::cos(x/2), sy=std::sin(y/2), cy=std::cos(y/2);
+                        Quaternionf q; q.x=cy*sx; q.y=sy*cx; q.z=-sy*sx; q.w=cy*cx;
+                        auto t=centeredPosition(target,c,.23f,q);
+                        float h=c.y*std::cos(x)-c.z*std::sin(x), z=c.y*std::sin(x)+c.z*std::cos(x);
+                        if (std::abs(t.x+.23f*(c.x*std::cos(y)+z*std::sin(y)))>1e-6f ||
+                            std::abs(t.y+.23f*h)>1e-6f ||
+                            std::abs(t.z-depth*.0005f+.23f*(z*std::cos(y)-c.x*std::sin(y)))>1e-6f) return 3;
+                    }
                 }
+                clearEvents();
+                if (!pendingSizes.empty() || !events.empty()) return 9;
                 puts("Dawn pivot OK");
             }
             """.formatted(String.join(",",center)));
@@ -1058,10 +1089,10 @@ public final class StudioAiChecks extends Instrumentation {
         awaitUi(()->!runner.active(),"volume pivot");
         String log=ui.console.getText().toString();
         check(log.contains("Dawn pivot OK")&&results.element().optInt("exitCode",-1)==0,log);
-        var status=new Bundle();status.putString("pivot","Dawn "+Arrays.toString(center)+" centered at 12 rotations");
+        var status=new Bundle();status.putString("pivot","Dawn "+Arrays.toString(center)+" centered at 12 rotations × 4 depth events, two volumes and Stage isolated");
         sendStatus(1,status);
     }
-    private void verifySpatialPhone(Context ctx,boolean loaderOnly)throws Exception{
+    private void verifySpatialPhone(Context ctx,boolean loaderOnly,boolean independent)throws Exception{
         check(Set.of("dev.vklab.lab","dev.vklab.lab.spatial").contains(ctx.getPackageName())&&
             "x86_64".equals(android.os.Build.SUPPORTED_ABIS[0])&&android.os.Build.MODEL.contains("sdk_gphone"),
             "use a disposable phone AVD");
@@ -1099,27 +1130,45 @@ public final class StudioAiChecks extends Instrumentation {
                 check(log.contains("returned 0, pending JNI exception=0")&&results.element().optInt("exitCode",-1)==0,log);
                 return;
             }
-            runOnMainSync(()->original[0]=a.current().copy());
+            if(!independent)runOnMainSync(()->original[0]=a.current().copy());
             verifyVolumePivot(ctx,runner,ui);
+            if(independent){
+                var ring=new Project("ECS ring","cpp",Map.of("main.cpp",Project.asset(getContext(),"volume.cpp"))).check();
+                var result=new ArrayBlockingQueue<JSONObject>(1);
+                runOnMainSync(()->{ui.console.setText("");runner.start(ring,"",result::offer);});
+                awaitUi(()->!runner.active()&&!result.isEmpty(),"standalone ring");
+                String log=ui.console.getText().toString();
+                check(log.contains("Spatial unavailable, skipping volume")&&result.element().optInt("exitCode",-1)==0,log);
+                Bundle status=new Bundle();status.putString("ring","PASS · standalone compile, link and fallback");sendStatus(1,status);
+            }
             int tested=0;
             for(String row:Project.asset(ctx,"examples.tsv").split("\n")){
                 String[] cols=row.split("\t");
                 String id=cols[1];
                 if(!id.startsWith("spatial"))continue;
                 Project p=Project.sample(ctx,"ondevice/"+id,cols[0]).check();
-                runOnMainSync(()->{a.loadDraft(p);a.runCurrent();});
-                clickButton("信任并运行");
-                awaitUi(()->(!runner.active()&&a.report().has("exitCode"))||
+                var results=new ArrayBlockingQueue<JSONObject>(1);
+                if(independent){
+                    // Run untouched bundled sources in the test runner. Leave the user's draft and permissions alone.
+                    runOnMainSync(()->{
+                        a.codePage();ui.setCollapsed(false);ui.console.setText("");
+                        runner.start(p,"",results::offer);
+                    });
+                }else{
+                    runOnMainSync(()->{a.loadDraft(p);a.runCurrent();});
+                    clickButton("信任并运行");
+                }
+                awaitUi(()->(!runner.active()&&(independent?!results.isEmpty():a.report().has("exitCode")))||
                     ui.console.getText().toString().contains("vkQueuePresentKHR=0"),id+" launch");
                 String log=ui.console.getText().toString();
                 Bundle progress=new Bundle();progress.putString(id,log);sendStatus(1,progress);
                 check(log.contains("LLD exit=0")&&!log.contains("Spatial session started"),log);
                 if(id.equals("spatial")){
-                    check(!runner.active()&&a.report().optInt("exitCode",-1)==0&&
+                    check(!runner.active()&&(independent?results.element():a.report()).optInt("exitCode",-1)==0&&
                         log.contains("isolated uid=")&&log.contains("已跳过空间容器"),log);
                 }else{
                     check(log.contains("Spatial unavailable. Vulkan continues.")&&log.contains("vkQueuePresentKHR=0"),log);
-                    if(id.equals("spatial_xr")){
+                    if(!independent&&id.equals("spatial_xr")){
                         runOnMainSync(ui.vr::performClick);
                         press("知道了");
                     }
@@ -1143,7 +1192,9 @@ public final class StudioAiChecks extends Instrumentation {
 
     private void verifySpatial(Context ctx, String mode)throws Exception{
         check(!new ChatGptAuth(ctx).signedIn(),"requires signed-out test device");
-        if(mode.startsWith("spatial-phone")){verifySpatialPhone(ctx,mode.equals("spatial-phone-loader"));return;}
+        if(mode.startsWith("spatial-phone")||mode.equals("spatial-centers")){
+            verifySpatialPhone(ctx,mode.equals("spatial-phone-loader"),mode.equals("spatial-centers"));return;
+        }
         if(mode.equals("spatial-ui")||mode.equals("spatial-xr")){verifyGalleryGraphics(ctx,mode.equals("spatial-xr"));return;}
         if(Set.of("spatial-console","spatial-mixed","spatial-vr","spatial-fallback").contains(mode)){
             verifySpatialContext(ctx,mode);
@@ -2099,7 +2150,7 @@ public final class StudioAiChecks extends Instrumentation {
             check(ui.bar.getHeight()==ui.dp(42)&&((TextView)field(ui,"rate")).getHeight()==ui.dp(38),
                 "compact toolbar and FPS hit area");
             int saved=ui.dp(54)-ui.bar.getHeight();
-            int baseline=Math.round((ui.body.getHeight()-saved)*.415f)-ui.projectRow.getHeight();
+            int baseline=Math.round((ui.body.getHeight()-saved-ui.dp(58)+ui.tools.getHeight())*.415f)-ui.projectRow.getHeight();
             int target=Math.round(ui.viewport.getWidth()*9f/16);
             check(Math.abs(ui.viewport.getHeight()-Math.max(baseline,Math.min(target,baseline+saved)))<=1,
                 "portrait viewport budget");
@@ -2125,7 +2176,7 @@ public final class StudioAiChecks extends Instrumentation {
             press("展开视窗");
             check(ui.onPage(StudioUi.Page.AI)&&ui.viewport.isShown(),"manual expand left chat");
             var tabs=(LinearLayout)field(panel,"routes");
-            check(tabs.getChildCount()==5,"AI routes, approval and speech");
+            check(tabs.getChildCount()==6,"AI routes, common settings, approval and speech");
             for(int i=0;i<tabs.getChildCount();i++){
                 var button=(TextView)tabs.getChildAt(i);
                 check(button.getLineCount()==1&&button.getLayout().getEllipsisCount(0)==0&&button.getHeight()>=ui.dp(35),
@@ -2597,7 +2648,7 @@ public final class StudioAiChecks extends Instrumentation {
     private void verifyAgentLimits(StudioActivity a,StudioOperator.Grant grant)throws Exception{
         var approval=a.approvalMode();
         for(String preset:List.of("全部不限","恢复默认")){
-            var labels=List.of("更多选项","Agent 任务限制",preset,"保存限制");
+            var labels=List.of("AI","通用设置",preset,"保存限制");
             var step=new java.util.concurrent.atomic.AtomicInteger();
             var error=new java.util.concurrent.atomic.AtomicReference<String>();
             runOnMainSync(()->a.operator.begin("将 Agent 任务限制改成"+preset,grant,(packet,frame)->{
@@ -2610,7 +2661,7 @@ public final class StudioAiChecks extends Instrumentation {
                 String label=labels.get(n/2);
                 for(int i=0;controls!=null&&i<controls.length();i++){
                     var item=controls.getJSONObject(i);
-                    if(item.optString("action").equals("ui_click")&&item.optString("label").startsWith(label))
+                    if(item.optString("action").equals("ui_click")&&item.optString("label").equals(label))
                         return Protocol.obj("action","ui_click","target",item.getString("target")).toString();
                 }
                 error.set("missing "+label+" in "+result);

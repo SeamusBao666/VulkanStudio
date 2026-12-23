@@ -29,4 +29,19 @@
     <string name="diff_added">+%1$d</string>
     <string name="diff_removed">−%1$d</string>
     <string name="diff_position">%1$d / %2$d</string>
+    <string name="nav_projects">工程</string>
+    <string name="nav_samples">示例</string>
+    <string name="nav_code">代码</string>
+    <string name="ai_general">通用设置</string>
+    <string name="ai_general_short">设置</string>
+    <string name="ai_general_title">AI 通用设置</string>
+    <string name="ai_limits_shared">任务限制</string>
+    <string name="ai_limits_note">内置 Agent、MCP 和 AppFunctions 共用。每个任务或调用方单独计数，保存后从下次任务或新授权生效。不限可能增加费用。审批和授权单独管理。</string>
+    <string name="ai_limits_steps">内置按模型请求计步，MCP 按操作指令计步，AppFunctions 按调用计步。</string>
+    <string name="ai_limits_internal">仅内置 Agent</string>
+    <string name="ai_limits_unlimited">全部不限</string>
+    <string name="ai_limits_restore">恢复默认</string>
+    <string name="ai_limits_option">%1$s　▾</string>
+    <string name="ai_limits_save">保存限制</string>
+    <string name="ai_limits_saved">已保存，下次任务或新授权生效</string>
 </resources>

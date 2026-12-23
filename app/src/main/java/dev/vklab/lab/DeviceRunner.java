@@ -115,19 +115,100 @@ final class DeviceRunner implements SurfaceHolder.Callback {
     Object runToken(){return current;}
     boolean active() { return current != null; }
     boolean running() { return current!=null && current.started; }
-    // Restrict synthetic input to this task's own Vulkan surface.
-    boolean previewTouch(int action,int x,int y,long down){
-        if(!running()||!current.graphics||screen==null||!screen.isShown()||screen.getWidth()<1||screen.getHeight()<1)return false;
-        MotionEvent event=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,
-            x*(screen.getWidth()-1)/1000f,y*(screen.getHeight()-1)/1000f,0);
-        try{
-            event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
-            if(action==MotionEvent.ACTION_DOWN){
-                if(current.pointers.active())return false;
-                current.syntheticDown=down;
-            }else if(current.syntheticDown!=down)return false;
-            return current.motion(screen,event,true);
-        }finally{event.recycle();}
+    // Synthetic events go straight to the current project's touch encoder. They never enter the Android window.
+    private Gesture gesture;
+    void gesture(Object owner,JSONObject command,java.util.function.BooleanSupplier valid,Consumer<Boolean> done){
+        refreshViewport();
+        if(!running()||!current.graphics||inXr()||screen==null||!host.foreground()||!screen.hasWindowFocus()
+                ||!screen.isShown()||screen.getWidth()<1||screen.getHeight()<1||current.pointers.active()
+                ||gesture!=null||!valid.getAsBoolean()){
+            done.accept(false);return;
+        }
+        gesture=new Gesture(owner,command,valid,done);
+        gesture.start();
+    }
+    void cancelGesture(Object owner){
+        if(gesture!=null&&gesture.owner==owner)gesture.finish(false);
+    }
+    private final class Gesture implements Runnable {
+        final Task task=current;
+        final long down=SystemClock.uptimeMillis();
+        final Object owner;
+        final java.util.function.BooleanSupplier valid;
+        final Consumer<Boolean> done;
+        final int duration,count;
+        final boolean drag;
+        final MotionEvent.PointerProperties[] properties;
+        final MotionEvent.PointerCoords[] points;
+        final float[] startX,startY,endX,endY;
+        int held;
+
+        Gesture(Object owner,JSONObject c,java.util.function.BooleanSupplier valid,Consumer<Boolean> done){
+            this.owner=owner;this.valid=valid;this.done=done;
+            count=c.has("x2")?2:1;
+            drag=c.has("endX")||c.has("endX2");
+            duration=c.optInt("durationMs",drag?288:75);
+            properties=new MotionEvent.PointerProperties[count];
+            points=new MotionEvent.PointerCoords[count];
+            startX=new float[count];startY=new float[count];endX=new float[count];endY=new float[count];
+            for(int i=0;i<count;i++){
+                String suffix=i==0?"":"2";
+                var prop=properties[i]=new MotionEvent.PointerProperties();
+                prop.id=i;prop.toolType=MotionEvent.TOOL_TYPE_FINGER;
+                var point=points[i]=new MotionEvent.PointerCoords();
+                point.pressure=1;point.size=.1f;
+                int x=c.optInt("x"+suffix),y=c.optInt("y"+suffix);
+                float sx=(screen.getWidth()-1)/1000f,sy=(screen.getHeight()-1)/1000f;
+                point.x=startX[i]=x*sx;point.y=startY[i]=y*sy;
+                endX[i]=c.optInt("endX"+suffix,x)*sx;endY[i]=c.optInt("endY"+suffix,y)*sy;
+            }
+        }
+        boolean send(int action){
+            if(current!=task||screen==null)return false;
+            MotionEvent event=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,held,properties,points,
+                0,0,1,1,0,0,InputDevice.SOURCE_TOUCHSCREEN,0);
+            try{return task.motion(screen,event,true);}
+            finally{event.recycle();}
+        }
+        void start(){
+            held=1;
+            if(!send(MotionEvent.ACTION_DOWN)){finish(false);return;}
+            if(count==2){
+                held=2;
+                if(!send(MotionEvent.ACTION_POINTER_DOWN|(1<<MotionEvent.ACTION_POINTER_INDEX_SHIFT))){finish(false);return;}
+            }
+            main.postDelayed(this,Math.min(duration/2,20));
+        }
+        @Override public void run(){
+            if(gesture!=this)return;
+            if(current!=task||!task.pointers.active()||inXr()||!host.foreground()||!valid.getAsBoolean()){
+                finish(false);return;
+            }
+            long elapsed=SystemClock.uptimeMillis()-down;
+            if(drag){
+                float f=Math.min(1f,(float)elapsed/duration);
+                for(int i=0;i<count;i++){
+                    points[i].x=startX[i]+(endX[i]-startX[i])*f;
+                    points[i].y=startY[i]+(endY[i]-startY[i])*f;
+                }
+                if(!send(MotionEvent.ACTION_MOVE)){finish(false);return;}
+            }
+            if(elapsed<duration){main.postDelayed(this,Math.min(20,duration-elapsed));return;}
+            if(held==2){
+                points[1].pressure=0;
+                if(!send(MotionEvent.ACTION_POINTER_UP|(1<<MotionEvent.ACTION_POINTER_INDEX_SHIFT))){finish(false);return;}
+                held=1;
+            }
+            points[0].pressure=0;
+            finish(send(MotionEvent.ACTION_UP));
+        }
+        void finish(boolean sent){
+            if(gesture!=this)return;
+            gesture=null;
+            main.removeCallbacks(this);
+            if(!sent&&current==task&&task.pointers.active())send(MotionEvent.ACTION_CANCEL);
+            main.post(()->done.accept(sent));
+        }
     }
     private Visit visit;
     boolean inXr(){return visit!=null;}
@@ -634,12 +715,9 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             }
             return true;
         }
-        long syntheticDown=-1;
         boolean touch(View view,MotionEvent e){
-            if(e.getActionMasked()==MotionEvent.ACTION_DOWN){
-                if(syntheticDown>=0&&pointers.active())previewTouch(MotionEvent.ACTION_CANCEL,0,0,syntheticDown);
-                syntheticDown=-1;
-            }
+            // A real finger takes precedence, even in the middle of a two-finger drag.
+            if(e.getActionMasked()==MotionEvent.ACTION_DOWN&&gesture!=null)gesture.finish(false);
             return motion(view,e,true);
         }
         boolean motion(View view,MotionEvent e,boolean touch){

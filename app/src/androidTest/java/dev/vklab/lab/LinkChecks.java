@@ -95,10 +95,10 @@ final class LinkChecks {
         check(rejectedClick(stale),"target replay");
         functionUi(target(functionUi(null,false),"关于 Vulkan Studio"),false);
         functionUi(target(functionUi(null,false),"关闭"),false);
-        for(String label:java.util.List.of("更多选项","Agent 任务限制","同一查询结果","5 次","保存限制"))
+        for(String label:java.util.List.of("AI","通用设置","同一查询结果","5 次","保存限制"))
             functionUi(target(functionUi(null,false),label),false);
         check(new AgentLimits(a).get(AgentLimits.Option.REPEATS)==5&&a.approvalMode()==Approval.AUTO,"AppFunctions limits");
-        for(String label:java.util.List.of("更多选项","Agent 任务限制","恢复默认","保存限制"))
+        for(String label:java.util.List.of("AI","通用设置","恢复默认","保存限制"))
             functionUi(target(functionUi(null,false),label),false);
         check(new AgentLimits(a).get(AgentLimits.Option.REPEATS)==3,"AppFunctions restore limits");
         test.press("权限 · ");test.press("手动审批");test.press("完成");
@@ -109,7 +109,8 @@ final class LinkChecks {
         var controls=screen.getJSONArray("controls");
         for(int i=0;i<controls.length();i++){
             var item=controls.getJSONObject(i);
-            if("ui_click".equals(item.getString("action"))&&item.getString("label").startsWith(label))return item.getString("target");
+            if("ui_click".equals(item.getString("action"))&&
+                (label.equals("AI")?label.equals(item.getString("label")):item.getString("label").startsWith(label)))return item.getString("target");
         }
         throw new AssertionError("missing "+label+" in "+screen);
     }
@@ -688,10 +689,10 @@ final class LinkChecks {
             var old=click("更多选项");
             call("operate",old,true);
             click("运行前确认");click("每次都确认");click("确定");
-            click("更多选项");click("Agent 任务限制");click("全部不限");click("保存限制");
+            click("AI");click("通用设置");click("全部不限");click("保存限制");
             var unlimited=new AgentLimits(a);
             for(var option:AgentLimits.Option.values())check(unlimited.get(option)==0,"MCP limit "+option);
-            click("更多选项");click("Agent 任务限制");click("恢复默认");click("保存限制");
+            click("AI");click("通用设置");click("恢复默认");click("保存限制");
             var restored=new AgentLimits(a);
             for(var option:AgentLimits.Option.values())check(restored.get(option)==option.initial,"MCP default "+option);
             test.runOnMainSync(a::rates);click("30 FPS");
@@ -725,9 +726,9 @@ final class LinkChecks {
             check(call("operate",Protocol.obj("action","read","path","main.cpp"),false).getString("text").contains("/* mcp */"),"readback");
             lifecycle("ready",true,true);
             Object sessionOwner=field(a.operator,"current");
-            var runs=sessionOwner.getClass().getDeclaredField("runs");runs.setAccessible(true);
+            var budget=(TaskBudget)field(sessionOwner,"budget");
             test.runOnMainSync(()->{
-                try{runs.setInt(sessionOwner,5);}catch(Exception e){throw new AssertionError(e);}
+                for(int i=0;i<5;i++)budget.startedRun();
                 check(!a.operator.allowUiRun(sessionOwner),"UI budget bypass");
                 a.codePage();
             });

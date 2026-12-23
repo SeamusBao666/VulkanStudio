@@ -29,7 +29,7 @@ final class StudioActions {
         state、stat(path)、select(path,?line)、selection、undo、redo、mkdir(path)、move(path,to)、remove(path)、tree(target:expand/collapse)、stdin(text)、input、clear、fps(value:0/30/60/90/120)。
         projects(?offset)、open(name)需library。sample(sample,?name)。overwrite更新当前存档。restore恢复上一个工程、discard丢弃草稿、delete_saved(name)删除存档需library。手动审批时先由用户确认，自动审批仅按用户明确意图执行。
         tag(target:list/add/remove/rename/delete,?text,?to,?sample,?name)需library。text标签名，to新标签名，默认当前存档，可指定示例或存档。
-        tap(x,y,?endX,?endY,?durationMs)点击/拖动/长按运行窗口，坐标0至1000，左上0,0。run也可带手势，waitMs为200至5000。capabilities(?target:xr,?offset)。
+        tap(x,y,?endX,?endY,?durationMs,?x2,?y2,?endX2,?endY2)试玩当前平面视口，左上0,0，右下1000,1000。点按、长按或拖动，40至5000毫秒。第二指可同时按住或拖动。sent仅表示发出，用frame或log核对效果。内置run也可带手势，waitMs为200至5000。capabilities(?target:xr,?offset)。
         image(path)查看工程图片。audio(target:play/pause/seek/close,?path,?value)试听，首次播放指定路径，seek时间毫秒。
         handoff(target,?path,?format)最后交给用户并结束。import导入工程，asset导入资源到已有目录，replace替换指定资源，details详情，share分享，export保存。format为zip/json/vkstudio/log。vr打开VR，usage用量，about关于，device设备报告。不能声称用户已完成选择。
         """;
@@ -49,7 +49,7 @@ final class StudioActions {
         }
     }
 
-    private static final Set<String> NUMBERS=Set.of("offset","line","limit","value","waitMs","durationMs","capture","keep","x","y","endX","endY");
+    private static final Set<String> NUMBERS=Set.of("offset","line","limit","value","waitMs","durationMs","capture","keep","x","y","endX","endY","x2","y2","endX2","endY2");
     private static final Map<String,String> FIELDS=Map.ofEntries(
         Map.entry("state",""),
         Map.entry("ui_list",""),
@@ -104,8 +104,8 @@ final class StudioActions {
         Map.entry("remove","path"),
         Map.entry("stat","path"),
         Map.entry("move","path to"),
-        Map.entry("run","?waitMs ?x ?y ?endX ?endY ?durationMs ?keep ?capture"),
-        Map.entry("tap","x y ?endX ?endY ?durationMs"),
+        Map.entry("run","?waitMs ?x ?y ?endX ?endY ?durationMs ?x2 ?y2 ?endX2 ?endY2 ?keep ?capture"),
+        Map.entry("tap","x y ?endX ?endY ?durationMs ?x2 ?y2 ?endX2 ?endY2"),
         Map.entry("play","?message"),
         Map.entry("done","message"),
         Map.entry("ask_user","message ?option1 ?option2 ?option3"));
@@ -124,7 +124,8 @@ final class StudioActions {
             for(String field:FIELDS.get(name).split(" ")){
                 if(field.isEmpty())continue;
                 String key=field.replace("?","");
-                if(external&&(key.equals("then")||key.equals("format")))continue;
+                // MCP run starts the build asynchronously. It cannot sample or touch a future viewport.
+                if(external&&(name.equals("run")||key.equals("then")||key.equals("format")))continue;
                 if(!field.startsWith("?"))required.put(key);
                 putSchema(properties,key,obj("type",NUMBERS.contains(key)?"integer":"string"));
             }
@@ -168,9 +169,11 @@ final class StudioActions {
             keys.add(f.replace("?",""));
         }
         for(var i=c.keys();i.hasNext();)if(!keys.contains(i.next()))throw new IOException("多余参数");
-        if(c.has("x")!=c.has("y")||c.has("endX")!=c.has("endY")||c.has("endX")&&!c.has("x"))
+        if(c.has("x")!=c.has("y")||c.has("endX")!=c.has("endY")||c.has("endX")&&!c.has("x")
+                ||c.has("x2")!=c.has("y2")||c.has("x2")&&!c.has("x")||c.has("endX2")!=c.has("endY2")
+                ||c.has("endX2")&&!c.has("x2"))
             throw new IOException("坐标不完整");
-        for(String key:List.of("x","y","endX","endY"))
+        for(String key:List.of("x","y","endX","endY","x2","y2","endX2","endY2"))
             if(c.has(key)&&(c.getInt(key)<0||c.getInt(key)>1000))throw new IOException("坐标越界");
         if(c.optInt("waitMs",1000)<200||c.optInt("waitMs",1000)>5000)throw new IOException("waitMs 范围 200 到 5000");
         if(c.optInt("durationMs",100)<40||c.optInt("durationMs",100)>5000)throw new IOException("手势时长越界");

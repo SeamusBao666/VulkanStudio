@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <mutex>
 #include <functional>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 
@@ -26,22 +27,54 @@ struct Model {
 enum class Event { Foreground, Destroyed };
 std::mutex eventLock;
 std::vector<std::pair<AppFormId, Event>> events;
+// Resize can precede tryGetId or foreground. Coalesce by ID without changing lifecycle state.
+std::unordered_map<AppFormId, Int3> pendingSizes;
+void resizeVolume(AppFormId id, int width, int height, int depth) {
+    if (width <= 0 || height <= 0 || depth <= 0) return;
+    std::lock_guard<std::mutex> lock(eventLock);
+    pendingSizes[id] = {width, height, depth};
+}
 void notify(AppFormId id, Event e) {
     std::lock_guard<std::mutex> lock(eventLock);
+    if (e == Event::Destroyed) pendingSizes.erase(id);
     events.emplace_back(id, e);
 }
+void clearEvents() {
+    std::lock_guard<std::mutex> lock(eventLock);
+    pendingSizes.clear();
+    events.clear();
+}
+
+// Volume 原点在背面中心，沿局部 +Z 向用户移动实际深度的一半。Stage 使用自己的世界坐标。
+inline Vector3f volumeCenter(int depth, float factor) {
+    return {0, 0, .5f * depth * factor};
+}
+
+struct Placement {
+    Vector3f position;
+    bool volume;
+    void applyResize(AppFormId id, float factor) {
+        if (!volume) return;
+        std::lock_guard<std::mutex> lock(eventLock);
+        auto it = pendingSizes.find(id);
+        if (it == pendingSizes.end()) return;
+        position = volumeCenter(it->second.z, factor);
+        pendingSizes.erase(it);
+    }
+};
 
 struct Display {
     Model model;
     AppForm* window;
     std::function<void()> release;
-    Vector3f position;
+    Placement placement;
     Clock::time_point created = Clock::now();
     AppFormId id{};
     bool identified = false, bound = false;
     SceneEntity root;
     Vector3f center{};
     bool measured = false;
+
 };
 
 // GLB 的原点不一定在模型中间。让局部包围盒中心经过缩放和旋转后仍落在目标点。
@@ -61,7 +94,7 @@ using Displays = std::vector<Display>;
 template<class T>
 bool track(Displays& items, AppScene* scene, T* form, Model model, Vector3f position = {0,0,0}) {
     if (!form) return false;
-    items.push_back({model, form, [scene, form]{ scene->destroy(form); }, position});
+    items.push_back({model, form, [scene, form]{ scene->destroy(form); }, {position, std::is_same_v<T, WindowContainer>}});
     return true;
 }
 
@@ -90,7 +123,7 @@ bool show(AppScene* scene, Display& v, jobject activity) {
         return false;
     }
     auto transform = v.root.getOrAddTransformComponent();
-    transform.setPosition(v.position);
+    transform.setPosition(v.placement.position);
     transform.setScale({m.scale, m.scale, m.scale});
     AppForm::bindEntity(activity, v.root.getEntityUUID());
     v.bound = true;
@@ -106,6 +139,8 @@ bool show(AppScene* scene, Display& v, jobject activity) {
 bool render(const StudioSpatialContext* host, Session* session, Program& program) {
     auto* scene = session->getAppScene();
     if (!scene) { fprintf(stderr, "getAppScene failed\n"); return false; }
+    clearEvents();
+    WindowContainer::setOnResizeCallback(resizeVolume);
     WindowContainer::setOnForegroundCallback([](AppFormId id){ notify(id, Event::Foreground); });
     WindowContainer::setOnDestroyCallback([](AppFormId id){ notify(id, Event::Destroyed); });
     Displays volumes;
@@ -124,9 +159,9 @@ bool render(const StudioSpatialContext* host, Session* session, Program& program
             activities.erase(it);
         }
     };
-    // 52 cm cube. Keep the editor's default container untouched.
+    // Request an initial size only. The system supplies the actual depth via resize.
     const float factor = MeasureUtility::getPixelToMeterFactor();
-    bool ok = factor > 0;
+    bool ok = std::isfinite(factor) && factor > 0;
     if (!ok) fprintf(stderr, "Invalid pixel-to-meter factor\n");
     const int side = ok ? int(.52f / factor) : 0;
     Int3 size{side, side, side};
@@ -136,14 +171,14 @@ bool render(const StudioSpatialContext* host, Session* session, Program& program
         args.setAndroidApplicationContext(host->application)
             .setActivityClass(host->activity_class).setName(m.name)
             .setStyle(WindowContainerStyle::VOLUMETRIC)
-            .setSize(size).setMinSize(size).setMaxSize(size);
+            .setSize(size);
         auto* window = scene->create(args);
         if (!window) {
             fprintf(stderr, "AppScene::create failed: %s\n", m.name);
             ok = false;
             break;
         }
-        track(volumes, scene, window, m);
+        track(volumes, scene, window, m, volumeCenter(side, factor));
         printf("Spatial requested %s (%d px)\n", m.name, side);
     }
     auto start = Clock::now();
@@ -176,6 +211,7 @@ bool render(const StudioSpatialContext* host, Session* session, Program& program
                 continue;
             }
             ++alive;
+            if (v.identified) v.placement.applyResize(v.id, factor);
             if (!v.bound && v.identified && states.count(v.id) && activities.count(v.id)) {
                 if (!show(scene, v, activities.at(v.id))) { ok = false; break; }
             }
@@ -195,7 +231,7 @@ bool render(const StudioSpatialContext* host, Session* session, Program& program
                 auto q = Quaternionf::euler(v.model.tilt + program.pitch, yaw, 0);
                 auto transform = v.root.getOrAddTransformComponent();
                 transform.setRotation(q);
-                transform.setPosition(centeredPosition(v.position, v.center, v.model.scale, q));
+                transform.setPosition(centeredPosition(v.placement.position, v.center, v.model.scale, q));
             } else if (Clock::now() - v.created > std::chrono::seconds(20)) {
                 fprintf(stderr, "Timed out: %s id=%llu foreground=%d activity=%d\n", v.model.name,
                         (unsigned long long)v.id, int(states.count(v.id)), int(activities.count(v.id)));
@@ -214,8 +250,10 @@ bool render(const StudioSpatialContext* host, Session* session, Program& program
         if (ok && ready && program.update) ok = program.update(scene, volumes, t);
     }
     if (program.cleanup) program.cleanup();
+    WindowContainer::setOnResizeCallback(nullptr);
     WindowContainer::setOnForegroundCallback(nullptr);
     WindowContainer::setOnDestroyCallback(nullptr);
+    clearEvents();
     for (auto& v : volumes) close(v);
     for (auto [id, ref] : activities) env->DeleteGlobalRef(ref);
     return ok;
