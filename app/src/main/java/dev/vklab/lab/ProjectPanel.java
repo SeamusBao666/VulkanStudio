@@ -3,7 +3,6 @@ package dev.vklab.lab;
 import android.app.AlertDialog;
 import android.view.View;
 import android.widget.*;
-import java.io.File;
 import java.util.*;
 import static dev.vklab.lab.StudioUi.*;
 
@@ -26,18 +25,18 @@ final class ProjectPanel {
         row.addView(button,slot);
     }
     private String describe(Project p){
-        return (p.onDevice()?"C++17":"旧版源码")+"  ·  "+p.files.size()+" 个文件";
+        return (p.onDevice()?"C++17":a.getString(R.string.ui_legacy_source))+"  ·  "+a.getResources().getQuantityString(R.plurals.file_count,p.files.size(),p.files.size());
     }
 
     View page(){
         LinearLayout page=ui.box(true,PANEL);
         ui.pad(page,12,0,12,0);
         LinearLayout head=ui.box(false,PANEL);
-        TextView title=ui.label("我的工程",18,INK,true);
+        TextView title=ui.label(a.getString(R.string.ui_my_projects),18,INK,true);
         ui.pad(title,5,0,0,0);
         head.addView(title,ui.weight(true,1));
-        head.addView(button("导入","",LILAC,a::pick),ui.params(49,44));
-        TextView create=button("＋ 新建","",0xff0e2a26,a::newProject);
+        head.addView(button(a.getString(R.string.ui_import_project_action),"",LILAC,a::pick),ui.params(49,44));
+        TextView create=button(a.getString(R.string.ui_new),"",0xff0e2a26,a::newProject);
         create.setBackground(ui.touch(MINT,9));
         head.addView(create,ui.params(79,35));
         page.addView(head,ui.params(ui.match,48));
@@ -46,8 +45,10 @@ final class ProjectPanel {
         LinearLayout content=ui.box(true,PANEL);
         ui.pad(content,0,2,0,10);
         scroll.addView(content,new ScrollView.LayoutParams(ui.match,ui.wrap));
-        page.addView(scroll,ui.weight(false,1));
         SavedList saved=new SavedList();
+        DragSort drag=saved.drag=new DragSort(ui,scroll,saved.rows,saved.order);
+        drag.reload=saved::display;
+        page.addView(drag,ui.weight(false,1));
         Project active=a.current().copy();
         LinearLayout current=ui.box(true,0);
         current.setBackground(ui.round(0xff202e40,12));
@@ -58,17 +59,19 @@ final class ProjectPanel {
         current.addView(meta,ui.params(ui.match,22));
         current.addView(saved.editingName,ui.params(ui.match,27));
         LinearLayout actions=ui.box(false,0);
-        addAction(actions,button("保存","save",INK,()->{a.save();saved.refresh();}),0xff344762);
-        addAction(actions,button("另存为","",INK,()->a.named(null)),0xff344762);
-        addAction(actions,button("分享","share",MINT,()->a.share(active,true)),0xff23454b);
+        var save=button(a.getString(R.string.ui_save),"save",INK,()->{a.save();saved.refresh();});
+        a.controls.saveButton(save);
+        addAction(actions,save,0xff344762);
+        addAction(actions,button(a.getString(R.string.ui_save_as),"",INK,()->a.named(null)),0xff344762);
+        addAction(actions,button(a.getString(R.string.ui_share_button),"share",MINT,()->a.share(active,true)),0xff23454b);
         addAction(actions,saved.discard,0xff49323f);
         current.addView(actions,ui.params(ui.match,40));
         content.addView(current,ui.params(ui.match,ui.wrap));
         LinearLayout section=ui.box(false,PANEL);
         ui.pad(section,5,4,0,0);
-        section.addView(ui.label("本地工程",13,LILAC,true),ui.weight(true,1));
+        section.addView(ui.label(a.getString(R.string.ui_saved_projects),13,LILAC,true),ui.weight(true,1));
         if(a.getFileStreamPath("before.json").isFile()){
-            TextView restore=button("恢复上一个工程","",MUTED,a::restoreWorkspace);
+            TextView restore=button(a.getString(R.string.ui_restore_previous),"",MUTED,a::restoreWorkspace);
             restore.setTextSize(12);
             a.controls.library(restore);
             section.addView(restore,ui.params(134,38));
@@ -100,7 +103,7 @@ final class ProjectPanel {
                 page.addView(head,0,ui.params(ui.match,48));
                 content.addView(current,0,ui.params(ui.match,ui.wrap));
             }
-            scroll.setLayoutParams(ui.weight(side,1));
+            drag.setLayoutParams(ui.weight(side,1));
             page.post(page::requestLayout);
         });
         page.addOnAttachStateChangeListener(saved);
@@ -110,12 +113,14 @@ final class ProjectPanel {
     // Keep only metadata between taps. A single saved file can contain several MiB of assets.
     private record Saved(String key,String name,String description){}
     private final class SavedList implements View.OnAttachStateChangeListener {
-        final TextView state=ui.label("正在编辑",12,MINT,true);
+        final TextView state=ui.label(a.getString(R.string.ui_current_edit),12,MINT,true);
         final TextView editingName=ui.label("",16,INK,true);
-        final TextView discard=button("丢弃","",RED,this::confirmDiscard);
+        final TextView discard=button(a.getString(R.string.ui_discard),"",RED,this::confirmDiscard);
         final LinearLayout rows=ui.box(true,PANEL);
         final Tags tags=new Tags(a,ui,"projects");
-        List<Saved> items;
+        final LibraryOrder order=new LibraryOrder(a,LibraryOrder.PROJECTS);
+        DragSort drag;
+        Map<String,Saved> items;
         Thread reader;
 
         @Override public void onViewAttachedToWindow(View view){refresh();}
@@ -130,15 +135,11 @@ final class ProjectPanel {
             if(items==null)display();
             reader=new Thread(()->{
                 Thread self=Thread.currentThread();
-                File[] files=a.getFilesDir().listFiles(f->f.getName().matches("saved-[a-f0-9]{64}\\.json"));
-                List<Saved> result=new ArrayList<>();
-                if(files!=null){
-                    Arrays.sort(files,Comparator.comparingLong(File::lastModified).reversed());
-                    for(File file:files){
-                        if(self.isInterrupted())return;
-                        Project p=Project.load(a,file.getName());
-                        if(p!=null)result.add(new Saved(file.getName(),p.name,describe(p)));
-                    }
+                var result=new LinkedHashMap<String,Saved>();
+                for(String key:LibraryOrder.projectFiles(a)){
+                    if(self.isInterrupted())return;
+                    Project p=Project.load(a,key);
+                    if(p!=null)result.put(key,new Saved(key,p.name,describe(p)));
                 }
                 rows.post(()->{
                     if(reader!=self||!rows.isAttachedToWindow())return;
@@ -151,9 +152,15 @@ final class ProjectPanel {
         }
         void display(){
             rows.removeAllViews();
-            if(items!=null)for(Saved saved:items)if(tags.matches(saved.key))addProject(saved);
+            if(items!=null){
+                var keys=order.arrange(items.keySet());
+                var visible=new ArrayList<>(keys);
+                visible.removeIf(key->!tags.matches(key));
+                drag.items(keys,visible);
+                for(String key:visible)addProject(items.get(key));
+            }
             if(rows.getChildCount()==0){
-                String text=items==null?"正在读取工程…":items.isEmpty()?"保存后的工程会列在这里":"没有匹配工程，点「全部」清除筛选";
+                String text=items==null?a.getString(R.string.ui_loading_projects):items.isEmpty()?a.getString(R.string.ui_saved_projects_will_appear_here):a.getString(R.string.ui_no_matches_tap_all_to_clear);
                 TextView empty=ui.label(text,13,MUTED,false);
                 ui.pad(empty,5,0,0,5);
                 rows.addView(empty,ui.params(ui.match,39));
@@ -161,43 +168,46 @@ final class ProjectPanel {
         }
         void use(Saved item,boolean share){
             Project p=Project.load(a,item.key);
-            if(p==null){a.hint("无法读取工程 · "+item.name);refresh();return;}
+            if(p==null){a.hint(a.getString(R.string.ui_cannot_read_project)+item.name);refresh();return;}
             if(share)a.share(p,false);else a.openSaved(p);
         }
         void options(View anchor,Saved item){
-            a.controlMenu(item.name,List.of("分享工程文件","删除工程…"),StudioControls.LIBRARY,i->{
-                if(i==0)use(item,true);else confirmDelete(item);
+            a.controlMenu(item.name,List.of(a.getString(R.string.ui_share_project),a.getString(R.string.pin_project),
+                a.getString(R.string.ui_delete_project)),StudioControls.LIBRARY,i->{
+                if(i==0)use(item,true);
+                else if(i==1)ProjectShortcuts.pin(a,item.key);
+                else confirmDelete(item);
             });
         }
         void confirmDiscard(){
             if(!a.unsaved())return;
             Project draft=a.current(),snapshot=draft.copy();
             String effect=a.getFileStreamPath(draft.key()).isFile()?
-                "将恢复上次保存的版本，本地存档不会被删除。":
-                "将恢复上一个工程。没有备份时，会打开空白工程。";
-            AlertDialog dialog=StudioControls.dialog(a,StudioControls.RISK|StudioControls.LIBRARY).setTitle("丢弃当前更改？")
-                .setMessage("「* "+draft.name+"」\n\n"+effect+"丢弃的内容无法找回。")
-                .setNegativeButton("取消",null)
-                .setPositiveButton("丢弃",(d,i)->{
+                a.getString(R.string.ui_revert_to_the_saved_version_the):
+                a.getString(R.string.ui_restore_the_previous_project_or_open);
+            AlertDialog dialog=StudioControls.dialog(a,StudioControls.RISK|StudioControls.LIBRARY).setTitle(a.getString(R.string.ui_discard_changes))
+                .setMessage("「* "+draft.name+"」\n\n"+effect+a.getString(R.string.ui_discarded_changes_cannot_be_recovered))
+                .setNegativeButton(a.getString(R.string.ui_cancel),null)
+                .setPositiveButton(a.getString(R.string.ui_discard),(d,i)->{
                     if(rows.isAttachedToWindow()&&a.current()==draft&&a.unchanged(snapshot))a.discardDraft();
-                    else a.hint("工程已变化，未丢弃更改");
+                    else a.hint(a.getString(R.string.ui_project_changed_draft_kept));
                 }).show();
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(RED);
         }
         void confirmDelete(Saved item){
             boolean current=a.current().key().equals(item.key);
-            String effect="将删除本地存档和该工程的标签关联，无法撤销。";
-            if(current)effect+="\n\n编辑区的内容会保留为草稿，可再次保存或点「丢弃」。";
-            AlertDialog dialog=StudioControls.dialog(a,StudioControls.RISK|StudioControls.LIBRARY).setTitle("删除本地工程？")
+            String effect=a.getString(R.string.ui_permanently_delete_the_local_save_and);
+            if(current)effect+=a.getString(R.string.ui_draft_retained);
+            AlertDialog dialog=StudioControls.dialog(a,StudioControls.RISK|StudioControls.LIBRARY).setTitle(a.getString(R.string.ui_delete_saved_project))
                 .setMessage("「"+item.name+"」\n\n"+effect)
-                .setNegativeButton("取消",null)
-                .setPositiveButton("删除",(d,i)->{
+                .setNegativeButton(a.getString(R.string.ui_cancel),null)
+                .setPositiveButton(a.getString(R.string.ui_delete),(d,i)->{
                     if(!rows.isAttachedToWindow())return;
                     if(a.deleteSaved(item.key)){
                         items.remove(item);
                         display();
-                        a.hint(current?"已删除存档，编辑内容已保留":"已删除 · "+item.name);
-                    }else a.hint("删除失败，正在刷新列表");
+                        a.hint(current?a.getString(R.string.ui_save_deleted_draft_kept):a.getString(R.string.ui_deleted)+item.name);
+                    }else a.hint(a.getString(R.string.ui_delete_failed_refreshing));
                     refresh();
                 }).show();
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(RED);
@@ -211,12 +221,13 @@ final class ProjectPanel {
             String labels=tags.display(item.key);
             name.addView(ui.label(labels.isEmpty()?item.description:labels,12,MUTED,false),ui.params(ui.match,21));
             name.setOnClickListener(v->use(item,false));
-            name.setContentDescription("打开 "+item.name);
+            name.setContentDescription(a.getString(R.string.ui_open_project_prefix)+item.name);
+            drag.bind(row,name,item.key,item.name,null);
             row.addView(name,ui.weight(true,1));
             row.addView(tags.button(item.key,item.name),ui.params(52,46));
-            TextView more=ui.action("工程操作",INK,"more",v->options(v,item));
-            more.setContentDescription("分享或删除 "+item.name);
-            more.setTooltipText("分享或删除");
+            TextView more=ui.action(a.getString(R.string.ui_project_actions),INK,"more",v->options(v,item));
+            more.setContentDescription(a.getString(R.string.ui_project_action_label)+item.name);
+            more.setTooltipText(a.getString(R.string.ui_project_action_hint));
             row.addView(more,ui.params(44,46));
             rows.addView(row,ui.params(ui.match,56));
         }

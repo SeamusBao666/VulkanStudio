@@ -143,7 +143,7 @@ final class LocalClang {
             // Add each optional dependency only when the project uses its API.
             Collections.addAll(link, "-L" + context.getApplicationInfo().nativeLibraryDir, "--as-needed");
             if (Files.isRegularFile(sdk.resolve("include/SpatialPackLoader.h"))) link.add("-lspatial_pack_loader");
-            Collections.addAll(link, "-ltinygltf", "-lopenxr_loader", "-laaudio", "-ljnigraphics", "-lmediandk", "--no-as-needed");
+            Collections.addAll(link, "-ltinygltf", "-lopenxr_loader", "-laaudio", "-lcamera2ndk", "-ljnigraphics", "-lmediandk", "--no-as-needed");
             Collections.addAll(link, "-lvulkan", "-landroid", "-llog", "-lnativewindow",
                     "--start-group", "-lc++_static", "-lc++abi", libs + "/builtins.a",
                     "-lunwind", "-latomic", "-lcompiler_rt-extras", "--end-group",

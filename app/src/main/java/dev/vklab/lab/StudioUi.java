@@ -35,7 +35,8 @@ final class StudioUi {
     private VrState vrState=VrState.IDLE;
     private boolean compiling;
     final boolean xrAvailable,spatialAvailable;
-    private final TextView save,fullStop,brand,rate,fullRate;
+    final TextView save;
+    private final TextView fullStop,brand,rate,fullRate;
     boolean consolePage,collapsed;
     private boolean error;
     private String activeFile=Project.ENTRY;
@@ -44,9 +45,10 @@ final class StudioUi {
         String label=preview.label(activeFile);
         changes.setVisibility(label.isEmpty()||diff.active()?View.GONE:View.VISIBLE);
         changes.setText(pageColumn.getWidth()>=dp(440)?"AI "+label:"AI");
-        changes.setContentDescription("查看本轮 AI 修改 "+activeFile+" "+label);
-        changes.setTooltipText("AI 修改快照 "+label);
+        changes.setContentDescription(a.getString(R.string.ui_review_ai_edits)+activeFile+" "+label);
+        changes.setTooltipText(a.getString(R.string.ui_ai_snapshot)+label);
     }
+    private final Runnable translateToolbar;
     private TextView splashTitle;
     boolean hasGraphics(){return graphics;}
     boolean wide,ime,full,graphics;
@@ -82,7 +84,7 @@ final class StudioUi {
         pad(indicator,7,0,3,2);
         indicator.setVisibility(View.GONE);
         identity.addView(indicator,params(wrap,22));
-        stop=action("停止",MUTED,"stop",v->a.stopButton());
+        stop=action(a.getString(R.string.ui_stop),MUTED,"stop",v->a.stopButton());
         bar.addView(stop);
         run=new RunButton(a);run.setGravity(Gravity.CENTER);run.setOnClickListener(v->a.playback());run.setCompoundDrawablePadding(dp(2));
         run.setBackground(touch(MINT,10));
@@ -91,7 +93,7 @@ final class StudioUi {
         bar.addView(run);
         vr=vrButton();
         bar.addView(vr);
-        bridge=action("更多选项",INK,"more",v->a.options());
+        bridge=action(a.getString(R.string.ui_more_options),INK,"more",v->a.options());
         bar.addView(bridge);
 
         body=box(true,BG);
@@ -113,10 +115,10 @@ final class StudioUi {
         projectRow.addView(device,params(wrap,match));
         rate=rateButton();
         projectRow.addView(rate,params(68,match));
-        expand=action("全屏",MUTED,"",v->a.full(true));
+        expand=action(a.getString(R.string.ui_full),MUTED,"",v->a.full(true));
         expand.setTextSize(12);
         projectRow.addView(expand,params(41,match));
-        collapse=action("收起",LILAC,"",v->a.toggleViewport());
+        collapse=action(a.getString(R.string.ui_hide),LILAC,"",v->a.toggleViewport());
         collapse.setTextSize(12);
         projectRow.addView(collapse,params(44,match));
 
@@ -126,7 +128,7 @@ final class StudioUi {
         canvas=new FrameLayout(a);
         canvas.setBackgroundColor(0xff101928);
         viewport.addView(canvas,new FrameLayout.LayoutParams(match,match));
-        idle=label("视窗待机",11,MUTED,false);
+        idle=label(a.getString(R.string.ui_viewport_idle),11,MUTED,false);
         pad(idle,9,0,9,0);
         idle.setBackground(round(0xc01b2535,7));
         FrameLayout.LayoutParams badge=new FrameLayout.LayoutParams(wrap,dp(26),Gravity.BOTTOM|Gravity.START);
@@ -137,21 +139,21 @@ final class StudioUi {
         output=box(true,0xff101622);
         pad(output,6,0,4,0);
         output.setGravity(Gravity.CENTER_VERTICAL);
-        result=label("就绪",12,MUTED,false);
+        result=label(a.getString(R.string.ui_ready),12,MUTED,false);
         output.addView(result,params(match,match));
-        output.setTooltipText("查看本次诊断");
+        output.setTooltipText(a.getString(R.string.ui_view_diagnostics));
         output.setOnClickListener(v->a.inspect());
         info.addView(output,weight(true,1));
-        runtimeFiles=action("文件输入输出",MINT,"",v->a.runFiles.show());
+        runtimeFiles=action(a.getString(R.string.ui_file_i_o),MINT,"",v->a.runFiles.show());
         runtimeFiles.setTextSize(12);
-        runtimeFiles.setContentDescription("文件输入输出");
+        runtimeFiles.setContentDescription(a.getString(R.string.ui_file_i_o));
         info.addView(runtimeFiles,params(86,match));
-        stdin=action("输入",LILAC,"",v->a.input());
+        stdin=action(a.getString(R.string.ui_input),LILAC,"",v->a.input());
         stdin.setTextSize(12.5f);
         info.addView(stdin,params(56,match));
-        TextView repair=action("AI 排错",LILAC,"",v->a.repair());
+        TextView repair=action(a.getString(R.string.ui_ai_fix),LILAC,"",v->a.repair());
         info.addView(repair,params(70,match));
-        TextView moreLog=action("清空日志",LILAC,"",v->{a.clearLog();a.hint("日志已清空");});
+        TextView moreLog=action(a.getString(R.string.ui_clear_log),LILAC,"",v->{a.clearLog();a.hint(a.getString(R.string.ui_log_cleared));});
         moreLog.setTextSize(12);
         info.addView(moreLog,params(70,match));
         terminal=new ScrollView(a);
@@ -181,7 +183,7 @@ final class StudioUi {
         LinearLayout tabBar=box(false,PANEL);
         pad(tabBar,4,0,4,0);
         right.addView(tabBar,params(match,41));
-        TextView files=toolbar("文件管理","project",LILAC,v->a.files());
+        TextView files=toolbar(a.getString(R.string.ui_files),"project",LILAC,v->a.files());
         tabBar.addView(files,params(40,40));
         activeTab=action(Project.ENTRY,LILAC,"",v->cycleFileMode());
         activeTab.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
@@ -201,22 +203,22 @@ final class StudioUi {
         var changesSize=params(wrap,32);
         changesSize.leftMargin=dp(4);
         tabBar.addView(changes,changesSize);
-        TextView search=toolbar("搜索当前文件或整个工程","search",LILAC,v->a.findText());
-        consoleTab=toolbar("控制台","terminal",MUTED,v->a.openConsole());
-        undo=toolbar("撤销","undo",MUTED,v->editHistory(false));
-        redo=toolbar("重做","redo",MUTED,v->editHistory(true));
-        save=toolbar("保存","save",INK,v->a.save());
+        TextView search=toolbar(a.getString(R.string.ui_search_file_or_project),"search",LILAC,v->a.findText());
+        consoleTab=toolbar(a.getString(R.string.ui_console),"terminal",MUTED,v->a.openConsole());
+        undo=toolbar(a.getString(R.string.ui_undo),"undo",MUTED,v->editHistory(false));
+        redo=toolbar(a.getString(R.string.ui_redo),"redo",MUTED,v->editHistory(true));
+        save=toolbar(a.getString(R.string.ui_save),"save",INK,v->a.save());
         for(TextView item:List.of(search,consoleTab,undo,redo,save))tabBar.addView(item,params(40,40));
         right.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
             if(r-l==or-ol)return;
             if(a.operator!=null)showChanges(a.operator.preview());
             boolean compact=r-l<dp(325);
-            runtimeFiles.setText(compact?"文件 I/O":"文件输入输出");
+            runtimeFiles.setText(compact?a.getString(R.string.ui_file_io_compact):a.getString(R.string.ui_file_i_o));
             runtimeFiles.setLayoutParams(params(compact?60:86,match));
             output.setVisibility(compact?View.GONE:View.VISIBLE);
-            moreLog.setText(compact?"清空":"清空日志");
+            moreLog.setText(compact?a.getString(R.string.ui_clear):a.getString(R.string.ui_clear_log));
             moreLog.setLayoutParams(params(compact?45:70,match));
-            repair.setText(compact?"AI":"AI 排错");
+            repair.setText(compact?"AI":a.getString(R.string.ui_ai_fix));
             repair.setLayoutParams(params(compact?40:70,match));
             stdin.setLayoutParams(params(compact?40:56,match));
             info.setGravity(Gravity.CENTER_VERTICAL|Gravity.END);
@@ -256,7 +258,7 @@ final class StudioUi {
         var fullVrBox=new FrameLayout.LayoutParams(dp(54),dp(36),Gravity.START|Gravity.TOP);
         fullVrBox.setMargins(dp(101),dp(9),0,0);
         root.addView(fullVr,fullVrBox);
-        fullStop=action("停止",RED,"stop",v->a.stopButton());
+        fullStop=action(a.getString(R.string.ui_stop),RED,"stop",v->a.stopButton());
         fullStop.setBackground(touch(0xb0262b3a,10));
         FrameLayout.LayoutParams stopBox=new FrameLayout.LayoutParams(dp(43),dp(36),Gravity.START|Gravity.TOP);
         stopBox.setMargins(dp(101),dp(9),0,0);root.addView(fullStop,stopBox);
@@ -268,13 +270,30 @@ final class StudioUi {
         rateBox.setMargins(dp(151),dp(9),0,0);
         root.addView(fullRate,rateBox);
         vrState(VrState.IDLE);
-        exit=action("退出全屏",INK,"",v->a.full(false));
+        exit=action(a.getString(R.string.ui_exit_full_screen),INK,"",v->a.full(false));
         exit.setTextSize(12);
         exit.setBackground(touch(0xb0262b3a,12));
         exit.setVisibility(View.GONE);
         FrameLayout.LayoutParams x=new FrameLayout.LayoutParams(dp(82),dp(36),Gravity.END|Gravity.TOP);
         x.setMargins(0,dp(9),dp(12),0);
         root.addView(exit,x);
+        translateToolbar=()->{
+            int[] labels={R.string.ui_files,R.string.ui_search_file_or_project,R.string.ui_console,
+                R.string.ui_undo,R.string.ui_redo,R.string.ui_save};
+            int i=0;
+            for(TextView item:List.of(files,search,consoleTab,undo,redo,save)){
+                var label=a.getString(labels[i++]);
+                item.setTooltipText(label);item.setContentDescription(label);
+            }
+            boolean compact=right.getWidth()<dp(325);
+            runtimeFiles.setText(compact?R.string.ui_file_io_compact:R.string.ui_file_i_o);
+            runtimeFiles.setContentDescription(a.getString(R.string.ui_file_i_o));
+            repair.setText(compact?"AI":a.getString(R.string.ui_ai_fix));
+            repair.setContentDescription(a.getString(R.string.ui_ai_fix));
+            moreLog.setText(compact?R.string.ui_clear:R.string.ui_clear_log);
+            moreLog.setContentDescription(a.getString(R.string.ui_clear_log));
+            output.setTooltipText(a.getString(R.string.ui_view_diagnostics));
+        };
         root.setOnApplyWindowInsetsListener((v,win)->{
             Insets sys=win.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
             boolean resized=main.getPaddingLeft()!=sys.left||main.getPaddingTop()!=sys.top||
@@ -292,6 +311,32 @@ final class StudioUi {
             positionFullControls();
             if(r-l!=or-ol||b-t!=ob-ot)root.post(this::layout);
         });
+    }
+    void languageChanged(Project project,boolean noInput,DeviceRunner runner){
+        translateToolbar.run();
+        int[] labels={R.string.nav_projects,R.string.nav_samples,R.string.nav_code};
+        for(int i=0;i<labels.length;i++){
+            TextView t=(TextView)tools.getChildAt(i);
+            t.setContentDescription(a.getString(labels[i]));
+            navLayout(t,tools.getOrientation()==LinearLayout.VERTICAL);
+        }
+        bridge.setContentDescription(a.getString(R.string.ui_more_options));
+        for(TextView item:List.of(stop,fullStop))item.setContentDescription(a.getString(R.string.ui_stop));
+        expand.setText(R.string.ui_full);expand.setContentDescription(expand.getText());
+        exit.setText(R.string.ui_exit_full_screen);exit.setContentDescription(exit.getText());
+        stdin.setText(noInput?R.string.ui_input:R.string.ui_input_present);stdin.setContentDescription(stdin.getText());
+        editor.setContentDescription(a.getString(R.string.ui_edit)+activeFile);
+        if(indicator.getVisibility()==View.VISIBLE)indicator.setText(R.string.ui_connected);
+        int action=compiling?R.string.ui_building:!runner.running()?R.string.ui_run:
+            runner.paused()?R.string.ui_resume:R.string.ui_pause;
+        run.setText(action);run.setContentDescription(run.getText());
+        fullRun.setText(action==R.string.ui_run?R.string.ui_run_full_screen:action);
+        fullRun.setContentDescription(fullRun.getText());
+        if(!runner.active()){
+            idle.setText(project.vr()?R.string.ui_run_to_preview_use_a_headset:R.string.ui_tap_run_to_compile_on_this);
+            if(idleStatus)showIdle(project);
+        }
+        showRate();updateFileMode();
     }
     private void positionFullControls(){
         int left=main.getPaddingLeft(), extra=dp(61);
@@ -386,6 +431,8 @@ final class StudioUi {
         tab.setCompoundDrawablePadding(rail?dp(2):0);
         tab.setPadding(0,0,0,0);
         tab.setTextSize(rail?11.5f:13);
+        tab.setHorizontallyScrolling(false);
+        tab.setAutoSizeTextTypeUniformWithConfiguration(9,rail?11:13,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         CharSequence label=tab.getContentDescription();
         if(rail)tab.setText(label);
         else{
@@ -432,11 +479,11 @@ final class StudioUi {
     }
     void showRate(){
         int fps=a.ratePreference();
-        String text=fps==0?"跟屏 ▾":fps+" FPS ▾";
-        String description=fps==0?"平面帧率跟随屏幕":"平面目标帧率 "+fps+" FPS";
+        String text=fps==0?a.getString(R.string.ui_auto):fps+" FPS ▾";
+        String description=fps==0?a.getString(R.string.ui_match_display_refresh_rate):a.getString(R.string.ui_target_frame_rate)+fps+" FPS";
         if(vrState==VrState.ACTIVE){
             text+="\n"+vrMetric;
-            description+="，"+(NO_VR_RATE.equals(vrMetric)?"VR 暂无提交数据":vrMetric);
+            description+="，"+(NO_VR_RATE.equals(vrMetric)?a.getString(R.string.ui_vr_frame_data_unavailable):vrMetric);
         }
         if(text.contentEquals(rate.getText()))return;
         for(TextView control:List.of(rate,fullRate)){
@@ -537,13 +584,13 @@ final class StudioUi {
         exit.setVisibility(full?View.VISIBLE:View.GONE);
         pageColumn.setVisibility(full?View.GONE:View.VISIBLE);
         expand.setVisibility(hasGraphics()&&!hide?View.VISIBLE:View.GONE);
-        collapse.setText(hide?"展开":"收起");
-        collapse.setContentDescription(hide?"展开视窗":"收起视窗");
+        collapse.setText(hide?a.getString(R.string.ui_show):a.getString(R.string.ui_hide));
+        collapse.setContentDescription(hide?a.getString(R.string.ui_show_viewport):a.getString(R.string.ui_hide_viewport));
         viewport.setVisibility(hide?View.GONE:View.VISIBLE);
         stdin.setVisibility(hasGraphics()?View.GONE:View.VISIBLE);
         collapse.setVisibility(graphics?View.VISIBLE:View.GONE);
         device.setMaxWidth(dp(split&&graphics?Math.max(42,Math.min(103,room-465)):103));
-        code.setStateDescription(consolePage||diff.active()?"返回代码":"编辑代码");
+        code.setStateDescription(consolePage||diff.active()?a.getString(R.string.ui_back_to_code):a.getString(R.string.ui_edit_code));
         if(split){
             int available=width-(ime?0:58);
             float left=Math.min(ime?.32f:.41f,1-336f/available);
@@ -574,7 +621,7 @@ final class StudioUi {
         if(graphics&&preview!=0){
             ImageView shot=new ImageView(a);
             shot.setImageResource(preview);
-            shot.setContentDescription(p.name+" · 示例截图");
+            shot.setContentDescription(p.name+a.getString(R.string.ui_preview));
             shot.setBackgroundColor(0xff080c1b);
             shot.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
                 // Fill ordinary viewports, keeping the orbits intact in very wide or tall windows.
@@ -606,9 +653,9 @@ final class StudioUi {
             splash.addView(gap,params(1,10));
             TextView name=splashTitle=label(p.name,17,INK,true);name.setGravity(Gravity.CENTER);
             splash.addView(name,params(match,28));
-            TextView desc=label("C++17   ·   "+p.files.size()+" 个文件"+
-                (stages>0?"   ·   "+stages+" 个着色器":"")+(images>0?"   ·   "+images+" 张贴图":"")+
-                (clips>0?"   ·   "+clips+" 段音频":""),12,MUTED,false);
+            TextView desc=label("C++17   ·   "+a.getResources().getQuantityString(R.plurals.file_count,p.files.size(),p.files.size())+
+                (stages>0?"   ·   "+stages+a.getString(R.string.ui_shaders):"")+(images>0?"   ·   "+images+a.getString(R.string.ui_textures):"")+
+                (clips>0?"   ·   "+clips+a.getString(R.string.ui_audio_clips):""),12,MUTED,false);
             desc.setGravity(Gravity.CENTER);
             splash.addView(desc,params(match,25));
             splash.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
@@ -624,8 +671,8 @@ final class StudioUi {
         canvas.setVisibility(graphics?View.VISIBLE:View.GONE);
         error=false;
         idle.setVisibility(graphics?View.VISIBLE:View.GONE);
-        idle.setText(p.vr()?"点运行预览  ·  用头显体验 VR":"点运行  ·  本机离线编译");
-        heading.setText(p.spatial()?"Spatial":p.xr()?"OpenXR":p.onDevice()?"C++17":"旧版源码");
+        idle.setText(p.vr()?a.getString(R.string.ui_run_to_preview_use_a_headset):a.getString(R.string.ui_tap_run_to_compile_on_this));
+        heading.setText(p.spatial()?"Spatial":p.xr()?"OpenXR":p.onDevice()?"C++17":a.getString(R.string.ui_legacy_source));
         device.setTextColor(MINT);device.setText("");
         console.setText("");
         collapsed=!graphics;
@@ -643,7 +690,7 @@ final class StudioUi {
         activeFile=active;
         labelProject(p,dirty);
         explorer.highlight(active);
-        editor.setContentDescription("编辑 "+active);
+        editor.setContentDescription(a.getString(R.string.ui_edit)+active);
         setConsolePage(false);
     }
     private void cycleFileMode(){
@@ -665,14 +712,14 @@ final class StudioUi {
     void updateFileMode(){
         boolean compare=diff.active(),editing=!consolePage&&!compare;
         editor.setVisibility(compare?View.INVISIBLE:View.VISIBLE);
-        code.setStateDescription(editing?"编辑代码":"返回代码");
+        code.setStateDescription(editing?a.getString(R.string.ui_edit_code):a.getString(R.string.ui_back_to_code));
         for(TextView item:List.of(undo,redo)){
             item.setEnabled(editing);
             item.setAlpha(editing?1:.35f);
         }
         if(a.operator!=null)showChanges(a.operator.preview());
         int tint=consolePage?MUTED:compare?MINT:LILAC;
-        String action=editing?"查看未保存的内联差异":compare&&!diff.split?"上下对比":"返回编辑";
+        String action=editing?a.getString(R.string.ui_show_unsaved_changes_inline):compare&&!diff.split?a.getString(R.string.ui_stacked_diff):a.getString(R.string.ui_back_to_editor);
         activeTab.setSelected(!consolePage);
         activeTab.setTextColor(tint);
         activeTab.setBackground(touch(consolePage?Color.TRANSPARENT:compare?0xff193839:0xff202b40,6));
@@ -688,16 +735,16 @@ final class StudioUi {
         Glyph terminalIcon=(Glyph)consoleTab.getCompoundDrawables()[0];
         terminalIcon.ink.setColor(tint);terminalIcon.invalidateSelf();
         consoleTab.setBackground(touch(consolePage?0xff153332:Color.TRANSPARENT,7));
-        consoleTab.setStateDescription(error?"有错误，查看诊断":null);
+        consoleTab.setStateDescription(error?a.getString(R.string.ui_view_errors):null);
     }
     boolean hasError(){return error&&console.length()>0;}
     void consoleClear(){
         console.setText("");
         terminal.scrollTo(0,0);
         if(error){
-            report("日志已清空","",MUTED);
-            device.setText("已结束");device.setTextColor(MUTED);
-            if(graphics)idle.setText("点运行  ·  重新编译");
+            report(a.getString(R.string.ui_log_cleared),"",MUTED);
+            device.setText(a.getString(R.string.ui_finished));device.setTextColor(MUTED);
+            if(graphics)idle.setText(a.getString(R.string.ui_tap_run_to_recompile));
         }
     }
     void note(String s,int color){note(s,color,"S");}
@@ -747,8 +794,8 @@ final class StudioUi {
     void playing(){
         compiling=false;
         updateVrEnabled();
-        fullRun.setEnabled(true);fullRun.setText("暂停");
-        run.setText("暂停");run.setEnabled(true);
+        fullRun.setEnabled(true);fullRun.setText(a.getString(R.string.ui_pause));
+        run.setText(a.getString(R.string.ui_pause));run.setEnabled(true);
         run.setTextSize(13.5f);
         root.setKeepScreenOn(true);
         outline(MINT);
@@ -756,24 +803,32 @@ final class StudioUi {
     }
     void paused(boolean waiting){
         root.setKeepScreenOn(false);
-        run.setText("继续");fullRun.setText("继续");
+        run.setText(a.getString(R.string.ui_resume));fullRun.setText(a.getString(R.string.ui_resume));
         outline(0);
-        run.setStateDescription(waiting?"正在暂停":"已暂停");
-        if(waiting)report("正在暂停","等待程序返回到工程代码",LILAC);
+        run.setStateDescription(waiting?a.getString(R.string.ui_pausing):a.getString(R.string.ui_paused));
+        if(waiting)report(a.getString(R.string.ui_pausing),a.getString(R.string.ui_waiting_for_control_to_return_to),LILAC);
     }
     void busy(boolean on){
         compiling=on;
         updateVrEnabled();
-        fullRun.setText(on?"编译中":"全屏运行");
+        fullRun.setText(on?a.getString(R.string.ui_building):a.getString(R.string.ui_run_full_screen));
         fullRun.setEnabled(!on);
-        run.setText(on?"编译中":"运行");
+        run.setText(on?a.getString(R.string.ui_building):a.getString(R.string.ui_run));
         run.setTextSize(on?12:13.5f);run.setEnabled(!on);
         root.setKeepScreenOn(false);
         outline(on?LILAC:0);
         stop.setEnabled(on);stop.setAlpha(on?1f:.45f);
         fullStop.setVisibility(full&&on?View.VISIBLE:View.GONE);
     }
+    void showIdle(Project project){
+        device.setText(R.string.ui_idle);
+        report(a.getString(R.string.ui_local_build),a.getString(project.spatial()?R.string.ui_run_to_start_spatial:
+            project.vr()?R.string.ui_tap_run_then_vr:project.graphics()?R.string.ui_run_to_start_vulkan:R.string.ui_run_to_start_main),MINT);
+        idleStatus=true;
+    }
+    private boolean idleStatus;
     void report(String status,String message,int color) {
+        idleStatus=false;
         if(error!=(color==RED)){
             error=color==RED;
             updateConsoleTab();
@@ -785,9 +840,9 @@ final class StudioUi {
     }
     private void editHistory(boolean forward){
         if(!editor.onTextContextMenuItem(forward?android.R.id.redo:android.R.id.undo))
-            a.hint(forward?"没有可重做的操作":"没有可撤销的操作");
+            a.hint(forward?a.getString(R.string.ui_nothing_to_redo):a.getString(R.string.ui_nothing_to_undo));
     }
-    void debug(boolean on){indicator.setVisibility(on?View.VISIBLE:View.GONE);indicator.setText(on?"已连接":"");bridge.setBackground(touch(on?0xff265043:BG,11));}
+    void debug(boolean on){indicator.setVisibility(on?View.VISIBLE:View.GONE);indicator.setText(on?a.getString(R.string.ui_connected):"");bridge.setBackground(touch(on?0xff265043:BG,11));}
     int dp(int n) { return Math.round(n*a.getResources().getDisplayMetrics().density); }
     // Keep the field and its actions together above a landscape keyboard.
     AlertDialog.Builder editDialog(String title,EditText field,View content,String help){

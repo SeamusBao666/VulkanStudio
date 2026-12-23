@@ -70,7 +70,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             }
             attached=true;
         }catch(RuntimeException error){
-            if(current!=null)current.finish(126,"无法连接图形窗口 · "+error.getMessage());
+            if(current!=null)current.finish(126,host.getString(R.string.ui_cannot_attach_graphics_window)+error.getMessage());
             return;
         }
         if(current!=null&&current.graphics){
@@ -221,7 +221,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
     void enterXr(){
         if(inXr() || !host.foreground())return;
         if(!ui.xrAvailable){host.vrUnavailable();return;}
-        if(active()&&!running()){host.hint("请等待编译完成");return;}
+        if(active()&&!running()){host.hint(host.getString(R.string.ui_wait_for_the_build_to_finish));return;}
         visit=new Visit();
         visit.open();
     }
@@ -231,7 +231,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
     private final class Visit {
         private final Messenger inbox=new Messenger(new Handler(Looper.getMainLooper(),this::receive));
         private final IBinder.DeathRecipient death=()->main.post(this::disconnected);
-        private final Runnable timeout=()->closed("VR 窗口未就绪");
+        private final Runnable timeout=()->closed(host.getString(R.string.ui_vr_window_unavailable));
         private Messenger activity;
         private boolean cancelling,replacing;
         private String attachedRun;
@@ -242,7 +242,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                 .addCategory(XrRunActivity.HMD).putExtra("editor",inbox);
             main.postDelayed(timeout,120000);
             try{host.startActivity(i);}
-            catch(RuntimeException e){closed("无法启动 VR 窗口 · "+e.getMessage());}
+            catch(RuntimeException e){closed(host.getString(R.string.ui_cannot_open_vr_window)+e.getMessage());}
         }
         void attach(){
             if(activity==null||cancelling||replacing||!running()||!current.events||
@@ -375,7 +375,15 @@ final class DeviceRunner implements SurfaceHolder.Callback {
         }
     }
     // Distinct codes prevent a late result from being delivered to a replacement run.
-    private int nextDocument=0x4000;
+    private int nextDocument=0x4000,nextPermission=0x2000;
+    void permissionResult(int request){
+        if(current!=null&&request!=0&&request==current.permissionCode){
+            current.permissionCode=0;
+            current.pendingPermission=0;
+            current.returning=true;
+            resumeAfterDocument();
+        }
+    }
     boolean documentResult(int request,Intent data){
         if(request<0x4000||request>=0x8000)return false;
         if(current!=null&&current.document==request){
@@ -405,10 +413,10 @@ final class DeviceRunner implements SurfaceHolder.Callback {
         Task task = current = new Task(source, input, authorized, manual, done);
         if(!host.operator.chatting())ui.setConsolePage(true);
         ui.busy(true);
-        ui.report("正在编译", "", LILAC);
+        ui.report(host.getString(R.string.ui_compiling_status), "", LILAC);
         ui.device.setTextColor(LILAC);
         ui.idle.setVisibility(View.VISIBLE);
-        ui.idle.setText(task.graphics ? "正在编译 C++ 与图形资源…" : "正在编译 C++…");
+        ui.idle.setText(task.graphics ? host.getString(R.string.ui_building_c_and_graphics_assets) : host.getString(R.string.ui_building_c));
         main.postDelayed(task.timeout, 180000);
         task.tick();
         new Thread(task::build, "Studio-Clang").start();
@@ -424,7 +432,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
         final Consumer<JSONObject> done;
         final LocalClang compiler = new LocalClang(host);
         final long start = SystemClock.elapsedRealtime();
-        final Runnable timeout = () -> finish(124,"任务超时，已停止");
+        final Runnable timeout = () -> finish(124,host.getString(R.string.ui_timed_out_and_stopped));
         final IBinder.DeathRecipient death = () -> main.post(this::lost);
         final StringBuilder diagnostics = new StringBuilder();
         final Messenger inbox = new Messenger(new Handler(Looper.getMainLooper(), this::receive));
@@ -444,7 +452,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             pointers.reset();
             requestRate();
             ui.paused(true);
-            ui.device.setText("正在暂停");
+            ui.device.setText(host.getString(R.string.ui_pausing));
             try{runner.send(Message.obtain(null,NativeRunService.PAUSE));}
             catch(RemoteException e){lost();}
         }
@@ -510,7 +518,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             // Use the producer's clock so a busy editor can't inflate either rate.
             if(sampleStart!=0&&now>sampleStart){
                 double perSecond=1000.0/(now-sampleStart);
-                if(graphics&&count>0&&lastCount>=0)metric=String.format(java.util.Locale.ROOT,"\n平面 %.1f FPS",(count-lastCount)*perSecond);
+                if(graphics&&count>0&&lastCount>=0)metric=String.format(java.util.Locale.ROOT,host.getString(R.string.ui_fps_2d),(count-lastCount)*perSecond);
                 if(vrReady()&&lastVrCount>=0&&vrCount>0&&vrCount>=lastVrCount)
                     vrMetric=String.format(java.util.Locale.ROOT,"VR %.1f FPS",(vrCount-lastVrCount)*perSecond);
                 else vrMetric=NO_VR_RATE;
@@ -536,7 +544,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             long now=SystemClock.elapsedRealtime();
             long elapsed=(started?executionTime(now):now-start)/1000;
             String time=elapsed<60?elapsed+"s":(elapsed/60)+"m "+(elapsed%60)+"s";
-            String status=(pausedAt!=0?"已暂停  ":started?"运行中  ":compiled==0?"编译中  ":"启动中  ")+time;
+            String status=(pausedAt!=0?host.getString(R.string.ui_paused_prefix):started?host.getString(R.string.ui_running):compiled==0?host.getString(R.string.ui_compiling_prefix):host.getString(R.string.ui_starting))+time;
             if(started&&!wantPause&&pausedAt==0){
                 if(graphics){
                     status+=metric;
@@ -550,11 +558,39 @@ final class DeviceRunner implements SurfaceHolder.Callback {
         String failure;
 
         final RunFiles files;
-        int document;
+        int document,permissionCode;
+        private volatile int pendingPermission;
+        private volatile int attempted;
+        // Synchronous Binder requests return immediately. Android owns the actual grant.
+        private int access(int id,boolean request){
+            String name=switch(id){
+                case 1 -> android.Manifest.permission.RECORD_AUDIO;
+                case 2 -> android.Manifest.permission.CAMERA;
+                default -> null;
+            };
+            if(name==null)return android.system.OsConstants.EINVAL;
+            if(request&&files.picker==null)return android.system.OsConstants.EPERM;
+            if(host.checkSelfPermission(name)==android.content.pm.PackageManager.PERMISSION_GRANTED)return 0;
+            if(pendingPermission==id)return android.system.OsConstants.EINPROGRESS;
+            if(!request||(attempted&id)!=0)return android.system.OsConstants.EACCES;
+            if(pendingPermission!=0)return android.system.OsConstants.EBUSY;
+            pendingPermission=id;
+            main.post(()->{
+                if(!canPrompt()||document!=0||!host.hasWindowFocus()){pendingPermission=0;return;}
+                if(nextPermission>=0x4000)nextPermission=0x2000;
+                permissionCode=nextPermission++;
+                try{host.requestPermissions(new String[]{name},permissionCode);attempted|=id;}
+                catch(RuntimeException e){permissionCode=0;pendingPermission=0;}
+            });
+            return android.system.OsConstants.EINPROGRESS;
+        }
+        private boolean canPrompt(){
+            return current==this&&host.foreground()&&!host.isFinishing()&&!wantPause&&!inXr()&&
+                !host.operator.active()&&!host.controls.clicking()&&host.current().key().equals(p.key());
+        }
         boolean returning;
         boolean openDocument(Intent intent){
-            if(current!=this||!host.foreground()||host.isFinishing()||wantPause||inXr()||
-                    host.operator.active()||host.controls.clicking()||!host.current().key().equals(p.key()))return false;
+            if(!canPrompt()||pendingPermission!=0)return false;
             if(nextDocument>=0x8000)nextDocument=0x4000;
             document=nextDocument++;
             try{host.startActivityForResult(intent,document);}
@@ -595,21 +631,21 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                     eventsOnly=eventOnly;
                     compiled = SystemClock.elapsedRealtime();
                     if(spatialOnly&&!spatial){
-                        ui.note("此设备没有可用的 PICO Spatial 运行时，已跳过空间容器。",MUTED);
+                        ui.note(host.getString(R.string.ui_no_pico_spatial_runtime_skipping_spatial),MUTED);
                         finish(0,null);
                         return;
                     }
                     if(eventOnly&&!ui.xrAvailable){
-                        finish(126,"编译成功。此工程仅提供 VR 回调，请在支持 OpenXR 的头显上运行。");
+                        finish(126,host.getString(R.string.ui_build_succeeded_vr_callbacks_only_run));
                         return;
                     }
                     events=eventOnly||(window||spatial)&&(callbacks||entries.contains(ElfEntry.Entry.VR_CONTEXT));
                     if ((window && !graphics) || (eventOnly && !p.vr() && !graphics) || (spatial && !p.spatial())) {
-                        permission = StudioControls.dialog(host,StudioControls.RISK).setTitle("发现图形、空间或 VR 入口")
-                            .setMessage("图形或空间进程拥有本应用的文件和网络权限。仅继续运行你信任的代码。")
-                            .setNegativeButton("取消",(d,i)->finish(130,null))
+                        permission = StudioControls.dialog(host,StudioControls.RISK).setTitle(host.getString(R.string.ui_graphics_spatial_or_vr_entry_point))
+                            .setMessage(host.getString(R.string.ui_graphics_and_spatial_processes_can_access)+"\n"+host.getString(R.string.permission_scope))
+                            .setNegativeButton(host.getString(R.string.ui_cancel),(d,i)->finish(130,null))
                             .setOnCancelListener(d->finish(130,null))
-                            .setPositiveButton("信任并运行",(d,i)->prepare(window)).show();
+                            .setPositiveButton(host.getString(R.string.ui_trust_and_run),(d,i)->prepare(window)).show();
                     } else prepare(window);
                 });
             } catch (Exception | LinkageError e) {
@@ -621,6 +657,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             main.removeCallbacks(timeout);
             main.postDelayed(timeout,15000);
             graphics=window;
+            if(graphics||events||spatial)files.permissions=this::access;
             if(ui.graphics!=window){
                 if(ui.full&&!window)host.full(false);
                 ui.graphics=window;
@@ -633,7 +670,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             screen=new Preview(host);
             // Keep the producer connected across temporary hiding, including collapse and app background.
             screen.setSurfaceLifecycle(SurfaceView.SURFACE_LIFECYCLE_FOLLOWS_ATTACHMENT);
-            screen.setContentDescription("Vulkan 画面");
+            screen.setContentDescription(host.getString(R.string.ui_vulkan_view));
             screen.getHolder().addCallback(DeviceRunner.this);
             screen.setOnTouchListener(this::touch);
             screen.setOnGenericMotionListener((view,event)->
@@ -650,7 +687,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                     bound=host.bindService(new Intent(host,service),flags,host.getMainExecutor(),this);
                 }else bound=host.bindIsolatedService(new Intent(host, NativeRunService.class), flags,
                     "run" + UUID.randomUUID().toString().replace("-", ""), host.getMainExecutor(), this);
-                if (!bound) finish(126, "无法启动运行进程");
+                if (!bound) finish(126, host.getString(R.string.ui_cannot_start_process));
             } catch (RuntimeException e) { finish(126, e.toString()); }
         }
         @Override public void onServiceConnected(ComponentName name, IBinder binder) {
@@ -712,11 +749,11 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                     ui.note(text, LILAC);
                     ui.playing();
                     ui.device.setTextColor(MINT);
-                    ui.report("运行中", "", MINT);
+                    ui.report(host.getString(R.string.ui_running_status), "", MINT);
                     if(graphics)ui.idle.setVisibility(View.GONE);
-                    else if(spatial&&!eventsOnly)ui.idle.setText("Spatial · 运行中");
-                    else if(events)ui.note(inXr()?"VR 回调已就绪":"VR 回调已就绪，点 VR 打开窗口。", MINT);
-                    else ui.idle.setText("控制台 · 运行中");
+                    else if(spatial&&!eventsOnly)ui.idle.setText(host.getString(R.string.ui_spatial_running));
+                    else if(events)ui.note(inXr()?host.getString(R.string.ui_vr_ready):host.getString(R.string.ui_vr_callbacks_ready_tap_vr_to), MINT);
+                    else ui.idle.setText(host.getString(R.string.ui_console_running));
                 }
                 case NativeRunService.PAUSED -> {
                     if(wantPause&&pausedAt==0){
@@ -726,7 +763,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                         ui.paused(false);
                         ui.device.setTextColor(LILAC);
                         android.util.Log.i("VS","[S] paused");
-                        ui.report("已暂停","",LILAC);
+                        ui.report(host.getString(R.string.ui_paused),"",LILAC);
                     }
                 }
                 case NativeRunService.RESUMED -> {
@@ -740,7 +777,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                         tick();
                         ui.playing();
                         ui.device.setTextColor(MINT);
-                        ui.report("运行中","",MINT);
+                        ui.report(host.getString(R.string.ui_running_status),"",MINT);
                     }
                 }
                 case NativeRunService.OUTPUT -> {
@@ -772,10 +809,10 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             try{runner.send(message);return true;}
             catch(RemoteException ignored){lost();return false;}
         }
-        void lost() { finish(125, "运行进程异常退出，请检查程序或驱动日志"); }
+        void lost() { finish(125, host.getString(R.string.ui_process_exited_unexpectedly_check_code_and)); }
         @Override public void onServiceDisconnected(ComponentName name) { lost(); }
         @Override public void onBindingDied(ComponentName name) { lost(); }
-        @Override public void onNullBinding(ComponentName name) { finish(126, "运行服务拒绝连接"); }
+        @Override public void onNullBinding(ComponentName name) { finish(126, host.getString(R.string.ui_run_service_rejected_connection)); }
         void updateViewport(){
             if(screen.getWidth()<1||screen.getHeight()<1)return;
             Viewport next=Viewport.capture(host,ui,screen,attached);
@@ -818,7 +855,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             long ms = (compiled == 0 ? now : compiled) - start;
             boolean stopped = code == 130 && issue == null;
             boolean ok = code == 0 && issue == null;
-            String result = ok ? "运行完成" : stopped ? "已停止" : compiled == 0 ? "编译失败" : "运行失败";
+            String result = ok ? host.getString(R.string.ui_finished_status) : stopped ? host.getString(R.string.ui_stopped) : compiled == 0 ? host.getString(R.string.ui_build_failed) : host.getString(R.string.ui_run_failed);
             int color = ok ? MINT : stopped ? MUTED : RED;
             JSONArray errors = new JSONArray();
             if (!ok && !stopped) {
@@ -826,7 +863,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                 while (errors.length() < 12 && m.find()) {
                     String path = compiler.diagnosticPath(m.group(1));
                     if (path == null || !p.files.containsKey(path) || Project.binaryFile(path)) continue;
-                    if (errors.length() == 0) result = path + " 第 " + m.group(2) + " 行 ›";
+                    if (errors.length() == 0) result = path + host.getString(R.string.ui_line_number_prefix) + m.group(2) + host.getString(R.string.ui_go_to_line);
                     errors.put(obj("file", path, "line", m.group(2),
                         "column", m.group(3) == null ? "1" : m.group(3), "message", m.group(4)));
                 }
@@ -834,14 +871,14 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                 if(!host.operator.chatting())ui.setConsolePage(true);
             }
             long runMs=executionTime(now);
-            String summary = "编译 " + ms + " ms" + (started ? "  ·  运行 " + runMs + " ms" : "")
+            String summary = host.getString(R.string.ui_build) + ms + " ms" + (started ? host.getString(R.string.ui_run_time_prefix) + runMs + " ms" : "")
                 + (compiled == 0 ? "" : "  ·  exit=" + code);
-            if(files.finish(ok))ui.note("\n文件输入输出 → 输出 · "+files.run.getFileName()+(ok?"":" · 可能不完整")+"\n",LILAC);
+            if(files.finish(ok))ui.note(host.getString(R.string.ui_files_output_path)+files.run.getFileName()+(ok?"":host.getString(R.string.ui_possibly_incomplete))+"\n",LILAC);
             ui.busy(false);
             ui.note((ui.console.getText().toString().endsWith("\n") ? "" : "\n") + summary, color);
             ui.report(result, issue == null ? "" : issue, color);
             ui.device.setTextColor(color);
-            ui.device.setText(ok ? "已结束" : stopped ? "已停止" : "查看报错");
+            ui.device.setText(ok ? host.getString(R.string.ui_finished) : stopped ? host.getString(R.string.ui_stopped) : host.getString(R.string.ui_view_error));
             if(!started||!graphics||issue!=null){
                 ui.idle.setText(result);
                 ui.idle.setVisibility(View.VISIBLE);

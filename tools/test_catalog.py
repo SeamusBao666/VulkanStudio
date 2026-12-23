@@ -57,6 +57,10 @@ def check(apk, results=None):
             if not spatial:
                 catalog = [s for s in catalog if '\tspatial' not in s]
             assert z.read('assets/examples.tsv').decode('utf8').splitlines() == catalog
+            english = [line.split('\t') for line in z.read('assets/examples_en.tsv').decode('utf8').splitlines()]
+            assert all(name and desc and len(name + ' · Copy 99') <= 40
+                       and '/' not in name and '\\' not in name for name, stem, desc in english)
+            assert [row[1] for row in english] == [row.split('\t')[1] for row in catalog]
     rows = [s.split('\t') for s in catalog]
     names, stems, descriptions = zip(*rows)
     first = ('glb',) + (('spatial_ui',) if spatial else ()) + ('comic', 'mario', 'gltf', 'triangle', 'hello')
@@ -95,7 +99,7 @@ def check(apk, results=None):
                 headers[member] = int(offset)
             assert list(headers.values()) == sorted(headers.values())
             assert {'include/c++/v1/vector', 'include/vulkan/vulkan_core.h', 'include/openxr/openxr.h',
-                    'include/studio_spatial.hpp', 'include/studio_files.hpp', 'include/android/bitmap.h',
+                    'include/studio_spatial.hpp', 'include/studio_permissions.hpp', 'include/studio_files.hpp', 'include/android/bitmap.h',
                     'include/android/imagedecoder.h', 'include/media/NdkMediaCodec.h', 'include/media/NdkMediaMuxer.h',
                     'include/tiny_gltf_v3.h', 'builtin/stddef.h'} <= headers.keys()
             assert sdk.read('include/tiny_gltf_v3.h') == (root/'native/TinyGLTF/tiny_gltf_v3.h').read_bytes()

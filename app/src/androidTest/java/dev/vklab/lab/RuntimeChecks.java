@@ -49,6 +49,40 @@ final class RuntimeChecks {
         try{
             test.awaitUi(a::foreground,"foreground");
             report("XR "+ui.xrAvailable+" Spatial "+ui.spatialAvailable);
+            if(mode.equals("runtime-library")){new LibraryChecks(this).run();return;}
+            if(mode.equals("runtime-permissions")){
+                String source="""
+                    #include <studio_files.hpp>
+                    #include <studio_permissions.hpp>
+                    #include <aaudio/AAudio.h>
+                    #include <camera/NdkCameraManager.h>
+                    #include <android/native_window.h>
+                    #include <cstdio>
+                    using namespace studio;
+                    """;
+                execute(new Project("PermissionConsole","cpp",Map.of("main.cpp",source+"""
+                    int main(){
+                        studio::files::write_text(studio::files::output("probe.txt"),"console");
+                        return check_permission(permission::camera)!=ENOTSUP ||
+                            request_permission(permission::microphone)!=ENOTSUP;
+                    }
+                    """)),false,0);
+                execute(new Project("PermissionWindow","cpp",Map.of("main.cpp",source+"""
+                    extern "C" int studio_main(ANativeWindow*){
+                        studio::files::write_text(studio::files::output("probe.txt"),"graphics");
+                        int mic=check_permission(permission::microphone),camera=check_permission(permission::camera);
+                        printf("mic=%d camera=%d\\n",mic,camera);
+                        ACameraManager_delete(ACameraManager_create());
+                        AAudioStreamBuilder* builder=nullptr;
+                        if(AAudio_createStreamBuilder(&builder)==AAUDIO_OK) AAudioStreamBuilder_delete(builder);
+                        return (mic && mic!=EACCES)||(camera && camera!=EACCES)||
+                            request_permission(permission::microphone)!=EPERM||
+                            request_permission(permission::camera)!=EPERM||
+                            check_permission(static_cast<permission>(99))!=EINVAL;
+                    }
+                    """)),false,0);
+                return;
+            }
             if(mode.equals("runtime-documents")){
                 DocumentChecks.run(this);
                 consolePicker();

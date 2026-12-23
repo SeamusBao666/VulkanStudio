@@ -45,7 +45,7 @@ def headers(chosen,dest,xr,spatial_headers):
         for name in ('openxr.h','openxr_platform.h','openxr_platform_defines.h'):
             z.write(xr/name,'include/openxr/'+name)
         api=root/'app/src/main/assets/toolchain'
-        for name in ('studio_files.hpp','studio_vr.hpp','studio_xr.hpp','studio_spatial.hpp'):
+        for name in ('studio_permissions.hpp', 'studio_files.hpp','studio_vr.hpp','studio_xr.hpp','studio_spatial.hpp'):
             z.write(api/name,'include/'+name)
         z.write(tinygltf/'tiny_gltf_v3.h', 'include/tiny_gltf_v3.h')
         if spatial_headers is not None:

@@ -28,7 +28,7 @@ final class StudioActions {
         参数在顶层，数值用整数。offset从0开始，line从1开始；read的limit最多8000。log(?offset,?limit)按字符取详细日志。
         state、stat(path)、select(path,?line)、selection、undo、redo、mkdir(path)、move(path,to)、remove(path)、tree(target:expand/collapse)、stdin(text)、input、clear、fps(value:0/30/60/90/120)。
         projects(?offset)、open(name)需library。sample(sample,?name)。overwrite更新当前存档。restore恢复上一个工程、discard丢弃草稿、delete_saved(name)删除存档需library。手动审批时先由用户确认，自动审批仅按用户明确意图执行。
-        tag(target:list/add/remove/rename/delete,?text,?to,?sample,?name)需library。text标签名，to新标签名，默认当前存档，可指定示例或存档。
+        tag(target:list/add/remove/rename/delete,?text,?to,?sample,?name)需library。text标签名，to新标签名，默认当前存档，可指定示例或存档。授权library后可用ui_long长按列表行或标签，再用ui_click选择排序。
         tap(x,y,?endX,?endY,?durationMs,?x2,?y2,?endX2,?endY2)试玩当前平面视口，左上0,0，右下1000,1000。点按、长按或拖动，40至5000毫秒。第二指可同时按住或拖动。sent仅表示发出，用frame或log核对效果。内置run也可带手势，waitMs为200至5000。capabilities(?target:xr,?offset)。
         image(path)查看工程图片。audio(target:play/pause/seek/close,?path,?value)试听，首次播放指定路径，seek时间毫秒。
         handoff(target,?path,?format)最后交给用户并结束。import导入工程，asset导入资源到已有目录，replace替换指定资源，details详情，share分享，export保存。format为zip/json/vkstudio/log。vr打开VR，usage用量，about关于，device设备报告。不能声称用户已完成选择。
@@ -43,10 +43,7 @@ final class StudioActions {
 
     StudioActions(StudioActivity a,StudioUi ui,DeviceRunner runner,boolean library){
         this.a=a;this.ui=ui;this.runner=runner;this.library=library;
-        for(String line:Project.asset(a,"examples.tsv").split("\n")){
-            String[] parts=line.split("\t");
-            if(parts.length==3)samples.put(parts[1],parts[0]);
-        }
+        for(var item:Examples.catalog(a))samples.put(item.stem().substring("ondevice/".length()),item.title());
     }
 
     private static final Set<String> NUMBERS=Set.of("offset","line","limit","value","waitMs","durationMs","capture","keep","x","y","endX","endY","x2","y2","endX2","endY2");
@@ -380,7 +377,16 @@ final class StudioActions {
         switch(op){
             case "ui_list","ui_click","ui_long","ui_input","ui_scroll":return a.controls.perform(c,this,library);
             case "state":return a.operator.chatting()?obj("see","state"):state();
-            case "samples":return new JSONObject(samples);
+            case "samples":{
+                var keys=new ArrayList<String>();
+                for(String id:samples.keySet())keys.add("ondevice/"+id);
+                var result=new JSONObject();
+                for(String key:new LibraryOrder(a,LibraryOrder.EXAMPLES).arrange(keys)){
+                    String id=key.substring("ondevice/".length());
+                    result.put(id,samples.get(id));
+                }
+                return result;
+            }
             case "tools":return obj("actions",MORE);
             case "help":return obj("spec",SharePrompt.DIRECT);
             case "list":{
@@ -430,8 +436,8 @@ final class StudioActions {
             case "new","sample":{
                 String id=c.optString("sample");
                 if(op.equals("sample")&&!samples.containsKey(id))throw new IOException("未知示例");
-                String name=c.optString("name",samples.get(id)+" · 副本");
-                if(!c.has("name"))for(int i=2;a.getFileStreamPath(Project.key(name)).exists();i++)name=samples.get(id)+" · 副本 "+i;
+                String name=c.optString("name",samples.get(id)+a.getString(R.string.copy_suffix));
+                if(!c.has("name"))for(int i=2;a.getFileStreamPath(Project.key(name)).exists();i++)name=samples.get(id)+a.getString(R.string.copy_suffix)+" "+i;
                 if(a.getFileStreamPath(Project.key(name)).exists())throw new IOException("名字已被占用");
                 load(op.equals("new")?new Project(name,"cpp",Map.of(Project.ENTRY,"")):Project.sample(a,"ondevice/"+id,name));
                 if(id.equals("input"))a.setInput("15 27\n");

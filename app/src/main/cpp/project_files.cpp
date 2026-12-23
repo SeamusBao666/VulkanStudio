@@ -58,6 +58,11 @@ int studio_document(int op, const char* arg, int id, char* result) {
     if (op < 6 || op > 11 || (op == 11 && !result)) return -EINVAL;
     return broker ? static_cast<int>(broker(op, arg, id, result)) : -ENODEV;
 }
+int studio_permission(int capability, int request) {
+    if (!broker) return ENODEV;
+    int status = static_cast<int>(broker(12, request ? "request" : "check", capability, nullptr));
+    return status < 0 ? -status : status;
+}
 int __real_open(const char*, int, ...);
 FILE* __real_fopen(const char*, const char*);
 int __real_stat(const char*, struct stat*);

@@ -128,13 +128,13 @@ final class TaskChanges {
             String[] names=files.keySet().toArray(new String[0]);
             String[] labels=new String[names.length];
             for(int i=0;i<names.length;i++)labels[i]=names[i]+"   "+label(names[i]);
-            StudioControls.dialog(a,StudioControls.NORMAL).setTitle("本轮 AI 修改 · "+names.length+" 个文件")
-                .setItems(labels,(d,n)->show(a,ui,names[n])).setNegativeButton("关闭",null).show();
+            StudioControls.dialog(a,StudioControls.NORMAL).setTitle(a.getString(R.string.ui_ai_edits)+names.length+" 个文件")
+                .setItems(labels,(d,n)->show(a,ui,names[n])).setNegativeButton(a.getString(R.string.ui_close),null).show();
             return;
         }
         if(!has(path))return;
         var content=ui.box(true,PANEL);ui.pad(content,16,12,16,8);
-        var note=ui.label(concurrent.contains(path)?"有手动编辑，仅展示本轮最近一段 AI 修改快照":"本轮 AI 修改快照 · 当前源码可能已变化",12,MUTED,false);
+        var note=ui.label(concurrent.contains(path)?a.getString(R.string.ui_manual_edits_detected_showing_the_latest):a.getString(R.string.ui_ai_snapshot_source_may_have_changed),12,MUTED,false);
         note.setSingleLine(false);content.addView(note);
         var lines=new SpannableStringBuilder();
         for(String line:files.get(path).optString("preview").split("\n")){
@@ -146,8 +146,8 @@ final class TaskChanges {
         code.setTypeface(Typeface.MONOSPACE);code.setSingleLine(false);code.setTextIsSelectable(true);
         code.setText(lines);ui.pad(code,0,10,0,6);content.addView(code);
         var scroll=new ScrollView(a);scroll.addView(content);
-        var dialog=StudioControls.dialog(a,StudioControls.NORMAL).setTitle(path+"   "+label(path)).setView(scroll).setNegativeButton("关闭",null);
-        if(files.size()>1)dialog.setNeutralButton("文件列表",(d,i)->show(a,ui,""));
+        var dialog=StudioControls.dialog(a,StudioControls.NORMAL).setTitle(path+"   "+label(path)).setView(scroll).setNegativeButton(a.getString(R.string.ui_close),null);
+        if(files.size()>1)dialog.setNeutralButton(a.getString(R.string.ui_file_list),(d,i)->show(a,ui,""));
         dialog.show();
     }
 }

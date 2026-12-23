@@ -1,12 +1,18 @@
 # Vulkan Studio
 
-在 Android 14 及以上设备上编辑、编译和运行 C++17、Vulkan、OpenXR 与 AAudio 工程。预览版 **0.17.5** 默认提供 34 个示例，含 3 个使用[公开版 PICO Spatial Pack Native SDK](docs/PICO-SPATIAL.md) 的可编辑空间工程。首次运行会解压 SDK。安装完成后，编译和运行可以离线进行。
+在 Android 14 及以上设备上编辑、编译和运行 C++17、Vulkan、OpenXR 与 AAudio 工程。预览版 **0.17.6** 默认提供 34 个示例，含 3 个使用[公开版 PICO Spatial Pack Native SDK](docs/PICO-SPATIAL.md) 的可编辑空间工程。首次运行会解压 SDK。安装完成后，编译和运行可以离线进行。
 
 Studio 提供编译器、SDK、Android 窗口和运行控制。开发者和 AI 都可以从空工程写原生代码，自行管理 Vulkan、OpenXR 和 PICO Spatial 的初始化、渲染循环、输入与资源回收。每个内置示例都提供可编辑的完整工程。
 
+## 界面语言和桌面快捷方式
+
+- 从右上角「⋮ → 语言 · Language」选择跟随系统、简体中文或 English。默认跟随系统，其他语言回退到英文。通过 [Android 应用语言](https://developer.android.com/guide/topics/resources/app-languages) 同步系统设置。语言切换保留当前代码、撤销历史和运行窗口。项目名、源码、自定义标签、已有对话和日志保留原文。部分 SDK 诊断、设备报告、AI 工具提示和示例内的文字仍使用原语言。
+- 在「工程 → 本地工程」点某个已保存工程右侧的「⋮ → 添加到桌面」，由你在系统桌面确认。每个工程有独立图标。仅支持[允许固定快捷方式的桌面](https://developer.android.com/develop/ui/views/launch/shortcuts/creating-shortcuts)。快捷方式在 Studio 中打开该工程，不会自动运行代码，也不会生成独立 APK。
+- 再次点击当前工程的图标会回到现有编辑器，保留未保存修改。点击另一个工程的图标时，如果当前草稿有未保存的修改，可选「保存并继续」「不保存，继续」或「取消」。取消保留当前草稿。继续切换只保留一份临时备份，重要版本请先保存。删除存档会使对应图标失效，即使之后创建同名工程也不会打开它。
+
 ## 升级与 AI 对话
 
-**Vulkan Studio 0.17.5-preview**（版本码 53）沿用常规版包名 `dev.vklab.lab`。同签名的 0.12.0 至 0.17.4 常规版可直接覆盖安装，保留工作区、存档、资源、标签和本机对话。请勿先卸载或清除应用数据。若系统提示签名不一致，请保留原应用，先导出工程。
+**Vulkan Studio 0.17.6-preview**（版本码 54）沿用常规版包名 `dev.vklab.lab`。同签名的 0.12.0 至 0.17.5 常规版可直接覆盖安装，保留工作区、存档、资源、标签和本机对话。请勿先卸载或清除应用数据。若系统提示签名不一致，请保留原应用，先导出工程。
 
 独立实验版 `dev.vklab.lab.operator` 仍可并排使用。要带回实验版工程，请在实验版「工程 → 分享」导出 ZIP，再用常规版打开，核对后另存。两个应用的登录和对话记录各自独立。
 
@@ -40,6 +46,24 @@ Studio 提供编译器、SDK、Android 窗口和运行控制。开发者和 AI �
 **导入素材**　在文件夹菜单中导入 WAV、MP3、OGG、FLAC、AAC、M4A 或 Opus。点文件可试听、暂停、拖动进度条、复制 C++ 资源名或替换同格式文件。试听使用设备上的系统解码器，实际支持取决于文件编码。工程始终保留原始字节。在 C++ 中包含 `"studio_assets.hpp"`，用 `studio::assets_click_wav` 和 `sizeof(studio::assets_click_wav)` 取得数据与字节数。文件头和压缩数据由工程解析或解码。
 
 **直接编程**　在图形工程中包含 `<aaudio/AAudio.h>` 即可使用系统 AAudio，无需自行加载动态库。LLD 仅在引用 API 时添加依赖。示例在独立 C++ 线程分块写入双声道 PCM，按设备采样率计算音高。暂停时线程在工程检查点挂起，设备可播放完已缓冲的少量数据。设备断开时，示例保持画面运行并尝试重连。构建时将 [sound.hpp](native/Audio/sound.hpp) 复制进各个音频示例，导出工程时可一并编辑。空工程可自行管理 AAudio 流。
+
+## 相机、麦克风和文件权限
+
+文件导入、另存和目录选择继续使用 [Android 系统文件选择器](https://developer.android.com/training/data-storage/shared/documents-files)。无需读取整个存储空间。编辑器的语音输入调用系统识别界面，播放声音不需要录音权限。
+
+直接采集时可包含 [studio_permissions.hpp](app/src/main/assets/toolchain/studio_permissions.hpp)。手动运行的图形工程可在 Studio 位于前台时[按需申请权限](https://developer.android.com/training/permissions/requesting)。例如在用户点击工程中的录音按钮时调用一次下面的函数。
+
+~~~cpp
+#include <studio_permissions.hpp>
+
+int begin_recording_request() {
+    return studio::request_permission(studio::permission::microphone);
+}
+~~~
+
+返回 0 表示 Android 已授权。返回 `EINPROGRESS` 时继续绘制，在后续帧调用 `studio::check_permission(studio::permission::microphone)` 查询。使用 `studio::permission::camera` 可查询或申请相机权限。授权后仍要检查设备和实际打开结果，可直接使用 `<aaudio/AAudio.h>` 和 `<camera/NdkCameraManager.h>`。同一轮运行每项最多发起一次系统申请。未获授权返回 `EACCES`，其他请求尚未完成时可能返回 `EBUSY`。回到前台时应重新查询，权限可能被撤销。
+
+Android 授权由应用共享。已授予的相机、麦克风权限也可能被其他使用同一应用身份的图形、VR 和空间工程使用，请只运行可信代码。可在 Android 应用设置中撤销。自动运行调用申请接口返回 `EPERM`，隔离控制台查询或申请均返回 `ENOTSUP`。编辑器不会在启动时申请这些权限，系统授权只能由用户完成。
 
 ## C++ 文件输入输出
 
@@ -185,7 +209,9 @@ Gradle 从 Maven Central 获取 Khronos `org.khronos.openxr:openxr_loader_for_an
 - 图形工程定义 `VK_USE_PLATFORM_ANDROID_KHR`，包含 `<android/native_window.h>` 和 `<vulkan/vulkan.h>`，入口为 `extern "C" int studio_main(ANativeWindow* window)`。窗口由宿主管理，只在调用期间借用。工程自行创建、使用并销毁 instance、surface、device、swapchain、pipeline、command buffer 及同步对象。可在 `studio_input.hpp` 或 `studio_assets.hpp` 中使用窗口和输入接口。
 - 24 个常规窗口示例中包含三角形、可拖动的纹理立方体、霓虹弹球和 13 个 Vulkan 教学工程。星环立方体和曙光号飞船支持平面窗口与 VR，以及 4 个使用 `main` 的工程，包括 Vulkan 资源读回。
 - 示例原件只读。点开就创建可编辑副本，点「保存」后出现在「工程」中。再打开同一示例会从原件开始，自动避开已保存的同名副本。有未保存的修改时，打开其他工程、示例或新建工程会询问。可以取消、保存并继续，或不保存继续。「OpenXR」「Vulkan 教程」「小游戏」「音频」可直接切换。点「OpenXR」筛出星环和飞船示例，点「Vulkan 教程」筛出 13 节系列课，点「小游戏」切换到 5 款 Vulkan 小游戏。
-- 在「示例」或已保存的「工程」中，点条目旁的「＋标签」，输入 `work` 并保存。自定义标签可以叠加筛选，只列出同时匹配的条目。点「全部」清空筛选。长按顶部标签可重命名或删除。标签只保存在本机，两个列表分别记住筛选条件。
+- 在「示例」或已保存的「工程」中，点条目旁的「＋标签」，输入 `work` 并保存。自定义标签可以叠加筛选，只列出同时匹配的条目。点「全部」清空筛选。标签只保存在本机，两个列表分别记住筛选条件。
+- 长按标签左右拖动，示例和工程共用标签顺序。「全部」固定在最前，默认依次为 OpenXR、PICO Spatial、小游戏、Vulkan 教程、glTF、音频和自定义标签。按住后松开可重命名、删除或进入「调整顺序」。
+- 长按示例行或已保存工程的名称区上下拖动。靠近边缘时列表自动滚动。松手后本机记住顺序，不改动文件。搜索或筛选后只重排匹配条目。长按后原地松手可逐项移动或恢复默认顺序。新保存的工程出现在最前面。
 - 点「工程 → 本地工程」中某一行右侧的「⋮」，可以分享或删除该存档。确认删除会一并移除它和标签的关联，保留标签、其他工程和内置示例。删除正在编辑的存档后，编辑内容仍为未保存的草稿，可以再次保存。工程名、文件名和包含改动的文件夹名前的 `*` 表示相对本地存档有变化。点当前工程卡片上的「丢弃」，可直接丢弃尚未保存的示例副本或修改。优先回到同名存档，其次恢复上一个工程，均不可用时打开空白工程。「恢复上一个工程」只保留一份快照。AI 修改或导入后可能是同一工程的旧版本，恢复时会显示名称。请单独保存重要版本。
 - 旧版的框架工程可保留、导出源码。要继续运行，请先将旧接口迁移为直接 Vulkan 调用。
 
@@ -399,6 +425,8 @@ java -cp build/diff-checks dev.vklab.lab.LineDiffChecks
 ```
 
 ## 验证范围
+
+0.17.6 使用普通 Android 16 x86_64 模拟器验证长按拖动、取消、筛选、横屏、应用语言切换、图形进程存续和快捷方式目标检查。运行 `runtime-library`、`runtime-permissions` 可分别验证界面和普通 C++ 工程。后者检查隔离控制台、无权限状态、自动申请受限和 NDK 相机及音频链接。未代替用户确认固定到桌面或授予相机、麦克风权限，未验证真实采集或 PICO 桌面。
 
 0.17.5 在 Android 16 普通模拟器上检查文件选择、文件管理定位、控制台和 Vulkan 共用模型导出、横竖屏和系统保存取消。验证方法见[文件输入输出](docs/RUNTIME-FILES.md)。
 

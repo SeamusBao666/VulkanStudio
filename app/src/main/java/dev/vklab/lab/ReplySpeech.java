@@ -37,7 +37,7 @@ final class ReplySpeech {
     }
     private void toggleIcon(TextView button,boolean enabled){
         button.setSelected(enabled);
-        icon(button,enabled?"speaker":"muted",enabled?MINT:MUTED,enabled?"关闭自动播报":"开启自动播报");
+        icon(button,enabled?"speaker":"muted",enabled?MINT:MUTED,enabled?a.getString(R.string.autoplay_off):a.getString(R.string.autoplay_on));
     }
     TextView toggle(){
         var button=ui.action("",MUTED,"",v->{
@@ -45,7 +45,7 @@ final class ReplySpeech {
             a.getPreferences(0).edit().putBoolean(AUTO,enabled).apply();
             if(!enabled)stop();
             toggleIcon((TextView)v,enabled);
-            a.hint(enabled?"已开启自动播报 · 仅朗读新回复":"已关闭自动播报");
+            a.hint(enabled?a.getString(R.string.autoplay_enabled):a.getString(R.string.autoplay_disabled));
         });
         toggleIcon(button,automatic());
         button.setFilterTouchesWhenObscured(true);
@@ -58,7 +58,7 @@ final class ReplySpeech {
             if(playing==v)stop();
             else play((TextView)v,text);
         });
-        icon(button,"speaker",MUTED,"朗读这条回复");
+        icon(button,"speaker",MUTED,a.getString(R.string.read_reply));
         button.setFilterTouchesWhenObscured(true);
         parent.addView(button,ui.params(42,40));
         if(fresh&&automatic())play(button,text);
@@ -68,7 +68,7 @@ final class ReplySpeech {
         stop();
         int token=generation;
         playing=button;
-        icon(button,"stop",MINT,"停止朗读");
+        icon(button,"stop",MINT,a.getString(R.string.stop_reading));
         try{
             release=voice.play(text,ok->{
                 if(token!=generation)return;
@@ -77,10 +77,10 @@ final class ReplySpeech {
             });
         }catch(RuntimeException e){stop();unavailable();}
     }
-    private void unavailable(){a.hint("系统语音不可用，请检查设备的文字转语音服务");}
+    private void unavailable(){a.hint(a.getString(R.string.no_tts));}
     void stop(){
         generation++;
-        if(playing!=null)icon(playing,"speaker",MUTED,"朗读这条回复");
+        if(playing!=null)icon(playing,"speaker",MUTED,a.getString(R.string.read_reply));
         playing=null;
         if(release!=null){release.run();release=null;}
     }

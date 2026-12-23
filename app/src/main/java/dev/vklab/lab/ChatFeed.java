@@ -36,7 +36,7 @@ final class ChatFeed {
     }
     private void intro(EditText input){
         ui.pad(intro,0,12,0,10);
-        TextView heading=text("想在这个工程里做什么？",20,INK);
+        TextView heading=text(a.getString(R.string.ui_what_would_you_like_to_do),20,INK);
         heading.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         intro.addView(heading);
         hint=text("",13,MUTED);
@@ -44,15 +44,21 @@ final class ChatFeed {
         intro.addView(hint);
         var examples=ui.box(false,PANEL);
         intro.addView(examples,ui.params(ui.match,44));
-        inspect=example("讲解当前工程","帮我梳理当前工程，从入口开始讲解代码。",input);
-        create=example("从零生成示例","请从零写一个完整的 C++ 工程，并说明如何运行。",input);
+        inspect=example(a.getString(R.string.ui_explain_project),a.getString(R.string.ui_walk_me_through_this_project_starting),input);
+        create=example(a.getString(R.string.ui_build_from_scratch),a.getString(R.string.ui_write_a_complete_c_project_from),input);
         examples.addView(inspect,ui.weight(true,1));
         examples.addView(create,ui.weight(true,1));
         examples.addView(new Space(a),ui.params(8,1));
-        run=ui.graphics?example("检查运行画面","运行当前工程，看看视口效果，分析可以改进的地方。",input):
-            example("检查运行结果","编译并运行当前工程，检查输出和报错。",input);
+        run=ui.graphics?example(a.getString(R.string.ui_check_viewport),a.getString(R.string.ui_run_this_project_inspect_the_viewport),input):
+            example(a.getString(R.string.ui_check_results),a.getString(R.string.ui_build_and_run_this_project_and),input);
         examples.addView(run,ui.weight(true,1));
-        view.addView(intro);
+        view.addView(intro,0);
+    }
+    void languageChanged(){
+        if(composer==null||!empty())return;
+        view.removeView(intro);
+        intro.removeAllViews();
+        intro(composer);
     }
     void resized(){
         if(follow&&view.isShown())bottom();
@@ -99,8 +105,8 @@ final class ChatFeed {
     void display(boolean external,boolean chat){
         view.setVisibility(external?View.GONE:View.VISIBLE);
         if(hint!=null&&empty()&&(hint.length()==0||chat!=(create.getVisibility()==View.VISIBLE))){
-            hint.setText(chat?"用「＋」附上代码、日志或图片。只生成回复或预览，由你决定是否应用。":
-                "授权后可以边聊边改代码。用「＋」附上代码、日志或图片。");
+            hint.setText(chat?a.getString(R.string.ui_attach_code_logs_or_images_with):
+                a.getString(R.string.ui_authorize_edits_and_keep_chatting_use));
             create.setVisibility(chat?View.VISIBLE:View.GONE);
             inspect.setVisibility(chat?View.GONE:View.VISIBLE);
             run.setVisibility(chat?View.GONE:View.VISIBLE);
@@ -128,7 +134,7 @@ final class ChatFeed {
         var group=ui.box(true,PANEL);
         past.addView(group,0);
         if(first>0){
-            var more=ui.action("↑  查看更早的对话（还剩 "+first+" 轮）",LILAC,"",v->{
+            var more=ui.action(a.getString(R.string.ui_earlier_messages)+first+a.getString(R.string.ui_turns_left),LILAC,"",v->{
                 group.removeView(v);
                 follow=false;
                 earlier(turns,first);
@@ -208,16 +214,16 @@ final class ChatFeed {
         }
         var files=ui.box(false,PANEL);
         if(!changes.empty()){
-            var open=ui.action("查看修改",MINT,"",v->changes.show(a,ui,""));
+            var open=ui.action(a.getString(R.string.ui_view_edits),MINT,"",v->changes.show(a,ui,""));
             open.setBackground(ui.touch(0xff203c40,8));
             files.addView(open,ui.params(96,40));
         }
         if(group==live&&undo!=null)files.addView(undo,ui.params(98,40));
         if(files.getChildCount()>0)group.addView(files,ui.params(ui.match,ui.wrap));
         var recovery=ui.box(false,PANEL);
-        if(quota)recovery.addView(ui.action("管理用量 ↗",LILAC,"",v->a.openUsage()),ui.params(116,44));
+        if(quota)recovery.addView(ui.action(a.getString(R.string.ui_usage_link),LILAC,"",v->a.openUsage()),ui.params(116,44));
         if(interrupted){
-            resume=example("继续任务","继续上一次中断的任务。先核对当前工程的改动，接着完成未完成部分。",composer);
+            resume=example(a.getString(R.string.ui_resume_task),a.getString(R.string.ui_resume_the_interrupted_task_check_current),composer);
             recovery.addView(resume,ui.params(108,44));
         }
         if(recovery.getChildCount()>0)group.addView(recovery,ui.params(ui.match,ui.wrap));
@@ -229,10 +235,10 @@ final class ChatFeed {
         if(!ok)line.setTextColor(RED);
         speech.add(live,replyText,true);
         if(a.operator.canUndo()){
-            undo=ui.action("还原草稿",LILAC,"",v->StudioControls.dialog(a,StudioControls.RISK)
-                .setTitle("恢复到本轮修改前？")
-                .setMessage("会保留已另存的工程。如果期间手动改过文件，只恢复到最近一次手动修改后的版本。")
-                .setPositiveButton("恢复",(d,i)->a.operator.undo()).setNegativeButton("取消",null).show());
+            undo=ui.action(a.getString(R.string.ui_restore_draft),LILAC,"",v->StudioControls.dialog(a,StudioControls.RISK)
+                .setTitle(a.getString(R.string.ui_restore_the_draft_from_before_these))
+                .setMessage(a.getString(R.string.ui_saved_projects_stay_intact_manual_edits))
+                .setPositiveButton(a.getString(R.string.ui_restore),(d,i)->a.operator.undo()).setNegativeButton(a.getString(R.string.ui_cancel),null).show());
         }
     }
 }

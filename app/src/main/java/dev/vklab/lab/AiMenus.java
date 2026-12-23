@@ -71,21 +71,21 @@ final class AiMenus {
         popup.showAsDropDown(anchor,0,above?-h-anchor.getHeight()-gap:gap,Gravity.START);
     }
     void providers(View anchor,Consumer<ApiVendor> select){
-        var box=start("选择内置 AI");
+        var box=start(a.getString(R.string.ui_choose_built_in_ai));
         boolean openai=ApiVendor.selected==null||ApiVendor.selected==ApiVendor.OPENAI;
         option(box,"OpenAI","ChatGPT / API","ai",openai,()->openAi(anchor,select));
         for(ApiVendor vendor:ApiVendor.values())if(vendor!=ApiVendor.OPENAI)
-            option(box,vendor.title,vendor.ready()?"已配置":"API Key","model",ApiVendor.selected==vendor,()->select.accept(vendor));
+            option(box,vendor.title,vendor.ready()?a.getString(R.string.ui_configured):"API Key","model",ApiVendor.selected==vendor,()->select.accept(vendor));
         display(anchor,box,false,false);
     }
     private void openAi(View anchor,Consumer<ApiVendor> select){
         var box=start(a.getString(R.string.ai_openai_access));
-        option(box,"ChatGPT 登录","套餐","ai",ApiVendor.selected==null,()->select.accept(null));
-        option(box,"API Key","单独计费","model",ApiVendor.selected==ApiVendor.OPENAI,()->select.accept(ApiVendor.OPENAI));
+        option(box,a.getString(R.string.ui_chatgpt_sign_in),a.getString(R.string.ui_plan),"ai",ApiVendor.selected==null,()->select.accept(null));
+        option(box,"API Key",a.getString(R.string.ui_billed_separately),"model",ApiVendor.selected==ApiVendor.OPENAI,()->select.accept(ApiVendor.OPENAI));
         display(anchor,box,false,false);
     }
     void external(View anchor,int active,Consumer<Integer> choose){
-        var box=start("选择外置 AI");
+        var box=start(a.getString(R.string.ui_choose_external_ai));
         var choices=List.of("MCP","AppFunctions");
         for(int i=0;i<choices.size();i++){
             int index=i;
@@ -94,9 +94,9 @@ final class AiMenus {
         display(anchor,box,false,true);
     }
     void mode(View anchor,boolean chat,Consumer<Boolean> choose){
-        var box=start("选择模式");
-        option(box,"Agent","可修改和运行  ","ai",!chat,()->choose.accept(false));
-        option(box,"对话","手动应用回复  ","",chat,()->choose.accept(true));
+        var box=start(a.getString(R.string.ui_mode));
+        option(box,"Agent",a.getString(R.string.ui_edit_and_run),"ai",!chat,()->choose.accept(false));
+        option(box,a.getString(R.string.ui_chat_mode),a.getString(R.string.ui_apply_manually),"",chat,()->choose.accept(true));
         display(anchor,box,true,true);
     }
     private LinearLayout sheet(String title){
@@ -109,7 +109,7 @@ final class AiMenus {
         var top=ui.box(false,PANEL);box.addView(top,ui.params(-1,56));
         top.addView(ui.label(title,20,INK,true),ui.weight(true,1));
         var close=ui.action("×",MUTED,"",v->dismiss());close.setTextSize(23);
-        close.setContentDescription("关闭");top.addView(close,ui.params(42,42));
+        close.setContentDescription(a.getString(R.string.ui_close));top.addView(close,ui.params(42,42));
         return box;
     }
     private void show(LinearLayout box){
@@ -123,7 +123,7 @@ final class AiMenus {
         sheet.show();
     }
     private void done(LinearLayout box,Runnable commit){
-        var ok=ui.action("完成",0xff082c2a,"",v->{dismiss();commit.run();});
+        var ok=ui.action(a.getString(R.string.ui_done),0xff082c2a,"",v->{dismiss();commit.run();});
         ok.setBackground(ui.touch(MINT,13));ok.setTextSize(16);
         var size=ui.params(-1,46);size.topMargin=ui.dp(14);box.addView(ok,size);
         show(box);
@@ -133,7 +133,7 @@ final class AiMenus {
         sub.setSingleLine(false);sub.setEllipsize(null);return sub;
     }
     void approval(Approval mode,Consumer<Approval> choose){
-        var box=sheet("权限审批");
+        var box=sheet(a.getString(R.string.ui_approval_mode));
         var group=new RadioGroup(a);
         group.setOrientation(LinearLayout.VERTICAL);box.addView(group,ui.params(-1,ui.wrap));
         for(var option:Approval.values()){
@@ -155,7 +155,7 @@ final class AiMenus {
             }
         });
         group.check(group.getChildAt(mode.ordinal()).getId());
-        box.addView(info("内置 Agent、MCP 和 AppFunctions 共用。分享导入和对话仍由你应用。只有你能更改审批，切换会停止当前操作。配对、授权和系统权限需本人确认。"));
+        box.addView(info(a.getString(R.string.ui_applies_to_the_built_in_agent)));
         done(box,()->choose.accept((Approval)group.findViewById(group.getCheckedRadioButtonId()).getTag()));
     }
 
@@ -180,7 +180,7 @@ final class AiMenus {
         box.addView(info(internal?a.getString(R.string.ai_channel_note,provider):a.getString(R.string.ai_limits_note)));
         Runnable refresh=()->{
             rows.forEach((option,row)->{
-                String label=option.label+"　"+option.display(choices.get(option));
+                String label=a.getString(option.label)+"　"+option.display(a,choices.get(option));
                 row.setText(a.getString(R.string.ai_limits_option,label));row.setContentDescription(label);
             });
             a.controls.clear();
@@ -200,7 +200,7 @@ final class AiMenus {
         for(var option:AgentLimits.Option.values()){
             if(option.internal()!=internal)continue;
             choices.put(option,current.get(option));
-            var row=ui.action(option.label,INK,"",v->a.controlMenu(option.label,List.of(option.labels()),index->{
+            var row=ui.action(a.getString(option.label),INK,"",v->a.controlMenu(a.getString(option.label),List.of(option.labels(a)),index->{
                 choices.put(option,option.value(index));
                 refresh.run();
             }));
@@ -210,7 +210,7 @@ final class AiMenus {
         }
         refresh.run();
         var dialog=StudioControls.dialog(a,StudioControls.NORMAL).setTitle(internal?a.getString(R.string.ai_channel_title,provider):a.getString(R.string.ai_general_title)).setView(scroll)
-            .setNegativeButton("取消",null)
+            .setNegativeButton(a.getString(R.string.ui_cancel),null)
             .setPositiveButton(a.getString(R.string.ai_limits_save),(d,i)->{
                 if(!a.foreground()||limitsDialog!=d)return;
                 if(internal&&ApiVendor.selected!=vendor)return;
@@ -228,12 +228,12 @@ final class AiMenus {
         var box=sheet("OpenAI · ChatGPT");
         var card=ui.box(true,SURFACE);card.setBackground(ui.round(0xff222f42,14));
         ui.pad(card,12,4,12,4);box.addView(card,ui.params(-1,ui.wrap));
-        String state=auth.locked()?"已锁定":auth.signedIn()?"已登录":"登录";
-        var account=ui.action("ChatGPT 账号",INK,"",v->{dismiss();manage.run();});
+        String state=auth.locked()?a.getString(R.string.ui_locked):auth.signedIn()?a.getString(R.string.ui_signed_in):a.getString(R.string.ui_sign_in);
+        var account=ui.action(a.getString(R.string.ui_chatgpt_account),INK,"",v->{dismiss();manage.run();});
         account.setText(a.getString(R.string.ai_gpt_account,state));account.setTextSize(15);
         account.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
         card.addView(account,ui.params(-1,52));
-        var quota=ui.action("用量与额度   ↗",INK,"",v->{dismiss();usage.run();});
+        var quota=ui.action(a.getString(R.string.ui_usage_and_limits),INK,"",v->{dismiss();usage.run();});
         quota.setTextSize(15);quota.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
         card.addView(quota,ui.params(-1,52));
         addLimits(card);
@@ -241,10 +241,10 @@ final class AiMenus {
         api.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);api.setTextSize(15);
         card.addView(api,ui.params(-1,48));
         var remember=new Switch(a);
-        remember.setText("记住对话");remember.setTextColor(INK);remember.setTextSize(15);
+        remember.setText(a.getString(R.string.ui_remember_chats));remember.setTextColor(INK);remember.setTextSize(15);
         remember.setChecked(history.enabled());remember.setEnabled(!auth.locked());
         card.addView(remember,ui.params(-1,52));
-        var sub=info("问答和中断进度加密保存在本机。关闭后不再自动附带历史，已保存的记录仍会保留。");
+        var sub=info(a.getString(R.string.ui_messages_and_interrupted_progress_are_encrypted));
         ui.pad(sub,3,13,3,0);box.addView(sub);
         done(box,()->{if(!auth.locked()&&history.enabled()!=remember.isChecked())saveHistory.accept(remember.isChecked());});
     }

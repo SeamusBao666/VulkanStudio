@@ -691,17 +691,16 @@ final class StudioOperator {
                     }
                     else{
                         JSONArray names=new JSONArray();
-                        File[] files=a.getFilesDir().listFiles(f->f.getName().matches("saved-[a-f0-9]{64}\\.json"));
+                        var files=new LibraryOrder(a,LibraryOrder.PROJECTS).arrange(LibraryOrder.projectFiles(a));
                         int offset=c.optInt("offset"),limit=planner==null?128:40;
-                        if(files!=null)Arrays.sort(files);
                         int n=0;
-                        if(files!=null)for(File f:files){
+                        for(String key:files){
                             if(Thread.interrupted()||n>=offset+(long)limit)break;
                             if(n++<offset)continue;
-                            Project p=Project.load(a,f.getName());
+                            Project p=Project.load(a,key);
                             if(p!=null)names.put(p.name);
                         }
-                        result=obj("projects",names,"next",files!=null&&n<files.length?n:null);
+                        result=obj("projects",names,"next",n<files.size()?n:null);
                     }
                     main.post(()->advance(()->{worker=null;deliver(op,result,null);}));
                 }catch(Exception e){

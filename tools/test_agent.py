@@ -171,7 +171,7 @@ class AgentTests(unittest.TestCase):
         self.assertTrue(intro.startswith(agent.ENVIRONMENT))
         for expected in ("Android", "Vulkan", "OpenXR", "PICO Spatial", "空白 C++", "SDK 头文件",
                          "studio_input.hpp", "window_info()", "poll_motion()", "viewport",
-                         "TinyGLTF", "<tiny_gltf_v3.h>", "glTF/GLB", "studio_files.hpp", "open_fd", "MediaMuxer", "手动授权", "文件输入输出", "pick_file", "save_file", "AI 运行 input 为空"):
+                         "TinyGLTF", "<tiny_gltf_v3.h>", "glTF/GLB", "studio_files.hpp", "studio_permissions.hpp", "open_fd", "MediaMuxer", "手动授权", "文件输入输出", "pick_file", "save_file", "AI 运行 input 为空"):
             self.assertIn(expected, intro)
         self.assertIn("C++17", intro)
         self.assertIn("request", intro)

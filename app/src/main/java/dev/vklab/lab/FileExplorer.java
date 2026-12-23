@@ -29,10 +29,10 @@ final class FileExplorer {
     void audio(String target,String path,int ms)throws IOException{
         if(target.equals("close")){closeAudio();return;}
         if(!path.isEmpty()){
-            if(!Project.audioFile(path)||!project.files.containsKey(path))throw new IOException("请选择音频资源");
+            if(!Project.audioFile(path)||!project.files.containsKey(path))throw new IOException(a.getString(R.string.ui_select_an_audio_asset));
             details(path);
         }
-        if(audio==null)throw new IOException("请指定要试听的音频");
+        if(audio==null)throw new IOException(a.getString(R.string.ui_choose_audio_to_preview));
         audio.control(target,ms);
     }
     void tree(boolean expand){
@@ -62,13 +62,13 @@ final class FileExplorer {
         drawer.setElevation(ui.dp(8));
         panel.addView(drawer,new FrameLayout.LayoutParams(ui.dp(300),ui.match,Gravity.START|Gravity.BOTTOM));
         LinearLayout head=ui.box(false,0xff192233);
-        TextView fold=ui.action("文件",INK,"left",v->close());
-        fold.setContentDescription("收起文件栏");
+        TextView fold=ui.action(a.getString(R.string.ui_file_tree),INK,"left",v->close());
+        fold.setContentDescription(a.getString(R.string.ui_close_files));
         fold.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
         head.addView(fold,ui.weight(true,1));
-        add=button("新建或导入","plus",MINT,v->addMenu(focus));
+        add=button(a.getString(R.string.ui_new_or_import),"plus",MINT,v->addMenu(focus));
         head.addView(add,ui.params(40,41));
-        head.addView(button("文件操作","more",MUTED,v->actions()),ui.params(36,41));
+        head.addView(button(a.getString(R.string.ui_file_actions),"more",MUTED,v->actions()),ui.params(36,41));
         drawer.addView(head,ui.params(ui.match,41));
         root=ui.action("",MUTED,"project",v->{focus="";render();});
         root.setTextSize(12);root.setGravity(Gravity.CENTER_VERTICAL);
@@ -149,7 +149,7 @@ final class FileExplorer {
         if(!p.folders.contains(focus))focus="";
         add.setVisibility(p.onDevice()?View.VISIBLE:View.GONE);
         root.setText(p.name);
-        root.setContentDescription("根目录 "+p.name);
+        root.setContentDescription(a.getString(R.string.ui_root)+p.name);
     }
     void updateChanges(){
         if(open)render();
@@ -182,7 +182,7 @@ final class FileExplorer {
     private void branch(Map<String,List<String>> children,String folder,int depth){
         List<String> paths=children.get(folder);
         if(paths==null){
-            TextView empty=ui.label("空文件夹",11,MUTED,false);
+            TextView empty=ui.label(a.getString(R.string.ui_empty_folder),11,MUTED,false);
             ui.pad(empty,22+depth*8,0,0,0);
             rows.addView(empty,ui.params(ui.match,29));return;
         }
@@ -213,7 +213,7 @@ final class FileExplorer {
             TextView label=ui.label(a.fileLabel(path,false),12.5f,current?0xffbdd5ff:selected?MINT:INK,current||selected);
             label.setEllipsize(TextUtils.TruncateAt.MIDDLE);
             ui.pad(label,5,0,2,0);row.addView(label,ui.weight(true,1));
-            row.setContentDescription((folderRow?(down?"折叠 ":"展开 "):"打开 ")+a.fileLabel(path,true));
+            row.setContentDescription((folderRow?(down?a.getString(R.string.ui_collapse):a.getString(R.string.ui_expand)):a.getString(R.string.ui_open_project_prefix))+a.fileLabel(path,true));
             row.setOnClickListener(v->{
                 if(folderRow){
                     if(down){expanded.remove(path);focus=parent(path);}else reveal(path);
@@ -225,7 +225,7 @@ final class FileExplorer {
             });
             row.setOnLongClickListener(v->{options(path,folderRow);return true;});
             if(selected||current){
-                TextView opts=button("管理 "+path,"more",MUTED,v->options(path,folderRow));
+                TextView opts=button(a.getString(R.string.ui_manage)+path,"more",MUTED,v->options(path,folderRow));
                 ui.pad(opts,3,0,0,0);row.addView(opts,ui.params(25,ui.match));
             }
             rows.addView(row,ui.params(ui.match,39));
@@ -236,7 +236,7 @@ final class FileExplorer {
         ImageView v=icon(name,color,size);ui.pad(v,2,0,2,0);return v;
     }
     private void actions(){
-        a.controlMenu("文件",List.of("导入完整工程…","分享当前工程…","全部展开","全部折叠","查找与替换","文件输入输出…"),i->{
+        a.controlMenu(a.getString(R.string.ui_file_tree),List.of(a.getString(R.string.ui_import_project),a.getString(R.string.ui_share_current_project),a.getString(R.string.ui_expand_all),a.getString(R.string.ui_collapse_all),a.getString(R.string.ui_find_and_replace),a.getString(R.string.ui_file_io_menu)),i->{
             switch(i){
                 case 0 -> a.pick();
                 case 1 -> a.share(a.current().copy(),true);
@@ -249,21 +249,21 @@ final class FileExplorer {
     }
     private void addMenu(String dir){
         if(!project.onDevice())return;
-        a.controlMenu(dir.isEmpty()?"添加到根目录":"添加到 "+dir,
-            List.of("导入文件…","新建文件夹","新建源文件或着色器"),i->{
+        a.controlMenu(dir.isEmpty()?a.getString(R.string.ui_add_to_root):a.getString(R.string.ui_add_to)+dir,
+            List.of(a.getString(R.string.ui_import_files),a.getString(R.string.ui_new_folder),a.getString(R.string.ui_new_source_file_or_shader)),i->{
                 if(i==0)importer.pick(dir,null);
                 else create(dir,i==1);
             });
     }
     void options(String path,boolean folder){
         if(!project.onDevice()||path.equals(Project.ENTRY)){
-            a.controlMenu(path,List.of("打开","文件信息"),i->{if(i==0)a.select(path);else details(path);});
+            a.controlMenu(path,List.of(a.getString(R.string.ui_open_action),a.getString(R.string.ui_file_info)),i->{if(i==0)a.select(path);else details(path);});
             return;
         }
         var menu=new ArrayList<String>();
-        if(folder)menu.add("在此新建或导入…");
-        else menu.add("文件信息");
-        menu.add("重命名或移动…");menu.add("删除…");
+        if(folder)menu.add(a.getString(R.string.ui_new_or_import_here));
+        else menu.add(a.getString(R.string.ui_file_info));
+        menu.add(a.getString(R.string.ui_rename_or_move));menu.add(a.getString(R.string.ui_delete_action));
         a.controlMenu(path,menu,i->{
             switch(i){
                 case 0 -> {if(folder)addMenu(path);else details(path);}
@@ -279,8 +279,8 @@ final class FileExplorer {
         text.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS|
                           InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
         text.setText(initial);text.setSelection(initial.lastIndexOf('/')+1,initial.length());
-        AlertDialog d=ui.editDialog(title,text,text,"路径从工程根目录开始，用 / 分层")
-            .setNegativeButton("取消",null).setPositiveButton("确定",null).create();
+        AlertDialog d=ui.editDialog(title,text,text,a.getString(R.string.ui_use_to_separate_folders_from_the))
+            .setNegativeButton(a.getString(R.string.ui_cancel),null).setPositiveButton(a.getString(R.string.ui_ok),null).create();
         d.setOnShowListener(ignored->d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             if(target!=project){d.dismiss();return;}
             String error=apply.apply(text.getText().toString().trim());
@@ -290,23 +290,23 @@ final class FileExplorer {
     }
     private boolean taken(String path){return project.folders.contains(path)||project.files.containsKey(path);}
     private void create(String dir,boolean folder){
-        prompt(folder?"新建文件夹":"新建源文件或着色器",join(dir,folder?"assets":"module.cpp"),path->{
-            if(taken(path))return "已存在同名条目";
+        prompt(folder?a.getString(R.string.ui_new_folder):a.getString(R.string.ui_new_source_file_or_shader),join(dir,folder?"assets":"module.cpp"),path->{
+            if(taken(path))return a.getString(R.string.ui_name_already_in_use);
             if(folder?!Project.folderName(path):!Project.deviceFileName(path)||Project.binaryFile(path))
-                return folder?"请输入有效目录名":"使用 .cpp、.hpp、.vert 等文件名";
+                return folder?a.getString(R.string.ui_enter_a_valid_folder_name):a.getString(R.string.ui_use_a_file_extension_such_as);
             Project next=a.current().copy();
             if(folder)next.folders.add(path);else next.files.put(path,"");
             return apply(next,folder?active:path,path,folder);
         });
     }
     private void rename(String path,boolean folder){
-        prompt("重命名或移动",path,to->{
+        prompt(a.getString(R.string.ui_rename_move_title),path,to->{
             if(to.equals(path))return null;
-            if(taken(to))return "已存在同名条目";
+            if(taken(to))return a.getString(R.string.ui_name_already_in_use);
             if(folder){
-                if(!Project.folderName(to)||inside(to,path))return "请选择有效的目标目录";
+                if(!Project.folderName(to)||inside(to,path))return a.getString(R.string.ui_select_a_valid_destination);
             }else if(!Project.deviceFileName(to)||Project.binaryFile(path)!=Project.binaryFile(to)
-                ||Project.binaryFile(path)&&!ext(path).equals(ext(to)))return "请输入有效路径，资源文件须保留原后缀";
+                ||Project.binaryFile(path)&&!ext(path).equals(ext(to)))return a.getString(R.string.ui_enter_a_valid_path_keep_the);
             Project next=a.current().copy();
             if(folder){
                 next.folders.remove(path);next.folders.add(to);
@@ -318,15 +318,15 @@ final class FileExplorer {
                 next.files.put(to+f.substring(path.length()),next.files.remove(f));
             String show=(folder?inside(active,path):active.equals(path))?to+active.substring(path.length()):active;
             String error=apply(next,show,to,folder);
-            if(error==null)a.hint("已移动，请同步更新源码里的路径和资源名");
+            if(error==null)a.hint(a.getString(R.string.ui_moved_update_paths_and_asset_names));
             return error;
         });
     }
     private void remove(String path,boolean folder){
         Project target=project;
-        String message=folder?"将同时删除其中的文件和子文件夹。":"将从当前工程移除此文件。";
-        StudioControls.dialog(a,StudioControls.RISK).setTitle("删除 "+path+"？").setMessage(message)
-            .setNegativeButton("取消",null).setPositiveButton("删除",(d,i)->{
+        String message=folder?a.getString(R.string.ui_this_deletes_all_nested_files_and):a.getString(R.string.ui_remove_this_file_from_the_current);
+        StudioControls.dialog(a,StudioControls.RISK).setTitle(a.getString(R.string.ui_delete_file_prefix)+path+"？").setMessage(message)
+            .setNegativeButton(a.getString(R.string.ui_cancel),null).setPositiveButton(a.getString(R.string.ui_delete),(d,i)->{
                 if(target!=project)return;
                 Project next=a.current().copy();
                 if(folder)next.folders.removeIf(f->f.equals(path)||inside(f,path));
@@ -337,7 +337,7 @@ final class FileExplorer {
     }
     String apply(Project next,String show,String item,boolean folder){
         try{next.check();}catch(IOException e){return e.getMessage();}
-        if(!a.modify(next,show))return "未能更新工程";
+        if(!a.modify(next,show))return a.getString(R.string.ui_cannot_update_project);
         reveal(folder?item:parent(item));render();scrollTo(item);
         return null;
     }
@@ -347,7 +347,7 @@ final class FileExplorer {
         boolean binary=project.onDevice()&&Project.binaryFile(name);
         long size;
         try{size=binary?ProjectStorage.size(source):source.getBytes(UTF_8).length;}
-        catch(IOException e){a.hint("无法读取文件");return;}
+        catch(IOException e){a.hint(a.getString(R.string.ui_cannot_read_file));return;}
         String type=ext(name).toUpperCase(Locale.ROOT);
         String extra="";
         LinearLayout box=ui.box(true,PANEL);ui.pad(box,20,10,20,6);
@@ -359,25 +359,25 @@ final class FileExplorer {
             try{
                 bounds=ProjectStorage.bounds(name,source);
                 bmp=ProjectStorage.thumbnail(source,bounds,ui.dp(448));
-            }catch(IOException e){a.hint("无法读取图片");return;}
+            }catch(IOException e){a.hint(a.getString(R.string.ui_cannot_read_image));return;}
             if(bmp!=null){
                 ImageView preview=new ImageView(a);preview.setImageBitmap(bmp);
                 preview.setAdjustViewBounds(true);preview.setMaxHeight(ui.dp(176));
                 preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
                 box.addView(preview,ui.params(ui.match,ui.wrap));
                 extra="   ·   "+bounds.outWidth+" × "+bounds.outHeight;
-            }else extra="\n暂不支持预览";
-        }else if(binary)extra="\n按原始字节保存，可在 C++ 中读取。";
+            }else extra=a.getString(R.string.ui_preview_unavailable);
+        }else if(binary)extra=a.getString(R.string.ui_stored_as_raw_bytes);
         String symbol="studio::"+Project.assetSymbol(name);
         String info=type+"   ·   "+String.format(Locale.ROOT,"%,d",size)+" B"+extra+"\n"+name+
-            (binary?"\n\nC++ 资源名\n"+symbol:"");
+            (binary?a.getString(R.string.ui_cpp_asset_name)+symbol:"");
         TextView body=ui.label(info,14,INK,false);
         body.setSingleLine(false);body.setTextIsSelectable(true);body.setLineSpacing(ui.dp(4),1);
         ui.pad(body,0,10,0,4);box.addView(body);
         ScrollView container=new ScrollView(a);container.addView(box);
-        AlertDialog.Builder d=StudioControls.dialog(a,StudioControls.NORMAL).setTitle(a.fileLabel(name,false)).setView(container).setNegativeButton("关闭",null);
-        if(binary)d.setPositiveButton("替换文件",(dialog,i)->importer.pick(parent(name),name))
-            .setNeutralButton("复制资源名",(dialog,i)->a.getSystemService(ClipboardManager.class)
+        AlertDialog.Builder d=StudioControls.dialog(a,StudioControls.NORMAL).setTitle(a.fileLabel(name,false)).setView(container).setNegativeButton(a.getString(R.string.ui_close),null);
+        if(binary)d.setPositiveButton(a.getString(R.string.ui_replace_file),(dialog,i)->importer.pick(parent(name),name))
+            .setNeutralButton(a.getString(R.string.ui_copy_asset_name),(dialog,i)->a.getSystemService(ClipboardManager.class)
                 .setPrimaryClip(ClipData.newPlainText("C++",symbol)));
         AudioPreview clip=audio;
         if(clip!=null)d.setOnDismissListener(dialog->{if(audio==clip)closeAudio();});

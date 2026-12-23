@@ -37,7 +37,7 @@ final class AiPackageChecks {
         blank.writeJson(jsonBytes);
         var json=new org.json.JSONObject(jsonBytes.toString(UTF_8));
         for(String expected:List.of("Android","C++17","Vulkan","OpenXR","PICO Spatial","空白 C++","SDK 头文件",
-                "TinyGLTF","<tiny_gltf_v3.h>","glTF/GLB"))
+                "TinyGLTF","<tiny_gltf_v3.h>","glTF/GLB","studio_permissions.hpp"))
             check(SharePrompt.ENVIRONMENT.contains(expected),"missing environment detail "+expected);
         for(String part:List.of(blank.copyText(),json.getString("开发规范"),new String(bare.get("开发规范.md"),UTF_8),
                 new String(bare.get("README.md"),UTF_8),ShareFormat.ZIP.caption(),ShareFormat.STUDIO.caption(),ShareFormat.JSON.caption()))

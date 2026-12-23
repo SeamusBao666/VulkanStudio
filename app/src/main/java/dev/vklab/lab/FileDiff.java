@@ -34,13 +34,13 @@ final class FileDiff {
         minus=ui.label("",12,RED,true);
         bar.addView(plus);bar.addView(minus);
         ui.pad(minus,6,0,4,0);
-        previous=ui.toolbar("上一处修改","left",LILAC,v->jump(index-1));
-        next=ui.toolbar("下一处修改","right",LILAC,v->jump(index+1));
+        previous=ui.toolbar(ui.a.getString(R.string.ui_previous_change),"left",LILAC,v->jump(index-1));
+        next=ui.toolbar(ui.a.getString(R.string.ui_next_change),"right",LILAC,v->jump(index+1));
         position=ui.label("",12,INK,false);
         bar.addView(previous,ui.params(38,36));
         bar.addView(position);
         bar.addView(next,ui.params(38,36));
-        var edit=ui.action("编辑",MINT,"",v->ui.setConsolePage(false));
+        var edit=ui.action(ui.a.getString(R.string.ui_edit_action),MINT,"",v->ui.setConsolePage(false));
         edit.setTextSize(12);
         bar.addView(edit,ui.params(46,36));
         status=ui.label("",13,MUTED,false);
@@ -51,7 +51,7 @@ final class FileDiff {
         upper=pane();
         lowerLabel=caption(MINT,0xff173333);
         lower=pane();
-        lowerLabel.setText("当前草稿");
+        lowerLabel.setText(ui.a.getString(R.string.ui_draft));
     }
     private TextView caption(int color,int background){
         var view=ui.label("",11,color,true);
@@ -80,15 +80,15 @@ final class FileDiff {
         int ticket=revision;
         split=stacked;
         index=0;
-        baseline=saved==null?"新增文件":named?"上次保存":"本次打开时";
+        baseline=saved==null?ui.a.getString(R.string.ui_new_file):named?ui.a.getString(R.string.ui_last_save):ui.a.getString(R.string.ui_when_opened);
         root.setVisibility(View.VISIBLE);
-        message("正在对比…");
+        message(ui.a.getString(R.string.ui_comparing));
         if(draft.equals(saved)){
-            message(named?"当前文件没有未保存的修改":"与本次打开时的内容相同");
+            message(named?ui.a.getString(R.string.ui_no_unsaved_changes):ui.a.getString(R.string.ui_unchanged_since_opening));
             return;
         }
         if(saved==null&&draft.isEmpty()){
-            message("新增空文件，尚未保存");
+            message(ui.a.getString(R.string.ui_new_empty_file_unsaved));
             return;
         }
         task=WORKER.submit(()->{
@@ -208,7 +208,7 @@ final class FileDiff {
             number.setTextColor(color);
             code.setTextColor(s.source==null?MUTED:s.sign==0?0xffc3ccdf:s.sign<0?0xffffbec0:0xffa1f3d9);
             number.setText(s.source==null?"⋯":(line+1)+(s.sign<0?" −":s.sign>0?" +":"  "));
-            code.setText(s.source==null?(s.sign<0?"此处插入":"此处已删除"):s.source.display(line,s.sign!=0));
+            code.setText(s.source==null?(s.sign<0?ui.a.getString(R.string.ui_inserted_here):ui.a.getString(R.string.ui_removed_here)):s.source.display(line,s.sign!=0));
             return view;
         }
     }

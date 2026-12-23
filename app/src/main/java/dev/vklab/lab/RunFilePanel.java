@@ -31,22 +31,22 @@ final class RunFilePanel {
     private boolean idle(){
         if(a.controls.clicking()||!a.foreground())return false;
         if(a.deviceActive()||transfer!=null||pending!=null){
-            a.hint("请先结束运行或文件传输");return false;
+            a.hint(a.getString(R.string.ui_wait_for_the_run_or_transfer));return false;
         }
         return true;
     }
     private void menu(String title,List<String> labels,IntConsumer onSelect){
         new AlertDialog.Builder(a).setTitle(title).setItems(labels.toArray(String[]::new),
-            (d,i)->{if(idle())onSelect.accept(i);}).setNegativeButton("关闭",null).show();
+            (d,i)->{if(idle())onSelect.accept(i);}).setNegativeButton(a.getString(R.string.ui_close),null).show();
     }
     void show(){
         if(!idle())return;
         var project=a.current();
         Path base=RunFiles.base(a,project);
-        var choices=new ArrayList<>(List.of("导入单文件到输入…","导入整目录到输入…",
-                "输入 · 查看或移除副本","输出 · 保存、分享或清理","在系统文件管理中打开…"));
-        if(base.equals(lastBase))choices.add("定位上次保存的位置…");
-        menu("文件输入输出 · "+project.name,choices,i->{
+        var choices=new ArrayList<>(List.of(a.getString(R.string.ui_import_file_into_input),a.getString(R.string.ui_import_folder_into_input),
+                a.getString(R.string.ui_input_view_or_remove_copies),a.getString(R.string.ui_output_save_share_or_delete),a.getString(R.string.ui_open_in_system_file_manager)));
+        if(base.equals(lastBase))choices.add(a.getString(R.string.ui_locate_last_export));
+        menu(a.getString(R.string.ui_file_io_title)+project.name,choices,i->{
             if(i<2)pick(new Selection(base,null,null,i==1));
             else if(i<4)browse(base,base.resolve(i==2?"input":"runs"),i==2);
             else if(i==4)locations(base);
@@ -61,21 +61,21 @@ final class RunFilePanel {
             try{
                 RunFiles.safe(input);RunFiles.safe(runs);
                 if(Files.isDirectory(input,NOFOLLOW_LINKS)){
-                    dirs.add(input);labels.add("输入副本");
+                    dirs.add(input);labels.add(a.getString(R.string.ui_input_copies));
                 }
                 if(Files.isDirectory(runs,NOFOLLOW_LINKS))try(var paths=Files.list(runs)){
                     for(Path run:paths.sorted(Comparator.reverseOrder()).toList()){
                         Path path=run.resolve("output");
                         if(!Files.isDirectory(path,NOFOLLOW_LINKS))continue;
                         RunFiles.safe(path);
-                        dirs.add(path);labels.add("输出 · "+run.getFileName());
+                        dirs.add(path);labels.add(a.getString(R.string.ui_output)+run.getFileName());
                     }
                 }
-            }catch(IOException error){a.runOnUiThread(()->a.hint("无法读取目录"));return;}
+            }catch(IOException error){a.runOnUiThread(()->a.hint(a.getString(R.string.ui_cannot_read_folder)));return;}
             a.runOnUiThread(()->{
                 if(!idle()||!base.equals(RunFiles.base(a,a.current())))return;
-                if(dirs.isEmpty()){a.hint("当前工程还没有输入或输出");return;}
-                menu("系统文件管理 · 只读浏览",labels,i->openFolder(dirs.get(i),labels.get(i)));
+                if(dirs.isEmpty()){a.hint(a.getString(R.string.ui_this_project_has_no_input_or));return;}
+                menu(a.getString(R.string.ui_system_files_read_only),labels,i->openFolder(dirs.get(i),labels.get(i)));
             });
         },"Studio-Locations").start();
     }
@@ -96,7 +96,7 @@ final class RunFilePanel {
         // Android also accepts a document as the initial location and shows its parent.
         try{a.startActivityForResult(RunDocuments.picker(false,false,"*/*",null)
             .putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,uri),LOCATE);}
-        catch(RuntimeException missing){a.hint("此设备没有可用的系统文件管理器");}
+        catch(RuntimeException missing){a.hint(a.getString(R.string.ui_no_system_file_manager_available));}
     }
     private void browse(Path base,Path dir,boolean input){
         new Thread(()->list(base,dir,input),"Runtime-list").start();
@@ -109,15 +109,15 @@ final class RunFilePanel {
         var labels=new ArrayList<String>();
         var actions=new ArrayList<Runnable>();
         if(!top||(input&&Files.isDirectory(dir,NOFOLLOW_LINKS))){
-            labels.add("在系统文件管理中打开");
-            actions.add(()->openFolder(dir,run?"输出 · "+dir.getParent().getFileName():top?"输入副本":dir.getFileName().toString()));
+            labels.add(a.getString(R.string.ui_open_file_manager_action));
+            actions.add(()->openFolder(dir,run?a.getString(R.string.ui_output)+dir.getParent().getFileName():top?a.getString(R.string.ui_input_copies):dir.getFileName().toString()));
         }
         if(!top){
-            labels.add("‹  上一级");
+            labels.add(a.getString(R.string.ui_up));
             actions.add(()->browse(base,run?root:dir.getParent(),input));
             if(!input)exports(base,dir,run?dir.getParent().getFileName().toString():dir.getFileName().toString(),labels,actions);
             if(run||input&&dir.getParent().equals(root)){
-                labels.add(input?"移除这份输入副本…":"删除本次输出…");
+                labels.add(input?a.getString(R.string.ui_remove_input_copy):a.getString(R.string.ui_delete_this_output));
                 actions.add(()->remove(run?dir.getParent():dir));
             }
         }
@@ -133,7 +133,7 @@ final class RunFilePanel {
                 if(top&&!input){
                     Path output=child.resolve("output");
                     if(!Files.isDirectory(output,NOFOLLOW_LINKS))continue;
-                    labels.add(name+(Files.isRegularFile(child.resolve("complete"),NOFOLLOW_LINKS)?"":" · 可能不完整"));
+                    labels.add(name+(Files.isRegularFile(child.resolve("complete"),NOFOLLOW_LINKS)?"":a.getString(R.string.ui_possibly_incomplete)));
                     actions.add(()->browse(base,output,false));
                 }else if(Files.isDirectory(child,NOFOLLOW_LINKS)){
                     labels.add(name+"/");
@@ -144,38 +144,38 @@ final class RunFilePanel {
                     actions.add(()->{
                         var choices=new ArrayList<String>();
                         var ops=new ArrayList<Runnable>();
-                        if(input&&top){choices.add("移除输入副本…");ops.add(()->remove(child));}
+                        if(input&&top){choices.add(a.getString(R.string.ui_remove_input_action));ops.add(()->remove(child));}
                         if(!input)exports(base,child,name,choices,ops);
-                        choices.add("返回目录");ops.add(()->browse(base,dir,input));
+                        choices.add(a.getString(R.string.ui_back_to_folder));ops.add(()->browse(base,dir,input));
                         menu(label,choices,i->ops.get(i).run());
                     });
                 }
             }
-        }catch(Exception e){a.runOnUiThread(()->a.hint("读取失败 · "+e.getMessage()));return;}
+        }catch(Exception e){a.runOnUiThread(()->a.hint(a.getString(R.string.ui_read_failed)+e.getMessage()));return;}
         a.runOnUiThread(()->{
             if(a.isFinishing()||a.isDestroyed()||!idle()||!base.equals(RunFiles.base(a,a.current())))return;
-            if(labels.isEmpty()){a.hint(input?"还没有导入输入文件":"还没有输出");return;}
-            menu(top?input?"输入 · 仅授权运行可读":"输出 · 最新在前":dir.getFileName().toString(),labels,i->actions.get(i).run());
+            if(labels.isEmpty()){a.hint(input?a.getString(R.string.ui_no_input_files_yet):a.getString(R.string.ui_no_output_yet));return;}
+            menu(top?input?a.getString(R.string.ui_input_authorized_runs_only):a.getString(R.string.ui_output_newest_first):dir.getFileName().toString(),labels,i->actions.get(i).run());
         });
     }
     private void remove(Path path){
-        new AlertDialog.Builder(a).setTitle("删除应用内副本？").setMessage(path.getFileName()+"\n不会删除外部文件。")
-            .setNegativeButton("取消",null).setPositiveButton("删除",(d,i)->{
-                if(idle())work("正在删除",io->{RunFiles.safe(path);RunFiles.erase(path);return null;},"已删除","");
+        new AlertDialog.Builder(a).setTitle(a.getString(R.string.ui_delete_the_in_app_copy)).setMessage(path.getFileName()+a.getString(R.string.ui_nexternal_files_will_stay_intact))
+            .setNegativeButton(a.getString(R.string.ui_cancel),null).setPositiveButton(a.getString(R.string.ui_delete),(d,i)->{
+                if(idle())work(a.getString(R.string.ui_deleting),io->{RunFiles.safe(path);RunFiles.erase(path);return null;},a.getString(R.string.ui_deleted_status),"");
             }).show();
     }
     private void exports(Path base,Path source,String name,List<String> labels,List<Runnable> actions){
         boolean tree=Files.isDirectory(source,NOFOLLOW_LINKS);
-        labels.add(tree?"保存整个目录到…":"保存文件到…");
+        labels.add(tree?a.getString(R.string.ui_save_folder_to):a.getString(R.string.ui_save_file_to));
         actions.add(()->pick(new Selection(base,source,name,tree)));
-        labels.add(tree?"分享整个目录为 ZIP…":"分享文件…");
+        labels.add(tree?a.getString(R.string.ui_share_folder_as_zip):a.getString(R.string.ui_share_file));
         actions.add(()->{
             String file=name+(tree?".zip":"");
             String mime=RunDocuments.mime(file);
-            work("正在准备分享",io->{
+            work(a.getString(R.string.ui_preparing_to_share),io->{
                 Uri uri=ShareProvider.create(a,file,out->io.share(source,out));
-                return Intent.createChooser(ShareProvider.send(uri,file,mime,null),"分享 "+file);
-            },"","分享失败");
+                return Intent.createChooser(ShareProvider.send(uri,file,mime,null),a.getString(R.string.ui_share)+file);
+            },"",a.getString(R.string.ui_share_failed));
         });
     }
     private void pick(Selection selection){
@@ -184,30 +184,30 @@ final class RunFilePanel {
         RunDirectory.clear(a);
         pending=selection;
         try{a.startActivityForResult(intent,PICK);}
-        catch(ActivityNotFoundException e){pending=null;a.hint("未找到系统文件选择器");}
+        catch(ActivityNotFoundException e){pending=null;a.hint(a.getString(R.string.ui_no_system_file_picker));}
     }
     void receive(Uri uri){
         var item=pending;
         pending=null;
         if(uri==null||item==null)return;
         if(!"content".equals(uri.getScheme())||!RunFiles.base(a,a.current()).equals(item.base)||a.deviceActive()){
-            a.hint("选择无效或工程状态已变化");return;
+            a.hint(a.getString(R.string.ui_invalid_selection_or_project_changed));return;
         }
         boolean read=item.source==null;
-        work(read?"正在导入副本":"正在保存",io->{
+        work(read?a.getString(R.string.ui_importing_copy):a.getString(R.string.ui_saving),io->{
             if(read)io.importOne(item.base,uri,item.tree);
             else if(item.tree)io.saveTree(item.source,uri,item.name);
             else io.save(item.source,uri);
             if(!read&&!io.cancelled)a.runOnUiThread(()->saved(item.base,uri));
             return null;
-        },read?"已导入 · 手动运行时可授权读取":"已保存 · "+item.name,
-            read?"未导入":"未完成，目标可能有部分文件");
+        },read?a.getString(R.string.ui_imported_allow_access_on_manual_run):a.getString(R.string.ui_saved)+item.name,
+            read?a.getString(R.string.ui_import_failed):a.getString(R.string.ui_incomplete_some_files_may_have_been));
     }
     private interface Job {Intent run(RunDocuments io)throws Exception;}
     private void work(String title,Job job,String message,String failure){
         var io=transfer=new RunDocuments(a.getContentResolver());
         var dialog=new AlertDialog.Builder(a).setTitle(title).setCancelable(false);
-        if(!failure.isEmpty())dialog.setNegativeButton("取消",(d,i)->io.cancelled=true);
+        if(!failure.isEmpty())dialog.setNegativeButton(a.getString(R.string.ui_cancel),(d,i)->io.cancelled=true);
         var visible=dialog.show();
         new Thread(()->{
             Intent share=null;
@@ -222,7 +222,7 @@ final class RunFilePanel {
                 visible.dismiss();
                 if(result==null)a.hint(text);
                 else if(a.foreground()&&!io.cancelled)try{a.startActivity(result);}
-                    catch(ActivityNotFoundException e){a.hint("没有可用的分享应用");}
+                    catch(ActivityNotFoundException e){a.hint(a.getString(R.string.ui_no_sharing_app_available));}
             });
         },"Runtime-documents").start();
     }

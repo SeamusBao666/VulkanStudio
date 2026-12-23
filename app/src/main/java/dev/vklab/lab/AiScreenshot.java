@@ -29,18 +29,18 @@ final class AiScreenshot {
         this.a=activity;this.ui=views;this.toggle=toggle;this.changed=changed;
         preview=ui.box(false,BG);preview.setBackground(ui.round(BG,9));
         ui.pad(preview,6,4,4,4);
-        thumb=new ImageView(a);thumb.setContentDescription("预览已选截图");
+        thumb=new ImageView(a);thumb.setContentDescription(a.getString(R.string.ui_preview_screenshot));
         thumb.setScaleType(ImageView.ScaleType.FIT_CENTER);
         thumb.setOnClickListener(v->inspect());
         preview.addView(thumb,ui.params(61,52));
         source=ui.label("",12,MUTED,false);ui.pad(source,10,0,2,0);
         source.setSingleLine(false);source.setMaxLines(2);
         preview.addView(source,ui.weight(true,1));
-        retake=ui.action("重截",MINT,"",v->capture());
-        retake.setContentDescription("重新截取当前运行画面");
+        retake=ui.action(a.getString(R.string.ui_retake),MINT,"",v->capture());
+        retake.setContentDescription(a.getString(R.string.ui_capture_the_running_frame_again));
         preview.addView(retake,ui.params(49,44));
-        change=ui.action("选图",LILAC,"",v->pick());
-        change.setContentDescription("选择本机图片");
+        change=ui.action(a.getString(R.string.ui_image_label),LILAC,"",v->pick());
+        change.setContentDescription(a.getString(R.string.ui_choose_image));
         preview.addView(change,ui.params(49,44));
         parent.addView(preview,ui.params(ui.match,60));
         preview.setVisibility(View.GONE);
@@ -70,12 +70,12 @@ final class AiScreenshot {
     }
     private void captured(Bitmap current){
         if(current==null){
-            if(frame!=null){a.hint("没有可截取的画面，保留原图");return;}
+            if(frame!=null){a.hint(a.getString(R.string.ui_no_frame_available_original_kept));return;}
             clear();
-            new AlertDialog.Builder(a).setTitle("当前没有可截取的运行画面")
-                .setMessage("运行图形工程并展开视窗后可截取当前帧。也可以从本机选择一张截图。")
-                .setPositiveButton("选择图片",(d,i)->pick()).setNegativeButton("取消",null).show();
-        }else select(current,"已截取 "+android.text.format.DateFormat.format("HH:mm:ss",System.currentTimeMillis()));
+            new AlertDialog.Builder(a).setTitle(a.getString(R.string.ui_no_frame_to_capture))
+                .setMessage(a.getString(R.string.ui_run_a_graphics_project_and_expand))
+                .setPositiveButton(a.getString(R.string.ui_choose_image_action),(d,i)->pick()).setNegativeButton(a.getString(R.string.ui_cancel),null).show();
+        }else select(current,a.getString(R.string.ui_captured)+android.text.format.DateFormat.format("HH:mm:ss",System.currentTimeMillis()));
     }
     Bitmap selected(){return toggle.isChecked()&&!capturing?frame:null;}
     void enabled(boolean enable){
@@ -102,15 +102,15 @@ final class AiScreenshot {
         if(frame==null)return;
         ImageView view=new ImageView(a);view.setImageBitmap(frame);
         view.setAdjustViewBounds(true);view.setMaxHeight(ui.root.getHeight()*2/3);
-        new AlertDialog.Builder(a).setTitle("将发送这张截图").setView(view)
-            .setPositiveButton("返回",null).show();
+        new AlertDialog.Builder(a).setTitle(a.getString(R.string.ui_this_screenshot_will_be_sent)).setView(view)
+            .setPositiveButton(a.getString(R.string.ui_back),null).show();
     }
     void pick(){
         revision++;capturing=false;
         picking=true;
         try{a.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
             .setType("image/*").addCategory(Intent.CATEGORY_OPENABLE),PICK);}
-        catch(ActivityNotFoundException e){picking=false;a.hint("无法打开图片选择器");}
+        catch(ActivityNotFoundException e){picking=false;a.hint(a.getString(R.string.ui_cannot_open_image_picker));}
     }
     void picked(Uri uri){
         if(!picking)return;
@@ -127,17 +127,17 @@ final class AiScreenshot {
                         decoder.setTargetSize(Math.max(1,Math.round(w*scale)),Math.max(1,Math.round(h*scale)));
                     });
                 a.runOnUiThread(()->{
-                    if(request==revision&&!a.isDestroyed()&&toggle.isEnabled())select(image,"本机图片");
+                    if(request==revision&&!a.isDestroyed()&&toggle.isEnabled())select(image,a.getString(R.string.ui_local_image));
                 });
             }catch(IOException|RuntimeException e){
-                a.runOnUiThread(()->{if(request==revision)a.hint("无法读取这张图片");});
+                a.runOnUiThread(()->{if(request==revision)a.hint(a.getString(R.string.ui_image_picker_failed));});
             }
         },"Choose-Screenshot").start();
     }
     static byte[] png(Bitmap image)throws IOException{
         ByteArrayOutputStream out=new ByteArrayOutputStream();
         if(!image.compress(Bitmap.CompressFormat.PNG,100,out)||out.size()>8*1024*1024)
-            throw new IOException("无法编码截图，请换一张更小的图片");
+            throw new IOException("Screenshot exceeds PNG size limit");
         return out.toByteArray();
     }
     static String dataUrl(Bitmap image)throws IOException{

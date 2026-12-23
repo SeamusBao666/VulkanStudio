@@ -229,7 +229,7 @@ public final class AiRequestService extends Service {
             StudioAi.Result answer=job.ai.ask(input.prompt(),context,
                 AiScreenshot.dataUrl(input.image()),input.choice(),rows);
             Project project=answer.project()==null?null:StudioAi.restoreFiles(answer.project(),input.source());
-            Reply result=new Reply(answer.message(),project,job.ai.modelName()+" · 思考 "+CodexPanel.level(input.choice().effort()),
+            Reply result=new Reply(answer.message(),project,job.ai.modelName()+" · 思考 "+CodexPanel.level(this,input.choice().effort()),
                 input.scope(),input.revision(),null,new Transcript(input.prompt(),rows));
             MAIN.post(()->complete(job,result,history));
         }catch(Exception e){

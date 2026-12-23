@@ -1,0 +1,34 @@
+Dawn · GLB spaceship	glb	OpenXR · Drag in 2D or pinch in VR to rotate
+PICO Spatial · 2 Flat UI	spatial_ui	Vulkan 2D + Volume · Rotate a ship with a slider
+Comic explosion	comic	Tap to detonate · Hold for slow motion · Drag to rotate
+Super Mario · Level 1	mario	Move and jump · Synthesized 8-bit music and effects
+glTF · Hot air balloon	gltf	Generate, rotate and export a GLB or glTF model
+First triangle	triangle	From device creation to vkQueuePresentKHR
+Hello World	hello	int main() · Print a line
+Orbit Cube	openxr	OpenXR · VR toggle, 3D stick and hand tracking
+PICO Spatial · 1 Console	spatial	C++ · Ship volume and planet stage after 3 seconds
+PICO Spatial · 3 Hybrid	spatial_xr	Vulkan 2D + OpenXR + Volume · Tap VR for stereo
+Textured cube	cube	Drag to rotate · Meshes, textures and depth testing
+Aurora	fullscreen	Touch to change waves and pitch · Real-time C++ audio
+Neon breakout	neon	Move the paddle, bounce the ball and break bricks
+Star runner	vk_run	Tap to jump over obstacles and collect coins
+Starport	arcade	Fly a ship, pick up crystals and dodge mines
+Touch balls	touch	Drag two balls with independent touch points
+Moving target	target	Tap to score · Preview or replace assets/click.wav
+Spinning pinwheel	vk_draw	Command recording · vkCmdDraw
+Standard input and output	input	scanf · stdout · stderr
+Multi-file score	score	Compile and link source files and headers
+Vulkan resource checks	probes	Enumerate GPUs · Read buffers and images
+Vertex buffers	lesson01	Gradient triangle · vkCmdBindVertexBuffers
+Staging buffers	lesson02	Pinwheel · vkCmdCopyBuffer
+Indexed drawing	lesson03	Four vertices · vkCmdDrawIndexed
+Uniforms and transforms	lesson04	Spinning ring · MVP matrix
+Texture images	lesson05	Sunset mountains · vkCmdCopyBufferToImage
+Depth testing	lesson06	Rotating cube · Depth attachment
+Loading models	lesson07	Embedded OBJ · Icosahedron
+Mipmaps	lesson08	Checkerboard · vkCmdBlitImage
+Multisampling	lesson09	Gear edges · MSAA
+Compute shaders	lesson10	Particle vortex · vkCmdDispatch
+Drawing multiple objects	lesson11	Instancing · Thirteen stars
+Multithreaded recording	lesson12	Twin rings · vkCmdExecuteCommands
+Modern asset formats	lesson13	Embedded glTF geometry and KTX2 textures

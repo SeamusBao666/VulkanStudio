@@ -35,10 +35,10 @@ final class CapabilityReport {
     void render(JSONObject data){
         body.removeAllViews();
         copy.setLength(0);
-        copy.append("设备兼容性 · ").append(api).append('\n');
+        copy.append(a.getString(R.string.device_support)+" · ").append(api).append('\n');
         JSONArray sections=data.optJSONArray("sections");
         if(sections==null||sections.length()==0){
-            String error=data.optString("error","无法读取 "+api+" 设备");
+            String error=data.optString("error",a.getString(R.string.cannot_query,api));
             body.addView(text(error,14,RED,false));
             copy.append(error);
             return;
@@ -135,11 +135,11 @@ final class CapabilityReport {
 
     String plain(){return copy.toString();}
     AlertDialog show(Consumer<String> onCopy){
-        var status=ui.label("正在查询 "+api+" 能力…",14,MUTED,false);
+        var status=ui.label(a.getString(R.string.query_support,api),14,MUTED,false);
         status.setGravity(Gravity.CENTER);
         body.addView(status,ui.params(ui.match,90));
-        var dialog=StudioControls.dialog(a,StudioControls.NORMAL).setTitle(api+" 兼容性")
-            .setView(scroll).setPositiveButton("关闭",null).setNeutralButton("复制报告",null).show();
+        var dialog=StudioControls.dialog(a,StudioControls.NORMAL).setTitle(a.getString(xr?R.string.ui_openxr_support:R.string.ui_vulkan_support))
+            .setView(scroll).setPositiveButton(R.string.ui_close,null).setNeutralButton(R.string.copy_report,null).show();
         ui.fitDialog(dialog,680);
         var button=dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
         button.setEnabled(false);

@@ -18,6 +18,9 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
  * No file payloads cross the Binder heap. Only metadata and open descriptors do. */
 final class RunFiles extends Binder {
     private static final int OPEN=1, STAT=2, MKDIR=3, LIST=4, REMOVE=5;
+    private static final int PERMISSION=12;
+    interface PermissionAccess { int query(int capability,boolean request); }
+    volatile PermissionAccess permissions;
     static final int MAX_ENTRIES=8192;
     final Path run;
     private final Path input, temp, output, picked;
@@ -91,7 +94,7 @@ final class RunFiles extends Binder {
     }
 
     @Override protected synchronized boolean onTransact(int op,Parcel data,Parcel reply,int mode){
-        if(op<OPEN||op>RunPicker.POLL||reply==null||(mode&IBinder.FLAG_ONEWAY)!=0)return false;
+        if(op<OPEN||op>PERMISSION||reply==null||(mode&IBinder.FLAG_ONEWAY)!=0)return false;
         try{
             if(closed||data.dataSize()>4112)throw new ErrnoException("request",EACCES);
             String raw=UTF_8.newDecoder().decode(ByteBuffer.wrap(data.createByteArray())).toString();
@@ -103,6 +106,12 @@ final class RunFiles extends Binder {
         return true;
     }
     private void handle(int op,String raw,int flags,Parcel reply)throws IOException,ErrnoException{
+        if(op==PERMISSION){
+            if(!raw.equals("request")&&!raw.equals("check"))throw new ErrnoException("permission",EINVAL);
+            PermissionAccess access=permissions;
+            reply.writeLong(access==null?ENOTSUP:access.query(flags,raw.equals("request")));
+            return;
+        }
         if(op>=RunPicker.FILE){
             if(picker==null)throw new ErrnoException("manual run required",EACCES);
             if(op==RunPicker.POLL){picker.poll(flags,reply);return;}
