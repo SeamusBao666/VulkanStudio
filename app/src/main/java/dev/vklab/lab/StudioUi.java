@@ -450,7 +450,10 @@ final class StudioUi {
         tools.setVisibility(full||(ime&&wide)?View.GONE:View.VISIBLE);
     }
     void layout(){
-        layout(root.getWidth(),root.getHeight());
+        // Insets may arrive after the configuration change but before root has
+        // its new bounds. Do not switch back to portrait for that traversal.
+        var bounds=a.getWindowManager().getCurrentWindowMetrics().getBounds();
+        layout(bounds.width(),bounds.height());
     }
     private void layoutPlayback(int width,boolean split){
         // Widths in dp. Only share the title bar with the project when there is room.

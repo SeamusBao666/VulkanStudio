@@ -38,7 +38,7 @@ public final class StudioFunctions extends AppFunctionService {
         String name=id.substring(PREFIX.length());
         switch(name){
             case "state" -> {
-                command=obj("action","state");title="允许读取工程状态？";detail="工程名、文件名和运行状态，不含源码。";
+                command=obj("action","state");title="允许读取工程状态？";detail="工程名、文件名、运行和视口状态，不含源码。";
             }
             case "listFiles" -> {
                 command=obj("action","list");title="允许列出文件？";detail="当前工程的文件名和目录名。";

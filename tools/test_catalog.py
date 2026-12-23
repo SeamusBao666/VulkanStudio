@@ -186,7 +186,11 @@ def check(apk, results=None):
                            'vkCreateDevice(', 'vkCreateSwapchainKHR(', 'vkCreateGraphicsPipelines(',
                            'vkAllocateCommandBuffers(', 'vkQueueSubmit(', 'vkQueuePresentKHR('):
                 assert symbol in cpp, (name,symbol)
-            assert 'studio::window_size()' in cpp and 'studio::frame_presented()' in cpp, name
+            assert 'studio::frame_presented()' in cpp, name
+            if name == 'cube':
+                assert 'studio::window_info()' in cpp and 'studio::poll_motion(' in cpp
+            else:
+                assert 'studio::window_size()' in cpp, name
             if name == 'touch':
                 assert 'studio::touches()' in cpp
             if name != 'triangle':

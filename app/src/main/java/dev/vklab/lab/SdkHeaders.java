@@ -21,7 +21,7 @@ final class SdkHeaders {
     private static synchronized List<Header> headers(AssetManager assets)throws IOException{
         if(index!=null)return index;
         var entries=new ArrayList<Header>();
-        // LocalClang copies these two quoted includes separately from the sysroot.
+        // LocalClang copies these two headers separately from the sysroot.
         for(String name:List.of("studio_input.hpp","studio_mapped.hpp"))
             entries.add(new Header(name,"toolchain/"+name,-1));
         try(var in=new BufferedReader(new InputStreamReader(assets.open("sdk.headers"),UTF_8))){

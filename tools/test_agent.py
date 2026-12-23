@@ -170,6 +170,7 @@ class AgentTests(unittest.TestCase):
         self.assertIn(f'ENVIRONMENT="{agent.ENVIRONMENT}"', android.read_text(encoding="utf-8"))
         self.assertTrue(intro.startswith(agent.ENVIRONMENT))
         for expected in ("Android", "Vulkan", "OpenXR", "PICO Spatial", "空白 C++", "SDK 头文件",
+                         "studio_input.hpp", "window_info()", "poll_motion()", "viewport",
                          "TinyGLTF", "<tiny_gltf_v3.h>", "glTF/GLB", "studio_files.hpp", "open_fd", "MediaMuxer", "手动授权", "运行文件"):
             self.assertIn(expected, intro)
         self.assertIn("C++17", intro)

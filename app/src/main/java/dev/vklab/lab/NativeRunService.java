@@ -90,8 +90,8 @@ public class NativeRunService extends Service {
             else main.postDelayed(this,40);
         }
     };
-    private static native void touch(long[] packet);
-    private static native void resizeWindow(int width,int height);
+    private static native void touch(long[] packet,int[] events);
+    private static native void resizeWindow(int[] viewport,boolean reset);
     private static native long frameCounts();
     private boolean monitoring, paused, vrOpen;
     private boolean shouldReportFrames(){
@@ -177,11 +177,11 @@ public class NativeRunService extends Service {
             return true;
         }
         if (msg.what == TOUCH && this instanceof Graphics && msg.sendingUid == owner && !finished.get()) {
-            touch(msg.getData().getLongArray("p"));
+            touch(msg.getData().getLongArray("p"),msg.getData().getIntArray("events"));
             return true;
         }
         if(msg.what==RESIZE && this instanceof Graphics && msg.sendingUid==owner && !finished.get()){
-            resizeWindow(msg.arg1,msg.arg2);
+            resizeWindow(msg.getData().getIntArray("viewport"),msg.arg1!=0);
             return true;
         }
         if (msg.what != RUN || msg.replyTo == null || reply != null || finished.get()) return true;
@@ -203,7 +203,7 @@ public class NativeRunService extends Service {
             System.loadLibrary("native_runner");
             if(surface!=null){
                 setTargetFps(data.getInt("targetFps",60));
-                resizeWindow(data.getInt("width"),data.getInt("height"));
+                resizeWindow(data.getIntArray("viewport"),false);
             }
             if(this instanceof Graphics || this instanceof Spatial){
                 runId=data.getString("runId");

@@ -879,6 +879,7 @@ public final class StudioActivity extends Activity {
 
     @Override public void onWindowFocusChanged(boolean focused){
         super.onWindowFocusChanged(focused);
+        if(deviceRunner!=null)deviceRunner.refreshViewport();
         if(focused&&assistant!=null)assistant.windowFocused();
     }
     @Override protected void onStart(){
@@ -888,11 +889,13 @@ public final class StudioActivity extends Activity {
     @Override protected void onResume(){
         super.onResume();
         foreground=true;
+        deviceRunner.refreshViewport();
         if(Build.VERSION.SDK_INT>=36)StudioFunctions.enter(this);
         assistant.resumePage();
     }
     @Override protected void onPause(){
         foreground=false;resetRunConfirmation();foregroundEpoch++;
+        deviceRunner.refreshViewport();
         controls.clear();
         if(Build.VERSION.SDK_INT>=36)StudioFunctions.leave(this);
         operator.pause();
@@ -919,10 +922,7 @@ public final class StudioActivity extends Activity {
     }
     @Override public void onConfigurationChanged(Configuration c){
         super.onConfigurationChanged(c);
-        // The root still has its old bounds during rotation. Switch the pane
-        // orientation before sizing the Vulkan surface for the new window.
-        var bounds=getWindowManager().getCurrentWindowMetrics().getBounds();
-        ui.layout(bounds.width(),bounds.height());
+        ui.layout();
         ui.root.requestApplyInsets();
     }
     void hideKeyboard(){
@@ -1125,6 +1125,6 @@ public final class StudioActivity extends Activity {
         return obj("status","ok","name",project.name,"active",activePath(),"mode",project.mode,"foreground",foreground,
             "backend","native","running",deviceRunner.running()&&!deviceRunner.paused(),"paused",deviceRunner.paused(),
             "building",deviceRunner.active()&&!deviceRunner.running(),"vrAvailable",ui.xrAvailable,
-            "spatialAvailable",ui.spatialAvailable,"diagnostics",new JSONArray());
+            "spatialAvailable",ui.spatialAvailable,"viewport",deviceRunner.viewport(),"diagnostics",new JSONArray());
     }
 }

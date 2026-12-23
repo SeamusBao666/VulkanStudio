@@ -27,7 +27,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 public final class StudioAiChecks extends Instrumentation {
     private String runtime;
     private boolean chat,preview,slowChat,speechOnly,editorOnly,capabilitiesOnly,confirmationOnly,operatorOnly;
-    private boolean exercise,glbOnly,largeOnly,treeOnly,windowOnly,framesOnly,layoutOnly,audioOnly;
+    private boolean viewportOnly,exercise,glbOnly,largeOnly,treeOnly,windowOnly,framesOnly,layoutOnly,audioOnly;
     private int largeMiB,wifiPort;
     private boolean providers,functions,localMcp,idleMcp,taskMcp,nativeWifi,adbPair,autoAdb,phoneWifi,sdkHeaders,gltfSdk;
     private String xrExercise,spatialExercise,upgrade;
@@ -63,6 +63,7 @@ public final class StudioAiChecks extends Instrumentation {
         largeMiB="large512".equals(mode)?512:24;
         largeOnly="large".equals(mode)||"large512".equals(mode);
         treeOnly=largeOnly||"tree".equals(mode);
+        viewportOnly="viewport".equals(mode);
         windowOnly="window".equals(mode);
         framesOnly="frames".equals(mode);
         layoutOnly="layout".equals(mode);
@@ -270,6 +271,11 @@ public final class StudioAiChecks extends Instrumentation {
         Bundle status=new Bundle();
         try{
             Context ctx=getTargetContext();
+            if(viewportOnly){
+                new ViewportChecks(this).run(ctx);
+                status.putString("viewport","PASS · native events, rotation, IME, fullscreen, PixelCopy and display");
+                finish(Activity.RESULT_OK,status);return;
+            }
             if(runtime!=null){
                 new RuntimeChecks(this).run(runtime);
                 status.putString("runtime","PASS "+runtime);
@@ -523,7 +529,7 @@ public final class StudioAiChecks extends Instrumentation {
         }
     }
 
-    private void inputEvent(long t,int action,int[] ids,float... positions){
+    void inputEvent(long t,int action,int[] ids,float... positions){
         inputEventAt(t,android.os.SystemClock.uptimeMillis(),action,ids,positions);
     }
     private void inputEventAt(long t,long at,int action,int[] ids,float... positions){
@@ -539,10 +545,10 @@ public final class StudioAiChecks extends Instrumentation {
             properties,coords,0,0,1,1,0,0,android.view.InputDevice.SOURCE_TOUCHSCREEN,0);
         try{sendPointerSync(event);}finally{event.recycle();}
     }
-    private String waitLog(StudioUi ui,String text)throws Exception{
+    String waitLog(StudioUi ui,String text)throws Exception{
         return waitLog(ui,text,1);
     }
-    private String waitLog(StudioUi ui,String text,int count)throws Exception{
+    String waitLog(StudioUi ui,String text,int count)throws Exception{
         String[] log={""};
         for(int i=0;i<90;i++){
             runOnMainSync(()->log[0]=ui.console.getText().toString());
@@ -551,7 +557,7 @@ public final class StudioAiChecks extends Instrumentation {
         }
         throw new AssertionError(text+" missing: "+log[0].substring(Math.max(0,log[0].length()-400)));
     }
-    private void saveScreen(StudioActivity a,java.io.File folder,String name)throws Exception{
+    void saveScreen(StudioActivity a,java.io.File folder,String name)throws Exception{
         var bitmap=screenCopy(a,true);
         check(bitmap!=null,"copy "+name);
         try(var file=new java.io.FileOutputStream(new java.io.File(folder,name+".png"))){
@@ -559,7 +565,7 @@ public final class StudioAiChecks extends Instrumentation {
         }
         bitmap.recycle();
     }
-    private void verifyWindow(StudioActivity a,StudioUi ui,java.io.File folder)throws Exception{
+    void verifyWindow(StudioActivity a,StudioUi ui,java.io.File folder)throws Exception{
         int[] pos=new int[2],small=new int[2],large=new int[2];
         runOnMainSync(()->{
             check(ui.canvas.getChildAt(0) instanceof android.view.SurfaceView,"SurfaceView");
@@ -3222,7 +3228,7 @@ public final class StudioAiChecks extends Instrumentation {
         }
     }
 
-    private android.graphics.Bitmap screenCopy(StudioActivity a,boolean ai)throws Exception{
+    android.graphics.Bitmap screenCopy(StudioActivity a,boolean ai)throws Exception{
         var result=new java.util.concurrent.CompletableFuture<android.graphics.Bitmap>();
         runOnMainSync(()->{
             if(ai)a.currentFrame(result::complete);

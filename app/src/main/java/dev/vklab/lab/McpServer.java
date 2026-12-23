@@ -35,7 +35,7 @@ final class McpServer {
             (legacy?"operate 的工具定义列出操作及参数，request 查需求与开发参考，status 查状态。":
                 "inspect 查 actions、schema、request、status。operate 单步执行。");
         return result(id,obj("protocolVersion",version,"capabilities",obj("tools",obj("listChanged",false)),
-            "serverInfo",obj("name","vulkan-studio","version","0.17.1"),"instructions",instructions()+"\n"+guide));
+            "serverInfo",obj("name","vulkan-studio","version","0.17.2"),"instructions",instructions()+"\n"+guide));
     }
     static JSONObject error(Object id,int code,String message){
         return obj("jsonrpc","2.0","id",id==null?JSONObject.NULL:id,"error",obj("code",code,"message",message));

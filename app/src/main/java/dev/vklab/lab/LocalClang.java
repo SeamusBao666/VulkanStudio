@@ -120,7 +120,7 @@ final class LocalClang {
                         // Retain even non-returning loops. Basic blocks avoid splitting edges.
                         "-fno-finite-loops", "-fsanitize-coverage=bb,trace-pc,no-prune",
                         "-fno-color-diagnostics", "-ferror-limit=12", "-nostdinc",
-                        "-iquote", ".", "-iquote", headers.toString(), "-I", "include",
+                        "-iquote", ".", "-I", headers.toString(), "-I", "include",
                         "-isystem", inc + "/c++/v1", "-isystem", sdk + "/builtin",
                         "-isystem", inc + "/" + triple, "-isystem", inc,
                         "-c", file, "-o", work.resolve(object).toString());

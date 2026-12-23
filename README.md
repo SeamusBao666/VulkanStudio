@@ -1,12 +1,12 @@
 # Vulkan Studio
 
-在 Android 14 及以上设备上编辑、编译和运行 C++17、Vulkan、OpenXR 与 AAudio 工程。预览版 **0.17.1** 默认提供 34 个示例，含 3 个使用[公开版 PICO Spatial Pack Native SDK](docs/PICO-SPATIAL.md) 的可编辑空间工程。首次运行会解压 SDK。安装完成后，编译和运行可以离线进行。
+在 Android 14 及以上设备上编辑、编译和运行 C++17、Vulkan、OpenXR 与 AAudio 工程。预览版 **0.17.2** 默认提供 34 个示例，含 3 个使用[公开版 PICO Spatial Pack Native SDK](docs/PICO-SPATIAL.md) 的可编辑空间工程。首次运行会解压 SDK。安装完成后，编译和运行可以离线进行。
 
 Studio 提供编译器、SDK、Android 窗口和运行控制。开发者和 AI 都可以从空工程写原生代码，自行管理 Vulkan、OpenXR 和 PICO Spatial 的初始化、渲染循环、输入与资源回收。每个内置示例都提供可编辑的完整工程。
 
 ## 升级与 AI 对话
 
-**Vulkan Studio 0.17.1-preview**（版本码 49）沿用常规版包名 `dev.vklab.lab`。同签名的 0.12.0 至 0.17.0 常规版可直接覆盖安装，保留工作区、存档、资源、标签和本机对话。请勿先卸载或清除应用数据。若系统提示签名不一致，请保留原应用，先导出工程。
+**Vulkan Studio 0.17.2-preview**（版本码 50）沿用常规版包名 `dev.vklab.lab`。同签名的 0.12.0 至 0.17.1 常规版可直接覆盖安装，保留工作区、存档、资源、标签和本机对话。请勿先卸载或清除应用数据。若系统提示签名不一致，请保留原应用，先导出工程。
 
 独立实验版 `dev.vklab.lab.operator` 仍可并排使用。要带回实验版工程，请在实验版「工程 → 分享」导出 ZIP，再用常规版打开，核对后另存。两个应用的登录和对话记录各自独立。
 
@@ -298,7 +298,35 @@ Gradle 从 Maven Central 获取 Khronos `org.khronos.openxr:openxr_loader_for_an
 
 ## 窗口与多指输入
 
-SurfaceView 负责窗口布局，其下的独立图层在临时切后台时保留。进入全屏、恢复小窗或旋转后，`studio::window_size()` 返回当前目标像素宽高。持续运行的程序每帧读取 `width` 和 `height`，等待非零尺寸，按尺寸变化和 Vulkan 返回值处理交换链重建。重建时同步处理深度附件、帧缓冲、投影和视口，见 [立方体](native/OnDevice/cube/main.cpp)。宿主不接管工程的 Vulkan 对象。成功呈现后可以调用一次 `studio::frame_presented()`。旧工程需自行适配这些接口。
+在平面工程里包含 [`studio_input.hpp`](app/src/main/assets/toolchain/studio_input.hpp) 或生成的 `studio_assets.hpp`。可以完全忽略输入。键盘弹出时，Studio 将现有渲染面等比缩放、居中显示，留边不接收触摸。收起键盘后重新按可用空间布局。暂停期间的最后一帧也等比显示。旋转、全屏和分屏调整时，运行中的工程可以自行选择布局、镜头和手势。
+
+### 如何适配窗口
+
+每帧读一次 `auto w = studio::window_info();`。同一快照内的尺寸均为像素，原点在左上。旧工程可继续用 `studio::window_size()`。
+
+| 字段 | 含义 |
+| --- | --- |
+| `width, height` | 渲染目标尺寸，与 `window_size()` 含义一致。 |
+| `view_left, view_top, view_width, view_height` | 图像在 Android 应用窗口内的显示矩形，可能因键盘或暂停缩放。 |
+| `window_width, window_height` | 整个应用窗口。判断视窗宽高比用目标尺寸，判断应用横竖排版用窗口尺寸。 |
+| `rotation, density_dpi` | Android 显示器相对自然方向的旋转角，取 0、90、180、270 度。每 dp 的像素数为 `density_dpi / 160.f`。 |
+| `safe_insets, ime_insets` | 相对应用窗口四边的可见系统栏与异形屏避让量、输入法遮挡量。两者分别提供 `left, top, right, bottom`。宿主布局已避开系统遮挡，无需在目标上再扣一遍。全屏浮动按钮属于编辑器。 |
+| `fullscreen, ime, visible, focused` | Studio 全屏模式、输入法显示、视口可见、编辑器在前台并有窗口焦点。 |
+| `generation` | 本次运行内状态改变时递增。等尺寸翻转或焦点变化也可能递增。 |
+
+- 等待非零目标，按尺寸变化和 Vulkan 获取、呈现结果处理 `VK_ERROR_OUT_OF_DATE_KHR` 和 `VK_SUBOPTIMAL_KHR`。重建交换链时同步处理深度附件、帧缓冲、投影、视口和裁剪。仅显示比例、焦点等元数据变化时可复用交换链。呈现成功或次优时可调用一次 `studio::frame_presented()`。
+- [纹理立方体](native/OnDevice/cube/main.cpp) 在支持时选用 `VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR`，按当前目标宽高更新投影。自行预旋转需根据 Vulkan 表面能力、`currentTransform` 与 `preTransform` 同步处理渲染和命中坐标，参见 [Android Vulkan 预旋转说明](https://developer.android.com/games/optimize/vulkan-prerotation)。不要把显示旋转角再直接套到已转正的画面或触点上。
+- 宿主保留独立图层，管理布局和输入。已有工程若固定了交换链、投影或方向，需要在工程中更新。已保存的示例副本保持原样，可重新打开示例取得新版源码。
+
+### 按顺序读事件
+
+`studio::MotionEvent e;` 配合 `while (studio::poll_motion(e))` 逐条读取。用 `<android/input.h>` 的 `AMOTION_EVENT_ACTION_*` 常量判断 `e.action`。事件队列和快照独立消费。
+
+- `points[0..count)` 保留 Android 指针顺序。用 `action_index` 找到本次按下或抬起的触点，后续按 `id` 追踪，移动时遍历所有点。`x, y` 是渲染区本地像素，系统已反算显示缩放。拖出边界时可为负或超过目标宽高。手势、相机和游戏响应由工程决定。
+- 可读取 `time_ms, down_time_ms`（系统启动后的运行时间）、视口代次 `generation`、设备、来源、按键、修饰键、标志、工具类型、压力、接触尺寸、方向、倾角及滚轮轴。包含 Android 派送给视口的历史移动样本、悬停、滚轮和指针按钮。设备支持情况不同。系统拦截的手势、编辑器控件和键盘文字不会转发。
+- 收到 `ACTION_CANCEL` 时结束手势。暂停、失焦、坐标系变化或队列溢出（256 个样本）可能用零触点取消事件替换未读输入。先判断取消，再访问指针，等待下一次 `DOWN`。单指被系统取消时还可检查抬起事件上的 `FLAG_CANCELED`。
+
+### 读取快照
 
 每帧只读取一次多指快照。下面的代码可放入渲染循环，让左侧持续按住与右侧按下独立生效。
 
@@ -363,6 +391,8 @@ java -cp build/diff-checks dev.vklab.lab.LineDiffChecks
 ```
 
 ## 验证范围
+
+0.17.2 在 Android 16 x86_64 手机模拟器上验证触摸小球的普通工程副本和纹理立方体。测试把方向标记分别从 Vulkan 表面和系统合成截图读回，核对 0°、90°、180°、270°、键盘输入与恢复、带键盘旋转、全屏、暂停、切后台再继续和触点位置。另从单文件工程验证头文件和旧接口，并检查多指移动、抬起、取消、同 ID 连点、历史样本、队列溢出、鼠标悬停和滚轮。可在安装测试 APK、启用软键盘的 1080×2400、420 dpi 专用普通手机 AVD 上用 `adb -s <已核对的模拟器序列号> shell am instrument -w -e exercise viewport dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks` 复测。未在真机或头显验证本版改动。
 
 0.15.0 在开启飞行模式的 Android 16 x86_64 专用模拟器上，通过 30 个示例和一个嵌套目录工程的应用内编译与运行检查。星环在模拟器上验证平面渲染、两个 VR 开关、摇杆和模拟关节。OpenXR 能力页验证了无运行时的提示及报告复制。头显上的设备报告、真实双目输出与手部追踪需要在支持相应功能且已授权的头显上单独验证。0.10.10 的四种外部 AI 分享格式通过独立接收应用核对，未调用真实 AI 客户端。
 

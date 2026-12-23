@@ -108,12 +108,73 @@ uint64_t points[32]{};
 std::atomic<uint32_t> pointMask{0};
 int primaryId = -1;
 constexpr uint64_t heldBit = 1ULL << 37, edges = 14ULL << 37;
-void clearPoints() {
+// Published under pointsLock so an input reset and a new coordinate space
+// are observed together. The legacy size-only getter remains lock-free.
+constexpr int viewportWords = 23;
+int32_t viewport[viewportWords]{};
+void readViewport(int32_t* out, int capacity) {
+    if (capacity < viewportWords) return;
     std::lock_guard<std::mutex> lock(pointsLock);
+    memcpy(out, viewport, sizeof(viewport));
+}
+
+// Bounded even for programs that never read input. No allocation in the poll path.
+// See TouchPacket.events() and studio_input.hpp for the fixed-width wire format.
+constexpr int eventHeader = 14, pointWords = 12, eventWords = eventHeader + 32 * pointWords;
+constexpr int queueLimit = 256;
+int32_t events[queueLimit][eventWords];
+int head = 0, pendingEvents = 0;
+bool discardGesture = false;
+void cancelEvents() {
+    head = 0;
+    pendingEvents = 1;
+    memset(events[0], 0, eventHeader * sizeof(int32_t));
+    events[0][0] = 3; // ACTION_CANCEL with zero contacts denotes host reset or overflow
+    events[0][10] = viewport[viewportWords - 1];
+    discardGesture = true;
+}
+int pollMotion(int32_t* out, int capacity) {
+    if (capacity < eventWords) return 0;
+    std::lock_guard<std::mutex> lock(pointsLock);
+    if (!pendingEvents) return 0;
+    auto event = events[head];
+    memcpy(out, event, (eventHeader + pointWords * event[2]) * sizeof(int32_t));
+    head = (head + 1) % queueLimit;
+    --pendingEvents;
+    return 1;
+}
+void enqueueMotion(JNIEnv* env, jintArray batch, bool touch) {
+    int length = env->GetArrayLength(batch);
+    if (!length) { cancelEvents(); return; }
+    for (int offset = 0; offset + eventHeader <= length;) {
+        if (pendingEvents == queueLimit) cancelEvents();
+        int32_t* event = events[(head + pendingEvents) % queueLimit];
+        env->GetIntArrayRegion(batch, offset, eventHeader, event);
+        if (event[2] < 1 || event[2] > 32) return;
+        int words = event[2] * pointWords;
+        offset += eventHeader;
+        if (offset + words > length) return;
+        if (touch && event[0] == 0) discardGesture = false;
+        if (!touch || !discardGesture) {
+            env->GetIntArrayRegion(batch, offset, words, event + eventHeader);
+            ++pendingEvents;
+        }
+        offset += words;
+    }
+}
+void clearSnapshot() {
     primaryId = -1;
     memset(points, 0, sizeof(points));
     pointMask.store(0, std::memory_order_relaxed);
     pointerState.store(0, std::memory_order_relaxed);
+}
+void resetInputLocked() {
+    if (pendingEvents || pointMask.load(std::memory_order_relaxed)) cancelEvents();
+    clearSnapshot();
+}
+void clearPoints() {
+    std::lock_guard<std::mutex> lock(pointsLock);
+    resetInputLocked();
 }
 int readPoints(uint64_t* out, int limit) {
     if (!pointMask.load(std::memory_order_relaxed)) return 0;
@@ -314,9 +375,12 @@ Java_dev_vklab_lab_NativeRunService_reachedPause(JNIEnv*, jclass) {
     return __atomic_load_n(pauseState, __ATOMIC_RELAXED) == 2U;
 }
 extern "C" JNIEXPORT void JNICALL
-Java_dev_vklab_lab_NativeRunService_resizeWindow(JNIEnv*, jclass, jint width, jint height) {
-    clearPoints();
-    windowSize.store((uint64_t(width) << 32) | uint32_t(height), std::memory_order_release);
+Java_dev_vklab_lab_NativeRunService_resizeWindow(JNIEnv* env, jclass, jintArray packet, jboolean reset) {
+    if (!packet || env->GetArrayLength(packet) != viewportWords) return;
+    std::lock_guard<std::mutex> lock(pointsLock);
+    env->GetIntArrayRegion(packet, 0, viewportWords, viewport);
+    if (reset) resetInputLocked();
+    windowSize.store((uint64_t(viewport[0]) << 32) | uint32_t(viewport[1]), std::memory_order_release);
 }
 extern "C" JNIEXPORT jlong JNICALL
 Java_dev_vklab_lab_NativeRunService_frameCounts(JNIEnv*, jclass) {
@@ -325,13 +389,15 @@ Java_dev_vklab_lab_NativeRunService_frameCounts(JNIEnv*, jclass) {
     return jlong((vr << 32) | presentations.load(std::memory_order_relaxed));
 }
 extern "C" JNIEXPORT void JNICALL
-Java_dev_vklab_lab_NativeRunService_touch(JNIEnv* env, jclass, jlongArray packet) {
-    int count = packet ? env->GetArrayLength(packet) : 0;
-    if (count <= 0 || count > 32) { clearPoints(); return; }
+Java_dev_vklab_lab_NativeRunService_touch(JNIEnv* env, jclass, jlongArray packet, jintArray batch) {
+    std::lock_guard<std::mutex> lock(pointsLock);
+    if (batch) enqueueMotion(env, batch, packet != nullptr);
+    if (!packet) return; // hover, scroll and button events do not modify touch state
+    int count = env->GetArrayLength(packet);
+    if (count <= 0 || count > 32) { clearSnapshot(); return; }
     jlong values[32];
     env->GetLongArrayRegion(packet, 0, count, values);
     if (env->ExceptionCheck()) return;
-    std::lock_guard<std::mutex> lock(pointsLock);
     // Old single-touch programs track just the first finger until it lifts. Never
     // promote another finger in the same gesture (that would jump across the screen).
     if (count == 1 && (values[0] & (1ULL << 38))) primaryId = (values[0] >> 32) & 31;
@@ -532,6 +598,9 @@ Java_dev_vklab_lab_NativeRunService_runLibrary(JNIEnv* env, jobject service, jin
             using BindWindow = void (*)(uint64_t (*)(), int (*)(uint64_t*, int), void (*)());
             auto bindWindow = reinterpret_cast<BindWindow>(dlsym(handle, "studio_bind_window"));
             if (bindWindow) bindWindow(readWindow, readPoints, presented);
+            using BindMotion = void (*)(void (*)(int32_t*, int), int (*)(int32_t*, int));
+            auto bindMotion = reinterpret_cast<BindMotion>(dlsym(handle, "studio_bind_motion"));
+            if (bindMotion) bindMotion(readViewport, pollMotion);
             if (!ready()) return 126;
             return render(window.get());
         }

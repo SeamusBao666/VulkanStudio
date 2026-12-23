@@ -186,7 +186,7 @@ final class StudioActions {
         Project p=a.current();
         return obj("name",p.name,"active",a.activePath(),"files",p.files.size(),"dirty",a.unsaved(),
             "page",ui.currentPage().name(),"console",ui.consolePage,"fullscreen",ui.full,"collapsed",ui.collapsed,
-            "hasLog",a.hasLog(),"graphics",ui.graphics,"saved",a.getFileStreamPath(p.key()).exists(),
+            "viewport",runner.viewport(),"hasLog",a.hasLog(),"graphics",ui.graphics,"saved",a.getFileStreamPath(p.key()).exists(),
             "fps",a.ratePreference(),"vrAvailable",ui.xrAvailable,"spatialAvailable",ui.spatialAvailable,"vr",runner.inXr(),"running",runner.running(),
             "building",runner.active()&&!runner.running(),"paused",runner.paused(),"library",library,
             "approval",a.operator.chatting()?null:a.approvalMode().title,"runAllowed",a.operator.canRun(),"samples",includeSamples&&a.operator.remote()?new JSONObject(samples):null);

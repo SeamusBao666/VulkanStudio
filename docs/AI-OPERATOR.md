@@ -1,6 +1,6 @@
 # 用文字或语音指挥 Vulkan Studio
 
-Vulkan Studio 0.17.1-preview 使用常规版包名 `dev.vklab.lab`，可从同签名的 0.12.0 至 0.17.0 常规版直接升级。保留原应用和数据，安装时选择更新。独立实验版 `dev.vklab.lab.operator` 的工程可用 ZIP 分享到常规版再另存。登录和对话不会跨包迁移。
+Vulkan Studio 0.17.2-preview 使用常规版包名 `dev.vklab.lab`，可从同签名的 0.12.0 至 0.17.1 常规版直接升级。保留原应用和数据，安装时选择更新。独立实验版 `dev.vklab.lab.operator` 的工程可用 ZIP 分享到常规版再另存。登录和对话不会跨包迁移。
 
 「内置 AI」提供 Agent 和对话两种模式。同一栏的「分享导入」可直接手动交换文件与文字。「外置 AI」下的「MCP」让本机、电脑或另一部手机上的 Agent 连接 Studio。「AppFunctions」显示系统调用能力和参数。详见[使用说明](../README.md#ai-和工程交换)。
 
@@ -13,6 +13,10 @@ Vulkan Studio 0.17.1-preview 使用常规版包名 `dev.vklab.lab`，可从同�
 | MCP | 初始化的 `instructions` 含通用简介和工具用法。客户端决定是否转交模型。配对前不含工程或设备状态。授权读取后用 `inspect` 的 `request` 取需求、开发参考和状态，或用 `status` 查当前状态。 |
 | 分享导入 | 纯文本、图文、创作包开发规范、ZIP 的 README 和复制引导语都含简介。按勾选项附上工程、日志和图片。 |
 | AppFunctions | 复制接口说明时带简介。任意成功调用的 JSON 返回值含 `environment`。授权后调用 `state` 可读当前状态。 |
+
+已授权的 `state` 和 `status` 返回 `viewport`。其中 `width/height` 是目标像素，`left/top/viewWidth/viewHeight` 是实际显示矩形，`windowWidth/windowHeight` 是应用窗口。还可查 `rotation`（度）、`densityDpi`、`safeInsets`、`imeInsets`、`fullscreen`、`ime`、`visible`、`focused` 和 `generation`。代次仅在本次运行内比较，0 表示没有运行中的图形视口。切换布局后重新查状态，同时检查运行结果和应用帧。状态不含用户触摸轨迹或键盘文字。
+
+从空白工程适配屏幕时，可用 `sdk_search` 在 `studio_input.hpp` 查 `window_info(` 和 `poll_motion(`，再用 `sdk_read` 读取附近声明。参见[窗口与多指输入](../README.md#窗口与多指输入)。现有 AI 点击和拖动仍按视口 0 到 1000 定位，C++ 事件使用渲染区像素。输入监听只在当前运行的视口内生效。
 
 内置 AI 在手机上执行，访问模型时需要联网，无需电脑。
 

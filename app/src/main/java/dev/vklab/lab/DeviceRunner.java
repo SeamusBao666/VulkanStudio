@@ -24,22 +24,29 @@ final class DeviceRunner implements SurfaceHolder.Callback {
     private Task current;
     private boolean editorVisible;
     private Preview screen;
-    // A stopped or paused renderer cannot draw for a new aspect ratio. Fit its
-    // last frame inside the shared viewport until live rendering resumes.
-    private static final class Preview extends SurfaceView {
-        private float aspect;
+    // An IME changes editor space, not the program's render target. Scale the
+    // whole SurfaceView uniformly so Android also inverts the transform for input.
+    // Paused/stopped frames need the same treatment until rendering resumes.
+    private final class Preview extends SurfaceView {
+        private boolean held;
         Preview(Context context){super(context);}
-        void hold(){
-            if(aspect==0&&getWidth()>0&&getHeight()>0)aspect=(float)getWidth()/getHeight();
-        }
-        void resumeSize(){
-            if(aspect!=0){aspect=0;requestLayout();}
-        }
+        void hold(){held=true;}
+        void resumeSize(){held=false;requestLayout();}
         @Override protected void onMeasure(int widthSpec,int heightSpec){
             super.onMeasure(widthSpec,heightSpec);
-            if(aspect==0)return;
-            int w=getMeasuredWidth(),h=getMeasuredHeight();
-            setMeasuredDimension(Math.min(w,Math.round(h*aspect)),Math.min(h,Math.round(w/aspect)));
+            if((held||ui.ime||getMeasuredWidth()==0||getMeasuredHeight()==0)&&getWidth()>0&&getHeight()>0)
+                setMeasuredDimension(getWidth(),getHeight());
+        }
+        void fit(){
+            // Android can restore cached measurements without invoking onMeasure.
+            if(getWidth()<=0||getHeight()<=0||!isShown())return;
+            float scale=Math.min((float)ui.canvas.getWidth()/getWidth(),(float)ui.canvas.getHeight()/getHeight());
+            setScaleX(scale);
+            setScaleY(scale);
+        }
+        @Override protected void onWindowVisibilityChanged(int visibility){
+            super.onWindowVisibilityChanged(visibility);
+            if(screen==this)refreshViewport();
         }
     }
     // Keep the Vulkan producer alive when Android destroys just the host window on Home.
@@ -66,12 +73,17 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             if(current!=null)current.finish(126,"无法连接图形窗口 · "+error.getMessage());
             return;
         }
-        if(current!=null&&current.graphics)current.resize(w,h);
+        if(current!=null&&current.graphics){
+            current.requestRate();
+            refreshViewport();
+            if(current!=null&&current.viewport!=null)current.bind();
+        }
     }
     @Override public void surfaceDestroyed(SurfaceHolder holder){
         if(screen==null||holder!=screen.getHolder())return;
         if(running()&&!inXr())current.pause();
         detachLayer();
+        refreshViewport();
     }
     private void detachLayer(){
         if(attached&&layer!=null&&layer.isValid()){
@@ -80,7 +92,26 @@ final class DeviceRunner implements SurfaceHolder.Callback {
         attached=false;
     }
 
-    DeviceRunner(StudioActivity host, StudioUi ui) { this.host = host; this.ui = ui; }
+    DeviceRunner(StudioActivity host, StudioUi ui) {
+        this.host=host;
+        this.ui=ui;
+        var tree=ui.root.getViewTreeObserver();
+        tree.addOnGlobalLayoutListener(()->{
+            if(screen!=null)screen.fit();
+            refreshViewport();
+        });
+        // Android can pan the window after layout while a focused editor
+        // repositions its cursor, especially when rotating with the IME open.
+        tree.addOnScrollChangedListener(this::refreshViewport);
+    }
+    void refreshViewport(){
+        if(current!=null&&current.graphics&&screen!=null)current.updateViewport();
+    }
+    JSONObject viewport(){
+        refreshViewport();
+        if(current!=null&&current.viewport!=null)return current.viewport.json(current.generation);
+        return Viewport.capture(host,ui,screen!=null?screen:ui.canvas,screen!=null&&attached).json(0);
+    }
     Object runToken(){return current;}
     boolean active() { return current != null; }
     boolean running() { return current!=null && current.started; }
@@ -89,7 +120,14 @@ final class DeviceRunner implements SurfaceHolder.Callback {
         if(!running()||!current.graphics||screen==null||!screen.isShown()||screen.getWidth()<1||screen.getHeight()<1)return false;
         MotionEvent event=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,
             x*(screen.getWidth()-1)/1000f,y*(screen.getHeight()-1)/1000f,0);
-        try{return current.touch(screen,event);}finally{event.recycle();}
+        try{
+            event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+            if(action==MotionEvent.ACTION_DOWN){
+                if(current.pointers.active())return false;
+                current.syntheticDown=down;
+            }else if(current.syntheticDown!=down)return false;
+            return current.motion(screen,event,true);
+        }finally{event.recycle();}
     }
     private Visit visit;
     boolean inXr(){return visit!=null;}
@@ -225,6 +263,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
         stop();
         if (screen != null) {
             screen.setOnTouchListener(null);
+            screen.setOnGenericMotionListener(null);
             screen.getHolder().removeCallback(this);
             detachLayer();
             if(buffer!=null){buffer.release();buffer=null;}
@@ -323,15 +362,19 @@ final class DeviceRunner implements SurfaceHolder.Callback {
         @Override public void onDisplayAdded(int id){}
         @Override public void onDisplayRemoved(int id){}
         @Override public void onDisplayChanged(int id){
-            if(current==this && following && id==host.getDisplay().getDisplayId())syncRate();
+            if(current!=this||!following||id!=host.getDisplay().getDisplayId())return;
+            refreshViewport(); // Includes 90 <-> 270, even with a fixed frame rate.
+            if(host.ratePreference()==0)syncRate();
         }
-        int sentRate,width,height,lastCount=-1,lastVrCount=-1;
+        Viewport viewport;
+        int generation;
+        int sentRate,lastCount=-1,lastVrCount=-1;
         long sampleStart;
         String metric="",vrMetric=NO_VR_RATE;
         void requestRate(){
             if(screen==null)return;
             int preference=host.ratePreference();
-            boolean follow=current==this&&!wantPause&&preference==0;
+            boolean follow=current==this;
             if(follow!=following){
                 following=follow;
                 if(follow)displays.registerDisplayListener(this,main);
@@ -475,6 +518,8 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             screen.setContentDescription("Vulkan 画面");
             screen.getHolder().addCallback(DeviceRunner.this);
             screen.setOnTouchListener(this::touch);
+            screen.setOnGenericMotionListener((view,event)->
+                event.isFromSource(InputDevice.SOURCE_CLASS_POINTER)&&motion(view,event,false));
             ui.canvas.addView(screen,new android.widget.FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT,Gravity.CENTER));
         }
@@ -514,8 +559,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                 if (graphics) {
                     sentRate=host.targetFps();
                     m.getData().putInt("targetFps",sentRate);
-                    m.getData().putInt("width",width);
-                    m.getData().putInt("height",height);
+                    m.getData().putIntArray("viewport",viewport.packet(generation));
                     m.getData().putParcelable("surface",buffer);
                 }
                 runner.send(m);
@@ -590,25 +634,45 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             }
             return true;
         }
-        boolean touch(View view, MotionEvent e) {
-            if (current != this || !started || wantPause || pausedAt!=0) return false;
+        long syntheticDown=-1;
+        boolean touch(View view,MotionEvent e){
+            if(e.getActionMasked()==MotionEvent.ACTION_DOWN){
+                if(syntheticDown>=0&&pointers.active())previewTouch(MotionEvent.ACTION_CANCEL,0,0,syntheticDown);
+                syntheticDown=-1;
+            }
+            return motion(view,e,true);
+        }
+        boolean motion(View view,MotionEvent e,boolean touch){
+            if(current!=this||!started||wantPause||pausedAt!=0||!attached||!host.foreground())return false;
+            if(ui.ime)updateViewport();
+            if(current!=this||viewport==null||!viewport.visible()||!viewport.focused())return false;
             Message message=Message.obtain(null,NativeRunService.TOUCH);
-            message.getData().putLongArray("p",pointers.encode(e,view.getWidth(),view.getHeight()));
-            try { runner.send(message); }
-            catch (RemoteException ignored) { lost(); }
-            return true;
+            if(touch){
+                // A resize/cancel terminates the entire stream, including later
+                // POINTER_DOWN events until a fresh Android DOWN.
+                if(!pointers.active()&&e.getActionMasked()!=MotionEvent.ACTION_DOWN)return false;
+                message.getData().putLongArray("p",pointers.encode(e,view.getWidth(),view.getHeight()));
+            }
+            message.getData().putIntArray("events",TouchPacket.events(e,generation));
+            try{runner.send(message);return true;}
+            catch(RemoteException ignored){lost();return false;}
         }
         void lost() { finish(125, "运行进程异常退出，请检查程序或驱动日志"); }
         @Override public void onServiceDisconnected(ComponentName name) { lost(); }
         @Override public void onBindingDied(ComponentName name) { lost(); }
         @Override public void onNullBinding(ComponentName name) { finish(126, "运行服务拒绝连接"); }
-        void resize(int w,int h){
-            if(current!=this||w<1||h<1||(w==width&&h==height))return;
-            width=w;height=h;
-            pointers.reset();
-            requestRate();
-            if(runner==null)bind();
-            else try{runner.send(Message.obtain(null,NativeRunService.RESIZE,w,h));}
+        void updateViewport(){
+            if(screen.getWidth()<1||screen.getHeight()<1)return;
+            Viewport next=Viewport.capture(host,ui,screen,attached);
+            if(next.equals(viewport))return;
+            boolean reset=viewport!=null&&!next.sameInputSpace(viewport);
+            if(reset)pointers.reset();
+            viewport=next;
+            generation++;
+            if(runner==null)return;
+            Message message=Message.obtain(null,NativeRunService.RESIZE,reset?1:0,0);
+            message.getData().putIntArray("viewport",viewport.packet(generation));
+            try{runner.send(message);}
             catch(RemoteException e){lost();}
         }
         void finish(int code, String issue) {
@@ -631,6 +695,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             if (screen != null){
                 screen.hold();
                 screen.setOnTouchListener(null);
+                screen.setOnGenericMotionListener(null);
                 wantPause=true;
                 requestRate();
             }
