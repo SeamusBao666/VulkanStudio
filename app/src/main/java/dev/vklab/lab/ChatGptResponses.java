@@ -302,7 +302,7 @@ final class ChatGptResponses {
         }
         if (chosen != null) {
             if(!turn.selection.effort().isEmpty() && !chosen.efforts().contains(turn.selection.effort()))
-                throw new Failure("思考深度已不可用，请重新选择模型和深度");
+                throw new Failure("思考强度已不可用，请重新选择模型和强度");
             turn.modelName=chosen.title();
             return chosen.slug();
         }

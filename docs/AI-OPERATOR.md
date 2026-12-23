@@ -1,6 +1,6 @@
 # 用文字或语音指挥 Vulkan Studio
 
-Vulkan Studio 0.17.3-preview 使用常规版包名 `dev.vklab.lab`，可从同签名的 0.12.0 至 0.17.2 常规版直接升级。保留原应用和数据，安装时选择更新。独立实验版 `dev.vklab.lab.operator` 的工程可用 ZIP 分享到常规版再另存。登录和对话不会跨包迁移。
+Vulkan Studio 0.17.4-preview 使用常规版包名 `dev.vklab.lab`，可从同签名的 0.12.0 至 0.17.3 常规版直接升级。保留原应用和数据，安装时选择更新。独立实验版 `dev.vklab.lab.operator` 的工程可用 ZIP 分享到常规版再另存。登录和对话不会跨包迁移。
 
 「内置 AI」提供 Agent 和对话两种模式。同一栏的「分享导入」可直接手动交换文件与文字。「外置 AI」下的「MCP」让本机、电脑或另一部手机上的 Agent 连接 Studio。「AppFunctions」显示系统调用能力和参数。详见[使用说明](../README.md#ai-和工程交换)。
 
@@ -20,9 +20,9 @@ Vulkan Studio 0.17.3-preview 使用常规版包名 `dev.vklab.lab`，可从同�
 
 内置 AI 在手机上执行，访问模型时需要联网，无需电脑。
 
-点「内置 AI ▾」打开提供方菜单。选 GPT 使用 ChatGPT 登录，选 OpenAI 使用个人 API Key。也可选择 Claude、Gemini 或 DeepSeek。点输入框上方的齿轮进入当前提供方的设置。GPT 设置可管理 ChatGPT 账号、用量与额度和记住对话。GPT 未登录时点发送箭头直接打开浏览器登录，原文保留。登录后需再次点发送。已锁定的账号先通过系统验证。
+点「内置 AI ▾」打开提供方菜单。选择「OpenAI」后可用 ChatGPT 登录或个人 API Key，两种接入方式分别管理凭据、历史和计费。也可选择 Claude、Gemini 或 DeepSeek。点输入框上方的齿轮进入当前提供方的设置。ChatGPT 设置可管理 ChatGPT 账号、用量与额度和记住对话。ChatGPT 未登录时点发送箭头直接打开浏览器登录，原文保留。登录后需再次点发送。已锁定的账号先通过系统验证。
 
-历史和新对话位于模型选择和设置之间。输入框左下角可添加附件，右侧是麦克风和发送键。登录时左侧会显示准备登录、等待浏览器授权、连接 GPT 和验证身份等状态及耗时。切回应用后可以点红色停止键取消本次登录，关闭回调连接，保留输入。浏览器页面由系统管理。重新点发送可发起新的授权。
+历史和新对话位于模型选择和设置之间。输入框左下角可添加附件，右侧是麦克风和发送键。登录时左侧会显示准备登录、等待浏览器授权、连接 ChatGPT 和验证身份等状态及耗时。切回应用后可以点红色停止键取消本次登录，关闭回调连接，保留输入。浏览器页面由系统管理。重新点发送可发起新的授权。
 
 执行任务时，输入框左下角显示当前进度，停止任务会保留登录。Agent 执行时，输入为空或只有空白字符时显示红色停止键。点一下直接结束任务，保留此前进度。输入追问后同一位置变为发送箭头，清空或发出补充后恢复停止键。对话模式等待回复时红色方块可取消本次传输。
 
@@ -36,20 +36,24 @@ Agent 和对话共用同一账号下选中的历史。点「历史 → 继续对
 
 ## 其他内置提供方
 
-OpenAI、Claude、Gemini 和 DeepSeek 均支持内置 Agent 与对话预览。本版为实验性 API 接入，已用合成响应验证，未验证真实密钥、套餐、模型开放范围及计费。没有这些账号仍可照常使用 GPT 和外置 AI。
+OpenAI、Claude、Gemini 和 DeepSeek 均支持内置 Agent 与对话预览。本版为实验性 API 接入，已用合成响应验证，未验证真实密钥、套餐、模型开放范围及计费。没有这些账号仍可照常使用 ChatGPT 和外置 AI。
 
-1. 选择提供方，点模型查看本地预设。自动使用表中第一个模型。列表不代表账号已获权限。没有后台探测、自动换模型或跨服务重发。
+1. 未配置密钥时可先从预设中选模型。配置后打开模型列表会查询当前账号的目录，也可手动点「刷新」。选定模型后，若接口提供可用档位，还可以选择思考强度。未选择强度时由服务决定。
 2. 点齿轮，在安全输入框中填入自己的 API Key。点「完成」只在内存中配置，尚未验证密钥。回到输入框再发送。请勿把密钥写进工程、普通对话或分享邀请。API 可能按量计费，请在对应控制台核对限额。
-3. 选择 Agent 时逐轮授权，选择「对话」时手动应用。输入、日志、源码和截图的发送规则与 GPT 相同。切到后台后工具暂停，返回后核对状态再继续。切换服务不会带入另一家的问答、预览或附件。
+3. 选择 Agent 时逐轮授权，选择「对话」时手动应用。输入、日志、源码和截图的发送规则与 ChatGPT 相同。切到后台后工具暂停，返回后核对状态再继续。切换服务不会带入另一家的问答、预览或附件。
 4. 密钥不写入配置或历史。切换服务、离开前台不主动注销，进程结束后需重新输入。对话按提供方和密钥的本地摘要划分，使用独立 Android Keystore 密钥加密。移除 API Key 后原记录保留，需用相同密钥找回。要删除记录，请先清空该账号的对话历史，再移除密钥。
 5. 这是个人设备直接访问官方 API 的模式。不要把共享密钥打包进分发版。图形程序和 Studio 共享应用权限，请只执行可信代码。密钥输入框禁止自动保存、内容捕获和窗口截图，仍需使用可信输入法和设备。OpenAI 建议将密钥放在后端，手机直连仍有暴露风险。请使用个人专用的受限密钥，避免在不可信设备上使用。参阅 [OpenAI 的密钥安全建议](https://help.openai.com/en/articles/5112595-best-practices-for-api-key-safety)和 [Google 的密钥使用说明](https://ai.google.dev/gemini-api/docs/api-key)。
 
+目录来自 [OpenAI](https://developers.openai.com/api/reference/resources/models/methods/list/)、[Claude](https://platform.claude.com/docs/en/api/models/list)、[Gemini](https://ai.google.dev/api/models) 和 [DeepSeek](https://api-docs.deepseek.com/api/list-models/)。仅向选定厂商查询模型，不发送工程、对话或附件。目录只在当前进程中缓存，移除或更换密钥会清除该厂商目录。刷新失败时列表标注「上次查询」或「预设」，不代表这些模型仍可用。ChatGPT 登录沿用独立的账号目录。
+
+列表排除已知不兼容的模型，例如只提供向量嵌入的模型。部分目录未提供图片、工具或思考能力的完整描述，仍可能在调用时收到不支持的提示。API 的「自动」沿用下表第一个预设，不会根据目录顺序切换到其他计费模型。原选择已下架或无法使用时请手动重选。模型和思考强度在当前进程内按账号或密钥保留。
+
 | 提供方 | 本地预设模型 | 接口与能力 |
 | --- | --- | --- |
-| OpenAI | gpt-5.4-mini、gpt-5.4 | [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)。支持图片、思考深度和流式回复。Agent 每轮要求单个工具调用，对话只接收 JSON。 |
-| Claude | claude-sonnet-5-6、claude-haiku-5-5 | [Messages](https://platform.claude.com/docs/en/api/messages/create) 与[流式事件](https://platform.claude.com/docs/en/build-with-claude/streaming)。支持图片，思考使用服务默认。 |
-| Gemini | gemini-3.1-flash-lite、gemini-3.5-flash-lite | [streamGenerateContent](https://ai.google.dev/api/generate-content) 的函数调用、内嵌图片和用量。思考使用服务默认。 |
-| DeepSeek | deepseek-flash、deepseek-v4-pro | [Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion)。[思考](https://api-docs.deepseek.com/guides/thinking_mode)可关闭或选档。[图片](https://api-docs.deepseek.com/quick_start/pricing)仅开放给 Flash。 |
+| OpenAI | gpt-5.4-mini、gpt-5.4 | [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)。支持图片、思考强度和流式回复。Agent 每轮要求单个工具调用，对话只接收 JSON。 |
+| Claude | claude-sonnet-5-6、claude-haiku-5-5 | [Messages](https://platform.claude.com/docs/en/api/messages/create) 与[流式事件](https://platform.claude.com/docs/en/build-with-claude/streaming)。支持图片，目录明确提供可选强度时使用 [effort](https://platform.claude.com/docs/en/build-with-claude/effort)。 |
+| Gemini | gemini-3.1-flash-lite、gemini-3.5-flash-lite | [streamGenerateContent](https://ai.google.dev/api/generate-content) 的函数调用、内嵌图片和用量。已知兼容型号按[官方档位](https://ai.google.dev/gemini-api/docs/thinking)选择思考强度。 |
+| DeepSeek | deepseek-flash、deepseek-v4-pro | [Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion)。[思考](https://api-docs.deepseek.com/guides/thinking_mode)可关闭或选档。图片和强度按目录判断，预设中只有 Flash 开放图片。 |
 
 四家 API 的 Agent 均使用单步本地工具。模型只返回下一条指令，手机按用户设置审批。每步都是独立请求，携带近期执行结果，不跨步续传厂商思考块。多工具、类型不符、缺少完成标记、内容拦截和截断均停止本次执行。模型不支持图片时，首轮显式附件会在提交前报错，后续自动取图可以只按文字诊断继续。额度不足或连接中断不会自动重发。用量只依据实际响应，余额需到服务商控制台查看。
 
@@ -110,20 +114,22 @@ OpenAI、Claude、Gemini 和 DeepSeek 均支持内置 Agent 与对话预览。�
 
 ### 用量和上下文
 
-使用 GPT 时，在齿轮菜单点「用量与额度」，或在 Agent 进度旁点「用量」，可以打开 [ChatGPT 的用量管理](https://chatgpt.com/settings/usage)，登录同一账号查看可用额度和应用限额。超额错误下方也可直达。每次任务显示发起的推理请求数。若服务返回 Token 统计，会显示输入、其中的缓存输入和输出。部分或全部缺失会注明，不能据此推算套餐余额。
+使用 ChatGPT 时，在齿轮菜单点「用量与额度」，或在 Agent 进度旁点「用量」，可以打开 [ChatGPT 的用量管理](https://chatgpt.com/settings/usage)，登录同一账号查看可用额度和应用限额。超额错误下方也可直达。每次任务显示发起的推理请求数。若服务返回 Token 统计，会显示输入、其中的缓存输入和输出。部分或全部缺失会注明，不能据此推算套餐余额。
 
 助手优先按关键词和路径搜索，默认读取 1,800 个字符，也可以按行号定位、分段查阅。简单修改可以同一步试跑。日志默认保留头尾和关键诊断，重复输出只提示是否变化。工程示例清单、详细操作、较早历史和具体修改按需查阅。
 
 ### 任务边界
 
 - 请只授权可信任务。授权包括在本地编辑、另存、编译并运行程序的能力。控制台程序在隔离进程执行。编译器能读取应用文件，图形或 VR 程序与 Studio 共享 UID，可访问应用文件、工程和网络。工具的路径检查和存档规则只约束编辑操作，无法隔离这类原生代码。
-- GPT 沿用现有 ChatGPT 登录和模型选择。一次任务可多次请求模型。每一步只接受一个符合参数规则的 JSON 指令，执行后把真实结果交给模型。源文件、目录名、工程名、日志和运行截图可按需发给模型。语音识别和朗读取决于设备的系统服务，服务也可能使用网络。
+- ChatGPT 登录通道按当前账号提供模型选择。一次任务可多次请求模型。每一步只接受一个符合参数规则的 JSON 指令，执行后把真实结果交给模型。源文件、目录名、工程名、日志和运行截图可按需发给模型。语音识别和朗读取决于设备的系统服务，服务也可能使用网络。
 - 普通提问保留运行中的程序。助手可以按需看视口、连续点击或拖动、长按、暂停、恢复和停止。修改源码、重新编译或切换工程仍可能结束原来的运行。点输入框的「+」可让第一条消息带上视口截图或本机图片。
 - 图形试跑默认取图后停止，也可只查日志或保持运行继续交互。只有文本模型时可用运行诊断继续，无法验证画面。用户明确附加的首张图片仍需要支持图片输入的模型。
 - 在「AI → 通用设置」管理任务限制。内置模型旁的齿轮只管理该提供方。修改单项或选「全部不限」「恢复默认」，点「保存限制」后从下次内置任务或新外部授权生效。保留已有配置，不改变当前授权的额度。
-- 内置 Agent、手机和桌面 MCP、AppFunctions 共用上限，各自计数。默认不限步数，任务时长 15 分钟，编译运行 5 次。同一查询第 3 次返回相同结果或连续 3 次指令失败会结束任务。编译期间查询状态和日志仍计步，暂不计重复。MCP 可用只读 `status` 跟踪进度，不占操作步数。启动编译即计一次，编译报错也计入。直接运行和通过界面启动共用次数，用户手动运行不计入。任务限制与审批、系统权限独立。
-- 内置 Agent 按模型请求计步，MCP 按每轮执行授权中的 `operate` 指令计步。AppFunctions 按同一调用方在当前前台工程授权中实际执行的函数调用计步，切换函数不重置。累计模型输入（默认 16 万字符）和附图请求（默认 6 次）仅适用于内置 Agent，外部模型的输入和费用由客户端管理。对话模式没有工具执行权。
-- 经你授权操作界面的内置 Agent、手机或桌面 MCP 和 AppFunctions 可按你的明确要求，通过「AI → 通用设置」调整这些设置。每次用 ui_list 获取可操作项后用 ui_click 点击，保存后重新打开核对。审批、配对、授权、密钥和系统确认仍由你处理。
+- 内置 Agent、手机和桌面 MCP、AppFunctions 共用上限，各自计数。默认不限步数，任务时长 20 分钟，编译运行 8 次。同一查询第 4 次返回相同结果或连续 4 次指令失败会结束任务。编译期间查询状态和日志仍计步，暂不计重复。MCP 可用只读 `status` 跟踪进度，不占操作步数。启动编译即计一次，编译报错也计入。直接运行和通过界面启动共用次数，用户手动运行不计入。任务限制与审批、系统权限独立。
+- 内置 Agent 按模型请求计步，MCP 按每轮执行授权中的 `operate` 指令计步。AppFunctions 按同一调用方在当前前台工程授权中实际执行的函数调用计步，切换函数不重置。外部模型的输入和费用由客户端管理。对话模式没有工具执行权。
+- 「内置 AI → 齿轮 → 输入和附图限制」按厂商独立保存。OpenAI 的 ChatGPT 登录和 API Key 共用一份。切换同一厂商的模型不改变限制。旧版存过的设置继续生效。两个面板的「全部不限」和「恢复默认」只改本面板。
+- 每次内置 Agent 任务默认允许累计输入 20 万字符和 24 次带图请求。用户选的参考图、查看工程图片、试跑或查看视口时附带的截图都计入，按带图请求尝试计数，重复查看同一张也计次。内置 Agent 每一步都会收到 `taskBudget.imagesUsed`（含本次）和 `imageLimit`，可改用 `capture=0` 试跑并读日志。默认上限下再请求第 25 次带图时会停止并保留进度。可按需改成 48 次或不限。任务中追加要求共用次数，即使在同一对话中重新发起任务也会从零计数。普通对话不适用这两项限制。
+- 经你授权操作界面的内置 Agent、手机或桌面 MCP 和 AppFunctions 可按你的明确要求，通过「AI → 通用设置」调整通用限制。在内置 AI 页也可用 ui_long 长按「Agent」或「对话」调整当前厂商的两项限制。每次用 ui_list 获取可操作项后用 ui_click 点击，保存后重新打开核对。审批、配对、授权、密钥和系统确认仍由你处理。
 - 内置单次任务上下文仍限 48,000 个字符。内置 Agent 请求、MCP 在执行期间的 `status`、常规 `operate` 结果和 AppFunctions 成功返回值含 `taskBudget`，`stepsUsed` 和 `runsUsed` 表示已用步数和运行次数，`stepLimit`、`runLimit`、`minuteLimit`、`repeatLimit` 和 `errorLimit` 为本轮上限。上限为 0 表示不限。停止外部任务后保留 MCP 连接，可重新授权。
 - 内置任务切到后台或手动打开另一工程后会在步骤之间等待，回到原工程后继续。进程退出可能丢失尚未写入的进度。外部连接切后台时保持连接，暂停数据访问并撤回执行授权。
 - 开启「记住对话」后，需求、补充、答复、用量和差异预览加密保存在手机。首步通常取最近约 1,200 个字符的问答，后续约 640 个，可主动回查。截图、整份工具日志不会随对话历史自动发送。点「新对话」可解除当前历史关联。
@@ -301,7 +307,7 @@ AI 发起的运行获得空的 `input`。用户自行选择文件、手动运行
 ## 接入边界
 
 - 模型通过 `ModelProvider.Factory` 为每次任务创建独立连接，提供模型目录、请求、图片、流式显示、用量、规范化错误和关闭操作。原生工具调用需转换为一条完整的 Studio JSON 指令，流式片段只供显示。`ChatGptProvider` 负责 OAuth、Responses 和 SSE，`StudioOperator` 负责历史、预算、任务状态及授权。`StudioAi` 的预览请求不提供工具。ApiProvider 和 ApiReply 处理 OpenAI、Claude、Gemini、DeepSeek 的请求和流式回复。
-- 厂商适配器仅在 `supportedApprovals(choice)` 声明所选模型和接口支持对应语义时接收 `nativeApproval`。缺省、未支持的模式和对话预览均传空。GPT 当前让模型返回 Studio 指令，由手机执行，未向 Responses 发送原生审批参数。[OpenAI 的远程 MCP 审批](https://developers.openai.com/api/docs/guides/tools-connectors-mcp/) 适用于模型服务直接调用远程 MCP 工具的情形。
+- 厂商适配器仅在 `supportedApprovals(choice)` 声明所选模型和接口支持对应语义时接收 `nativeApproval`。缺省、未支持的模式和对话预览均传空。ChatGPT 当前让模型返回 Studio 指令，由手机执行，未向 Responses 发送原生审批参数。[OpenAI 的远程 MCP 审批](https://developers.openai.com/api/docs/guides/tools-connectors-mcp/) 适用于模型服务直接调用远程 MCP 工具的情形。
 - `StudioActions` 的定义同时生成模型及 MCP 的动作参数表。手机端对单步 JSON 统一验证。执行授权、存档范围及用户手改保护留在手机。MCP 无内置专用的历史回查和直接删除存档命令。授权存档管理后可以操作对应的工程界面。
 - Wi-Fi 经用户主动开启的[设备连接前台服务](https://developer.android.com/develop/background-work/services/fgs/service-types)维持。仅在该网络的具体地址监听。TLS 1.3 每次开启生成独立 AndroidKeyStore 密钥，客户端在发送任何 HTTP 头之前核对完整证书摘要，不用代理、重定向或明文回退。原生 MCP 在初始化时发放独立的会话标识，后续验证邀请路径、客户端地址和会话标识。兼容工具的单次凭证经 `POST /v1/pair` 原子兑换独立的内存会话凭证。单次网络请求和操作保留错误处理及资源保护，连接没有应用设定的总时长或空闲期限。面向更高 Android 目标版本时需要重新核对[本地网络授权](https://developer.android.com/privacy-and-security/local-network-permission)。
 

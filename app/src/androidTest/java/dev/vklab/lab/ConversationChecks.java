@@ -248,7 +248,7 @@ final class ConversationChecks {
             check(!((TextView)field("speaker")).isShown(),"speaker visible on MCP tab");
             click("builtinTab");
             screen("providers");
-            test.press("GPT");
+            test.press("OpenAI");test.press("ChatGPT 登录");
             check(((TextView)field("speaker")).isShown(),"speaker missing on return to built-in AI");
             click("modePicker");screen("mode");
             test.press("对话");
@@ -263,7 +263,7 @@ final class ConversationChecks {
             AiRequestService.DISK.submit(()->{}).get();
             check(posts.size()==3,"expected three turns, received "+posts.size());
             check(posts.get(0).payload().getJSONArray("steps").length()==0,"first turn");
-            check(new JSONObject(posts.get(0).data.toString("UTF-8")).getString("instructions").startsWith(SharePrompt.INTRO),"GPT Agent environment");
+            check(new JSONObject(posts.get(0).data.toString("UTF-8")).getString("instructions").startsWith(SharePrompt.INTRO),"ChatGPT Agent environment");
             var initial=posts.get(0).payload().getJSONObject("state");
             for(String key:List.of("name","active","running","building","vrAvailable","spatialAvailable"))
                 check(initial.has(key),"missing initial state "+key);
@@ -454,7 +454,7 @@ final class ConversationChecks {
             test.press("取消操作");
             await("cancel manual",()->!a.operator.active());
             test.runOnMainSync(()->check(!a.deviceActive()&&a.current().source().contains("operator live"),"cancel must retain draft and prevent execution"));
-            report("PASS · GPT and mode menus, automatic draft and manual run, combined actions, auto, deny, one-tap stop, supplement and Home");
+            report("PASS · ChatGPT and mode menus, automatic draft and manual run, combined actions, auto, deny, one-tap stop, supplement and Home");
             report("PASS · bounded context, combined run, usage receipt, both usage links, diff, interrupted checkpoint, no quota retry");
             report("PASS · synthetic HTTPS, streamed text, edit/run, concurrent edits, steering, history, cancellation");
         }finally{

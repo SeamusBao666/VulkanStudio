@@ -17,7 +17,7 @@ final class StudioActions {
         动作(参数均顶层，?可选)：
         done(message)如实回答或总结。ask_user(message,?option1,?option2,?option3)等待用户决定。
         优先 find(text,?path,?offset) 搜索，再 edit(path,old,text)唯一替换。read(path,?line,?offset,?limit)按行号或字符偏移读，默认1800字符。list(?offset)列文件。write(path,text)写全文。edit/write 可带 then="run" 直接试跑。C++17 入口 main.cpp，help 取规范。
-        run(?waitMs,?capture,?keep)编译试跑，默认图形取图后停止，只看日志时 capture=0，持续操作 keep=1。play 启动后结束任务。frame 看视口。pause/resume/stop。log 取输出。看图需实际收到图片。
+        run(?waitMs,?capture,?keep)编译试跑，默认图形取图后停止，只看日志时 capture=0，持续操作 keep=1。play 启动后结束任务。frame 看视口。pause/resume/stop。log 取输出。看图需实际收到图片。taskBudget.imagesUsed 已含本次带图请求，达到 imageLimit 正数上限后用 capture=0 和日志继续，不再请求图片。
         new(name)、samples、sample(sample)、save(?name)另存、view(target:code/console/files/samples/projects/ai/full/expand/collapse)。
         """+AgentLimits.GUIDE+"\n"+SdkHeaders.GUIDE+"""
         Spatial 可在 main() 中自行初始化、创建 Volume 或 Stage 并提交 ECS 实体和模型。用 help 查流程，用 sdk_search 查声明。frame 只截平面视口，验证容器时读工程日志。

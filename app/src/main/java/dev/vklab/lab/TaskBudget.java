@@ -10,7 +10,7 @@ final class TaskBudget {
     final AgentLimits limits;
     private final long start=SystemClock.elapsedRealtime();
     private final OperatorContext.Observations observations=new OperatorContext.Observations();
-    private int steps,runs,errors;
+    private int steps,runs,errors,images;
     TaskBudget(AgentLimits limits){this.limits=limits;}
 
     int steps(){return steps;}
@@ -44,6 +44,16 @@ final class TaskBudget {
         if(limits.get(REPEATS)>0&&limits.reached(REPEATS,observations.record(op,command,result)))
             return "同一查询已 "+limits.get(REPEATS)+" 次返回相同结果";
         return null;
+    }
+    boolean beginImage(){
+        if(limits.reached(IMAGES,images))return false;
+        images++;
+        return true;
+    }
+    JSONObject agentState(){
+        var snapshot=state();
+        try{return snapshot.put("imagesUsed",images).put("imageLimit",limits.get(IMAGES));}
+        catch(org.json.JSONException impossible){throw new IllegalStateException(impossible);}
     }
     JSONObject state(){
         return obj("stepsUsed",steps,"stepLimit",limits.get(STEPS),"runsUsed",runs,"runLimit",limits.get(RUNS),

@@ -337,7 +337,6 @@ final class StudioOperator {
         Object ownRun;
         Bitmap initialFrame;
         final TaskChanges changes=new TaskChanges();
-        int imageCount;
         JSONObject lastCommand;
         Session(String prompt,Grant grant,Planner planner){
             this.prompt=prompt;this.grant=grant;this.planner=planner;
@@ -449,9 +448,8 @@ final class StudioOperator {
             if(!valid())return;
             String reason=budget.beginStep();
             if(reason!=null){finish(reason+"，已保留进度",false);return;}
-            if(image!=null){
-                if(limits.reached(IMAGES,imageCount)){finish("本轮已发送 "+imageCount+" 张图片，已保留进度",false);return;}
-                imageCount++;
+            if(image!=null&&!budget.beginImage()){
+                finish("本次任务已达 "+limits.get(IMAGES)+" 次带图请求上限，已保留进度",false);return;
             }
             observeChanges();
             if(planner instanceof ChatPlanner chat)chat.scope=expected.key();
@@ -460,7 +458,7 @@ final class StudioOperator {
             JSONObject packet=obj("task",prompt,"updates",new JSONArray(updates),"answeredUpdates",answered,"manualChanges",new JSONArray(manual),
                 "frameAvailable",initialFrame!=null||ui.graphics&&!ui.collapsed&&runner.hasFrame(),"imageAttached",image!=null,
                 "state",actions.state(),"remaining",limits.get(STEPS)==0?null:limits.get(STEPS)-budget.steps()+1,
-                "runsRemaining",budget.runsRemaining(),"taskBudget",budget.state(),"steps",memory.packet());
+                "runsRemaining",budget.runsRemaining(),"taskBudget",budget.agentState(),"steps",memory.packet());
             if(leftForeground){
                 leftForeground=false;
                 try{packet.put("lifecycle",obj("state","resumed","message",

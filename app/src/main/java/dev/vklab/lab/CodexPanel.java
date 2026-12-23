@@ -46,12 +46,13 @@ final class CodexPanel {
     private TextView modePicker,approval,externalTab,exchangeTab,policy,quickCopy,voice,attach,attachmentSummary;
     private final AiMenus menus;
     private AiMenus.Provider builtin;
+    private final java.util.Map<Boolean,List<Model>> chatCatalog=new java.util.HashMap<>();
     private final java.util.Map<String,Selection> modelsByAccount=new java.util.HashMap<>();
     private final java.util.Map<String,String> titlesByAccount=new java.util.HashMap<>();
     private final java.util.Map<String,String> promptsByAccount=new java.util.HashMap<>();
     private String accountId(){
         var vendor=ApiVendor.selected;
-        return vendor==null?"GPT":vendor.name()+vendor.profile();
+        return vendor==null?"ChatGPT":vendor.name()+vendor.profile();
     }
     private boolean configured(){
         return ApiVendor.selected==null?auth.signedIn()&&auth.planGranted():ApiVendor.selected.ready();
@@ -59,8 +60,8 @@ final class CodexPanel {
     private void bind(ApiVendor vendor){
         ApiVendor.selected=vendor;
         history=new AiHistory(a,vendor);
-        builtin=vendor==null?new AiMenus.Provider("GPT",observer->new ChatGptProvider(auth,observer),this::gptSettings):
-            new AiMenus.Provider(vendor.title,observer->new ApiProvider(vendor,observer),this::apiSettings);
+        builtin=vendor==null?new AiMenus.Provider("ChatGPT",observer->new ChatGptProvider(auth,observer),this::gptSettings):
+            new AiMenus.Provider(vendor==ApiVendor.OPENAI?"OpenAI API":vendor.title,observer->new ApiProvider(vendor,observer),this::apiSettings);
     }
     private void selectProvider(ApiVendor vendor){
         if(!a.foreground()||busy()||a.operator.active()||AiRequestService.available())return;
@@ -107,13 +108,23 @@ final class CodexPanel {
         secret.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         secret.setFilters(new InputFilter[]{new InputFilter.LengthFilter(513)});
         box.addView(secret,ui.params(-1,56));
+        menus.addLimits(box);
         var remember=new CheckBox(a);remember.setText("记住对话");remember.setChecked(history.enabled());box.addView(remember);
         var scrollBox=new ScrollView(a);scrollBox.addView(box);
-        var builder=new AlertDialog.Builder(a).setTitle(vendor.title+" 设置").setView(scrollBox)
+        var builder=new AlertDialog.Builder(a).setTitle(builtin.name()+" 设置").setView(scrollBox)
             .setNegativeButton("取消",null).setPositiveButton("完成",null);
         if(vendor.ready())builder.setNeutralButton("移除密钥",null);
         var dialog=builder.create();popup=dialog;
         dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        if(vendor==ApiVendor.OPENAI){
+            var chat=ui.action(a.getString(R.string.ai_use_chatgpt),LILAC,"",v->{
+                if(!a.foreground()||vendor!=ApiVendor.selected)return;
+                if(secret.length()!=0){secret.setError("请先保存或清空已输入的密钥");return;}
+                dialog.dismiss();selectProvider(null);
+            });
+            chat.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);chat.setTextSize(15);
+            box.addView(chat,ui.params(-1,48));
+        }
         dialog.setOnDismissListener(ignored->secret.getText().clear());
         dialog.setOnShowListener(ignored->{
             for(int id:new int[]{AlertDialog.BUTTON_POSITIVE,AlertDialog.BUTTON_NEUTRAL}){
@@ -131,9 +142,14 @@ final class CodexPanel {
                     dialog.dismiss();
                     if(before.equals(vendor.profile())){history.enabled(remember.isChecked());if(send!=null)controls();return;}
                     String prompt=before.isEmpty()&&send!=null?input.getText().toString():"";
-                    promptsByAccount.remove(vendor.name()+before);
+                    String oldId=vendor.name()+before;
+                    promptsByAccount.remove(oldId);
+                    if(!before.isEmpty()){
+                        modelsByAccount.put(oldId,selection);
+                        titlesByAccount.put(oldId,modelTitle);
+                    }
                     bind(vendor);
-                    if(before.isEmpty()){
+                    if(before.isEmpty()&&(!selection.slug().isEmpty()||!modelsByAccount.containsKey(accountId()))){
                         modelsByAccount.put(accountId(),selection);
                         titlesByAccount.put(accountId(),modelTitle);
                     }
@@ -281,6 +297,9 @@ final class CodexPanel {
             modePicker=ui.action("Agent ▾",MINT,"",v->{
                 if(!busy()&&!a.operator.chatting())menus.mode(v,previewOnly,chat->mode(false,chat));
             });
+            // A long press exposes only this provider's budget. Account and key UI stay protected.
+            modePicker.setOnLongClickListener(v->{menus.editLimits(true);return true;});
+            modePicker.setTooltipText(a.getString(R.string.ai_limits_internal));
             modelPicker=ui.action("",INK,"",v->models());
             modelPicker.setEllipsize(android.text.TextUtils.TruncateAt.END);
             for(TextView item:List.of(modePicker,modelPicker)){
@@ -444,12 +463,13 @@ final class CodexPanel {
         boolean locked=busy()||a.operator.chatting();
         modePicker.setText(previewOnly?"对话 ▾":"Agent ▾");
         modePicker.setContentDescription(previewOnly?"对话":"Agent");
-        for(var item:List.of(modePicker,account,modelPicker)){
-            item.setEnabled(!locked);item.setAlpha(locked?.65f:1);
-        }
+        // Mode changes remain locked during a task, but its limits shortcut remains available.
+        modePicker.setEnabled(!busy()||a.operator.chatting());
+        modePicker.setAlpha(locked?.65f:1);
+        account.setEnabled(!locked);account.setAlpha(locked?.65f:1);
         // The result viewer has no active request composer or cancellation control.
         modelPicker.setEnabled(send!=null&&!locked&&(ApiVendor.selected!=null||configured()));
-        if(!modelPicker.isEnabled())modelPicker.setAlpha(.62f);
+        modelPicker.setAlpha(modelPicker.isEnabled()?1:.62f);
         modelPicker.setText(selection.slug().isEmpty()?a.getString(R.string.ai_model,ApiVendor.selected==null?"自动":builtin.name()):
             a.getString(R.string.ai_selected_model,modelTitle,level(selection.effort())));
         modelPicker.setTooltipText(modelPicker.getText());
@@ -461,7 +481,7 @@ final class CodexPanel {
         a.hideKeyboard();
         menus.gpt(auth,history,()->{
             if(auth.signedIn())accounts();else signIn();
-        },this::manageUsage,on->{
+        },this::manageUsage,()->selectProvider(ApiVendor.OPENAI),on->{
             history.enabled(on);
             if(on&&feed!=null&&feed.empty())loadHistory();
             if(send!=null)attachmentsChanged();
@@ -755,7 +775,7 @@ final class CodexPanel {
             case STOP -> "停止";
             case FOLLOW_UP -> "发送补充";
             case SHARE -> "分享给 AI";
-            case ACCOUNT -> ApiVendor.selected!=null?"配置 "+builtin.name():auth.locked()?"解锁 ChatGPT":auth.signedIn()?"重新授权":"登录 GPT";
+            case ACCOUNT -> ApiVendor.selected!=null?"配置 "+builtin.name():auth.locked()?"解锁 ChatGPT":auth.signedIn()?"重新授权":"登录 ChatGPT";
             case SEND -> "发送";
         };
         send.setEnabled(enabled);send.setAlpha(enabled?1:.4f);
@@ -844,7 +864,7 @@ final class CodexPanel {
         exchangeTab.setEnabled(!busy&&!working&&!assistant.preparing());
         input.setEnabled(!busy);
         input.setHint(external?"补充你的需求（可选）…":a.operator.waiting()?"回复 AI 或选择上面的选项…":
-            working?"追问或补充要求…":!allowed?(ApiVendor.selected!=null?"点发送配置 "+builtin.name()+" API Key…":auth.locked()?"点箭头解锁 ChatGPT…":"输入需求，点发送登录 GPT…"):previewOnly?"输入问题或描述要预览的修改…":"描述任务或继续追问…");
+            working?"追问或补充要求…":!allowed?(ApiVendor.selected!=null?"点发送配置 "+ApiVendor.selected.title+" API Key…":auth.locked()?"点箭头解锁 ChatGPT…":"输入需求，点发送登录 ChatGPT…"):previewOnly?"输入问题或描述要预览的修改…":"描述任务或继续追问…");
         code.setEnabled(!busy);screenshot.enabled(!busy&&!working);
         logChanged();
         cancel.setText(external?"导入回复":"返回预览");
@@ -899,6 +919,7 @@ final class CodexPanel {
                 .setPositiveButton("停止并登录",(d,i)->{a.stopButton();signIn();}).show();
             return;
         }
+        chatCatalog.clear();
         selection=Selection.AUTO;
         modelTitle="";
         a.hideKeyboard();
@@ -966,13 +987,15 @@ final class CodexPanel {
     }
     private void models(){
         if(send==null||busy()||a.operator.chatting()||!a.foreground()||external)return;
-        if(ApiVendor.selected!=null){
-            chooseModel(ApiVendor.selected.models(picture.isChecked()),picture.isChecked());return;
+        var vendor=ApiVendor.selected;
+        boolean image=picture.isChecked();
+        if(vendor!=null&&!vendor.ready()){
+            chooseModel(vendor.models(image,!previewOnly),image,"预设");
+            return;
         }
-        if(!auth.planGranted())return;
+        if(vendor==null&&!auth.planGranted())return;
         if(!readyForRequest("查询模型",this::models))return;
         a.hideKeyboard();
-        boolean image=picture.isChecked();
         ModelProvider ai=provider().open(new ModelProvider.Observer(){});
         pending=ai;listing=true;
         started=SystemClock.elapsedRealtime();
@@ -983,40 +1006,67 @@ final class CodexPanel {
                 if(pending!=ai)return;
                 List<Model> available=ai.models(image);
                 main.post(()->{
-                    if(!complete(ai))return;
+                    if(!complete(ai)||vendor!=ApiVendor.selected)return;
                     progress.setVisibility(View.GONE);
-                    if(panel.isShown()&&a.foreground())chooseModel(available,image);
+                    if(vendor==null)chatCatalog.put(image,available);
+                    if(panel.isShown()&&a.foreground()&&!external)
+                        chooseModel(vendor==null?available:vendor.models(image,!previewOnly),image,"");
                 });
             }catch(Exception e){
-                main.post(()->{if(complete(ai))failed(e);});
+                main.post(()->{
+                    if(!complete(ai)||vendor!=ApiVendor.selected)return;
+                    progress.setVisibility(View.GONE);
+                    if(!panel.isShown()||!a.foreground()||external)return;
+                    if(vendor==null){
+                        if(auth.signedIn()&&!auth.locked()&&chatCatalog.containsKey(image)
+                                &&e instanceof ModelProvider.Failure f&&f.reason==ModelProvider.Reason.INTERRUPTED){
+                            a.hint("刷新失败，显示上次查询的模型");
+                            chooseModel(chatCatalog.get(image),image,"上次查询");
+                        }else failed(e);
+                    }else{
+                        a.hint(e instanceof ModelProvider.Failure?e.getMessage():"无法刷新模型目录");
+                        chooseModel(vendor.models(image,!previewOnly),image,vendor.cached()?"上次查询":"预设");
+                    }
+                });
             }
         },"Studio-Models").start();
     }
 
-    private void chooseModel(List<Model> available,boolean image){
-        String[] labels=new String[available.size()+1];
-        labels[0]=ApiVendor.selected==null?"自动选择":"自动 · "+ApiVendor.selected.ids.get(0);
-        int checked=selection.slug().isEmpty()?0:-1;
+    private void chooseModel(List<Model> available,boolean image,String source){
+        var vendor=ApiVendor.selected;
+        String autoId=vendor==null?"":vendor.ids.get(0);
+        boolean automatic=vendor==null||available.stream().anyMatch(m->m.slug().equals(autoId));
+        int offset=automatic?1:0;
+        String[] labels=new String[available.size()+offset];
+        if(automatic)labels[0]=vendor==null?"自动选择":"自动 · "+autoId;
+        int checked=selection.slug().isEmpty()&&automatic?0:-1;
         for(int i=0;i<available.size();i++){
             Model m=available.get(i);
-            labels[i+1]=m.title();
-            if(m.slug().equals(selection.slug()))checked=i+1;
+            labels[i+offset]=m.title();
+            if(m.slug().equals(selection.slug()))checked=i+offset;
         }
-        popup=new AlertDialog.Builder(a).setTitle(image?"选择模型 · 已附图":"选择模型")
-            .setSingleChoiceItems(labels,checked,(d,index)->{
+        var dialog=new AlertDialog.Builder(a).setTitle("选择模型"+(source.isEmpty()?"":" · "+source))
+            .setNegativeButton("取消",null);
+        if(configured())dialog.setNeutralButton(R.string.ai_refresh_models,(d,i)->models());
+        if(labels.length==0)dialog.setMessage(image?"没有适合当前模式和图片的模型，请取消附图或切换模式。":"没有适合当前模式的模型，请切换模式。");
+        else{
+            if(checked<0)a.hint("原选项在当前列表中不可用，请重新选择模型");
+            dialog.setSingleChoiceItems(labels,checked,(d,index)->{
                 d.dismiss();
-                if(index==0){
+                if(vendor!=ApiVendor.selected||!a.foreground())return;
+                if(automatic&&index==0){
                     selection=Selection.AUTO;
                     modelTitle="";
                     controls();
-                }else chooseEffort(available.get(index-1));
-            }).setNegativeButton("取消",null).show();
+                }else chooseEffort(available.get(index-offset));
+            });
+        }
+        popup=dialog.show();
     }
 
     private void chooseEffort(Model model){
         if(model.efforts().isEmpty()){
             setModel(model,"");
-            message("该模型未提供可选思考深度，将使用服务默认值。",MUTED);
             return;
         }
         String[] labels=new String[model.efforts().size()+1];
@@ -1027,7 +1077,7 @@ final class CodexPanel {
             labels[i+1]=level(value)+"  ("+value+")";
             if(model.slug().equals(selection.slug())&&value.equals(selection.effort()))checked=i+1;
         }
-        popup=new AlertDialog.Builder(a).setTitle(model.title()+" · 思考深度\n越高通常等待越久")
+        popup=new AlertDialog.Builder(a).setTitle(model.title()+" · 思考强度\n越高通常等待越久")
             .setSingleChoiceItems(labels,checked,(d,index)->{
                 d.dismiss();
                 setModel(model,index==0?"":model.efforts().get(index-1));
@@ -1067,6 +1117,7 @@ final class CodexPanel {
             .setMessage(state+"\n\n退出会清除本机登录凭据、账号和对话记录，保留本地工程。")
             .setPositiveButton(auth.locked()?"清除本机登录":"退出登录",(d,i)->{
                 auth.deleteAccount();
+                chatCatalog.clear();
                 clearConversations(null);
                 selection=Selection.AUTO;modelTitle="";
                 draft=null;

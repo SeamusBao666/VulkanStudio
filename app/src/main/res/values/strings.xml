@@ -11,7 +11,7 @@
     <string name="ai_stage_elapsed">%1$s · %2$s</string>
     <string name="ai_login_prepare">正在准备登录</string>
     <string name="ai_login_browser">等待浏览器授权</string>
-    <string name="ai_login_exchange">正在连接 GPT</string>
+    <string name="ai_login_exchange">正在连接 ChatGPT</string>
     <string name="ai_login_verify">正在验证身份</string>
     <string name="ai_query_models">查询模型</string>
     <string name="ai_share">分享给 AI</string>
@@ -38,7 +38,13 @@
     <string name="ai_limits_shared">任务限制</string>
     <string name="ai_limits_note">内置 Agent、MCP 和 AppFunctions 共用。每个任务或调用方单独计数，保存后从下次任务或新授权生效。不限可能增加费用。审批和授权单独管理。</string>
     <string name="ai_limits_steps">内置按模型请求计步，MCP 按操作指令计步，AppFunctions 按调用计步。</string>
-    <string name="ai_limits_internal">仅内置 Agent</string>
+    <string name="ai_limits_internal">输入和附图限制</string>
+    <string name="ai_channel_title">%1$s · 任务限制</string>
+    <string name="ai_channel_note">%1$s 的所有模型共用，每次内置 Agent 任务单独计数。带图请求包括用户附图、查看工程图片和视口截图，重复查看也计次。追加要求不重置，普通对话不计。保存后下次任务生效。</string>
+    <string name="ai_openai_access">OpenAI · 选择接入方式</string>
+    <string name="ai_use_api">切换至 OpenAI API Key</string>
+    <string name="ai_use_chatgpt">切换至 ChatGPT 登录</string>
+    <string name="ai_refresh_models">刷新</string>
     <string name="ai_limits_unlimited">全部不限</string>
     <string name="ai_limits_restore">恢复默认</string>
     <string name="ai_limits_option">%1$s　▾</string>

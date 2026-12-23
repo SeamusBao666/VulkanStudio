@@ -118,7 +118,7 @@ class ResponsesTest {
         check(custom.getString("model").equals("gpt-example")&&custom.getJSONObject("reasoning").getString("effort").equals("high"));
         new Fake("models",200,LIST);
         try { client.generate(TOKEN,"规则",SECRET,null,selected); throw new AssertionError(); }
-        catch(ChatGptResponses.Failure e) { check(e.getMessage().contains("深度")&&requests.isEmpty()); }
+        catch(ChatGptResponses.Failure e) { check(e.getMessage().contains("思考强度")&&requests.isEmpty()); }
         JSONObject msg=sent.getJSONArray("input").getJSONObject(0);
         check("user".equals(msg.getString("role")) && SECRET.equals(msg.getString("content")) && first.closed);
         prepare(PART+"data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"model\":\"served-name\",\"output\":["+

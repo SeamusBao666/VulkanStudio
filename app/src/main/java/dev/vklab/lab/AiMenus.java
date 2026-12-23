@@ -72,9 +72,16 @@ final class AiMenus {
     }
     void providers(View anchor,Consumer<ApiVendor> select){
         var box=start("选择内置 AI");
-        option(box,"GPT","ChatGPT 登录","ai",ApiVendor.selected==null,()->select.accept(null));
-        for(ApiVendor vendor:ApiVendor.values())
+        boolean openai=ApiVendor.selected==null||ApiVendor.selected==ApiVendor.OPENAI;
+        option(box,"OpenAI","ChatGPT / API","ai",openai,()->openAi(anchor,select));
+        for(ApiVendor vendor:ApiVendor.values())if(vendor!=ApiVendor.OPENAI)
             option(box,vendor.title,vendor.ready()?"已配置":"API Key","model",ApiVendor.selected==vendor,()->select.accept(vendor));
+        display(anchor,box,false,false);
+    }
+    private void openAi(View anchor,Consumer<ApiVendor> select){
+        var box=start(a.getString(R.string.ai_openai_access));
+        option(box,"ChatGPT 登录","套餐","ai",ApiVendor.selected==null,()->select.accept(null));
+        option(box,"API Key","单独计费","model",ApiVendor.selected==ApiVendor.OPENAI,()->select.accept(ApiVendor.OPENAI));
         display(anchor,box,false,false);
     }
     void external(View anchor,int active,Consumer<Integer> choose){
@@ -152,16 +159,25 @@ final class AiMenus {
         done(box,()->choose.accept((Approval)group.findViewById(group.getCheckedRadioButtonId()).getTag()));
     }
 
-    void editLimits(){
+    void editLimits(){editLimits(false);}
+    void addLimits(LinearLayout box){
+        var limits=ui.action(a.getString(R.string.ai_limits_internal),LILAC,"",v->editLimits(true));
+        limits.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);limits.setTextSize(15);
+        box.addView(limits,ui.params(-1,48));
+    }
+    void editLimits(boolean internal){
         if(!a.foreground()||limitsDialog!=null)return;
         a.hideKeyboard();
         var current=new AgentLimits(a);
+        var vendor=ApiVendor.selected;
+        String channel=internal?AgentLimits.manufacturer(vendor):null;
+        String provider=vendor==null?ApiVendor.OPENAI.title:vendor.title;
         var choices=new java.util.EnumMap<AgentLimits.Option,Integer>(AgentLimits.Option.class);
         var rows=new java.util.EnumMap<AgentLimits.Option,TextView>(AgentLimits.Option.class);
         var scroll=new ScrollView(a);
         var box=ui.box(true,0);
         ui.pad(box,20,8,16,0);scroll.addView(box);
-        box.addView(info(a.getString(R.string.ai_limits_note)));
+        box.addView(info(internal?a.getString(R.string.ai_channel_note,provider):a.getString(R.string.ai_limits_note)));
         Runnable refresh=()->{
             rows.forEach((option,row)->{
                 String label=option.label+"　"+option.display(choices.get(option));
@@ -177,11 +193,12 @@ final class AiMenus {
         presets.addView(ui.action(a.getString(R.string.ai_limits_restore),MINT,"",v->{
             choices.replaceAll((option,value)->option.initial);refresh.run();
         }),ui.weight(true,1));
-        box.addView(ui.label(a.getString(R.string.ai_limits_shared),15,MINT,true),ui.params(-1,34));
-        box.addView(info(a.getString(R.string.ai_limits_steps)));
+        if(!internal){
+            box.addView(ui.label(a.getString(R.string.ai_limits_shared),15,MINT,true),ui.params(-1,34));
+            box.addView(info(a.getString(R.string.ai_limits_steps)));
+        }
         for(var option:AgentLimits.Option.values()){
-            if(option==AgentLimits.Option.CHARS)
-                box.addView(ui.label(a.getString(R.string.ai_limits_internal),15,MINT,true),ui.params(-1,34));
+            if(option.internal()!=internal)continue;
             choices.put(option,current.get(option));
             var row=ui.action(option.label,INK,"",v->a.controlMenu(option.label,List.of(option.labels()),index->{
                 choices.put(option,option.value(index));
@@ -192,11 +209,12 @@ final class AiMenus {
             rows.put(option,row);box.addView(row,ui.params(-1,48));
         }
         refresh.run();
-        var dialog=StudioControls.dialog(a,StudioControls.NORMAL).setTitle(a.getString(R.string.ai_general_title)).setView(scroll)
+        var dialog=StudioControls.dialog(a,StudioControls.NORMAL).setTitle(internal?a.getString(R.string.ai_channel_title,provider):a.getString(R.string.ai_general_title)).setView(scroll)
             .setNegativeButton("取消",null)
             .setPositiveButton(a.getString(R.string.ai_limits_save),(d,i)->{
                 if(!a.foreground()||limitsDialog!=d)return;
-                AgentLimits.save(a,choices);
+                if(internal&&ApiVendor.selected!=vendor)return;
+                AgentLimits.save(a,channel,choices);
                 a.hint(a.getString(R.string.ai_limits_saved));
             }).create();
         limitsDialog=dialog;
@@ -206,8 +224,8 @@ final class AiMenus {
     }
 
     // Provider-specific rows are supplied by the selected integration.
-    void gpt(ChatGptAuth auth,AiHistory history,Runnable manage,Runnable usage,Consumer<Boolean> saveHistory){
-        var box=sheet("GPT 设置");
+    void gpt(ChatGptAuth auth,AiHistory history,Runnable manage,Runnable usage,Runnable switchToApi,Consumer<Boolean> saveHistory){
+        var box=sheet("OpenAI · ChatGPT");
         var card=ui.box(true,SURFACE);card.setBackground(ui.round(0xff222f42,14));
         ui.pad(card,12,4,12,4);box.addView(card,ui.params(-1,ui.wrap));
         String state=auth.locked()?"已锁定":auth.signedIn()?"已登录":"登录";
@@ -218,6 +236,10 @@ final class AiMenus {
         var quota=ui.action("用量与额度   ↗",INK,"",v->{dismiss();usage.run();});
         quota.setTextSize(15);quota.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
         card.addView(quota,ui.params(-1,52));
+        addLimits(card);
+        var api=ui.action(a.getString(R.string.ai_use_api),LILAC,"",v->{dismiss();switchToApi.run();});
+        api.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);api.setTextSize(15);
+        card.addView(api,ui.params(-1,48));
         var remember=new Switch(a);
         remember.setText("记住对话");remember.setTextColor(INK);remember.setTextSize(15);
         remember.setChecked(history.enabled());remember.setEnabled(!auth.locked());

@@ -15,8 +15,9 @@ enum ApiVendor {
     final String title,host;
     final List<String> ids;
     private volatile String key;
-    private String profile="";
-    // Only the UI thread can select an account. Null preserves the original GPT path.
+    private volatile String profile="";
+    private volatile ApiCatalog catalog;
+    // Only the UI thread can select an account. Null preserves the original ChatGPT path.
     static ApiVendor selected;
     ApiVendor(String title,String host,String... ids){
         this.title=title;this.host=host;this.ids=List.of(ids);
@@ -28,24 +29,46 @@ enum ApiVendor {
         if(value==null)throw new IOException("请在 "+title+" 设置中输入 API Key");
         return value;
     }
-    void configure(String value)throws IOException{
-        if(value==null){key=null;profile="";return;}
+    synchronized void configure(String value)throws IOException{
+        if(value==null){key=null;profile="";catalog=null;return;}
         if(!value.matches("[!-~]{12,512}"))throw new IOException("请输入完整的 API Key，不含空格或换行");
         try{ChatGptAuth.protectProcess();}
         catch(LinkageError|IOException e){throw new IOException("本机无法保护密钥，未启用");}
+        if(!value.equals(key))catalog=null;
         profile=Protocol.hash(name()+"\n"+value);
         key=value;
     }
-    boolean vision(String id){return !id.equals("deepseek-v4-pro");}
-    List<Model> models(boolean image){
-        if(this==OPENAI)return ids.stream().map(id->new Model(id,id,
-            List.of("none","low","medium","high","xhigh"),"none")).toList();
-        return ids.stream().filter(id->!image||vision(id)).map(id->new Model(id,id+(vision(id)?"":" · 仅文字"),
-            this==DEEPSEEK?List.of("none","low","high","max"):List.of(),this==DEEPSEEK?"high":"")).toList();
+    synchronized void install(String owner,ApiCatalog next)throws IOException{
+        if(!ready()||!profile.equals(owner))throw new IOException("账号已切换，请重新查询模型");
+        catalog=next;
+    }
+    boolean cached(){return catalog!=null;}
+    ApiCatalog.Entry preset(String id){
+        if(!ids.contains(id))return null;
+        List<String> levels=switch(this){
+            case OPENAI -> List.of("none","low","medium","high","xhigh");
+            case DEEPSEEK -> List.of("none","low","high","max");
+            case GEMINI -> ApiCatalog.geminiLevels(id);
+            case CLAUDE -> List.of();
+        };
+        var model=new Model(id,id,levels,this==DEEPSEEK?"high":this==OPENAI?"none":"");
+        return new ApiCatalog.Entry(model,!id.equals("deepseek-v4-pro"),true);
+    }
+    ApiCatalog.Entry entry(String id){
+        var live=catalog;
+        return live==null?preset(id):live.get(id);
+    }
+    List<Model> models(boolean image,boolean agent){
+        var live=catalog;
+        if(live!=null)return live.list(image,agent);
+        return ids.stream().map(this::preset).filter(e->e.usable(image,agent)).map(ApiCatalog.Entry::model).toList();
     }
     String resolve(Selection selection)throws IOException{
         String id=selection.slug().isEmpty()?ids.get(0):selection.slug();
-        if(!ids.contains(id))throw new IOException("请重新选择 "+title+" 模型");
+        var entry=entry(id);
+        if(entry==null)throw new IOException("当前目录没有该模型，请重新选择 "+title+" 模型");
+        if(!selection.effort().isEmpty()&&!entry.model().efforts().contains(selection.effort()))
+            throw new IOException("思考强度已不可用，请重新选择模型和强度");
         return id;
     }
     String url(String model){

@@ -253,7 +253,7 @@ final class PreviewChecks {
             report("PASS · offline wait, single submit, exact bytes and text count, live stream kept on signal loss");
             check(first.payload().getString("工程上下文").contains("\n当前工程\n"),"missing explicitly selected source");
             check(new JSONObject(first.data.toString("UTF-8")).getString("instructions").startsWith(SharePrompt.INTRO)
-                &&first.payload().getString("工程上下文").contains("spatialAvailable"),"GPT preview environment");
+                &&first.payload().getString("工程上下文").contains("spatialAvailable"),"ChatGPT preview environment");
             check(!first.payload().has("历史问答"),"fresh chat");
             String[] scope={""};
             test.runOnMainSync(()->scope[0]=a.current().key());

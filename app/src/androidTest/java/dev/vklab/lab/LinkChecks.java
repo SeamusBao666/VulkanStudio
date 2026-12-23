@@ -100,7 +100,7 @@ final class LinkChecks {
         check(new AgentLimits(a).get(AgentLimits.Option.REPEATS)==5&&a.approvalMode()==Approval.AUTO,"AppFunctions limits");
         for(String label:java.util.List.of("AI","通用设置","恢复默认","保存限制"))
             functionUi(target(functionUi(null,false),label),false);
-        check(new AgentLimits(a).get(AgentLimits.Option.REPEATS)==3,"AppFunctions restore limits");
+        check(new AgentLimits(a).get(AgentLimits.Option.REPEATS)==4,"AppFunctions restore limits");
         test.press("权限 · ");test.press("手动审批");test.press("完成");
         check(invoke("state",null,true).getString("approval").equals("手动审批"),"manual restored");
         test.runOnMainSync(a::finish);
@@ -691,10 +691,10 @@ final class LinkChecks {
             click("运行前确认");click("每次都确认");click("确定");
             click("AI");click("通用设置");click("全部不限");click("保存限制");
             var unlimited=new AgentLimits(a);
-            for(var option:AgentLimits.Option.values())check(unlimited.get(option)==0,"MCP limit "+option);
+            for(var option:AgentLimits.Option.values())if(!option.internal())check(unlimited.get(option)==0,"MCP limit "+option);
             click("AI");click("通用设置");click("恢复默认");click("保存限制");
             var restored=new AgentLimits(a);
-            for(var option:AgentLimits.Option.values())check(restored.get(option)==option.initial,"MCP default "+option);
+            for(var option:AgentLimits.Option.values())if(!option.internal())check(restored.get(option)==option.initial,"MCP default "+option);
             test.runOnMainSync(a::rates);click("30 FPS");
             check(a.ratePreference()==30,"rate not applied");
             test.runOnMainSync(a::ai);
@@ -728,14 +728,14 @@ final class LinkChecks {
             Object sessionOwner=field(a.operator,"current");
             var budget=(TaskBudget)field(sessionOwner,"budget");
             test.runOnMainSync(()->{
-                for(int i=0;i<5;i++)budget.startedRun();
+                for(int i=0;i<budget.limits.get(AgentLimits.Option.RUNS);i++)budget.startedRun();
                 check(!a.operator.allowUiRun(sessionOwner),"UI budget bypass");
                 a.codePage();
             });
             check(!screen().toString().contains("撤销"),"UI editor undo exposed");
             click("运行");
             var overBudget=Protocol.obj("action","ui_click","target",target(screen(),"信任并运行"));
-            check(call("operate",overBudget,true).toString().contains("5 次运行"),"missing UI run limit");
+            check(call("operate",overBudget,true).toString().contains(budget.limits.get(AgentLimits.Option.RUNS)+" 次运行"),"missing UI run limit");
             check(!a.deviceActive(),"UI exceeded run limit");
             home();
             lifecycle("background",false,false);

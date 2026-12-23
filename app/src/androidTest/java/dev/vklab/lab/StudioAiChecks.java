@@ -274,7 +274,7 @@ public final class StudioAiChecks extends Instrumentation {
             Context ctx=getTargetContext();
             if(settingsOnly){
                 new CommonSettingsChecks(this).run(ctx);
-                status.putString("settings","PASS · task counters, general settings, navigation, rotation");
+                status.putString("settings","PASS · task counters, general settings, navigation, rotation, four model catalogs, OpenAI access");
                 finish(Activity.RESULT_OK,status);return;
             }
             if(viewportOnly){
@@ -2094,7 +2094,7 @@ public final class StudioAiChecks extends Instrumentation {
             waitForIdleSync();
             check(!ChatGptAuth.authorizing()&&!a.operator.active()&&!AiRequestService.busy()&&
                 "未登录草稿".contentEquals(input.getText())&&input.isEnabled()&&!status.isShown()&&history.isShown()&&
-                "登录 GPT".contentEquals(send.getContentDescription()),"stop must retain draft and reset action");
+                "登录 ChatGPT".contentEquals(send.getContentDescription()),"stop must retain draft and reset action");
             uiScreen("login-stopped");
             runOnMainSync(send::performClick);
             awaitUi(()->monitor.getHits()==2&&ChatGptAuth.authorizing(),"new login");
@@ -2143,7 +2143,7 @@ public final class StudioAiChecks extends Instrumentation {
             press("AI");
             uiScreen("portrait-chat");
             var send=(TextView)field(panel,"send");
-            check(send.isShown()&&"登录 GPT".contentEquals(send.getContentDescription()),"compact signed-out action");
+            check(send.isShown()&&"登录 ChatGPT".contentEquals(send.getContentDescription()),"compact signed-out action");
             check(((TextView)field(panel,"historyButton")).getParent()==field(panel,"head")&&
                 ((TextView)field(panel,"newButton")).getParent()==field(panel,"head"),"model row shortcuts");
             verifyLoginStop(a,panel,send);
@@ -2671,7 +2671,7 @@ public final class StudioAiChecks extends Instrumentation {
             if(error.get()!=null)throw new AssertionError(error.get());
             var limits=new AgentLimits(a);
             check(step.get()==9&&a.approvalMode()==approval,"Agent settings changed approval or stopped early");
-            for(var option:AgentLimits.Option.values())check(limits.get(option)==(preset.equals("全部不限")?0:option.initial),"limit "+option);
+            for(var option:AgentLimits.Option.values())if(!option.internal())check(limits.get(option)==(preset.equals("全部不限")?0:option.initial),"limit "+option);
         }
     }
 
