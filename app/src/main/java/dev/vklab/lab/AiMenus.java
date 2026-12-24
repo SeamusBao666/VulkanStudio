@@ -46,7 +46,7 @@ final class AiMenus {
         if(detail!=null)row.addView(ui.label(detail,12,MUTED,false));
         if(selected){
             var iconView=new ImageView(a);
-            iconView.setImageDrawable(new Glyph("check",MINT));row.addView(iconView,ui.params(20,20));
+            iconView.setImageDrawable(new StudioGlyph("check",MINT));row.addView(iconView,ui.params(20,20));
         }
         row.setContentDescription(title+(detail==null?"":" · "+detail.strip()));
         row.setSelected(selected);

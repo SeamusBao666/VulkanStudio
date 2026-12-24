@@ -483,7 +483,7 @@ final class CodexPanel {
         symbol(t,name,color);t.setTooltipText(label);return t;
     }
     private void symbol(TextView t,String name,int color){
-        var glyph=new Glyph(name,color);int size=ui.dp(20);
+        var glyph=new StudioGlyph(name,color);int size=ui.dp(20);
         glyph.setBounds(0,0,size,size);t.setText("");
         t.setCompoundDrawables(glyph,null,null,null);
         t.setPadding((ui.dp(42)-size)/2,0,0,0);

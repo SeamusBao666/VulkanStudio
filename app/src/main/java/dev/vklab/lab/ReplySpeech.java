@@ -28,7 +28,7 @@ final class ReplySpeech {
     }
     private boolean automatic(){return a.getPreferences(0).getBoolean(AUTO,false);}
     private void icon(TextView button,String name,int color,String label){
-        var glyph=new Glyph(name,color);
+        var glyph=new StudioGlyph(name,color);
         glyph.setBounds(0,0,ui.dp(20),ui.dp(20));
         button.setCompoundDrawables(glyph,null,null,null);
         ui.pad(button,11,0,0,0);

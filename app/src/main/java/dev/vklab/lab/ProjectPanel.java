@@ -152,7 +152,7 @@ final class ProjectPanel {
             bar.setBackground(ui.round(BG,9));
             a.controls.library(bar);
             filter.setTag("project-search");
-            var icon=new Glyph("search",MUTED);
+            var icon=new StudioGlyph("search",MUTED);
             icon.setBounds(0,0,ui.dp(16),ui.dp(16));
             filter.setCompoundDrawables(icon,null,null,null);
             filter.setCompoundDrawablePadding(ui.dp(6));

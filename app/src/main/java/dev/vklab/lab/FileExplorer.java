@@ -85,7 +85,7 @@ final class FileExplorer {
 
     private ImageView icon(String name,int color,int size){
         ImageView icon=new ImageView(a);
-        Glyph drawable=new Glyph(name,color);
+        StudioGlyph drawable=new StudioGlyph(name,color);
         int side=ui.dp(size);
         drawable.setBounds(0,0,side,side);
         icon.setImageDrawable(drawable);
@@ -97,7 +97,7 @@ final class FileExplorer {
     private TextView button(String label,String name,int color,View.OnClickListener action){
         TextView t=ui.action(label,color,"",action);
         t.setText("");t.setTooltipText(label);
-        Glyph g=new Glyph(name,color);g.setBounds(0,0,ui.dp(19),ui.dp(19));
+        StudioGlyph g=new StudioGlyph(name,color);g.setBounds(0,0,ui.dp(19),ui.dp(19));
         t.setCompoundDrawables(g,null,null,null);
         ui.pad(t,name.equals("plus")?10:8,0,0,0);
         return t;
