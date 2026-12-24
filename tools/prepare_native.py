@@ -49,7 +49,7 @@ def headers(chosen,dest,xr,spatial_headers):
             for name in ('SpatialPack.h', 'SpatialPackLoader.h', 'SpatialPackValidator.h'):
                 z.write(spatial_headers/name, 'include/'+name)
         for rel,folder in [('include',sysroot/'usr/include'),('builtin',res/'include')]:
-            for f in sorted(folder.rglob('*')):
+            for f in sorted(folder.rglob('*'), key=lambda p: p.as_posix()):
                 if includes(f): z.write(f,rel+'/'+f.relative_to(folder).as_posix())
         for abi in chosen:
             arch=abis[abi]
@@ -59,7 +59,7 @@ def headers(chosen,dest,xr,spatial_headers):
             z.writestr(prefix+'libtinygltf.a', gltf_library(arch))
             for f in ['libc++_static.a','libc++abi.a','libcompiler_rt-extras.a']:
                 z.write(folder/f,prefix+f)
-            for f in sorted((folder/'35').glob('*')):
+            for f in sorted((folder/'35').glob('*'), key=lambda p: p.name):
                 if f.name.startswith('libc++'): continue
                 if f.suffix=='.so' or f.name in ('crtbegin_so.o','crtend_so.o'):z.write(f,prefix+f.name)
             z.write(res/f'lib/linux/{arch}/libunwind.a',prefix+'libunwind.a')

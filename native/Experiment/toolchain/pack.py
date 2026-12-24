@@ -55,7 +55,7 @@ def pack(arch):
     folder=HERE/'jniLibs'/abis[arch][0]
     folder.mkdir(parents=True,exist_ok=True)
     manifest={}
-    for src in sorted((HERE/'raw'/arch).iterdir()):
+    for src in sorted((HERE/'raw'/arch).iterdir(), key=lambda p: p.name):
         if src.name.startswith(('libncurses','libandroid-glob')):continue
         raw=bytearray(src.read_bytes())
         before=info(raw,arch,True)

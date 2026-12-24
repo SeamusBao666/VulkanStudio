@@ -13,6 +13,24 @@
     "size": 121040,
     "sha256": "32f26069a79bd00478fbba241065da66ba7951c2db3dd5eff9653a2b37bb365c"
   },
+  "libtvm.so": {
+    "soname": "libtvm.so",
+    "needed": [
+      "libtf.so",
+      "libdl.so",
+      "libc.so",
+      "libm.so",
+      "libtz.so",
+      "libtzstd.so",
+      "libtxml2.so",
+      "libtcxx.so"
+    ],
+    "align": 16384,
+    "aligned16k": true,
+    "original": "libLLVM.so",
+    "size": 133597776,
+    "sha256": "9620bf47248d7b07d7e58c1740cc05ae31421200822df237af7df836474e9a89"
+  },
   "libtcxx.so": {
     "soname": "libtcxx.so",
     "needed": [
@@ -62,24 +80,6 @@
     "original": "libiconv.so",
     "size": 1083488,
     "sha256": "8ba15d7feb88e634f9193fb0d5dc0817d0dc7821b3c6485fce5a47927645f3e3"
-  },
-  "libtvm.so": {
-    "soname": "libtvm.so",
-    "needed": [
-      "libtf.so",
-      "libdl.so",
-      "libc.so",
-      "libm.so",
-      "libtz.so",
-      "libtzstd.so",
-      "libtxml2.so",
-      "libtcxx.so"
-    ],
-    "align": 16384,
-    "aligned16k": true,
-    "original": "libLLVM.so",
-    "size": 133597776,
-    "sha256": "9620bf47248d7b07d7e58c1740cc05ae31421200822df237af7df836474e9a89"
   },
   "libtxml2.so": {
     "soname": "libtxml2.so",

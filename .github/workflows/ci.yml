@@ -32,7 +32,11 @@ jobs:
 
       - name: Install Android SDK components
         shell: bash
-        run: python -B tools/setup_ci_android.py
+        run: |
+          TARGET="${{ runner.temp }}/android-sdk"
+          python -B tools/setup_ci_android.py --target "$TARGET"
+          echo "ANDROID_HOME=$TARGET" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$TARGET" >> "$GITHUB_ENV"
 
       - name: Rebuild pinned cross-platform toolchain
         shell: bash
