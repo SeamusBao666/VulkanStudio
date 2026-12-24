@@ -95,6 +95,11 @@ if (spatialEnabled) {
     tasks.named('preBuild').configure { dependsOn loaders }
 }
 
+// Allow using a python3 command on Unix while keeping Windows' python launcher.
+def python = findProperty('python') ?: (System.getProperty('os.name').toLowerCase().contains('windows') ? 'python' : 'python3')
+def pythonScript = { String script, String... args ->
+    [python, '-B', script, *args]
+}
 def copyLessons = tasks.register('copyLessons', Sync) {
     from(rootProject.file('native/Experiment/hello.cpp')) { into 'ondevice/hello'; rename { 'main.cpp' } }
     from(rootProject.file('native/OnDevice/probes.cpp')) { into 'ondevice/probes'; rename { 'main.cpp' } }
@@ -149,9 +154,9 @@ def copyLessons = tasks.register('copyLessons', Sync) {
 def generatedRoot = layout.buildDirectory.dir('generated')
 def courses = tasks.register('courses', Exec) {
     workingDir rootDir
-    inputs.files(rootProject.file('tools/native_lessons.py'),rootProject.file('native/Course/main.cpp'))
+    inputs.files(rootProject.file('tools/native_lessons.py'), rootProject.file('tools/android_ndk.py'), rootProject.file('native/Course/main.cpp'))
     outputs.dir generatedRoot.get().dir('courses')
-    commandLine 'python','-B','tools/native_lessons.py','--generated-dir',generatedRoot.get().asFile.absolutePath
+    commandLine pythonScript('tools/native_lessons.py', '--generated-dir', generatedRoot.get().asFile.absolutePath)
 }
 def deviceSdk = tasks.register('deviceSdk', Exec) {
     dependsOn xrHeaders
@@ -170,7 +175,7 @@ def deviceSdk = tasks.register('deviceSdk', Exec) {
                  rootProject.fileTree('native/Experiment/toolchain') { include 'manifest-*.json','jniLibs/**/*.so' })
     inputs.property('ndk', android.ndkVersion)
     outputs.dir generatedRoot.get().dir('device')
-    commandLine 'python', '-B', 'tools/prepare_native.py', '--generated-dir', generatedRoot.get().asFile.absolutePath
+    commandLine pythonScript('tools/prepare_native.py', '--generated-dir', generatedRoot.get().asFile.absolutePath, '--ndk', android.ndkDirectory.absolutePath)
     if (spatialEnabled) args spatialHeaders.absolutePath
 }
 tasks.named('preBuild').configure { dependsOn copyLessons, courses, deviceSdk }
@@ -180,7 +185,7 @@ def shaderc = tasks.register('buildShaderc', Exec) {
     inputs.file(rootProject.file('tools/build_shaderc.py'))
     inputs.property('ndk', android.ndkVersion)
     outputs.files(['arm64-v8a','x86_64'].collect { file("build/shaderc/libs/c++_static/${it}/libshaderc.a") })
-    commandLine 'python', 'tools/build_shaderc.py', '--ndk', android.ndkDirectory.absolutePath
+    commandLine pythonScript('tools/build_shaderc.py', '--ndk', android.ndkDirectory.absolutePath)
 }
 tasks.configureEach {
     if (name.startsWith('buildCMake') || name.startsWith('configureCMake') || name=='preBuild') dependsOn shaderc, xrHeaders

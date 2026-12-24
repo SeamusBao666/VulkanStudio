@@ -4,11 +4,12 @@ Normal builds only copy and specialize source. --check runs optional host syntax
 checks in memory; no output from glslc or clang is packaged with the lessons.
 """
 import argparse
-import os
 from pathlib import Path
 import re
 import subprocess
 from textwrap import dedent, indent
+
+from android_ndk import executable, host_tag, ndk_path
 
 ROOT = Path(__file__).resolve().parents[1]
 COURSE = (ROOT / 'native/Course/main.cpp').read_text(encoding='utf-8')
@@ -334,10 +335,11 @@ def generate(n):
     return files
 
 
-def check(files):
-    ndk = Path(os.environ['ANDROID_HOME']) / 'ndk/27.2.12479018'
-    glslc = ndk / 'shader-tools/windows-x86_64/glslc.exe'
-    clang = ndk / 'toolchains/llvm/prebuilt/windows-x86_64/bin/clang++.exe'
+def check(files, ndk=None):
+    ndk = ndk or ndk_path()
+    tag = host_tag(ndk)
+    glslc = ndk / 'shader-tools' / tag / executable('glslc')
+    clang = ndk / 'toolchains/llvm/prebuilt' / tag / 'bin' / executable('clang++')
     header = '#include "studio_input.hpp"\nnamespace studio {\n'
     for name, data in files.items():
         if name == 'main.cpp':
@@ -356,6 +358,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true')
     parser.add_argument('--generated-dir', type=Path, default=ROOT / 'app/build/generated')
+    parser.add_argument('--ndk', type=Path)
     args = parser.parse_args()
     for n in range(1, 14):
         files = generate(n)
@@ -364,7 +367,7 @@ def main():
         for name, text in files.items():
             (directory / name).write_bytes(text.encode())
         if args.check:
-            check(files)
+            check(files, args.ndk)
         print(directory.name, len(files), 'files', sum(len(s.encode()) for s in files.values()), 'bytes')
 
 

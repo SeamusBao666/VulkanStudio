@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import subprocess
 
+from android_ndk import executable, host_tag
+
 ABIS = ("x86_64", "arm64-v8a")
 LIBS = ("glslang", "OGLCompiler", "OSDependent", "shaderc", "shaderc_util",
         "SPIRV", "HLSL", "SPIRV-Tools", "SPIRV-Tools-opt")
@@ -17,9 +19,9 @@ def build(ndk, jobs):
         raise SystemExit("Select the Android NDK 27.2.12479018 with shaderc sources")
     windows = os.name == "nt"
     ndk_build = ndk / ("ndk-build.cmd" if windows else "ndk-build")
-    tools = next((ndk / "toolchains/llvm/prebuilt").glob("*/bin"))
-    ar = tools / ("llvm-ar.exe" if windows else "llvm-ar")
-    strip = tools / ("llvm-strip.exe" if windows else "llvm-strip")
+    tools = ndk / "toolchains/llvm/prebuilt" / host_tag(ndk) / "bin"
+    ar = tools / executable("llvm-ar")
+    strip = tools / executable("llvm-strip")
     BUILD.mkdir(parents=True, exist_ok=True)
     # Use relative output names to avoid long paths in the Windows toolchain.
     targets = [f"obj/local/{abi}/lib{lib}.a" for abi in ABIS for lib in LIBS]

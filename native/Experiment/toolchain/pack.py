@@ -49,11 +49,13 @@ def info(raw,arch,relocate):
     return dict(soname=soname,needed=needed,align=min(a for _,_,_,a in loads),
                 aligned16k=all(a>=16384 and (o-v)%16384==0 for o,v,_,a in loads))
 
+HERE=Path(__file__).resolve().parent
+
 def pack(arch):
-    folder=Path('jniLibs',abis[arch][0])
+    folder=HERE/'jniLibs'/abis[arch][0]
     folder.mkdir(parents=True,exist_ok=True)
     manifest={}
-    for src in sorted(Path('raw',arch).iterdir()):
+    for src in sorted((HERE/'raw'/arch).iterdir()):
         if src.name.startswith(('libncurses','libandroid-glob')):continue
         raw=bytearray(src.read_bytes())
         before=info(raw,arch,True)
@@ -72,7 +74,7 @@ def pack(arch):
         for dep in manifest[lib]['needed']:require(dep)
     for lib in tools.values():require(lib)
     if seen!=set(manifest):raise ValueError('unused: '+str(set(manifest)-seen))
-    Path('manifest-'+arch+'.json').write_text(json.dumps(manifest,indent=2))
+    (HERE/('manifest-'+arch+'.json')).write_text(json.dumps(manifest,indent=2))
     print('Ready:',folder,'bytes',sum(f['size'] for f in manifest.values()),'16KiB',all(f['aligned16k'] for f in manifest.values()))
 if __name__=='__main__':
     for arch in sys.argv[1:] or abis:pack(arch)

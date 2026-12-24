@@ -3,17 +3,14 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
-import os
 import subprocess
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile, ZIP_DEFLATED
 
+from android_ndk import executable, host_tag, ndk_path
+
 root = Path(__file__).resolve().parents[1]
 experiment = root / 'native' / 'Experiment'
-ndk=Path(os.environ["ANDROID_HOME"])/"ndk"/"27.2.12479018"
-llvm=ndk/"toolchains/llvm/prebuilt/windows-x86_64"
-sysroot=llvm/"sysroot"
-res=llvm/"lib/clang/18"
 tinygltf = root / 'native' / 'TinyGLTF'
 
 abis={"x86_64":"x86_64","arm64-v8a":"aarch64"}
@@ -26,16 +23,16 @@ def gltf_library(arch):
     with TemporaryDirectory() as tmp:
         obj = Path(tmp) / 'tiny_gltf_v3.o'
         archive = Path(tmp) / 'libtinygltf.a'
-        subprocess.run([llvm/'bin/clang.exe', '--target='+arch+'-linux-android35',
+        subprocess.run([llvm/'bin'/executable('clang'), '--target='+arch+'-linux-android35',
                         '-std=c11', '-O2', '-fPIC', '-fvisibility=hidden',
                         '-c', tinygltf/'tiny_gltf_v3.c', '-o', obj], check=True)
-        subprocess.run([llvm/'bin/llvm-ar.exe', 'rcsD', archive, obj], check=True)
+        subprocess.run([llvm/'bin'/executable('llvm-ar'), 'rcsD', archive, obj], check=True)
         return archive.read_bytes()
 
 def file_bridge(arch):
     with TemporaryDirectory() as tmp:
         obj = Path(tmp) / 'project_files.o'
-        subprocess.run([llvm/'bin/clang++.exe', '--target='+arch+'-linux-android35',
+        subprocess.run([llvm/'bin'/executable('clang++'), '--target='+arch+'-linux-android35',
                         '-std=c++17', '-O2', '-fPIC', '-fvisibility=hidden',
                         '-c', root/'app/src/main/cpp/project_files.cpp', '-o', obj], check=True)
         return obj.read_bytes()
@@ -72,8 +69,13 @@ def headers(chosen,dest,xr,spatial_headers):
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--generated-dir', type=Path, default=root/'app/build/generated')
+parser.add_argument('--ndk', type=Path)
 parser.add_argument('spatial_headers', type=Path, nargs='?')
 args = parser.parse_args()
+ndk = (args.ndk or ndk_path()).resolve()
+llvm = ndk/'toolchains/llvm/prebuilt'/host_tag(ndk)
+sysroot = llvm/'sysroot'
+res = llvm/'lib/clang/18'
 for abi, arch in abis.items():
     tools = experiment / 'toolchain'
     lib = tools / 'jniLibs' / abi

@@ -1,10 +1,11 @@
 from archive import archive
 from pathlib import Path
 import re,sys
+HERE=Path(__file__).resolve().parent
 arch=sys.argv[1]
-out=Path('raw',arch)
+out=HERE/'raw'/arch
 out.mkdir(exist_ok=True,parents=True)
-for deb in Path('downloads').glob('*_'+arch+'.deb'):
+for deb in (HERE/'downloads').glob('*_'+arch+'.deb'):
     with archive(deb) as package:
         for item in package:
             name=item.name.removeprefix('./data/data/com.termux/files/usr/')
