@@ -971,4 +971,20 @@
     <string name="skill_merge">Keep missing files</string>
     <string name="skill_full_export">Full exports include all documents and skills, including disabled ones.</string>
     <string name="skill_compat">Export without docs and skills</string>
+    <string name="play_privacy">Privacy policy</string>
+    <string name="play_ai_transfers">Your AI provider receives your messages and attachments. An authorized Agent can also send code, logs and viewport images.</string>
+    <string name="play_usage_notice">Local development is free. Online AI requests use your selected provider’s plan or API credits. Charges may apply. When available, usage appears below the reply.</string>
+    <string name="play_report">Report reply</string>
+    <string name="play_report_notice">Only the reason and the text below will be sent to the Vulkan Studio developer. Remove private information and secrets. Reports are deleted after 30 days.</string>
+    <string name="play_report_hint">Optional details or excerpt (up to 1,000 characters)</string>
+    <string name="play_report_copy">Insert reply excerpt for review</string>
+    <string name="play_report_send">Submit report</string>
+    <string name="play_report_failed">Could not confirm receipt. Check your connection or contact the developer.</string>
+    <string name="play_report_received">Report received. Keep this ID for follow-up or early deletion.\n\n%1$s</string>
+    <string name="play_preview">Offline preview. Reporting is unavailable in this build.</string>
+    <string name="play_public_policy">View online</string>
+    <string-array name="play_report_reasons">
+        <item>Dangerous code</item><item>Privacy violation</item><item>Fraud or deception</item>
+        <item>Harmful or offensive content</item><item>Other</item>
+    </string-array>
 </resources>

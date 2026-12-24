@@ -49,13 +49,16 @@ final class Tags {
             if(values("catalog").stream().anyMatch(XR::equalsIgnoreCase))addCategory("openxr-v2",XR,List.of("glb"));
             else store.edit().putStringSet("openxr-v2",Set.of()).apply();
         }
-        if(!store.contains("games-v2")){
+        if(!BuildConfig.PLAY&&!store.contains("games-v2")){
             if(values("catalog").stream().anyMatch(GAMES::equalsIgnoreCase))addCategory("games-v2",GAMES,List.of("mario"));
             else store.edit().putStringSet("games-v2",Set.of()).apply();
         }
         if(!store.contains("gltf-v1"))addCategory("gltf-v1","glTF",List.of("gltf","glb"));
-        if(!store.contains("audio-v1"))addCategory("audio-v1","音频",
-            List.of("mario","target","comic","fullscreen","neon","vk_run","arcade","touch","openxr","glb"));
+        if(!store.contains("audio-v1")){
+            var audio=new ArrayList<>(List.of("target","comic","fullscreen","neon","vk_run","arcade","touch","openxr","glb"));
+            if(!BuildConfig.PLAY)audio.add("mario");
+            addCategory("audio-v1","音频",audio);
+        }
         selected.addAll(values(selectionKey));
         selected.retainAll(values("catalog"));
     }

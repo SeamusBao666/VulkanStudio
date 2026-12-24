@@ -1023,12 +1023,17 @@ final class CodexPanel {
         var prefs=a.getPreferences(0);
         if(prefs.getBoolean(WELCOME,false))return;
         popup=new AlertDialog.Builder(a).setTitle(a.getString(R.string.ui_using_your_chatgpt_plan))
-            .setMessage(a.getString(R.string.ui_eligible_requests_use_your_chatgpt_plan))
+            .setMessage(a.getString(BuildConfig.PLAY?R.string.play_usage_notice:R.string.ui_eligible_requests_use_your_chatgpt_plan))
             .setPositiveButton(a.getString(R.string.ui_got_it),null).show();
         prefs.edit().putBoolean(WELCOME,true).apply();
     }
 
     void manageUsage(){
+        if(BuildConfig.PLAY){
+            new AlertDialog.Builder(a).setTitle(R.string.ui_usage).setMessage(R.string.play_usage_notice)
+                .setPositiveButton(R.string.ui_close,null).show();
+            return;
+        }
         if(ApiVendor.selected!=null){a.hint(a.getString(R.string.ui_only_returned_token_usage_is_shown)+builtin.name()+a.getString(R.string.ui_console_suffix));return;}
         try{a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(USAGE)));}
         catch(RuntimeException e){a.hint(a.getString(R.string.ui_cannot_open_browser_check_usage_in));}

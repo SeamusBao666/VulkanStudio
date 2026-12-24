@@ -233,7 +233,7 @@ final class AiMenus {
         account.setText(a.getString(R.string.ai_gpt_account,state));account.setTextSize(15);
         account.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
         card.addView(account,ui.params(-1,52));
-        var quota=ui.action(a.getString(R.string.ui_usage_and_limits),INK,"",v->{dismiss();usage.run();});
+        var quota=ui.action(a.getString(BuildConfig.PLAY?R.string.ui_usage:R.string.ui_usage_and_limits),INK,"",v->{dismiss();usage.run();});
         quota.setTextSize(15);quota.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
         card.addView(quota,ui.params(-1,52));
         addLimits(card);

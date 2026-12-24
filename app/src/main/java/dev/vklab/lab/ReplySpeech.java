@@ -53,6 +53,7 @@ final class ReplySpeech {
         return button;
     }
     void add(LinearLayout parent,String text,boolean fresh){
+        if(BuildConfig.PLAY)parent=PlayPrivacy.actions(a,ui,parent,text,this::stop);
         if(text.isBlank())return;
         var button=ui.action("",MUTED,"",v->{
             if(playing==v)stop();
@@ -60,7 +61,8 @@ final class ReplySpeech {
         });
         icon(button,"speaker",MUTED,a.getString(R.string.read_reply));
         button.setFilterTouchesWhenObscured(true);
-        parent.addView(button,ui.params(42,40));
+        if(BuildConfig.PLAY)parent.addView(button,0,ui.params(48,48));
+        else parent.addView(button,ui.params(42,40));
         if(fresh&&automatic())play(button,text);
     }
     private void play(TextView button,String text){

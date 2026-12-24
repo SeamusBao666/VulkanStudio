@@ -1,5 +1,17 @@
 apply plugin: 'com.android.application'
 
+// Use a separate output tree so a store build cannot reuse an unfiltered catalog.
+def previewPlay = project.hasProperty('playPreview')
+def storePlay = project.hasProperty('playStore')
+def play = previewPlay || storePlay
+if (play && project.hasProperty('spatialPreview')) throw new GradleException('Play builds must use dev.vklab.lab')
+if (play) layout.buildDirectory.set(file(storePlay ? 'build/store' : 'build/play'))
+def playOrigin = storePlay ? project.findProperty('playOrigin') : ''
+def playContact = storePlay ? project.findProperty('playContact') : ''
+if (storePlay && (previewPlay || !(playOrigin ==~ /https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}/) ||
+        !(playContact ==~ /[a-zA-Z0-9._+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/)))
+    throw new GradleException('Set playOrigin (HTTPS origin, no trailing slash) and playContact (public email) for -PplayStore. Use -PplayPreview alone for offline checks.')
+
 // Only the five public release files from public_loader.zip. Never package symbols or a local AAR.
 def spatialDir = rootProject.file(findProperty('spatialSdkDir') ?: 'native/Spatial')
 def spatialHeaders = new File(spatialDir, 'include')
@@ -42,6 +54,9 @@ def xrHeaders = tasks.register('extractOpenXR', Sync) {
 }
 
 android {
+    buildFeatures { buildConfig true }
+    // Both languages must work offline, even when the phone was set up in English.
+    if (play) bundle { language { enableSplit = false } }
     namespace 'dev.vklab.lab'
     compileSdk 36
     ndkVersion '27.2.12479018'
@@ -58,6 +73,13 @@ android {
         testInstrumentationRunner "dev.vklab.lab.StudioAiChecks"
         versionCode 56
         versionName '0.18.0-preview'
+        if (play) {
+            versionCode 57
+            versionName previewPlay ? '0.18.0-play-preview' : '0.18.0'
+        }
+        buildConfigField 'boolean', 'PLAY', play.toString()
+        buildConfigField 'String', 'PLAY_ORIGIN', '"' + playOrigin + '"'
+        buildConfigField 'String', 'PLAY_CONTACT', '"' + playContact + '"'
         ndk { abiFilters 'arm64-v8a', 'x86_64' }
         externalNativeBuild {
             cmake { arguments '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', '-DANDROID_STL=c++_static' }
@@ -106,6 +128,7 @@ def copyLessons = tasks.register('copyLessons', Sync) {
     from(rootProject.file('native/OnDevice')) {
         include '*/**/*.cpp','*/**/*.hpp','*/**/*.frag','*/**/*.vert','*/**/*.comp','*/**/*.png','*/**/*.glb','*/**/*.wav'
         if (!spatialEnabled) exclude 'spatial/**'
+        if (play) exclude 'mario/**'
         into 'ondevice'
     }
     inputs.property('spatialEnabled', spatialEnabled)
@@ -128,7 +151,7 @@ def copyLessons = tasks.register('copyLessons', Sync) {
     }
     // Each copy keeps the complete C++ audio source when exported or shared with AI.
     ['openxr','glb','comic','fullscreen','neon','vk_run','arcade','touch','target','mario'].each { stem ->
-        from(rootProject.file('native/Audio/sound.hpp')) { into "ondevice/$stem" }
+        if (!play || stem != 'mario') from(rootProject.file('native/Audio/sound.hpp')) { into "ondevice/$stem" }
     }
     // Both examples export standalone editable copies of the same OpenXR plumbing.
     from(rootProject.file('native/OnDevice/openxr')) {
@@ -141,10 +164,15 @@ def copyLessons = tasks.register('copyLessons', Sync) {
     from(rootProject.file('samples')) { include 'score.hpp','sum.cpp'; into 'ondevice/score' }
     from(file('src/main/assets')) { include 'app_functions.xml','toolchain/studio_input.hpp','toolchain/studio_mapped.hpp','toolchain/studio_pause.c' }
     from(files('src/main/assets/examples.tsv','src/main/assets/examples_en.tsv')) {
-        if (!spatialEnabled) {
+        if (!spatialEnabled || play) {
             filteringCharset = 'UTF-8'
-            filter { line -> line.contains('\tspatial') ? null : line }
+            filter { line -> (!spatialEnabled && line.contains('\tspatial')) ||
+                (play && line.contains('\tmario\t')) ? null : line }
         }
+    }
+    if (play) from(rootProject.file('distribution/play')) {
+        include 'privacy-*.txt'
+        into 'play'
     }
     from(rootProject.file('licenses')) { include '*.txt', 'NATIVE-COMPONENTS.md'; into 'licenses' }
     from(rootProject.files('LICENSE', 'NOTICE')) { into 'licenses' }

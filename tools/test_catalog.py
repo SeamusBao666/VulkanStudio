@@ -51,9 +51,13 @@ def check(apk, results=None):
     catalog = index.read_text(encoding='utf8').splitlines()
     assert len(catalog) == 34
     spatial = True
+    play = False
     if apk:
         with ZipFile(apk) as z:
             spatial = any(n.endswith('/libspatial_pack_loader.so') for n in z.namelist())
+            play = 'assets/play/privacy-en.txt' in z.namelist()
+            if play:
+                catalog = [s for s in catalog if '\tmario\t' not in s]
             if not spatial:
                 catalog = [s for s in catalog if '\tspatial' not in s]
             assert z.read('assets/examples.tsv').decode('utf8').splitlines() == catalog
@@ -63,7 +67,7 @@ def check(apk, results=None):
             assert [row[1] for row in english] == [row.split('\t')[1] for row in catalog]
     rows = [s.split('\t') for s in catalog]
     names, stems, descriptions = zip(*rows)
-    first = ('glb',) + (('spatial_ui',) if spatial else ()) + ('comic', 'mario', 'gltf', 'triangle', 'hello')
+    first = ('glb',) + (('spatial_ui',) if spatial else ()) + ('comic',) + (() if play else ('mario',)) + ('gltf', 'triangle', 'hello')
     assert stems[:len(first)] == first, 'Featured examples out of order'
     spatial_stems = {'spatial', 'spatial_ui', 'spatial_xr'}
     assert {s for s in stems if s.startswith('spatial')} == (spatial_stems if spatial else set())
@@ -82,6 +86,8 @@ def check(apk, results=None):
         programs = {n.split('/')[2] for n in files if n.startswith('assets/ondevice/')}
         assert programs == set(stems), programs.symmetric_difference(stems)
         audio = {'openxr','glb','comic','fullscreen','neon','vk_run','arcade','touch','target','mario'}
+        if play:
+            audio.remove('mario')
         if spatial:
             audio.update(('spatial_ui', 'spatial_xr'))
         assert {n.split('/')[2] for n in files if n.endswith('/sound.hpp')} == audio

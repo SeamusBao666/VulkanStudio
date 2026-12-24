@@ -1,5 +1,7 @@
 # Vulkan Studio
 
+Google Play 的[构建、审核材料和发布待办](distribution/play/README.md)单独维护。商店版保留包名和离线工具链，提供 33 个示例。以下常规版说明和构建命令仍适用原有分发渠道。
+
 在 Android 14 及以上设备上编辑、编译和运行 C++17、Vulkan、OpenXR 与 AAudio 工程。预览版 **0.18.0** 默认提供 34 个示例，含 3 个使用[公开版 PICO Spatial Pack Native SDK](docs/PICO-SPATIAL.md) 的可编辑空间工程。首次运行会解压 SDK。安装完成后，编译和运行可以离线进行。
 
 Studio 提供编译器、SDK、Android 窗口和运行控制。开发者和 AI 都可以从空工程写原生代码，自行管理 Vulkan、OpenXR 和 PICO Spatial 的初始化、渲染循环、输入与资源回收。每个内置示例都提供可编辑的完整工程。

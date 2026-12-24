@@ -26,6 +26,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 /** Run on a disposable emulator only. Never sign in or access an external provider during checks. */
 public final class StudioAiChecks extends Instrumentation {
     private String runtime;
+    private boolean playOnly;
     private boolean skillsOnly;
     private boolean chat,preview,slowChat,speechOnly,editorOnly,capabilitiesOnly,confirmationOnly,operatorOnly;
     private boolean settingsOnly,viewportOnly,exercise,glbOnly,largeOnly,treeOnly,windowOnly,framesOnly,layoutOnly,audioOnly;
@@ -35,6 +36,7 @@ public final class StudioAiChecks extends Instrumentation {
     @Override public void onCreate(Bundle extras){
         super.onCreate(extras);
         String mode=extras==null?null:extras.getString("exercise");
+        playOnly="play".equals(mode);
         if(mode!=null&&mode.startsWith("runtime-"))runtime=mode;
         skillsOnly="skills".equals(mode);
         gltfSdk="gltf-sdk".equals(mode);
@@ -274,6 +276,11 @@ public final class StudioAiChecks extends Instrumentation {
         Bundle status=new Bundle();
         try{
             Context ctx=getTargetContext();
+            if(playOnly){
+                PlayChecks.run(this,ctx);
+                status.putString("play","PASS · policies, report privacy, offline console, ZIP, Vulkan, store screenshots");
+                finish(Activity.RESULT_OK,status);return;
+            }
             if(skillsOnly){
                 SkillChecks.run(this,ctx);
                 AiPackageChecks.run(treeFixture());
@@ -351,7 +358,8 @@ public final class StudioAiChecks extends Instrumentation {
             }
             if(audioOnly){
                 verifyAudio(ctx);
-                status.putString("audio","PASS · preview, assets, raw PCM, AAudio, game pause and resume");
+                status.putString("audio",BuildConfig.PLAY?"PASS · preview, assets, ZIP and unused audio dependency":
+                    "PASS · preview, assets, raw PCM, AAudio, game pause and resume");
                 finish(Activity.RESULT_OK,status);
                 return;
             }
@@ -430,7 +438,8 @@ public final class StudioAiChecks extends Instrumentation {
             status.putString("external","PASS · verbatim prompt, selected ZIP contents, size fallback, checked edits and whole replies");
             status.putString("tree","PASS · nested paths, empty folders, image/model bytes, ZIP, JSON, conflicts");
             String[] rows=Project.asset(ctx,"examples.tsv").strip().split("\n");
-            check(rows.length==(Arrays.stream(rows).anyMatch(x->x.contains("\tspatial\t"))?34:31),"catalog size");
+            int expected=Arrays.stream(rows).anyMatch(x->x.contains("\tspatial\t"))?34:31;
+            check(rows.length==expected-(BuildConfig.PLAY?1:0),"catalog size");
             for(String row:rows){
                 String[] cols=row.split("\t");
                 Project p=Project.sample(ctx,"ondevice/"+cols[1],cols[0]).check();
@@ -1355,6 +1364,7 @@ public final class StudioAiChecks extends Instrumentation {
             press("关闭");
             check(field(preview,"player")==null,"preview release");
             runOnMainSync(ui.explorer::close);
+            if(BuildConfig.PLAY)return; // The following game-specific assertions require the non-store catalog.
             // Measure samples accepted by the actual stream in a private copy of the game.
             Project game=Project.sample(ctx,"ondevice/mario","music");
             game.files.put("sound.hpp",game.files.get("sound.hpp").replace("n+=written;","""

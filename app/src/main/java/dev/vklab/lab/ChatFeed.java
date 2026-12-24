@@ -42,6 +42,11 @@ final class ChatFeed {
         hint=text("",13,MUTED);
         ui.pad(hint,0,6,0,12);
         intro.addView(hint);
+        if(BuildConfig.PLAY){
+            var note=text(a.getString(R.string.play_ai_transfers),12,MUTED);
+            intro.addView(note);
+            intro.addView(ui.action(a.getString(R.string.play_privacy),LILAC,"",v->PlayPrivacy.show(a)),ui.params(ui.wrap,44));
+        }
         var examples=ui.box(false,PANEL);
         intro.addView(examples,ui.params(ui.match,44));
         inspect=example(a.getString(R.string.ui_explain_project),a.getString(R.string.ui_walk_me_through_this_project_starting),input);
@@ -221,7 +226,7 @@ final class ChatFeed {
         if(group==live&&undo!=null)files.addView(undo,ui.params(98,40));
         if(files.getChildCount()>0)group.addView(files,ui.params(ui.match,ui.wrap));
         var recovery=ui.box(false,PANEL);
-        if(quota)recovery.addView(ui.action(a.getString(R.string.ui_usage_link),LILAC,"",v->a.openUsage()),ui.params(116,44));
+        if(quota)recovery.addView(ui.action(a.getString(BuildConfig.PLAY?R.string.ui_usage:R.string.ui_usage_link),LILAC,"",v->a.openUsage()),ui.params(116,44));
         if(interrupted){
             resume=example(a.getString(R.string.ui_resume_task),a.getString(R.string.ui_resume_the_interrupted_task_check_current),composer);
             recovery.addView(resume,ui.params(108,44));

@@ -1,0 +1,24 @@
+Vulkan Studio Privacy Policy
+Updated December 24, 2026
+
+This policy covers Vulkan Studio by SeamusBao666. Please keep passwords, API keys and full projects out of email.
+Privacy, reports and deletion requests
+{{CONTACT}}
+
+Local development
+You can edit, compile and run projects without an account. The app includes the toolchain. The workspace, saved projects, imported copies, build output and logs stay on your device for local compilation. The editor does not upload them to the developer for this purpose. This version has no ads or third-party analytics SDKs. Code you write, import or generate with AI can process data independently.
+
+Permissions and execution
+Ordinary console programs run in an isolated process. Graphics, VR and spatial programs share the app identity and can access app files, the network and permissions already granted to the app, including camera and microphone access. Review code before running it. You control system permission prompts and can revoke access in device settings. On supported devices, projects can also process head, hand and spatial input. System dictation and read-aloud services may use the network and retain data under their own policies.
+
+Optional online AI
+Your browser and OpenAI handle ChatGPT authentication. The app receives account, session and usage information. Staying signed in protects the local session with a device key. API keys you supply are used in process memory and sent to the selected provider for authentication. Requests go directly over HTTPS to the selected service, which may be ChatGPT, OpenAI API, Anthropic, Google Gemini or DeepSeek. The provider can receive your network address, model settings, messages, relevant chat history, development context, selected attachments and skill documents. An authorized Agent can also read and send project files, source code, diagnostics, run logs and viewport images as needed. Chat previews cannot run tools. Avoid sending confidential data. Provider retention, processing and charges depend on the service and your account settings.
+
+Other apps and devices
+Sharing, file pickers, MCP and AppFunctions can transfer projects, requests, logs or images to recipients you select or authorize. LAN connections use TLS. Same-device and ADB connections use local channels. Protect pairing invitations and use trusted clients. Closing a connection stops future access. Recipients control copies they have already received.
+
+Reporting a reply
+When you submit a report, the developer receives the reason and the text you reviewed over HTTPS to investigate harmful content, address abuse and improve safeguards. Reports do not automatically include a reply, project, account or conversation. The service generates a random receipt ID, limits request frequency and retains reports for 30 days. Network services process connection information such as IP addresses. Keep the receipt ID to request earlier deletion.
+
+Retention and deletion
+Local projects and files remain until you delete them or clear the relevant data. Remembered conversations are encrypted locally and can be removed from History. Sign out to remove local login data for an account. Clearing app data or uninstalling removes app-private data. Export important projects and run files first. Delete saved or shared copies separately. Contact AI providers and other recipients directly about deletion of data you have sent them.

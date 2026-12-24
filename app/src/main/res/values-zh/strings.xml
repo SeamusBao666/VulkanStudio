@@ -967,4 +967,20 @@
     <string name="skill_merge">保留缺失文件</string>
     <string name="skill_full_export">完整工程包含全部文档和 Skill，包括未启用的内容。</string>
     <string name="skill_compat">兼容导出 · 不含文档和 Skill</string>
+    <string name="play_privacy">隐私政策</string>
+    <string name="play_ai_transfers">你选择的 AI 服务商会收到消息和附件。授权后的 Agent 还可发送代码、日志和视口截图。</string>
+    <string name="play_usage_notice">本地开发免费。在线 AI 请求会消耗所选服务商的套餐额度或 API 余额，可能产生费用。服务商返回用量时，可在回复下方查看。</string>
+    <string name="play_report">举报回复</string>
+    <string name="play_report_notice">仅将举报原因和下方文字发送给 Vulkan Studio 开发者。请先移除隐私信息和密钥。举报记录在 30 天后删除。</string>
+    <string name="play_report_hint">可填写详情或回复片段，最多 1000 个字符</string>
+    <string name="play_report_copy">插入回复片段供检查</string>
+    <string name="play_report_send">提交举报</string>
+    <string name="play_report_failed">无法确认是否收到举报，请检查网络或联系开发者。</string>
+    <string name="play_report_received">举报已收到。请保存编号，以便跟进或申请提前删除。\n\n%1$s</string>
+    <string name="play_preview">离线预览版暂未接入举报服务。</string>
+    <string name="play_public_policy">查看网页版</string>
+    <string-array name="play_report_reasons">
+        <item>危险代码</item><item>侵犯隐私</item><item>欺诈或误导</item>
+        <item>有害或冒犯性内容</item><item>其他</item>
+    </string-array>
 </resources>

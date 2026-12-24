@@ -1,0 +1,14 @@
+Start with a blank main.cpp, write C++17 and run it on your Android phone. The compiler and SDK come with the app. Once setup finishes, you can build and run local projects offline without signing in.
+
+Explore complete, editable projects
+• Enter input and inspect console output and compiler diagnostics.
+• Preview Vulkan graphics in the editor. Rotate a spaceship or generate a hot air balloon in code and export the GLB.
+• Edit C++ and GLSL files, add assets and save your own copy. Import and export projects through the system file picker.
+• Explore OpenXR and PICO Spatial on compatible hardware with the required runtimes.
+
+Choose how to use AI
+Review suggested changes in chat before applying them. An Agent you authorize can read the project, edit files, run code and inspect results. You can also connect a trusted MCP client. Online AI requires a connection and an account with the selected provider. Third-party charges may apply. The provider receives messages, attachments and content accessed within your task permissions.
+
+Requires Android 14 or later. Graphics projects can access app files, the network and previously granted device permissions. Review imported and AI-generated code before running it.
+
+Vulkan is a registered trademark of The Khronos Group Inc. Vulkan Studio is an independent development tool.
