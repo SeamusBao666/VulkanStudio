@@ -395,33 +395,46 @@ for (const auto& p : fingers) {
 - 在「内置 AI → 齿轮 → ChatGPT 账号 → 保持登录」完成一次系统验证。此后即使试跑过工程，重启时也可点「解锁 ChatGPT」，通过强生物识别或锁屏凭据恢复会话。已过期且无法续期的会话、移除安全锁屏或密钥失效仍需重新登录。锁定时仅清除本机登录不能撤销服务端授权。
 - 未开启保持登录时，登录后第一次确认运行，会把登录会话从本机加密记录转到主进程内存，进程结束后要重新登录。未设置安全锁屏时沿用此模式。开启后，Android Keystore 要求每次解封会话密钥时进行系统验证，刷新后的凭据仍以加密形式保存。此措施无法隔离恶意同 UID 代码。登录、模型查询和「对话」传输会要求停止运行或等待。已授权的 Agent 任务可以在程序运行期间继续。
 
-## 在 Windows 构建
+## 在 Windows、Linux 和 macOS 构建
 
-使用短路径。准备 JDK 17 或兼容版本、Python 3.13、curl、Android SDK Platform 36、Build Tools 36.0.0、NDK 27.2.12479018 和 CMake 3.22.1。设置 `JAVA_HOME` 和 `ANDROID_HOME`，将 Python 与 SDK platform-tools 加入 PATH。构建脚本使用 NDK 的 Windows 预编译工具和 API 35 头文件。第一次恢复依赖需要联网。
+准备 JDK 17 或兼容版本、Python 3.13、Android SDK Platform 36、Build Tools 36.0.0、NDK 27.2.12479018 和 CMake 3.22.1。设置 `JAVA_HOME` 和 `ANDROID_HOME`（或 `ANDROID_SDK_ROOT`），将 Python 与 SDK platform-tools 加入 PATH。构建脚本会从当前主机自动选择 NDK 的 Windows、Linux 或 macOS 预编译工具，并统一使用 API 35 头文件。`tools/native_lessons.py`、`tools/prepare_native.py` 与 `tools/build_shaderc.py` 可在三端运行。
 
-在仓库根目录打开 PowerShell，依次执行以下命令。工具链下载按两个架构的锁文件校验 SHA-256。若上游不再提供对应版本，可把与锁文件一致的 deb 文件放在 `native/Experiment/toolchain/downloads` 再重试。
+工具链的 22 个上游 Debian 原始包已保存在 `prebuilt/toolchain-debs`，`download.py` 会按两个架构的锁文件校验 SHA-256 并离线复制到 `native/Experiment/toolchain/downloads`，不依赖 Termux 仓库线上是否还保留旧版本。对应的第三方许可与 `libiconv`、`zstd` 源码归档保存在 `licenses/` 与 `prebuilt/sources`。
+
+PowerShell（Windows）：
 
 ```powershell
-Push-Location .\native\Experiment\toolchain
-try {
-    python -B download.py
-    if ($LASTEXITCODE) { throw 'Toolchain download failed' }
-    foreach ($arch in 'x86_64', 'aarch64') {
-        python -B extract.py $arch
-        if ($LASTEXITCODE) { throw "Extraction failed for $arch" }
-    }
-    python -B pack.py
-    if ($LASTEXITCODE) { throw 'Toolchain packaging failed' }
-} finally { Pop-Location }
-
+$py = 'python'
+& $py -B .\native\Experiment\toolchain\download.py x86_64 aarch64
+if ($LASTEXITCODE) { throw 'Toolchain cache failed' }
+foreach ($arch in 'x86_64', 'aarch64') {
+    & $py -B .\native\Experiment\toolchain\extract.py $arch
+    if ($LASTEXITCODE) { throw "Extraction failed for $arch" }
+}
+& $py -B .\native\Experiment\toolchain\pack.py
+if ($LASTEXITCODE) { throw 'Toolchain packaging failed' }
 git diff --exit-code -- native/Experiment/toolchain/manifest-*.json
 if ($LASTEXITCODE) { throw 'Check toolchain manifests before continuing' }
 .\gradlew.bat :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug
 if ($LASTEXITCODE) { throw 'Gradle build failed' }
-python -B .\tools\test_catalog.py .\app\build\outputs\apk\debug\app-debug.apk
+& $py -B .\tools\test_catalog.py .\app\build\outputs\apk\debug\app-debug.apk
 ```
 
-调试包位于 `app/build/outputs/apk/debug/app-debug.apk`。另可运行 `python -B tools/native_lessons.py --check` 检查教学源码和着色器。安装 Pillow 后可运行 `python -B tools/verify_studio.py apk app/build/outputs/apk/debug/app-debug.apk` 核对两套编译工具、SDK 和立方体资源。安装 Android SDK Sources 后，运行 `python -B tools/test_chatgpt_responses.py` 可离线测试模型列表、指定模型、思考强度、流式回复和错误处理。
+Linux / macOS（将 `python` 换为 `python3` 时同样适用，Gradle 会自动选用 `python3`）：
+
+```sh
+python3 -B native/Experiment/toolchain/download.py x86_64 aarch64
+python3 -B native/Experiment/toolchain/extract.py x86_64
+python3 -B native/Experiment/toolchain/extract.py aarch64
+python3 -B native/Experiment/toolchain/pack.py
+git diff --exit-code -- native/Experiment/toolchain/manifest-*.json
+./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug
+python3 -B tools/test_catalog.py app/build/outputs/apk/debug/app-debug.apk
+```
+
+`--generate` 等构建任务会按主机自动调用合适的 Python 可执行文件；如需显式指定，可传 `-Ppython=/path/to/python`。
+
+调试包位于 `app/build/outputs/apk/debug/app-debug.apk`。另可运行 `python -B tools/native_lessons.py --check` 检查教学源码和着色器。安装 Pillow 后可运行 `python -B tools/verify_studio.py apk app/build/outputs/apk/debug/app-debug.apk` 核对两套编译工具、SDK 和立方体资源。安装 Android SDK Sources 后，运行 `python -B tools/test_chatgpt_responses.py` 可离线测试模型列表、指定模型、思考强度、流式回复和错误处理。CI 在 Ubuntu 和 Windows 上执行同样的构建与打包检查，工作流见 `.github/workflows/ci.yml`。
 
 在 JDK 17 或更新版本中可单独验证文件标签的行差异算法。
 
@@ -480,4 +493,4 @@ if ($LASTEXITCODE) { throw 'Incomplete or failed example run' }
 
 ## 依赖
 
-构建工具从 [Termux 软件仓库](https://packages.termux.dev/apt/termux-main/) 获取 Android 版 Clang、LLD 和所需动态库。SDK 与 shaderc 来自 Android NDK。Skill 元数据使用 SnakeYAML 2.7 的解析事件。部分上游通知保存在 [licenses](licenses) 中。仓库不包含编译器二进制分发包、签名密钥或可安装 APK。公开分发 APK 前仍需核对所有第三方组件的许可、通知与对应源码提供要求。
+构建工具使用 Termux 的 Android 版 Clang/LLD 21.1.8-3 与动态库，其 Debian 原始包固定在 `prebuilt/toolchain-debs`，锁文件、清单和 SHA-256 校验保留在 `native/Experiment/toolchain`；SDK 与 shaderc 来自 Android NDK，Skill 元数据使用 SnakeYAML 2.7。项目根许可与第三方通知见 [LICENSE](LICENSE)、[NOTICE](NOTICE) 和 [licenses](licenses)。仓库不包含签名密钥、token 或可安装 APK。

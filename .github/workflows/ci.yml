@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and verify (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK components
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cmd //c "sdkmanager.bat --licenses" || true
+            cmd //c "sdkmanager.bat --install \"platforms;android-36\" \"build-tools;36.0.0\" \"platform-tools\" \"ndk;27.2.12479018\" \"cmake;3.22.1\""
+          else
+            yes | sdkmanager --licenses >/dev/null || true
+            sdkmanager --install "platforms;android-36" "build-tools;36.0.0" "platform-tools" "ndk;27.2.12479018" "cmake;3.22.1"
+          fi
+
+      - name: Rebuild pinned cross-platform toolchain
+        shell: bash
+        run: |
+          python -B native/Experiment/toolchain/download.py x86_64 aarch64
+          python -B native/Experiment/toolchain/extract.py x86_64
+          python -B native/Experiment/toolchain/extract.py aarch64
+          python -B native/Experiment/toolchain/pack.py
+          git diff --exit-code -- native/Experiment/toolchain/manifest-aarch64.json native/Experiment/toolchain/manifest-x86_64.json
+
+      - name: Check native lessons and shaders
+        shell: bash
+        run: |
+          python -m pip install --disable-pip-version-check pillow
+          python -B tools/native_lessons.py --check --generated-dir build/ci-generated/courses
+
+      - name: Build debug APK, test APK and lint (Linux/macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon --console=plain :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug
+
+      - name: Build debug APK, test APK and lint (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: .\gradlew.bat --no-daemon --console=plain :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug
+
+      - name: Verify packaged examples and native tools
+        shell: bash
+        run: |
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          python -B tools/test_catalog.py "$APK"
+          python -B tools/verify_studio.py apk "$APK"
