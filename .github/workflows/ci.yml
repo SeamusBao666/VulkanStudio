@@ -30,18 +30,9 @@ jobs:
         with:
           python-version: '3.13'
 
-      - uses: android-actions/setup-android@v3
-
       - name: Install Android SDK components
         shell: bash
-        run: |
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            cmd //c "sdkmanager.bat --licenses" || true
-            cmd //c "sdkmanager.bat --install \"platforms;android-36\" \"build-tools;36.0.0\" \"platform-tools\" \"ndk;27.2.12479018\" \"cmake;3.22.1\""
-          else
-            yes | sdkmanager --licenses >/dev/null || true
-            sdkmanager --install "platforms;android-36" "build-tools;36.0.0" "platform-tools" "ndk;27.2.12479018" "cmake;3.22.1"
-          fi
+        run: python -B tools/setup_ci_android.py
 
       - name: Rebuild pinned cross-platform toolchain
         shell: bash
