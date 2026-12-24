@@ -6,6 +6,8 @@ local.properties
 *.iml
 *.jks
 *.keystore
+*.apk
+*.aab
 .venv/
 node_modules/
 dist/
@@ -15,7 +17,16 @@ app/src/main/assets/compiler/
 *.log
 
 /LOCAL-ENV.md
-/native/Spatial/*.aar
-/native/Spatial/*-header.zip
-/native/Spatial/symbols/
-/native/Spatial/public_loader.zip
+public_loader.zip
+loader-*.aar
+loader-*-header.zip
+/native/Spatial/**
+!/native/Spatial/include/
+!/native/Spatial/include/SpatialPack.h
+!/native/Spatial/include/SpatialPackLoader.h
+!/native/Spatial/include/SpatialPackValidator.h
+!/native/Spatial/libs/
+!/native/Spatial/libs/release/
+!/native/Spatial/libs/release/arm64-v8a/
+!/native/Spatial/libs/release/x86_64/
+!/native/Spatial/libs/release/*/libspatial_pack_loader.so

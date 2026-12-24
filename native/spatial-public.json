@@ -1,0 +1,7 @@
+{
+  "include/SpatialPack.h": "9616a820c7709f74d52aaf4bfaec282ff0516bea01a7e92ada92315066327864",
+  "include/SpatialPackLoader.h": "adcac188f562e5aa35cb197760ba15a058cc2e29fcd87e1e7f6b4fae67572393",
+  "include/SpatialPackValidator.h": "c010b0728619e5becdb660ae450dfb816168b00a5ac7eb2e8a78f730a8eeae0d",
+  "libs/release/arm64-v8a/libspatial_pack_loader.so": "30f9dc811d37a2fd45b29c2a00b02de6d41f55f6497ade4ff402938bbef6d710",
+  "libs/release/x86_64/libspatial_pack_loader.so": "76528beec35c6438aeba134cb6f0ded719788fb1d6730e42d8d9ad84ab058812"
+}

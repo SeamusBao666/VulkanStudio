@@ -6,15 +6,15 @@ def spatialHeaders = new File(spatialDir, 'include')
 def spatialLibs = new File(spatialDir, 'libs/release')
 def spatialEnabled = !hasProperty('withoutSpatial')
 if (spatialEnabled) {
-    def verify = { File f, String expected ->
+    def hashes = new groovy.json.JsonSlurper().parse(rootProject.file('native/spatial-public.json'))
+    def verify = { String path ->
+        def f = new File(spatialDir, path)
+        def expected = hashes[path]
         if (!f.isFile() || java.security.MessageDigest.getInstance('SHA-256').digest(f.bytes).encodeHex().toString() != expected)
             throw new GradleException("Missing or mismatched PICO Spatial SDK file: $f")
     }
-    verify(new File(spatialHeaders, 'SpatialPack.h'), '9616a820c7709f74d52aaf4bfaec282ff0516bea01a7e92ada92315066327864')
-    verify(new File(spatialHeaders, 'SpatialPackLoader.h'), 'adcac188f562e5aa35cb197760ba15a058cc2e29fcd87e1e7f6b4fae67572393')
-    verify(new File(spatialHeaders, 'SpatialPackValidator.h'), 'c010b0728619e5becdb660ae450dfb816168b00a5ac7eb2e8a78f730a8eeae0d')
-    verify(new File(spatialLibs, 'arm64-v8a/libspatial_pack_loader.so'), '30f9dc811d37a2fd45b29c2a00b02de6d41f55f6497ade4ff402938bbef6d710')
-    verify(new File(spatialLibs, 'x86_64/libspatial_pack_loader.so'), '76528beec35c6438aeba134cb6f0ded719788fb1d6730e42d8d9ad84ab058812')
+    ['SpatialPack.h', 'SpatialPackLoader.h', 'SpatialPackValidator.h'].each { verify("include/$it") }
+    ['arm64-v8a', 'x86_64'].each { verify("libs/release/$it/libspatial_pack_loader.so") }
 }
 
 // Use the very same Loader AAR for the installed libraries and the on-device C API.
@@ -146,7 +146,8 @@ def copyLessons = tasks.register('copyLessons', Sync) {
             filter { line -> line.contains('\tspatial') ? null : line }
         }
     }
-    from(rootProject.file('licenses')) { include 'shaderc-ndk.txt','LLVM.txt','libcxx*.txt','compiler-rt.txt','OpenXR.txt','TinyGLTF.txt','SnakeYAML.txt'; into 'licenses' }
+    from(rootProject.file('licenses')) { include '*.txt', 'NATIVE-COMPONENTS.md'; into 'licenses' }
+    from(rootProject.files('LICENSE', 'NOTICE')) { into 'licenses' }
     into layout.buildDirectory.dir('generated/lessons')
 }
 // Pass the same generated root used by the asset sets and extractOpenXR, including

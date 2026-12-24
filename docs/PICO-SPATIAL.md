@@ -63,6 +63,22 @@ program.models.push_back({"Robot", studio::assets_robot_glb, sizeof(studio::asse
 - `include/SpatialPack.h`、`include/SpatialPackLoader.h` 和 `include/SpatialPackValidator.h` 进入端侧 SDK 和 AI 只读头文件索引。
 - `libs/release/arm64-v8a/libspatial_pack_loader.so` 和 `libs/release/x86_64/libspatial_pack_loader.so` 进入 APK 各自的 ABI 目录。`symbols/` 不参与构建。
 
+### 复核 SDK 来源
+
+Gradle 和 [核验脚本](../tools/verify_spatial.py) 共用[五个文件的 SHA-256 清单](../native/spatial-public.json)。把公开发行包留在仓库外。可在仓库根目录分别核对上游原件、构建产物和完整克隆中的分支历史。
+
+```powershell
+python -B tools/verify_spatial.py --public-zip "$env:USERPROFILE/Downloads/public_loader.zip"
+python -B tools/verify_spatial.py --apk app/build/outputs/apk/debug/app-debug.apk
+python -B tools/verify_spatial.py --history origin/main origin/vibelab-android-spatial
+```
+
+核对其他待发 APK 时替换 `--apk` 路径。基础版加 `--without-spatial`，要求 APK 和内嵌的 `assets/sdk.zip` 都不含 Spatial SDK。核验不会解压到工程目录或上传文件。
+
+历史检查遍历指定引用的可达提交，检查 SDK 路径、常见误提交的归档名和 Vibe Lab 的预生成 `sdk.zip`。它不能覆盖已删除且本地没有记录的提交、任意改名的二进制或其他渠道分发的文件。校验和只说明字节一致，发布前还需核对发行来源与适用的分发条款。
+
+### 构建和安装
+
 ```powershell
 # 与原版并存的预览包，包名 dev.vklab.lab.spatial
 .\gradlew.bat -PspatialPreview :app:assembleDebug :app:assembleDebugAndroidTest

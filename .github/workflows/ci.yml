@@ -20,6 +20,9 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - uses: actions/setup-java@v4
         with:
@@ -29,6 +32,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+
+      - name: Check public Spatial SDK and tracked package history
+        run: python -B tools/verify_spatial.py --history HEAD
 
       - name: Install Android SDK components
         shell: bash
@@ -69,5 +75,6 @@ jobs:
         shell: bash
         run: |
           APK="app/build/outputs/apk/debug/app-debug.apk"
+          python -B tools/verify_spatial.py --apk "$APK"
           python -B tools/test_catalog.py "$APK"
           python -B tools/verify_studio.py apk "$APK"

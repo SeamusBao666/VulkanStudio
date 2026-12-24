@@ -103,7 +103,13 @@ def check(apk, results=None):
                     'include/android/imagedecoder.h', 'include/media/NdkMediaCodec.h', 'include/media/NdkMediaMuxer.h',
                     'include/tiny_gltf_v3.h', 'builtin/stddef.h'} <= headers.keys()
             assert sdk.read('include/tiny_gltf_v3.h') == (root/'native/TinyGLTF/tiny_gltf_v3.h').read_bytes()
-            assert z.read('assets/licenses/TinyGLTF.txt') == (root/'licenses/TinyGLTF.txt').read_bytes()
+            notices = [root/'LICENSE', root/'NOTICE', root/'licenses/NATIVE-COMPONENTS.md']
+            notices.extend(root/'licenses'/name for name in (
+                'LLVM.txt', 'libcxx.txt', 'libcxxabi.txt', 'compiler-rt.txt', 'shaderc-ndk.txt',
+                'OpenXR.txt', 'TinyGLTF.txt', 'SnakeYAML.txt', 'libffi.txt', 'libxml2.txt',
+                'libiconv-COPYING.LIB.txt', 'libiconv-COPYING.txt', 'zlib.txt', 'zstd-LICENSE.txt'))
+            for notice in notices:
+                assert z.read('assets/licenses/' + notice.name) == notice.read_bytes(), notice.name
             assert 'include/aaudio/AAudio.h' in sdk.namelist()
             assert b'vr_frame_presented()' in sdk.read('include/studio_vr.hpp')
             assert b'studio_spatial_main(' in sdk.read('include/studio_spatial.hpp')

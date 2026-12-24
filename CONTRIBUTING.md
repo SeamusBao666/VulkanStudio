@@ -10,8 +10,11 @@ Thanks for considering a contribution. Please keep changes focused and report ex
 4. Use your personal GitHub account for this repository. Set a repository-local identity if your machine has multiple accounts:
 
    ```sh
-   git config user.name "Your Name"
-   git config user.email "<id>+<username>@users.noreply.github.com"
+   git config --local user.name "Your Name"
+   git config --local user.email "<id>+<username>@users.noreply.github.com"
+   git config --local credential.https://github.com.username "<username>"
+   git var GIT_AUTHOR_IDENT
+   git var GIT_COMMITTER_IDENT
    ```
 
 ## Build and checks
@@ -31,13 +34,17 @@ Then run:
 
 ```sh
 python -B tools/native_lessons.py --check
+python -B tools/verify_spatial.py --history HEAD
 ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug
+python -B tools/verify_spatial.py --apk app/build/outputs/apk/debug/app-debug.apk
 python -B tools/test_catalog.py app/build/outputs/apk/debug/app-debug.apk
 ```
 
 Android instrumentation checks require a disposable emulator or an explicitly identified test device; never run them against a device with valuable app data. The [README](README.md) lists the available exercises. For changes to Android/Spatial run paths, include device or emulator results separately from build-only results.
 
 If you change toolchain packages, preserve the manifest and archive hashes and update the notices. Do not silently repackage binaries from another source.
+
+Use a full clone for the history check. Keep vendor archives, debug symbols and APKs out of Git. Before updating the Spatial manifest, compare all five files against the public release using [the Spatial checks](docs/PICO-SPATIAL.md#复核-sdk-来源). Check the staged paths before committing.
 
 ## Commit and PR basics
 
