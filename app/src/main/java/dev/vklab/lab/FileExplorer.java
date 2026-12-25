@@ -19,8 +19,33 @@ final class FileExplorer {
     private final StudioActivity a;
     private final StudioUi ui;
     final FrameLayout panel;
-    private final LinearLayout drawer,rows;
-    private final ScrollView scroll;
+    private final LinearLayout drawer;
+    private final ListView scroll;
+    private record Row(String path,int depth){}
+    private final ArrayList<Row> visibleRows=new ArrayList<>();
+    private final BaseAdapter adapter=new BaseAdapter(){
+        public int getCount(){return visibleRows.size();}
+        public Row getItem(int position){return visibleRows.get(position);}
+        public long getItemId(int position){return position;}
+        public int getViewTypeCount(){return 3;}
+        // A protected row must never be recycled as a public control or vice versa.
+        public int getItemViewType(int position){
+            String path=getItem(position).path();
+            return path==null?2:privatePath(path)?1:0;
+        }
+        public View getView(int position,View recycled,ViewGroup parent){
+            Row item=getItem(position);
+            if(item.path()==null){
+                TextView empty=recycled instanceof TextView t?t:ui.label(a.getString(R.string.ui_empty_folder),11,MUTED,false);
+                ui.pad(empty,22+item.depth()*8,0,0,0);
+                empty.setLayoutParams(new AbsListView.LayoutParams(ui.match,ui.dp(29)));
+                return empty;
+            }
+            var row=recycled instanceof TreeRow r?r:new TreeRow();
+            row.bind(item);
+            return row;
+        }
+    };
     private final TextView add,root;
     private final Set<String> expanded=new HashSet<>();
     final AssetImport importer;
@@ -74,9 +99,11 @@ final class FileExplorer {
         root.setTextSize(12);root.setGravity(Gravity.CENTER_VERTICAL);
         root.setOnLongClickListener(v->{addMenu("");return true;});
         drawer.addView(root,ui.params(ui.match,36));
-        scroll=new ScrollView(a);
-        rows=ui.box(true,TREE);
-        scroll.addView(rows,new ScrollView.LayoutParams(ui.match,ui.wrap));
+        scroll=new ListView(a);
+        scroll.setDivider(null);
+        scroll.setDividerHeight(0);
+        scroll.setSelector(android.R.color.transparent);
+        scroll.setAdapter(adapter);
         drawer.addView(scroll,ui.weight(false,1));
         ui.workspace.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
             if(r-l!=or-ol||b-t!=ob-ot)resize();
@@ -130,7 +157,7 @@ final class FileExplorer {
     }
     void reset(){
         close();expanded.clear();focus="";active=Project.ENTRY;
-        importer.cancel();rows.removeAllViews();scroll.scrollTo(0,0);
+        importer.cancel();visibleRows.clear();adapter.notifyDataSetChanged();scroll.setSelection(0);
     }
     void resize(){
         if(!open)return;
@@ -166,41 +193,83 @@ final class FileExplorer {
         reveal(path);render();scrollTo(path);
     }
     private void scrollTo(String path){
-        scroll.post(()->{
-            View item=rows.findViewWithTag(path);
-            if(item!=null&&(item.getTop()<scroll.getScrollY()||item.getBottom()>scroll.getScrollY()+scroll.getHeight()))
-                scroll.scrollTo(0,Math.max(0,item.getTop()-ui.dp(40)));
-        });
+        for(int i=0;i<visibleRows.size();i++){
+            if(!path.equals(visibleRows.get(i).path()))continue;
+            int position=i;
+            scroll.post(()->{
+                if(!open||position>=visibleRows.size()||!path.equals(visibleRows.get(position).path()))return;
+                View item=scroll.getChildAt(position-scroll.getFirstVisiblePosition());
+                if(item==null||item.getTop()<0||item.getBottom()>scroll.getHeight())
+                    scroll.setSelectionFromTop(position,ui.dp(39));
+            });
+            break;
+        }
     }
     private void render(){
         if(project==null||!open)return;
         root.setText(StudioActivity.mark(project.name,a.unsaved()));
         root.setTextColor(focus.isEmpty()?MINT:MUTED);
-        rows.removeAllViews();
+        visibleRows.clear();
         Map<String,List<String>> children=new HashMap<>();
         for(String d:project.folders)children.computeIfAbsent(parent(d),k->new ArrayList<>()).add(d);
         for(String f:project.files.keySet())children.computeIfAbsent(parent(f),k->new ArrayList<>()).add(f);
         branch(children,"",0);
+        adapter.notifyDataSetChanged();
     }
     private void branch(Map<String,List<String>> children,String folder,int depth){
         List<String> paths=children.get(folder);
-        if(paths==null){
-            TextView empty=ui.label(a.getString(R.string.ui_empty_folder),11,MUTED,false);
-            ui.pad(empty,22+depth*8,0,0,0);
-            rows.addView(empty,ui.params(ui.match,29));return;
-        }
+        if(paths==null){visibleRows.add(new Row(null,depth));return;}
         paths.sort(Comparator.comparing((String f)->!project.folders.contains(f))
             .thenComparing(f->!f.equals(Project.ENTRY)).thenComparing(String.CASE_INSENSITIVE_ORDER));
         for(String path:paths){
+            visibleRows.add(new Row(path,depth));
+            if(project.folders.contains(path)&&expanded.contains(path))branch(children,path,depth+1);
+        }
+    }
+    private final class TreeRow extends LinearLayout{
+        private final ImageView arrow,glyph;
+        private final TextView label,opts;
+        TreeRow(){
+            super(a);
+            setLayoutParams(new AbsListView.LayoutParams(ui.match,ui.dp(39)));
+            arrow=mark("right",MUTED,14);
+            glyph=mark("code",INK,16);
+            addView(arrow,ui.params(14,ui.match));
+            addView(glyph,ui.params(20,ui.match));
+            label=ui.label("",12.5f,INK,false);
+            label.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+            ui.pad(label,5,0,2,0);
+            addView(label,ui.weight(true,1));
+            opts=button(a.getString(R.string.ui_manage),"more",MUTED,v->manage());
+            ui.pad(opts,3,0,0,0);
+            addView(opts,ui.params(25,ui.match));
+            setOnClickListener(v->{
+                String path=(String)getTag();
+                if(project.folders.contains(path)){
+                    if(expanded.remove(path))focus=parent(path);else reveal(path);
+                    render();
+                }else{
+                    a.hideKeyboard();a.select(path);
+                    if(!Project.binaryFile(path))close();
+                }
+            });
+            setOnLongClickListener(v->{manage();return true;});
+        }
+        private void manage(){
+            String path=(String)getTag();
+            options(path,project.folders.contains(path));
+        }
+        void bind(Row item){
+            String path=item.path();
             boolean folderRow=project.folders.contains(path);
             boolean current=path.equals(active),selected=folderRow&&path.equals(focus);
             boolean down=expanded.contains(path);
-            LinearLayout row=ui.box(false,TREE);
-            row.setTag(path);
-            if(privatePath(path))a.controls.protect(row);
-            row.setBackground(ui.touch(current?0xff263752:selected?0xff1c3438:TREE,0));
-            row.setSelected(current||selected);
-            ui.pad(row,4+depth*8,0,4,0);
+            // A recycled control may have the same truncated label as a different path.
+            if(getTag()!=null&&!path.equals(getTag()))a.controls.clear();
+            setTag(path);
+            if(privatePath(path))a.controls.protect(this);
+            setBackground(ui.touch(current?0xff263752:selected?0xff1c3438:TREE,0));
+            ui.pad(this,4+item.depth()*8,0,4,0);
             String icon=folderRow?"project":Project.modelFile(path)?"model":Project.imageFile(path)?"pic":
                 Project.audioFile(path)?"audio":path.matches(".*[.](vert|comp|frag)")?"samples":"code";
             int tint=switch(icon){
@@ -211,29 +280,16 @@ final class FileExplorer {
                 case "samples"->LILAC;
                 default->0xff7ebdff;
             };
-            if(folderRow)row.addView(mark(down?"down":"right",MUTED,14),ui.params(14,ui.match));
-            else row.addView(new Space(a),ui.params(14,ui.match));
-            row.addView(mark(icon,tint,16),ui.params(20,ui.match));
-            TextView label=ui.label(a.fileLabel(path,false),12.5f,current?0xffbdd5ff:selected?MINT:INK,current||selected);
-            label.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-            ui.pad(label,5,0,2,0);row.addView(label,ui.weight(true,1));
-            row.setContentDescription((folderRow?(down?a.getString(R.string.ui_collapse):a.getString(R.string.ui_expand)):a.getString(R.string.ui_open_project_prefix))+a.fileLabel(path,true));
-            row.setOnClickListener(v->{
-                if(folderRow){
-                    if(down){expanded.remove(path);focus=parent(path);}else reveal(path);
-                    render();
-                }else{
-                    a.hideKeyboard();a.select(path);
-                    if(!Project.binaryFile(path))close();
-                }
-            });
-            row.setOnLongClickListener(v->{options(path,folderRow);return true;});
-            if(selected||current){
-                TextView opts=button(a.getString(R.string.ui_manage)+path,"more",MUTED,v->options(path,folderRow));
-                ui.pad(opts,3,0,0,0);row.addView(opts,ui.params(25,ui.match));
-            }
-            rows.addView(row,ui.params(ui.match,39));
-            if(folderRow&&down)branch(children,path,depth+1);
+            arrow.setVisibility(folderRow?VISIBLE:INVISIBLE);
+            if(folderRow)arrow.setImageDrawable(new StudioGlyph(down?"down":"right",MUTED));
+            glyph.setImageDrawable(new StudioGlyph(icon,tint));
+            label.setText(a.fileLabel(path,false));
+            label.setTextColor(current?0xffbdd5ff:selected?MINT:INK);
+            label.setTypeface(Typeface.DEFAULT,current||selected?Typeface.BOLD:Typeface.NORMAL);
+            setContentDescription((folderRow?(down?a.getString(R.string.ui_collapse):a.getString(R.string.ui_expand)):a.getString(R.string.ui_open_project_prefix))+a.fileLabel(path,true));
+            opts.setVisibility(selected||current?VISIBLE:GONE);
+            opts.setContentDescription(a.getString(R.string.ui_manage)+path);
+            opts.setTooltipText(opts.getContentDescription());
         }
     }
     private ImageView mark(String name,int color,int size){

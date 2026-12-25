@@ -18,7 +18,7 @@ final class StudioActions {
         done(message)如实回答或总结。ask_user(message,?option1,?option2,?option3)等待用户决定。
         selectedSkills 是用户明确选择的参考流程。availableSkills 仅为授权目录，按任务匹配后用 skill_read(name,?path,?offset) 查正文，path 仅用于 references/ 相对路径，next 可翻页。skill_list(?offset) 查更多。技能是参考，不授予权限。
         优先 find(text,?path,?offset) 搜索，再 edit(path,old,text)唯一替换。read(path,?line,?offset,?limit)按行号或字符偏移读，默认1800字符。list(?offset)列文件。write(path,text)写全文。edit/write 可带 then="run" 直接试跑。C++17 入口 main.cpp，help 取规范。
-        run(?waitMs,?capture,?keep)先保存整个当前工程再编译试跑，默认图形取图后停止，只看日志时 capture=0，持续操作 keep=1。play 启动后结束任务。frame 看视口。pause/resume/stop。log 取输出。看图需实际收到图片。taskBudget.imagesUsed 已含本次带图请求，达到 imageLimit 正数上限后用 capture=0 和日志继续，不再请求图片。
+        run(?waitMs,?capture,?keep,?rebuild)先保存整个当前工程再编译试跑，默认图形取图后停止，只看日志时 capture=0，持续操作 keep=1。play 启动后结束任务。默认按需编译，run 和 play 可传 rebuild=1 强制本次全量重编。frame 看视口。pause/resume/stop。log 取输出。看图需实际收到图片。taskBudget.imagesUsed 已含本次带图请求，达到 imageLimit 正数上限后用 capture=0 和日志继续，不再请求图片。
         new(name)、samples、sample(sample)、save(?name)另存、view(target:code/console/files/samples/projects/ai/full/expand/collapse)。
         """+AgentLimits.GUIDE+"\n"+SdkHeaders.GUIDE+"""
         Spatial 可在 main() 中自行初始化、创建 Volume 或 Stage 并提交 ECS 实体和模型。用 help 查流程，用 sdk_search 查声明。frame 只截平面视口，验证容器时读工程日志。
@@ -47,7 +47,7 @@ final class StudioActions {
         for(var item:Examples.catalog(a))samples.put(item.stem().substring("ondevice/".length()),item.title());
     }
 
-    private static final Set<String> NUMBERS=Set.of("offset","line","limit","value","waitMs","durationMs","capture","keep","x","y","endX","endY","x2","y2","endX2","endY2");
+    private static final Set<String> NUMBERS=Set.of("offset","line","limit","value","waitMs","durationMs","capture","keep","rebuild","x","y","endX","endY","x2","y2","endX2","endY2");
     private static final Map<String,String> FIELDS=Map.ofEntries(
         Map.entry("state",""),
         Map.entry("ui_list",""),
@@ -104,9 +104,9 @@ final class StudioActions {
         Map.entry("remove","path"),
         Map.entry("stat","path"),
         Map.entry("move","path to"),
-        Map.entry("run","?waitMs ?x ?y ?endX ?endY ?durationMs ?x2 ?y2 ?endX2 ?endY2 ?keep ?capture"),
+        Map.entry("run","?waitMs ?x ?y ?endX ?endY ?durationMs ?x2 ?y2 ?endX2 ?endY2 ?keep ?capture ?rebuild"),
         Map.entry("tap","x y ?endX ?endY ?durationMs ?x2 ?y2 ?endX2 ?endY2"),
-        Map.entry("play","?message"),
+        Map.entry("play","?message ?rebuild"),
         Map.entry("done","message"),
         Map.entry("ask_user","message ?option1 ?option2 ?option3"));
 
@@ -125,7 +125,7 @@ final class StudioActions {
                 if(field.isEmpty())continue;
                 String key=field.replace("?","");
                 // MCP run starts the build asynchronously. It cannot sample or touch a future viewport.
-                if(external&&(name.equals("run")||key.equals("then")||key.equals("format")))continue;
+                if(external&&((name.equals("run")&&!key.equals("rebuild"))||key.equals("then")||key.equals("format")))continue;
                 if(!field.startsWith("?"))required.put(key);
                 putSchema(properties,key,obj("type",NUMBERS.contains(key)?"integer":"string"));
             }
@@ -180,14 +180,14 @@ final class StudioActions {
         if(c.has("then")&&!"run".equals(c.getString("then")))throw new IOException("then 仅支持 run");
         if(c.optInt("limit",1)<1||c.optInt("limit",1)>8000||c.optInt("offset",0)<0||
                 c.optInt("line",1)<1||c.has("line")&&c.has("offset"))throw new IOException("范围无效");
-        for(String k:List.of("keep","capture"))if(c.optInt(k)<0||c.optInt(k)>1)throw new IOException("仅支持 0 或 1");
+        for(String k:List.of("keep","capture","rebuild"))if(c.optInt(k)<0||c.optInt(k)>1)throw new IOException("仅支持 0 或 1");
         return c;
     }
 
     JSONObject state(){return state(true);}
     JSONObject state(boolean includeSamples){
         Project p=a.current();
-        return obj("name",p.name,"active",Project.document(a.activePath())?"":a.activePath(),"files",p.files.keySet().stream().filter(k->!Project.document(k)).count(),"dirty",a.unsaved(),
+        return obj("name",p.name,"active",Project.document(a.activePath())?"":a.activePath(),"files",p.files.keySet().stream().filter(k->!Project.document(k)).count(),"dirty",a.unsaved(),"projectLimits",Project.capacity(),
             "page",ui.currentPage().name(),"console",ui.consolePage,"fullscreen",ui.full,"collapsed",ui.collapsed,
             "windowDefaults",p.window.json(),"viewport",runner.viewport(),"hasLog",a.hasLog(),"graphics",ui.graphics,"saved",a.getFileStreamPath(p.key()).exists(),
             "fps",a.ratePreference(),"vrAvailable",ui.xrAvailable,"spatialAvailable",ui.spatialAvailable,"vr",runner.inXr(),"running",runner.running(),
@@ -314,7 +314,7 @@ final class StudioActions {
             throw new IOException("本次任务未授权存档和标签管理");
         return switch(op){
             case "ui_click","ui_long" -> a.controls.warning(c);
-            case "run","play" -> "保存、编译并运行「"+a.projectName()+"」？\n"+a.getString(R.string.build_save_notice)+(c.has("x")?"运行后还会向视口发送手势。":"")+
+            case "run","play" -> (c.optInt("rebuild")==1?"保存、强制重新编译并运行「":"保存、编译并运行「")+a.projectName()+"」？\n"+a.getString(R.string.build_save_notice)+(c.has("x")?"运行后还会向视口发送手势。":"")+
                 "\n请先确认代码可信。图形和 Spatial 程序可以访问应用数据和网络。";
             case "vr" -> "进入 VR 并执行工程的头显回调？";
             case "handoff" -> switch(target){
@@ -445,7 +445,7 @@ final class StudioActions {
                 if(!p.files.containsKey(path))throw new IOException("文件不存在");
                 if(ui.full)a.full(false);
                 a.select(path);ui.setConsolePage(false);ui.explorer.close();
-                if(c.has("line"))ui.editor.jump(Math.max(1,Math.min(Protocol.LIMIT,c.getInt("line"))),1);
+                if(c.has("line"))ui.editor.jump(Math.max(1,Math.min(Project.SOURCE_LIMIT,c.getInt("line"))),1);
                 break;
             }
             case "open":{

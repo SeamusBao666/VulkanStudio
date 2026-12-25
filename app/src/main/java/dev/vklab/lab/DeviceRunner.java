@@ -369,15 +369,20 @@ final class DeviceRunner implements SurfaceHolder.Callback {
         start(source,input,authorized,false,done);
     }
     void start(Project source,String input,boolean authorized,boolean manual,Consumer<JSONObject> done) {
+        start(source,input,authorized,manual,false,done);
+    }
+    void start(Project source,String input,boolean authorized,boolean manual,boolean force,Consumer<JSONObject> done) {
         reset();
         Task task = current = new Task(source, input, authorized, manual, done);
+        task.compiler.forceRebuild(force);
         if(!host.operator.chatting())ui.setConsolePage(true);
         ui.busy(true);
         ui.report(host.getString(R.string.ui_compiling_status), "", LILAC);
         ui.device.setTextColor(LILAC);
         ui.idle.setVisibility(View.VISIBLE);
         ui.idle.setText(task.graphics ? host.getString(R.string.ui_building_c_and_graphics_assets) : host.getString(R.string.ui_building_c));
-        main.postDelayed(task.timeout, 180000);
+        // Bound individual compiler invocations. Large builds may have many translation units.
+        // The startup timeout is armed after compilation in prepare().
         task.tick();
         new Thread(task::build, "Studio-Clang").start();
     }
@@ -855,7 +860,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                 ui.idle.setVisibility(View.VISIBLE);
             }
             done.accept(obj("status", ok ? "ok" : stopped ? "stopped" : "error", "backend", "native",
-                "mode", p.mode, "buildReused",compiler.reused(), "compileMs", compiler.reused()?0:ms, "runMs", runMs,
+                "mode", p.mode, "buildReused",compiler.reused(),"compiledUnits",compiler.compiledUnits(),"reusedUnits",compiler.reusedUnits(), "compileMs", compiler.reused()?0:ms, "runMs", runMs,
                 "exitCode", code, "diagnostics", errors));
         }
     }

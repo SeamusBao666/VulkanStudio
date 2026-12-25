@@ -1197,7 +1197,7 @@ public final class StudioAiChecks extends Instrumentation {
                     ui.console.getText().toString().contains("vkQueuePresentKHR=0"),id+" launch");
                 String log=ui.console.getText().toString();
                 Bundle progress=new Bundle();progress.putString(id,log);sendStatus(1,progress);
-                check(log.contains("LLD exit=0")&&!log.contains("Spatial session started"),log);
+                check((log.contains("LLD exit=0")||log.contains(a.getString(R.string.build_reused)))&&!log.contains("Spatial session started"),log);
                 if(id.equals("spatial")){
                     check(!runner.active()&&(independent?results.element():a.report()).optInt("exitCode",-1)==0&&
                         log.contains("isolated uid=")&&log.contains("已跳过空间容器"),log);
@@ -1309,7 +1309,7 @@ public final class StudioAiChecks extends Instrumentation {
             awaitUi(()->!runner.active()||(!close&&ui.console.getText().toString().contains("Spatial presenting "+expected)),"Spatial run");
             String log=ui.console.getText().toString();
             android.util.Log.i("QA",log);
-            check(log.contains("LLD exit=0")&&log.contains("graphics uid="),log);
+            check((log.contains("LLD exit=0")||log.contains(a.getString(R.string.build_reused)))&&log.contains("graphics uid="),log);
             check(log.contains("Spatial requested Stage Rhea")==mode.equals("spatial"),log);
             if(close){
                 check(log.contains("Rhea survived")&&results.element().optInt("exitCode",-1)==0,log);
@@ -3506,7 +3506,7 @@ public final class StudioAiChecks extends Instrumentation {
                 }
                 bmp.recycle();
             }
-            boolean ok=output[0].contains("LLD exit=0")&&
+            boolean ok=(output[0].contains("LLD exit=0")||output[0].contains(a.getString(R.string.build_reused)))&&
                 (p.graphics()?presented[0]&&visible:done[0]&&a.report().optInt("exitCode",-1)==0);
             if(id.equals("spatial"))ok=ok&&
                 output[0].contains("已跳过空间容器");

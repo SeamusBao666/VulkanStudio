@@ -22,7 +22,9 @@ final class RunFiles extends Binder {
     interface PermissionAccess { int query(int capability,boolean request); }
     volatile PermissionAccess permissions;
     interface Scope { String key(); }
-    static final int MAX_ENTRIES=8192, MAX_DEPTH=32;
+    // Runtime directory listings are paged. Size the import/create guard for the device.
+    static final int MAX_ENTRIES=(int)Math.min(Integer.MAX_VALUE/4,
+            Math.max(8192,Runtime.getRuntime().maxMemory()/4096)), MAX_DEPTH=32;
     final Path run;
     private final Path input, temp, output, picked;
     final RunPicker picker;

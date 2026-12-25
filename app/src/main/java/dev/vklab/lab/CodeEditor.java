@@ -27,7 +27,7 @@ final class CodeEditor extends EditText {
             "(\\b(?:Vk\\w+|VK_[A-Z_]+|Vec2|Color|input|screen|time|pc|gl_\\w+)\\b)|(\\b\\w+(?=\\())");
     private static final int[] HUES={0xff8494a9,0xff9adcac,0xffc8a4ff,0xffffb780,0xff75d5d6,0xff88b9ff};
     private int[] lineStarts={0};
-    private int byteBudget=Protocol.LIMIT;
+    private int byteBudget=Project.SOURCE_LIMIT;
     void sourceBudget(int bytes){byteBudget=bytes;}
 
     // Never silently truncate a paste, including when it replaces a selection.

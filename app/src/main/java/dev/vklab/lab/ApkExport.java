@@ -48,6 +48,7 @@ final class ApkExport {
         this.dir=dir;
         clang=new LocalClang(context,dir.resolve("build"));
     }
+    void forceRebuild(boolean force){clang.forceRebuild(force);}
     void cancel(){cancelled=true;clang.cancel();}
     private void check(){if(cancelled)throw new CancellationException();}
     static KeyStore keys()throws Exception{

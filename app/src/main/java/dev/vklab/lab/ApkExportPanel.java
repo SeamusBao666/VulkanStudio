@@ -14,7 +14,8 @@ import java.util.*;
 /** Manual signing and document selection. Neither dialog nor key names enter StudioControls. */
 final class ApkExportPanel {
     static final int SAVE=0x3121, REPLACE=0x3122, SOURCES=0x3123, KEEP=0x3124, KEEP_REPLACE=0x3125;
-    private boolean busy;
+    private boolean busy,building;
+    boolean building(){return building;}
     private int awaiting;
     private String packageName;
     private boolean compatible,cleanInstall,replaceOnInstall;
@@ -97,6 +98,9 @@ final class ApkExportPanel {
             targets.put(abi,choice);
             box.addView(choice);
         }
+        var force=new CheckBox(host);
+        force.setText(R.string.build_force_export);
+        box.addView(force);
         final ApkManifestPanel manifest;
         try{manifest=new ApkManifestPanel(host,p,box);}
         catch(IOException e){failure(e);return;}
@@ -145,9 +149,9 @@ final class ApkExportPanel {
                 }
                 if(!host.foreground()||signing!=dialog)return;
                 manifest.commit();
-                host.saveForBuild(p);
+                prepareBuild(p);
                 dialog.dismiss();
-                start(p,options,create);
+                start(p,options,create,force.isChecked());
             }catch(Exception e){failure(e);}
         });
     }
@@ -169,13 +173,19 @@ final class ApkExportPanel {
         box.addView(spinner);
         return spinner;
     }
-    private void start(Project p,ApkExport.Options options,boolean create){
+    void prepareBuild(Project p)throws IOException{
+        host.saveForBuild(p);
+        host.stop();
+    }
+    private void start(Project p,ApkExport.Options options,boolean create,boolean force){
+        building=true;
         cancelled=false;
         working(options.id());
         new Thread(()->{
             try{
                 root=ApkExport.createWork(host.getCacheDir());
                 compiler=new ApkExport(host,root);
+                compiler.forceRebuild(force);
                 if(cancelled)throw new InterruptedIOException();
                 if(create)ApkExport.createKey(options.key());
                 File result=compiler.build(p,options,line->host.runOnUiThread(()->{
@@ -186,6 +196,7 @@ final class ApkExportPanel {
         },"Studio-APK").start();
     }
     void offer(File apk,String id,List<String> abis){
+        building=false;
         pending=apk;
         packageName=id;
         cleanInstall=true;
@@ -437,7 +448,7 @@ final class ApkExportPanel {
     }
     private void done(Throwable error){
         if(progress!=null)progress.dismiss();
-        busy=false;awaiting=0;
+        building=false;busy=false;awaiting=0;
         progress=null;pending=null;compiler=null;transfer=null;packageName=null;
         Path dir=root;
         root=null;

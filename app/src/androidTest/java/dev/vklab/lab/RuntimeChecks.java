@@ -49,6 +49,17 @@ final class RuntimeChecks {
         try{
             test.awaitUi(a::foreground,"foreground");
             report("XR "+ui.xrAvailable+" Spatial "+ui.spatialAvailable);
+            if(mode.equals("runtime-incremental")||mode.equals("runtime-restart")){
+                incremental(mode.equals("runtime-restart"));return;
+            }
+            if(mode.equals("runtime-large")){large();return;}
+            if(mode.equals("runtime-archive")){
+                Project fixture=treeChecks(Project.sample(context,"ondevice/cube","Cube"));
+                Project archive=LargeProjectChecks.run(context,fixture,24);
+                checkExecution(archive,false,0);
+                check(ui.console.getText().toString().contains("TREE answer=42 GLB=glTF bytes=48 sum=3067"),"archive output");
+                return;
+            }
             if(mode.equals("runtime-reuse")){reuse();return;}
             if(mode.equals("runtime-library")){new LibraryChecks(this).run();return;}
             if(mode.equals("runtime-permissions")){
@@ -381,6 +392,112 @@ final class RuntimeChecks {
             test.runOnMainSync(()->{runner.stop();a.loadDraft(old);a.persist();});
         }
     }
+    private void large()throws Exception{
+        var dir=Files.createTempDirectory(context.getCacheDir().toPath(),"many-files-");
+        var isolated=new ContextWrapper(context){
+            @Override public File getFileStreamPath(String name){return dir.resolve(name).toFile();}
+        };
+        try{
+            report("capacity "+Project.capacity());
+            var files=new LinkedHashMap<String,String>();
+            files.put("main.cpp","#include \"src4100/v.hpp\"\n#include <cstdio>\nint main(){puts(TITLE);}");
+            for(int i=0;i<=4100;i++)files.put("src"+i+"/v.hpp","#define TITLE \"large-project-ok\"");
+            var p=new Project("Many files","cpp",files).check();
+            p.save(isolated);
+            var saved=Project.load(isolated,p.key());
+            check(saved!=null&&p.sameContents(saved),"large save/load");
+            p.checkSaveTarget(isolated,saved);
+            var unpacked=Project.read(p.archive());
+            check(unpacked.sameContents(p),"large ZIP round trip");
+            if(Project.SOURCE_LIMIT>16*1024*1024){
+                var text=new Project("Many text files","cpp",Map.of("main.cpp","int main(){}"));
+                String chunk="a".repeat(65536);
+                for(int i=0;i<=256;i++)text.files.put("notes/"+i+".md",chunk);
+                text.check();
+                check(text.sourceBudget("main.cpp")>0,"large source budget");
+            }
+            test.runOnMainSync(()->{
+                a.codePage();
+                ui.explorer.bind(unpacked);
+                if(!ui.explorer.visible())ui.explorer.toggle();
+                ui.explorer.tree(true);
+            });
+            var list=(android.widget.ListView)field(ui.explorer,"scroll");
+            test.awaitUi(()->list.getCount()==8203&&list.getChildCount()>0&&list.getChildCount()<100,"virtual file tree");
+            test.runOnMainSync(()->list.setSelection(8202));
+            test.awaitUi(()->list.getLastVisiblePosition()==8202,"large tree scroll");
+            test.runOnMainSync(()->{ui.explorer.close();ui.explorer.bind(a.current());});
+            var results=new ArrayBlockingQueue<JSONObject>(1);
+            test.runOnMainSync(()->runner.start(unpacked,"",results::offer));
+            test.awaitUi(()->!runner.active(),"large build");
+            String log=ui.console.getText().toString();
+            check(results.element().optInt("exitCode",-1)==0&&log.contains("large-project-ok"),log);
+            report("4102 files + 4101 directories · ZIP, save, scroll, compile and run");
+            var assets=new Project("Small assets","cpp",Map.of("main.cpp","int main(){}"));
+            String asset=Base64.getEncoder().encodeToString(new byte[ProjectStorage.INLINE]);
+            int end=(int)(ProjectStorage.INLINE_BUDGET/ProjectStorage.INLINE);
+            for(int i=0;i<=end;i++)assets.files.put("a"+i+".bin",asset);
+            assets.save(isolated);
+            String last=assets.files.get("a"+end+".bin");
+            check(ProjectStorage.reference(last)&&!ProjectStorage.reference(assets.files.get("a0.bin")),"small asset budget");
+            try(InputStream input=ProjectStorage.open(last)){
+                check(Arrays.equals(input.readAllBytes(),new byte[ProjectStorage.INLINE]),"spilled bytes");
+            }
+            check(assets.sameContents(Project.load(isolated,assets.key())),"small asset reload");
+            check(assets.sameContents(Project.read(assets.archive())),"small asset ZIP");
+            report("small assets recovered from disk");
+        }finally{RunFiles.erase(dir);}
+    }
+    private void incremental(boolean restart)throws Exception{
+        var files=new LinkedHashMap<String,String>();
+        files.put("main.cpp","#include <cstdio>\nint value(); int main(){printf(\"incremental=%d\\n\",value());}");
+        files.put("src/sub dir/impl.cpp","#include \"outer.hpp\"\nint value(){return NUMBER;}");
+        files.put("src/sub dir/outer.hpp","#include \"inner.hpp\"");
+        String header="src/sub dir/inner.hpp";
+        files.put(header,"#define NUMBER 17");
+        var p=new Project("Persistent compiler test","cpp",files).check();
+        report("Studio PID="+android.os.Process.myPid());
+        if(restart){compileRun(p,false,0,0,true,17);return;}
+        for(boolean external:new boolean[]{false,true}){
+            var schema=StudioActions.catalog(external).getJSONObject("run").getJSONObject("properties");
+            check(schema.has("rebuild")&&schema.has("waitMs")!=external,"rebuild discovery");
+        }
+        check(StudioActions.parse("{\"action\":\"run\",\"rebuild\":1}").getInt("rebuild")==1,"rebuild option");
+        try{StudioActions.parse("{\"action\":\"run\",\"rebuild\":2}");throw new AssertionError("rebuild range");}
+        catch(IOException expected){}
+        compileRun(p,true,2,0,false,17);
+        p.files.put(header,"#define NUMBER 42");
+        compileRun(p,false,1,1,false,42);
+        p.files.put("main.cpp",files.get("main.cpp")+"\n// isolated source edit");
+        compileRun(p,false,1,1,false,42);
+        p.files.put("src/sub dir/outer.hpp","#include \"missing.hpp\"");
+        var attempt=new LocalClang(context);
+        try{attempt.build(p,s->{});throw new AssertionError("missing header ran stale code");}
+        catch(IOException expected){check(expected.getMessage().contains("Clang"),expected.toString());}
+        p.files.putAll(files);
+        compileRun(p,false,2,0,false,17);
+        compileRun(p,false,0,0,true,17);
+        compileRun(p,true,2,0,false,17);
+        Path cache=context.getCacheDir().toPath().resolve("build-"+Protocol.hash(p.name)+"-"+LocalClang.targetAbi());
+        Files.write(cache.resolve("u-"+Protocol.hash("main.cpp")),new byte[16]);
+        p.files.put(header,"#define NUMBER 42");
+        compileRun(p,false,2,0,false,42);
+        Files.write(cache.resolve("index"),new byte[64]);
+        p.files.putAll(files);
+        compileRun(p,false,2,0,false,17);
+    }
+    private void compileRun(Project project,boolean force,int built,int cached,boolean hit,int output)throws Exception{
+        var results=new ArrayBlockingQueue<JSONObject>(1);
+        test.runOnMainSync(()->{a.clearLog();ui.showProject(project,0);
+            runner.start(project.copy(),"",false,false,force,results::offer);});
+        test.awaitUi(()->!runner.active(),"incremental execution");
+        var result=results.element();
+        String log=ui.console.getText().toString();
+        report(result.toString());
+        check(result.getBoolean("buildReused")==hit&&result.getInt("compiledUnits")==built&&
+            result.getInt("reusedUnits")==cached&&result.getInt("exitCode")==0&&
+            log.contains("incremental="+output)&&log.contains("isolated uid="),log);
+    }
     private void reuse()throws Exception{
         var data=new byte[70001];
         data[70000]=8;
@@ -431,7 +548,7 @@ final class RuntimeChecks {
             &&!log.contains("isolated uid="),log);
         else check(result.getInt("exitCode")==0&&log.contains("reuse-check "+line)&&log.contains("isolated uid="),log);
     }
-    Path execute(Project p,boolean grant,int exit)throws Exception{
+    private void checkExecution(Project p,boolean grant,int exit)throws Exception{
         var results=new ArrayBlockingQueue<JSONObject>(1);
         p.check();
         test.runOnMainSync(()->{
@@ -444,6 +561,9 @@ final class RuntimeChecks {
         String log=ui.console.getText().toString();
         report(log);
         check(results.element().optInt("exitCode",-1)==exit&&log.contains(p.graphics()||ui.spatialAvailable&&p.spatial()?"graphics uid=":"isolated uid="),log);
+    }
+    Path execute(Project p,boolean grant,int exit)throws Exception{
+        checkExecution(p,grant,exit);
         try(var runs=Files.list(RunFiles.base(context,p).resolve("runs"))){
             return runs.max(Comparator.naturalOrder()).orElseThrow().resolve("output");
         }

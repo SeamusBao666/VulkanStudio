@@ -52,12 +52,12 @@ final class NativeAssets {
     }
 
     static boolean generate(Path work, Path headers, Map<String, String> files,
-                            Consumer<String> log, Runnable check)
+                            Consumer<String> log, Runnable check,BuildCache cache)
             throws Exception {
-        return new NativeAssets(log, check).write(work, headers, files);
+        return new NativeAssets(log, check).write(work, headers, files,cache);
     }
 
-    private boolean write(Path work, Path headers, Map<String, String> files) throws Exception {
+    private boolean write(Path work, Path headers, Map<String, String> files,BuildCache cache) throws Exception {
         Map<String, String> symbols = new HashMap<>();
         try(OutputStream pack=new BufferedOutputStream(Files.newOutputStream(work.resolve(PACK)),131072)){
             for (var entry : files.entrySet()) {
@@ -73,6 +73,7 @@ final class NativeAssets {
                 if (duplicate != null)
                     throw new IOException("资源标识符冲突 · " + duplicate + " 和 " + file + " → studio::" + id);
                 byte[] data;
+                String shaderKey=null;
                 String value=entry.getValue();
                 if (binaryAsset) {
                     var bounds=Project.imageFile(file)?ProjectStorage.bounds(file,value):null;
@@ -98,11 +99,17 @@ final class NativeAssets {
                         rgba(file,id,value,bounds,bytes);
                         data=bytes.toByteArray();
                     }else try(InputStream in=ProjectStorage.open(value)){data=in.readAllBytes();}
-                }else data = shader(file, value);
+                }else{
+                    shaderKey=Protocol.hash(value);
+                    data=cache.shader(file,shaderKey);
+                    if(data==null)data=shader(file,value);
+                    else shaderKey=null;
+                }
                 check.run();
                 String symbol = "vs_asset_" + symbols.size();
                 String binary = symbol + ".bin";
                 Files.write(work.resolve(binary), data);
+                if(shaderKey!=null)cache.shader(file,shaderKey,work.resolve(binary));
                 // Internal symbol names and binary paths are generated, never interpolated from input.
                 assembly.append(".balign 4\n.globl ").append(symbol).append("\n.hidden ").append(symbol)
                         .append("\n.type ").append(symbol).append(",%object\n").append(symbol)

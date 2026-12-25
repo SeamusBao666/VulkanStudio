@@ -182,6 +182,21 @@ final class DeliveryChecks {
                 var saved=Project.load(a,source.key());
                 check(saved.source().contains("return 2")&&saved.files.get("value.hpp").endsWith("v=3;"),"project readback");
             });
+            test.runOnMainSync(()->{
+                a.select("main.cpp");
+                ui.editor.setText("#include <unistd.h>\nint main(){for(;;)usleep(10000);}");
+                runner.start(a.current().copy(),"",results::offer);
+            });
+            test.awaitUi(runner::running,"preview before export");
+            test.runOnMainSync(()->{
+                var snapshot=a.current().copy();
+                var stale=snapshot.copy();
+                stale.files.put("value.hpp","#error stale");
+                try{a.apkExport.prepareBuild(stale);throw new AssertionError("stale snapshot");}
+                catch(IOException expected){check(runner.running(),"rejected export stopped preview");}
+                try{a.apkExport.prepareBuild(snapshot);}catch(IOException e){throw new AssertionError(e);}
+                check(!runner.active()&&Project.load(a,snapshot.key()).sameContents(snapshot),"export must save then stop");
+            });
         }finally{
             test.runOnMainSync(()->{
                 runner.reset();

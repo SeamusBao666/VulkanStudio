@@ -65,11 +65,34 @@ final class ApkChecks {
                 export(context,new Project("Guard","cpp",Map.of("main.cpp","int main(){return 0;}",ApkManifest.FILE,
                         "{\"application\":{\"permission\":\"dev.example.CALLER\"},\"activity\":{\"permission\":\"dev.example.START\"},\"vrActivity\":{\"permission\":\"unused.scope\"},\"spatialActivity\":{\"metaData\":{\"unused.scope\":true}}}")),
                         "manifest.guard",1,alias,null,List.of(LocalClang.targetAbi()));
+                exportCache(context,alias);
                 var cube=Project.sample(context,"ondevice/cube","Cube");
                 export(context,cube,"cube",1,alias,null,List.of("arm64-v8a"));
                 export(context,cube,"cube",2,alias,null,ApkExport.ABIS);
             }
         }finally{ApkExport.keys().deleteEntry(ApkExport.PREFIX+alias);}
+    }
+
+    private static void exportCache(Context ctx,String alias)throws Exception{
+        var project=new Project("Cache "+UUID.randomUUID().toString().substring(0,8),"cpp",Map.of(
+                "main.cpp","int answer(); int main(){return answer();}","other.cpp","int answer(){return 0;}"));
+        for(int i=0;i<4;i++){
+            if(i==1)project.files.put(ApkManifest.FILE,"{\"application\":{\"metaData\":{\"probe.repacked\":true}}}");
+            if(i==2)project.files.put("other.cpp","int answer(){return 2;}");
+            var dir=ApkExport.createWork(ctx.getCacheDir());
+            try{
+                var exporter=new ApkExport(ctx,dir);
+                exporter.forceRebuild(i==3);
+                var log=new StringBuilder();
+                var options=new ApkExport.Options("dev.example.incremental","Repack","1",i+1,null,alias,ApkExport.ABIS);
+                var apk=exporter.build(project,options,log::append);
+                String output=log.toString(),manifest=ApkManifest.preview(ctx,apk);
+                int expected=i==1?0:i==2?2:4;
+                int invocations=output.split("Clang (?:main|other)[.]cpp exit=0",-1).length-1;
+                if(invocations!=expected||manifest.contains("probe.repacked")!=(i>0))
+                    throw new AssertionError("export "+i+" · expected "+expected+" compiles\n"+output);
+            }finally{RunFiles.erase(dir);}
+        }
     }
 
     // Keep Android's real service connection, but reproduce the initial false result

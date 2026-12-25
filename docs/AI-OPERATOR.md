@@ -18,7 +18,11 @@ Vulkan Studio 0.18.0-preview 使用常规版包名 `dev.vklab.lab`，可从同�
 
 已授权的 `state` 和 `status` 返回 `viewport`。其中 `width/height` 是目标像素，`left/top/viewWidth/viewHeight` 是实际显示矩形，`windowWidth/windowHeight` 是应用窗口。还可查 `rotation`（度）、`densityDpi`、`safeInsets`、`imeInsets`、`fullscreen`、`ime`、`visible`、`focused` 和 `generation`。代次仅在本次运行内比较，0 表示没有运行中的图形视口。切换布局后重新查状态，同时检查运行结果和应用帧。状态不含用户触摸轨迹或键盘文字。
 
-手动运行、授权后的 AI 试跑和导出 APK 都会在编译前保存整个当前工程。首次保存创建存档，之后会更新同名存档。保存失败时停止编译，编译失败仍保留改动。需要保留旧版本时先另存为。审批和运行授权仍按各渠道执行，未应用的对话预览不会写入工程。本地复用最近一次成功构建时，结果包含 `buildReused=true` 和 `compileMs=0`。每次重新执行程序，授权和输入仍按本次运行处理。
+手动运行、授权后的 AI 试跑和导出 APK 都会在编译前保存整个当前工程。首次保存创建存档，之后会更新同名存档。保存失败时停止编译，编译失败仍保留改动。需要保留旧版本时先另存为。审批和运行授权仍按各渠道执行，未应用的对话预览不会写入工程。开始打包时会在保存成功后停止当前预览。
+
+`run` 默认按需编译，传 `rebuild=1` 强制本次全量重编。内置 Agent 的 `play` 也支持该参数。重开 Studio 后仍可复用经校验的构建。完整复用时结果包含 `buildReused=true` 和 `compileMs=0`。`compiledUnits` 和 `reusedUnits` 分别表示这次编译和复用的 C++ 源文件数，直接运行时均为 0。每次重新执行程序，授权和输入仍按本次运行处理。
+
+用 `state` 或 `status` 的 `projectLimits` 查询本机文件数、目录数、UTF-8 文本字节数、运行文件项数和目录深度。大工程用 `list` 分页、`find` 定位、`read` 分段查阅。单次请求和附件的大小限制仍然有效。
 
 「工程 → 窗口」通过已有的 `ui_list`、`ui_click` 和 `ui_scroll` 操作。每次交互后重新枚举控件，遵守本渠道授权。通过 `state` 或 `status` 的 `windowDefaults` 查询下次启动设置。平面工程运行时，`viewport.windowRequest` 是当前请求，`statusBarVisible`、`navigationBarVisible` 和尺寸反映实际状态。用 `sdk_search`、`sdk_read` 查看 `studio_window.hpp` 的能力和异步结果。窗口设置无需签名权限。常用勾选项和自定义声明共用根目录的 [apk-manifest.json](APK-EXPORT.md#工程清单)。`spatialActivity` 指向唯一的 Spatial 容器类，VR 和 Spatial 的组件配置仅在相应组件被打包时生效。可按原有工程读写权限修改和核对，用户在签名后选择「预览清单」可查最终结果。只声明用户需要的权限，签名、安装确认和系统授权均由用户操作。独立 APK 的 VR 交互由工程负责。独立应用不继承 Studio 的授权。`studio_permissions.hpp` 可查询相机、麦克风、Android XR 和 PICO 手部追踪权限。缺少声明或系统不支持相应手部权限时返回 `ENOTSUP`。
 

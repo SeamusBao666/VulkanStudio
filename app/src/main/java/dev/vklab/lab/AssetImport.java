@@ -66,7 +66,7 @@ final class AssetImport {
         ContentResolver resolver=a.getContentResolver();
         Map<String,String> files=new LinkedHashMap<>();
         long remaining=ProjectStorage.available();
-        int sourceLeft=Protocol.LIMIT;
+        int sourceLeft=Project.SOURCE_LIMIT;
         for(Uri uri:selected){
             if(uri==null||!"content".equals(uri.getScheme()))throw new IOException(a.getString(R.string.ui_local_file_requires_permission));
             String name=null;
@@ -92,7 +92,7 @@ final class AssetImport {
                     files.put(path,value);
                 }else{
                     byte[] data=in.readNBytes(sourceLeft+1);
-                    if((sourceLeft-=data.length)<0)throw new IOException(a.getString(R.string.ui_source_exceeds_16_mib)+name);
+                    if((sourceLeft-=data.length)<0)throw new IOException(a.getString(R.string.ui_source_exceeds_budget,Project.SOURCE_LIMIT>>20,name));
                     files.put(path,Project.text(data));
                 }
             }

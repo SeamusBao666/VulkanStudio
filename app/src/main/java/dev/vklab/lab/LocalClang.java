@@ -36,13 +36,13 @@ final class LocalClang {
     private int commandIndex;
     private volatile boolean cancelled;
     private volatile Process active;
-    // Only the last local build in this editor process. An app update/restart drops
-    // the index. Never trust an on-disk marker written by a same-UID graphics run.
-    private record LastBuild(Path dir,String abi,String project,String revision,List<String> order,
-                             String elf,String pack){}
-    private static LastBuild last; // guarded by LocalClang.class
+    private boolean force;
     private volatile boolean reused;
+    private int compiledUnits,reusedUnits;
+    void forceRebuild(boolean enabled){force=enabled;}
     boolean reused(){return reused;}
+    int compiledUnits(){return compiledUnits;}
+    int reusedUnits(){return reusedUnits;}
 
     LocalClang(Context context) {
         this(context,context.getFilesDir().toPath().resolve("native-build"));
@@ -80,17 +80,8 @@ final class LocalClang {
 
     // All targets share one source snapshot, generated asset header and mapped resource pack.
     Map<String,File> build(Project project,Consumer<String> log,Map<String,File> runtimes)throws Exception{
-        // APK exports have separate workspaces and toolchain inputs.
+        // Export data is staged separately. Only verified compiler outputs can be reused.
         return build(project,log,runtimes,null);
-    }
-
-    private boolean intact(Path elf,Path pack)throws Exception{
-        try{
-            if(!Files.isDirectory(work,LinkOption.NOFOLLOW_LINKS)||
-                    !Files.isRegularFile(elf,LinkOption.NOFOLLOW_LINKS)||!last.elf.equals(sha256(elf)))return false;
-            return last.pack==null?Files.notExists(pack,LinkOption.NOFOLLOW_LINKS):
-                    Files.isRegularFile(pack,LinkOption.NOFOLLOW_LINKS)&&last.pack.equals(sha256(pack));
-        }catch(IOException missing){return false;}
     }
 
     private Map<String,File> build(Project project,Consumer<String> log,Map<String,File> runtimes,String localAbi)throws Exception{
@@ -105,22 +96,27 @@ final class LocalClang {
             project.files.remove(ApkManifest.FILE);
             project.window=WindowSettings.DEFAULT; // Runtime state is sent again for every launch.
             reused=false;
-            String revision=null;
+            compiledUnits=reusedUnits=0;
+            String environment=BuildCache.environment(context);
+            var caches=new LinkedHashMap<String,BuildCache>();
+            for(String abi:runtimes.keySet()){
+                if(!abi.equals("arm64-v8a")&&!abi.equals("x86_64"))throw new IOException("ABI: "+abi);
+                caches.put(abi,new BuildCache(context,environment,project.name,abi,force,this::check));
+            }
+            if(force)log.accept(context.getString(R.string.build_forced)+"\n");
+            // Include file order: asset indices and link order are significant.
+            String revision=Protocol.hash(project.id()+new org.json.JSONArray(project.files.keySet()));
             Path pack=work.resolve(NativeAssets.PACK);
             if(localAbi!=null){
-                revision=project.id();
-                Path elf=work.resolve("libstudio_user.so");
-                // The revision is sorted. Link order and generated asset indices also matter.
-                if(last!=null&&work.equals(last.dir)&&last.abi.equals(localAbi)&&last.project.equals(project.name)
-                        &&last.revision.equals(revision)&&last.order.equals(List.copyOf(project.files.keySet()))
-                        &&intact(elf,pack)){
+                var cache=caches.get(localAbi);
+                if(cache.localHit(work,revision)){
                     check();
+                    Path elf=work.resolve("libstudio_user.so");
                     reused=true;
                     log.accept(context.getString(R.string.build_reused)+" · "+localAbi+"\nELF "+Files.size(elf)
-                            +" B · SHA-256 "+last.elf+"\n");
+                            +" B · SHA-256 "+cache.elf()+"\n");
                     return Map.of(localAbi,elf.toFile());
                 }
-                last=null;
             }
             resetDirectory();
             Files.createDirectory(sources);
@@ -132,12 +128,14 @@ final class LocalClang {
                 Files.createDirectory(sourcePath(folder));
             }
             ArrayList<String> units = new ArrayList<>();
+            var hashes=new java.util.TreeMap<String,String>();
             for (var entry : project.files.entrySet()) {
                 check();
                 String file = entry.getKey();
                 // Keep compiler arguments and generated names separate from project filenames.
                 if (!Project.deviceFileName(file)) throw new IOException("文件名无效 · " + file);
                 if (Project.binaryFile(file)) continue;
+                hashes.put(file,ProjectStorage.textHash(entry.getValue()));
                 Files.write(sourcePath(file), entry.getValue().getBytes(UTF_8), StandardOpenOption.CREATE_NEW);
                 if (file.matches(".*[.](cpp|cc|cxx)")) units.add(file);
             }
@@ -147,7 +145,14 @@ final class LocalClang {
                     Files.copy(input,headers.resolve(header));
                 }
             }
-            boolean assets = NativeAssets.generate(work, headers, project.files, log, this::check);
+            boolean assets = NativeAssets.generate(work,headers,project.files,log,this::check,caches.values().iterator().next());
+            // Generated declarations can change even when the source file list is unchanged.
+            for(String name:List.of("studio_assets.hpp","studio_input.hpp","studio_window.hpp","studio_mapped.hpp"))
+                hashes.put("@"+name,sha256(headers.resolve(name)));
+            // Invalidate include-resolution decisions on new, renamed or removed files (including __has_include).
+            String layout=Protocol.hash(new org.json.JSONArray(hashes.keySet()).toString()+
+                    new org.json.JSONArray(new TreeSet<>(project.folders)));
+            String packDigest=BuildCache.digestOrEmpty(pack,this::check);
             Path sdk = prepareSdk(log);
             try(InputStream in=context.getAssets().open("toolchain/studio_pause.c")){
                 Files.copy(in,work.resolve("studio_pause.c"));
@@ -156,13 +161,14 @@ final class LocalClang {
             for(var runtime:runtimes.entrySet()){
                 check();
                 String abi=runtime.getKey();
-                if(!abi.equals("arm64-v8a")&&!abi.equals("x86_64"))throw new IOException("ABI: "+abi);
                 Path elf=work.resolve(runtimes.size()==1?"libstudio_user.so":"libstudio_user-"+abi+".so");
-                String digest=compile(abi,runtime.getValue(),elf,sdk,units,assets,log);
-                if(localAbi!=null){
-                    String packDigest=Files.exists(pack)?sha256(pack):null;
+                BuildCache cache=caches.get(abi);
+                if(localAbi==null&&cache.exportHit(elf,revision,packDigest)){
+                    log.accept(context.getString(R.string.build_reused)+" · "+abi+"\n");
+                }else{
+                    String digest=compile(abi,runtime.getValue(),elf,sdk,units,assets,log,cache,layout,hashes);
                     check();
-                    last=new LastBuild(work,abi,project.name,revision,List.copyOf(project.files.keySet()),digest,packDigest);
+                    cache.commit(revision,layout,elf,digest,packDigest);
                 }
                 outputs.put(abi,elf.toFile());
             }
@@ -171,7 +177,7 @@ final class LocalClang {
     }
 
     private String compile(String abi,File runtime,Path elf,Path sdk,ArrayList<String> units,
-                         boolean assets,Consumer<String> log)throws Exception{
+                         boolean assets,Consumer<String> log,BuildCache cache,String layout,Map<String,String> hashes)throws Exception{
         boolean arm = abi.equals("arm64-v8a");
         String triple = (arm ? "aarch64" : "x86_64") + "-linux-android";
         log.accept("C++17 · " + abi + " · NDK API 35 · uid=" + android.os.Process.myUid() + " · -O2 LTO"
@@ -184,8 +190,20 @@ final class LocalClang {
             "-resource-dir",sdk.toString(),"-O2","-emit-llvm","-fPIC","-nostdinc","-isystem",sdk+"/builtin",
             "-isystem",inc+"/"+triple,"-isystem",inc,"-c","studio_pause.c","-o","lifecycle.o");
         objects.add("lifecycle.o");
+        int built=0,hits=0;
+        Path deps=work.resolve("unit.d");
         for (String file : units) {
+            check();
             String object = "unit-" + objects.size() + ".o";
+            Path output=work.resolve(object);
+            Files.deleteIfExists(output); // Previous target ABI uses the same transient filenames.
+            if(cache.reuse(file,layout,hashes,output)){
+                objects.add(object);
+                hits++;
+                reusedUnits++;
+                continue;
+            }
+            Files.deleteIfExists(deps);
             // Resolve quoted includes beside the current file, then from the project root.
             // Keep the compiler's working directory here so diagnostics use project paths.
             run(sources, log, "Clang " + file, "libclang-tool.so",
@@ -199,9 +217,14 @@ final class LocalClang {
                     "-iquote", ".", "-I", headers.toString(), "-I", "include",
                     "-isystem", inc + "/c++/v1", "-isystem", sdk + "/builtin",
                     "-isystem", inc + "/" + triple, "-isystem", inc,
-                    "-c", file, "-o", work.resolve(object).toString());
+                    "-MD","-MT","unit","-MF",deps.toString(),
+                    "-c", file, "-o", output.toString());
+            built++;
+            compiledUnits++;
+            cache.remember(file,output,deps,sources,headers,sdk,hashes);
             objects.add(object);
         }
+        log.accept(context.getString(R.string.build_units,built,hits)+"\n");
         if (assets) {
             run(work, log, "Clang assets", "libclang-tool.so", "--driver-mode=g++", target,
                     "-x", "assembler", "-c", "studio-assets.s", "-o", "studio-assets.o");
@@ -212,7 +235,9 @@ final class LocalClang {
                 "-shared", "-z", "now", "-z", "relro", "-z", "max-page-size=16384",
                 "--hash-style=gnu", "--eh-frame-hdr", "--no-undefined", "--lto-O2",
                 "-o", elf.getFileName().toString(), libs + "/crtbegin_so.o", "-L" + libs);
-        link.addAll(objects);
+        // Generated object basenames contain no whitespace. Avoid Android argv limits.
+        Files.write(work.resolve("objects.rsp"),objects,UTF_8);
+        link.add("@objects.rsp");
         link.add(libs + "/project_files.o");
         for (String name : new String[]{"open","fopen","stat","lstat","mkdir","remove","opendir","readdir","closedir"})
             link.add("--wrap=" + name);
@@ -321,7 +346,11 @@ final class LocalClang {
         try {
             check();
             child.getOutputStream().close();
-            if (!child.waitFor(60, TimeUnit.SECONDS)) throw new IOException(stage + " 超时");
+            // Poll so stop remains responsive during a large LTO link.
+            while(!child.waitFor(250,TimeUnit.MILLISECONDS)){
+                check();
+                if(SystemClock.elapsedRealtime()-start>600_000L)throw new IOException(stage+" 超时");
+            }
             check();
             try (InputStream in = Files.newInputStream(diagnostics)) {
                 byte[] bytes = in.readNBytes(32768);

@@ -88,7 +88,7 @@ int main() try {
 | `write_text(path,text)`、`write_bytes(path,ptr,n)` | 自动建父目录并截断本次同名文件。出错抛异常。 |
 | `open_fd(path,flags)` | 返回调用者拥有的普通文件描述符，失败返回 -1 并设置 errno。支持 `O_RDONLY`、`O_WRONLY`、`O_RDWR`、`O_CREAT`、`O_EXCL`、`O_TRUNC`、`O_APPEND`。 |
 
-路径是工程链接时识别的虚拟路径。使用 UTF-8 和正斜杠，每段至多 255 字节，最多 32 层，拒绝绝对路径、上级段、链接、反斜杠、冒号及控制字符。输入最多 8192 项，本次输出和临时区合计最多新建 8192 项。剩余空间和系统路径长度也会限制操作。大文件请使用流或 fd，检查短写、空间不足和关闭错误。
+路径是工程链接时识别的虚拟路径。使用 UTF-8 和正斜杠，每段至多 255 字节，最多 32 层，拒绝绝对路径、上级段、链接、反斜杠、冒号及控制字符。输入项数与本次输出和临时区合计新建的项数分别使用同一个上限。该值随应用堆上限调整，可通过「关于 Vulkan Studio」或 `state.projectLimits.runtimeEntries` 查看。剩余空间和系统路径长度也会限制操作。大文件请使用流或 fd，检查短写、空间不足和关闭错误。
 
 支持 `std::ifstream`、`std::ofstream`、`std::fstream`、`fopen(path.c_str(), "rb")`，以及 `directory_iterator`、`recursive_directory_iterator`、`create_directories`、`exists`、`file_size`、`remove` 等。直接用流或 fd 写文件时先创建父目录。目录枚举返回快照，遍历中避免增删。元数据仅保证基本类型与大小。未适配的系统调用、完整 POSIX 目录接口、独立动态库和系统 SDK 不会自动识别虚拟路径。
 

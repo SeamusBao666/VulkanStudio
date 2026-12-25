@@ -35,7 +35,8 @@
     <string name="apk_targets">Target architecture (select at least one)\nChoose both for one universal APK if unsure.</string>
     <string name="apk_local_abi">%1$s (this device)</string>
     <string name="apk_missing_abi">This installation lacks the %1$s runtime. Install the dual-ABI Studio APK or deselect this target.</string>
-    <string name="apk_note">%1$s\nAndroid 14+. For updates, use the same ID and key and increase the version code. Keys stay in Android Keystore on this device. Uninstalling Studio or clearing its data permanently removes them.</string>
+    <string name="apk_busy">Wait for APK packaging to finish before running.</string>
+    <string name="apk_note">%1$s After saving, Studio stops the current preview before packaging.\nAndroid 14+. For updates, use the same ID and key and increase the version code. Keys stay in Android Keystore on this device. Uninstalling Studio or clearing its data permanently removes them.</string>
     <string name="apk_sign">Build and sign</string>
     <string name="apk_ready">APK ready · %1$s</string>
     <string name="apk_local">Save a new copy (number duplicates)</string>
@@ -540,6 +541,11 @@
     <string name="ui_run_failed">Run failed</string>
     <string name="ui_line_number_prefix">" line "</string>
     <string name="ui_go_to_line">" ›"</string>
+    <string name="project_capacity">On this device · %1$d files, %2$d folders, %3$d MiB of text. Runtime entry limit %4$d.</string>
+    <string name="build_force_run">Rebuild and run</string>
+    <string name="build_force_export">Rebuild all sources for this export (incremental by default)</string>
+    <string name="build_forced">Rebuilding all sources</string>
+    <string name="build_units">C++ · %1$d compiled, %2$d reused</string>
     <string name="build_reused">Unchanged · reusing the last verified build</string>
     <string name="build_check">"Build check "</string>
     <string name="ui_build">"Build "</string>
@@ -995,7 +1001,7 @@
     <string name="ui_unsupported_name_or_format">"Unsupported name or format · "</string>
     <string name="ui_duplicate_file">"Duplicate file · "</string>
     <string name="ui_cannot_read">"Cannot read "</string>
-    <string name="ui_source_exceeds_16_mib">"Source exceeds 16 MiB · "</string>
+    <string name="ui_source_exceeds_budget">Project text exceeds the device budget of %1$d MiB · %2$s</string>
     <string name="language">Language · 语言</string>
     <string name="follow_system">System default</string>
     <string name="tag_games">Games</string>

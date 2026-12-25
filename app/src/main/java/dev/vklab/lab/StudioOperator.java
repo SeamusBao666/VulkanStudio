@@ -692,7 +692,7 @@ final class StudioOperator {
             if(!hasRuns())throw new IOException(budget.runDenial());
             if(assistant.busy())throw new IOException("账号或请求正忙");
             initialFrame=null;
-            a.runForOperator();ownRun=runner.runToken();budget.startedRun();progressed=true;
+            a.runForOperator(c.optInt("rebuild")==1);ownRun=runner.runToken();budget.startedRun();progressed=true;
             if(planner==null)deliver(c.optString("action"),obj("startedBuild",true),null);
             else waitForRun(c,0);
         }

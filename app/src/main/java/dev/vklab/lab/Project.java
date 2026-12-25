@@ -16,7 +16,20 @@ final class Project implements RunFiles.Scope {
     static final String ENTRY="main.cpp", VERT="main.vert", FRAG="main.frag";
     // Only legacy JSON is materialized as a single string. ZIP assets are streamed.
     static final int ARCHIVE_LIMIT=28*1024*1024;
-    static final int MAX_FILES=4096, MAX_FOLDERS=4096, MAX_DEPTH=RunFiles.MAX_DEPTH;
+    // Capacity tracks this process's managed heap, not the installed physical RAM.
+    // Budget for path strings, maps, snapshots, UTF-8 conversion and the editor.
+    // Keep the wire limit independent: large projects travel as streaming ZIPs.
+    private static final long HEAP=Runtime.getRuntime().maxMemory();
+    static final int MAX_FILES=(int)Math.min(Integer.MAX_VALUE/4,Math.max(4096,HEAP/8192));
+    static final int MAX_FOLDERS=MAX_FILES, MAX_DEPTH=RunFiles.MAX_DEPTH;
+    static final int SOURCE_LIMIT=(int)Math.min(Integer.MAX_VALUE/4,Math.max(LIMIT,HEAP/8));
+    static JSONObject capacity(){
+        return obj("files",MAX_FILES,"folders",MAX_FOLDERS,"sourceBytes",SOURCE_LIMIT,
+                "runtimeEntries",RunFiles.MAX_ENTRIES,"depth",MAX_DEPTH);
+    }
+    private static String sourceLimit(){
+        return "工程文本超过本机预算 · "+(SOURCE_LIMIT>>20)+" MiB";
+    }
     static final List<String> NATIVE=List.of("device.hpp",ENTRY,"triangle.vert","triangle.frag","CMakeLists.txt",
         "AndroidManifest.xml","build.gradle","settings.gradle","gradle.properties","README.md");
     private static final List<String> WRAPPER=List.of("gradlew","gradlew.bat","gradle/wrapper/gradle-wrapper.jar",
@@ -187,9 +200,12 @@ final class Project implements RunFiles.Scope {
             if(!folderName(path))throw new IOException("无效的文件夹路径 · "+path);
             addParents(all,path);
             all.add(path);
+            if(all.size()>MAX_FOLDERS)throw new IOException("文件夹最多 "+MAX_FOLDERS+" 个");
         }
-        for(String file:files.keySet())addParents(all,file);
-        if(all.size()>MAX_FOLDERS)throw new IOException("文件夹最多 "+MAX_FOLDERS+" 个");
+        for(String file:files.keySet()){
+            addParents(all,file);
+            if(all.size()>MAX_FOLDERS)throw new IOException("文件夹最多 "+MAX_FOLDERS+" 个");
+        }
         for(String dir:all)if(files.containsKey(dir))throw new IOException("路径同时用作文件和目录 · "+dir);
         if(!all.equals(folders)){folders.clear();folders.addAll(all);}
     }
@@ -206,7 +222,7 @@ final class Project implements RunFiles.Scope {
     // Only the active file changes between tab switches. Account for other text files once.
     int sourceBudget(String active){
         if(separateShader(active))return 16384;
-        int remaining=LIMIT;
+        int remaining=SOURCE_LIMIT;
         for(var e:files.entrySet()){
             String path=e.getKey();
             if(!path.equals(active)&&!binaryFile(path)&&!separateShader(path))
@@ -219,7 +235,7 @@ final class Project implements RunFiles.Scope {
     String id(){
         var sorted=new TreeMap<>(files);
         // Bound revision generation even for projects with many megabytes of source.
-        sorted.replaceAll((path,data)->hash(data));
+        sorted.replaceAll((path,data)->ProjectStorage.textHash(data));
         String dirs=folders.isEmpty()?"":new JSONArray(new TreeSet<>(folders)).toString();
         return hash(new JSONObject(sorted).toString()+mode+dirs+(window.equals(WindowSettings.DEFAULT)?"":window.json().toString()));
     }
@@ -302,7 +318,7 @@ final class Project implements RunFiles.Scope {
     Project check()throws IOException{return check(null);}
     Project check(ProjectStorage.Batch batch)throws IOException {
         checkHeader(name,mode,files.containsKey(ENTRY),files.size());
-        long total=0;
+        long total=0,inlineLeft=ProjectStorage.INLINE_BUDGET;
         Set<String> symbols=new HashSet<>();
         for(var e:files.entrySet()){
             String n=e.getKey(),s=e.getValue();
@@ -313,12 +329,11 @@ final class Project implements RunFiles.Scope {
                     if(!symbols.add(assetSymbol(n)))throw new IOException("资源名重复 · "+n);
                 }
                 if(binaryFile(n)){
-                    if(!ProjectStorage.reference(s)&&s.length()>ProjectStorage.INLINE*4/3){
-                        try(InputStream in=new ByteArrayInputStream(ProjectStorage.decode(s))){
-                            e.setValue(s=ProjectStorage.read(in,batch==null?Long.MAX_VALUE:ProjectStorage.available(),batch));
-                        }
-                    }
-                    if(ProjectStorage.size(s,batch)==0)throw new IOException("资源为空 · "+n);
+                    long size=ProjectStorage.size(s,batch);
+                    if(size==0)throw new IOException("资源为空 · "+n);
+                    s=ProjectStorage.normalize(s,size,inlineLeft,batch);
+                    e.setValue(s);
+                    if(!ProjectStorage.reference(s))inlineLeft-=size;
                     if(imageFile(n))ProjectStorage.bounds(n,s,batch);
                     continue;
                 }
@@ -330,7 +345,7 @@ final class Project implements RunFiles.Scope {
             if(!separateShader(n))total+=bytes;
             else if(bytes>16384)throw new IOException("旧版着色器超过 16 KiB");
         }
-        if(total>LIMIT)throw new IOException("工程源码总量超过 16 MiB");
+        if(total>SOURCE_LIMIT)throw new IOException(sourceLimit());
         checkFolders();
         return this;
     }
@@ -372,9 +387,28 @@ final class Project implements RunFiles.Scope {
     // A delayed build must never replace a save that changed since the editor opened it.
     void checkSaveTarget(Context c,Project baseline)throws IOException{
         if(!c.getFileStreamPath(key()).exists())return;
-        Project previous=load(c,key());
-        if(previous==null||baseline==null||!previous.name.equals(name)||!previous.sameContents(baseline))
-            throw new IOException(c.getString(R.string.build_save_conflict));
+        if(baseline!=null){
+            // The on-disk manifest already contains immutable object IDs. Compare those
+            // instead of opening thousands of files on the UI thread before every run.
+            var manifest=readManifest(c,key());
+            JSONObject objects=manifest.optJSONObject("objects");
+            if(objects==null){
+                Project previous=load(c,key());
+                if(previous!=null&&previous.name.equals(name)&&previous.sameContents(baseline))return;
+            }else if(name.equals(manifest.optString("name"))&&baseline.mode.equals(manifest.optString("mode"))
+                    &&baseline.window.equals(WindowSettings.from(manifest))
+                    &&baseline.folders.equals(directories(manifest))&&baseline.files.size()==objects.length()){
+                boolean match=true;
+                for(var entry:baseline.files.entrySet()){
+                    String path=entry.getKey();
+                    if(!ProjectStorage.objectId(entry.getValue(),binaryFile(path)).equals(objects.optString(path))){
+                        match=false;break;
+                    }
+                }
+                if(match)return;
+            }
+        }
+        throw new IOException(c.getString(R.string.build_save_conflict));
     }
     void save(Context c)throws IOException{
         store(c,"work.json",key());
@@ -417,10 +451,15 @@ final class Project implements RunFiles.Scope {
             JSONObject manifest=readManifest(c,file);
             JSONObject objects=manifest.optJSONObject("objects");
             if(objects==null)return parse(manifest,false,null); // Pre-0.11 inline project.
+            if(objects.length()>MAX_FILES)return null;
             var values=new LinkedHashMap<String,String>();
+            var loaded=new HashMap<String,String>();
             for(Iterator<String> it=objects.keys();it.hasNext();){
-                String name=it.next();
-                values.put(name,ProjectStorage.get(objects.optString(name),binaryFile(name)));
+                String name=it.next(),ref=objects.optString(name);
+                if(binaryFile(name)){values.put(name,ref);continue;}
+                String value=loaded.get(ref);
+                if(value==null)loaded.put(ref,value=ProjectStorage.getText(ref));
+                values.put(name,value);
             }
             return new Project(manifest.optString("name"),manifest.optString("mode"),values,directories(manifest)).withWindow(WindowSettings.from(manifest)).check();
         }catch(IOException e){return null;}
@@ -618,7 +657,7 @@ final class Project implements RunFiles.Scope {
                 catch(JSONException e){throw new IOException("无法解析修改片段",e);}
                 return new Incoming(local(result),changes);
             }
-            if(s.getBytes(UTF_8).length>LIMIT)throw new IOException("工程源码总量超过 16 MiB");
+            if(s.getBytes(UTF_8).length>SOURCE_LIMIT)throw new IOException(sourceLimit());
             if(base!=null&&!PROGRAM.matcher(COMMENTS.matcher(s).replaceAll(" ")).find())
                 throw new IOException("请提供完整 C++ 程序、修改片段 JSON 或工程文件");
             boolean single=s.contains("#ifndef __wasm32__")&&s.contains("vkCreateDevice(")&&s.contains("android_main(");
@@ -634,14 +673,23 @@ final class Project implements RunFiles.Scope {
         ByteBuffer buf=ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN);
         int end=bytes.length-22;
         for(int i=end;i>=Math.max(0,end-65535);i--){
-            if(buf.getInt(i)==0x06054b50&&Short.toUnsignedInt(buf.getShort(i+20))==end-i)
-                return Short.toUnsignedInt(buf.getShort(i+10));
+            if(buf.getInt(i)!=0x06054b50||Short.toUnsignedInt(buf.getShort(i+20))!=end-i)continue;
+            int count=Short.toUnsignedInt(buf.getShort(i+10));
+            // ZIP64 end record followed by its locator and the legacy end record.
+            if(count==65535&&i>=76&&buf.getInt(i-20)==0x07064b50){
+                int pos=i-76;
+                if(buf.getInt(pos)!=0x06064b50||buf.getLong(pos+4)!=44)throw new IOException("ZIP64 目录无效");
+                long actual=buf.getLong(pos+32);
+                if(actual<65535||actual>Integer.MAX_VALUE)throw new IOException("ZIP64 文件数无效");
+                return (int)actual;
+            }
+            return count;
         }
         throw new IOException("ZIP 不完整，请重新下载完整工程");
     }
     // Preserve the end record check without holding the compressed archive in memory.
     private static final class ZipTail extends FilterInputStream {
-        final byte[] ring=new byte[65535+22];
+        final byte[] ring=new byte[65535+22+76];
         int next,used;
         long remaining;
         ZipTail(InputStream in,long budget){super(in);remaining=budget;}
@@ -680,7 +728,7 @@ final class Project implements RunFiles.Scope {
         var entries=new LinkedHashMap<String,String>();
         String prefix=null;
         long left=ProjectStorage.available();
-        int sourceLeft=LIMIT,notesLeft=4*1024*1024,ambiguousBytes=0;
+        int sourceLeft=SOURCE_LIMIT,notesLeft=4*1024*1024,ambiguousBytes=0;
         ZipTail tail=new ZipTail(input,left);
         try(ZipInputStream z=new ZipInputStream(new BufferedInputStream(tail,65536))){
             for(ZipEntry entry;(entry=z.getNextEntry())!=null;){
@@ -706,7 +754,7 @@ final class Project implements RunFiles.Scope {
                     // Decide which budget they consume once the whole ZIP directory is known.
                     boolean ambiguous=PACKAGE_DOCS.contains(n)&&document(n);
                     boolean note=!ambiguous&&PACKAGE_DOCS.contains(n)||n.equals("log.txt");
-                    int cap=entry.isDirectory()?0:manifest||wrapper?4*1024*1024:note?notesLeft:sourceLeft;
+                    int cap=entry.isDirectory()?0:manifest?SOURCE_LIMIT/2:wrapper?4*1024*1024:note?notesLeft:sourceLeft;
                     if(ambiguous)cap=Math.max(notesLeft,sourceLeft)-ambiguousBytes;
                     if(cap<0)throw new IOException("源码、工程清单或解压数据过大");
                     byte[] bytes=z.readNBytes(cap+1);

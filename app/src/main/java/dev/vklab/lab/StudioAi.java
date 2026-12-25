@@ -83,7 +83,7 @@ final class StudioAi {
             int at=source.indexOf(old);
             if(old.isEmpty()||at<0||source.lastIndexOf(old)!=at)
                 throw new IOException(path+" 的修改位置不唯一或原文不匹配，请附带最新工程重试。");
-            if((long)source.length()-old.length()+replacement.length()>Protocol.LIMIT)
+            if((long)source.length()-old.length()+replacement.length()>Project.SOURCE_LIMIT)
                 throw new IOException("改动超过工程容量。");
             files.put(path,source.substring(0,at)+replacement+source.substring(at+old.length()));
         }

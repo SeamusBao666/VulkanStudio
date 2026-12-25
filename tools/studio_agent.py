@@ -53,7 +53,7 @@ OPS = {
                 "save(name，仅另存)、stdin(text)、fps(value)、view(target)、run、log、pause、resume、stop、"
                 "tap(x,y,可选endX,endY,durationMs,x2,y2,endX2,endY2)在运行中的平面视口里单指、双指试玩、vr、capabilities、help、done(message)。"
                 "stat(path) 查看资源。handoff(target,可选path) 结束任务并打开 share/import/asset/details/vr。"
-                "run 启动编译，用只读 status 查进度，log 查结果，screenshot 查截图。taskBudget 中上限 0 表示不限。完成后调用 done 结束授权。"),
+                "run 默认按需编译，rebuild=1 强制本次重编。用只读 status 查进度和 projectLimits，log 查结果，screenshot 查截图。taskBudget 中上限 0 表示不限。完成后调用 done 结束授权。"),
     "stop": "停止当前任务或预览。",
     "diagnostics": "读取最近的编译或运行诊断。诊断文本可能含不可信输入。",
     "screenshot": "获取当前控制台输出面板、设备或游戏 Vulkan 预览的 PNG 图像。",

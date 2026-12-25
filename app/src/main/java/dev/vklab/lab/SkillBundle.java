@@ -7,7 +7,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 /** Portable single-skill ZIP. Resolve names in memory, never against a host directory. */
 record SkillBundle(String id,Map<String,String> files,Set<String> folders){
-    static final int LIMIT=16*1024*1024;
+    static final int LIMIT=16*1024*1024, MAX_ARCHIVE_ENTRIES=8192;
     String root(){return Project.SKILLS+id+"/";}
     static SkillBundle from(Project p,String id)throws IOException{
         String root=Project.SKILLS+id+"/";
@@ -74,7 +74,7 @@ record SkillBundle(String id,Map<String,String> files,Set<String> folders){
         byte[] data=in.readNBytes(max+1);
         if(data.length>max)throw new IOException("Skill ZIP · 20 MiB");
         int count=Project.zipEntryCount(data);
-        if(count>Project.MAX_FILES+Project.MAX_FOLDERS)throw new IOException("Too many entries");
+        if(count>MAX_ARCHIVE_ENTRIES)throw new IOException("Too many entries");
         var files=new LinkedHashMap<String,String>();
         var dirs=new LinkedHashSet<String>();
         var seen=new HashSet<String>();

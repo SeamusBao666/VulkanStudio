@@ -15,8 +15,24 @@ import static java.nio.charset.StandardCharsets.UTF_8;
  */
 final class ProjectStorage {
     static final int INLINE=8*1024;
+    // A directory full of small assets must not turn into an unbounded Base64 heap.
+    static final long INLINE_BUDGET=Runtime.getRuntime().maxMemory()/32;
     private static File root;
     private static final Map<String,String> textIds=Collections.synchronizedMap(new WeakHashMap<>());
+    // Weak keys keep snapshots cheap without pinning every project opened this session.
+    private static final Map<String,String> hashes=Collections.synchronizedMap(new WeakHashMap<>());
+    static String textHash(String text){
+        String cached=hashes.get(text);
+        if(cached!=null)return cached;
+        String hash=Protocol.hash(text);
+        hashes.put(text,hash);
+        return hash;
+    }
+    static String objectId(String value,boolean binary)throws IOException{
+        if(!binary)return "@"+textHash(value);
+        if(reference(value))return value;
+        return "@"+HexFormat.of().formatHex(digest().digest(decode(value)));
+    }
     private static final Map<String,Integer> sizes=Collections.synchronizedMap(new WeakHashMap<>());
 
     static int sourceBytes(String text){
@@ -64,6 +80,7 @@ final class ProjectStorage {
     // Each batch owns its own temporary files, even for identical concurrent imports.
     static final class Batch implements AutoCloseable {
         private final Map<String,Path> staged=new HashMap<>();
+        private long inlineLeft=INLINE_BUDGET;
         void publish(Project project)throws IOException{
             // Never retain the prompt's screenshot or other non-project attachments.
             Set<String> needed=new HashSet<>();
@@ -103,9 +120,15 @@ final class ProjectStorage {
     }
     // Never close the caller's stream, which may be positioned on a ZIP entry.
     static String read(InputStream in,long budget,Batch batch)throws IOException{
+        return read(in,budget,batch,batch==null?INLINE:batch.inlineLeft);
+    }
+    private static String read(InputStream in,long budget,Batch batch,long inlineLeft)throws IOException{
         byte[] first=in.readNBytes((int)Math.min(INLINE,budget)+1);
         if(first.length>budget)throw new IOException("资源超出可用存储空间");
-        if(first.length<=INLINE)return Base64.getEncoder().encodeToString(first);
+        if(first.length<=INLINE&&first.length<=inlineLeft){
+            if(batch!=null)batch.inlineLeft-=first.length;
+            return Base64.getEncoder().encodeToString(first);
+        }
         Files.createDirectories(root.toPath());
         Path tmp=Files.createTempFile(root.toPath(),"import-", ".tmp");
         boolean staged=false;
@@ -113,11 +136,13 @@ final class ProjectStorage {
             MessageDigest md=digest();
             try(OutputStream out=new DigestOutputStream(Files.newOutputStream(tmp),md)){
                 out.write(first);
-                long left=budget-first.length;
-                byte[] chunk=new byte[128*1024];
-                for(int n;(n=in.read(chunk))!=-1;){
-                    if((left-=n)<0)throw new IOException("资源超出可用存储空间");
-                    out.write(chunk,0,n);
+                if(first.length>INLINE){
+                    long left=budget-first.length;
+                    byte[] chunk=new byte[128*1024];
+                    for(int n;(n=in.read(chunk))!=-1;){
+                        if((left-=n)<0)throw new IOException("资源超出可用存储空间");
+                        out.write(chunk,0,n);
+                    }
                 }
             }
             String ref="@"+HexFormat.of().formatHex(md.digest());
@@ -133,7 +158,7 @@ final class ProjectStorage {
         String ref=binary?null:textIds.get(value);
         if(ref!=null)return ref;
         byte[] bytes=binary?decode(value):value.getBytes(UTF_8);
-        ref="@"+HexFormat.of().formatHex(digest().digest(bytes));
+        ref=binary?"@"+HexFormat.of().formatHex(digest().digest(bytes)):"@"+textHash(value);
         Path target=path(ref);
         if(!Files.exists(target)){
             Files.createDirectories(root.toPath());
@@ -146,10 +171,19 @@ final class ProjectStorage {
         if(!binary)textIds.put(value,ref);
         return ref;
     }
-    static String get(String ref,boolean binary)throws IOException{
+    // Keep the representation stable in project order across imports and local reloads.
+    static String normalize(String value,long size,long inlineLeft,Batch batch)throws IOException{
+        boolean mapped=size>INLINE||size>inlineLeft;
+        if(mapped==reference(value))return value;
+        try(InputStream in=open(value,batch)){
+            if(!mapped)return Base64.getEncoder().encodeToString(in.readNBytes((int)size));
+            return read(in,batch==null?Long.MAX_VALUE:available(),batch,0);
+        }
+    }
+    static String getText(String ref)throws IOException{
         Path object=path(ref);
-        if(binary)return Files.size(object)>INLINE?ref:Base64.getEncoder().encodeToString(Files.readAllBytes(object));
         String text=new String(Files.readAllBytes(object),UTF_8);
+        if(!ref.equals("@"+textHash(text)))throw new IOException("工程文本损坏");
         textIds.put(text,ref);
         return text;
     }

@@ -65,7 +65,7 @@ final class LargeProjectChecks {
             try(var in=new FileInputStream(zip)){p=Project.incoming(in,null).project();}
             String large=p.files.get("assets/large.glb");
             check(p.needsZip()&&ProjectStorage.reference(large)&&ProjectStorage.size(large)==model.length+extra+8,"local large file");
-            check(p.files.size()==126&&p.sourceBudget("main.cpp")<Protocol.LIMIT-1024*1024,"large sources");
+            check(p.files.size()==126&&p.sourceBudget("main.cpp")<Project.SOURCE_LIMIT-1024*1024,"large sources");
             String context=SharePrompt.make(p,true,"lib/part119.hpp");
             check(!context.contains(large)&&context.contains("omitted")&&context.length()<400000,"bounded prompt");
             var change=Protocol.obj("path","lib/part119.hpp","old","// 119","new","// changed");
