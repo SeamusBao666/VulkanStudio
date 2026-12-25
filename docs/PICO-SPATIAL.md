@@ -34,7 +34,7 @@ int main() {
 
 Studio 负责端侧编译、按需链接 Loader、[JNI 上下文](../app/src/main/assets/toolchain/studio_spatial.hpp)、[透明容器 Activity](../app/src/main/java/dev/vklab/lab/SpatialContainerActivity.java) 和运行控制。头文件与 Loader 必须在构建 Studio 时提供。用户工程可自行编写任意受设备支持的 Spatial API 调用，无需重新打包 APK。SDK 初始化、ECS、模型加载、会话和帧循环都由工程控制。
 
-- 普通控制台在隔离进程执行。只包含头文件不会切换进程。程序实际引用 Spatial 上下文且设备支持时，纯 C++ 使用独立的 `:spatial` 进程。带 Vulkan 或 VR 的程序使用 `:graphics`。这两个进程与应用共享 UID，可访问应用文件和网络，务必只运行可信代码。
+- 普通控制台在隔离进程执行。只包含头文件不会切换进程。程序实际引用 Spatial 上下文且设备支持时，纯 C++ 和图形程序都在单次运行的 `:graphics` 进程使用 `SpatialContainerActivity`。该进程与应用共享 UID，可访问应用文件和网络，务必只运行可信代码。纯 Spatial 无需平面窗口、Vulkan 或 OpenXR。每个 AppForm 可以创建独立的 Activity 实例，同一工程可同时使用多个容器。编辑器和独立 APK 共用入口判断。
 - 未检测到可用的 `com.pico.spatial.runtime` 或缺少包内 Loader 时，`studio::spatial_context()` 返回空指针。示例 1 提示后正常结束，示例 2、3 保留平面绘制。独立的 `studio_spatial_main` 工程编译后跳过空间入口。设备检测是初筛，工程仍需检查 Loader、会话和每个 SDK 调用的结果。
 - AI 的 `state` 包含 `spatialAvailable`，`help` 提供接口说明。`frame` 只获取平面画面，空间内容请同时核对容器日志和头显截图。
 

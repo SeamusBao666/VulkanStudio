@@ -258,7 +258,7 @@ final class PreviewChecks {
             String[] scope={""};
             test.runOnMainSync(()->scope[0]=a.current().key());
             String id=history.selected(scope[0]);
-            test.removeRunTask(a,SpatialContainerActivity.Graphics.class);
+            test.removeRunTask(a,SpatialContainerActivity.class);
             check(!first.closed&&AiRequestService.busy(),"runtime task removal canceled chat");
             shell("input keyevent KEYCODE_HOME");
             await("Home",()->!a.foreground());

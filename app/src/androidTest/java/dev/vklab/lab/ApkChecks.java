@@ -26,11 +26,13 @@ final class ApkChecks {
                 var source="""
                     #include <studio_vr.hpp>
                     #include <studio_permissions.hpp>
+                    #include <studio_spatial.hpp>
                     #include <android/native_window.h>
                     #include <unistd.h>
                     extern "C" void studio_vr_enter(const StudioVrContext*) {}
                     extern "C" int studio_main(ANativeWindow*) {
                         using namespace studio;
+                        (void)spatial_context();
                         if(check_permission(permission::pico_hand_tracking)!=ENOTSUP ||
                            check_permission(permission::android_hand_tracking)!=ENOTSUP ||
                            check_permission(permission::camera)!=EACCES ||
@@ -61,7 +63,7 @@ final class ApkChecks {
                             List.of(LocalClang.targetAbi()));
                 }
                 export(context,new Project("Guard","cpp",Map.of("main.cpp","int main(){return 0;}",ApkManifest.FILE,
-                        "{\"application\":{\"permission\":\"dev.example.CALLER\"},\"activity\":{\"permission\":\"dev.example.START\"}}")),
+                        "{\"application\":{\"permission\":\"dev.example.CALLER\"},\"activity\":{\"permission\":\"dev.example.START\"},\"vrActivity\":{\"permission\":\"unused.scope\"},\"spatialActivity\":{\"metaData\":{\"unused.scope\":true}}}")),
                         "manifest.guard",1,alias,null,List.of(LocalClang.targetAbi()));
                 var cube=Project.sample(context,"ondevice/cube","Cube");
                 export(context,cube,"cube",1,alias,null,List.of("arm64-v8a"));
@@ -89,12 +91,12 @@ final class ApkChecks {
         var connection=new ServiceConnection(){
             boolean connected;
             public void onServiceConnected(ComponentName name,IBinder service){
-                connected=binding.requested()&&service.isBinderAlive();
+                connected=binding.requested()&&service.isBinderAlive()&&name.getClassName().equals(NativeRunService.Graphics.class.getName());
             }
             public void onServiceDisconnected(ComponentName name){}
         };
         try{
-            binding.request(host,connection,UUID.randomUUID().toString(),true,false);
+            binding.request(host,connection,UUID.randomUUID().toString(),false,true);
             if(!binding.requested())throw new AssertionError("dropped deferred bind");
             Runnable callback=callbacks.poll(15,TimeUnit.SECONDS);
             if(callback==null)throw new AssertionError("missing service callback");
@@ -158,6 +160,10 @@ final class ApkChecks {
         """;
     private static void manifestRoundTrip()throws Exception{
         var config=ApkManifest.parse(EXTRA);
+        var unused=new ApkManifest.Runtime();
+        if(!config.omitted(unused).equals(List.of("vrActivity","spatialActivity")))throw new AssertionError("unused scopes");
+        var launch=ElfEntry.launch(Set.of(ElfEntry.Entry.SPATIAL,ElfEntry.Entry.VR),true);
+        if(!launch.spatial()||!launch.events()||launch.eventsOnly()||launch.window())throw new AssertionError("windowless Spatial + VR");
         if(!ApkManifest.parse(config.encode()).metadata.equals(config.metadata))throw new AssertionError("manifest types");
         var project=new Project("Portable","cpp",Map.of("main.cpp","int main(){}",ApkManifest.FILE,EXTRA));
         if(!Project.read(project.archive()).sameContents(project))throw new AssertionError("manifest project ZIP");
@@ -173,6 +179,15 @@ final class ApkChecks {
         var info=ctx.getPackageManager().getPackageArchiveInfo(file,
             PackageManager.GET_PERMISSIONS|PackageManager.GET_META_DATA|PackageManager.GET_ACTIVITIES|PackageManager.GET_CONFIGURATIONS);
         if(info==null)throw new AssertionError("APK parse");
+        String xml=ApkManifest.preview(ctx,new java.io.File(file));
+        if(!xml.contains(info.packageName)||!xml.contains("离线")||!xml.contains("ProgramActivity")||xml.contains(":spatial")||
+                xml.contains("SpatialContainerActivity$Graphics")||xml.contains("NativeRunService$Spatial"))
+            throw new AssertionError("preview and process layout");
+        if(info.packageName.endsWith(".guard")&&(info.activities.length!=1||xml.contains("unused.scope")||
+                xml.contains("XrRunActivity")||xml.contains("SpatialContainerActivity")||!xml.contains("dev.example.START")))
+            throw new AssertionError("unused scope in preview");
+        if(info.packageName.endsWith(".probe")&&(!xml.contains("demo.scope")||!xml.contains("SpatialContainerActivity")||
+                !xml.contains("&amp;")||!xml.contains("android.permission.CAMERA")))throw new AssertionError("custom preview");
         var config=ApkManifest.from(project);
         var expected=new HashSet<>(config.permissions);
         if(project.xr()||project.vr())expected.addAll(ApkManifest.OPENXR);
@@ -186,7 +201,7 @@ final class ApkChecks {
         for(var a:info.activities)if(a.metaData!=null&&a.metaData.containsKey("dev.vklab.showVrButton"))
             throw new AssertionError("obsolete overlay");
         if(EXTRA.equals(project.files.get(ApkManifest.FILE))){
-            if(info.activities.length!=4||!info.applicationInfo.metaData.getBoolean("demo.bool")||
+            if(info.activities.length!=3||!info.applicationInfo.metaData.getBoolean("demo.bool")||
                     !"应用 & <tag> 🚀".equals(info.applicationInfo.metaData.getString("demo.scope"))||
                     info.applicationInfo.metaData.getFloat("demo.float")!=1.25f||
                     info.applicationInfo.metaData.getInt("demo.number")!=-23)throw new AssertionError("application metadata");

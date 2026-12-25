@@ -443,7 +443,7 @@ final class RuntimeChecks {
         test.awaitUi(()->!runner.active(),"runtime");
         String log=ui.console.getText().toString();
         report(log);
-        check(results.element().optInt("exitCode",-1)==exit&&log.contains(p.graphics()?"graphics uid=":ui.spatialAvailable&&p.spatial()?"spatial uid=":"isolated uid="),log);
+        check(results.element().optInt("exitCode",-1)==exit&&log.contains(p.graphics()||ui.spatialAvailable&&p.spatial()?"graphics uid=":"isolated uid="),log);
         try(var runs=Files.list(RunFiles.base(context,p).resolve("runs"))){
             return runs.max(Comparator.naturalOrder()).orElseThrow().resolve("output");
         }

@@ -20,7 +20,7 @@ Vulkan Studio 0.18.0-preview 使用常规版包名 `dev.vklab.lab`，可从同�
 
 手动运行、授权后的 AI 试跑和导出 APK 都会在编译前保存整个当前工程。首次保存创建存档，之后会更新同名存档。保存失败时停止编译，编译失败仍保留改动。需要保留旧版本时先另存为。审批和运行授权仍按各渠道执行，未应用的对话预览不会写入工程。本地复用最近一次成功构建时，结果包含 `buildReused=true` 和 `compileMs=0`。每次重新执行程序，授权和输入仍按本次运行处理。
 
-「工程 → 窗口」通过已有的 `ui_list`、`ui_click` 和 `ui_scroll` 操作。每次交互后重新枚举控件，遵守本渠道授权。通过 `state` 或 `status` 的 `windowDefaults` 查询下次启动设置。平面工程运行时，`viewport.windowRequest` 是当前请求，`statusBarVisible`、`navigationBarVisible` 和尺寸反映实际状态。用 `sdk_search`、`sdk_read` 查看 `studio_window.hpp` 的能力和异步结果。窗口设置无需签名权限。常用勾选项和自定义声明共用根目录的 [apk-manifest.json](APK-EXPORT.md#工程清单)。可按原有工程读写权限修改和核对，只声明用户需要的权限，签名、安装确认和系统授权均由用户操作。独立 APK 的 VR 交互由工程负责。独立应用不继承 Studio 的授权。`studio_permissions.hpp` 可查询相机、麦克风、Android XR 和 PICO 手部追踪权限。缺少声明或系统不支持相应手部权限时返回 `ENOTSUP`。
+「工程 → 窗口」通过已有的 `ui_list`、`ui_click` 和 `ui_scroll` 操作。每次交互后重新枚举控件，遵守本渠道授权。通过 `state` 或 `status` 的 `windowDefaults` 查询下次启动设置。平面工程运行时，`viewport.windowRequest` 是当前请求，`statusBarVisible`、`navigationBarVisible` 和尺寸反映实际状态。用 `sdk_search`、`sdk_read` 查看 `studio_window.hpp` 的能力和异步结果。窗口设置无需签名权限。常用勾选项和自定义声明共用根目录的 [apk-manifest.json](APK-EXPORT.md#工程清单)。`spatialActivity` 指向唯一的 Spatial 容器类，VR 和 Spatial 的组件配置仅在相应组件被打包时生效。可按原有工程读写权限修改和核对，用户在签名后选择「预览清单」可查最终结果。只声明用户需要的权限，签名、安装确认和系统授权均由用户操作。独立 APK 的 VR 交互由工程负责。独立应用不继承 Studio 的授权。`studio_permissions.hpp` 可查询相机、麦克风、Android XR 和 PICO 手部追踪权限。缺少声明或系统不支持相应手部权限时返回 `ENOTSUP`。
 
 从空白工程适配屏幕时，可用 `sdk_search` 在 `studio_input.hpp` 查 `window_info(` 和 `poll_motion(`，再用 `sdk_read` 读取附近声明。参见[窗口与多指输入](../README.md#窗口与多指输入)。现有 AI 点击和拖动仍按视口 0 到 1000 定位，C++ 事件使用渲染区像素。输入监听只在当前运行的视口内生效。
 

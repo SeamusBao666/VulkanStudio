@@ -13,7 +13,7 @@
     <string name="manifest_pico_hand">Hand tracking (PICO)</string>
     <string name="apk_camera">Camera</string>
     <string name="apk_microphone">Microphone</string>
-    <string name="manifest_custom">Custom manifest · apk-manifest.json\nTap an entry to edit or delete it. Apply now or when signing.</string>
+    <string name="manifest_custom">VR and Spatial entries are included only when used. Preview the manifest after signing.\nCustom manifest · apk-manifest.json\nTap an entry to edit or delete it. Apply now or when signing.</string>
     <string name="manifest_add">+ Add manifest entry</string>
     <string name="manifest_uses">Requested permission · uses-permission</string>
     <string name="manifest_guard">Caller restriction · android:permission</string>
@@ -21,7 +21,9 @@
     <string name="manifest_application">Application</string>
     <string name="manifest_main">Main · ProgramActivity</string>
     <string name="manifest_vr">VR · XrRunActivity</string>
-    <string name="manifest_spatial">Both Spatial containers</string>
+    <string name="manifest_spatial">Spatial · SpatialContainerActivity</string>
+    <string name="manifest_preview">Preview manifest</string>
+    <string name="manifest_skipped">Unused in this APK, kept in project: %1$s</string>
     <string name="manifest_apply">Apply manifest to project</string>
     <string name="manifest_saved">Updated apk-manifest.json in the project</string>
     <string name="manifest_key">Name, e.g. pvr.app.type</string>
@@ -522,7 +524,7 @@
     <string name="ui_no_pico_spatial_runtime_skipping_spatial">No PICO Spatial runtime. Skipping spatial containers.</string>
     <string name="ui_build_succeeded_vr_callbacks_only_run">Build succeeded. VR callbacks only. Run on an OpenXR headset.</string>
     <string name="ui_graphics_spatial_or_vr_entry_point">Graphics, Spatial or VR entry point detected</string>
-    <string name="ui_graphics_and_spatial_processes_can_access">Graphics and Spatial processes can access app files and the network. Only run trusted code.</string>
+    <string name="ui_graphics_and_spatial_processes_can_access">The shared graphics and Spatial process can access app files and the network. Only run trusted code.</string>
     <string name="ui_vulkan_view">Vulkan view</string>
     <string name="ui_cannot_start_process">Cannot start process</string>
     <string name="ui_running_status">Running</string>

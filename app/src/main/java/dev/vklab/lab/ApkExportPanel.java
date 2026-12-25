@@ -205,7 +205,11 @@ final class ApkExportPanel {
         if(progress!=null)progress.dismiss();
         var labels=new ArrayList<>(List.of(host.getString(R.string.apk_local),host.getString(R.string.apk_replace)));
         if(!BuildConfig.PLAY)labels.add(host.getString(R.string.apk_install));
-        progress=new AlertDialog.Builder(host).setTitle(host.getString(R.string.apk_ready,pending.getName()))
+        var skipped=compiler==null?List.<String>of():compiler.skippedScopes();
+        String note=skipped.isEmpty()?"":host.getString(R.string.manifest_skipped,String.join(", ",skipped));
+        String title=host.getString(R.string.apk_ready,pending.getName());
+        progress=new AlertDialog.Builder(host).setTitle(note.isEmpty()?title:title+"\n"+note)
+            .setNeutralButton(R.string.manifest_preview,(d,i)->preview(note))
             .setItems(labels.toArray(new String[0]),(d,i)->{
                 if(cancelled||progress!=d||!host.foreground())return;
                 progress=null;
@@ -214,6 +218,34 @@ final class ApkExportPanel {
                 else installOptions();
             }).setNegativeButton(android.R.string.cancel,(d,i)->done(null))
             .setOnCancelListener(d->done(null)).show();
+    }
+    private void preview(String note){
+        File apk=pending;
+        working(host.getString(R.string.manifest_preview));
+        new Thread(()->{
+            try{
+                String xml=ApkManifest.preview(host,apk);
+                host.runOnUiThread(()->{
+                    busy=false;
+                    if(cancelled||host.isDestroyed()||host.isFinishing()){done(null);return;}
+                    progress.dismiss();
+                    var scroll=formScroll(host);
+                    var text=new TextView(host);
+                    int pad=Math.round(16*host.getResources().getDisplayMetrics().density);
+                    text.setPadding(pad,pad,pad,pad);
+                    text.setId(android.R.id.text1);
+                    text.setTypeface(android.graphics.Typeface.MONOSPACE);
+                    text.setTextSize(13);
+                    text.setTextIsSelectable(true);
+                    text.setTextDirection(View.TEXT_DIRECTION_LTR);
+                    text.setText(note.isEmpty()?xml:note+"\n\n"+xml);
+                    scroll.addView(text);
+                    progress=new AlertDialog.Builder(host).setTitle("AndroidManifest.xml").setView(scroll)
+                            .setPositiveButton(android.R.string.ok,(d,i)->ready())
+                            .setOnCancelListener(d->ready()).show();
+                });
+            }catch(Exception e){host.runOnUiThread(()->retry(e));}
+        },"Studio-APK-preview").start();
     }
     private void pick(int request){
         boolean replacing=request==REPLACE||request==KEEP_REPLACE;

@@ -752,7 +752,7 @@ public final class StudioAiChecks extends Instrumentation {
                 var standalone=new Project("Unsupported","cpp",Map.of("main.cpp","#include <studio_spatial.hpp>\nextern \"C\" int studio_spatial_main(const StudioSpatialContext*){return 7;}")).check();
                 runOnMainSync(()->runner.start(standalone,"",results::offer));
                 awaitUi(()->!runner.active(),"skip unsupported standalone");
-                check(results.remove().optInt("exitCode",-1)==0&&ui.console.getText().toString().contains("已跳过空间容器"),"skip");
+                check(results.remove().optInt("exitCode",-1)==0&&ui.console.getText().toString().contains(a.getString(R.string.ui_no_pico_spatial_runtime_skipping_spatial)),ui.console.getText().toString());
             }else check(ui.spatialAvailable,"no spatial runtime");
             if(mixed){
                 Project p=Project.sample(ctx,"ondevice/touch","Mixed");
@@ -805,6 +805,10 @@ public final class StudioAiChecks extends Instrumentation {
                 awaitUi(()->runner.running()||!runner.active(),"VR load");
                 check(runner.running(),ui.console.getText().toString());
                 runOnMainSync(runner::enterXr);
+            }else if(fallback&&!ctx.getPackageName().equals("dev.vklab.lab.spatial")){
+                // The normal app must not replace the editor draft for this runtime probe.
+                var ring=new Project("Fallback","cpp",Map.of("main.cpp",source)).check();
+                runOnMainSync(()->runner.start(ring,"",results::offer));
             }else{
                 check(ctx.getPackageName().equals("dev.vklab.lab.spatial"),"preview only");
                 Project hello=Project.sample(ctx,"ondevice/hello","Hello ECS");
@@ -836,7 +840,7 @@ public final class StudioAiChecks extends Instrumentation {
             if(fallback){
                 check(!runner.active()&&results.remove().optInt("exitCode",-1)==0&&log.contains("Spatial unavailable")&&log.contains("isolated uid="),log);
             }else{
-                check(runner.running()&&log.contains("ECS ring presented")&&log.contains(mixed||vr?"graphics uid=":"spatial uid="),log);
+                check(runner.running()&&log.contains("ECS ring presented")&&log.contains("graphics uid="),log);
                 if(mixed)check(log.contains("Vulkan frame 90")&&log.contains("vkQueuePresentKHR=0"),log);
                 if(vr)check(log.contains("OpenXR extensions="),log);
                 Thread.sleep(3400);
@@ -1158,7 +1162,7 @@ public final class StudioAiChecks extends Instrumentation {
                 awaitUi(()->!runner.active(),"loader probe complete");
                 String log=ui.console.getText().toString();
                 Bundle progress=new Bundle();progress.putString("loaderProbe",log);sendStatus(1,progress);
-                check(log.contains("returned 0, pending JNI exception=0")&&results.element().optInt("exitCode",-1)==0,log);
+                check(log.contains("graphics uid=")&&log.contains("returned 0, pending JNI exception=0")&&results.element().optInt("exitCode",-1)==0,log);
                 return;
             }
             if(!independent)runOnMainSync(()->original[0]=a.current().copy());
@@ -1256,7 +1260,7 @@ public final class StudioAiChecks extends Instrumentation {
         }
         var info=ctx.getPackageManager().getActivityInfo(new ComponentName(ctx,SpatialContainerActivity.class),
                 android.content.pm.PackageManager.GET_META_DATA);
-        check(!info.exported&&info.processName.equals(ctx.getPackageName()+":spatial")&&
+        check(!info.exported&&info.processName.equals(ctx.getPackageName()+":graphics")&&
                 "2d".equals(info.metaData.getString("pvr.app.type")),"spatial host declaration");
         if(mode.equals("spatial-sdk")){
             var console=new Project("Includes","cpp",Map.of("main.cpp","""
@@ -1305,7 +1309,7 @@ public final class StudioAiChecks extends Instrumentation {
             awaitUi(()->!runner.active()||(!close&&ui.console.getText().toString().contains("Spatial presenting "+expected)),"Spatial run");
             String log=ui.console.getText().toString();
             android.util.Log.i("QA",log);
-            check(log.contains("LLD exit=0")&&log.contains("spatial uid="),log);
+            check(log.contains("LLD exit=0")&&log.contains("graphics uid="),log);
             check(log.contains("Spatial requested Stage Rhea")==mode.equals("spatial"),log);
             if(close){
                 check(log.contains("Rhea survived")&&results.element().optInt("exitCode",-1)==0,log);

@@ -37,7 +37,7 @@ final class ApkManifest {
             return switch(name){
                 case "dev.vklab.lab.ProgramActivity" -> MAIN;
                 case "dev.vklab.lab.XrRunActivity" -> VR;
-                case "dev.vklab.lab.SpatialContainerActivity","dev.vklab.lab.SpatialContainerActivity$Graphics" -> SPATIAL;
+                case "dev.vklab.lab.SpatialContainerActivity" -> SPATIAL;
                 default -> throw problem("activity "+name);
             };
         }
@@ -164,9 +164,8 @@ final class ApkManifest {
         }
         return text+"\n";
     }
-    // Check Android's interpretation of the signed artifact, including inherited access restrictions.
+    // Unused scope settings stay in the project. They never enable a component.
     boolean includes(Scope scope,Runtime runtime){
-        if(guards.containsKey(scope)||!metadata.get(scope).isEmpty())return true;
         return switch(scope){case VR -> runtime.xr;case SPATIAL -> runtime.spatial;default -> true;};
     }
     Set<String> requested(Runtime runtime){
@@ -175,6 +174,42 @@ final class ApkManifest {
         result.addAll(permissions);
         return result;
     }
+    List<String> omitted(Runtime runtime){
+        var skipped=new ArrayList<String>();
+        for(var scope:Scope.values())
+            if(!includes(scope,runtime)&&(guards.containsKey(scope)||!metadata.get(scope).isEmpty()))
+                skipped.add(scope.field);
+        return skipped;
+    }
+    // Read the signed archive with Android's own binary XML parser. No app code is loaded.
+    static String preview(android.content.Context context,File apk)throws Exception{
+        var pm=context.getPackageManager();
+        var info=pm.getPackageArchiveInfo(apk.getAbsolutePath(),0);
+        if(info==null)throw problem("AndroidManifest.xml");
+        var app=info.applicationInfo;
+        app.publicSourceDir=app.sourceDir=apk.getAbsolutePath();
+        var assets=pm.getResourcesForApplication(app).getAssets();
+        var text=new StringWriter();
+        var out=android.util.Xml.newSerializer();
+        out.setOutput(text);
+        out.setFeature("http://xmlpull.org/v1/doc/features.html#indent-output",true);
+        out.startDocument("UTF-8",null);
+        out.setPrefix("android","http://schemas.android.com/apk/res/android");
+        try(var xml=assets.openXmlResourceParser("AndroidManifest.xml")){
+            for(int e=xml.next();e!=xml.END_DOCUMENT;e=xml.next()){
+                if(e==xml.START_TAG){
+                    if(xml.getDepth()==1&&!info.packageName.equals(xml.getAttributeValue(null,"package")))
+                        throw problem("package");
+                    out.startTag(null,xml.getName());
+                    for(int i=0;i<xml.getAttributeCount();i++)
+                        out.attribute(xml.getAttributeNamespace(i),xml.getAttributeName(i),xml.getAttributeValue(i));
+                }else if(e==xml.END_TAG)out.endTag(null,xml.getName());
+            }
+        }
+        out.endDocument();
+        return text.toString();
+    }
+    // Check Android's interpretation of the signed artifact, including inherited access restrictions.
     void verify(PackageInfo info,Runtime runtime)throws IOException{
         var actual=info.requestedPermissions==null?Set.of():new HashSet<>(Arrays.asList(info.requestedPermissions));
         if(!requested(runtime).equals(actual))
@@ -187,7 +222,7 @@ final class ApkManifest {
             counts.merge(scope,1,Integer::sum);
         }
         for(var scope:List.of(Scope.MAIN,Scope.VR,Scope.SPATIAL)){
-            int expected=includes(scope,runtime)?(scope==Scope.SPATIAL?2:1):0;
+            int expected=includes(scope,runtime)?1:0;
             if(counts.getOrDefault(scope,0)!=expected)throw problem("activities · "+scope.field);
         }
     }

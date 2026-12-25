@@ -35,7 +35,7 @@ else:
 HOST = "127.0.0.1"
 # The standalone stdio adapter also works with older hosts. test_agent checks
 # this public description against the one shipped by the Android app.
-ENVIRONMENT = "Android 空白 C++17、Vulkan、OpenXR、PICO Spatial 可按需组合。SDK 头文件 studio_input.hpp window_info() poll_motion() viewport，studio_window.hpp。TinyGLTF<tiny_gltf_v3.h> glTF/GLB。studio_files.hpp open_fd，文件输入输出，手动授权 pick_file 另存 save_file。AI 运行 input 为空。MediaMuxer。studio_permissions.hpp 仅手动申请。编译先存工程。apk-manifest.json 仅导出，手动签名。"
+ENVIRONMENT = "Android 空白 C++17、Vulkan、OpenXR、PICO Spatial 可按需组合。SDK 头文件 studio_input.hpp window_info() poll_motion() viewport，studio_window.hpp。TinyGLTF<tiny_gltf_v3.h> glTF/GLB。studio_files.hpp open_fd，文件输入输出，手动授权 pick_file 另存 save_file。AI 运行 input 为空。MediaMuxer。studio_permissions.hpp 仅手动申请。编译先存工程。apk-manifest.json 仅导出，手动签名后可预览。"
 MAX_INPUT, MAX_OUTPUT = 2 << 20, 16 << 20
 MAX_CODE, MAX_SHADER, MAX_FILES = 256 << 10, 16 << 10, 32
 CODE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*[.](?:cpp|cc|cxx|hpp|hh|h)")
@@ -725,7 +725,7 @@ def serve_mcp(call, stdin, stdout, catalog=None, pairing=None):
                 send(ident, {"protocolVersion": requested if requested in VERSIONS else VERSIONS[0],
                              "capabilities": {"tools": {"listChanged": False}},
                              "serverInfo": {"name": "studio-lab", "version": "1.0.0"},
-                             "instructions": ENVIRONMENT + "\n" + ("inspect 查 actions、schema、request，operate 执行操作。工程 .agents/skills/<name>/SKILL.md 只读参考，inspect skills/skill 需用户开放，不授予工具权限。"
+                             "instructions": ENVIRONMENT + "\n" + ("inspect 查 actions、schema、request，operate 执行。工程 .agents/skills/<name>/SKILL.md 只读参考，inspect skills/skill 需用户开放，不授权。"
                                               if catalog else "request 提供用户需求与当前版本的开发参考。")})
             elif not ready:
                 send(ident, code=-32002, message="Not initialized")

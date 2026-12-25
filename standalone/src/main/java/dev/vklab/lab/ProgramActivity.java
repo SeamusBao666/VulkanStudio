@@ -65,16 +65,12 @@ public final class ProgramActivity extends Activity implements ServiceConnection
         setContentView(root);
         program=new File(getApplicationInfo().nativeLibraryDir,"libstudio_user.so");
         try{
-            var entries=ElfEntry.read(program);
-            window=entries.contains(ElfEntry.Entry.WINDOW);
-            boolean callbacks=entries.contains(ElfEntry.Entry.VR)||entries.contains(ElfEntry.Entry.LEGACY_XR);
-            boolean standalone=!window&&!entries.contains(ElfEntry.Entry.CONSOLE);
-            boolean spatialOnly=standalone&&entries.contains(ElfEntry.Entry.SPATIAL);
-            spatial=(spatialOnly||entries.contains(ElfEntry.Entry.SPATIAL_CONTEXT))&&SpatialContainerActivity.available(this);
-            eventsOnly=standalone&&callbacks&&!spatialOnly;
-            xr=(eventsOnly||((window||spatial)&&(callbacks||entries.contains(ElfEntry.Entry.VR_CONTEXT))))
-                    &&XrRunActivity.available(this);
-            if(spatialOnly&&!spatial){console.setText(R.string.spatial_missing);return;}
+            var launch=ElfEntry.launch(ElfEntry.read(program),SpatialContainerActivity.available(this));
+            window=launch.window();
+            spatial=launch.spatial();
+            eventsOnly=launch.eventsOnly();
+            xr=launch.events()&&XrRunActivity.available(this);
+            if(launch.spatialOnly()&&!spatial){console.setText(R.string.spatial_missing);return;}
             if(eventsOnly&&!xr){console.setText(R.string.xr_missing);return;}
             if(window){
                 try(var input=getAssets().open(WindowSettings.ASSET)){

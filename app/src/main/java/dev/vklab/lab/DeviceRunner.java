@@ -571,30 +571,25 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                     ui.note(text, text.contains("error:") ? RED : MUTED,"C");
                 }));
                 var entries=ElfEntry.read(elf);
-                boolean window=entries.contains(ElfEntry.Entry.WINDOW);
-                boolean callbacks=entries.contains(ElfEntry.Entry.VR)||entries.contains(ElfEntry.Entry.LEGACY_XR);
-                // A secondary entry never selects the service for an existing main.
-                // A linked spatial_context() request opts in independently of entry.
-                boolean standalone=!window&&!entries.contains(ElfEntry.Entry.CONSOLE);
-                boolean spatialOnly=standalone&&entries.contains(ElfEntry.Entry.SPATIAL);
-                boolean eventOnly=standalone&&callbacks&&!spatialOnly;
                 main.post(() -> {
                     if (current != this) return;
                     program = elf;
-                    spatial=ui.spatialAvailable&&(spatialOnly||entries.contains(ElfEntry.Entry.SPATIAL_CONTEXT));
-                    eventsOnly=eventOnly;
+                    var launch=ElfEntry.launch(entries,ui.spatialAvailable);
+                    boolean window=launch.window();
+                    spatial=launch.spatial();
+                    eventsOnly=launch.eventsOnly();
                     compiled = SystemClock.elapsedRealtime();
-                    if(spatialOnly&&!spatial){
+                    if(launch.spatialOnly()&&!spatial){
                         ui.note(host.getString(R.string.ui_no_pico_spatial_runtime_skipping_spatial),MUTED);
                         finish(0,null);
                         return;
                     }
-                    if(eventOnly&&!ui.xrAvailable){
+                    if(eventsOnly&&!ui.xrAvailable){
                         finish(126,host.getString(R.string.ui_build_succeeded_vr_callbacks_only_run));
                         return;
                     }
-                    events=eventOnly||(window||spatial)&&(callbacks||entries.contains(ElfEntry.Entry.VR_CONTEXT));
-                    if ((window && !graphics) || (eventOnly && !p.vr() && !graphics) || (spatial && !p.spatial())) {
+                    events=launch.events();
+                    if ((window && !graphics) || (eventsOnly && !p.vr() && !graphics) || (spatial && !p.spatial())) {
                         permission = StudioControls.dialog(host,StudioControls.RISK).setTitle(host.getString(R.string.ui_graphics_spatial_or_vr_entry_point))
                             .setMessage(host.getString(R.string.ui_graphics_and_spatial_processes_can_access)+"\n"+host.getString(R.string.permission_scope))
                             .setNegativeButton(host.getString(R.string.ui_cancel),(d,i)->finish(130,null))

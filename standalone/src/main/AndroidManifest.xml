@@ -26,13 +26,7 @@
         </activity>
         <service android:name="dev.vklab.lab.NativeRunService" android:exported="false" android:isolatedProcess="true"/>
         <service android:name="dev.vklab.lab.NativeRunService$Graphics" android:exported="false" android:process=":graphics"/>
-        <service android:name="dev.vklab.lab.NativeRunService$Spatial" android:exported="false" android:process=":spatial"/>
-        <activity android:name="dev.vklab.lab.SpatialContainerActivity" android:exported="false" android:process=":spatial"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar"
-            android:configChanges="locale|layoutDirection|screenSize|screenLayout|orientation|keyboardHidden|keyboard|navigation|uiMode|density">
-            <meta-data android:name="pvr.app.type" android:value="2d"/>
-        </activity>
-        <activity android:name="dev.vklab.lab.SpatialContainerActivity$Graphics" android:exported="false" android:process=":graphics"
+        <activity android:name="dev.vklab.lab.SpatialContainerActivity" android:exported="false" android:process=":graphics"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:configChanges="locale|layoutDirection|screenSize|screenLayout|orientation|keyboardHidden|keyboard|navigation|uiMode|density">
             <meta-data android:name="pvr.app.type" android:value="2d"/>

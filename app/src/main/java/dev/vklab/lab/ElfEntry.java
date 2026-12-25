@@ -14,6 +14,19 @@ import java.nio.charset.StandardCharsets;
  */
 final class ElfEntry {
     enum Entry { WINDOW, SPATIAL, SPATIAL_CONTEXT, VR, VR_CONTEXT, LEGACY_XR, CONSOLE }
+    // Entry selection is identical in Studio and in standalone APKs. A context
+    // request is independent of the entry point. An unused header grants nothing.
+    record Launch(boolean window,boolean spatialOnly,boolean spatial,boolean eventsOnly,boolean events){}
+    static Launch launch(java.util.Set<Entry> entries,boolean spatialAvailable){
+        boolean window=entries.contains(Entry.WINDOW);
+        boolean standalone=!window&&!entries.contains(Entry.CONSOLE);
+        boolean spatialOnly=standalone&&entries.contains(Entry.SPATIAL);
+        boolean spatial=spatialAvailable&&(spatialOnly||entries.contains(Entry.SPATIAL_CONTEXT));
+        boolean callbacks=entries.contains(Entry.VR)||entries.contains(Entry.LEGACY_XR);
+        boolean eventsOnly=standalone&&callbacks&&!spatialOnly;
+        boolean events=eventsOnly||(window||spatial)&&(callbacks||entries.contains(Entry.VR_CONTEXT));
+        return new Launch(window,spatialOnly,spatial,eventsOnly,events);
+    }
     static java.util.EnumSet<Entry> read(File file)throws IOException{
         return read(file,null);
     }

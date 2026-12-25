@@ -47,13 +47,7 @@
             android:foregroundServiceType="dataSync" android:stopWithTask="false"/>
         <service android:name=".NativeRunService" android:exported="false" android:isolatedProcess="true"/>
         <service android:name=".NativeRunService$Graphics" android:exported="false" android:process=":graphics"/>
-        <service android:name=".NativeRunService$Spatial" android:exported="false" android:process=":spatial"/>
-        <activity android:name=".SpatialContainerActivity" android:exported="false" android:process=":spatial"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar"
-            android:configChanges="locale|layoutDirection|screenSize|screenLayout|orientation|keyboardHidden|keyboard|navigation|uiMode|density">
-            <meta-data android:name="pvr.app.type" android:value="2d"/>
-        </activity>
-        <activity android:name=".SpatialContainerActivity$Graphics" android:exported="false" android:process=":graphics"
+        <activity android:name=".SpatialContainerActivity" android:exported="false" android:process=":graphics"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:configChanges="locale|layoutDirection|screenSize|screenLayout|orientation|keyboardHidden|keyboard|navigation|uiMode|density">
             <meta-data android:name="pvr.app.type" android:value="2d"/>

@@ -197,8 +197,24 @@ final class DeliveryChecks {
             test.awaitUi(a::hasWindowFocus,"foreground");
             editorSaves(test,a);
             test.runOnMainSync(()->panel.offer(apk.toFile(),"dev.example.blank",List.of(abi)));
+            var first=(AlertDialog)field(panel,"progress");
+            check(first!=null,"APK dialog missing");
+            test.runOnMainSync(()->first.getButton(AlertDialog.BUTTON_NEUTRAL).performClick());
+            var progressField=ApkExportPanel.class.getDeclaredField("progress");
+            progressField.setAccessible(true);
+            test.awaitUi(()->{
+                try{
+                    var current=(AlertDialog)progressField.get(panel);
+                    if(current==null||current==first||!current.isShowing())return false;
+                    TextView text=current.findViewById(android.R.id.text1);
+                    return text!=null&&text.getText().toString().contains("dev.example.blank");
+                }catch(IllegalAccessException e){throw new AssertionError(e);}
+            },"signed manifest preview");
+            var preview=(AlertDialog)field(panel,"progress");
+            test.runOnMainSync(preview::cancel);
+            test.waitForIdleSync();
             var dialog=(AlertDialog)field(panel,"progress");
-            check(dialog!=null,"APK dialog missing");
+            check(dialog!=null&&dialog!=preview&&dialog.getListView()!=null&&field(panel,"pending").equals(apk.toFile()),"preview lost APK");
             test.awaitUi(()->dialog.getListView().getChildCount()==3,"APK choices");
             test.runOnMainSync(()->{
                 ListView list=dialog.getListView();

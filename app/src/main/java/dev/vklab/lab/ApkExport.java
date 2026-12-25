@@ -96,6 +96,9 @@ final class ApkExport {
         throw new IOException(context.getString(R.string.apk_missing_abi,abi));
     }
 
+    private List<String> skipped=List.of();
+    List<String> skippedScopes(){return skipped;}
+
     File build(Project project,Options options,Consumer<String> log)throws Exception{
         var manifest=ApkManifest.from(project);
         var runtime=new ApkManifest.Runtime();
@@ -192,6 +195,7 @@ final class ApkExport {
         if(info==null||!options.id().equals(info.packageName)||!options.version().equals(info.versionName)
                 ||info.getLongVersionCode()!=options.code())throw new IOException("Invalid APK metadata");
         manifest.verify(info,runtime);
+        skipped=manifest.omitted(runtime);
         check();
         return output;
     }

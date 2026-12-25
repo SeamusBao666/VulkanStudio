@@ -13,7 +13,7 @@
     <string name="manifest_pico_hand">手部追踪（PICO）</string>
     <string name="apk_camera">相机</string>
     <string name="apk_microphone">麦克风</string>
-    <string name="manifest_custom">自定义清单 · apk-manifest.json\n点已有条目编辑或删除。保存到工程或编译签名时应用。</string>
+    <string name="manifest_custom">VR 和 Spatial 仅在程序用到时打包。签名后可预览实际清单。\n自定义清单 · apk-manifest.json\n点已有条目编辑或删除。保存到工程或编译签名时应用。</string>
     <string name="manifest_add">＋ 添加清单条目</string>
     <string name="manifest_uses">请求权限 · uses-permission</string>
     <string name="manifest_guard">调用限制 · android:permission</string>
@@ -21,7 +21,9 @@
     <string name="manifest_application">应用 · application</string>
     <string name="manifest_main">主窗口 · ProgramActivity</string>
     <string name="manifest_vr">VR · XrRunActivity</string>
-    <string name="manifest_spatial">两个 Spatial 容器</string>
+    <string name="manifest_spatial">Spatial · SpatialContainerActivity</string>
+    <string name="manifest_preview">预览清单</string>
+    <string name="manifest_skipped">本包未使用，配置保留在工程中：%1$s</string>
     <string name="manifest_apply">将清单应用到工程</string>
     <string name="manifest_saved">已更新工程中的 apk-manifest.json</string>
     <string name="manifest_key">名称，例如 pvr.app.type</string>
@@ -519,7 +521,7 @@
     <string name="ui_no_pico_spatial_runtime_skipping_spatial">此设备没有可用的 PICO Spatial 运行时，已跳过空间容器。</string>
     <string name="ui_build_succeeded_vr_callbacks_only_run">编译成功。此工程仅提供 VR 回调，请在支持 OpenXR 的头显上运行。</string>
     <string name="ui_graphics_spatial_or_vr_entry_point">发现图形、空间或 VR 入口</string>
-    <string name="ui_graphics_and_spatial_processes_can_access">图形或空间进程拥有本应用的文件和网络权限。仅继续运行你信任的代码。</string>
+    <string name="ui_graphics_and_spatial_processes_can_access">图形和空间程序共用的运行进程拥有本应用的文件和网络权限。仅继续运行你信任的代码。</string>
     <string name="ui_vulkan_view">Vulkan 画面</string>
     <string name="ui_cannot_start_process">无法启动运行进程</string>
     <string name="ui_running_status">运行中</string>

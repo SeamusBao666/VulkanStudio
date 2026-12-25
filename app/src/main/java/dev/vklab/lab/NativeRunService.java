@@ -22,14 +22,13 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * One run per service process. Graphics and Spatial are explicit same-UID opt-ins. The controller must bind with a
+ * One run per service process. The graphics process also hosts windowless Spatial runs. The controller must bind with a
  * fresh instance name, observe Binder death and unbind on all terminal paths.
  * RUN carries "elf" (read-only PFD), optionally "surface". The foreground binding owns the run lifetime.
  * replyTo receives OUTPUT (arg1 1/2), ERROR ("text"), then EXIT (arg1 status).
  */
 public class NativeRunService extends Service {
     public static final class Graphics extends NativeRunService {}
-    public static final class Spatial extends NativeRunService {}
 
     /** One pending or connected registration. Both hosts bound the wait with a startup timeout. */
     static final class Binding {
@@ -41,8 +40,7 @@ public class NativeRunService extends Service {
             int flags=Context.BIND_AUTO_CREATE;
             boolean accepted;
             if(graphics||spatial){
-                var service=graphics?Graphics.class:Spatial.class;
-                accepted=host.bindService(new Intent(host,service),flags,host.getMainExecutor(),connection);
+                accepted=host.bindService(new Intent(host,Graphics.class),flags,host.getMainExecutor(),connection);
             }else{
                 accepted=host.bindIsolatedService(new Intent(host,NativeRunService.class),flags,
                         "run"+id.replace("-",""),host.getMainExecutor(),connection);
@@ -65,9 +63,9 @@ public class NativeRunService extends Service {
     }
 
     private boolean allowedProcess() {
-        if (this instanceof Graphics || this instanceof Spatial) {
+        if (this instanceof Graphics) {
             return !Process.isIsolated() && android.app.Application.getProcessName()
-                    .equals(getPackageName() + (this instanceof Spatial ? ":spatial" : ":graphics"));
+                    .equals(getPackageName() + ":graphics");
         }
         return Process.isIsolated();
     }
@@ -125,7 +123,7 @@ public class NativeRunService extends Service {
         }
     }
     private void started(){
-        String process=Process.isIsolated()?"isolated":this instanceof Spatial?"spatial":"graphics";
+        String process=Process.isIsolated()?"isolated":"graphics";
         post(STARTED,Process.myPid(),process+" uid="+Process.myUid()+" pid="+Process.myPid());
     }
     private static native void setTargetFps(int fps);
@@ -262,7 +260,7 @@ public class NativeRunService extends Service {
                 windowState=data.getInt("windowState");
                 resizeWindow(data.getIntArray("viewport"),false);
             }
-            if(this instanceof Graphics || this instanceof Spatial){
+            if(this instanceof Graphics){
                 runId=data.getString("runId");
                 setVrWindowState(data.getInt("vrState"));
                 spatial=data.getBoolean("spatial");
@@ -293,7 +291,7 @@ public class NativeRunService extends Service {
                 ParcelFileDescriptor[] err = ParcelFileDescriptor.createPipe();
                 try (ParcelFileDescriptor errWriter = err[1]) {
                     stderr = pump(err[0], 2);
-                    Class<?> activity=!spatial?null:this instanceof Spatial?SpatialContainerActivity.class:SpatialContainerActivity.Graphics.class;
+                    Class<?> activity=spatial?SpatialContainerActivity.class:null;
                     status = runLibrary(program.getFd(), assets==null?-1:assets.getFd(), surface, outWriter.getFd(), errWriter.getFd(), input, eventsOnly, activity);
                 }
             }

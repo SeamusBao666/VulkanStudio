@@ -9,9 +9,7 @@ import java.util.ArrayDeque;
 import java.util.HashSet;
 
 /** One transparent Android host per dynamically created PICO AppForm. */
-public class SpatialContainerActivity extends Activity {
-    // An AppForm must live in the same process as its owning SDK session.
-    public static final class Graphics extends SpatialContainerActivity {}
+public final class SpatialContainerActivity extends Activity {
 
     static boolean available(Context context) {
         try {

@@ -67,7 +67,7 @@ final class LinkChecks {
         test.uiScreen("functions-page");
         test.press("复制接口说明");
         var list=invoke("listFiles",null,true,true);
-        test.removeRunTask(a,SpatialContainerActivity.Graphics.class);
+        test.removeRunTask(a,SpatialContainerActivity.class);
         check(invoke("state",null,false).has("active"),"grouped state");
         check(invoke("diagnostics",null,false).has("log"),"grouped diagnostics");
         check(list.getJSONArray("paths").toString().contains("main.cpp"),"list");
@@ -633,8 +633,7 @@ final class LinkChecks {
                 var runner=(DeviceRunner)field(a,"deviceRunner");
                 call("operate",Protocol.obj("action","run"),false);
                 test.awaitUi(()->runner.running()&&runner.hasFrame(),"MCP Vulkan preview");
-                for(var root:java.util.List.of(SpatialContainerActivity.Graphics.class,
-                        SpatialContainerActivity.class,XrRunActivity.class)){
+                for(var root:java.util.List.of(SpatialContainerActivity.class,XrRunActivity.class)){
                     test.removeRunTask(a,root);
                     lifecycle("ready",true,true);
                     call("operate",Protocol.obj("action","state"),false);

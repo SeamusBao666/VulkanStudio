@@ -1,6 +1,6 @@
 # 离线导出独立 APK（实验）
 
-在「工程」的当前工程卡片点击「APK」。填写应用名、包名、版本名和正整数版本号，使用应用名首字符生成图标，或选择工程内的 PNG / JPEG。选择本机已有签名密钥，或填写新密钥的名称。点击「编译并签名」后先保存整个当前工程。构建和验签成功后再选去向。
+在「工程」的当前工程卡片点击「APK」。填写应用名、包名、版本名和正整数版本号，使用应用名首字符生成图标，或选择工程内的 PNG / JPEG。选择本机已有签名密钥，或填写新密钥的名称。点击「编译并签名」后先保存整个当前工程。构建和验签成功后再选去向。点「预览清单」可以直接查看签名 APK 的 `AndroidManifest.xml`，返回后仍可保存或安装。预览使用 Android 解析的属性值，部分资源及枚举显示为数值。
 
 | 选项 | 操作 |
 | --- | --- |
@@ -68,10 +68,10 @@
 ```
 
 - `permissions` 对应清单根节点的 [uses-permission](https://developer.android.com/guide/topics/manifest/uses-permission-element)。可以填 Android 或厂商权限名。新增声明不会自动提供 C++ 封装或代办运行时授权。隔离控制台仍使用独立身份。
-- `application`、`activity`、`vrActivity`、`spatialActivity` 分别对应应用、ProgramActivity、XrRunActivity 和两个 Spatial 容器。每个对象可含 [metaData](https://developer.android.com/guide/topics/manifest/meta-data-element) 键值表，支持字符串、布尔、32 位有符号整数及有限单精度浮点数。同名键可以在不同作用域取不同值。字符串 `"001"` 保持字符串类型。
+- `application`、`activity`、`vrActivity`、`spatialActivity` 分别对应应用、ProgramActivity、XrRunActivity 和 SpatialContainerActivity。每个对象可含 [metaData](https://developer.android.com/guide/topics/manifest/meta-data-element) 键值表，支持字符串、布尔、32 位有符号整数及有限单精度浮点数。同名键可以在不同作用域取不同值。字符串 `"001"` 保持字符串类型。
 - 各对象的 `permission` 是**限制调用方**的单个权限名。[应用级限制](https://developer.android.com/guide/topics/manifest/application-element) 会被组件继承，[Activity 级限制](https://developer.android.com/guide/topics/manifest/activity-element) 可单独覆盖。若桌面不持有所需权限，可能无法启动应用。一般开发时留空即可。
 - 只接受上述结构，拒绝重复项、未知属性和嵌套数据值，不合并原始 XML。文件上限 64 KiB，权限和元数据合计至多 256 项。签名后使用系统包管理器核对权限、调用限制、作用域和值类型。
-- 导出时按各架构最终链接的入口和依赖决定所需的运行时声明。普通空白控制台不请求 OpenXR 权限。VR 窗口保留 `org.khronos.openxr.intent.category.IMMERSIVE_HMD`。两个 Spatial 容器保留自身的 `pvr.app.type=2d`，不允许在该作用域重写这个保留键。未使用的 VR 和 Spatial 窗口且无对应自定义配置时省去相关 Activity。
+- 导出时按各架构最终链接的入口和依赖决定所需的运行时声明。普通空白控制台不请求 OpenXR 权限。VR 窗口保留 `org.khronos.openxr.intent.category.IMMERSIVE_HMD`。纯 Spatial 和混合程序共用一个 Spatial 容器类，保留 `pvr.app.type=2d`，不允许在该作用域重写这个保留键。VR 和 Spatial 的元数据或调用限制不会启用相应组件。如果所选架构均未用到该组件，生成的 APK 省去该 Activity，导出页和预览会提示省略的作用域。工程仍保留原配置。根节点显式请求的权限独立生效。
 
 ## 打包边界
 
@@ -117,7 +117,7 @@ foreach ($name in 'blank-1-x86_64','blank-2-x86_64','cube-1-arm64-v8a','cube-2-u
 | ExportPhone，Android 16，x86_64 | 空白 C++ 工程读取 70,001 字节资源的末字节，再通过 stdio 写入、读回 output。两版显示 `asset=93 file=93` 和 `exit=0`。同签升级成功。Vulkan 方块连续两张系统截图角度不同，切到后台返回后继续绘制，退出后服务终止。 |
 | ExportAndroidXR，Android XR Preview API 34，x86_64 | 双架构星环进入 VR，记录到 1,823 次双目提交。返回平面窗口时图形进程不变，再返回后运行服务结束。计数来自工程成功提交后的回调，未做眼图像素验证。 |
 | Android XR Preview API 34，曙光号双架构 APK | 系统合成画面中仅有工程自己的画内 VR 按钮，图标位于右上角。连续两轮画内进入、系统返回后图形进程不变。另两轮在 VR 运行时将平面任务移至模拟副屏，调整到 1050 × 1400，点画内按钮退出，平面进程和图形进程均保留。 |
-| PICO B3110 真机，arm64-v8a，清单扩展前的测试版 | 原包有两条 OpenXR 权限和两个 Spatial 容器的 2D 标签，缺少手部声明。修复版独立测试包读回手部权限，进入 VR 并收到超过 1,400 次双目提交。系统权限对话框由用户处理，未确认实机手部追踪和画内退出。 |
+| PICO B3110 真机，arm64-v8a，清单扩展前的测试版 | 原包有两条 OpenXR 权限和 SpatialContainerActivity的 2D 标签，缺少手部声明。修复版独立测试包读回手部权限，进入 VR 并收到超过 1,400 次双目提交。系统权限对话框由用户处理，未确认实机手部追踪和画内退出。 |
 | Android 16 手机模拟器，编辑器 | 用第二屏保持平面窗口可见，`vr-switch` 检查画内与工具栏交替进出，`vr-panel` 检查摇杆窗口帧率。以测试回调替代真实 OpenXR 会话。另通过 `vr-events`、`vr-playback` 和 `runtime-permissions`。 |
 
 三星 S26（SM-S9420，Android 16，arm64-v8a）冷启动时，系统可能先让绑定调用返回 false，再送达服务连接。独立 APK 和编辑器都会保留这次请求，等待连接回调，启动等待上限为 15 秒。回归测试在真实绑定后模拟这个返回值。真机用原 APK 的原生程序和修复后的运行框架另包验证了冷启动、后台恢复、退出及重开。
