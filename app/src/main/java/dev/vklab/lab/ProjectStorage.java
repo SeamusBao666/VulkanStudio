@@ -95,10 +95,7 @@ final class ProjectStorage {
         return reference(value)?Files.size(object(value,batch)):decode(value).length;
     }
     static long available()throws IOException{
-        long free=root.getParentFile().getUsableSpace();
-        long budget=free-Math.max(64L<<20,free/10);
-        if(budget<=0)throw new IOException("设备存储空间不足");
-        return budget;
+        return RunDocuments.available(root.getParentFile().toPath());
     }
     private static MessageDigest digest(){
         try{return MessageDigest.getInstance("SHA-256");}

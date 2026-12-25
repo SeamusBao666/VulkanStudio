@@ -29,6 +29,21 @@ namespace {
 JavaVM* fileVm = nullptr;
 jobject fileService = nullptr;
 jmethodID fileMethod = nullptr;
+jmethodID windowMethod = nullptr;
+int windowControl(int op, int value) {
+    JNIEnv* env = nullptr;
+    int status = fileVm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
+    if (status == JNI_EDETACHED) {
+        if (fileVm->AttachCurrentThread(&env, nullptr) != JNI_OK) return 0;
+    } else if (status != JNI_OK) return 0;
+    int result = env->CallIntMethod(fileService, windowMethod, op, value);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        result = 0;
+    }
+    if (status == JNI_EDETACHED) fileVm->DetachCurrentThread();
+    return result;
+}
 int64_t fileRequest(int op, const char* path, int flags, char* page) {
     size_t length = strnlen(path, 4096);
     if (length == 4096) return -ENAMETOOLONG;
@@ -601,6 +616,13 @@ Java_dev_vklab_lab_NativeRunService_runLibrary(JNIEnv* env, jobject service, jin
             using BindMotion = void (*)(void (*)(int32_t*, int), int (*)(int32_t*, int));
             auto bindMotion = reinterpret_cast<BindMotion>(dlsym(handle, "studio_bind_motion"));
             if (bindMotion) bindMotion(readViewport, pollMotion);
+            using BindControls = void (*)(decltype(&windowControl));
+            auto controls = reinterpret_cast<BindControls>(dlsym(handle, "studio_bind_window_controls"));
+            if (controls) {
+                windowMethod = env->GetMethodID(env->GetObjectClass(service), "windowControl", "(II)I");
+                if (!windowMethod) return 126;
+                controls(windowControl);
+            }
             if (!ready()) return 126;
             return render(window.get());
         }

@@ -1,0 +1,35 @@
+apply plugin: 'com.android.application'
+
+// An allowlist keeps editor code and dependencies out of every exported app.
+def shared = tasks.register('runtimeSources', Sync) {
+    from(rootProject.file('app/src/main/java/dev/vklab/lab')) {
+        include 'NativeRunService.java', 'SpatialContainerActivity.java', 'XrRunActivity.java', 'XrVisit.java', 'RunPermissions.java',
+                'RunFiles.java', 'RunDocuments.java', 'RunPicker.java', 'TouchPacket.java', 'ElfEntry.java',
+                'WindowSettings.java', 'Viewport.java'
+        into 'java/dev/vklab/lab'
+    }
+    // Reserve a PNG resource. The exporter replaces its bytes with the user's icon.
+    from(rootProject.file('distribution/play/listing/en-US/images/icon.png')) {
+        into 'res/drawable-nodpi'
+    }
+    into layout.buildDirectory.dir('generated/runtime')
+}
+android {
+    namespace 'dev.vklab.lab'
+    compileSdk 36
+    packagingOptions.jniLibs.useLegacyPackaging = true
+    defaultConfig {
+        applicationId 'dev.vklab.standalone'
+        minSdk 34
+        targetSdk 36
+        versionName 'StudioVersionPlaceholder'
+        versionCode 1
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    sourceSets.main.java.srcDir(layout.buildDirectory.dir('generated/runtime/java'))
+    sourceSets.main.res.srcDir(layout.buildDirectory.dir('generated/runtime/res'))
+}
+tasks.named('preBuild').configure { dependsOn shared }

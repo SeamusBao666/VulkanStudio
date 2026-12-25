@@ -9,6 +9,7 @@ Vulkan Studio's own code is covered by [LICENSE](LICENSE). This project also use
 | Khronos OpenXR Loader 1.1.65 | OpenXR JNI loader and headers | [licenses/OpenXR.txt](licenses/OpenXR.txt) |
 | TinyGLTF 3.0.1 | GLB / glTF parsing support | [licenses/TinyGLTF.txt](licenses/TinyGLTF.txt) |
 | SnakeYAML 2.7 | Project Skill metadata parsing | [licenses/SnakeYAML.txt](licenses/SnakeYAML.txt) |
+| Android Open Source Project apksig 8.13.0 | Signing and verifying standalone applications in the editor | [licenses/apksig.txt](licenses/apksig.txt) |
 | PICO Spatial SDK public release loader and headers | Spatial volume support in Spatial-enabled builds | [File checksums](native/spatial-public.json) and [verification instructions](docs/PICO-SPATIAL.md). PICO's terms apply separately. |
 | libiconv and zstd runtime | On-device process support libraries | [licenses/libiconv-COPYING.LIB.txt](licenses/libiconv-COPYING.LIB.txt), [licenses/zstd-LICENSE.txt](licenses/zstd-LICENSE.txt), with corresponding source archives under [prebuilt/sources](prebuilt/sources) |
 | libffi, libxml2 and zlib | On-device process support libraries | [licenses/libffi.txt](licenses/libffi.txt), [licenses/libxml2.txt](licenses/libxml2.txt), [licenses/zlib.txt](licenses/zlib.txt) |

@@ -10,6 +10,10 @@ Studio 提供编译器、SDK、Android 窗口和运行控制。开发者和 AI �
 
 - 从右上角「⋮ → 语言 · Language」选择跟随系统、简体中文或 English。默认跟随系统，其他语言回退到英文。通过 [Android 应用语言](https://developer.android.com/guide/topics/resources/app-languages) 同步系统设置。语言切换保留当前代码、撤销历史和运行窗口。项目名、源码、自定义标签、已有对话和日志保留原文。部分 SDK 诊断、设备报告、AI 工具提示和示例内的文字仍使用原语言。
 - 在「工程 → 本地工程」点某个已保存工程右侧的「⋮ → 添加到桌面」，由你在系统桌面确认。每个工程有独立图标。仅支持[允许固定快捷方式的桌面](https://developer.android.com/develop/ui/views/launch/shortcuts/creating-shortcuts)。快捷方式在 Studio 中打开该工程，不会自动运行代码，也不会生成独立 APK。
+- 「工程」和代码区的「保存」都会保存整个工程。编译运行、已授权的 AI 试跑和导出 APK 前也会执行同一操作。首次保存会创建工程存档，之后更新全部文件和工程设置。即使编译失败，改动也会保留。要保留原版本，请先「另存为」。
+- 在同一次 Studio 会话里再次运行同一工程，编译输入不变且上次产物校验通过时会跳过编译。只保留最近一次本地成功构建。每次启动新的运行进程，使用本次输入和窗口设置。编辑代码、头文件、着色器或资源，构建失败、产物损坏或重启 Studio 后会重新编译。独立 APK 始终按导出架构构建。
+- 「工程 → APK」里的常用权限勾选和自定义权限、元数据、调用限制共用 [apk-manifest.json](docs/APK-EXPORT.md#工程清单)。它只影响导出的独立 APK。独立应用中的 VR 按钮和交互由工程实现。
+- 实验功能「工程 → APK」可在本机离线编译、签名并保存当前工程的[独立安装包](docs/APK-EXPORT.md)。可新建或确认覆盖已有 APK。直装版还可直接安装，默认清理临时 APK，取消清理可选新建或覆盖。默认勾选本机架构，可单选 arm64-v8a 或 x86_64，也可两项都选生成一个通用包。升级时请保留原设备上的签名密钥。
 - 再次点击当前工程的图标会回到现有编辑器，保留未保存修改。点击另一个工程的图标时，如果当前草稿有未保存的修改，可选「保存并继续」「不保存，继续」或「取消」。取消保留当前草稿。继续切换只保留一份临时备份，重要版本请先保存。删除存档会使对应图标失效，即使之后创建同名工程也不会打开它。
 
 ## 升级与 AI 对话
@@ -149,7 +153,7 @@ extern "C" void studio_vr_exit(const StudioVrContext*)  { inVr.store(false); }
 
 - 在 2D 画面拖动橙色摇杆，沿头部朝向在水平面上平移，松手停止。可在 [settings.hpp](native/OnDevice/openxr/settings.hpp) 修改速度。窗口能否同时显示和接收触摸取决于头显系统。
 - [hands.hpp](native/OnDevice/openxr/hands.hpp) 按需启用标准 `XR_EXT_hand_tracking`，仅绘制有效关节。左手青绿，右手紫色，拇指和食指捏合会显示金色。追踪不可用时保留双目和摇杆。
-- 通用 APK 同时声明 [Android XR](https://developer.android.com/develop/xr/permissions) 的 `android.permission.HAND_TRACKING` 和 [PICO](https://developer.picoxr.com/zh/document/spatial-sdk/hand-tracking/) 的 `com.picovr.permission.HAND_TRACKING`。声明本身不会授予权限。Studio 和星环不会自动弹出授权请求。工程需要手部数据时，可通过 Activity 的 JNI 接口查询系统支持的权限，按需调用 `checkSelfPermission` 和 `requestPermissions`。系统是否提供手部数据取决于设备能力、授权和当前追踪状态。检查 `xrLocateHandJointsEXT` 的返回值及 `isActive`，再检查各关节的位置有效位。
+- Studio 同时声明 [Android XR](https://developer.android.com/develop/xr/permissions) 的 `android.permission.HAND_TRACKING` 和 [PICO](https://developer.picoxr.com/zh/document/spatial-sdk/hand-tracking/) 的 `com.picovr.permission.HAND_TRACKING`。声明本身不会授予权限。[导出 APK](docs/APK-EXPORT.md#vr-窗口和权限) 时可勾选手部追踪。独立应用单独授权。工程可用 `studio_permissions.hpp` 查询 `studio::permission::android_hand_tracking` 和 `studio::permission::pico_hand_tracking`，按需在平面前台由用户操作触发申请，也可通过 VR Activity 的 JNI 接口查询和申请。设备的 XR 运行时也可能在启用追踪时提示授权。系统是否提供手部数据取决于设备能力、授权和当前追踪状态。检查 `xrLocateHandJointsEXT` 的返回值及 `isActive`，再检查各关节的位置有效位。
 - [进入回调](native/OnDevice/openxr/main.cpp) 调用工程自己的 [xr_device.hpp](native/OnDevice/openxr/xr_device.hpp) 初始化 Khronos Loader。工程直接调用 `xrEndFrame`，可在 [exit_panel.hpp](native/OnDevice/openxr/exit_panel.hpp) 修改低头退出层。低头约 20° 对准按钮 1.5 秒可退出，移开取消。其他工程不会自动插入图层。旧工程若显式包含 `studio_xr.hpp` 仍可初始化 Loader，旧的面板参数不再改变帧提交，可使用 VR 按钮或返回键退出。
 - [示例](native/OnDevice/openxr/xr_device.hpp) 使用 `XR_KHR_android_create_instance` 和 `XR_KHR_vulkan_enable2` 创建实例、Vulkan 设备与会话。`XR_SESSION_STATE_STOPPING` 也可能来自短暂的焦点切换。示例调用 `xrEndSession` 后保留窗口并继续轮询，在 `READY` 恢复绘制。OpenXR 的 `xrRequestExitSession()` 请求结束会话，Studio 的 `host->request_exit()` 请求关闭本次 VR 窗口。
 
@@ -165,7 +169,7 @@ Gradle 从 Maven Central 获取 Khronos `org.khronos.openxr:openxr_loader_for_an
 
 正常关闭 VR 窗口时，`[XR]` 日志输出窗口存续时长 `windowMs`，以及这段时间内编辑器和图形进程各自累计的 CPU 毫秒数 `editorCpuMs`、`graphicsCpuMs`。图形进程包含工程代码，多线程累计时间可以超过窗口时长。这里只在窗口开关时采集，头显提交帧率需要结合工程的 `xrEndFrame` 记录判断。
 
-自动化测试仅在未登录的测试设备上安装配套的 Android 测试包。执行 `adb -s <序列号> shell am instrument -w -e exercise vr-events dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks` 检查空窗口、无 OpenXR 回调与主循环计数。在 Android 模拟器上用 `xr-sdk` 检查手部权限声明、从空工程直接链接标准 OpenXR、仅包含头文件及旧工程兼容性，用 `vr-switch` 检查画内与顶部开关交替操作，`vr-playback` 检查暂停、恢复、终止与 JNI 上下文，`vr-rate` 检查 C++ 接收的帧率档位和紧循环暂停，`glb-pinch` 检查飞船捏合、旋转、松手和追踪丢失，`xr-stick` 检查摇杆和模拟关节，`xr-flat` 检查平面显示，`xr-unavailable` 检查无运行时的回退。佩戴头显时用 `xr` 连续进入两次，每次 90 帧，或用 `xr-edit` 修改试验副本的距离后每次运行 24 帧。帧数上限只写入内存里的测试副本。
+自动化测试仅在未登录的测试设备上安装配套的 Android 测试包。执行 `adb -s <序列号> shell am instrument -w -e exercise vr-events dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks` 检查空窗口、无 OpenXR 回调与主循环计数。在 Android 模拟器上用 `xr-sdk` 检查手部权限声明、从空工程直接链接标准 OpenXR、仅包含头文件及旧工程兼容性，用 `vr-switch` 检查画内与顶部开关交替操作，用 `vr-panel` 检查曙光号摇杆窗口的帧率（单屏手机 AVD 在开发者选项模拟第二屏，附加 `-e xrDisplay <副屏编号>`，使两个窗口同时可见），`vr-playback` 检查暂停、恢复、终止与 JNI 上下文，`vr-rate` 检查 C++ 接收的帧率档位和紧循环暂停，`glb-pinch` 检查飞船捏合、旋转、松手和追踪丢失，`xr-stick` 检查摇杆和模拟关节，`xr-flat` 检查平面显示，`xr-unavailable` 检查无运行时的回退。佩戴头显时用 `xr` 连续进入两次，每次 90 帧，或用 `xr-edit` 修改试验副本的距离后每次运行 24 帧。帧数上限只写入内存里的测试副本。
 
 ## 0.9.4 更新
 
@@ -342,6 +346,23 @@ Gradle 从 Maven Central 获取 Khronos `org.khronos.openxr:openxr_loader_for_an
 
 在平面工程里包含 [`studio_input.hpp`](app/src/main/assets/toolchain/studio_input.hpp) 或生成的 `studio_assets.hpp`。可以完全忽略输入。键盘弹出时，Studio 将现有渲染面等比缩放、居中显示，留边不接收触摸。收起键盘后重新按可用空间布局。暂停期间的最后一帧也等比显示。旋转、全屏和分屏调整时，运行中的工程可以自行选择布局、镜头和手势。
 
+### 工程的启动窗口
+
+在「工程 → 窗口」设置平面窗口方向、显示方式、是否避开屏幕挖孔和保持常亮。默认跟随系统、普通窗口、避开挖孔、运行时常亮。方向可选跟随系统、传感器旋转、横屏、竖屏或锁定当前方向。普通窗口避开系统栏，边到边保留系统栏并允许内容延伸到下方，沉浸全屏请求隐藏系统栏。保存工程时保留这些设置，下一次预览或导出 APK 时使用。打开工程不会旋转编辑器。
+
+从空白 `main.cpp` 开始时，按需包含 [`studio_window.hpp`](app/src/main/assets/toolchain/studio_window.hpp)。在 `studio_main` 内可以单独查询或请求任意一项。例如用户选择横屏后，可以发出一次请求。
+
+```cpp
+auto state = studio::window_state();
+if (state.can_orient) {
+    auto result = studio::set_orientation(studio::Orientation::Landscape);
+    // Queued 表示已排队。后续按 window_info() 的实际尺寸处理。
+}
+```
+
+- `window_state()` 提供宿主能力、当前请求值和系统栏可见性。收到系统边距后 `insets_known` 为真。可用 `set_display_mode`、`set_fullscreen`、`avoid_cutout`、`keep_screen_on` 动态调整。结果为 `Queued`、`Unavailable` 或 `Invalid`。同一项请求可能合并，切到后台或结束后可能失效。系统和多窗口模式可能限制方向或全屏。
+- 运行时请求仅影响本次平面窗口，停止后恢复编辑器。用户手动退出全屏预览后，本次运行不能再主动打开，除非用户重新进入全屏。普通 `int main()` 控制台继续隔离，单独的 OpenXR 和 Spatial 入口无平面窗口。窗口设置不修改眼图、相机、画布比例、触控命中区或用户源码。
+
 ### 如何适配窗口
 
 每帧读一次 `auto w = studio::window_info();`。同一快照内的尺寸均为像素，原点在左上。旧工程可继续用 `studio::window_size()`。
@@ -352,8 +373,8 @@ Gradle 从 Maven Central 获取 Khronos `org.khronos.openxr:openxr_loader_for_an
 | `view_left, view_top, view_width, view_height` | 图像在 Android 应用窗口内的显示矩形，可能因键盘或暂停缩放。 |
 | `window_width, window_height` | 整个应用窗口。判断视窗宽高比用目标尺寸，判断应用横竖排版用窗口尺寸。 |
 | `rotation, density_dpi` | Android 显示器相对自然方向的旋转角，取 0、90、180、270 度。每 dp 的像素数为 `density_dpi / 160.f`。 |
-| `safe_insets, ime_insets` | 相对应用窗口四边的可见系统栏与异形屏避让量、输入法遮挡量。两者分别提供 `left, top, right, bottom`。宿主布局已避开系统遮挡，无需在目标上再扣一遍。全屏浮动按钮属于编辑器。 |
-| `fullscreen, ime, visible, focused` | Studio 全屏模式、输入法显示、视口可见、编辑器在前台并有窗口焦点。 |
+| `safe_insets, ime_insets` | 相对应用窗口四边的可见系统栏与异形屏避让量、输入法遮挡量。两者分别提供 `left, top, right, bottom`。结合显示矩形判断实际遮挡，已避开的边距无需重复扣除。全屏浮动按钮属于编辑器。 |
+| `fullscreen, ime, visible, focused` | Studio 的展开预览或独立 APK 的沉浸全屏、输入法显示、视口可见、前台且有窗口焦点。系统栏可见性另查 `window_state()`。 |
 | `generation` | 本次运行内状态改变时递增。等尺寸翻转或焦点变化也可能递增。 |
 
 - 等待非零目标，按尺寸变化和 Vulkan 获取、呈现结果处理 `VK_ERROR_OUT_OF_DATE_KHR` 和 `VK_SUBOPTIMAL_KHR`。重建交换链时同步处理深度附件、帧缓冲、投影、视口和裁剪。仅显示比例、焦点等元数据变化时可复用交换链。呈现成功或次优时可调用一次 `studio::frame_presented()`。

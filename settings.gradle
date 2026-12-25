@@ -1,2 +1,2 @@
 rootProject.name = 'StudioLab'
-include ':app'
+include ':app', ':standalone'

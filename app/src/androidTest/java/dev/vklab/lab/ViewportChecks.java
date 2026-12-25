@@ -16,6 +16,7 @@ import static dev.vklab.lab.StudioAiChecks.field;
 /** Opt-in phone AVD regression, including the composed display and the producer buffer. */
 final class ViewportChecks {
     private final StudioAiChecks test;
+    int unfocused;
 
     ViewportChecks(StudioAiChecks test){this.test=test;}
 
@@ -208,7 +209,7 @@ final class ViewportChecks {
             try{
                 check(view.dispatchTouchEvent(event),"down");
                 event.setAction(2);
-                event.addBatch(t+1,-108,100,.6f,.1f,0);
+                event.addBatch(t+1,-.10f*view.getWidth(),.14f*view.getHeight(),.6f,.1f,0);
                 check(view.dispatchTouchEvent(event),"batched move");
             }finally{event.recycle();}
         });
@@ -292,6 +293,9 @@ final class ViewportChecks {
         });
         return sample[0];
     }
+    private static boolean channel(int value,boolean lit,int high){
+        return lit?value>=high-12:value<=12;
+    }
     private JSONObject checkFrame(StudioActivity a,StudioUi ui,DeviceRunner runner,String tag)throws Exception{
         Thread.sleep(950);
         JSONObject v=sample(a,ui,runner);
@@ -309,12 +313,26 @@ final class ViewportChecks {
             check(frame!=null&&frame.getWidth()==width&&frame.getHeight()==height,"PixelCopy "+tag);
             for(int i:new int[]{1,3})for(int j:new int[]{1,3}){
                 int buffer=frame.getPixel(width*i/4,height*j/4);
-                int screen=display.getPixel(x+w*i/4,y+h*j/4);
-                for(int pixel:new int[]{buffer,screen})
-                    check((android.graphics.Color.red(pixel)>128)==(i==3)&&(android.graphics.Color.green(pixel)>128)==(j==3),
-                        "orientation "+tag+" "+i+","+j+" buffer="+Integer.toHexString(buffer)+" screen="+Integer.toHexString(screen));
+                // A system immersive tutorial can cover the upper center and take focus.
+                // Still verify all four quadrants on the producer and on the display.
+                int screen=v.getBoolean("fullscreen")
+                    ?display.getPixel(x+w*(i==1?1:9)/10,y+h*(j==1?4:7)/10)
+                    :display.getPixel(x+w*i/4,y+h*j/4);
+                // System UI dims the display while it owns focus. Producer pixels remain undimmed.
+                int high=v.getBoolean("focused")?255:127;
+                boolean rendered=android.graphics.Color.red(buffer)==(i==3?255:0)&&android.graphics.Color.green(buffer)==(j==3?255:0);
+                boolean composed=channel(android.graphics.Color.red(screen),i==3,high)&&
+                    channel(android.graphics.Color.green(screen),j==3,high);
+                check(rendered&&composed,"orientation "+tag+" "+i+","+j+" buffer="+
+                    Integer.toHexString(buffer)+" screen="+Integer.toHexString(screen));
             }
         }finally{display.recycle();if(frame!=null)frame.recycle();}
+        if(!v.getBoolean("focused")||!sample(a,ui,runner).getBoolean("focused")){
+            check(v.getBoolean("fullscreen"),"unexpected focus loss "+tag);
+            android.util.Log.i("Viewport","No touch injected into unfocused window "+tag);
+            unfocused++;
+            return v;
+        }
         long time=android.os.SystemClock.uptimeMillis();
         float px=x+w*.75f,py=y+h*.65f;
         test.inputEvent(time,0,new int[]{11},px,py);

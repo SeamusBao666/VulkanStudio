@@ -15,6 +15,9 @@ import java.nio.charset.StandardCharsets;
 final class ElfEntry {
     enum Entry { WINDOW, SPATIAL, SPATIAL_CONTEXT, VR, VR_CONTEXT, LEGACY_XR, CONSOLE }
     static java.util.EnumSet<Entry> read(File file)throws IOException{
+        return read(file,null);
+    }
+    static java.util.EnumSet<Entry> read(File file,java.util.Set<String> needed)throws IOException{
         var result=java.util.EnumSet.noneOf(Entry.class);
         try(FileInputStream stream=new FileInputStream(file)){
             FileChannel channel=stream.getChannel();
@@ -27,14 +30,31 @@ final class ElfEntry {
             int sections=offset(b.getLong(40),count*64L,length);
             for(int i=0;i<count;i++){
                 int sh=sections+i*64;
-                if(b.getInt(sh+4)!=11)continue; // SHT_DYNSYM
+                int sectionType=b.getInt(sh+4);
+                boolean dynamic=sectionType==6 && needed!=null; // SHT_DYNAMIC
+                if(sectionType!=11&&!dynamic)continue; // SHT_DYNSYM
                 long size=b.getLong(sh+32);
                 int start=offset(b.getLong(sh+24),size,length);
                 int link=b.getInt(sh+40);
-                if(link<0||link>=count||size%24!=0||b.getLong(sh+56)!=24)throw new IOException("符号表无效");
+                int stride=dynamic?16:24;
+                if(link<0||link>=count||size%stride!=0||b.getLong(sh+56)!=stride)throw new IOException("符号表无效");
                 int str=sections+link*64;
                 long bytes=b.getLong(str+32);
                 int strings=offset(b.getLong(str+24),bytes,length);
+                if(dynamic){
+                    for(int at=start;at<start+size;at+=16){
+                        if(b.getLong(at)!=1)continue; // DT_NEEDED, never accept a path from this list
+                        int name=offset(b.getLong(at+8),1,bytes);
+                        int end=name;
+                        while(end<bytes&&end-name<256&&b.get(strings+end)!=0)end++;
+                        if(end>=bytes||end-name==256)throw new IOException("ELF dependency");
+                        byte[] library=new byte[end-name];
+                        b.position(strings+name);
+                        b.get(library);
+                        needed.add(new String(library,StandardCharsets.US_ASCII));
+                    }
+                    continue;
+                }
                 for(int at=start;at<start+size;at+=24){
                     int name=b.getInt(at);
                     int binding=(b.get(at+4)&255)>>>4;
@@ -62,8 +82,9 @@ final class ElfEntry {
                         case "main" -> result.add(Entry.CONSOLE);
                     }
                 }
-                return result;
+                if(needed==null)return result;
             }
+            if(!result.isEmpty())return result;
             throw new IOException("链接输出缺少动态符号表");
         }
     }

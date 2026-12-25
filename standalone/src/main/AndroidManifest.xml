@@ -1,0 +1,49 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="org.khronos.openxr.permission.OPENXR"/>
+    <uses-permission android:name="org.khronos.openxr.permission.OPENXR_SYSTEM"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
+    <uses-feature android:name="android.hardware.microphone" android:required="false"/>
+    <uses-feature android:name="android.hardware.vulkan.version" android:version="0x00401000" android:required="false"/>
+    <queries>
+        <package android:name="com.pico.spatial.runtime"/>
+        <provider android:authorities="org.khronos.openxr.runtime_broker;org.khronos.openxr.system_runtime_broker"/>
+        <intent><action android:name="org.khronos.openxr.OpenXRRuntimeService"/></intent>
+        <intent><action android:name="org.khronos.openxr.OpenXRApiLayerService"/></intent>
+    </queries>
+    <!-- Reserve the framework permission attribute ID. The exporter removes or replaces it. -->
+    <application android:permission="StudioPermissionPlaceholder" android:label="StudioLabelPlaceholder" android:icon="@drawable/icon"
+        android:allowBackup="false"
+        android:theme="@android:style/Theme.Material.NoActionBar">
+        <uses-native-library android:name="libopenxr.google.so" android:required="false"/>
+        <activity android:name="dev.vklab.lab.ProgramActivity" android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden|screenLayout|density|uiMode">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+        <service android:name="dev.vklab.lab.NativeRunService" android:exported="false" android:isolatedProcess="true"/>
+        <service android:name="dev.vklab.lab.NativeRunService$Graphics" android:exported="false" android:process=":graphics"/>
+        <service android:name="dev.vklab.lab.NativeRunService$Spatial" android:exported="false" android:process=":spatial"/>
+        <activity android:name="dev.vklab.lab.SpatialContainerActivity" android:exported="false" android:process=":spatial"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:configChanges="locale|layoutDirection|screenSize|screenLayout|orientation|keyboardHidden|keyboard|navigation|uiMode|density">
+            <meta-data android:name="pvr.app.type" android:value="2d"/>
+        </activity>
+        <activity android:name="dev.vklab.lab.SpatialContainerActivity$Graphics" android:exported="false" android:process=":graphics"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:configChanges="locale|layoutDirection|screenSize|screenLayout|orientation|keyboardHidden|keyboard|navigation|uiMode|density">
+            <meta-data android:name="pvr.app.type" android:value="2d"/>
+        </activity>
+        <activity android:name="dev.vklab.lab.XrRunActivity" android:exported="false" android:process=":graphics"
+            android:configChanges="locale|layoutDirection|screenSize|screenLayout|orientation|keyboardHidden|keyboard|navigation|uiMode|density"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="org.khronos.openxr.intent.category.IMMERSIVE_HMD"/>
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

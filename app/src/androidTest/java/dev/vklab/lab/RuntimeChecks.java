@@ -49,6 +49,7 @@ final class RuntimeChecks {
         try{
             test.awaitUi(a::foreground,"foreground");
             report("XR "+ui.xrAvailable+" Spatial "+ui.spatialAvailable);
+            if(mode.equals("runtime-reuse")){reuse();return;}
             if(mode.equals("runtime-library")){new LibraryChecks(this).run();return;}
             if(mode.equals("runtime-permissions")){
                 String source="""
@@ -78,6 +79,8 @@ final class RuntimeChecks {
                         return (mic && mic!=EACCES)||(camera && camera!=EACCES)||
                             request_permission(permission::microphone)!=EPERM||
                             request_permission(permission::camera)!=EPERM||
+                            request_permission(permission::android_hand_tracking)!=EPERM||
+                            request_permission(permission::pico_hand_tracking)!=EPERM||
                             check_permission(static_cast<permission>(99))!=EINVAL;
                     }
                     """)),false,0);
@@ -377,6 +380,56 @@ final class RuntimeChecks {
             automation.setRotation(android.app.UiAutomation.ROTATION_UNFREEZE);
             test.runOnMainSync(()->{runner.stop();a.loadDraft(old);a.persist();});
         }
+    }
+    private void reuse()throws Exception{
+        var data=new byte[70001];
+        data[70000]=8;
+        var p=new Project("Local reuse "+System.currentTimeMillis(),"cpp",Map.of(
+            "data.bin",Base64.getEncoder().encodeToString(data),"value.hpp","#define V 1",
+            "main.cpp","""
+                #include <cstdio>
+                #include <studio_assets.hpp>
+                #include "value.hpp"
+                int main(){
+                    static int count;
+                    printf("reuse-check %c %d %d %d\\n",getchar(),V,studio::data_bin[70000],++count);
+                    return 0;
+                }
+                """));
+        launch(p,"A",false,"A 1 8 1");
+        launch(p,"B",true,"B 1 8 1");
+        p.files.put(ApkManifest.FILE,"{}");
+        launch(p,"C",true,"C 1 8 1");
+        p.files.put("value.hpp","#define V 2");
+        launch(p,"D",false,"D 2 8 1");
+        data[70000]=9;
+        p.files.put("data.bin",Base64.getEncoder().encodeToString(data));
+        launch(p,"E",false,"E 2 9 1");
+        Path dir=context.getFilesDir().toPath().resolve("native-build");
+        Files.delete(dir.resolve(NativeAssets.PACK));
+        launch(p,"F",false,"F 2 9 1");
+        Files.delete(dir.resolve("libstudio_user.so"));
+        Files.write(dir.resolve("libstudio_user.so"),new byte[16]);
+        launch(p,"G",false,"G 2 9 1");
+        String code=p.source();
+        p.files.put("main.cpp","#error REUSE_BAD_BUILD");
+        launch(p,"H",false,null);
+        p.files.put("main.cpp",code);
+        launch(p,"I",false,"I 2 9 1");
+        launch(p,"J",true,"J 2 9 1");
+    }
+    private void launch(Project p,String input,boolean reuse,String line)throws Exception{
+        var results=new ArrayBlockingQueue<JSONObject>(1);
+        p.check();
+        test.runOnMainSync(()->{a.clearLog();ui.showProject(p,0);runner.start(p.copy(),input,results::offer);});
+        test.awaitUi(()->!runner.active(),"reuse "+input);
+        var result=results.element();
+        String log=ui.console.getText().toString();
+        report(input+" "+result);
+        check(result.getBoolean("buildReused")==reuse&&!log.contains("Clang lifecycle")==reuse,log);
+        if(line==null)check("error".equals(result.getString("status"))&&log.contains("REUSE_BAD_BUILD")
+            &&!log.contains("isolated uid="),log);
+        else check(result.getInt("exitCode")==0&&log.contains("reuse-check "+line)&&log.contains("isolated uid="),log);
     }
     Path execute(Project p,boolean grant,int exit)throws Exception{
         var results=new ArrayBlockingQueue<JSONObject>(1);

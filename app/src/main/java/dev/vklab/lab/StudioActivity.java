@@ -23,6 +23,7 @@ public final class StudioActivity extends Activity {
     private StudioUi ui;
     StudioControls controls;
     final RunFilePanel runFiles=new RunFilePanel(this);
+    final ApkExportPanel apkExport=new ApkExportPanel(this);
     private DeviceRunner deviceRunner;
     private String confirmedRevision="";
     enum RunConfirmation {
@@ -65,6 +66,7 @@ public final class StudioActivity extends Activity {
     private JSONObject recent;
     @Override protected void onCreate(Bundle state){
         super.onCreate(state);
+        apkExport.cleanup();
         if(state!=null)packageToSave=state.getParcelable("ai-package",Uri.class);
         getWindow().setDecorFitsSystemWindows(false);
         english=getResources().getBoolean(R.bool.english_ui);
@@ -143,6 +145,7 @@ public final class StudioActivity extends Activity {
         return true;
     }
     private void load(Project p){
+        apkExport.cancel();
         operator.beforeProjectLoad();
         skills.clear();
         RunDirectory.clear(this);
@@ -204,7 +207,7 @@ public final class StudioActivity extends Activity {
         ui.updateFileMode();
     }
     private void refreshChanges(){
-        dirty=savedRevision==null||!changedPaths.isEmpty()||!savedRevision.mode.equals(project.mode);
+        dirty=savedRevision==null||!changedPaths.isEmpty()||!savedRevision.mode.equals(project.mode)||!savedRevision.window.equals(project.window);
         ui.labelProject(project,dirty);
         ui.explorer.updateChanges();
     }
@@ -262,7 +265,7 @@ public final class StudioActivity extends Activity {
     private void showFile(String name){
         changing=true;tab=name;
         ui.editor.sourceBudget(project.sourceBudget(name));
-        ui.editor.plainText=Project.document(name);
+        ui.editor.plainText=Project.document(name)||ApkManifest.FILE.equals(name);
         ui.editor.setText(project.files.get(name));
         ui.editor.setSelection(Math.min(positions.getOrDefault(name,0),ui.editor.length()));
         ui.editor.scrollTo(0,scroll.getOrDefault(name,0));
@@ -284,7 +287,7 @@ public final class StudioActivity extends Activity {
     }
     boolean unsaved(){return dirty;}
     private static boolean emptyDraft(Project p){
-        return p.onDevice()&&p.name.matches("(?:未命名|Untitled)(?: [0-9]+)?")&&p.folders.isEmpty()
+        return p.onDevice()&&p.window.equals(WindowSettings.DEFAULT)&&p.name.matches("(?:未命名|Untitled)(?: [0-9]+)?")&&p.folders.isEmpty()
             &&p.files.size()==1&&"".equals(p.source());
     }
     private Project blankWorkspace(){
@@ -303,8 +306,7 @@ public final class StudioActivity extends Activity {
         }
         Project previous=Project.load(this,"before.json");
         boolean duplicate=previous!=null&&previous.name.equals(discarded.name)
-            &&previous.mode.equals(discarded.mode)&&previous.files.equals(discarded.files)
-            &&previous.folders.equals(discarded.folders);
+            &&previous.sameContents(discarded);
         Project next=saved;
         if(saved==null&&previous!=null&&!duplicate){
             // Consume the previous workspace in the same atomic operation as restoring it.
@@ -341,13 +343,29 @@ public final class StudioActivity extends Activity {
         }
         return true;
     }
-    boolean save(){
-        Project p=current();
-        if(!store(p,p.key()))return false;
-        compareWith(p);
+    // Both Save buttons, Run and APK export write one full project revision.
+    private void saveProject(Project snapshot)throws IOException{
+        snapshot.save(this);
+        main.removeCallbacks(autosave);
+        compareWith(snapshot);
         if(ui.diff.active())ui.setConsolePage(false);
-        persist();hint(getString(R.string.ui_saved)+p.name);
-        return true;
+    }
+    boolean save(){
+        try{
+            saveProject(current());
+            hint(getString(R.string.ui_saved)+project.name);
+            return true;
+        }catch(IOException e){hint(e.getMessage());return false;}
+    }
+    void saveForBuild(Project snapshot)throws IOException{
+        if(!unchanged(snapshot))throw new IOException(getString(R.string.ui_project_changed_run_again));
+        try{
+            snapshot.checkSaveTarget(this,savedRevision);
+            saveProject(snapshot);
+        }catch(IOException e){
+            throw new IOException(getString(R.string.build_save_failed,e.getMessage()),e);
+        }
+        if(ui.onPage(Page.PROJECTS))projects();
     }
     void menu(String title,List<String> items,Consumer<Integer> action){
         new AlertDialog.Builder(this).setTitle(title).setItems(items.toArray(new String[0]),(d,i)->action.accept(i)).show();
@@ -372,7 +390,7 @@ public final class StudioActivity extends Activity {
     void named(String stem){
         ask(stem==null?getString(R.string.ui_save_as):getString(R.string.ui_new_project),stem==null?project.name+getString(R.string.ui_copy):getString(R.string.ui_my_projects),name->{
             Project base=stem==null?current():Project.sample(this,stem,"Hello");
-            Project p=new Project(name,base.mode,base.files,base.folders);
+            Project p=base.renamed(name);
             try{p.check();}catch(IOException e){hint(e.getMessage());return;}
             if(getFileStreamPath(p.key()).exists()){hint(getString(R.string.ui_project_name_already_in_use));return;}
             Runnable create=()->{
@@ -382,6 +400,13 @@ public final class StudioActivity extends Activity {
             };
             if(stem==null)create.run();else beforeSwitch(getString(R.string.ui_create,name),false,create);
         });
+    }
+    void configureWindow(Project target,WindowSettings settings){
+        if(target!=project||project.window.equals(settings))return;
+        project.window=settings;
+        refreshChanges();
+        persist();
+        projects();
     }
     void projects(){
         hideKeyboard();
@@ -755,6 +780,7 @@ public final class StudioActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(apkExport.receive(request,result==RESULT_OK&&data!=null?data.getData():null))return;
         if(deviceRunner.documentResult(request,result==RESULT_OK?data:null))return;
         if(skillPanel.receive(request,result==RESULT_OK&&data!=null?data.getData():null))return;
         if(request==RunFilePanel.LOCATE)return;
@@ -856,7 +882,7 @@ public final class StudioActivity extends Activity {
     }
     boolean unchanged(Project base){
         Project p=current();
-        return p.name.equals(base.name)&&p.mode.equals(base.mode)&&p.files.equals(base.files)&&p.folders.equals(base.folders);
+        return p.name.equals(base.name)&&p.sameContents(base);
     }
     private static String excerpt(String s,int count){
         return s.length()<=count?s:s.substring(0,count)+"…";
@@ -933,16 +959,18 @@ public final class StudioActivity extends Activity {
     JSONObject report(){return recent==null?status():recent;}
     boolean foreground(){return foreground;}
     void full(boolean on){
+        deviceRunner.manualDisplay(on);
+        presentWindow(on?WindowSettings.IMMERSIVE:WindowSettings.NORMAL);
+    }
+    void presentWindow(int display){
+        boolean on=display!=WindowSettings.NORMAL;
+        ui.window=ui.window.change(WindowSettings.DISPLAY,display);
         hideKeyboard();
         if(on)ui.explorer.close();
         ui.full=on;
         operator.pageChanged();
         ui.layout();
-        WindowInsetsController c=getWindow().getInsetsController();
-        if(c!=null){
-            c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-            if(on)c.hide(WindowInsets.Type.systemBars());else c.show(WindowInsets.Type.systemBars());
-        }
+        WindowSettings.bars(this,display==WindowSettings.IMMERSIVE);
         ui.root.requestApplyInsets();
     }
 
@@ -1003,6 +1031,7 @@ public final class StudioActivity extends Activity {
         super.onStop();
     }
     @Override protected void onDestroy(){
+        apkExport.cancel();
         runFiles.cancel();
         ui.diff.close();
         operator.destroy();
@@ -1116,7 +1145,7 @@ public final class StudioActivity extends Activity {
         if(requester==null&&!controls.clicking()&&RunFiles.hasInput(this,snapshot)){
             int epoch=foregroundEpoch;
             new AlertDialog.Builder(this).setTitle(getString(R.string.ui_run_with_access_to_input_copies))
-                .setMessage(snapshot.name+getString(R.string.ui_projects_with_the_same_name_share)+"\n"+getString(R.string.permission_scope)+
+                .setMessage(getString(R.string.build_save_notice)+"\n"+snapshot.name+getString(R.string.ui_projects_with_the_same_name_share)+"\n"+getString(R.string.permission_scope)+
                     (temporaryLogin?getString(R.string.ui_login_after_run):""))
                 .setNegativeButton(getString(R.string.ui_cancel),null)
                 .setPositiveButton(getString(R.string.ui_trust_and_read),(d,i)->{
@@ -1132,6 +1161,7 @@ public final class StudioActivity extends Activity {
                 confirmation==RunConfirmation.ALWAYS?getString(R.string.ui_confirmation_is_required_every_time):getString(R.string.ui_changes_or_leaving_the_app_will);
             StudioControls.dialog(this,StudioControls.RISK).setTitle(snapshot.spatial()?getString(R.string.ui_run_pico_spatial_project):snapshot.vr()?getString(R.string.ui_run_project_with_vr_callbacks):snapshot.graphics()?getString(R.string.ui_run_native_vulkan_project):getString(R.string.ui_build_native_c_project))
                 .setMessage(snapshot.name+" · "+snapshot.files.size()+getString(R.string.ui_files_n_n)+
+                    getString(R.string.build_save_notice)+"\n"+
                     (snapshot.spatial()?getString(R.string.ui_spatial_apps_can_open_multiple_containers):
                     snapshot.vr()?getString(R.string.ui_graphics_apps_can_access_app_files):
                     snapshot.graphics()?getString(R.string.ui_graphics_code_runs_in_a_separate):
@@ -1165,6 +1195,7 @@ public final class StudioActivity extends Activity {
         startSnapshot(p,p.id(),new ChatGptAuth(this),operator.chatting(),false,false);
     }
     private void startSnapshot(Project snapshot,String revision,ChatGptAuth auth,boolean keepChat,boolean authorized,boolean manual)throws IOException{
+        saveForBuild(snapshot);
         if(!auth.prepareForExecution())throw new IOException(getString(R.string.ui_cannot_protect_local_accounts_run_canceled));
         if(!ui.graphics&&!keepChat){
             if(!ui.onPage(Page.CODE))codePage();
@@ -1172,7 +1203,6 @@ public final class StudioActivity extends Activity {
         }
         stop();clearLog();
         loggedProject=revision;
-        persist();
         RunDirectory.clear(this);
         deviceRunner.start(snapshot,standardInput,authorized,manual,result->{recent=result;loggedResult=result;});
     }
@@ -1231,6 +1261,6 @@ public final class StudioActivity extends Activity {
         return obj("status","ok","name",project.name,"active",Project.document(activePath())?"":activePath(),"mode",project.mode,"foreground",foreground,
             "backend","native","running",deviceRunner.running()&&!deviceRunner.paused(),"paused",deviceRunner.paused(),
             "building",building(),"vrAvailable",ui.xrAvailable,
-            "spatialAvailable",ui.spatialAvailable,"viewport",deviceRunner.viewport(),"taskBudget",operator.taskBudget(),"diagnostics",new JSONArray());
+            "spatialAvailable",ui.spatialAvailable,"windowDefaults",project.window.json(),"viewport",deviceRunner.viewport(),"taskBudget",operator.taskBudget(),"diagnostics",new JSONArray());
     }
 }

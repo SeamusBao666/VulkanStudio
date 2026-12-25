@@ -52,6 +52,7 @@ final class StudioUi {
     private TextView splashTitle;
     boolean hasGraphics(){return graphics;}
     boolean wide,ime,full,graphics;
+    WindowSettings window=WindowSettings.DEFAULT;
     final int wrap=ViewGroup.LayoutParams.WRAP_CONTENT, match=ViewGroup.LayoutParams.MATCH_PARENT;
     StudioUi(StudioActivity host){
         a=host;
@@ -296,9 +297,11 @@ final class StudioUi {
         };
         root.setOnApplyWindowInsetsListener((v,win)->{
             Insets sys=win.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
-            boolean resized=main.getPaddingLeft()!=sys.left||main.getPaddingTop()!=sys.top||
-                main.getPaddingRight()!=sys.right||main.getPaddingBottom()!=sys.bottom;
-            main.setPadding(sys.left,sys.top,sys.right,sys.bottom);
+            // Editor controls stay inside the safe area even when the preview draws behind bars.
+            Insets pad=full?window.padding(win):sys;
+            boolean resized=main.getPaddingLeft()!=pad.left||main.getPaddingTop()!=pad.top||
+                main.getPaddingRight()!=pad.right||main.getPaddingBottom()!=pad.bottom;
+            main.setPadding(pad.left,pad.top,pad.right,pad.bottom);
             positionFullControls();
             fullRun.setTranslationY(sys.top);fullRun.setTranslationX(sys.left);
             fullVr.setTranslationY(sys.top);fullVr.setTranslationX(sys.left);
@@ -798,7 +801,7 @@ final class StudioUi {
         fullRun.setEnabled(true);fullRun.setText(a.getString(R.string.ui_pause));
         run.setText(a.getString(R.string.ui_pause));run.setEnabled(true);
         run.setTextSize(13.5f);
-        root.setKeepScreenOn(true);
+        root.setKeepScreenOn(window.keepScreenOn());
         outline(MINT);
         stop.setEnabled(true);stop.setAlpha(1);
     }

@@ -53,7 +53,7 @@ public final class XrRunActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
             OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::leave);
-        // This is an ordinary Android view. It needs no runtime or swapchain.
+        if(!getIntent().getBooleanExtra("editorControls",false))return;
         var root=new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
         var back=new Button(this);

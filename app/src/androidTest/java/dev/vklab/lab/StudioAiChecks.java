@@ -33,9 +33,13 @@ public final class StudioAiChecks extends Instrumentation {
     private int largeMiB,wifiPort;
     private boolean providers,functions,localMcp,idleMcp,taskMcp,nativeWifi,adbPair,autoAdb,phoneWifi,sdkHeaders,gltfSdk;
     private String xrExercise,spatialExercise,upgrade;
+    private String apkCheck;
+    private int xrDisplay;
     @Override public void onCreate(Bundle extras){
         super.onCreate(extras);
         String mode=extras==null?null:extras.getString("exercise");
+        if(extras!=null)xrDisplay=Integer.parseInt(extras.getString("xrDisplay","0"));
+        if("apk".equals(mode)||"apk-window".equals(mode)||"apk-xr".equals(mode))apkCheck=mode;
         playOnly="play".equals(mode);
         if(mode!=null&&mode.startsWith("runtime-"))runtime=mode;
         skillsOnly="skills".equals(mode);
@@ -276,6 +280,13 @@ public final class StudioAiChecks extends Instrumentation {
         Bundle status=new Bundle();
         try{
             Context ctx=getTargetContext();
+            if(apkCheck!=null){
+                if(apkCheck.equals("apk-window"))WindowChecks.run(this,ctx);
+                else ApkChecks.run(ctx,apkCheck.equals("apk-xr"));
+                if(apkCheck.equals("apk"))DeliveryChecks.run(this,ctx);
+                status.putString("apk","PASS "+apkCheck);
+                finish(Activity.RESULT_OK,status);return;
+            }
             if(playOnly){
                 PlayChecks.run(this,ctx);
                 status.putString("play","PASS · policies, report privacy, offline console, ZIP, Vulkan, store screenshots");
@@ -293,8 +304,10 @@ public final class StudioAiChecks extends Instrumentation {
                 finish(Activity.RESULT_OK,status);return;
             }
             if(viewportOnly){
-                new ViewportChecks(this).run(ctx);
-                status.putString("viewport","PASS · native events, rotation, IME, fullscreen, PixelCopy and display");
+                var checks=new ViewportChecks(this);
+                checks.run(ctx);
+                status.putString("viewport","PASS · native events, rotation, IME, fullscreen, PixelCopy and display"+
+                    (checks.unfocused==0?"":" · skipped touch on "+checks.unfocused+" unfocused fullscreen views"));
                 finish(Activity.RESULT_OK,status);return;
             }
             if(runtime!=null){
@@ -663,11 +676,11 @@ public final class StudioAiChecks extends Instrumentation {
         runOnMainSync(a::toggleViewport);
         Thread.sleep(550);
         runOnMainSync(()->{
-            check(a.deviceActive()&&ui.collapsed&&ui.device.getText().toString().contains("已暂停"),"hidden pause");
+            check(a.deviceActive()&&ui.collapsed&&ui.device.getText().toString().contains(a.getString(R.string.ui_paused_prefix)),"hidden pause");
             a.playback();
         });
         Thread.sleep(650);
-        runOnMainSync(()->check(a.deviceActive()&&!ui.collapsed&&ui.device.getText().toString().contains("运行中"),"resume"));
+        runOnMainSync(()->check(a.deviceActive()&&!ui.collapsed&&ui.device.getText().toString().contains(a.getString(R.string.ui_running)),"resume"));
         saveScreen(a,folder,"resumed");
         Bundle report=new Bundle();
         report.putString("window","PASS · two fingers 7+2, release 7 before 2, brief tap 5, cancel 9, hold 12 + tap 4 twice, reset, "+
@@ -1636,19 +1649,20 @@ public final class StudioAiChecks extends Instrumentation {
             check(runner.running(),"program stopped");
             if(panel){
                 int saved=a.ratePreference();
-                try{
+                String prefix=a.getString(R.string.ui_fps_2d).split("%",2)[0];
+                try(var display=new SecondWindow(a)){
                     runOnMainSync(()->{a.setRate(30);runner.enterXr();});
                     awaitUi(()->ui.console.getText().toString().contains("switch open 1"),"ship joystick active");
                     Thread.sleep(750);
-                    runOnMainSync(()->runner.editorVisible(true));
+                    if(xrDisplay!=0)focusPreview((android.view.View)field(runner,"screen"));
                     for(int fps:new int[]{30,60,30,0}){
                         runOnMainSync(()->a.setRate(fps));
-                        checkRateDialog(a,fps==0?"跟随屏幕刷新率":fps+" FPS");
+                        checkRateDialog(a,fps==0?a.getString(R.string.ui_display_refresh_limit):fps+" FPS");
                         // Wait for the status tick to discard the previous sample and report a full interval.
-                        awaitUi(()->!ui.device.getText().toString().contains("平面 "),"clear old sample");
-                        awaitUi(()->ui.device.getText().toString().contains("平面 "),"ship viewport FPS");
+                        awaitUi(()->!ui.device.getText().toString().contains(prefix),"clear old sample");
+                        awaitUi(()->ui.device.getText().toString().contains(prefix),"ship viewport FPS");
                         String status=ui.device.getText().toString();
-                        double actual=Double.parseDouble(status.split("平面 ")[1].split(" ")[0]);
+                        double actual=Double.parseDouble(status.substring(status.indexOf(prefix)+prefix.length()).split(" ")[0]);
                         Bundle info=new Bundle();info.putString("panel","choice="+fps+" target="+a.targetFps()+" measured="+actual);sendStatus(4,info);
                         check(actual>0&&actual<=a.targetFps()+3,"ship panel pacing "+status);
                     }
@@ -1694,12 +1708,18 @@ public final class StudioAiChecks extends Instrumentation {
                 // Activity. Capture the illuminated shader separately in xr-stick.
                 runOnMainSync(ui.vr::performClick);
                 awaitUi(()->!runner.inXr()&&a.foreground()&&ui.console.getText().toString().contains("switch closed"),"toolbar exit");
-                runOnMainSync(ui.vr::performClick);
-                awaitUi(()->ui.vr.isSelected() && ui.console.getText().toString().split("switch open 1",-1).length==3,"toolbar enter");
-                Thread.sleep(400);
-                clickVrInGame(screen);
-                awaitUi(()->!runner.inXr()&&a.foreground()&&!ui.vr.isSelected()
-                        &&ui.console.getText().toString().split("switch closed",-1).length==3,"game exit");
+                try(var display=new SecondWindow(a)){
+                    runOnMainSync(ui.vr::performClick);
+                    awaitUi(()->ui.vr.isSelected() && ui.console.getText().toString().split("switch open 1",-1).length==3,"toolbar enter");
+                    if(xrDisplay!=0){
+                        awaitUi(()->a.foreground()&&screen.isShown()&&runner.hasFrame(),"both windows visible");
+                        focusPreview(screen);
+                    }
+                    awaitUi(()->a.foreground()&&screen.hasWindowFocus()&&runner.hasFrame(),"flat window available during VR, use -e xrDisplay on phones");
+                    clickVrInGame(screen);
+                    awaitUi(()->!runner.inXr()&&a.foreground()&&!ui.vr.isSelected()
+                            &&ui.console.getText().toString().split("switch closed",-1).length==3,"game exit");
+                }
                 check(runner.running()&&!runner.paused(),"game switch interrupted playback");
                 return;
             }
@@ -1972,11 +1992,11 @@ public final class StudioAiChecks extends Instrumentation {
     private void verifyVrPlayback(StudioActivity a,StudioUi ui,DeviceRunner runner,Project fixture)throws Exception{
         runOnMainSync(ui.vr::performClick);
         awaitUi(()->ui.vr.isSelected()&&visitReady(runner),"empty first");
-        Object original=field(field(runner,"visit"),"activity");
+        Object original=field(runner,"visit");
         runOnMainSync(()->runner.start(fixture,"",r->{}));
         awaitUi(()->ui.console.getText().toString().contains("XR tick 4")||!runner.active(),"play while VR active");
         check(runner.running()&&ui.console.getText().toString().contains("Activity and VM valid"),"VR context");
-        check(original==field(field(runner,"visit"),"activity"),"window reused on play");
+        check(original==field(runner,"visit"),"window reused on play");
         runOnMainSync(ui.run::performClick);
         awaitUi(runner::paused,"pause VR worker");
         Thread.sleep(250);
@@ -1997,7 +2017,7 @@ public final class StudioAiChecks extends Instrumentation {
         check(ui.console.getText().toString().split("Activity and VM valid",-1).length==2,"started while paused");
         runOnMainSync(ui.run::performClick);
         awaitUi(()->ui.console.getText().toString().split("Activity and VM valid",-1).length==3,"attach after resume");
-        Object beforeStop=field(field(runner,"visit"),"activity");
+        Object beforeStop=field(runner,"visit");
         runOnMainSync(ui.stop::performClick);
         awaitUi(()->!runner.active()&&runner.inXr()&&visitReady(runner)&&ui.vr.isSelected()
                 &&visitActivity(runner)!=beforeStop,"stop keeps VR");
@@ -2010,6 +2030,38 @@ public final class StudioAiChecks extends Instrumentation {
         awaitUi(()->!runner.inXr()&&runner.running(),"return from second run");
     }
 
+    // Keep the actual flat surface interactive during the second visit. A phone's
+    // fullscreen test Activity would otherwise stop and detach the view being tapped.
+    private final class SecondWindow extends ActivityMonitor implements AutoCloseable {
+        final android.app.Activity host;
+        SecondWindow(android.app.Activity host){
+            this.host=host;
+            if(xrDisplay!=0)addMonitor(this);
+        }
+        @Override public ActivityResult onStartActivity(Intent intent){
+            if(intent.getComponent()==null||!intent.getComponent().getClassName().equals(XrRunActivity.class.getName())
+                    ||(intent.getFlags()&Intent.FLAG_ACTIVITY_MULTIPLE_TASK)!=0)return null;
+            var another=new Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
+            var options=android.app.ActivityOptions.makeBasic().setLaunchDisplayId(xrDisplay);
+            host.getWindow().getDecorView().post(()->host.startActivity(another,options.toBundle()));
+            return new ActivityResult(android.app.Activity.RESULT_CANCELED,null);
+        }
+        public void close(){if(xrDisplay!=0)removeMonitor(this);}
+    }
+    private void focusPreview(android.view.View view){
+        int[] xy=new int[2];
+        runOnMainSync(()->{
+            view.getLocationOnScreen(xy);
+            xy[0]+=view.getWidth()/2;
+            xy[1]+=view.getHeight()/2;
+        });
+        long now=android.os.SystemClock.uptimeMillis();
+        for(int action:new int[]{0,1}){
+            var event=android.view.MotionEvent.obtain(now,now,action,xy[0],xy[1],0);
+            event.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+            try{sendPointerSync(event);}finally{event.recycle();}
+        }
+    }
     private void clickVrInGame(android.view.View view){
         runOnMainSync(()->{
             long now=android.os.SystemClock.uptimeMillis();
@@ -2046,10 +2098,10 @@ public final class StudioAiChecks extends Instrumentation {
         }finally{bitmap.recycle();}
     }
     private static boolean visitReady(DeviceRunner runner){
-        return visitActivity(runner)!=null;
+        return runner.vrReady();
     }
     private static Object visitActivity(DeviceRunner runner){
-        try{return field(field(runner,"visit"),"activity");}catch(Exception e){return null;}
+        try{return field(runner,"visit");}catch(Exception e){return null;}
     }
     void awaitUi(java.util.function.BooleanSupplier check,String label)throws Exception{
         boolean[] ready={false};

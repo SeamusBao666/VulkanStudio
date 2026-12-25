@@ -29,6 +29,57 @@ final class ProjectPanel {
         if(row.getChildCount()>0)slot.setMarginStart(ui.dp(6));
         row.addView(button,slot);
     }
+    private RadioGroup choices(LinearLayout body,int title,int selected,int... labels){
+        body.addView(ui.label(a.getString(title),14,MINT,true),ui.params(ui.match,36));
+        var group=new RadioGroup(a);
+        for(int i=0;i<labels.length;i++){
+            var item=new RadioButton(a);
+            item.setId(View.generateViewId());
+            item.setText(labels[i]);
+            item.setTextColor(INK);
+            item.setMinHeight(ui.dp(44));
+            group.addView(item);
+            if(i==selected)group.check(item.getId());
+        }
+        body.addView(group);
+        return group;
+    }
+    private int selection(RadioGroup group){
+        return group.indexOfChild(group.findViewById(group.getCheckedRadioButtonId()));
+    }
+    private CheckBox toggle(LinearLayout body,int label,boolean checked){
+        var item=new CheckBox(a);
+        item.setText(label);
+        item.setTextColor(INK);
+        item.setChecked(checked);
+        item.setMinHeight(ui.dp(44));
+        body.addView(item);
+        return item;
+    }
+    private void windowSettings(){
+        Project target=a.current();
+        var initial=target.window;
+        var scroll=new ScrollView(a);
+        var body=ui.box(true,0);
+        ui.pad(body,22,10,18,12);
+        scroll.addView(body);
+        var help=ui.label(a.getString(R.string.window_help),13,MUTED,false);
+        help.setSingleLine(false);
+        help.setEllipsize(null);
+        body.addView(help);
+        var dir=choices(body,R.string.window_orientation,initial.orientation(),R.string.window_system,
+            R.string.window_sensor,R.string.window_landscape,R.string.window_portrait,R.string.window_locked);
+        var mode=choices(body,R.string.window_display,initial.display(),R.string.window_normal,
+            R.string.window_edge,R.string.window_immersive);
+        var safe=toggle(body,R.string.window_cutout,initial.avoidCutout());
+        var awake=toggle(body,R.string.window_awake,initial.keepScreenOn());
+        StudioControls.dialog(a,StudioControls.NORMAL).setTitle(a.getString(R.string.window_title)).setView(scroll)
+            .setNegativeButton(a.getString(R.string.ui_cancel),null)
+            .setPositiveButton(a.getString(R.string.ui_apply),(d,i)->{
+                if(target.window.equals(initial))a.configureWindow(target,new WindowSettings(selection(dir),
+                    selection(mode),safe.isChecked(),awake.isChecked()));
+            }).show();
+    }
     private String describe(boolean onDevice,int count){
         return (onDevice?"C++17":a.getString(R.string.ui_legacy_source))+"  ·  "+
             a.getResources().getQuantityString(R.plurals.file_count,count,count);
@@ -58,14 +109,25 @@ final class ProjectPanel {
         LinearLayout meta=ui.box(false,0);
         meta.addView(saved.state,ui.weight(true,1));
         if(active.onDevice()){
+            var settings=button(a.getString(R.string.window_settings),"",MINT,this::windowSettings);
+            settings.setTextSize(13);
+            meta.addView(settings,ui.params(66,32));
+            var apk=button("APK","",MINT,a.apkExport::show);
+            apk.setTextSize(13);
+            apk.setContentDescription(a.getString(R.string.apk_export));
+            apk.setTooltipText(a.getString(R.string.apk_export));
+            a.controls.protect(apk);
+            meta.addView(apk,ui.params(48,32));
             var skills=button("Skills","",MINT,a.skillPanel::manage);
             skills.setTextSize(13);
             a.controls.protect(skills);
             meta.addView(skills,ui.params(64,32));
         }
-        meta.addView(ui.label(describe(active.onDevice(),active.files.size()),12,MUTED,false),ui.params(ui.wrap,22));
         current.addView(meta,ui.params(ui.match,34));
-        current.addView(saved.editingName,ui.params(ui.match,27));
+        var nameRow=ui.box(false,0);
+        nameRow.addView(saved.editingName,ui.weight(true,1));
+        nameRow.addView(ui.label(describe(active.onDevice(),active.files.size()),12,MUTED,false),ui.params(ui.wrap,22));
+        current.addView(nameRow,ui.params(ui.match,27));
         LinearLayout actions=ui.box(false,0);
         var save=button(a.getString(R.string.ui_save),"save",INK,()->{a.save();saved.refresh();});
         a.controls.saveButton(save);

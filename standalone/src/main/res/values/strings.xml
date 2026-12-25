@@ -1,0 +1,10 @@
+<resources>
+    <string name="ui_vr_window_unavailable">VR window unavailable</string>
+    <string name="ui_cannot_open_vr_window">"Cannot open VR window · "</string>
+    <string name="xr_leave">Exit VR</string>
+    <string name="xr_missing">OpenXR runtime unavailable</string>
+    <string name="spatial_missing">Spatial runtime unavailable</string>
+    <string name="failed">Native process disconnected unexpectedly</string>
+    <string name="start_timeout">Timed out waiting for the native service to start</string>
+    <string name="binding_rejected">Native service refused the connection</string>
+</resources>

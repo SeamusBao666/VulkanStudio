@@ -28,7 +28,7 @@ record AiPackage(String prompt,Project project,String log,Bitmap image,String ba
     static boolean matchesRevision(Project p,String base)throws IOException{
         if(!base.matches("[0-9a-f]{16}"))return false;
         if(revision(p).equals(base))return true;
-        if(p.files.size()>32)return false;
+        if(!p.window.equals(WindowSettings.DEFAULT)||p.files.size()>32)return false;
         long models=0,images=0,text=0;
         for(var entry:p.files.entrySet()){
             String key=entry.getKey(),value=entry.getValue();

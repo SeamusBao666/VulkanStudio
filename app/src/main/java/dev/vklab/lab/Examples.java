@@ -59,7 +59,7 @@ final class Examples {
     boolean originalCopy(Project p){
         if(active==null||!active.copy(p.name))return false;
         Project original=Project.sample(a,active.stem,p.name);
-        return original.mode.equals(p.mode)&&original.files.equals(p.files)&&original.folders.equals(p.folders);
+        return original.sameContents(p);
     }
     void restore(Project p){
         active=null;

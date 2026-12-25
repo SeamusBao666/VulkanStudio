@@ -107,13 +107,12 @@ extern "C" int studio_main(ANativeWindow* window){
             ci.surface=w.surface;ci.imageFormat=f.format;ci.imageColorSpace=f.colorSpace;
             ci.minImageCount=caps.minImageCount+1;
             if(caps.maxImageCount)ci.minImageCount=std::min(ci.minImageCount,caps.maxImageCount);
-            ci.imageExtent=caps.currentExtent;
-            if(ci.imageExtent.width==UINT32_MAX){
-                ci.imageExtent.width=std::clamp(uint32_t(bounds.width),caps.minImageExtent.width,caps.maxImageExtent.width);
-                ci.imageExtent.height=std::clamp(uint32_t(bounds.height),caps.minImageExtent.height,caps.maxImageExtent.height);
-            }
+            // 本工程按平面窗口坐标绘制和命中测试，不对顶点预旋转。
+            ci.imageExtent.width=std::clamp(uint32_t(bounds.width),caps.minImageExtent.width,caps.maxImageExtent.width);
+            ci.imageExtent.height=std::clamp(uint32_t(bounds.height),caps.minImageExtent.height,caps.maxImageExtent.height);
             ci.imageArrayLayers=1;ci.imageUsage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-            ci.preTransform=caps.currentTransform;
+            ci.preTransform=(caps.supportedTransforms&VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)
+                ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR : caps.currentTransform;
             ci.compositeAlpha=VkCompositeAlphaFlagBitsKHR(caps.supportedCompositeAlpha&-caps.supportedCompositeAlpha);
             ci.presentMode=VK_PRESENT_MODE_FIFO_KHR;ci.clipped=VK_TRUE;
             Swap swap{w.device};

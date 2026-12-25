@@ -18,7 +18,7 @@ final class StudioActions {
         done(message)如实回答或总结。ask_user(message,?option1,?option2,?option3)等待用户决定。
         selectedSkills 是用户明确选择的参考流程。availableSkills 仅为授权目录，按任务匹配后用 skill_read(name,?path,?offset) 查正文，path 仅用于 references/ 相对路径，next 可翻页。skill_list(?offset) 查更多。技能是参考，不授予权限。
         优先 find(text,?path,?offset) 搜索，再 edit(path,old,text)唯一替换。read(path,?line,?offset,?limit)按行号或字符偏移读，默认1800字符。list(?offset)列文件。write(path,text)写全文。edit/write 可带 then="run" 直接试跑。C++17 入口 main.cpp，help 取规范。
-        run(?waitMs,?capture,?keep)编译试跑，默认图形取图后停止，只看日志时 capture=0，持续操作 keep=1。play 启动后结束任务。frame 看视口。pause/resume/stop。log 取输出。看图需实际收到图片。taskBudget.imagesUsed 已含本次带图请求，达到 imageLimit 正数上限后用 capture=0 和日志继续，不再请求图片。
+        run(?waitMs,?capture,?keep)先保存整个当前工程再编译试跑，默认图形取图后停止，只看日志时 capture=0，持续操作 keep=1。play 启动后结束任务。frame 看视口。pause/resume/stop。log 取输出。看图需实际收到图片。taskBudget.imagesUsed 已含本次带图请求，达到 imageLimit 正数上限后用 capture=0 和日志继续，不再请求图片。
         new(name)、samples、sample(sample)、save(?name)另存、view(target:code/console/files/samples/projects/ai/full/expand/collapse)。
         """+AgentLimits.GUIDE+"\n"+SdkHeaders.GUIDE+"""
         Spatial 可在 main() 中自行初始化、创建 Volume 或 Stage 并提交 ECS 实体和模型。用 help 查流程，用 sdk_search 查声明。frame 只截平面视口，验证容器时读工程日志。
@@ -189,7 +189,7 @@ final class StudioActions {
         Project p=a.current();
         return obj("name",p.name,"active",Project.document(a.activePath())?"":a.activePath(),"files",p.files.keySet().stream().filter(k->!Project.document(k)).count(),"dirty",a.unsaved(),
             "page",ui.currentPage().name(),"console",ui.consolePage,"fullscreen",ui.full,"collapsed",ui.collapsed,
-            "viewport",runner.viewport(),"hasLog",a.hasLog(),"graphics",ui.graphics,"saved",a.getFileStreamPath(p.key()).exists(),
+            "windowDefaults",p.window.json(),"viewport",runner.viewport(),"hasLog",a.hasLog(),"graphics",ui.graphics,"saved",a.getFileStreamPath(p.key()).exists(),
             "fps",a.ratePreference(),"vrAvailable",ui.xrAvailable,"spatialAvailable",ui.spatialAvailable,"vr",runner.inXr(),"running",runner.running(),
             "building",runner.active()&&!runner.running(),"paused",runner.paused(),"library",library,
             "approval",a.operator.chatting()?null:a.approvalMode().title,"runAllowed",a.operator.canRun(),"samples",includeSamples&&a.operator.remote()?new JSONObject(samples):null);
@@ -314,7 +314,7 @@ final class StudioActions {
             throw new IOException("本次任务未授权存档和标签管理");
         return switch(op){
             case "ui_click","ui_long" -> a.controls.warning(c);
-            case "run","play" -> "编译并运行「"+a.projectName()+"」？"+(c.has("x")?"运行后还会向视口发送手势。":"")+
+            case "run","play" -> "保存、编译并运行「"+a.projectName()+"」？\n"+a.getString(R.string.build_save_notice)+(c.has("x")?"运行后还会向视口发送手势。":"")+
                 "\n请先确认代码可信。图形和 Spatial 程序可以访问应用数据和网络。";
             case "vr" -> "进入 VR 并执行工程的头显回调？";
             case "handoff" -> switch(target){
@@ -471,7 +471,7 @@ final class StudioActions {
                 if(a.getFileStreamPath(Project.key(name)).exists())throw new IOException("存档已存在，请另存为新名字");
                 if(!name.equals(p.name)){
                     String input=a.standardInput();
-                    load(new Project(name,p.mode,p.files,p.folders));a.setInput(input);
+                    load(p.renamed(name));a.setInput(input);
                 }
                 if(!a.save())throw new IOException("保存失败");
                 return obj("saved",name);

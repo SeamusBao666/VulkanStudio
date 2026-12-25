@@ -4,15 +4,14 @@ import android.graphics.Insets;
 import android.view.View;
 import android.view.WindowInsets;
 import org.json.JSONObject;
-import static dev.vklab.lab.Protocol.obj;
+import android.app.Activity;
 
 /** One main-thread sample for the graphics process and authorized state queries. */
 record Viewport(int width,int height,int left,int top,int viewWidth,int viewHeight,
                 int windowWidth,int windowHeight,int rotation,int densityDpi,
                 boolean fullscreen,boolean ime,boolean visible,boolean focused,
                 Insets safe,Insets keyboard) {
-    static Viewport capture(StudioActivity host,StudioUi ui,View screen,boolean attached){
-        var root=ui.root;
+    static Viewport capture(Activity host,View root,View screen,boolean attached,boolean full,boolean foreground){
         var insets=root.getRootWindowInsets();
         int[] pos=new int[2];
         boolean visible=attached&&screen.isShown()&&screen.getWindowVisibility()==View.VISIBLE
@@ -22,8 +21,9 @@ record Viewport(int width,int height,int left,int top,int viewWidth,int viewHeig
             visible?Math.round(screen.getWidth()*screen.getScaleX()):0,
             visible?Math.round(screen.getHeight()*screen.getScaleY()):0,
             root.getWidth(),root.getHeight(),host.getDisplay().getRotation()*90,
-            root.getResources().getDisplayMetrics().densityDpi,ui.full,ui.ime,visible,
-            host.foreground()&&root.hasWindowFocus(),
+            root.getResources().getDisplayMetrics().densityDpi,full,
+            insets!=null&&insets.isVisible(WindowInsets.Type.ime()),visible,
+            foreground&&root.hasWindowFocus(),
             insets==null?Insets.NONE:insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()),
             insets==null?Insets.NONE:insets.getInsets(WindowInsets.Type.ime()));
     }
@@ -39,6 +39,12 @@ record Viewport(int width,int height,int left,int top,int viewWidth,int viewHeig
         return new int[]{width,height,left,top,viewWidth,viewHeight,windowWidth,windowHeight,rotation,densityDpi,
             fullscreen?1:0,ime?1:0,visible?1:0,focused?1:0,
             safe.left,safe.top,safe.right,safe.bottom,keyboard.left,keyboard.top,keyboard.right,keyboard.bottom,generation};
+    }
+    private static JSONObject obj(Object... pairs){
+        var data=new JSONObject();
+        try{for(int i=0;i<pairs.length;i+=2)data.put((String)pairs[i],pairs[i+1]);}
+        catch(org.json.JSONException e){throw new AssertionError(e);}
+        return data;
     }
     private static JSONObject sides(Insets i){
         return obj("left",i.left,"top",i.top,"right",i.right,"bottom",i.bottom);

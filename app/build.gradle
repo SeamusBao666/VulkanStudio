@@ -34,6 +34,7 @@ configurations { openxrSdk }
 def xrLoader = project.hasProperty("openxrAar") ? files(project.property("openxrAar")) :
     'org.khronos.openxr:openxr_loader_for_android:1.1.65@aar'
 dependencies {
+    implementation 'com.android.tools.build:apksig:8.13.0'
     implementation 'org.yaml:snakeyaml:2.7'
     implementation xrLoader
     openxrSdk xrLoader
@@ -93,6 +94,11 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
     androidResources { noCompress += ['zip'] }
+    // The Play variants keep document export without the package installation permission.
+    if (!play) {
+        sourceSets.debug.manifest.srcFile 'src/direct/AndroidManifest.xml'
+        sourceSets.release.manifest.srcFile 'src/direct/AndroidManifest.xml'
+    }
     sourceSets.main.jniLibs.srcDir(rootProject.file('native/Experiment/toolchain/jniLibs'))
     if (spatialEnabled) sourceSets.main.jniLibs.srcDir(layout.buildDirectory.dir('generated/spatial'))
     packagingOptions {
@@ -126,7 +132,7 @@ def copyLessons = tasks.register('copyLessons', Sync) {
     from(rootProject.file('native/Experiment/hello.cpp')) { into 'ondevice/hello'; rename { 'main.cpp' } }
     from(rootProject.file('native/OnDevice/probes.cpp')) { into 'ondevice/probes'; rename { 'main.cpp' } }
     from(rootProject.file('native/OnDevice')) {
-        include '*/**/*.cpp','*/**/*.hpp','*/**/*.frag','*/**/*.vert','*/**/*.comp','*/**/*.png','*/**/*.glb','*/**/*.wav'
+        include '*/apk-manifest.json','*/**/*.cpp','*/**/*.hpp','*/**/*.frag','*/**/*.vert','*/**/*.comp','*/**/*.png','*/**/*.glb','*/**/*.wav'
         if (!spatialEnabled) exclude 'spatial/**'
         if (play) exclude 'mario/**'
         into 'ondevice'
@@ -156,13 +162,13 @@ def copyLessons = tasks.register('copyLessons', Sync) {
     // Both examples export standalone editable copies of the same OpenXR plumbing.
     from(rootProject.file('native/OnDevice/openxr')) {
         include 'main.cpp','preview.cpp','scene.hpp','main.vert','*.png','exit_panel.hpp',
-                'movement.hpp','hands.*','xr_device.hpp','vr_button.frag','joystick.frag'
+                'movement.hpp','hands.*','xr_device.hpp','vr_button.frag','joystick.frag','apk-manifest.json'
         into 'ondevice/glb'
     }
     from(rootProject.file('samples/input.cpp')) { into 'ondevice/input'; rename { 'main.cpp' } }
     from(rootProject.file('samples/score.cpp')) { into 'ondevice/score'; rename { 'main.cpp' } }
     from(rootProject.file('samples')) { include 'score.hpp','sum.cpp'; into 'ondevice/score' }
-    from(file('src/main/assets')) { include 'app_functions.xml','toolchain/studio_input.hpp','toolchain/studio_mapped.hpp','toolchain/studio_pause.c' }
+    from(file('src/main/assets')) { include 'app_functions.xml','toolchain/studio_input.hpp','toolchain/studio_window.hpp','toolchain/studio_mapped.hpp','toolchain/studio_pause.c' }
     from(files('src/main/assets/examples.tsv','src/main/assets/examples_en.tsv')) {
         if (!spatialEnabled || play) {
             filteringCharset = 'UTF-8'
@@ -208,6 +214,16 @@ def deviceSdk = tasks.register('deviceSdk', Exec) {
     if (spatialEnabled) args spatialHeaders.absolutePath
 }
 tasks.named('preBuild').configure { dependsOn copyLessons, courses, deviceSdk }
+
+// The unsigned runtime has its own manifest and DEX. Never use the editor APK as a template.
+def runtimeTemplate = tasks.register('runtimeTemplate', Sync) {
+    dependsOn ':standalone:assembleRelease'
+    from(rootProject.file('standalone/build/outputs/apk/release/standalone-release-unsigned.apk'))
+    rename { 'runtime.zip' }
+    into generatedRoot.get().dir('runtime')
+}
+android.sourceSets.main.assets.srcDir(generatedRoot.get().dir('runtime'))
+tasks.named('preBuild').configure { dependsOn runtimeTemplate }
 
 def shaderc = tasks.register('buildShaderc', Exec) {
     workingDir rootDir

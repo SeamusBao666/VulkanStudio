@@ -78,7 +78,7 @@ public final class StudioFunctions extends AppFunctionService {
                     command.put("value",values[0]);
                 }
                 title="授权操作 Studio 界面？";
-                detail="可操作按钮和应用弹窗，包括编译运行和丢弃未保存内容。图形和 Spatial 程序可读写应用文件并联网。仅授权可信调用方。";
+                detail="可操作按钮和应用弹窗，包括编译运行和丢弃未保存内容。编译前会保存整个当前工程、更新同名存档。图形和 Spatial 程序可读写应用文件并联网。仅授权可信调用方。";
             }
             case "readFile","edit" -> {
                 names.remove("path");

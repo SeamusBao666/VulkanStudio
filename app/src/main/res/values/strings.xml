@@ -1,4 +1,68 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="apk_export">Export standalone APK</string>
+    <string name="apk_title">App name</string>
+    <string name="apk_id">Application ID</string>
+    <string name="apk_version">Version name</string>
+    <string name="apk_code">Version code</string>
+    <string name="apk_default_icon">Icon from app name</string>
+    <string name="apk_new_key">Create a signing key on this device</string>
+    <string name="apk_alias">Key name (letters, digits, . _ -)</string>
+    <string name="apk_key_exists">Select this existing key from the list</string>
+    <string name="apk_features">Common permissions · exported APK only\nThese are declarations. Request runtime access in your project when needed.</string>
+    <string name="manifest_android_hand">Hand tracking (Android XR)</string>
+    <string name="manifest_pico_hand">Hand tracking (PICO)</string>
+    <string name="apk_camera">Camera</string>
+    <string name="apk_microphone">Microphone</string>
+    <string name="manifest_custom">Custom manifest · apk-manifest.json\nTap an entry to edit or delete it. Apply now or when signing.</string>
+    <string name="manifest_add">+ Add manifest entry</string>
+    <string name="manifest_uses">Requested permission · uses-permission</string>
+    <string name="manifest_guard">Caller restriction · android:permission</string>
+    <string name="manifest_warning">Callers must hold this permission. An app or main activity restriction may prevent launching from the home screen.</string>
+    <string name="manifest_application">Application</string>
+    <string name="manifest_main">Main · ProgramActivity</string>
+    <string name="manifest_vr">VR · XrRunActivity</string>
+    <string name="manifest_spatial">Both Spatial containers</string>
+    <string name="manifest_apply">Apply manifest to project</string>
+    <string name="manifest_saved">Updated apk-manifest.json in the project</string>
+    <string name="manifest_key">Name, e.g. pvr.app.type</string>
+    <string name="manifest_value">Value</string>
+    <string name="manifest_permission">Name, e.g. android.permission.INTERNET</string>
+    <string name="manifest_common">Use the corresponding checkbox above</string>
+    <string name="manifest_duplicate">Already set in this scope</string>
+    <string name="manifest_invalid">Value does not match the selected type</string>
+    <string name="apk_targets">Target architecture (select at least one)\nChoose both for one universal APK if unsure.</string>
+    <string name="apk_local_abi">%1$s (this device)</string>
+    <string name="apk_missing_abi">This installation lacks the %1$s runtime. Install the dual-ABI Studio APK or deselect this target.</string>
+    <string name="apk_note">%1$s\nAndroid 14+. For updates, use the same ID and key and increase the version code. Keys stay in Android Keystore on this device. Uninstalling Studio or clearing its data permanently removes them.</string>
+    <string name="apk_sign">Build and sign</string>
+    <string name="apk_ready">APK ready · %1$s</string>
+    <string name="apk_local">Save a new copy (number duplicates)</string>
+    <string name="apk_replace">Replace an existing APK</string>
+    <string name="apk_install">Install now</string>
+    <string name="apk_clean">Clean up APK after installation</string>
+    <string name="apk_clean_note">Send the APK to Android without saving a copy. Temporary files are cleaned up even if you cancel or installation fails.</string>
+    <string name="apk_keep_note">Choose how and where to save the APK before installing. The saved file remains even if you cancel installation.</string>
+    <string name="apk_keep_install">Save and install</string>
+    <string name="apk_keep_saved">APK saved. Continue with installation?</string>
+    <string name="apk_continue">Continue installation</string>
+    <string name="apk_review">Checking the selected APK…</string>
+    <string name="apk_replace_note">Replace the contents of %1$s with %2$s?</string>
+    <string name="apk_writing">Saving APK…</string>
+    <string name="apk_retry">Could not complete the operation · %1$s\nChoose another option without rebuilding.</string>
+    <string name="apk_sources">Open settings</string>
+    <string name="apk_sources_note">Android requires you to allow installations from Vulkan Studio. Return here to continue.</string>
+    <string name="apk_staging">Sending APK to the system installer…</string>
+    <string name="apk_incompatible">The selected architectures do not match this device. Save the APK or rebuild with a compatible target.</string>
+    <string name="apk_install_unavailable">Cannot open installation confirmation. Keep Studio in the foreground and check installation access.</string>
+    <string name="apk_install_success">Installed successfully</string>
+    <string name="apk_install_cancelled">Installation cancelled</string>
+    <string name="apk_install_failed">Installation failed (%1$d) · %2$s</string>
+    <string name="apk_recover">Recover original APK</string>
+    <string name="apk_recover_notice">The last replacement could not be verified. Save a copy of the original APK from the retained backup.</string>
+    <string name="build_save_conflict">The named save has changed. Review it and save manually or use Save as.</string>
+    <string name="build_save_failed">Build stopped because saving failed · %1$s</string>
+    <string name="build_save_notice">Before compiling, Studio saves all files in the current project, updating any existing save under this name.</string>
+    <string name="apk_saved">Verified APK saved · %1$d bytes</string>
     <string name="mcp_status" translatable="false">MCP</string>
     <string name="app_name" translatable="false">Vulkan Studio</string>
     <string name="wifi_status" translatable="false">Wi-Fi</string>
@@ -474,6 +538,8 @@
     <string name="ui_run_failed">Run failed</string>
     <string name="ui_line_number_prefix">" line "</string>
     <string name="ui_go_to_line">" ›"</string>
+    <string name="build_reused">Unchanged · reusing the last verified build</string>
+    <string name="build_check">"Build check "</string>
     <string name="ui_build">"Build "</string>
     <string name="ui_run_time_prefix">"  ·  Run "</string>
     <string name="ui_files_output_path">"\nFile I/O → Output · "</string>
@@ -987,4 +1053,19 @@
         <item>Dangerous code</item><item>Privacy violation</item><item>Fraud or deception</item>
         <item>Harmful or offensive content</item><item>Other</item>
     </string-array>
+    <string name="window_settings">Window</string>
+    <string name="window_title">Window on launch</string>
+    <string name="window_help">Applies to the next 2D preview and exported APK. Android may override requests. Use studio_window.hpp to query the window and adapt your content.</string>
+    <string name="window_orientation">Orientation</string>
+    <string name="window_system">Follow system</string>
+    <string name="window_sensor">Auto-rotate with sensor</string>
+    <string name="window_landscape">Landscape</string>
+    <string name="window_portrait">Portrait</string>
+    <string name="window_locked">Lock current orientation</string>
+    <string name="window_display">Display</string>
+    <string name="window_normal">Normal</string>
+    <string name="window_edge">Edge-to-edge · bars visible</string>
+    <string name="window_immersive">Immersive · hide system bars</string>
+    <string name="window_cutout">Keep content clear of cutouts</string>
+    <string name="window_awake">Keep screen on</string>
 </resources>

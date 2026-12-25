@@ -12,17 +12,18 @@ import org.json.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static dev.vklab.lab.Protocol.*;
 
-final class Project {
+final class Project implements RunFiles.Scope {
     static final String ENTRY="main.cpp", VERT="main.vert", FRAG="main.frag";
     // Only legacy JSON is materialized as a single string. ZIP assets are streamed.
     static final int ARCHIVE_LIMIT=28*1024*1024;
-    static final int MAX_FILES=4096, MAX_FOLDERS=4096, MAX_DEPTH=32;
+    static final int MAX_FILES=4096, MAX_FOLDERS=4096, MAX_DEPTH=RunFiles.MAX_DEPTH;
     static final List<String> NATIVE=List.of("device.hpp",ENTRY,"triangle.vert","triangle.frag","CMakeLists.txt",
         "AndroidManifest.xml","build.gradle","settings.gradle","gradle.properties","README.md");
     private static final List<String> WRAPPER=List.of("gradlew","gradlew.bat","gradle/wrapper/gradle-wrapper.jar",
         "gradle/wrapper/gradle-wrapper.properties");
     private static final Set<String> DEVICE_MODES=Set.of("console","vulkan","cpp");
     final String name,mode;
+    WindowSettings window=WindowSettings.DEFAULT;
     final LinkedHashMap<String,String> files;
     final LinkedHashSet<String> folders;
     Project(String name,String mode,Map<String,String> files){
@@ -34,7 +35,9 @@ final class Project {
         this.files=new LinkedHashMap<>(files);
         this.folders=new LinkedHashSet<>(folders);
     }
-    Project copy(){return new Project(name,mode,files,folders);}
+    private Project withWindow(WindowSettings settings){window=settings;return this;}
+    Project renamed(String label){return new Project(label,mode,files,folders).withWindow(window);}
+    Project copy(){return renamed(name);}
     boolean onDevice(){return "cpp".equals(mode);}
     // A window is needed only for the Android entry point. Ignore examples in comments and strings.
     private static final java.util.regex.Pattern COMMENTS=java.util.regex.Pattern.compile(
@@ -123,9 +126,14 @@ final class Project {
         code.folders.removeIf(Project::skillPath);
         return code;
     }
+    boolean sameContents(Project other){
+        return mode.equals(other.mode)&&window.equals(other.window)&&files.equals(other.files)&&folders.equals(other.folders);
+    }
     boolean sameCode(Project other){
-        if(!name.equals(other.name)||!mode.equals(other.mode))return false;
+        if(!name.equals(other.name)||!mode.equals(other.mode)||!window.equals(other.window))return false;
         Project left=buildInputs(),right=other.buildInputs();
+        left.files.remove(ApkManifest.FILE);
+        right.files.remove(ApkManifest.FILE);
         return left.files.equals(right.files);
     }
     static boolean skillName(String name){
@@ -145,6 +153,7 @@ final class Project {
         return true;
     }
     static boolean deviceFileName(String path){
+        if(ApkManifest.FILE.equals(path))return true;
         if(path==null||path.isEmpty()||path.length()>200)return false;
         int slash=path.lastIndexOf('/');
         if(slash>=0&&!folderName(path.substring(0,slash)))return false;
@@ -205,17 +214,17 @@ final class Project {
         }
         return remaining;
     }
-    String key(){return key(name);}
+    public String key(){return key(name);}
     static String key(String name){return "saved-"+hash(name)+".json";}
     String id(){
         var sorted=new TreeMap<>(files);
         // Bound revision generation even for projects with many megabytes of source.
         sorted.replaceAll((path,data)->hash(data));
         String dirs=folders.isEmpty()?"":new JSONArray(new TreeSet<>(folders)).toString();
-        return hash(new JSONObject(sorted).toString()+mode+dirs);
+        return hash(new JSONObject(sorted).toString()+mode+dirs+(window.equals(WindowSettings.DEFAULT)?"":window.json().toString()));
     }
     JSONObject json(){
-        return obj("name",name,"mode",mode,"files",new JSONObject(files),"folders",new JSONArray(folders));
+        return window.store(obj("name",name,"mode",mode,"files",new JSONObject(files),"folders",new JSONArray(folders)));
     }
     long jsonEstimate(){
         long estimate=1024;
@@ -249,7 +258,7 @@ final class Project {
         JSONObject data=obj("format","vkstudio","version",1,"name",name,"mode",mode,
             "files",new JSONObject(content),"folders",new JSONArray(folders));
         if(assets.length()>0)try{data.put("assets",assets);}catch(JSONException e){throw new AssertionError(e);}
-        return data;
+        return window.store(data);
     }
     static String asset(Context c,String filename) {
         try(InputStream in=c.getAssets().open(filename)){return new String(in.readAllBytes(),UTF_8);}
@@ -358,17 +367,30 @@ final class Project {
                 throw new IOException("外部工程必须提供资源原始内容");
             map.put(key,o.optString(key));
         }
-        return new Project(data.optString("name","新工程"),mode,map,directories(data)).check(batch);
+        return new Project(data.optString("name","新工程"),mode,map,directories(data)).withWindow(WindowSettings.from(data)).check(batch);
     }
-    void store(Context c,String file)throws IOException {
+    // A delayed build must never replace a save that changed since the editor opened it.
+    void checkSaveTarget(Context c,Project baseline)throws IOException{
+        if(!c.getFileStreamPath(key()).exists())return;
+        Project previous=load(c,key());
+        if(previous==null||baseline==null||!previous.name.equals(name)||!previous.sameContents(baseline))
+            throw new IOException(c.getString(R.string.build_save_conflict));
+    }
+    void save(Context c)throws IOException{
+        store(c,"work.json",key());
+    }
+    void store(Context c,String... filesToWrite)throws IOException{
         check();
-        Path dst=c.getFileStreamPath(file).toPath(),tmp=c.getFileStreamPath(file+".tmp").toPath();
         var objects=new LinkedHashMap<String,String>();
         for(var entry:files.entrySet())
             objects.put(entry.getKey(),ProjectStorage.put(entry.getValue(),binaryFile(entry.getKey())));
-        JSONObject manifest=obj("name",name,"mode",mode,"folders",new JSONArray(folders),"objects",new JSONObject(objects));
-        Files.write(tmp,manifest.toString().getBytes(UTF_8));
-        Files.move(tmp,dst,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+        JSONObject manifest=window.store(obj("name",name,"mode",mode,"folders",new JSONArray(folders),"objects",new JSONObject(objects)));
+        byte[] data=manifest.toString().getBytes(UTF_8);
+        for(String file:filesToWrite){
+            Path dst=c.getFileStreamPath(file).toPath(),tmp=c.getFileStreamPath(file+".tmp").toPath();
+            Files.write(tmp,data);
+            Files.move(tmp,dst,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+        }
     }
     private static JSONObject readManifest(Context c,String file)throws IOException{
         return decode(new String(Files.readAllBytes(c.getFileStreamPath(file).toPath()),UTF_8));
@@ -400,7 +422,7 @@ final class Project {
                 String name=it.next();
                 values.put(name,ProjectStorage.get(objects.optString(name),binaryFile(name)));
             }
-            return new Project(manifest.optString("name"),manifest.optString("mode"),values,directories(manifest)).check();
+            return new Project(manifest.optString("name"),manifest.optString("mode"),values,directories(manifest)).withWindow(WindowSettings.from(manifest)).check();
         }catch(IOException e){return null;}
     }
     byte[] archive()throws IOException{
@@ -410,8 +432,8 @@ final class Project {
     }
     void writeDocument(OutputStream output)throws IOException{
         check();
-        String projectInfo=Protocol.obj("format","vkstudio","version",1,"name",name,
-                "mode",mode,"folders",new org.json.JSONArray(folders)).toString();
+        String projectInfo=window.store(Protocol.obj("format","vkstudio","version",1,"name",name,
+                "mode",mode,"folders",new org.json.JSONArray(folders))).toString();
         output.write((projectInfo.substring(0,projectInfo.length()-1)+",\"files\":{").getBytes(UTF_8));
         boolean first=true;
         for(var entry:files.entrySet()){
@@ -442,8 +464,8 @@ final class Project {
     }
     void writeArchive(ZipOutputStream z,String prefix)throws IOException{
         check();
-        write(z,prefix+"project.json",obj("format","vkstudio","version",1,"mode",mode,"name",name,
-            "folders",new JSONArray(folders)).toString().getBytes(UTF_8));
+        write(z,prefix+"project.json",window.store(obj("format","vkstudio","version",1,"mode",mode,"name",name,
+            "folders",new JSONArray(folders))).toString().getBytes(UTF_8));
         for(String path:folders)write(z,prefix+path+"/",new byte[0]);
         for(var e:files.entrySet()){
             String path=e.getKey();
@@ -490,6 +512,7 @@ final class Project {
             if(data.has(key))throw new IOException("工程字段重复 · "+key);
             switch(key){
                 case "name","mode","format","template","action","base" -> data.put(key,string(reader));
+                case "window" -> data.put(key,WindowSettings.read(reader));
                 case "project" -> {
                     if(zip||nested)throw new IOException("不支持嵌套多个工程");
                     data.put(key,readFields(reader,false,true));
@@ -725,7 +748,7 @@ final class Project {
         if(manifest.optString("mode").equals("lesson"))throw new IOException("旧版单帧课程请用 Vulkan Studio 0.2 打开");
         if(Set.of("single","course").contains(manifest.optString("mode")))map.keySet().retainAll(Set.of(ENTRY));
         dirs.addAll(directories(manifest));
-        return parse(obj("mode",manifest.optString("mode"),"name",manifest.optString("name"),
-            "files",new JSONObject(map),"folders",new JSONArray(dirs)),true,batch);
+        return parse(WindowSettings.from(manifest).store(obj("mode",manifest.optString("mode"),"name",manifest.optString("name"),
+            "files",new JSONObject(map),"folders",new JSONArray(dirs))),true,batch);
     }
 }

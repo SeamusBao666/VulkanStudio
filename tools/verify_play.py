@@ -55,6 +55,8 @@ def check(file, preview):
         manifest = bundle.read('base/manifest/AndroidManifest.xml')
         # AAPT2 XmlAttribute encodes the unqualified package name and its length-prefixed value.
         require(b'\x12\x07package\x1a\x0ddev.vklab.lab' in manifest, 'Package mismatch')
+        require(b'REQUEST_INSTALL_PACKAGES' not in manifest and b'ApkInstaller' not in manifest,
+                'Direct installation must stay out of the Play manifest')
         require((b'-play-preview' in manifest) == preview, 'Wrong build for this verification mode')
         for lang in ('en', 'zh'):
             policy = 'privacy-' + lang + '.txt'

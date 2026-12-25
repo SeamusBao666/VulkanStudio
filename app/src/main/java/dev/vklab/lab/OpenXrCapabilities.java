@@ -30,8 +30,8 @@ final class OpenXrCapabilities {
             if(nativeSections==null)throw new IllegalStateException(result.optString("error","无法查询运行时"));
             for(int i=0;i<nativeSections.length();i++)sections.put(nativeSections.opt(i));
             var grants=new JSONArray();
-            grants.put(new JSONArray().put("Android 手部追踪").put(permission(a,"android.permission.HAND_TRACKING")));
-            grants.put(new JSONArray().put("PICO 手部追踪").put(permission(a,"com.picovr.permission.HAND_TRACKING")));
+            grants.put(new JSONArray().put("Android 手部追踪").put(permission(a,RunPermissions.ANDROID_HAND)));
+            grants.put(new JSONArray().put("PICO 手部追踪").put(permission(a,RunPermissions.PICO_HAND)));
             sections.put(obj("title","应用权限","columns",new JSONArray(),"rows",grants,
                 "note","这里只读取系统权限状态。未注册表示系统未提供该权限名称。"));
         }catch(RuntimeException|LinkageError e){

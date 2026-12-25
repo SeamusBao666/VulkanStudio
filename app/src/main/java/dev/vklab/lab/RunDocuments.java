@@ -20,6 +20,13 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 
 /** SAF is a stream boundary, never a pathname. One instance per user action. */
 final class RunDocuments {
+    static long available(Path path)throws IOException{
+        while(path!=null&&!Files.exists(path,NOFOLLOW_LINKS))path=path.getParent();
+        long free=path==null?0:path.toFile().getUsableSpace();
+        long budget=free-Math.max(64L<<20,free/10);
+        if(budget<=0)throw new IOException("设备存储空间不足");
+        return budget;
+    }
     private final ContentResolver resolver;
     private final byte[] buffer=new byte[131072];
     private long remaining=Long.MAX_VALUE;
@@ -86,7 +93,7 @@ final class RunDocuments {
         return importDocument(base,tree?treeRoot(uri):uri,tree);
     }
     Path importDocument(Path base,Uri uri,boolean tree)throws IOException{
-        remaining=ProjectStorage.available();
+        remaining=available(base);
         Path input=base.resolve("input");
         RunFiles.safe(input);
         Files.createDirectories(input);
@@ -110,7 +117,7 @@ final class RunDocuments {
     // atomically, retaining names and rejecting collisions (including duplicate names).
     Path pick(Path root,List<Uri> uris,boolean tree,boolean multiple)throws IOException{
         check();
-        remaining=ProjectStorage.available();
+        remaining=available(root);
         RunFiles.safe(root);
         Files.createDirectories(root.getParent());
         Path stage=Files.createTempDirectory(root.getParent().getParent(),"picking-");
@@ -131,7 +138,7 @@ final class RunDocuments {
     }
     private void read(Uri uri,Path path,boolean dir,long expected,int depth)throws IOException{
         check();
-        if(++entries>RunFiles.MAX_ENTRIES||depth>Project.MAX_DEPTH||path.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length>=4096)
+        if(++entries>RunFiles.MAX_ENTRIES||depth>RunFiles.MAX_DEPTH||path.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length>=4096)
             throw new IOException("输入超过 8192 项、32 层或路径过长");
         if(!dir){
             if(expected>remaining)throw new IOException("存储空间不足");
@@ -158,16 +165,29 @@ final class RunDocuments {
         if(!Files.isRegularFile(path,NOFOLLOW_LINKS))throw new IOException("文件不可用");
         return false;
     }
+    // A pending local document can have a null SIZE even after it has been written.
+    // "rw" can materialize a new MediaStore entry without truncating existing bytes.
+    private long savedSize(Uri destination)throws IOException{
+        long reported=info(destination).size;
+        if(reported>0)return reported;
+        try(var fd=resolver.openFileDescriptor(destination,reported<0?"rw":"r")){
+            long size=fd==null?-1:fd.getStatSize();
+            if(size>=0)return size;
+        }catch(SecurityException|FileNotFoundException e){
+            if(reported<0)throw new IOException("不能确认目标文件是否为空",e);
+        }
+        return reported;
+    }
     void save(Path file,Uri destination)throws IOException{
         check();
         if(folder(file))throw new IOException("请选择单个文件");
-        if(info(destination).size>0)throw new IOException("目标非空，请新建文件");
+        if(savedSize(destination)!=0)throw new IOException("请新建空白文件，当前目标非空或大小未知");
         check();
         try(InputStream in=Files.newInputStream(file,NOFOLLOW_LINKS);
             OutputStream out=resolver.openOutputStream(destination,"wt")){
             if(copy(in,out)!=Files.size(file))throw new IOException("写入不完整");
         }
-        long actual=info(destination).size;
+        long actual=savedSize(destination);
         if(actual>=0&&actual!=Files.size(file))throw new IOException("目标文件大小不符");
     }
     void saveTree(Path source,Uri tree,String name)throws IOException{

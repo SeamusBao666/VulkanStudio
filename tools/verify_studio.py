@@ -107,6 +107,8 @@ def package_check(apk):
             for name in ('native_runner', 'studio', 'openxr_loader'):
                 assert z.getinfo(f'lib/{abi}/lib{name}.so').file_size > 0
             print(abi, 'checked', len(json.loads(meta.read_text(encoding='utf8'))), 'tool binaries')
+        for header in ('studio_input.hpp', 'studio_window.hpp', 'studio_mapped.hpp'):
+            assert z.read('assets/toolchain/'+header) == (root/'app/src/main/assets/toolchain'/header).read_bytes()
         assert z.getinfo('assets/sdk.zip').compress_type == ZIP_STORED
         archive = z.read('assets/sdk.zip')
         assert z.read('assets/sdk.version').decode() == hashlib.sha256(archive).hexdigest()

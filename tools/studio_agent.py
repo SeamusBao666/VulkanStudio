@@ -35,7 +35,7 @@ else:
 HOST = "127.0.0.1"
 # The standalone stdio adapter also works with older hosts. test_agent checks
 # this public description against the one shipped by the Android app.
-ENVIRONMENT = "Android 空白 C++17、Vulkan、OpenXR、PICO Spatial 可按需组合。查 SDK 头文件 studio_input.hpp window_info() poll_motion() viewport。TinyGLTF<tiny_gltf_v3.h> glTF/GLB。studio_files.hpp open_fd，手动授权只读 pick_file，save_file 另存，文件输入输出。AI 运行 input 为空。NDK MediaMuxer。studio_permissions.hpp 相机麦克风仅手动申请，授权共享。"
+ENVIRONMENT = "Android 空白 C++17、Vulkan、OpenXR、PICO Spatial 可按需组合。SDK 头文件 studio_input.hpp window_info() poll_motion() viewport，studio_window.hpp。TinyGLTF<tiny_gltf_v3.h> glTF/GLB。studio_files.hpp open_fd，文件输入输出，手动授权 pick_file 另存 save_file。AI 运行 input 为空。MediaMuxer。studio_permissions.hpp 仅手动申请。编译先存工程。apk-manifest.json 仅导出，手动签名。"
 MAX_INPUT, MAX_OUTPUT = 2 << 20, 16 << 20
 MAX_CODE, MAX_SHADER, MAX_FILES = 256 << 10, 16 << 10, 32
 CODE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*[.](?:cpp|cc|cxx|hpp|hh|h)")

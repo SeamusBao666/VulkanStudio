@@ -105,13 +105,26 @@ final class DeviceRunner implements SurfaceHolder.Callback {
         // repositions its cursor, especially when rotating with the IME open.
         tree.addOnScrollChangedListener(this::refreshViewport);
     }
+    void manualDisplay(boolean full){
+        if(current!=null&&current.graphics)current.exitedFull=!full;
+    }
     void refreshViewport(){
         if(current!=null&&current.graphics&&screen!=null)current.updateViewport();
     }
     JSONObject viewport(){
         refreshViewport();
-        if(current!=null&&current.viewport!=null)return current.viewport.json(current.generation);
-        return Viewport.capture(host,ui,screen!=null?screen:ui.canvas,screen!=null&&attached).json(0);
+        if(current!=null&&current.viewport!=null){
+            JSONObject result=current.viewport.json(current.generation);
+            try{
+                result.put("windowRequest",ui.window.json());
+                if((current.windowState&WindowSettings.INSETS_KNOWN)!=0){
+                    result.put("statusBarVisible",(current.windowState&WindowSettings.STATUS_VISIBLE)!=0);
+                    result.put("navigationBarVisible",(current.windowState&WindowSettings.NAVIGATION_VISIBLE)!=0);
+                }
+            }catch(org.json.JSONException e){throw new AssertionError(e);}
+            return result;
+        }
+        return Viewport.capture(host,ui.root,screen!=null?screen:ui.canvas,screen!=null&&attached,ui.full,host.foreground()).json(0);
     }
     Object runToken(){return current;}
     boolean active() { return current != null; }
@@ -213,7 +226,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
     }
     private Visit visit;
     boolean inXr(){return visit!=null;}
-    boolean vrReady(){return visit!=null && visit.activity!=null;}
+    boolean vrReady(){return visit!=null && visit.ready();}
     private int vrWindowState(){
         if(!ui.xrAvailable)return 0;
         return vrReady()?2:1;
@@ -222,89 +235,38 @@ final class DeviceRunner implements SurfaceHolder.Callback {
         if(inXr() || !host.foreground())return;
         if(!ui.xrAvailable){host.vrUnavailable();return;}
         if(active()&&!running()){host.hint(host.getString(R.string.ui_wait_for_the_build_to_finish));return;}
+        openVisit();
+    }
+    private void openVisit(){
         visit=new Visit();
+        ui.vrState(VrState.ENTERING);
         visit.open();
     }
-    void exitXr(){if(inXr())visit.leave();}
+    void exitXr(){
+        if(inXr()){
+            ui.vrState(VrState.LEAVING);
+            visit.leave();
+        }
+    }
 
-    // Unlike a Task, this object owns neither the compiler nor the program.
-    private final class Visit {
-        private final Messenger inbox=new Messenger(new Handler(Looper.getMainLooper(),this::receive));
-        private final IBinder.DeathRecipient death=()->main.post(this::disconnected);
-        private final Runnable timeout=()->closed(host.getString(R.string.ui_vr_window_unavailable));
-        private Messenger activity;
-        private boolean cancelling,replacing;
-        private String attachedRun;
-        private long readyAt,editorCpuAtReady;
-        void open(){
-            ui.vrState(VrState.ENTERING);
-            Intent i=new Intent(host,XrRunActivity.class).setAction(Intent.ACTION_MAIN)
-                .addCategory(XrRunActivity.HMD).putExtra("editor",inbox);
-            main.postDelayed(timeout,120000);
-            try{host.startActivity(i);}
-            catch(RuntimeException e){closed(host.getString(R.string.ui_cannot_open_vr_window)+e.getMessage());}
-        }
+    private final class Visit extends XrVisit {
+        boolean replacing;
+        Visit(){super(DeviceRunner.this.host,true);}
         void attach(){
-            if(activity==null||cancelling||replacing||!running()||!current.events||
-                    current.wantPause||current.runId.equals(attachedRun))return;
-            Message m=Message.obtain(null,XrRunActivity.ATTACH);
-            m.getData().putString("runId",current.runId);
-            try{activity.send(m);attachedRun=current.runId;}
-            catch(RemoteException e){disconnected();}
+            if(!replacing&&running()&&current.events&&!current.wantPause)attach(current.runId);
         }
-        // Stop always tears down the one-shot native process. Android also drops
-        // its Activity instance. Restore the window without running any code.
-        void disconnected(){
+        @Override void onReady(){
+            ui.vrState(VrState.ACTIVE);
+            if(current!=null)current.notifyVrWindow();
+            attach();
+        }
+        @Override void onClosed(String issue,boolean disconnected){
             if(visit!=this)return;
-            if(!replacing||cancelling||host.isFinishing()||host.isDestroyed()){
-                closed(null);return;
+            // A replacement run tears down its one-shot process. Restore the window alone.
+            if(disconnected&&replacing&&!cancelling&&!host.isFinishing()&&!host.isDestroyed()){
+                openVisit();
+                return;
             }
-            main.removeCallbacks(timeout);
-            visit=new Visit();
-            visit.open();
-        }
-        boolean receive(Message m){
-            if(m.sendingUid!=android.os.Process.myUid()||m.replyTo==null)return true;
-            if(m.what==XrRunActivity.READY){
-                main.removeCallbacks(timeout);
-                activity=m.replyTo;
-                try{activity.getBinder().linkToDeath(death,0);}
-                catch(RemoteException e){closed(null);return true;}
-                if(visit!=this){leave();closed(null);}
-                else if(cancelling)leave();
-                else {
-                    readyAt=SystemClock.elapsedRealtime();
-                    editorCpuAtReady=android.os.Process.getElapsedCpuTime();
-                    ui.vrState(VrState.ACTIVE);
-                    if(current!=null)current.notifyVrWindow();
-                    attach();
-                }
-            } else if(m.what==XrRunActivity.CLOSED){
-                // One summary per visit. No frame callbacks, polling or additional IPC.
-                if(visit==this&&readyAt!=0&&m.getData().containsKey("graphicsCpuMs")){
-                    android.util.Log.i("VS","[XR] windowMs="+(SystemClock.elapsedRealtime()-readyAt)
-                        +" editorCpuMs="+(android.os.Process.getElapsedCpuTime()-editorCpuAtReady)
-                        +" graphicsCpuMs="+m.getData().getLong("graphicsCpuMs"));
-                }
-                closed(m.getData().getString("error"));
-            }
-            return true;
-        }
-        void leave(){
-            cancelling=true;
-            if(visit==this)ui.vrState(VrState.LEAVING);
-            if(activity==null){closed(null);return;}
-            try{activity.send(Message.obtain(null,XrRunActivity.LEAVE));}
-            catch(RemoteException e){closed(null);}
-        }
-        void closed(String issue){
-            main.removeCallbacks(timeout);
-            if(activity!=null){
-                try{activity.getBinder().unlinkToDeath(death,0);}
-                catch(RuntimeException ignored){}
-                activity=null;
-            }
-            if(visit!=this)return;
             visit=null;
             ui.vrState(VrState.IDLE);
             if(current!=null)current.notifyVrWindow();
@@ -375,11 +337,9 @@ final class DeviceRunner implements SurfaceHolder.Callback {
         }
     }
     // Distinct codes prevent a late result from being delivered to a replacement run.
-    private int nextDocument=0x4000,nextPermission=0x2000;
+    private int nextDocument=0x4000;
     void permissionResult(int request){
-        if(current!=null&&request!=0&&request==current.permissionCode){
-            current.permissionCode=0;
-            current.pendingPermission=0;
+        if(current!=null&&current.permissions!=null&&current.permissions.result(request)){
             current.returning=true;
             resumeAfterDocument();
         }
@@ -437,7 +397,8 @@ final class DeviceRunner implements SurfaceHolder.Callback {
         final StringBuilder diagnostics = new StringBuilder();
         final Messenger inbox = new Messenger(new Handler(Looper.getMainLooper(), this::receive));
         Messenger runner;
-        boolean bound, sent, started;
+        final NativeRunService.Binding binding=new NativeRunService.Binding();
+        boolean sent, started;
         int outputEpoch;
         long compiled,runStart,pausedAt,pausedMs;
         boolean wantPause;
@@ -477,6 +438,23 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             if(host.ratePreference()==0)syncRate();
         }
         Viewport viewport;
+        int windowState,priorOrientation;
+        boolean exitedFull,projectDisplay,windowPrepared;
+        void windowRequest(int op,int value){
+            if(!started||!graphics||wantPause||pausedAt!=0||!host.foreground()||inXr()||
+                (op==WindowSettings.DISPLAY&&exitedFull))return;
+            var next=ui.window.change(op,value);
+            if(next.equals(ui.window))return;
+            ui.window=next;
+            if(op==WindowSettings.ORIENTATION)next.orient(host);
+            if(op==WindowSettings.DISPLAY){
+                projectDisplay=true;
+                host.presentWindow(next.display());
+            }
+            if(op==WindowSettings.AWAKE)ui.root.setKeepScreenOn(next.keepScreenOn());
+            ui.root.requestApplyInsets();
+            refreshViewport();
+        }
         int generation;
         int sentRate,lastCount=-1,lastVrCount=-1;
         long sampleStart;
@@ -558,39 +536,15 @@ final class DeviceRunner implements SurfaceHolder.Callback {
         String failure;
 
         final RunFiles files;
-        int document,permissionCode;
-        private volatile int pendingPermission;
-        private volatile int attempted;
-        // Synchronous Binder requests return immediately. Android owns the actual grant.
-        private int access(int id,boolean request){
-            String name=switch(id){
-                case 1 -> android.Manifest.permission.RECORD_AUDIO;
-                case 2 -> android.Manifest.permission.CAMERA;
-                default -> null;
-            };
-            if(name==null)return android.system.OsConstants.EINVAL;
-            if(request&&files.picker==null)return android.system.OsConstants.EPERM;
-            if(host.checkSelfPermission(name)==android.content.pm.PackageManager.PERMISSION_GRANTED)return 0;
-            if(pendingPermission==id)return android.system.OsConstants.EINPROGRESS;
-            if(!request||(attempted&id)!=0)return android.system.OsConstants.EACCES;
-            if(pendingPermission!=0)return android.system.OsConstants.EBUSY;
-            pendingPermission=id;
-            main.post(()->{
-                if(!canPrompt()||document!=0||!host.hasWindowFocus()){pendingPermission=0;return;}
-                if(nextPermission>=0x4000)nextPermission=0x2000;
-                permissionCode=nextPermission++;
-                try{host.requestPermissions(new String[]{name},permissionCode);attempted|=id;}
-                catch(RuntimeException e){permissionCode=0;pendingPermission=0;}
-            });
-            return android.system.OsConstants.EINPROGRESS;
-        }
+        int document;
+        RunPermissions permissions;
         private boolean canPrompt(){
             return current==this&&host.foreground()&&!host.isFinishing()&&!wantPause&&!inXr()&&
                 !host.operator.active()&&!host.controls.clicking()&&host.current().key().equals(p.key());
         }
         boolean returning;
         boolean openDocument(Intent intent){
-            if(!canPrompt()||pendingPermission!=0)return false;
+            if(!canPrompt()||(permissions!=null&&permissions.pending()))return false;
             if(nextDocument>=0x8000)nextDocument=0x4000;
             document=nextDocument++;
             try{host.startActivityForResult(intent,document);}
@@ -657,7 +611,10 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             main.removeCallbacks(timeout);
             main.postDelayed(timeout,15000);
             graphics=window;
-            if(graphics||events||spatial)files.permissions=this::access;
+            if(graphics||events||spatial){
+                permissions=new RunPermissions(host,files.picker!=null,()->canPrompt()&&document==0);
+                files.permissions=permissions;
+            }
             if(ui.graphics!=window){
                 if(ui.full&&!window)host.full(false);
                 ui.graphics=window;
@@ -666,6 +623,15 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                 ui.layout();
             }
             if(!window){bind();return;}
+            windowPrepared=true;
+            priorOrientation=host.getRequestedOrientation();
+            ui.window=p.window;
+            if(p.window.orientation()!=WindowSettings.SYSTEM)p.window.orient(host);
+            if(p.window.display()!=WindowSettings.NORMAL){
+                projectDisplay=true;
+                host.presentWindow(p.window.display());
+            }else if(ui.full)ui.window=p.window.change(WindowSettings.DISPLAY,WindowSettings.IMMERSIVE);
+            ui.root.requestApplyInsets();
             ui.canvas.removeAllViews();
             screen=new Preview(host);
             // Keep the producer connected across temporary hiding, including collapse and app background.
@@ -679,16 +645,12 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                 ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT,Gravity.CENTER));
         }
         void bind() {
-            if (current != this || bound || program == null || (graphics && !attached)) return;
+            if (current != this || binding.requested() || program == null || (graphics && !attached)) return;
             try {
-                int flags = Context.BIND_AUTO_CREATE;
-                if(graphics||events||spatial){
-                    Class<?> service=graphics||events?NativeRunService.Graphics.class:NativeRunService.Spatial.class;
-                    bound=host.bindService(new Intent(host,service),flags,host.getMainExecutor(),this);
-                }else bound=host.bindIsolatedService(new Intent(host, NativeRunService.class), flags,
-                    "run" + UUID.randomUUID().toString().replace("-", ""), host.getMainExecutor(), this);
-                if (!bound) finish(126, host.getString(R.string.ui_cannot_start_process));
-            } catch (RuntimeException e) { finish(126, e.toString()); }
+                binding.request(host,this,runId,graphics||events,spatial);
+            } catch (RuntimeException e) {
+                finish(126,host.getString(R.string.ui_cannot_start_process)+"\n"+e);
+            }
         }
         @Override public void onServiceConnected(ComponentName name, IBinder binder) {
             if (current != this || sent) return;
@@ -714,6 +676,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                 if (graphics) {
                     sentRate=host.targetFps();
                     m.getData().putInt("targetFps",sentRate);
+                    m.getData().putInt("windowState",windowState);
                     m.getData().putIntArray("viewport",viewport.packet(generation));
                     m.getData().putParcelable("surface",buffer);
                 }
@@ -731,6 +694,9 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             if (current != this) return true;
             String text = m.getData().getString("text", "");
             switch (m.what) {
+                case NativeRunService.WINDOW_REQUEST -> {
+                    if(m.sendingUid==android.os.Process.myUid())windowRequest(m.arg1,m.arg2);
+                }
                 case NativeRunService.VR_REQUEST -> {
                     if(!started||wantPause||(!graphics&&!events)||
                             m.sendingUid!=android.os.Process.myUid())return true;
@@ -815,14 +781,18 @@ final class DeviceRunner implements SurfaceHolder.Callback {
         @Override public void onNullBinding(ComponentName name) { finish(126, host.getString(R.string.ui_run_service_rejected_connection)); }
         void updateViewport(){
             if(screen.getWidth()<1||screen.getHeight()<1)return;
-            Viewport next=Viewport.capture(host,ui,screen,attached);
-            if(next.equals(viewport))return;
+            Viewport next=Viewport.capture(host,ui.root,screen,attached,ui.full,host.foreground());
+            int state=ui.window.state(ui.root.getRootWindowInsets());
+            if(exitedFull)state&=~WindowSettings.capability(WindowSettings.DISPLAY);
+            if(next.equals(viewport)&&state==windowState)return;
+            windowState=state;
             boolean reset=viewport!=null&&!next.sameInputSpace(viewport);
             if(reset)pointers.reset();
             viewport=next;
             generation++;
             if(runner==null)return;
             Message message=Message.obtain(null,NativeRunService.RESIZE,reset?1:0,0);
+            message.getData().putInt("windowState",windowState);
             message.getData().putIntArray("viewport",viewport.packet(generation));
             try{runner.send(message);}
             catch(RemoteException e){lost();}
@@ -831,6 +801,12 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             if (current != this) return;
             resetSample();
             current = null;
+            if(windowPrepared){
+                if(projectDisplay&&ui.full)host.presentWindow(WindowSettings.NORMAL);
+                if(host.getRequestedOrientation()!=priorOrientation)host.setRequestedOrientation(priorOrientation);
+                ui.window=WindowSettings.DEFAULT;
+                ui.root.requestApplyInsets();
+            }
             if(permission!=null)permission.dismiss();
             main.removeCallbacks(timeout);
             main.removeCallbacks(timer);
@@ -839,10 +815,10 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                 try { runner.getBinder().unlinkToDeath(death, 0); } catch (RuntimeException ignored) {}
             }
             // Spatial gets a bounded cleanup interval. All processes are single-use.
-            if (bound) {
-                if(visit!=null && visit.activity!=null && (graphics||events) &&
+            if (binding.requested()) {
+                if(visit!=null && visit.ready() && (graphics||events) &&
                         !visit.cancelling && (code==130||code==0))visit.replacing=true;
-                host.unbindService(this);
+                binding.release(host);
             }
             if (screen != null){
                 screen.hold();
@@ -871,7 +847,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                 if(!host.operator.chatting())ui.setConsolePage(true);
             }
             long runMs=executionTime(now);
-            String summary = host.getString(R.string.ui_build) + ms + " ms" + (started ? host.getString(R.string.ui_run_time_prefix) + runMs + " ms" : "")
+            String summary = host.getString(compiler.reused()?R.string.build_check:R.string.ui_build) + ms + " ms" + (started ? host.getString(R.string.ui_run_time_prefix) + runMs + " ms" : "")
                 + (compiled == 0 ? "" : "  ·  exit=" + code);
             if(files.finish(ok))ui.note(host.getString(R.string.ui_files_output_path)+files.run.getFileName()+(ok?"":host.getString(R.string.ui_possibly_incomplete))+"\n",LILAC);
             ui.busy(false);
@@ -884,7 +860,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                 ui.idle.setVisibility(View.VISIBLE);
             }
             done.accept(obj("status", ok ? "ok" : stopped ? "stopped" : "error", "backend", "native",
-                "mode", p.mode, "compileMs", ms, "runMs", runMs,
+                "mode", p.mode, "buildReused",compiler.reused(), "compileMs", compiler.reused()?0:ms, "runMs", runMs,
                 "exitCode", code, "diagnostics", errors));
         }
     }

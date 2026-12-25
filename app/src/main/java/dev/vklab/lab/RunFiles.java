@@ -21,7 +21,8 @@ final class RunFiles extends Binder {
     private static final int PERMISSION=12;
     interface PermissionAccess { int query(int capability,boolean request); }
     volatile PermissionAccess permissions;
-    static final int MAX_ENTRIES=8192;
+    interface Scope { String key(); }
+    static final int MAX_ENTRIES=8192, MAX_DEPTH=32;
     final Path run;
     private final Path input, temp, output, picked;
     final RunPicker picker;
@@ -35,15 +36,15 @@ final class RunFiles extends Binder {
         try{return dir.getCanonicalFile().toPath();}
         catch(IOException e){return dir.toPath();}
     }
-    static Path base(Context c,Project p){
+    static Path base(Context c,Scope p){
         return directory(c.getNoBackupFilesDir()).resolve("runtime").resolve(p.key());
     }
-    static boolean hasInput(Context c,Project p){
+    static boolean hasInput(Context c,Scope p){
         var list=base(c,p).resolve("input").toFile().list();
         return list!=null&&list.length>0;
     }
-    RunFiles(Context c,Project p,boolean authorized){this(c,p,authorized,null);}
-    RunFiles(Context c,Project p,boolean authorized,RunPicker.Launcher launcher){
+    RunFiles(Context c,Scope p,boolean authorized){this(c,p,authorized,null);}
+    RunFiles(Context c,Scope p,boolean authorized,RunPicker.Launcher launcher){
         this.authorized=authorized;
         Path base=base(c,p);
         String id=LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss",Locale.ROOT))
@@ -130,7 +131,7 @@ final class RunFiles extends Binder {
                     default -> throw new ErrnoException("root",EACCES);
                 };
             }else{
-                if(++depth>Project.MAX_DEPTH)throw new ErrnoException("depth",ENAMETOOLONG);
+                if(++depth>MAX_DEPTH)throw new ErrnoException("depth",ENAMETOOLONG);
                 try{path=path.resolve(name(part));}
                 catch(IOException e){throw new ErrnoException("path",EINVAL);}
             }

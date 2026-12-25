@@ -1,7 +1,9 @@
 package dev.vklab.lab;
 
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
+import android.content.ServiceConnection;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
@@ -29,6 +31,39 @@ public class NativeRunService extends Service {
     public static final class Graphics extends NativeRunService {}
     public static final class Spatial extends NativeRunService {}
 
+    /** One pending or connected registration. Both hosts bound the wait with a startup timeout. */
+    static final class Binding {
+        private ServiceConnection registration;
+        boolean requested(){return registration!=null;}
+
+        void request(Context host,ServiceConnection connection,String id,boolean graphics,boolean spatial){
+            if(requested())throw new IllegalStateException("Run already bound");
+            int flags=Context.BIND_AUTO_CREATE;
+            boolean accepted;
+            if(graphics||spatial){
+                var service=graphics?Graphics.class:Spatial.class;
+                accepted=host.bindService(new Intent(host,service),flags,host.getMainExecutor(),connection);
+            }else{
+                accepted=host.bindIsolatedService(new Intent(host,NativeRunService.class),flags,
+                        "run"+id.replace("-",""),host.getMainExecutor(),connection);
+            }
+            // A delayed cold start can return false and still deliver onServiceConnected.
+            // Keep the one registration until a callback, cancellation or timeout.
+            registration=connection;
+            if(!accepted)android.util.Log.w("NativeRun","Bind returned false, awaiting service callback");
+        }
+
+        void release(Context host){
+            var connection=registration;
+            registration=null;
+            if(connection==null)return;
+            try{host.unbindService(connection);}
+            catch(IllegalArgumentException absent){
+                android.util.Log.w("NativeRun","No registered service to unbind");
+            }
+        }
+    }
+
     private boolean allowedProcess() {
         if (this instanceof Graphics || this instanceof Spatial) {
             return !Process.isIsolated() && android.app.Application.getProcessName()
@@ -38,7 +73,7 @@ public class NativeRunService extends Service {
     }
     public static final int RUN = 1, STOP = 2, OUTPUT = 3, EXIT = 4, ERROR = 5, STARTED = 6, TOUCH = 7;
     static final int PAUSE=8, RESUME=9, PAUSED=10, RESUMED=11, CLEAR_OUTPUT=12, FRAME_RATE=13, RESIZE=14, FRAMES=15;
-    static final int VR_REQUEST=16, VR_STATE=17, MONITOR=18;
+    static final int VR_REQUEST=16, VR_STATE=17, MONITOR=18, WINDOW_REQUEST=19;
     static final int MAX_CHARS = 65536;
     private final Handler main = new Handler(Looper.getMainLooper(), this::receive);
     private final Messenger inbox = new Messenger(main);
@@ -47,6 +82,26 @@ public class NativeRunService extends Service {
     private int owner = -1, emitted, outputEpoch;
 
     private IBinder files;
+    private volatile int windowState;
+    private final int[] pendingWindow=new int[5];
+    private int pendingMask;
+    // JNI, including project worker threads. Bound the queue to one request per field.
+    private synchronized int windowControl(int op,int value){
+        if(windowState==0||finished.get()||!(this instanceof Graphics))return 0;
+        if(op==0)return windowState;
+        if(!WindowSettings.valid(op,value))return -1;
+        if((windowState&WindowSettings.capability(op))==0)return 0;
+        pendingWindow[op]=value;
+        if(pendingMask==0)main.post(this::flushWindow);
+        pendingMask|=1<<op;
+        return 1;
+    }
+    private synchronized void flushWindow(){
+        for(int op=1;op<pendingWindow.length;op++)
+            if((pendingMask&(1<<op))!=0&&!finished.get())
+                send(Message.obtain(null,WINDOW_REQUEST,op,pendingWindow[op]));
+        pendingMask=0;
+    }
     // Called by native_runner on the entry thread or a project worker.
     private long fileRequest(int op,byte[] path,int flags,byte[] page){
         return RunFiles.request(files,op,path,flags,page);
@@ -181,6 +236,7 @@ public class NativeRunService extends Service {
             return true;
         }
         if(msg.what==RESIZE && this instanceof Graphics && msg.sendingUid==owner && !finished.get()){
+            windowState=msg.getData().getInt("windowState");
             resizeWindow(msg.getData().getIntArray("viewport"),msg.arg1!=0);
             return true;
         }
@@ -203,6 +259,7 @@ public class NativeRunService extends Service {
             System.loadLibrary("native_runner");
             if(surface!=null){
                 setTargetFps(data.getInt("targetFps",60));
+                windowState=data.getInt("windowState");
                 resizeWindow(data.getIntArray("viewport"),false);
             }
             if(this instanceof Graphics || this instanceof Spatial){

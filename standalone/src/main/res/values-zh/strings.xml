@@ -1,0 +1,10 @@
+<resources>
+    <string name="ui_vr_window_unavailable">VR 窗口未就绪</string>
+    <string name="ui_cannot_open_vr_window">"无法启动 VR 窗口 · "</string>
+    <string name="xr_leave">退出 VR</string>
+    <string name="xr_missing">未找到 OpenXR 运行时</string>
+    <string name="spatial_missing">未找到 Spatial 运行时</string>
+    <string name="failed">原生运行进程意外断开</string>
+    <string name="start_timeout">等待原生运行服务启动超时</string>
+    <string name="binding_rejected">原生运行服务拒绝连接</string>
+</resources>
