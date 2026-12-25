@@ -73,6 +73,41 @@ final class ApkChecks {
         }finally{ApkExport.keys().deleteEntry(ApkExport.PREFIX+alias);}
     }
 
+    // Runs on a phone without opening a studio project, installing an export or writing shared storage.
+    static String permissions(Context ctx)throws Exception{
+        String alias="test-"+UUID.randomUUID();
+        ApkExport.createKey(alias);
+        var report=new StringBuilder();
+        try{
+            var p=new Project("Permissions","cpp",Map.of("main.cpp","int main(){return 0;}"));
+            for(int i=0;i<3;i++){
+                if(i==1)p.files.put(ApkManifest.FILE,"{\"permissions\":[\"android.permission.CAMERA\",\"dev.example.permission.PROBE\"]}");
+                if(i==2)p.files.put("main.cpp","#include <studio_vr.hpp>\nextern \"C\" void studio_vr_enter(const StudioVrContext*){}\nint main(){return 0;}");
+                var dir=ApkExport.createWork(ctx.getCacheDir());
+                try{
+                    var options=new ApkExport.Options("dev.example.permissions","离线权限","1",i+1,null,alias,List.of(LocalClang.targetAbi()));
+                    var apk=new ApkExport(ctx,dir).build(p,options,line->{});
+                    var info=ctx.getPackageManager().getPackageArchiveInfo(apk.getPath(),PackageManager.GET_PERMISSIONS);
+                    report.append(i).append(" PM=").append(Arrays.toString(info.requestedPermissions)).append('\n');
+                    checkManifest(ctx,apk.getPath(),p);
+                    if(i<2){
+                        var mismatch=new ApkManifest();
+                        String camera="android.permission.CAMERA";
+                        if(i==0)mismatch.permissions.add(camera);
+                        try{
+                            mismatch.verify(ctx,apk,info,new ApkManifest.Runtime());
+                            throw new AssertionError("accepted permission mismatch");
+                        }catch(IOException e){
+                            int error=i==0?R.string.manifest_permission_missing:R.string.manifest_permission_extra;
+                            if(!e.getMessage().contains(ctx.getString(error,camera)))throw e;
+                        }
+                    }
+                }finally{RunFiles.erase(dir);}
+            }
+            return report.toString();
+        }finally{ApkExport.keys().deleteEntry(ApkExport.PREFIX+alias);}
+    }
+
     private static void exportCache(Context ctx,String alias)throws Exception{
         var project=new Project("Cache "+UUID.randomUUID().toString().substring(0,8),"cpp",Map.of(
                 "main.cpp","int answer(); int main(){return answer();}","other.cpp","int answer(){return 0;}"));
@@ -214,7 +249,13 @@ final class ApkChecks {
         var config=ApkManifest.from(project);
         var expected=new HashSet<>(config.permissions);
         if(project.xr()||project.vr())expected.addAll(ApkManifest.OPENXR);
-        var actual=info.requestedPermissions==null?Set.of():Set.of(info.requestedPermissions);
+        var parser=android.util.Xml.newPullParser();
+        parser.setFeature(org.xmlpull.v1.XmlPullParser.FEATURE_PROCESS_NAMESPACES,true);
+        parser.setInput(new java.io.StringReader(xml));
+        var actual=new HashSet<String>();
+        for(int e=parser.next();e!=parser.END_DOCUMENT;e=parser.next())
+            if(e==parser.START_TAG&&parser.getDepth()==2&&parser.getName().equals("uses-permission"))
+                actual.add(parser.getAttributeValue("http://schemas.android.com/apk/res/android","name"));
         if(!expected.equals(actual))throw new AssertionError("APK permissions "+actual+" expected "+expected);
         var optional=new HashSet<String>();
         if(info.reqFeatures!=null)for(var f:info.reqFeatures)if(f.name!=null&&(f.flags&1)==0)optional.add(f.name);

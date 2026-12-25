@@ -1,6 +1,8 @@
 package dev.vklab.lab;
 
+import android.content.Context;
 import android.content.pm.PackageInfo;
+import org.xmlpull.v1.XmlSerializer;
 import android.os.Bundle;
 import android.util.JsonReader;
 import android.util.JsonToken;
@@ -182,38 +184,54 @@ final class ApkManifest {
         return skipped;
     }
     // Read the signed archive with Android's own binary XML parser. No app code is loaded.
-    static String preview(android.content.Context context,File apk)throws Exception{
-        var pm=context.getPackageManager();
-        var info=pm.getPackageArchiveInfo(apk.getAbsolutePath(),0);
+    private static final String ANDROID="http://schemas.android.com/apk/res/android";
+    static String preview(Context context,File apk)throws Exception{
+        var info=context.getPackageManager().getPackageArchiveInfo(apk.getAbsolutePath(),0);
         if(info==null)throw problem("AndroidManifest.xml");
-        var app=info.applicationInfo;
-        app.publicSourceDir=app.sourceDir=apk.getAbsolutePath();
-        var assets=pm.getResourcesForApplication(app).getAssets();
         var text=new StringWriter();
         var out=android.util.Xml.newSerializer();
         out.setOutput(text);
         out.setFeature("http://xmlpull.org/v1/doc/features.html#indent-output",true);
         out.startDocument("UTF-8",null);
-        out.setPrefix("android","http://schemas.android.com/apk/res/android");
+        out.setPrefix("android",ANDROID);
+        readArchive(context,apk,info,out);
+        out.endDocument();
+        return text.toString();
+    }
+    // PackageInfo.requestedPermissions can contain implicit platform or OEM additions.
+    // Check exactly the declarations in the signed XML that the developer can preview.
+    private static Set<String> readArchive(Context context,File apk,PackageInfo info,XmlSerializer out)throws Exception{
+        var app=info.applicationInfo;
+        app.publicSourceDir=app.sourceDir=apk.getAbsolutePath();
+        var assets=context.getPackageManager().getResourcesForApplication(app).getAssets();
+        var declared=new LinkedHashSet<String>();
         try(var xml=assets.openXmlResourceParser("AndroidManifest.xml")){
             for(int e=xml.next();e!=xml.END_DOCUMENT;e=xml.next()){
                 if(e==xml.START_TAG){
                     if(xml.getDepth()==1&&!info.packageName.equals(xml.getAttributeValue(null,"package")))
                         throw problem("package");
+                    if(xml.getDepth()==2&&xml.getName().startsWith("uses-permission")){
+                        String name=xml.getAttributeValue(ANDROID,"name");
+                        if(!xml.getName().equals("uses-permission")||name==null||!declared.add(name))
+                            throw problem(xml.getName()+" · "+name);
+                    }
+                    if(out==null)continue;
                     out.startTag(null,xml.getName());
                     for(int i=0;i<xml.getAttributeCount();i++)
                         out.attribute(xml.getAttributeNamespace(i),xml.getAttributeName(i),xml.getAttributeValue(i));
-                }else if(e==xml.END_TAG)out.endTag(null,xml.getName());
+                }else if(out!=null&&e==xml.END_TAG)out.endTag(null,xml.getName());
             }
         }
-        out.endDocument();
-        return text.toString();
+        return declared;
     }
-    // Check Android's interpretation of the signed artifact, including inherited access restrictions.
-    void verify(PackageInfo info,Runtime runtime)throws IOException{
-        var actual=info.requestedPermissions==null?Set.of():new HashSet<>(Arrays.asList(info.requestedPermissions));
-        if(!requested(runtime).equals(actual))
-            throw problem("uses-permission");
+    void verify(Context context,File apk,PackageInfo info,Runtime runtime)throws Exception{
+        var actual=readArchive(context,apk,info,null);
+        var expected=requested(runtime);
+        for(String name:expected)if(!actual.contains(name))
+            throw problem(context.getString(R.string.manifest_permission_missing,name));
+        for(String name:actual)if(!expected.contains(name))
+            throw problem(context.getString(R.string.manifest_permission_extra,name));
+        // Keep Android's interpretation for component metadata and inherited access restrictions.
         verify(Scope.APPLICATION,info.applicationInfo.permission,info.applicationInfo.metaData);
         var counts=new EnumMap<Scope,Integer>(Scope.class);
         for(var a:info.activities){
@@ -222,8 +240,8 @@ final class ApkManifest {
             counts.merge(scope,1,Integer::sum);
         }
         for(var scope:List.of(Scope.MAIN,Scope.VR,Scope.SPATIAL)){
-            int expected=includes(scope,runtime)?1:0;
-            if(counts.getOrDefault(scope,0)!=expected)throw problem("activities · "+scope.field);
+            int expectedCount=includes(scope,runtime)?1:0;
+            if(counts.getOrDefault(scope,0)!=expectedCount)throw problem("activities · "+scope.field);
         }
     }
     private void verify(Scope scope,String permission,Bundle data)throws IOException{

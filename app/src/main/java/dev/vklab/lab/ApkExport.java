@@ -191,11 +191,11 @@ final class ApkExport {
         if(!verified.isVerified()||!verified.getSignerCertificates().equals(List.of(cert)))
             throw new GeneralSecurityException("APK verification failed: "+verified.getErrors());
         var info=context.getPackageManager().getPackageArchiveInfo(output.getPath(),
-                android.content.pm.PackageManager.GET_PERMISSIONS|android.content.pm.PackageManager.GET_META_DATA
+                android.content.pm.PackageManager.GET_META_DATA
                         |android.content.pm.PackageManager.GET_ACTIVITIES);
         if(info==null||!options.id().equals(info.packageName)||!options.version().equals(info.versionName)
                 ||info.getLongVersionCode()!=options.code())throw new IOException("Invalid APK metadata");
-        manifest.verify(info,runtime);
+        manifest.verify(context,output,info,runtime);
         skipped=manifest.omitted(runtime);
         check();
         return output;

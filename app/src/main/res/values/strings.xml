@@ -15,6 +15,8 @@
     <string name="apk_microphone">Microphone</string>
     <string name="manifest_custom">VR and Spatial entries are included only when used. Preview the manifest after signing.\nCustom manifest · apk-manifest.json\nTap an entry to edit or delete it. Apply now or when signing.</string>
     <string name="manifest_add">+ Add manifest entry</string>
+    <string name="manifest_permission_missing">Missing permission in APK manifest · %1$s</string>
+    <string name="manifest_permission_extra">Unexpected permission in APK manifest · %1$s</string>
     <string name="manifest_uses">Requested permission · uses-permission</string>
     <string name="manifest_guard">Caller restriction · android:permission</string>
     <string name="manifest_warning">Callers must hold this permission. An app or main activity restriction may prevent launching from the home screen.</string>

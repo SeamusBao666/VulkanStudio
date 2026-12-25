@@ -39,7 +39,7 @@ public final class StudioAiChecks extends Instrumentation {
         super.onCreate(extras);
         String mode=extras==null?null:extras.getString("exercise");
         if(extras!=null)xrDisplay=Integer.parseInt(extras.getString("xrDisplay","0"));
-        if("apk".equals(mode)||"apk-window".equals(mode)||"apk-xr".equals(mode))apkCheck=mode;
+        if("apk".equals(mode)||"apk-permissions".equals(mode)||"apk-window".equals(mode)||"apk-xr".equals(mode))apkCheck=mode;
         playOnly="play".equals(mode);
         if(mode!=null&&mode.startsWith("runtime-"))runtime=mode;
         skillsOnly="skills".equals(mode);
@@ -282,6 +282,7 @@ public final class StudioAiChecks extends Instrumentation {
             Context ctx=getTargetContext();
             if(apkCheck!=null){
                 if(apkCheck.equals("apk-window"))WindowChecks.run(this,ctx);
+                else if(apkCheck.equals("apk-permissions"))status.putString("permissions",ApkChecks.permissions(ctx));
                 else ApkChecks.run(ctx,apkCheck.equals("apk-xr"));
                 if(apkCheck.equals("apk"))DeliveryChecks.run(this,ctx);
                 status.putString("apk","PASS "+apkCheck);

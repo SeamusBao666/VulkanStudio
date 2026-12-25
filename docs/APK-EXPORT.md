@@ -79,7 +79,7 @@
 
 - 构建 Studio 时，Gradle 将 [standalone](../standalone/build.gradle) 编译为未签名的运行模板。模板只编译白名单内的运行服务、窗口、触摸和文件接口。普通控制台继续使用隔离服务。独立应用不依赖 Studio 的包、文件或服务。
 - 导出时，[LocalClang](../app/src/main/java/dev/vklab/lab/LocalClang.java) 只准备一次源文件、着色器和映射资源。打包器为每个目标 ABI 加入对应运行器和用户库，按各自 ELF 的 `DT_NEEDED` 选择 OpenXR 和公开版 Spatial Loader。交叉编译所需运行库只取自本机已安装的 Studio 主包和分包。小资源和编译后的着色器已链接进用户库。未附带源码、运行输入输出、编辑器、编译器、密钥或 AI 组件。
-- [ApkTemplate](../app/src/main/java/dev/vklab/lab/ApkTemplate.java) 修改自带模板的二进制清单与资源表。未压缩的资源表按 4 字节对齐，原生库安装时解压。Android apksig 在本机签名并核对签名证书，随后 Android 包管理器核对包名和版本。设备无需另装 Gradle、AAPT2、PRoot 或使用云服务。
+- [ApkTemplate](../app/src/main/java/dev/vklab/lab/ApkTemplate.java) 修改自带模板的二进制清单与资源表。未压缩的资源表按 4 字节对齐，原生库安装时解压。Android apksig 在本机签名并核对签名证书，随后 Android 包管理器核对包名、版本、组件元数据和调用限制。导出校验和预览都读取签名 APK 内的 `AndroidManifest.xml`，逐项核对 `uses-permission`。部分系统会在 `PackageInfo.requestedPermissions` 中补充隐式权限，导出时只比较 APK 实际声明的权限。设备无需另装 Gradle、AAPT2、PRoot 或使用云服务。
 - 保存前先解析系统提供的应用缓存目录别名，再创建本次打包目录。目录内的符号链接仍会被拒绝。目标文件通过系统选择器提供的 URI 写入。新建模式无法确认目标为空时停止保存。覆盖模式会先备份，再次确认目标内容未变才写入。文件提供方不保证原子替换，失败时尝试恢复并读回。恢复未完成时，下一次打开 APK 面板可另存备份。
 - 独立 APK 内置导出时的运行框架。升级 Studio 后，已有独立应用需要用原包名、原签名密钥和更高版本号重新导出安装，才能获得运行框架修复。
 - Android 14 设备使用较新 NDK 符号时仍需自行检查兼容性。控制台 stdin 为 EOF。独立包保留手动文件选择和另存接口，运行前未导入 input。独立包默认不请求网络权限。按需在工程清单声明。工程需要自行处理可选运行时缺失。
@@ -93,11 +93,12 @@ if ((adb -s emulator-5574 emu avd name | Select-Object -First 1).Trim() -ne 'Exp
 adb -s emulator-5574 install -r app/build/outputs/apk/debug/app-debug.apk
 adb -s emulator-5574 install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb -s emulator-5574 shell am instrument -w -e exercise apk dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
+adb -s emulator-5574 shell am instrument -w -e exercise apk-permissions dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
 adb -s emulator-5574 shell am instrument -w -e exercise apk-window dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
 adb -s emulator-5574 shell am instrument -w -e exercise apk-xr dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
 ```
 
-三项应分别报告 `PASS apk`、`PASS apk-window`、`PASS apk-xr`。其中 [WindowChecks](../app/src/androidTest/java/dev/vklab/lab/WindowChecks.java) 从独立 C++ 源文件验证窗口接口、隔离控制台、工程保存及 JSON 和 ZIP 往返，另用源码未修改的 Vulkan 方块验证窗口默认值。[DeliveryChecks](../app/src/androidTest/java/dev/vklab/lab/DeliveryChecks.java) 随 `apk` 运行，覆盖多文件工程保存和存档冲突、文件替换和安装选项。安装器测试只暂存、读回和放弃会话，未提交系统安装。测试用随机生成的临时密钥，测试结束即删除。只在同一次运行中生成的包之间测升级。测试文件在调试版的 cache 目录，用二进制流读回。
+四项应分别报告 `PASS apk`、`PASS apk-permissions`、`PASS apk-window`、`PASS apk-xr`。其中 [WindowChecks](../app/src/androidTest/java/dev/vklab/lab/WindowChecks.java) 从独立 C++ 源文件验证窗口接口、隔离控制台、工程保存及 JSON 和 ZIP 往返，另用源码未修改的 Vulkan 方块验证窗口默认值。[DeliveryChecks](../app/src/androidTest/java/dev/vklab/lab/DeliveryChecks.java) 随 `apk` 运行，覆盖多文件工程保存和存档冲突、文件替换和安装选项。安装器测试只暂存、读回和放弃会话，未提交系统安装。测试用随机生成的临时密钥，测试结束即删除。只在同一次运行中生成的包之间测升级。测试文件在调试版的 cache 目录，用二进制流读回。
 
 ```powershell
 if ((adb -s emulator-5574 emu avd name | Select-Object -First 1).Trim() -ne 'ExportBuilder') { throw 'Unexpected AVD' }
@@ -110,10 +111,11 @@ foreach ($name in 'blank-1-x86_64','blank-2-x86_64','cube-1-arm64-v8a','cube-2-u
 }
 ```
 
-选用未安装 Studio 和同名测试应用的干净目标。普通 Android 安装 blank、cube、window 和 windowcube。OpenXR 的 orbit 和 dawn 在 Android XR 模拟器或支持的头显上运行。apk-xr 还会用普通工程验证自定义元数据和权限声明，并通过系统包管理器读回各包的权限、可选硬件和 Activity 元数据。核对两版 blank 签名证书相同、覆盖安装后首次安装时间保持不变。重新跑测试会产生不同签名，保留旧设备的数据，改用新的目标 AVD。
+选用未安装 Studio 和同名测试应用的干净目标。普通 Android 安装 blank、cube、window 和 windowcube。OpenXR 的 orbit 和 dawn 在 Android XR 模拟器或支持的头显上运行。apk-xr 还会用普通工程验证自定义元数据和权限声明，并从签名 APK 读回权限声明，通过系统包管理器核对可选硬件和 Activity 元数据。核对两版 blank 签名证书相同、覆盖安装后首次安装时间保持不变。重新跑测试会产生不同签名，保留旧设备的数据，改用新的目标 AVD。
 
 | 测试环境 | 实测结果 |
 | --- | --- |
+| 三星 S26，Android 16，arm64-v8a | `apk-permissions` 验证无权限、相机与自定义权限、增加 VR 入口三种导出。系统额外返回 `com.samsung.android.permission.GET_APP_LIST`，签名清单没有该声明。三种导出均通过，故意漏写或多写权限时校验仍会拒绝。 |
 | 平面窗口，Android 16 手机模拟器 | 预览和独立窗口测试均依次进入横屏沉浸、竖屏边到边、普通布局，输出 `window PASS` 和 `exit=0`。独立应用在 x86_64 和模拟器 ARM64 转译下运行。未安装 Studio 的 ExportPhone 上，windowcube 关闭挖孔避让后，SurfaceView 为 2280 × 1080，系统截图中可见方块持续旋转。首次全屏提示占焦时只校验画面，未注入触摸或代点确认。 |
 | ExportBuilder，Android 16，x86_64 | 飞行模式开启、Wi-Fi 关闭。用缓存目录别名复现路径检查失败，修正后用 MediaStore 新建测试文档，保存 APK、逐字节读回并确认拒绝覆盖。ARM64 单架构方块可通过系统 ARM 转译运行，覆盖安装双架构版后，分别选用 arm64-v8a 和 x86_64 运行，均显示方块。 |
 | ExportPhone，Android 16，x86_64 | 空白 C++ 工程读取 70,001 字节资源的末字节，再通过 stdio 写入、读回 output。两版显示 `asset=93 file=93` 和 `exit=0`。同签升级成功。Vulkan 方块连续两张系统截图角度不同，切到后台返回后继续绘制，退出后服务终止。 |

@@ -15,6 +15,8 @@
     <string name="apk_microphone">麦克风</string>
     <string name="manifest_custom">VR 和 Spatial 仅在程序用到时打包。签名后可预览实际清单。\n自定义清单 · apk-manifest.json\n点已有条目编辑或删除。保存到工程或编译签名时应用。</string>
     <string name="manifest_add">＋ 添加清单条目</string>
+    <string name="manifest_permission_missing">APK 清单缺少权限 %1$s</string>
+    <string name="manifest_permission_extra">APK 清单多了未配置的权限 %1$s</string>
     <string name="manifest_uses">请求权限 · uses-permission</string>
     <string name="manifest_guard">调用限制 · android:permission</string>
     <string name="manifest_warning">调用方必须已持有指定权限。限制应用或主窗口可能导致桌面无法启动此应用。</string>
