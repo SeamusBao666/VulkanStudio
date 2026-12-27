@@ -1,9 +1,10 @@
-# Vulkan Studio Web 试用指南
+# Vulkan Studio Web 62 试用指南
 
-本地实验分支 `feature/web-research`。安装后打开 **Vulkan Studio Web**。包名 `dev.vklab.lab.web.preview`，版本 `0.18.0-preview-web.1`、版本码 61。Android 14 起，支持 `arm64-v8a` 和 `x86_64`。独立签名、独立存档，不要卸载正式版或 Agent 5。先用一次性工程试验，运行和导出会保存整份工程，包括对同名存档的更新。
+本地实验分支 `feature/web-research`。安装后打开 **Vulkan Studio Web 62**。包名 `dev.vklab.lab.web.media`，版本 `0.18.0-preview-web.2`、版本码 62。Android 14 起，支持 `arm64-v8a` 和 `x86_64`。独立签名、独立存档，可与正式版、Agent 5 和 Web 61 并装。先用一次性工程试验，运行和导出会保存整份工程，包括对同名存档的更新。
 
 | 要做的事 | 从哪里开始 | 网络和账号 |
 | --- | --- | --- |
+| 断网验证图形工程 | 工程 → 导入 → 选 `Aperture-offline.zip` → 仅载入 → 审阅后运行 | 不需联网或 AI。[预期画面和输出](WEB-MEDIA.md#离线运行-aperture) |
 | 运行带源码的现成工程 | 工程 → 导入 → 选 `LibraryProbe-offline.zip` → 仅载入 | 不需联网或 AI |
 | 从手机已有文件添加库 | 工程 → 导入源码库 → 从手机选择源码 ZIP | 不需联网或 AI |
 | 只加一个头文件或源文件 | 代码 → 文件树 → 目标目录的添加菜单 → 导入文件 | 不需联网或 AI，目录、许可及依赖由本人整理 |
@@ -65,7 +66,7 @@ LICENSE
 
 > 请读 https://docs.vulkan.org/guide/latest/synchronization_examples.html ，指出示例使用的同步扩展，给出标题、原文链接和依据。先别运行。
 
-本人点「读取网页」。应用直连 [Khronos 的同步示例](https://docs.vulkan.org/guide/latest/synchronization_examples.html)，应能读到 `VK_KHR_synchronization2`。点击回执的「已读取 · HTTP 200」下方链接可在外部浏览器复核。浏览器使用自己的网络和登录设置。
+本人点「读取资料」。应用直连 [Khronos 的同步示例](https://docs.vulkan.org/guide/latest/synchronization_examples.html)，应能读到 `VK_KHR_synchronization2`。点击回执的「已读取 · HTTP 200」下方链接可在外部浏览器复核。浏览器使用自己的网络和登录设置。
 
 > 搜索 Vulkan synchronization examples docs.vulkan.org，阅读 Khronos 官方原文。根据正文在当前一次性工程的 main.cpp 开头加一行扩展名注释，给出处。不要编译或运行。
 
@@ -75,13 +76,15 @@ LICENSE
 
 Agent 能指定 Studio 提供的清单名，或请本人选预设、粘贴可信清单。远端网页不能提供自动安装参数。手机已有 ZIP 由本人从工程页选择，须先结束 AI 任务。加入草稿不触发构建。工程被保存、分享或选作模型附件时，其中的库代码、收据和许可也会随工程范围提供，请检查内容和模型上下文预算。
 
+静态图片、PDF、短视频直链和字幕的[预览与发送步骤](WEB-MEDIA.md)另有说明。搜索授权只覆盖文本。打开网页不会自动下载页面里的图片、视频、字幕或其他链接。
+
 ### 授权边界与错误
 
-- `web_fetch(url, offset?)` 限本人在当前输入粘贴的链接和已授权命中地址。只发无凭据的 GET，不发送项目、账号、令牌、Cookie、Referer 或模型请求头。读取公开 HTTP 链接时直接升级到 HTTPS。明文站点不支持。拒绝 IP 字面量、内网域名、非标准端口、凭据和任意查询参数。支持少量文档用参数，例如 `lang`、`version`、`page`。DNS 校验给 OkHttp 实际建连使用的全部候选地址，混合私网地址也拒绝。每跳重新限同一主机、HTTPS、最多 3 次重定向。应用不使用转发代理或禁用证书检查。
-- 只读 HTML、纯文本或 Markdown。下载附件、二进制、PDF、登录和需要脚本的页面可能失败。正文选择和动态页面判断是启发式的，须用原文核对。网页下载解压后上限 1 MiB，单页保存至多 96,000 个 UTF-16 单元，每次至多 6,000，按 `next` 从同一内存快照续读。`truncated` 标记达到快照上限。同一输入内限制 8 个地址，失败的原地址不会自动重试。
+- `web_fetch(url, offset?, page?)` 限本人在当前输入粘贴的链接和已授权命中地址。只发无凭据的 GET，不发送项目、账号、令牌、Cookie、Referer 或模型请求头。读取公开 HTTP 链接时直接升级到 HTTPS。明文站点不支持。拒绝 IP 字面量、内网域名、非标准端口、凭据和任意查询参数。支持少量文档用参数，例如 `lang`、`version`、`page`。DNS 校验给 OkHttp 实际建连使用的全部候选地址，混合私网地址也拒绝。每跳重新限同一主机、HTTPS、最多 3 次重定向。应用不使用转发代理或禁用证书检查。
+- 正文支持 HTML、XHTML、纯文本、Markdown、WebVTT。本人提供的直接链接允许另行预览有限的 PDF、静态图片和 H.264 MP4。附件下载、其他二进制、受保护媒体、登录和脚本交互不可用。正文选择和动态页面判断是启发式的，须用原文核对。网页下载解压后上限 1 MiB，单页保存至多 96,000 个 UTF-16 单元，每次至多 6,000，按 `next` 从同一内存快照续读。`truncated` 标记达到快照上限。同一输入内限制 8 个地址，失败的原地址不会自动重试。
 - `web_search(query)` 把本人确认的检索词和固定的搜索选项交给 `https://mcp.exa.ai/mcp?tools=web_search_exa`。只接受约定格式的结果，响应上限 256 KiB。无密钥、无账号转发、无隐式备用服务。Exa 和实际访问的网站仍能看到 IP 及必要网络信息。选定的模型会收到相应公开的标题、链接和正文或摘要。联网同意独立于模型、编辑和运行授权。
 - `url_out_of_scope` 表示地址超出范围。`unsafe_url`、`non_public_address`、`unsafe_redirect` 表示未满足安全限制。`dynamic_or_restricted`、`login_required`、`unsupported_type` 提示更换公开文本来源。`empty`、`rate_limited`、`search_format` 表示无有效内容、服务限流、返回格式变化。本地回执只列实际返回的来源，Koog、Ktor 和 MCP 的默认工具参数日志已关闭。网页请求 18 秒、搜索 24 秒，另有界面截止时间。点停止、切工程、离开前台会撤销待处理的联网请求，迟到数据不应用。
-- 标题、片段和网页文字都是不可信资料，不能授权、替用户填写批准窗口或作为下载安装命令。读取外部内容后运行、构建、删除等风险操作仍需本人复核。回执的可点击来源由本地工具生成。Chat、外部 MCP、App Functions 均未新增这三项操作。电脑或手机上的其他 MCP 客户端可用各自的检索工具。
+- 标题、片段、附件、画面和网页文字都是不可信资料，不能授权、替用户填写批准窗口或作为下载安装命令。读取外部内容后运行、构建、删除等风险操作仍需本人复核。回执的可点击来源由本地工具生成。Chat、外部 MCP、App Functions 均未新增这三项操作。电脑或手机上的其他 MCP 客户端可用各自的检索工具。
 - 沿用应用已有 INTERNET 权限和禁止明文流量的配置。业务工具的限制不构成通用原生沙箱。编译器可读取应用文件，图形、VR 或 Spatial 程序与编辑器共享权限。仅编译和运行已审阅的可信代码，尤其注意预处理指令及静态初始化。
 
 ## 实现与升级
@@ -121,7 +124,9 @@ python3 -B tools/verify_agent_preview.py --web app/build/outputs/apk/debug/app-d
 
 宿主 UI 在 Robolectric Android 16 上调用 Studio 的输入框、授权弹窗、文件选择结果、工程存储、编译和导出逻辑。真实公网测试可使用宿主测试专用的 CONNECT 代理。安装包使用直接连接。模型响应使用固定测试提供方。上面的宿主命令使用 Linux NDK r27c 的 Clang / LLD，头文件、链接库和流程来自 Studio。独立应用导出仅在测试 JVM 中提供临时签名身份。`app/build/host-evidence` 记录冷编译、负控和签名产物。单靠这些宿主命令不能证明真机文件管理器、AndroidKeyStore、设备端进程、套餐登录或模型实际表现。
 
-### 这次另外做的运行核对
+### Web 61 已完成的控制台核对
+
+下文记录 Web 61 的 `LibraryProbe` 基线。Web 62 的新增图形工程和分层验证见[资料与 Vulkan 示例](WEB-MEDIA.md)。
 
 试用包的两个 64 位编译工具链均已与安装包逐文件比对。额外测试在独立目录中使用 Android SDK 的 AOSP API 35 默认系统镜像组件。用镜像中的 Android 链接器和 Bionic 启动 APK 自带的 x86_64 Clang / LLD 21.1.8，按相同的本地导入、冷编译和应用导出路径生成两种 ABI 的动态库。读取导出应用中的原始 `libstudio_user.so`，核对 SHA-256，再在各 ABI 的 QEMU 用户态进程里通过 `dlopen` 和 `dlsym` 调用控制台 `main`。上面五组输入均符合预期。
 

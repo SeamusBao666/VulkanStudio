@@ -6,6 +6,8 @@ Google Play 的[构建、审核材料和发布待办](distribution/play/README.m
 
 Studio 提供编译器、SDK、Android 窗口和运行控制。开发者和 AI 都可以从空工程写原生代码，自行管理 Vulkan、OpenXR 和 PICO Spatial 的初始化、渲染循环、输入与资源回收。每个内置示例都提供可编辑的完整工程。
 
+[AI 架构与边界](docs/AI-ARCHITECTURE.md)记录业务能力、Koog 及不同授权入口的分工。[Web 62 资料与图形示例](docs/WEB-MEDIA.md)说明 PDF、图片、字幕和短片的本地预览、模型支持与离线 Vulkan 验收。
+
 实验分支的 [Vulkan Studio Web 试用指南](docs/WEB-RESEARCH.md) 介绍内置 Agent 读取公共网页、检索技术资料以及「工程 → 导入源码库」。源码、清单和许可随普通工程 ZIP 保存，可离线编译。使用独立的 `-PwebPreview` 包并装测试。
 
 ## 界面语言和桌面快捷方式

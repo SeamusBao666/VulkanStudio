@@ -15,7 +15,7 @@
 | 文件树展开、增删、移动、读取、查找与替换（FileExplorer、CodeSearch） | `tree list stat mkdir move remove read find select edit write` | 同名动作 | `listFiles readFile edit` 及授权控件 | 版本化替换或完整工程 | 首次读、手改后重读、唯一匹配、错误路径、二进制和目录边界。不会模拟点击替换按钮绕过编辑校验。 |
 | 选区、撤销重做、差异、任务前草稿（CodeEditor、FileDiff、TaskChanges、ChatFeed） | `selection undo redo diff`，整次任务撤销由用户点 | `selection`，`diff` 仅限当前工程和本次操作授权，重载清空 | 只读回当前内容或使用控件 | 导入前显示变动与缺失文件 | 整次还原前核对任务后快照。编辑器 undo/redo 可能涉及用户原有操作，保留在内置授权内。不能从外部查询内置对话历史。 |
 | 图片、音频、资源名、导入或替换资源（FileExplorer、AudioPreview、AssetImport） | `image audio stat` 与 `handoff` | `image audio stat`，资源导入交接 | 部分控件 | 附图对照，正式资源随工程交付 | 资源名和可预览内容分开。系统文件选择、受保护资料和外发授权留给用户。 |
-| 公共资料（WebResearch、studio-web） | `web_fetch web_search`，本人另行授权 | 客户端自行检索，不转发 | 不开放 | 无工具执行权 | 链接限本人贴入或获准的搜索结果。Exa 仅收本人确认的检索词。回执区分命中与已读，离开前台撤权 |
+| 公共资料（WebResearch、studio-web） | `web_fetch web_search`，本人另行授权 | 客户端自行检索，不转发 | 不开放 | 无工具执行权 | 本人贴入直链可只读或预览，媒体另经本人决定是否发送。搜索只发送已确认的公开词，获准的命中只读正文。回执区分命中与已读，离开前台撤权。见[资料范围](WEB-MEDIA.md) |
 | 工程 → 导入源码库（LibraryPanel、SourceLibrary） | `library_import` 只请求本人选库、核对、加入 | 可按既有权限处理工程中的普通源码 | 同左 | 本人可选带源码、清单及许可证的工程 | 本人可通过系统文件选择器离线添加源码 ZIP 或移除未修改的库。禁用工具代按授权。远端按固定来源和 SHA-256 校验，失败保留原稿。编译导出走原路径，见[实验指南](WEB-RESEARCH.md) |
 | 文档、Skill、附加与分享范围（SkillPanel、ProjectSkills） | `skill_list skill_read`，选中的内容才能使用 | 只按已开放的外部范围 | `listSkills readSkill` | 用户可选择带哪些资料，冲突时决定保留或合并 | 区分普通源码、私有文档和被授权的正文。须核对文件树、选区、diff、压缩包和 UI，不能扩大资料范围。 |
 | 帮助、SDK、Vulkan / OpenXR 能力、诊断（StudioActivity、SdkHeaders、CapabilityReport） | `help tools sdk_list sdk_search sdk_read capabilities log` | 同名动作和 `inspect` | `diagnostics` 和部分控件 | 用户选附日志、环境说明 | 只有 APK 内 SDK 搜索和读取能够重叠。设备报告、工程读取、控件和 Skill 查询均串行。 |
@@ -45,6 +45,7 @@
 | 场景 | 本次已验证 | 设备验证入口 |
 |---|---|---|
 | 内置 Agent | `ComposerFlow` 从模式菜单发送。读 17、改 42、读回、保存并编译。单独检查手动拒绝、自动模式、登录代次、同名重载、后台暂停、补充、过时批次、Stop 和用户回答。 | `agent-permissions`、`agent-draft`、`agent-flow`、`agent-run`、`providers` |
+| 公开图片、PDF 和短视频 | `PublicWebTest`、`ComposerFlow.webMedia*`、`ProviderContract`、`WebMediaChecks`，覆盖内容和字节限额、拒绝、撤权、仅文字及有选择的 Koog 附件。 | [平台测试](WEB-MEDIA.md)，系统解码服务和本人模型连接需设备核对 |
 | 公共资料与工程源码库 | `ComposerFlow.web*`、`library*`、`OfflineLibraries`。合成模型请求与可选真实资料访问分别标识，覆盖无清单本地 ZIP、移除、哈希与归档拒绝。禁止公共读取后走本地预设文件、整份工程重导入、冷编译及错误对照。 | [试用步骤](WEB-RESEARCH.md)，套餐登录及设备运行另验 |
 | 多图和运行产物 | 选择、删除、顺序、放大、初始及补充图片、工具调用 ID、非视觉本机预览、ZIP / JSON 和只读 URI。以合成的运行完成事件检查输出分享、拒绝、链接、错误后缀、实例切换。 | 运行一个生成两张 PNG 的临时工程，核对实际像素、运行 ID 和授权。 |
 | 对话与手动交换 | `chat*`、`sharedRepliesAndManualImport` 经过实际服务、预览或粘贴。旧响应、过期补丁、失败原子性、私有文件保留、单独另存、备份、后台回复、拒绝权限指令。 | `preview`、`boundaries`，另用系统接收应用核验多图和 ZIP。 |

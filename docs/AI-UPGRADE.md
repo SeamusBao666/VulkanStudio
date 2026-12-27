@@ -31,6 +31,7 @@
 | `Tool.encodeResultToParts` | 结果保留请求 ID。图片按工具名和 ID 附在普通结果之后的 user 消息中，兼容只接受用户图片的连接。用户补充单独排序。 | 各客户端原生支持工具图并通过两张不同图片、逆序响应、非视觉模型、本机显示和取消用例后简化。 |
 | `StudioChatClient.kt`、`KoogDriver.kt` | OpenAI 兼容和 Anthropic 使用上游客户端。保留 Studio schema 条件约束、选中强度、输出上限与流终止检查。DeepSeek 连续工具的 `reasoning_content` 仅在任务内按协议回传，不交给界面、日志和持久历史。 | 上游直接保留完整约束、思考设置、流式多工具和中断语义，断流测试证明不会执行半条指令。应用始终控制实际账号和网络连接。 |
 | `GeminiClient.kt` | 该版本 Google 客户端仍为预览，流式调用未保留所需的 `thoughtSignature`。目前只处理 GenerateContent 消息和不带 ID 的工具调用，复用 Koog `LLMClient`。 | 稳定 Google 客户端在合成的有签名、无 ID、多工具、图片、用量和取消用例全部通过，并可沿用当前认证。 |
+| `AgentDriver.Model`、`StudioTool` 与 `GeminiClient` | Koog 1.5.0 的 `LLMCapability` 和 `AttachmentSource` 表达图片、PDF、视频。Studio 先核验所选模型与端点，用户核对附件，现有 Gemini 适配只把标准二进制部分投射为 `inlineData`。 | 优先切换到能保留签名、工具顺序、原生附件和撤权行为的上游实现。移除适配前核对 `ProviderContract`、`ComposerFlow.webMedia*`、[功能及费用边界](WEB-MEDIA.md)。禁止根据 SDK 字段自动开启托管搜索。 |
 | `:studio-web` 的 `PublicWeb`、`ExaSearch` | jsoup 1.24.1 提取正文。Ktor 3.6.1 的 OkHttp 引擎显式搭配 OkHttp 4.12.1，默认 5.5.x Android 组件要求 SDK 37。服务返回文本格式有变时安全失败。 | 先看 `:app:dependencies --configuration debugRuntimeClasspath`。升级 SDK / AGP 后重新评估默认传输和原生搜索授权，保留实际套接字地址检查、取消和结果来源。检查 APK 的 `simplelogger.properties`，确保 Koog、Ktor 和 MCP 不在默认日志中输出工具参数。用[分层验证](WEB-RESEARCH.md)检查服务协议，禁止在 CI 自动联网检索。 |
 | `StudioResponsesClient.kt` | 套餐登录沿用用户选择的 Studio 授权和 Responses 通道。保留 `studio` 命名空间、工具 ID、必要的不透明延续字段和完成事件。 | 官方支持的等价绑定满足现有登录范围，并通过 `ChatGptDriverChecks` 和本人登录的设备冒烟。不能用 API Key 机制替换订阅。 |
 
@@ -81,6 +82,8 @@ int main() {
 5. 用真实 MCP 客户端从配对到授权读写和状态查询，再撤权。Android 16 专用环境核对序列号后用 `adb -s "$SERIAL" shell cmd app_function help` 判断平台工具能力。按系统支持情况检查注册，另用有平台权限的独立应用在用户授权下调用 `dev.vklab.lab.StudioFunctions#state` 和草稿编辑、构建、状态。应用自调用、第三方调用和系统助手语音三项分别记录。
 
 ## 签名与回滚
+
+`-PwebPreview` 生成 `dev.vklab.lab.web.media`，版本码 62。用 `python3 -B tools/verify_agent_preview.py --web "$CANDIDATE" --alongside "$WEB61_APK"` 检查并装、权限、解码进程和签名。用[媒体测试](WEB-MEDIA.md#复现命令)复核预览、原件勾选、文本降级和离线工程。
 
 `-PagentPreview` 使用独立 ID `dev.vklab.lab.agent.preview`。构建任务沿用 debug 变体名称，预览包关闭调试和备份。Gradle 本机自动签名不能证明能覆盖已交付的包。发布测试包前，用拥有者保管的同一测试证书对已对齐的 APK 签名。测试签名不能用作正式版签名。运行以下两项分别检查并排安装和将来的同包升级。更新名称时同步核对验证脚本中预期的标签。
 
