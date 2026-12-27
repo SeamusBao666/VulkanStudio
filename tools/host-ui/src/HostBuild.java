@@ -1,6 +1,7 @@
 package dev.vklab.lab;
 
 import java.nio.file.*;
+import java.io.IOException;
 import java.util.zip.ZipFile;
 import org.junit.Assume;
 import static org.junit.Assert.*;
@@ -60,7 +61,29 @@ final class HostBuild {
             }
         }
     }
+    static String sample(String name)throws IOException{
+        return new String(Files.readAllBytes(Path.of(System.getProperty("studio.researchSample"),name)),
+            java.nio.charset.StandardCharsets.UTF_8);
+    }
+    static void verifyAperture(StudioActivity a,Project saved)throws Exception{
+        assertEquals("Aperture",saved.name);
+        assertEquals(6,saved.files.size());
+        for(String file:java.util.List.of("main.cpp","palette.hpp","aperture.comp"))
+            assertEquals(sample(file),saved.files.get(file));
+        try(var input=a.getAssets().open("libraries/earcut.json")){
+            var manifest=SourceLibrary.parse(Project.text(input.readAllBytes()));
+            assertEquals(manifest.manifest(),saved.files.get(manifest.receipt()));
+            for(var file:manifest.files())assertEquals(file.sha256(),Protocol.hash(saved.files.get(file.path("earcut"))));
+        }
+    }
+    static void apertureTargets(StudioActivity a,Project saved)throws Exception{
+        verifyAperture(a,saved);
+        targets(a,saved,"aperture-targets.txt","Earcut 2.2.4 + Vulkan compute",ElfEntry.Entry.WINDOW);
+    }
     private static void targets(StudioActivity a,Project saved,String filename,String label)throws Exception{
+        targets(a,saved,filename,label,ElfEntry.Entry.CONSOLE);
+    }
+    private static void targets(StudioActivity a,Project saved,String filename,String label,ElfEntry.Entry entry)throws Exception{
         var x86=Path.of(a.getApplicationContext().getApplicationInfo().nativeLibraryDir);
         var arm=Files.createTempDirectory(a.getCacheDir().toPath(),"test-arm");
         linkRuntime(arm,"arm64-v8a");
@@ -73,14 +96,24 @@ final class HostBuild {
         catch(Exception failure){throw new AssertionError(logs.toString(),failure);}
         for(String abi:new java.util.TreeSet<>(runtimes.keySet())){
             var file=outputs.get(abi);
-            assertTrue(ElfEntry.read(file).contains(ElfEntry.Entry.CONSOLE));
+            assertTrue(ElfEntry.read(file).contains(entry));
             byte[] bytes=Files.readAllBytes(file.toPath());
             int machine=bytes[18]&255;
             assertEquals(abi.equals("x86_64")?62:183,machine);
             assertEquals(2,bytes[4]);assertEquals(3,bytes[16]);
             var hash=java.security.MessageDigest.getInstance("SHA-256").digest(bytes);
-            report.append(abi+" ELF64 ET_DYN machine="+machine+" console=true executed=false bytes="+bytes.length+
+            report.append(abi+" ELF64 ET_DYN machine="+machine+" entry="+entry+" executed=false bytes="+bytes.length+
                 " SHA-256="+java.util.HexFormat.of().formatHex(hash)+"\n");
+        }
+        if(entry==ElfEntry.Entry.WINDOW){
+            assertEquals(2,compiler.compiledUnits());assertEquals(0,compiler.reusedUnits());
+            assertTrue(logs.toString(),logs.toString().contains("shaderc · aperture.comp"));
+            report.append("Stored project · network disabled · 2 compiled · 0 reused\n").append(logs);
+            var media=HostMedia.evidence();
+            for(String abi:outputs.keySet())Files.copy(outputs.get(abi).toPath(),media.resolve("aperture-"+abi+".so"),
+                StandardCopyOption.REPLACE_EXISTING);
+            Files.copy(a.getFilesDir().toPath().resolve("dual-test/vs_asset_1.bin"),media.resolve("aperture.spv"),
+                StandardCopyOption.REPLACE_EXISTING);
         }
         var evidence=Files.createDirectories(Path.of(System.getProperty("studio.evidence")));
         Files.write(evidence.resolve(filename),report.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));

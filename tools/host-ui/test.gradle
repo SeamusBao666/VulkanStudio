@@ -13,6 +13,13 @@ allprojects { pr ->
                 systemProperty "studio.preview", pr.hasProperty('agentPreview') && name == 'testDebugUnitTest'
                 systemProperty "studio.live", pr.hasProperty('studioLive')
                 systemProperty "studio.librarySample", pr.rootProject.file("samples/libraries")
+                systemProperty "studio.researchSample", pr.rootProject.file("samples/research")
+                if (pr.hasProperty("studioMediaFixtures"))
+                    systemProperty "studio.mediaFixtures", pr.rootProject.file(pr.property("studioMediaFixtures"))
+                if (pr.hasProperty("studioShaderJni"))
+                    jvmArgs "-Djava.library.path=" + pr.rootProject.file(pr.property("studioShaderJni"))
+                if (pr.hasProperty("studioResearchProject"))
+                    systemProperty "studio.researchProject", pr.rootProject.file(pr.property("studioResearchProject"))
                 if (pr.hasProperty("studioOfflineProject"))
                     systemProperty "studio.offlineProject", pr.rootProject.file(pr.property("studioOfflineProject"))
                 if (pr.hasProperty("studioLocalLibraries"))

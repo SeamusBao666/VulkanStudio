@@ -31,14 +31,34 @@ final class PublicReads {
         OkHttpClient http=ReflectionHelpers.getField(client,"client");
         return http.newBuilder();
     }
+    /** Only the fixed Khronos document and the pinned Earcut origin can reach the public network. */
+    static PublicWeb research(java.util.List<String> reads){
+        return new PublicWeb(builder(live()).addInterceptor(chain->{
+            var request=chain.request();
+            String url=request.url().toString();
+            reads.add(url);
+            if(url.equals(HostMedia.PNG)||url.equals(HostMedia.PDF))return HostMedia.response(request);
+            if(!url.startsWith(DOC)||!request.url().host().equals("docs.vulkan.org"))
+                assertTrue(url.startsWith("https://raw.githubusercontent.com/mapbox/earcut.hpp/4811a2b69b91f6127a75e780de6e2113609ddabb/"));
+            return chain.proceed(request);
+        }).build());
+    }
     static Supplier<PublicWeb> offline(Interceptor stub){
         return ()->new PublicWeb(builder(new PublicWeb()).addInterceptor(stub).build());
     }
     /** Isolated protocol fixture. Lets us assert precisely what may leave the editor,
      * independently of real search results, the provider and the user's account. */
     static Supplier<PublicWeb> searchFixture(java.util.List<String> calls){
+        return searchFixture(calls,null);
+    }
+    static Supplier<PublicWeb> searchFixture(java.util.List<String> calls,java.util.List<String> pages){
         return offline(chain->{
             Request request=chain.request();
+            if(pages!=null&&request.url().toString().equals(DOC)){
+                pages.add(DOC);
+                assertFalse(request.header("Accept").contains("image/"));
+                return response(request,"This body must never reach the decoder","image/png");
+            }
             assertEquals("https://mcp.exa.ai/mcp?tools=web_search_exa",request.url().toString());
             assertNull(request.header("Authorization"));assertNull(request.header("Cookie"));
             int code=200;

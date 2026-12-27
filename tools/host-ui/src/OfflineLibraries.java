@@ -39,15 +39,14 @@ public class OfflineLibraries {
         if(controller!=null)controller.pause().stop().destroy();
     }
 
-    @Test public void reimportAndCompileCold()throws Exception{
-        String input=System.getProperty("studio.offlineProject");
+    private Project reimport(String input,boolean aperture)throws Exception{
         Assume.assumeNotNull(input,System.getProperty("studio.ndk.bin"));
         a.loadDraft(new Project("Empty","cpp",Map.of("main.cpp","int main(){}")));
         HostBuild.configure(a);
         byte[] zip=Files.readAllBytes(Path.of(input));
         var original=Project.read(zip);
-        HostBuild.verifyLibrary(a,original);
-        var uri=ShareProvider.create(a,"LibraryProbe-offline.zip",zip);
+        if(aperture)HostBuild.verifyAperture(a,original);else HostBuild.verifyLibrary(a,original);
+        var uri=ShareProvider.create(a,aperture?"Aperture-offline.zip":"LibraryProbe-offline.zip",zip);
         a.projects();
         a.pick();
         var picker=shadowOf(a).getNextStartedActivityForResult();
@@ -69,7 +68,24 @@ public class OfflineLibraries {
         // A fresh test-only key exercises actual signed index reads without AndroidKeyStore or user keys.
         var key=KeyGenerator.getInstance("HmacSHA256").generateKey();
         ReflectionHelpers.setStaticField(BuildCache.class,"indexKey",key);
-        verifyCold(a,restored);
+        return restored;
+    }
+    @Test public void reimportAndCompileCold()throws Exception{
+        verifyCold(a,reimport(System.getProperty("studio.offlineProject"),false));
+    }
+    @Test public void apertureReimportAndCompileCold()throws Exception{
+        var saved=reimport(System.getProperty("studio.researchProject"),true);
+        for(String abi:List.of("arm64-v8a","x86_64"))
+            assertFalse(Files.exists(a.getCacheDir().toPath().resolve("build-"+Protocol.hash(saved.name)+"-"+abi)));
+        HostBuild.apertureTargets(a,saved);
+        assertTrue(saved.sameContents(a.current()));
+        var without=saved.copy();
+        assertNotNull(without.files.remove("include/earcut/earcut.hpp"));
+        var compiler=new LocalClang(a,a.getFilesDir().toPath().resolve("no-earcut"));
+        var log=new StringBuilder();
+        assertThrows(IOException.class,()->compiler.build(without,log::append));
+        assertTrue(log.toString(),log.toString().contains("earcut/earcut.hpp")&&log.toString().contains("not found"));
+        System.out.println("PASS Aperture · ACTION_OPEN_DOCUMENT · cold dual ELF · no AI or web · missing Earcut header failed");
     }
     @Test public void localArchiveValidation()throws Exception{LibraryChecks.archives();}
 
