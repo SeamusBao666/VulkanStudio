@@ -100,9 +100,9 @@ android {
     }
     if (agentPreview || webPreview) {
         buildTypes.debug {
-            applicationIdSuffix(webPreview ? '.web.preview' : '.agent.preview')
-            versionNameSuffix(webPreview ? '-web.1' : '-agent.5')
-            manifestPlaceholders.studioLabel = webPreview ? 'Vulkan Studio Web' : 'Vulkan Studio Agent 5'
+            applicationIdSuffix(webPreview ? '.web.media' : '.agent.preview')
+            versionNameSuffix(webPreview ? '-web.2' : '-agent.5')
+            manifestPlaceholders.studioLabel = webPreview ? 'Vulkan Studio Web 62' : 'Vulkan Studio Agent 5'
             debuggable false
             jniDebuggable false
         }
@@ -129,13 +129,16 @@ android {
     sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/lessons'))
     sourceSets.androidTest.assets.srcDir(rootProject.file('samples/spatial'))
     sourceSets.androidTest.assets.srcDir(rootProject.file('samples/runtime'))
+    // Optional generated test-only media. These are never part of the application APK.
+    if (project.hasProperty('studioMediaFixtures'))
+        sourceSets.androidTest.assets.srcDir(rootProject.file(project.property('studioMediaFixtures')))
 }
 
 // Only the separate preview package advances. Keep all normal versions unchanged.
 if (agentPreview || webPreview) {
     androidComponents {
         onVariants(selector().withBuildType('debug')) { variant ->
-            variant.outputs.each { output -> output.versionCode.set(webPreview ? 61 : 60) }
+            variant.outputs.each { output -> output.versionCode.set(webPreview ? 62 : 60) }
         }
     }
 }

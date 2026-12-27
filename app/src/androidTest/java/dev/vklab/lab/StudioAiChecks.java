@@ -27,7 +27,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 public final class StudioAiChecks extends Instrumentation {
     private String runtime,agentTrial;
     private boolean playOnly;
-    private boolean skillsOnly,boundaries,loginOnly;
+    private boolean skillsOnly,boundaries,loginOnly,webMedia;
     private boolean chat,preview,slowChat,speechOnly,editorOnly,capabilitiesOnly,confirmationOnly,operatorOnly;
     private boolean settingsOnly,viewportOnly,exercise,glbOnly,largeOnly,treeOnly,windowOnly,framesOnly,layoutOnly,audioOnly;
     private int largeMiB,wifiPort;
@@ -42,6 +42,7 @@ public final class StudioAiChecks extends Instrumentation {
         if("apk".equals(mode)||"apk-permissions".equals(mode)||"apk-window".equals(mode)||"apk-xr".equals(mode))apkCheck=mode;
         playOnly="play".equals(mode);
         if(mode!=null&&mode.startsWith("runtime-"))runtime=mode;
+        webMedia="web-media".equals(mode);
         skillsOnly="skills".equals(mode);
         boundaries="boundaries".equals(mode);
         gltfSdk="gltf-sdk".equals(mode);
@@ -297,6 +298,11 @@ public final class StudioAiChecks extends Instrumentation {
             if(playOnly){
                 PlayChecks.run(this,ctx);
                 status.putString("play","PASS · policies, report privacy, offline console, ZIP, Vulkan, store screenshots");
+                finish(Activity.RESULT_OK,status);return;
+            }
+            if(webMedia){
+                WebMediaChecks.run(this);
+                status.putString("web-media","PASS · platform FD/IPC, PNG, PDF pages, three MP4 frames and muted excerpt");
                 finish(Activity.RESULT_OK,status);return;
             }
             if(skillsOnly){
