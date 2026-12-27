@@ -4,7 +4,9 @@
 
 Vulkan Studio 0.18.0-preview 使用常规版包名 `dev.vklab.lab`，可从同签名的 0.12.0 至 0.17.7 常规版直接升级。保留原应用和数据，安装时选择更新。独立实验版 `dev.vklab.lab.operator` 的工程可用 ZIP 分享到常规版再另存。登录和对话不会跨包迁移。
 
-本分支的并排试用包叫 **Vulkan Studio Agent 5**，包名 `dev.vklab.lab.agent.preview`。正式版和第 4 版都可以留在原处。试用包有独立的工作区、历史、账号和 MCP 邀请。首次打开请在试用包内登录或自行配置供应商。
+本分支的并排试用包叫 **Vulkan Studio Web**，包名 `dev.vklab.lab.web.preview`，与正式版及 Agent 5 的工作区、历史、账号和 MCP 邀请分开。手动导入及本机编译无需 AI 登录。内置 Agent 要单独登录或选择已配置的供应商。
+
+[阅读网页、联网搜索与导入源码库](WEB-RESEARCH.md)均需本人确认。直接链接不经过搜索服务。Exa 的免密钥搜索试用有限额，可选仅搜索或允许继续读取结果。回执中的实际来源可点开。读到外部内容后，运行和高风险操作即使在自动模式也要复核。对话模式没有联网工具，外部 MCP 和 App Functions 也无法让 Studio 代为访问网页。
 
 「内置 AI」提供 Agent 和对话两种模式。同一栏的「分享导入」可直接手动交换文件与文字。「外置 AI」下的「MCP」让本机、电脑或另一部手机上的 Agent 连接 Studio。「AppFunctions」显示系统调用能力和参数。详见[使用说明](../README.md#ai-和工程交换)。
 
