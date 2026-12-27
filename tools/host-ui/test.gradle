@@ -6,9 +6,19 @@ allprojects { pr ->
             pr.android.sourceSets.test.java.srcDir new File(root,'src')
             pr.dependencies.add('testImplementation','junit:junit:4.13.2')
             pr.dependencies.add('testImplementation','org.robolectric:robolectric:4.16.1')
+            pr.dependencies.add('testImplementation',"com.squareup.okhttp3:okhttp:${pr.rootProject.okhttpVersion}")
             pr.dependencies.add('testRuntimeOnly',pr.dependencies.project(path: ':studio-agent',configuration: 'androidProbes'))
             pr.tasks.withType(Test).configureEach {
+                systemProperty "studio.webPreview", pr.hasProperty('webPreview') && name == 'testDebugUnitTest'
                 systemProperty "studio.preview", pr.hasProperty('agentPreview') && name == 'testDebugUnitTest'
+                systemProperty "studio.live", pr.hasProperty('studioLive')
+                systemProperty "studio.librarySample", pr.rootProject.file("samples/libraries")
+                if (pr.hasProperty("studioOfflineProject"))
+                    systemProperty "studio.offlineProject", pr.rootProject.file(pr.property("studioOfflineProject"))
+                if (pr.hasProperty("studioLocalLibraries"))
+                    systemProperty "studio.localLibraries", pr.rootProject.file(pr.property("studioLocalLibraries"))
+                if (pr.hasProperty("studioExportApk"))
+                    systemProperty "studio.exportApk", pr.rootProject.file(pr.property("studioExportApk"))
                 if (pr.hasProperty('studioTestJavaHome'))
                     executable = new File(pr.property('studioTestJavaHome'), 'bin/java')
                 if (pr.hasProperty('studioTestAndroid')) {

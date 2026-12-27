@@ -54,8 +54,12 @@ public final class StudioContractChecks {
         check(external.has("vr")&&!internal.has("vr"),"VR is external-only. Built-in uses handoff.");
         check(external.has("diff")&&external.has("tree"),"missing task inspection");
         check(external.getJSONObject("diff").getString("description").contains("重载后清空"),"diff scope");
-        for(String name:List.of("frame","ask_user","undo","overwrite","recall"))
+        for(String name:List.of("frame","ask_user","undo","overwrite","recall","web_fetch","web_search","library_import"))
             check(!external.has(name)&&internal.has(name),name);
+        for(String name:List.of("web_fetch","web_search")){
+            var annotations=StudioActionSchema.tool(name,false).getJSONObject("annotations");
+            check(annotations.getBoolean("readOnlyHint")&&annotations.getBoolean("openWorldHint"),name);
+        }
         check(external.has("tag")&&!external.getJSONObject("tag").getJSONObject("properties").has("to"),"tag scope");
         for(String target:List.of("list","add","remove")){
             var tag=obj("action","tag","target",target,"sample","triangle");

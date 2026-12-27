@@ -82,7 +82,13 @@ final class StudioOperator {
     boolean waiting(){return chatting()&&current.question!=null;}
     boolean preserveEditor(){return chatting()&&current.applying;}
     void pageChanged(){panel.pageChanged();}
+    void revokeWeb(){
+        a.libraries.cancel();
+        if(current!=null&&current.web!=null)current.web.revoke();
+    }
     void beforeProjectLoad(){
+        a.libraries.picker.clear();
+        revokeWeb();
         cancelSdkReads("工程已重新加载");
         if(remote()){
             if(!current.applying&&current.reply!=null){interrupt("工程已重新加载，请核对后重新授权");return;}
@@ -112,9 +118,13 @@ final class StudioOperator {
         current.dialogue.put(obj("user",prompt));
         current.updates.add(answer?"回答「"+clip(current.question,300)+"」："+prompt:prompt);
         current.revision++;
+        current.declinedLibrary=false;
+        a.libraries.cancel();
         current.budget.changed();
         current.question=null;
         assistant.codex.supplement(prompt,answer,images);
+        current.web.user(prompt);
+        if(!chatting())return true;
         if(answer){
             current.sent=current.revision;
             current.host.answeredQuestion=true;
@@ -273,6 +283,7 @@ final class StudioOperator {
             selection=choice;scope=origin=a.current().key();conversation=history.begin(origin);
         }
         void prepare(JSONObject request)throws Exception{
+            request.put("sourceLibraryPresets",new JSONArray(a.libraries.names()));
             if(tab!=null||!log.isEmpty()){
                 JSONObject attached=obj();
                 if(tab!=null)attached.put("activeFile",tab).put("source","use read(path,offset) for the live revision");
@@ -314,6 +325,8 @@ final class StudioOperator {
         final boolean withSkills;
         final ProviderTask modelTask;
         final DriverHost host;
+        final WebResearch web;
+        boolean importedLibrary,declinedLibrary;
         final StudioActions actions;
         Snapshot before;
         int revision,sent,answered;
@@ -351,6 +364,7 @@ final class StudioOperator {
         JSONObject lastCommand;
         Session(String prompt,Grant grant,ProviderTask modelTask){
             this.prompt=prompt;this.grant=grant;this.modelTask=modelTask;
+            web=modelTask==null?null:new WebResearch(a,prompt);
             withSkills=modelTask==null?!a.skills.names(ProjectSkills.Use.EXTERNAL).isEmpty():
                 !a.skills.names(ProjectSkills.Use.ATTACH).isEmpty()||!a.skills.names(ProjectSkills.Use.AUTO).isEmpty();
             limits=modelTask!=null?modelTask.limits:new AgentLimits(a);
@@ -435,6 +449,7 @@ final class StudioOperator {
             a.controls.clear();
             main.removeCallbacksAndMessages(this);
             sdkReads.cancelAll(message);
+            if(web!=null){web.close();a.libraries.close();}
             if(worker!=null)worker.interrupt();
             if(host!=null)host.close();
             if(confirmation!=null)confirmation.dismiss();
@@ -443,9 +458,9 @@ final class StudioOperator {
             boolean interrupted=!ok&&progressed;
             if(modelTask!=null){
                 modelTask.close();
-                String receipt=modelTask.receipt(SystemClock.elapsedRealtime()-startTime);
+                String receipt=modelTask.receipt(SystemClock.elapsedRealtime()-startTime)+web.receipt();
                 stats=receipt;
-                if(!a.skills.used().isEmpty())stats+=" · Skill "+a.skills.used();
+                if(!a.skills.used().isEmpty())stats+="\nSkill "+a.skills.used();
                 if(interrupted)message="任务已中断 · "+message;
                 if(ok||interrupted)modelTask.save(instructions(),message,dialogue,interrupted,changes.archive(),receipt);
             }
@@ -698,12 +713,15 @@ final class StudioOperator {
                     }
                 }
                 String warning=actions.confirmation(c);
-                if(grant.manual()&&warning!=null){confirm(c,warning);return;}
+                if(untrusted()&&warning==null)warning=a.controls.webWarning(c);
+                if(requireReview()&&warning!=null){confirm(c,warning);return;}
                 if(op.equals("ui_list")&&a.controls.focusedWindow()==null){
                     a.controls.afterWindowChange(()->advance(()->execute(c)));
                 }else execute(c);
             }catch(Exception e){failed(op,Objects.toString(e.getMessage(),"操作失败"));}
         }
+        boolean requireReview(){return grant.manual()||untrusted();}
+        boolean untrusted(){return importedLibrary||web!=null&&web.received();}
         void confirm(JSONObject command,String warning){confirm(command,warning,null);}
         void confirm(JSONObject command,String warning,RunFiles outputs){
             Project base=a.current().copy();
@@ -789,6 +807,8 @@ final class StudioOperator {
                         if(modelTask!=null||!ui.xrAvailable)throw new IOException("需要外部操作授权与 OpenXR 设备");
                         deliver(op,obj("requested",true),null);a.runVr();
                     }
+                    case "library_import" -> importLibrary(c);
+                    case "web_search","web_fetch" -> research(c);
                     case "projects","capabilities","sdk_list","sdk_search","sdk_read" -> lookup(c);
                     default -> {
                         JSONObject result;
@@ -804,6 +824,47 @@ final class StudioOperator {
                 failed(op,e instanceof IOException||e instanceof IllegalArgumentException?
                     Objects.toString(e.getMessage(),"操作失败"):"操作失败，请检查参数或工程");
             }
+        }
+        void importLibrary(JSONObject command){
+            int batch=revision,epoch=assistant.grantEpoch();
+            var pending=reply;
+            String op="library_import";
+            if(declinedLibrary){failed(op,"denied");return;}
+            a.libraries.choose(command.optString("name"),()->valid()&&pending==reply&&batch==revision&&sent==revision&&
+                    epoch==assistant.grantEpoch()&&a.projectName().equals(expected.name),(ready,problem)->{
+                if(current!=this||reply!=pending)return;
+                if(ready==null){
+                    declinedLibrary="cancelled".equals(problem);
+                    main.post(()->advance(()->{if(reply==pending)failed(op,problem);}));
+                    return;
+                }
+                try{
+                    applying=true;
+                    try{actions.addLibrary(ready.candidate());}finally{applying=false;}
+                    importedLibrary=true;
+                    var spec=ready.spec();
+                    var files=new JSONArray();
+                    for(var item:spec.files())files.put(item.path(spec.name()));
+                    files.put(spec.receipt());
+                    assistant.codex.step(a.getString(R.string.lib_added,spec.name()));
+                    recordResult(command,"",op,obj("status","ok","name",spec.name(),"version",spec.version(),
+                        "license",spec.license(),"files",files,"sha256Verified",true,"executed",false));
+                }catch(Exception e){failed(op,"import_failed");}
+            });
+        }
+        void research(JSONObject command){
+            int batch=revision,epoch=assistant.grantEpoch();
+            var pending=reply;
+            String op=command.optString("action");
+            web.submit(command,()->valid()&&reply==pending&&batch==revision&&sent==revision&&
+                    epoch==assistant.grantEpoch()&&a.projectName().equals(expected.name),result->advance(()->{
+                if(reply!=pending)return;
+                if(batch!=revision||epoch!=assistant.grantEpoch()){failed(op,"revoked");return;}
+                if(result.has("error"))assistant.codex.step(a.getString(R.string.web_unavailable,WebResearch.explain(a,result.optString("error"))));
+                else if("empty".equals(result.optString("status")))assistant.codex.step(a.getString(R.string.web_empty));
+                else assistant.codex.step(label(op)+" · "+clip(result.optString("title",result.optString("query")),100));
+                deliver(op,result,null);
+            }));
         }
         void inspectMedia(JSONObject command)throws IOException{
             String op=command.optString("action"),path=command.optString("path"),id=command.optString("runId");
@@ -865,7 +926,7 @@ final class StudioOperator {
                 progressed=true;
                 lastCommand=obj("action","run");
                 var run=obj("action","run","capture",c.optInt("capture",1));
-                if(grant.manual())confirm(run,actions.confirmation(run));
+                if(requireReview())confirm(run,actions.confirmation(run));
                 else startRun(run);
                 return;
             }

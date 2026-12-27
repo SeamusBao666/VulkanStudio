@@ -136,6 +136,12 @@ final class ProjectPanel {
         addAction(actions,button(a.getString(R.string.ui_share_button),"share",MINT,()->a.share(active,true)),0xff23454b);
         addAction(actions,saved.discard,0xff49323f);
         current.addView(actions,ui.params(ui.match,40));
+        if(active.onDevice()){
+            var libraries=button(a.getString(R.string.lib_button),"",MINT,a.libraries::show);
+            libraries.setTextSize(13);
+            a.controls.protect(libraries);
+            current.addView(libraries,ui.params(ui.match,38));
+        }
         cover.addView(current,ui.params(ui.match,ui.wrap));
         LinearLayout section=ui.box(false,PANEL);
         ui.pad(section,5,4,0,0);

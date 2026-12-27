@@ -418,6 +418,7 @@ final class Assistant {
     }
     void onPause(){
         codex.onPause();epoch++;
+        a.operator.revokeWeb();
         if(permission!=null){permission.dismiss();permission=null;}
         if(a.operator.remote())a.operator.interrupt(session.waitMessage());
     }

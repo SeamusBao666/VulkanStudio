@@ -12,7 +12,8 @@ from verify_studio import package_check
 PACKAGE = "dev.vklab.lab.agent.preview"
 PREVIOUS_PACKAGES = {"dev.vklab.lab.koog": "Vulkan Studio Koog Test",
                      "dev.vklab.lab.koog.protest": "Vulkan Studio Koog 4"}
-LABELS = {**PREVIOUS_PACKAGES, PACKAGE: "Vulkan Studio Agent 5"}
+WEB = "dev.vklab.lab.web.preview"
+LABELS = {**PREVIOUS_PACKAGES, PACKAGE: "Vulkan Studio Agent 5", WEB: "Vulkan Studio Web"}
 DRIVER = "dev.vklab.lab.agent.KoogDriver"
 
 
@@ -23,7 +24,7 @@ def identity(tools, apk):
     badging = subprocess.check_output([tools / "aapt", "dump", "badging", apk], text=True)
     match = re.match(r"package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", badging)
     require(match and match[1] in LABELS and re.fullmatch(
-                r"[\d.]+-preview-" + ("agent" if match[1] == PACKAGE else "koog") + r"\.\d+", match[3]),
+                r"[\d.]+-preview-" + {PACKAGE: "agent", WEB: "web"}.get(match[1], "koog") + r"\.\d+", match[3]),
             "Incorrect application ID or preview version")
     package = match[1]
     require(f"application-label:'{LABELS[package]}'" in badging and "application-debuggable" not in badging
@@ -54,6 +55,10 @@ def check_classes(tools, apk, package):
         "Ldev/vklab/lab/ChatGptProvider;", "Ldev/vklab/lab/ApiProvider;", "Ldev/vklab/lab/TaskActions;",
         "Ldev/vklab/lab/McpServer;", "Ldev/vklab/lab/StudioFunctions;", "Ldev/vklab/lab/RunOutput;"
     }
+    if package == WEB:
+        expected.update({"Ldev/vklab/lab/web/PublicWeb;", "Ldev/vklab/lab/web/ExaSearch;",
+                         "Ldev/vklab/lab/WebResearch;", "Ldev/vklab/lab/SourceLibrary;", "Ldev/vklab/lab/LibraryPanel;",
+                         "Lio/modelcontextprotocol/kotlin/sdk/client/Client;", "Lorg/jsoup/Jsoup;"})
     fields = {}
     config = False
     key = ""
@@ -64,10 +69,10 @@ def check_classes(tools, apk, package):
                 name = line.split("'")[1]
                 expected.discard(name)
                 config = name == "Ldev/vklab/lab/BuildConfig;"
-                require(not name.startswith(("Lio/ktor/client/engine/mock/", "Lio/modelcontextprotocol/kotlin/sdk/",
+                require(not name.startswith(("Lio/ktor/client/engine/mock/", "Lio/modelcontextprotocol/kotlin/sdk/server/",
                                              "Ldev/vklab/lab/pilot/", "Ldev/vklab/lab/StudioOperator$ChatPlanner"))
                         and name not in {"Ldev/vklab/lab/TaskMcp;", "Ldev/vklab/lab/OperatorContext;"} and
-                        not name.endswith(("/FixtureApi;", "/TaskProbe;", "/StudioAiChecks;", "/ProviderContract;")),
+                        not name.endswith(("/FixtureApi;", "/TaskProbe;", "/StudioAiChecks;", "/ProviderContract;", "/PublicReads;", "/LibraryChecks;", "/ComposerFlow;")),
                         "Test or obsolete implementation in APK")
             elif config and line.startswith("name "):
                 key = line.split("'")[1]
@@ -78,16 +83,16 @@ def check_classes(tools, apk, package):
             and fields.get("PLAY") == fields.get("DEBUG") == "false", "Incorrect Agent flags")
 
 
-def check(tools, apk, previous, alongside=None):
+def check(tools, apk, previous, alongside=None, web=False):
     package, version, cert = identity(tools, apk)
-    require(package == PACKAGE, "Unexpected preview identity")
+    require(package == (WEB if web else PACKAGE), "Unexpected preview identity")
     if previous:
         old, before, signer = identity(tools, previous)
         require(old == package and signer == cert and before < version,
                 "The update must keep the package and signer and increase versionCode")
     if alongside:
         old, _, _ = identity(tools, alongside)
-        require(old in PREVIOUS_PACKAGES and old != package, "Expected the original preview alongside Agent")
+        require((old in PREVIOUS_PACKAGES or web and old == PACKAGE) and old != package, "Expected the original preview alongside Agent")
         print("PASS distinct package names, labels and provider authorities")
     subprocess.check_call([tools / "zipalign", "-c", "-P", "16", "4", apk])
     with ZipFile(apk) as archive:
@@ -96,6 +101,16 @@ def check(tools, apk, previous, alongside=None):
         require(archive.read("assets/app_functions.xml") ==
                 (Path(__file__).resolve().parents[1] / "app/src/main/assets/app_functions.xml").read_bytes(),
                 "Stale Android App Functions index")
+        if web:
+            logging = archive.read("simplelogger.properties").decode().splitlines()
+            for prefix in ("ai.koog", "io.modelcontextprotocol", "io.ktor"):
+                require(f"org.slf4j.simpleLogger.log.{prefix}=off" in logging, "Check tool-argument logging")
+            for name in ("earcut.json", "tinyxml2.json"):
+                require(archive.read("assets/libraries/" + name) ==
+                        (Path(__file__).resolve().parents[1] / "app/src/main/assets/libraries" / name).read_bytes(),
+                        "Stale source manifest")
+            require(not any(name.endswith(("earcut.hpp", "tinyxml2.cpp", "tinyxml2.h"))
+                            for name in archive.namelist()), "Unexpected source bundled in Studio APK")
         libs = {abi: set() for abi in ABIS}
         for name in archive.namelist():
             require(not re.search(r"(?i)^(\.git|shared_prefs|data|files|cache)/|\.(jks|keystore|pem|key|log|p12|db|env)$"
@@ -115,9 +130,10 @@ def check(tools, apk, previous, alongside=None):
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("apk", type=Path)
+    cli.add_argument("--web", action="store_true", help="Verify the web and source library experiment")
     compare = cli.add_mutually_exclusive_group()
     compare.add_argument("--upgrade-from", type=Path)
     compare.add_argument("--alongside", type=Path, help="Previous preview APK to keep installed")
     cli.add_argument("--tools", type=Path, default=Path(os.getenv("ANDROID_HOME", "")) / "build-tools/36.0.0")
     args = cli.parse_args()
-    check(args.tools, args.apk, args.upgrade_from, args.alongside)
+    check(args.tools, args.apk, args.upgrade_from, args.alongside, args.web)

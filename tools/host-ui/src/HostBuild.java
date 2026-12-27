@@ -18,7 +18,7 @@ final class HostBuild {
         linkRuntime(libs,"x86_64");
         a.getApplicationContext().getApplicationInfo().nativeLibraryDir=libs.toString();
     }
-    private static void linkRuntime(Path libs,String abi)throws Exception{
+    static void linkRuntime(Path libs,String abi)throws Exception{
         Files.createSymbolicLink(libs.resolve("libspatial_pack_loader.so"),
             Path.of(System.getProperty("studio.spatial"),abi,"libspatial_pack_loader.so"));
         try(var aar=new ZipFile(System.getProperty("studio.xr.aar"))){
@@ -41,13 +41,36 @@ final class HostBuild {
     static void bothTargets(StudioActivity a,Project saved)throws Exception{
         // Only the known, disposable fixture can be used for this evidence.
         assertEquals(java.util.Map.of("main.cpp","int main(){return 42;}"),saved.files);
+        targets(a,saved,"targets.txt","disposable saved main.cpp · return 42");
+    }
+    static void libraryTargets(StudioActivity a,Project project)throws Exception{
+        verifyLibrary(a,project);
+        targets(a,project,"library-targets.txt","C17 + C++17 · earcut.hpp + TinyXML2");
+    }
+    static void verifyLibrary(StudioActivity a,Project project)throws Exception{
+        // Fixed public inputs only. Verify the phone's own serialized project before compiling both ABIs.
+        assertEquals("a9b3383bae13741db481d120fe8352bbc7020dfee5bfb837e89e16b520c387c7",Protocol.hash(project.source()));
+        assertEquals("e49d5d1f3e15a02e030416e5cacc0ddffcb61984f8d9a8a4d72284dc367552ef",Protocol.hash(project.files.get("area.c")));
+        assertEquals(9,project.files.size());
+        for(String name:java.util.List.of("earcut","tinyxml2")){
+            try(var input=a.getAssets().open("libraries/"+name+".json")){
+                var manifest=SourceLibrary.parse(Project.text(input.readAllBytes()));
+                assertEquals(manifest.manifest(),project.files.get(manifest.receipt()));
+                for(var file:manifest.files())assertEquals(file.sha256(),Protocol.hash(project.files.get(file.path(name))));
+            }
+        }
+    }
+    private static void targets(StudioActivity a,Project saved,String filename,String label)throws Exception{
         var x86=Path.of(a.getApplicationContext().getApplicationInfo().nativeLibraryDir);
         var arm=Files.createTempDirectory(a.getCacheDir().toPath(),"test-arm");
         linkRuntime(arm,"arm64-v8a");
         var runtimes=java.util.Map.of("x86_64",x86.toFile(),"arm64-v8a",arm.toFile());
-        var report=new StringBuilder("LocalClang · Android API 35 · disposable saved main.cpp · return 42\n");
+        var report=new StringBuilder("LocalClang · Android API 35 · "+label+"\n");
         var compiler=new LocalClang(a,a.getFilesDir().toPath().resolve("dual-test"));
-        var outputs=compiler.build(saved,s->{},runtimes);
+        var logs=new StringBuilder();
+        java.util.Map<String,java.io.File> outputs;
+        try{outputs=compiler.build(saved,logs::append,runtimes);}
+        catch(Exception failure){throw new AssertionError(logs.toString(),failure);}
         for(String abi:new java.util.TreeSet<>(runtimes.keySet())){
             var file=outputs.get(abi);
             assertTrue(ElfEntry.read(file).contains(ElfEntry.Entry.CONSOLE));
@@ -60,6 +83,6 @@ final class HostBuild {
                 " SHA-256="+java.util.HexFormat.of().formatHex(hash)+"\n");
         }
         var evidence=Files.createDirectories(Path.of(System.getProperty("studio.evidence")));
-        Files.write(evidence.resolve("targets.txt"),report.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        Files.write(evidence.resolve(filename),report.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 }

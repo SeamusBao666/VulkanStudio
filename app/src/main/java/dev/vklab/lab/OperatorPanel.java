@@ -113,7 +113,7 @@ final class OperatorPanel {
             mode==Approval.AUTO?automatic(a,disclosure):sharing(a);
         data+=a.getString(R.string.ui_task_limits_caption)+new AgentLimits(a).summary(remote)+"。";
         var intro=ui.label((prompt.isBlank()?"":StudioActions.clip(prompt,160)+"\n\n")+data+
-            (!remote?a.getString(R.string.ui_agent_access_scope):"")+
+            (!remote?a.getString(R.string.ui_agent_access_scope)+"\n"+a.getString(R.string.web_disclosure):"")+
             "\n\n"+scope(a,mode)+
             (remote?a.getString(R.string.ui_leaving_the_app_revokes_execution_but):a.getString(R.string.ui_edit_or_add_requests_at_any)),14,INK,false);
         intro.setSingleLine(false);intro.setEllipsize(null);panel.addView(intro);

@@ -8,6 +8,10 @@ Vulkan Studio's own code is covered by [LICENSE](LICENSE). This project also use
 | Termux Android Clang/LLVM/LLD 21.1.8-3 and support libraries | On-device C/C++ compiler runtime | [licenses/NATIVE-COMPONENTS.md](licenses/NATIVE-COMPONENTS.md), [prebuilt/toolchain-debs](prebuilt/toolchain-debs), [prebuilt/sources](prebuilt/sources) |
 | Khronos OpenXR Loader 1.1.65 | OpenXR JNI loader and headers | [licenses/OpenXR.txt](licenses/OpenXR.txt) |
 | TinyGLTF 3.0.1 | GLB / glTF parsing support | [licenses/TinyGLTF.txt](licenses/TinyGLTF.txt) |
+| jsoup 1.24.1 | Passive HTML parsing | [MIT license](licenses/jsoup.txt) |
+| OkHttp 4.12.1, Okio 3.18.2, Ktor 3.6.1 | Public HTTPS reads and outbound MCP transport | [Apache 2.0 and Public Suffix List notice](licenses/Web-HTTP.txt) |
+| Model Context Protocol Kotlin client 0.17.0 | Outbound search only | [Upstream MIT and Apache 2.0 transition notice](licenses/MCP-Kotlin.txt) |
+| [Earcut.hpp 2.2.4](https://github.com/mapbox/earcut.hpp/tree/v2.2.4) and [TinyXML2 11.0.0](https://github.com/leethomason/tinyxml2/tree/11.0.0) | Optional source manifests. Users choose a local ZIP or approve a verified download into an ordinary project. | ISC and Zlib respectively. The project retains each original license in `third_party/<name>/LICENSE.txt`. |
 | SnakeYAML 2.7 | Project Skill metadata parsing | [licenses/SnakeYAML.txt](licenses/SnakeYAML.txt) |
 | Android Open Source Project apksig 8.13.0 | Signing and verifying standalone applications in the editor | [licenses/apksig.txt](licenses/apksig.txt) |
 | PICO Spatial SDK public release loader and headers | Spatial volume support in Spatial-enabled builds | [File checksums](native/spatial-public.json) and [verification instructions](docs/PICO-SPATIAL.md). PICO's terms apply separately. |
