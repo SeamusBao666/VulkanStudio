@@ -1,5 +1,12 @@
 buildscript {
     repositories { google(); mavenCentral() }
-    dependencies { classpath 'com.android.tools.build:gradle:8.13.0' }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:8.13.0'
+        classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.21'
+    }
 }
+ext.ktorVersion = '3.6.1'
+ext.mcpClientVersion = '0.17.0'
+// Patched Android-compatible line. OkHttp 5.5.x requires compileSdk 37 / AGP 9.
+ext.okhttpVersion = '4.12.1'
 allprojects { repositories { google(); mavenCentral() } }
