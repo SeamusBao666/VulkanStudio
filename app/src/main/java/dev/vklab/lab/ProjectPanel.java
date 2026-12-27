@@ -274,12 +274,12 @@ final class ProjectPanel {
                 if(!tags.matches(key))continue;
                 Saved saved=items.get(key);
                 String labels=tags.display(key);
-                tagged.add(new Ranked(saved,i+1,labels,(saved.name+" "+labels).toLowerCase(Locale.ROOT)));
+                tagged.add(new Ranked(saved,i+1,labels,LibraryOrder.searchKey(saved.name,labels)));
             }
             applyFilter();
         }
         private void applyFilter(){
-            String query=filter.getText().toString().strip().toLowerCase(Locale.ROOT);
+            String query=LibraryOrder.query(filter.getText().toString());
             results.clear();
             var visible=new ArrayList<String>();
             for(Ranked row:tagged)if(row.search.contains(query)){

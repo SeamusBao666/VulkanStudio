@@ -1,6 +1,7 @@
 package dev.vklab.lab;
 
 import android.app.AlertDialog;
+import android.content.Context;
 import android.content.SharedPreferences;
 import android.view.*;
 import android.widget.*;
@@ -76,8 +77,9 @@ final class Tags {
         edit.apply();
     }
     private Set<String> values(String key){return store.getStringSet(key,Collections.emptySet());}
-    private List<String> labels(){
-        var names=new ArrayList<>(values("catalog"));
+    private List<String> labels(){return labels(store,order);}
+    private static List<String> labels(SharedPreferences store,LibraryOrder order){
+        var names=new ArrayList<>(store.getStringSet("catalog",Set.of()));
         names.sort(String.CASE_INSENSITIVE_ORDER);
         names.sort(Comparator.comparingInt(name->{
             for(int i=0;i<DEFAULTS.size();i++)if(DEFAULTS.get(i).equalsIgnoreCase(name))return i;
@@ -90,7 +92,8 @@ final class Tags {
         host.getSharedPreferences(STORE,0).edit().remove("item:"+key).apply();
     }
     boolean matches(String key){return values("item:"+key).containsAll(selected);}
-    private String title(String name){
+    private String title(String name){return title(host,values("catalog"),name);}
+    private static String title(Context host,Collection<String> catalog,String name){
         String label=switch(name){
             case GAMES -> host.getString(R.string.tag_games);
             case LESSONS -> host.getString(R.string.tag_lesson);
@@ -98,13 +101,22 @@ final class Tags {
             default -> name;
         };
         // A custom tag can legitimately have the same spelling as a translation.
-        return !label.equals(name)&&values("catalog").stream().anyMatch(label::equalsIgnoreCase)?name:label;
+        return !label.equals(name)&&catalog.stream().anyMatch(label::equalsIgnoreCase)?name:label;
     }
     String display(String key){
         if(sorted==null)sorted=labels();
-        var names=new ArrayList<>(sorted);
-        names.retainAll(values("item:"+key));
-        names.replaceAll(this::title);
+        return display(host,store,sorted,key);
+    }
+    // Background lookups must not construct a View, seed default tags, or change the active filters.
+    static java.util.function.Function<String,String> reader(Context host){
+        var store=host.getSharedPreferences(STORE,0);
+        var catalog=labels(store,new LibraryOrder(host,LibraryOrder.TAGS));
+        return key->display(host,store,catalog,key);
+    }
+    private static String display(Context host,SharedPreferences store,List<String> catalog,String key){
+        var names=new ArrayList<>(catalog);
+        names.retainAll(store.getStringSet("item:"+key,Set.of()));
+        names.replaceAll(name->title(host,catalog,name));
         return names.isEmpty()?"":"#"+String.join("  #",names);
     }
     void mount(LinearLayout parent,Runnable onChange){

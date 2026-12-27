@@ -96,7 +96,7 @@ final class StudioControls {
     }
     void register(AlertDialog dialog,int flags){dialogs.put(dialog,flags);dialogProjects.put(dialog,a.current());}
     void protect(View view){exclusions.put(view,NORMAL);}
-    void library(View view){exclusions.put(view,LIBRARY);}
+    void library(View view){exclusions.putIfAbsent(view,LIBRARY);}
     void clear(){targets.clear();form.clear();tab=input=null;origin=snapshot=null;root=null;owner=null;}
 
     private record Surface(View view,int flags,String title){}
@@ -135,7 +135,33 @@ final class StudioControls {
         // Unknown dialogs include connection, login, permission and operator consent.
         return a.hasWindowFocus()&&ui.root.hasWindowFocus()?new Surface(ui.root,NORMAL,ui.currentPage().name()):null;
     }
-    private static String label(View v){
+    private boolean blocked(View v,boolean library){
+        if(v==ui.activeTab&&Project.document(a.activePath()))return true;
+        if(v==ui.undo||v==ui.redo||v==ui.indicator||v==ui.editor||v==ui.console)return true;
+        if(exclusions.containsKey(v)&&(!library||exclusions.get(v)!=LIBRARY))return true;
+        if(v instanceof TextView field){
+            if(field.getTransformationMethod() instanceof android.text.method.PasswordTransformationMethod)return true;
+            int type=field.getInputType();
+            int variation=type&android.text.InputType.TYPE_MASK_VARIATION;
+            return switch(type&android.text.InputType.TYPE_MASK_CLASS){
+                case android.text.InputType.TYPE_CLASS_TEXT -> variation==android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    ||variation==android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                    ||variation==android.text.InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD;
+                case android.text.InputType.TYPE_CLASS_NUMBER -> variation==android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD;
+                default -> false;
+            };
+        }
+        return false;
+    }
+    // A list row can be recycled or moved below a private container after enumeration.
+    private boolean exposed(View v,View surface,boolean library){
+        for(View node=v;node!=null;node=node.getParent() instanceof View parent?parent:null){
+            if(blocked(node,library))return false;
+            if(node==surface)return true;
+        }
+        return false;
+    }
+    private String label(View v,boolean library){
         CharSequence text=v.getContentDescription();
         if(text==null||text.length()==0)text=v.getTooltipText();
         if(text==null||text.length()==0){
@@ -144,8 +170,8 @@ final class StudioControls {
             else if(v instanceof ViewGroup group){
                 for(int i=0;i<group.getChildCount();i++){
                     View child=group.getChildAt(i);
-                    if(child instanceof EditText||!child.isShown())continue;
-                    String name=label(child);
+                    if(child instanceof EditText||!child.isShown()||blocked(child,library))continue;
+                    String name=label(child,library);
                     if(!name.isEmpty())return name;
                 }
             }
@@ -164,13 +190,10 @@ final class StudioControls {
         targets.put(generation+"-"+targets.size(),new Target(v,op,name,position(v),checked(v),v instanceof EditText edit?edit.getText().toString():null));
     }
     private void collect(View v,boolean library){
-        if(v==ui.activeTab&&Project.document(a.activePath()))return;
-        if(v==ui.undo||v==ui.redo||v==ui.indicator||v==ui.editor||v==ui.console||!shown(v)||targets.size()>=80)return;
-        if(exclusions.containsKey(v)&&(!library||exclusions.get(v)!=LIBRARY))return;
+        if(!shown(v)||targets.size()>=80||blocked(v,library))return;
         if(v instanceof EditText edit){
-            if(edit.getTransformationMethod() instanceof android.text.method.PasswordTransformationMethod)return;
             form.put(v,edit.getText().toString());
-            add(v,"ui_input",label(v));
+            add(v,"ui_input",label(v,library));
             return;
         }
         if(v.canScrollVertically(-1)||v.canScrollVertically(1)||v.canScrollHorizontally(1)||v.canScrollHorizontally(-1))
@@ -178,7 +201,7 @@ final class StudioControls {
         if(v instanceof Checkable)form.put(v,checked(v));
         boolean click=v.hasOnClickListeners()||position(v)>=0||v instanceof CompoundButton;
         if(click||v.hasOnLongClickListeners()){
-            String name=label(v);
+            String name=label(v,library);
             if(!name.isEmpty()){
                 if(click)add(v,"ui_click",name);
                 if(v.hasOnLongClickListeners()&&(library||!libraryLongPress.contains(v)))add(v,"ui_long",name);
@@ -192,11 +215,13 @@ final class StudioControls {
         return target==null?"已失效的控件":target.label();
     }
     JSONObject perform(JSONObject command,Object caller,boolean library)throws IOException{
+        if(caller==null||clicking())throw stale();
         String op=command.optString("action");
         Surface screen=surface(library);
+        boolean available=screen!=null&&(a.approvalMode()!=Approval.MANUAL||(screen.flags()&RISK)==0);
         if(op.equals("ui_list")){
             clear();
-            if(screen==null||a.approvalMode()==Approval.MANUAL&&(screen.flags()&RISK)!=0)
+            if(!available)
                 return obj("userRequired",true,"controls",new JSONArray());
             owner=caller;root=screen.view();origin=a.current();snapshot=origin.copy();generation=UUID.randomUUID().toString();
             tab=a.activePath();input=a.standardInput();fps=a.ratePreference();
@@ -208,36 +233,41 @@ final class StudioControls {
             return obj("dialog",root!=ui.root,"title",screen.title(),"risk",(screen.flags()&RISK)!=0,"controls",items);
         }
         Target item=targets.get(command.optString("target"));
-        boolean valid=caller.equals(owner)&&item!=null&&item.action().equals(op)&&screen!=null&&screen.view()==root
+        boolean valid=caller.equals(owner)&&item!=null&&item.action().equals(op)&&available&&screen.view()==root
+            &&exposed(item.view(),root,library)&&(!op.equals("ui_long")||library||!libraryLongPress.contains(item.view()))
             &&a.current()==origin&&a.unchanged(snapshot)&&tab.equals(a.activePath())
             &&input.equals(a.standardInput())&&fps==a.ratePreference()&&saved==a.getFileStreamPath(origin.key()).exists()
-            &&form.entrySet().stream().allMatch(e->e.getValue().equals(e.getKey() instanceof EditText edit?
+            &&form.entrySet().stream().allMatch(e->exposed(e.getKey(),root,library)&&e.getValue().equals(e.getKey() instanceof EditText edit?
                     edit.getText().toString():checked(e.getKey())));
         clear();
         if(!valid)throw stale();
         View v=item.view();
         if(!shown(v)||!v.hasWindowFocus()||v.getRootView()!=screen.view().getRootView()
-            ||position(v)!=item.position()||checked(v)!=item.checked()||(!op.equals("ui_scroll")&&!label(v).equals(item.label())))throw stale();
+            ||position(v)!=item.position()||checked(v)!=item.checked()||(!op.equals("ui_scroll")&&!label(v,library).equals(item.label())))throw stale();
+        // Listeners and text watchers must see the same origin for every kind of synthetic input.
+        rejected=null;clickOwner=caller;
+        try{dispatch(op,item,command,v);}
+        finally{clickOwner=null;}
+        if(rejected!=null)throw new IOException(rejected);
+        return obj("performed",op,"label",item.label());
+    }
+    private void dispatch(String op,Target item,JSONObject command,View v)throws IOException{
         switch(op){
             case "ui_click" -> {
-                rejected=null;clickOwner=caller;
-                try{
-                    if(item.position()>=0){
-                        AbsListView list=(AbsListView)v.getParent();
-                        if(!list.getAdapter().isEnabled(item.position())||
-                            !list.performItemClick(v,item.position(),list.getItemIdAtPosition(item.position())))throw stale();
-                    }else{
-                        // CompoundButton toggles before View.performClick(), which may return
-                        // false when there is no separate OnClickListener.
-                        if(!v.performClick()&&!(v instanceof CompoundButton))throw stale();
-                    }
-                }finally{clickOwner=null;}
-                if(rejected!=null)throw new IOException(rejected);
+                if(item.position()>=0){
+                    AbsListView list=(AbsListView)v.getParent();
+                    if(!list.getAdapter().isEnabled(item.position())||
+                        !list.performItemClick(v,item.position(),list.getItemIdAtPosition(item.position())))throw stale();
+                }else{
+                    // CompoundButton toggles before View.performClick(), which may return
+                    // false when there is no separate OnClickListener.
+                    if(!v.performClick()&&!(v instanceof CompoundButton))throw stale();
+                }
             }
             case "ui_long" -> {if(!v.performLongClick())throw stale();}
             case "ui_input" -> {
                 String value=command.optString("text");
-                if(value.length()>4000)throw new IOException("输入最多 4000 字符");
+                StudioActionSchema.checkLength(op,"text",value);
                 var edit=(EditText)v;
                 if(!item.draft().contentEquals(edit.getText()))throw stale();
                 edit.setText(value);edit.setSelection(edit.length());
@@ -252,7 +282,6 @@ final class StudioControls {
             }
             default -> throw stale();
         }
-        return obj("performed",op,"label",item.label());
     }
     private static IOException stale(){return new IOException("界面或授权已变化，请重新 ui_list");}
 }

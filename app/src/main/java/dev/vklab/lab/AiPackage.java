@@ -1,14 +1,16 @@
 package dev.vklab.lab;
 
-import android.graphics.Bitmap;
+import java.util.List;
 import java.io.*;
 import java.util.zip.ZipOutputStream;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 /** Only the explicit selections at the time of the tap. Never consult live UI while writing. */
-record AiPackage(String prompt,Project project,String log,Bitmap image,String baseRevision) {
-    AiPackage(String prompt,Project project,String log,Bitmap image){
-        this(prompt,project==null?null:project.codeOnly(),log,image,project==null?"":revision(project));
+record AiPackage(String prompt,Project project,String log,List<AiImage> images,String baseRevision) {
+    AiPackage{images=List.copyOf(images);}
+    private String path(int i){return images.size()==1?"screenshot.png":String.format(java.util.Locale.ROOT,"images/%03d.png",i+1);}
+    AiPackage(String prompt,Project project,String log,List<AiImage> images){
+        this(prompt,project==null?null:project.codeOnly(),log,images,project==null?"":revision(project));
     }
     static final String CAPTION=SharePrompt.INTRO+"请解压并先读 README.md，按「创作需求.txt」完成修改，按「交付说明.md」选择片段或工程文件（.vkstudio、.json、.zip）。";
     static final String JSON_CAPTION=SharePrompt.INTRO+"请读取附件的 prompt 和开发规范，实现需求，按交付说明选择片段或工程文件（.vkstudio、.json、.zip）。";
@@ -51,17 +53,12 @@ record AiPackage(String prompt,Project project,String log,Bitmap image,String ba
         String old=Protocol.hash(new org.json.JSONObject(sorted).toString()+p.mode+dirs);
         return Protocol.hash(p.name+"\n"+old).substring(0,16).equals(base);
     }
+    String baseNote(){
+        return project!=null&&project.onDevice()?SharePrompt.PATCH+"本次修改的 base 为 "+baseRevision+"。\n":"请勿返回补丁。\n";
+    }
     String delivery(){
-        String edits="";
-        if(project!=null&&project.onDevice()){
-            edits="""
-                只改少量现有源码时，即使工程很大也优先返回一个可复制的 JSON 代码块或 edits.json。照抄 base。格式示例
-                {"action":"edit","base":"%s","edits":[{"path":"main.cpp","old":"int score=0;","new":"int score=1;"}]}
-                edits 按顺序执行，1 至 64 项。path 相对工程根目录。old 必须是文件中唯一、连续且非空的原文，保留缩进和换行，new 是完整替换内容。不要修改二进制文件。不能精确定位、需要增删文件或改动较多时交付完整工程。
-                """.formatted(baseRevision);
-        }
         return "按改动范围和最终工程大小选择一种交付方式。"+(preferZip(project)?"当前工程完整交付建议用 ZIP。":"")+"\n"+
-            edits+"""
+            baseNote()+"""
             新建或整体修改小型工程，交付可下载的 result.vkstudio 或 result.json，两者均为相同的完整 UTF-8 JSON。不能附文件时可返回单个完整 JSON 代码块。极短的单文件新程序也可只返回完整 main.cpp。
             完整交付时，建议 6 个文件以上、含二进制资源或源码达到 64 KiB 的工程返回可下载的 result.zip。将工程目录内的文件直接打包，根目录必须有 main.cpp 和 project.json。project.json 只含 format、version、name、mode、folders，其他文件按原路径存放，源码为 UTF-8，图片、音频和模型为原始字节。大资源请用 ZIP，确保设备有足够空间解压和运行。
             保留所有未改文件和空目录，不附创作包的说明、日志或截图。交付前检查文件清单与路径。不能生成大文件时说明限制，勿截断、伪造附件或用占位符替代资源。
@@ -73,7 +70,8 @@ record AiPackage(String prompt,Project project,String log,Bitmap image,String ba
             (project==null?"未附当前工程，需要时请向我索取源码。":"")+"\n";
     }
     // Null means the entire selection must go by file. Do not serialize multi-MiB assets here.
-    String copyText()throws IOException{
+    String copyText()throws IOException{return copyText(false);}
+    String copyText(boolean includePhotos)throws IOException{
         if(project!=null){
             long characters=0;
             for(var entry:project.files.entrySet()){
@@ -84,7 +82,8 @@ record AiPackage(String prompt,Project project,String log,Bitmap image,String ba
             project.check();
         }
         String result=(prompt.isBlank()?"":"需求\n"+prompt+"\n\n")+SharePrompt.SPEC+delivery()+
-            SharePrompt.source(project,project!=null)+diagnostics()+log;
+            SharePrompt.source(project,project!=null)+diagnostics()+log+
+            (images.isEmpty()?"":includePhotos?"\n随附参考图 "+images.size()+" 张（按顺序），不是工程资产。":"\n仅发送文字，未包含所选参考图。");
         return result.length()>COPY_LIMIT?null:result;
     }
     private String guide(){
@@ -101,7 +100,10 @@ record AiPackage(String prompt,Project project,String log,Bitmap image,String ba
             out.append("\n## project/ 工程清单\n\nproject.json 是清单。其余路径相对 project/，资源均为原始字节。\n\n");
             for(String path:project.files.keySet())out.append("- ").append(path).append('\n');
         }
-        if(image!=null)out.append("\n参考图见 screenshot.png。\n");
+        if(!images.isEmpty()){
+            out.append("\n## 参考图（仅供参考，不是工程资产）\n");
+            for(int i=0;i<images.size();i++)out.append("- ").append(path(i)).append(" · ").append(images.get(i).source).append('\n');
+        }
         if(!log.isEmpty())out.append("\n诊断见 log.txt。").append(diagnostics());
         return out.toString();
     }
@@ -113,7 +115,7 @@ record AiPackage(String prompt,Project project,String log,Bitmap image,String ba
             Project.write(z,"交付说明.md",delivery().getBytes(UTF_8));
             if(project!=null)project.writeArchive(z,"project/");
             if(!log.isEmpty())Project.write(z,"log.txt",log.getBytes(UTF_8));
-            if(image!=null)Project.write(z,"screenshot.png",AiScreenshot.png(image));
+            for(int i=0;i<images.size();i++)Project.write(z,path(i),images.get(i).png);
         }
     }
     // Fallback for clients that accept JSON attachments but don't register for ZIP.
@@ -121,7 +123,16 @@ record AiPackage(String prompt,Project project,String log,Bitmap image,String ba
         var metadata=Protocol.obj("prompt",prompt,"开发规范",SharePrompt.SPEC+diagnostics(),"交付说明",delivery());
         try{
             if(!log.isEmpty())metadata.put("log",log);
-            if(image!=null)metadata.put("screenshot",AiScreenshot.dataUrl(image));
+            if(images.size()==1)metadata.put("screenshot",images.get(0).dataUrl());
+            if(!images.isEmpty()){
+                var list=AiImage.metadata(images);
+                for(int i=0;i<images.size();i++){
+                    var item=list.getJSONObject(i).put("path",path(i));
+                    if(images.size()==1)item.put("field","screenshot");
+                    else item.put("data",images.get(i).dataUrl());
+                }
+                metadata.put("referenceImages",list);
+            }
             if(project==null){output.write(metadata.toString().getBytes(UTF_8));return;}
             if(!project.onDevice())metadata.put("迁移","请迁移旧版工程，保留玩法和交互，改用独立 C++ 和直接 Vulkan 调用。");
         }catch(org.json.JSONException ex){throw new IOException(ex);}

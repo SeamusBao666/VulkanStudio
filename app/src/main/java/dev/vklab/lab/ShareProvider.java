@@ -30,11 +30,19 @@ public final class ShareProvider extends ContentProvider {
         return new Uri.Builder().scheme("content").authority(authority(c)).appendPath(key).build();
     }
     static Intent send(Uri uri,String name,String mime,String caption){
-        Intent send=new Intent(Intent.ACTION_SEND).setType(mime)
-            .putExtra(Intent.EXTRA_STREAM,uri).putExtra(Intent.EXTRA_TITLE,name)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        return send(List.of(uri),name,mime,caption);
+    }
+    static Intent send(List<Uri> uris,String name,String mime,String caption){
+        if(uris.isEmpty())throw new IllegalArgumentException();
+        boolean multiple=uris.size()>1;
+        Intent send=new Intent(multiple?Intent.ACTION_SEND_MULTIPLE:Intent.ACTION_SEND).setType(mime)
+            .putExtra(Intent.EXTRA_TITLE,name).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        if(multiple)send.putParcelableArrayListExtra(Intent.EXTRA_STREAM,new ArrayList<>(uris));
+        else send.putExtra(Intent.EXTRA_STREAM,uris.get(0));
         if(caption!=null)send.putExtra(Intent.EXTRA_TEXT,caption);
-        send.setClipData(ClipData.newRawUri(name,uri));
+        ClipData clip=new ClipData(name,new String[]{mime},new ClipData.Item(uris.get(0)));
+        for(int i=1;i<uris.size();i++)clip.addItem(new ClipData.Item(uris.get(i)));
+        send.setClipData(clip);
         return send;
     }
     private File find(Uri uri){

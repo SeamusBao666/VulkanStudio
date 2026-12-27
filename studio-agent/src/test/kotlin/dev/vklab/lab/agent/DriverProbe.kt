@@ -1,0 +1,121 @@
+package dev.vklab.lab.agent
+
+import dev.vklab.lab.AgentDriver
+import dev.vklab.lab.agent.FixtureApi.call
+import java.util.function.BiConsumer
+import java.util.function.Consumer
+import kotlinx.serialization.json.*
+
+/** Exercise the same Java port, streaming adapter and Koog session used in Studio. */
+object DriverProbe {
+    /** Exercise the default upstream iteration policy with successive, real Studio calls. */
+    @JvmStatic
+    fun ongoing(actions: AgentDriver.Actions, feed: BiConsumer<String, Consumer<String>>, count: Int) {
+        val model = AgentDriver.Model("DEEPSEEK", "deepseek-v4-pro", "high", 1000000, 393216, false)
+        var posts = 0
+        var completed = 0
+        val visible = StringBuilder()
+        val marker = "  " + java.util.UUID.randomUUID().toString() + "  "
+        val host = object : AgentDriver.Host {
+            override fun actions() = actions
+            override fun post(payload: String, event: Consumer<String>) {
+                val messages = Json.parseToJsonElement(payload).jsonObject.getValue("messages").jsonArray
+                if (posts > 0) {
+                    check("return 17;" in messages.last().toString())
+                    check(messages.last().jsonObject.getValue("tool_call_id").jsonPrimitive.content == "call-$posts-0")
+                }
+                check(++posts <= count + 1)
+                val action = if (posts > count) """[{"action":"done","message":"Verified."}]"""
+                    else """[{"action":"read","path":"main.cpp","offset":${posts - 1}}]"""
+                feed.accept(FixtureApi.turn(model.id(), posts, action, marker), event)
+            }
+            override fun text(delta: String) { visible.append(delta) }
+            override fun tool(id: String?, name: String, phase: AgentDriver.Phase) {
+                if (phase == AgentDriver.Phase.COMPLETED) completed++
+            }
+            override fun update(): AgentDriver.Turn? = null
+        }
+        AgentDriver.open().use { driver ->
+            check(driver.run(host, model, "Use Studio.", "Read successive pages.", emptyList()) == "Verified.")
+        }
+        check(posts == count + 1 && completed == count && visible.toString() == "Verified.")
+    }
+
+    @JvmStatic
+    fun verify(actions: AgentDriver.Actions, feed: BiConsumer<String, Consumer<String>>, vision: Boolean) {
+        val screenshot = if (!vision) null else "data:image/png;base64," +
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        val model = if (vision) AgentDriver.Model("OPENAI", "gpt-5.4-mini", "high", 400000, 128000, true)
+            else AgentDriver.Model("DEEPSEEK", "deepseek-v4-pro", "high", 1000000, 393216, false)
+        val marker = "  " + java.util.UUID.randomUUID().toString() + "  "
+        val updates = "Keep the existing exit code. Check the draft."
+        var posts = 0
+        var changes = 0
+        val phases = mutableListOf<String>()
+        val visible = StringBuilder()
+        val host = object : AgentDriver.Host {
+            override fun actions() = actions
+            override fun post(payload: String, event: Consumer<String>) {
+                val body = Json.parseToJsonElement(payload).jsonObject
+                check(body.getValue("model").jsonPrimitive.content == model.id())
+                check(body.getValue("reasoning_effort").jsonPrimitive.content == model.effort())
+                check(body.getValue("stream").jsonPrimitive.boolean)
+                val advertised = body.getValue("tools").jsonArray.map {
+                    it.jsonObject.getValue("function").jsonObject.getValue("name").jsonPrimitive.content
+                }
+                check(advertised.sorted() == actions.definitions().map { it.name() }.sorted())
+                val messages = body.getValue("messages").jsonArray.map { it.jsonObject }
+                check((screenshot != null && screenshot in messages.toString()) == vision)
+                if (vision) check(!body.getValue("store").jsonPrimitive.boolean)
+                val calls = when (++posts) {
+                    1 -> listOf(call("stale", "write", buildJsonObject {
+                        put("path", "main.cpp"); put("text", "int main(){return 99;}")
+                    }))
+                    2 -> {
+                        check(updates in messages.toString() && "stale" !in messages.toString())
+                        buildList {
+                            add(call("new", "read", buildJsonObject { put("path", "main.cpp") }))
+                            if (vision) {
+                                add(call("picture", "frame", buildJsonObject {}))
+                                add(call("second", "frame", buildJsonObject {}))
+                            }
+                            add(call("missing", "stat", buildJsonObject { put("path", "absent.cpp") }))
+                        }
+                    }
+                    3 -> {
+                        fun tool(id: String) = messages.single { it["tool_call_id"]?.jsonPrimitive?.content == id }
+                        check("return 17" in tool("new").toString())
+                        if (vision) {
+                            check("compileMs" in tool("picture").toString())
+                            check(messages.last()["role"]?.jsonPrimitive?.content == "user")
+                            val parts = messages.last().getValue("content").jsonArray
+                            check("picture" in parts[0].toString() && "second" in parts[2].toString())
+                            check(checkNotNull(screenshot) in parts[1].toString() && screenshot in parts[3].toString())
+                            check("compileMs" in tool("second").toString())
+                            check(messages.toString().split(screenshot).size - 1 == 5)
+                        }
+                        check("isError" in tool("missing").toString())
+                        val turn = messages.single { "tool_calls" in it }
+                        if (!vision) check(turn.getValue("reasoning_content").jsonPrimitive.content == marker)
+                        emptyList()
+                    }
+                    else -> error("Replayed post")
+                }
+                val response = FixtureApi.reply(model.id(), calls, posts, if (vision) null else marker, "Checked.")
+                feed.accept(FixtureApi.stream(response, !vision, FixtureApi.Fault.NONE), event)
+            }
+            override fun text(delta: String) { visible.append(delta) }
+            override fun tool(id: String?, name: String, phase: AgentDriver.Phase) { phases += "$id/$name/$phase" }
+            override fun update(): AgentDriver.Turn? = if (changes++ == 0) AgentDriver.Turn(updates, listOfNotNull(screenshot)) else null
+        }
+        AgentDriver.open().use { driver ->
+            check(driver.run(host, model, "Use only Studio.", "Change the exit code.", listOfNotNull(screenshot, screenshot)) == "Checked.")
+            check(runCatching { driver.run(host, model, "test", "repeat", emptyList()) }.isFailure)
+        }
+        check(posts == 3 && changes == 4 && visible.toString() == "Checked.")
+        val expected = mutableListOf("new/read/STARTED", "new/read/COMPLETED")
+        if (vision) expected.addAll(listOf("picture/frame/STARTED", "picture/frame/COMPLETED", "second/frame/STARTED", "second/frame/COMPLETED"))
+        expected.addAll(listOf("missing/stat/STARTED", "missing/stat/FAILED"))
+        check(phases == expected)
+    }
+}

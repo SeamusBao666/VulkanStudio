@@ -38,7 +38,8 @@ final class SdkHeaders {
     static JSONObject query(AssetManager assets,JSONObject c)throws IOException{
         String op=c.optString("action"),path=c.optString("path"),text=c.optString("text");
         int offset=c.optInt("offset");
-        if(path.length()>256||path.startsWith("/")||path.contains("..")||path.contains("\\")||path.contains(":"))
+        StudioActionSchema.checkLength(op,"path",path);
+        if(path.startsWith("/")||path.contains("..")||path.contains("\\")||path.contains(":"))
             throw new IOException("请使用 sdk_list 返回的相对路径");
         List<Header> headers=headers(assets);
         if(op.equals("sdk_list")){
@@ -54,8 +55,9 @@ final class SdkHeaders {
         boolean read=op.equals("sdk_read");
         if(!read&&!op.equals("sdk_search"))throw new IOException("未知 SDK 查询");
         if(read&&path.isEmpty())throw new IOException("请指定 SDK 头文件");
-        if(!read&&(text.isBlank()||text.length()>160||text.contains("\n")||text.contains("\r")))
-            throw new IOException("请搜索 1 到 160 个字符的单行原文");
+        StudioActionSchema.checkLength(op,"text",text);
+        if(!read&&(text.isBlank()||text.contains("\n")||text.contains("\r")))
+            throw new IOException("请搜索非空的单行原文");
         var selected=new ArrayList<Header>();
         for(Header h:headers){
             if(h.path.equals(path)||!read&&(path.isEmpty()||path.endsWith("/")&&h.path.startsWith(path)))

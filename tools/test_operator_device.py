@@ -18,26 +18,37 @@ def adb(*args):
 
 
 @contextlib.contextmanager
-def paired_test(native=False):
+def paired_test(native=False, *, codex=False):
+    require_test_device(codex)
+    timeout = 480 if codex else 35  # AVDs without hardware acceleration need more wall time.
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen(1)
-        listener.settimeout(35)
+        listener.settimeout(timeout)
         reverse = int(adb("reverse", "tcp:0", f"tcp:{listener.getsockname()[1]}"))
         try:
             run = subprocess.Popen(["adb", "-s", SERIAL, "shell", "am", "instrument", "-w", "-e", "exercise", "mcp-usb" if native else "mcp-adb",
                                     "-e", "port", str(reverse), "dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks"],
                                    stdout=subprocess.PIPE)
             with listener.accept()[0] as control, control.makefile("rb") as stream:
-                control.settimeout(25)
+                control.settimeout(timeout)
                 def step(op):
                     control.sendall((op+"\n").encode())
                     if stream.readline().strip() != b"ok":
-                        raise AssertionError((op, run.communicate(timeout=20)[0].decode("utf-8", "replace")[-1600:]))
+                        raise AssertionError("Studio failed step " + op)
                 raw = stream.readline(2048).decode().strip()
                 if native:
                     assert raw=="ready"
                     args = SimpleNamespace(serial=SERIAL, adb=None, adb_pair=True, pair=False, ws=False, op="session")
+                    if codex:
+                        link = client.parse_link(client.adb_invitation(args))
+                        assert link["native"] and link["route"] == "adb" and link["mode"] == "loopback"
+                        args.port = link["port"]
+                        with client.endpoint(args) as port:
+                            yield f"http://127.0.0.1:{port}" + link["path"], step
+                        step("closed")
+                        assert b"INSTRUMENTATION_CODE: -1" in run.communicate(timeout=timeout)[0]
+                        return
                     from unittest.mock import patch
                     with patch.object(client, "show_check"), client.connect(args) as mcp:
                         assert client.is_failure(mcp("status",{}))
@@ -74,10 +85,33 @@ def paired_test(native=False):
             adb("reverse", "--remove", f"tcp:{reverse}")
 
 
+def require_test_device(codex):
+    allowed = (b"VulkanStudio_API36", b"StudioMcp36") if codex else (b"VulkanStudio_API36",)
+    if (not __debug__ or adb("emu", "avd", "name").splitlines()[0].strip() not in allowed
+            or adb("shell", "getprop", "ro.boot.qemu").strip() != b"1"
+            or adb("shell", "getprop", "ro.build.version.sdk").strip() != b"36"
+            or adb("shell", "getprop", "ro.product.cpu.abi").strip() != b"x86_64"
+            or adb("shell", "dumpsys account | grep -E '^ *Accounts: [0-9]+'").strip() != b"Accounts: 0"):
+        raise RuntimeError("Requires a signed-out dedicated API 36 AVD and enabled test assertions")
+
+
+def check_codex():
+    import codex_mcp_check
+    with paired_test(native=True, codex=True) as (url, step):
+        print("Studio ready for offline Codex", flush=True)
+        def confirm(actions):
+            # Compare the names discovered by Codex with the active device's external projection.
+            step("actions:" + ",".join(sorted(actions)))
+            step("combined")
+
+        tools, actions, size = codex_mcp_check.check_url(url, confirm=confirm)
+        assert tools == 7
+        print(f"PASS Codex discovery {tools} tools, {actions} actions, {size} bytes, consent, SDK and state",
+              flush=True)
+    print("PASS Codex disconnect")
+
+
 def check():
-    if (not __debug__ or adb("emu", "avd", "name").splitlines()[0].strip() != b"VulkanStudio_API36"
-            or adb("shell", "getprop", "ro.product.cpu.abi").strip() != b"x86_64"):
-        raise RuntimeError("Requires the dedicated AVD and enabled test assertions")
     with paired_test(native=True) as (mcp, step):
         step("watching")
         assert mcp.watch and mcp("status",{})["status"]=="ok" and len(mcp.tools)==8
@@ -158,10 +192,14 @@ def check():
 
 
 if __name__ == "__main__":
-    if not __debug__:
-        raise RuntimeError("Run tests without -O")
-    try:
-        check()
-    finally:
-        if adb("emu", "avd", "name").splitlines()[0].strip() == b"VulkanStudio_API36":
+    if sys.argv[1:] not in ([], ["--idle"], ["--codex"]):
+        raise SystemExit("Expected --idle or --codex")
+    codex = "--codex" in sys.argv
+    if codex:
+        check_codex()
+    else:
+        try:
+            check()
+        finally:
+            require_test_device(False)
             adb("shell", "am", "force-stop", PACKAGE)

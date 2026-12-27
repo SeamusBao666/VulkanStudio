@@ -2,6 +2,7 @@ package dev.vklab.lab;
 
 import android.os.SystemClock;
 import org.json.JSONObject;
+import java.util.*;
 import static dev.vklab.lab.AgentLimits.Option.*;
 import static dev.vklab.lab.Protocol.obj;
 
@@ -9,8 +10,12 @@ import static dev.vklab.lab.Protocol.obj;
 final class TaskBudget {
     final AgentLimits limits;
     private final long start=SystemClock.elapsedRealtime();
-    private final OperatorContext.Observations observations=new OperatorContext.Observations();
+    private static final Set<String> OBSERVATIONS=Set.of("skill_list","skill_read","read","find","list","stat",
+        "selection","input","state","execution_status","samples","tools","help","log","projects","capabilities","recall","sdk_list","sdk_search","sdk_read");
+    // Allocate fingerprints only for users who explicitly saved this old guard.
+    private final Map<String,Integer> observations=new LinkedHashMap<>();
     private int steps,runs,errors,images;
+    private long characters;
     TaskBudget(AgentLimits limits){this.limits=limits;}
 
     int steps(){return steps;}
@@ -32,16 +37,22 @@ final class TaskBudget {
     String failed(){return limits.reached(ERRORS,++errors)?"连续 "+errors+" 次指令失败":null;}
     void succeeded(){errors=0;}
     void changed(){observations.clear();}
-    // Built-in requests already check repeated observations in OperatorContext.add().
-    String externalResult(String op,JSONObject command,JSONObject result,boolean building){
+    String externalResult(String op,JSONObject command,JSONObject result,boolean running){
         succeeded();
-        // Compiles may take several polls without a new log line. AppFunctions has no separate status endpoint.
-        if(building&&(op.equals("state")||op.equals("log")))return null;
-        if(!OperatorContext.OBSERVATIONS.contains(op)){
+        if(limits.get(REPEATS)==0||running&&(op.equals("state")||op.equals("log")||op.equals("execution_status")))return null;
+        if(!OBSERVATIONS.contains(op)){
             if(!op.equals("ui_list"))changed();
             return null;
         }
-        if(limits.get(REPEATS)>0&&limits.reached(REPEATS,observations.record(op,command,result)))
+        var args=new TreeMap<String,Object>();
+        if(command!=null)for(var it=command.keys();it.hasNext();){
+            var key=it.next();
+            if(!"message".equals(key))args.put(key,command.opt(key));
+        }
+        String key=Protocol.hash(op+args+Protocol.hash(result.toString()));
+        if(observations.size()>=512&&!observations.containsKey(key))
+            observations.remove(observations.keySet().iterator().next());
+        if(limits.reached(REPEATS,observations.merge(key,1,Integer::sum)))
             return "同一查询已 "+limits.get(REPEATS)+" 次返回相同结果";
         return null;
     }
@@ -50,9 +61,18 @@ final class TaskBudget {
         images++;
         return true;
     }
-    JSONObject agentState(){
+    // The provider worker charges the rendered text once. Images are counted separately.
+    synchronized void chargeInput(long length)throws java.io.IOException{
+        if(length<0)throw new IllegalArgumentException("negative length");
+        long allowed=limits.get(CHARS)*10000L;
+        if(allowed>0&&length>allowed-characters)
+            throw new java.io.IOException("本轮累计输入将超过 "+limits.get(CHARS)+" 万字符，已保留进度");
+        characters+=length;
+    }
+    synchronized JSONObject agentState(){
         var snapshot=state();
-        try{return snapshot.put("imagesUsed",images).put("imageLimit",limits.get(IMAGES));}
+        try{return snapshot.put("imagesUsed",images).put("imageLimit",limits.get(IMAGES))
+            .put("charsUsed",characters).put("charLimit",limits.get(CHARS)*10000L);}
         catch(org.json.JSONException impossible){throw new IllegalStateException(impossible);}
     }
     JSONObject state(){

@@ -71,6 +71,48 @@ enum ApiVendor {
             throw new IOException("思考强度已不可用，请重新选择模型和强度");
         return id;
     }
+    // Published capacities for the presets only. Unknown catalog models do not
+    // inherit a guessed window. Compression is not a request or spending limit.
+    AgentDriver.Model agentSpec(String id,String effort){
+        long context=0,output=0;
+        if(this==OPENAI&&ids.contains(id)){
+            context=id.equals("gpt-5.4-mini")?400000:1050000;
+            output=128000;
+        }else if(this==CLAUDE&&ids.contains(id)){
+            context=1000000;
+            output=128000;
+        }else if(this==GEMINI&&ids.contains(id)){
+            context=1048576;
+            output=65536;
+        }else if(this==DEEPSEEK&&ids.contains(id)){
+            context=1000000;
+            output=384*1024;
+        }
+        var descriptor=entry(id);
+        if(descriptor!=null){
+            if(descriptor.context()>0)context=descriptor.context();
+            if(descriptor.output()>0)output=descriptor.output();
+        }
+        return new AgentDriver.Model(name(),id,effort,context,output,descriptor!=null&&Boolean.TRUE.equals(descriptor.image()));
+    }
+    // Inline limits on our actual first-party API endpoints. Never upload large
+    // files separately or forward them to a different provider as a workaround.
+    int imageLimit(String model){
+        return switch(this){
+            case DEEPSEEK -> 600;
+            case OPENAI -> 1500;
+            case CLAUDE -> agentSpec(model,"").contextTokens()==200000?100:600;
+            case GEMINI -> 3600;
+        };
+    }
+    long bodyLimit(){
+        return switch(this){
+            case DEEPSEEK -> 48L<<20;
+            case OPENAI -> 512_000_000L;
+            case CLAUDE -> 128_000_000L;
+            case GEMINI -> 20_000_000L;
+        };
+    }
     String url(String model){
         return "https://"+host+switch(this){
             case OPENAI -> "/v1/chat/completions";

@@ -1,0 +1,132 @@
+package dev.vklab.lab;
+
+import android.content.res.AssetManager;
+import android.os.Handler;
+import java.io.*;
+import java.util.*;
+import org.json.*;
+import static dev.vklab.lab.Protocol.obj;
+
+/** Host fixture for the real registry and socket stack. No Activity, real account or project. */
+public final class StudioContractChecks {
+    private static void check(boolean ok,String message){
+        if(!ok)throw new AssertionError(message);
+    }
+    private static void contract()throws Exception{
+        var external=StudioActionSchema.catalog(true);
+        var internal=StudioActionSchema.catalog(false);
+        var output=obj("external",external,"internal",internal);
+        for(boolean remote:List.of(true,false)){
+            var catalog=remote?external:internal;
+            String guide=StudioActionSchema.guide(remote);
+            var help=new HashSet<String>();
+            for(String row:guide.split("\\n"))if(row.contains("("))help.add(row.substring(0,row.indexOf('(')));
+            check(help.equals(catalog.keySet()),"tools help has stale or inaccessible commands");
+            check(guide.contains(remote?"run(?rebuild)":"ask_user("),"missing help fields");
+            if(remote)check(!guide.contains("waitMs")&&!guide.contains("capture")&&!guide.contains("usage"),
+                "private fields in external help");
+            else check(StudioActionSchema.signature(catalog.getJSONObject("ask_user")).contains("message"),
+                "missing required question");
+            var tools=new JSONObject();
+            for(String name:catalog.keySet()){
+                var spec=catalog.getJSONObject(name);
+                var tool=StudioActionSchema.tool(name,remote);
+                tools.put(name,tool);
+                var fields=spec.getJSONObject("properties");
+                var input=tool.getJSONObject("inputSchema");
+                var required=spec.getJSONArray("required");
+                check(required.getString(0).equals("action"),name);
+                check(!input.getJSONObject("properties").has("action"),name);
+                var sample=obj("action",name);
+                for(int i=1;i<required.length();i++){
+                    String key=required.getString(i);
+                    var field=fields.getJSONObject(key);
+                    var choices=field.optJSONArray("enum");
+                    sample.put(key,choices!=null?choices.get(0):field.getString("type").equals("integer")?0:"example");
+                }
+                var parsed=StudioActionSchema.parse(sample.toString());
+                check(StudioActionSchema.internalOnly(parsed)==!external.has(name),name+" scope");
+                check(!tool.getString("description").isBlank()&&!StudioActionSchema.label(name).isBlank(),name);
+                check(StudioActionSchema.parallel(name)==Set.of("sdk_read","sdk_search").contains(name),name);
+            }
+            output.put(remote?"externalTools":"internalTools",tools);
+        }
+        check(external.has("vr")&&!internal.has("vr"),"VR is external-only. Built-in uses handoff.");
+        check(external.has("diff")&&external.has("tree"),"missing task inspection");
+        check(external.getJSONObject("diff").getString("description").contains("重载后清空"),"diff scope");
+        for(String name:List.of("frame","ask_user","undo","overwrite","recall"))
+            check(!external.has(name)&&internal.has(name),name);
+        check(external.has("tag")&&!external.getJSONObject("tag").getJSONObject("properties").has("to"),"tag scope");
+        for(String target:List.of("list","add","remove")){
+            var tag=obj("action","tag","target",target,"sample","triangle");
+            if(!target.equals("list"))tag.put("text","Test");
+            check(!StudioActionSchema.internalOnly(StudioActionSchema.parse(tag.toString())),"tag "+target);
+        }
+        for(String name:List.of("read","ui_list","skill_read","write","run","tap","handoff","tree","tag"))
+            check(!StudioActionSchema.tool(name,true).getJSONObject("annotations").getBoolean("readOnlyHint"),name);
+        for(var command:List.of(obj("action","run","waitMs",200),obj("action","run","keep",1),
+                obj("action","tag","target","rename","text","Test","to","Secret"),
+                obj("action","tag","target","delete","text","Test"),
+                obj("action","write","path","main.cpp","text","x","then","run"),
+                obj("action","handoff","target","share","format","zip"),obj("action","handoff","target","usage")))
+            check(StudioActionSchema.internalOnly(StudioActionSchema.parse(command.toString())),"external field");
+        for(var sample:List.of(obj("action","find","text","🚀".repeat(512)),
+                obj("action","ui_input","target","t","text","🚀".repeat(4000)),
+                obj("action","sdk_read","path","🚀".repeat(256))))
+            check(StudioActionSchema.parse(sample.toString()).similar(sample),"Unicode length mismatch");
+        for(var bad:List.of(obj("action","ui_scroll","value",0,"target","t"),obj("action","fps","value",999),
+                obj("action","done","message",""),obj("action","ask_user","message",""),
+                obj("action","sdk_search","text","🚀".repeat(161)),obj("action","find","text","🚀".repeat(513)),
+                obj("action","tag","target","list","name","X","sample","triangle"),
+                obj("action","tag","target","add"),obj("action","tag","target","remove","text",""),
+                obj("action","tag","target","rename","text","Test"),
+                obj("action","handoff","target","details"),obj("action","handoff","target","replace"),
+                obj("action","audio","target","seek"),obj("action","audio","target","seek","value",-1),
+                obj("action","window","target","approval","old","manual","text","auto"),
+                obj("action","window","target","orientation","old","system","text","edge"),
+                obj("action","window","target","keepScreenOn","old",true,"text","false"),
+                obj("action","edit","path","x","old","","text",""),obj("action","sdk_search","text","x".repeat(161)),
+                obj("action","sdk_read","line",1,"offset",1,"path","x"),obj("action","sdk_read","path","x","limit",8001),
+                obj("action","run","rebuild",2),obj("action","tap","x",1,"y",1,"x2",3),
+                obj("action","run","waitMs",1),obj("action","run","capture",0.5),
+                obj("action","log","offset",2147483648L),obj("action","read","path","x","line","1"),
+                obj("action","state","approval","auto"),obj("action","setPermissions"))){
+            try{StudioActionSchema.parse(bad.toString());throw new AssertionError("accepted "+bad);}
+            catch(IOException expected){}
+        }
+        System.out.println(output);
+    }
+
+    public static void main(String[] args)throws Exception{
+        if(args.length==0){contract();return;}
+        if(!args[0].equals("serve"))throw new IllegalArgumentException();
+        Handler ui=new Handler();
+        var reads=new SdkReads(ui);
+        var assets=new AssetManager();
+        try(LocalBridge service=new LocalBridge(ui,(op,body,reply)->{
+            try{
+                switch(op){
+                    case "lifecycle" -> reply.json(obj("state","ready","access","fixture"));
+                    case "catalog" -> reply.json(StudioActionSchema.catalog(true));
+                    case "operate" -> {
+                        var command=StudioActionSchema.parse(body.getString("command"));
+                        String action=command.getString("action");
+                        if(StudioActionSchema.internalOnly(command))reply.error("internal-only");
+                        else if(SdkReads.supports(action)&&reads.accepts(action)){
+                            reads.start(command,reply,c->SdkHeaders.query(assets,c),reply::json);
+                        }else if(action.equals("state")&&!reads.busy()){
+                            reply.json(obj("status","ok","source","fixture"));
+                        }else reply.error("read-only fixture");
+                    }
+                    default -> reply.error("unsupported");
+                }
+            }catch(Exception invalid){reply.error("invalid command");}
+        })){
+            service.startMcp(null,null,()->{});
+            // The caller consumes this private pipe, removes the temporary home and never logs the URL.
+            System.out.println("http://127.0.0.1:"+service.port()+"/mcp/"+service.pairId());
+            new BufferedReader(new InputStreamReader(System.in)).readLine();
+        }
+        System.exit(0);
+    }
+}

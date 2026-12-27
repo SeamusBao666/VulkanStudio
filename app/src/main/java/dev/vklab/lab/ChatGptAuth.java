@@ -205,6 +205,12 @@ final class ChatGptAuth {
 
     boolean planGranted() { return (status() & 3) == 3; }
 
+    // A login, logout or revoked refresh invalidates a running task, even for the same user.
+    // This is only a continuity check. accessToken() still verifies the actual grant.
+    long planSession(){
+        synchronized(STORE){return planGranted()&&!locked()&&!authorizing()?generation:-1;}
+    }
+
     String label() {
         if (!signedIn()) return "";
         synchronized (STORE) {

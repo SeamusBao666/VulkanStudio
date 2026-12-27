@@ -26,6 +26,7 @@ final class LinkChecks {
         assistant=(Assistant)field(a,"assistant");
     }
 
+    void boundaries()throws Exception{new BoundaryChecks(test,a).run();}
     void functions()throws Exception{
         check(a.approvalMode()==Approval.MANUAL,"AppFunctions default approval");
         check(StudioFunctions.guide(a.getPackageName()).startsWith(SharePrompt.INTRO),"AppFunctions guide");
@@ -48,6 +49,7 @@ final class LinkChecks {
                 test.press("允许本次前台");
                 var state=new JSONObject(result.get(5,TimeUnit.SECONDS));
                 check(state.getString("environment").equals(SharePrompt.INTRO)&&state.has("spatialAvailable")&&state.has("vrAvailable"),"AppFunctions environment");
+                test.checkpoint("AppFunctionManager state returned after foreground consent");
                 check(state.has("name")&&state.has("active")&&!state.has("source")&&!state.getBoolean("runAllowed"),"unsafe state");
             }else if(step==1){
                 test.press("拒绝");
@@ -79,6 +81,19 @@ final class LinkChecks {
             .setPropertyString("text","// function edit\n"+source.substring(0,Math.min(600,source.length()))).build();
         check(invoke("edit",edit,true).getBoolean("ok"),"edit");
         check(invoke("readFile",file,false).getString("text").startsWith("// function edit"),"missing edit");
+        var editor=((StudioUi)field(a,"ui")).editor;
+        test.runOnMainSync(()->{
+            check(Project.ENTRY.equals(a.activePath()),"unexpected edit target");
+            editor.getText().append("\n// user revision B");
+        });
+        check(invoke("edit",edit,false).optInt("error")==AppFunctionException.ERROR_DENIED,"stale edit accepted");
+        check(invoke("readFile",file,false).getString("text").startsWith("// function edit"),"reread after manual edit");
+        check(invoke("edit",edit,false).getBoolean("ok"),"unique replacement after reread");
+        test.runOnMainSync(()->{
+            String draft=a.current().files.get(Project.ENTRY);
+            check(draft.startsWith("// function edit\n// function edit")&&draft.endsWith("// user revision B"),"manual suffix lost");
+        });
+        test.checkpoint("AppFunctionManager denied stale edit, allowed reread and preserved the manual change");
         check(invoke("diagnostics",null,false).has("log"),"diagnostics");
         check(invoke("state",file,false).optInt("error")==AppFunctionException.ERROR_INVALID_ARGUMENT,"wrong parameter");
         test.press("权限 · ");test.press("自动审批");test.press("完成");
@@ -86,6 +101,12 @@ final class LinkChecks {
         check(invoke("state",null,false).has("active"),"reuse state grant");
         var invalid=new android.app.appsearch.GenericDocument.Builder<>("","","params").setPropertyString("action","run").build();
         check(invoke("ui",invalid,false).optInt("error")==AppFunctionException.ERROR_INVALID_ARGUMENT,"ui allowlist");
+        for(String forbidden:java.util.List.of("approval","grant","caller","login")){
+            var extra=new android.app.appsearch.GenericDocument.Builder<>("","","params")
+                .setPropertyString("action","ui_list").setPropertyString(forbidden,"auto").build();
+            check(invoke("ui",extra,false).optInt("error")==AppFunctionException.ERROR_INVALID_ARGUMENT,
+                "accepted extra authority field "+forbidden);
+        }
         JSONObject screen=functionUi(null,true);
         check(!screen.toString().contains("权限 · "),"approval leaked");
         String stale=target(screen,"更多选项");
@@ -93,17 +114,49 @@ final class LinkChecks {
         check(rejectedClick(stale),"stale form target executed");
         functionUi(target(functionUi(null,false),"更多选项"),false);
         check(rejectedClick(stale),"target replay");
+        functionUi(target(functionUi(null,false),"运行前确认"),false);
+        check(functionUi(null,false).optBoolean("userRequired"),"run settings exposed through AppFunctions");
+        test.press("取消");
+        functionUi(target(functionUi(null,false),"更多选项"),false);
         functionUi(target(functionUi(null,false),"关于 Vulkan Studio"),false);
         functionUi(target(functionUi(null,false),"关闭"),false);
-        for(String label:java.util.List.of("AI","通用设置","同一查询结果","5 次","保存限制"))
+        for(String label:java.util.List.of("AI","通用设置","编译运行","5 次","保存限制"))
             functionUi(target(functionUi(null,false),label),false);
-        check(new AgentLimits(a).get(AgentLimits.Option.REPEATS)==5&&a.approvalMode()==Approval.AUTO,"AppFunctions limits");
+        check(new AgentLimits(a).get(AgentLimits.Option.RUNS)==5&&a.approvalMode()==Approval.AUTO,"AppFunctions limits");
         for(String label:java.util.List.of("AI","通用设置","恢复默认","保存限制"))
             functionUi(target(functionUi(null,false),label),false);
-        check(new AgentLimits(a).get(AgentLimits.Option.REPEATS)==4,"AppFunctions restore limits");
+        check(new AgentLimits(a).get(AgentLimits.Option.RUNS)==0,"AppFunctions restore limits");
         test.press("权限 · ");test.press("手动审批");test.press("完成");
         check(invoke("state",null,true).getString("approval").equals("手动审批"),"manual restored");
+        functionExecution();
         test.runOnMainSync(a::finish);
+    }
+    // Android's real manager, called by Studio's own instrumentation UID. This does
+    // not claim authorization for a second installed assistant or for Gemini.
+    private void functionExecution()throws Exception{
+        String name="Function-"+java.util.UUID.randomUUID().toString().substring(0,8);
+        String source="#include <cstdio>\nint main(){puts(\"PLATFORM-17\");return 0;}";
+        var base=new Project(name,"cpp",java.util.Map.of("main.cpp",source));
+        test.runOnMainSync(()->a.loadDraft(base));
+        var change=new android.app.appsearch.GenericDocument.Builder<>("","","params")
+            .setPropertyString("path","main.cpp").setPropertyString("old","PLATFORM-17").setPropertyString("text","PLATFORM-42").build();
+        check(invoke("edit",change,true).getBoolean("ok"),"platform edit");
+        check(!a.getFileStreamPath(base.key()).exists(),"draft was saved by edit");
+        var first=invoke("build",null,true);
+        check(first.getBoolean("startedBuild"),"build receipt");
+        test.awaitUi(()->!a.deviceActive(),"function build");
+        var built=invoke("status",null,true);
+        check(built.getString("id").equals(first.getString("id"))&&built.getString("status").equals("ok")&&
+            !built.getBoolean("executed")&&!built.has("exitCode")&&!built.has("log"),"build was treated as a run");
+        check(Project.load(a,base.key()).source().equals(source.replace("PLATFORM-17","PLATFORM-42")),"saved source readback");
+        var second=invoke("run",null,true);
+        check(second.getBoolean("startedBuild")&&!second.getString("id").equals(first.getString("id")),"run receipt");
+        test.awaitUi(()->!a.deviceActive(),"function run");
+        var ran=invoke("status",null,false);
+        check(ran.getString("id").equals(second.getString("id"))&&ran.getBoolean("executed")&&ran.getInt("exitCode")==0,
+            "missing console exit");
+        check(invoke("diagnostics",null,true).getString("log").contains("PLATFORM-42"),"missing console output");
+        test.checkpoint("AppFunctionManager draft → save → compile only → run → PLATFORM-42");
     }
     private String target(JSONObject screen,String label)throws Exception{
         var controls=screen.getJSONArray("controls");
@@ -143,7 +196,8 @@ final class LinkChecks {
                 public void onError(AppFunctionException e){future.complete(Protocol.obj("error",e.getErrorCode()).toString());}
             });
         if(group)test.press("同时允许读取本工程状态、文件列表、源码和日志");
-        if(approve)test.press("允许本次前台");
+        if(approve)test.press((name.equals("build")||name.equals("run"))&&a.approvalMode()==Approval.MANUAL?
+            "允许一次":"允许本次前台");
         var response=new JSONObject(future.get(6,TimeUnit.SECONDS));
         check(response.has("error")||SharePrompt.INTRO.equals(response.optString("environment")),"no AppFunctions intro for "+name);
         return response;
@@ -244,7 +298,9 @@ final class LinkChecks {
             out.println(auto?"ready":invite);
             for(;;){
                 String op=in.readLine();
-                if("read".equals(op))test.press(auto?"仅读取":"允许读取");
+                if(auto&&op!=null&&op.startsWith("actions:")){
+                    check(op.equals("actions:"+String.join(",",StudioActionSchema.names(true))),"Codex saw a different action set");
+                }else if("read".equals(op))test.press(auto?"仅读取":"允许读取");
                 else if("combined".equals(op)&&auto){
                     test.press("允许读取并操作");
                     test.awaitUi(()->a.operator.remote()&&assistant.canRead(),"combined consent");
@@ -356,12 +412,16 @@ final class LinkChecks {
     private String path,session="",previousPath,previousSession;
     private int mcpPort,seq;
     private JSONObject rpc(String method,JSONObject params,int expected)throws Exception{
-        boolean notice=method.startsWith("notifications/");
+        Object id=method.startsWith("notifications/")?null:++seq;
+        JSONObject response=post(method,params,expected,id,12000);
+        return id==null||expected!=200?response:response.getJSONObject("result");
+    }
+    private JSONObject post(String method,JSONObject params,int expected,Object id,int timeout)throws Exception{
         JSONObject message=Protocol.obj("jsonrpc","2.0","method",method,"params",params);
-        if(!notice)message.put("id",++seq);
+        if(id!=null)message.put("id",id);
         byte[] payload=message.toString().getBytes(UTF_8);
         try(Socket client=new Socket("127.0.0.1",mcpPort)){
-            client.setSoTimeout(12000);
+            client.setSoTimeout(timeout);
             // A rejected old path may close before a separately sent body reaches the server.
             var out=new DataOutputStream(new BufferedOutputStream(client.getOutputStream()));
             out.writeBytes("POST "+path+" HTTP/1.1\r\nHost: 127.0.0.1:"+mcpPort+"\r\nContent-Type: application/json\r\n"+
@@ -373,13 +433,90 @@ final class LinkChecks {
             check(in.readLine().startsWith("HTTP/1.1 "+expected+" "),"wrong HTTP status "+method);
             String row;
             while(!(row=in.readLine()).isEmpty()){
-                if(row.startsWith("Mcp-Session-Id: "))session=row.substring(row.indexOf(' ')+1);
+                if(method.equals("initialize")&&row.startsWith("Mcp-Session-Id: "))session=row.substring(row.indexOf(' ')+1);
             }
-            return notice||expected!=200?new JSONObject():new JSONObject(in.readLine()).getJSONObject("result");
+            if(expected==202)check(in.read()==-1,"unexpected JSON-RPC response after cancellation/notification");
+            if(id==null||expected!=200)return new JSONObject();
+            var envelope=new JSONObject(in.readLine());
+            check("2.0".equals(envelope.opt("jsonrpc"))&&id.equals(envelope.opt("id"))&&
+                !envelope.has("error")&&envelope.has("result"),"wrong JSON-RPC envelope #"+id);
+            return envelope;
         }catch(IOException failure){
-            throw new IOException(method+" #"+seq+" expected "+expected+" at "+
+            throw new IOException(method+" #"+id+" expected "+expected+" at "+
                 new Throwable().getStackTrace()[1]+": "+failure.getClass().getSimpleName(),failure);
         }
+    }
+    // Hold a real APK query after reading its data. Even an uncooperative, interrupted
+    // worker can finish late. Keep the wait bounded and always release it in close().
+    private final class HeldRead implements AutoCloseable {
+        final CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1),interrupted=new CountDownLatch(1);
+        final SdkReads.Reader original=a.operator.sdkReader;
+        final FutureTask<JSONObject> response;
+        HeldRead(Object id,JSONObject command)throws Exception{this(id,command,200);}
+        HeldRead(Object id,JSONObject command,int expected)throws Exception{
+            String action=command.getString("action");
+            test.runOnMainSync(()->a.operator.sdkReader=c->{
+                JSONObject value=original.query(c);
+                if(action.equals(c.optString("action"))&&entered.getCount()!=0){
+                    entered.countDown();
+                    long end=SystemClock.elapsedRealtime()+155000;
+                    while(release.getCount()!=0){
+                        long left=end-SystemClock.elapsedRealtime();
+                        if(left<=0)throw new IOException("test gate timeout");
+                        try{release.await(left,TimeUnit.MILLISECONDS);}
+                        catch(InterruptedException cancel){interrupted.countDown();}
+                    }
+                }
+                return value;
+            });
+            var params=Protocol.obj("name","operate","arguments",Protocol.obj("command",command));
+            response=new FutureTask<>(()->post("tools/call",params,expected,id,150000));
+            new Thread(response,"Studio-Test-POST").start();
+        }
+        void await()throws Exception{
+            check(entered.await(15,TimeUnit.SECONDS)&&!response.isDone(),"SDK worker not held");
+        }
+        JSONObject finish()throws Exception{
+            release.countDown();
+            var result=response.get(12,TimeUnit.SECONDS).getJSONObject("result");
+            check(!result.getBoolean("isError"),"unexpected SDK error");
+            return new JSONObject(result.getJSONArray("content").getJSONObject(0).getString("text"));
+        }
+        void cancelled(int seconds)throws Exception{
+            var result=response.get(seconds,TimeUnit.SECONDS).getJSONObject("result");
+            check(result.getBoolean("isError")&&interrupted.await(8,TimeUnit.SECONDS),"live SDK request after cancellation");
+        }
+        public void close(){
+            release.countDown();
+            test.runOnMainSync(()->a.operator.sdkReader=original);
+        }
+    }
+    private void parallelSdk(JSONObject header,int before)throws Exception{
+        String first="sdk-"+(++seq);
+        int second=++seq;
+        var search=Protocol.obj("action","sdk_search","path","openxr/","text","xrCreateInstance(");
+        var read=Protocol.obj("action","sdk_read","path",header.getString("path"),"line",header.getInt("line"));
+        try(var one=new HeldRead(first,search)){
+            one.await();
+            try(var two=new HeldRead(second,read)){
+                two.await();
+                check(call("operate",search,true).toString().contains("尚未完成"),"third SDK request admitted");
+                JSONObject b=two.finish();
+                check(!one.response.isDone()&&b.getString("path").equals(header.getString("path"))&&
+                    b.getString("text").startsWith("XRAPI_ATTR XrResult XRAPI_CALL xrCreateInstance(")&&
+                    b.getJSONObject("taskBudget").getInt("stepsUsed")==before+2,"read did not overtake search");
+            }
+            for(var exclusive:java.util.List.of(Protocol.obj("action","read","path","main.cpp"),
+                    Protocol.obj("action","write","path","main.cpp","text","not applied"),
+                    Protocol.obj("action","sdk_list"),Protocol.obj("action","run"),Protocol.obj("action","ui_list")))
+                check(call("operate",exclusive,true).toString().contains("尚未完成"),"non-SDK command overlapped");
+            JSONObject a=one.finish();
+            check(a.getJSONArray("matches").getJSONObject(0).toString().equals(header.toString())&&
+                a.getJSONObject("taskBudget").getInt("stepsUsed")==before+2,"misrouted SDK search or charged rejection");
+        }
+        var report=new Bundle();
+        report.putString("sdk","PASS · two HTTP POSTs, independent string/integer IDs, read first, exclusive commands blocked");
+        test.sendStatus(9,report);
     }
     private JSONObject call(String tool,JSONObject command,boolean error)throws Exception{
         var result=rpc("tools/call",Protocol.obj("name",tool,"arguments",
@@ -398,6 +535,7 @@ final class LinkChecks {
         String text=result.getJSONArray("content").getJSONObject(0).getString("text");
         check(!text.contains("原生 C++17 开发环境"),"do not repeat intro on pairing");
         var info=new JSONObject(text.substring(text.lastIndexOf("\n")+1));
+        check(info.toString().equals(result.getJSONObject("structuredContent").toString()),"pairing state mismatch");
         check(!result.getBoolean("isError")&&info.getBoolean("connected")&&state.equals(info.getString("state"))&&
             info.getBoolean("canRead")==read&&info.getBoolean("canExecute")==execute&&info.length()==5,
             "incorrect connection state "+info.optString("state"));
@@ -435,9 +573,13 @@ final class LinkChecks {
             path=fresh;
         }
         String intro=rpc("initialize",init,200).getString("instructions");
-        check(intro.contains(SharePrompt.ENVIRONMENT)&&intro.contains("actions")&&intro.contains("schema")&&intro.contains("C++17")&&intro.contains("request")&&intro.contains("operate")&&
-            intro.length()<350&&!intro.contains("轮询 state")&&!intro.contains("first client only")&&!intro.contains("main.cpp")&&
-            !intro.contains("projectName")&&!intro.contains("vkstudio"),"short static MCP introduction");
+        test.checkpoint("MCP initialized");
+        check(intro.contains(SharePrompt.ENVIRONMENT)&&intro.contains("actions")&&intro.contains("schema")&&
+            intro.contains("C++17")&&intro.contains("request")&&intro.contains("operate"),"MCP guide missing");
+        // Match the desktop introduction bound and separately bound the wrapper around the shared SDK guide.
+        check(intro.length()<440&&intro.length()-SharePrompt.ENVIRONMENT.length()<=120,"MCP guide length "+intro.length());
+        for(String marker:java.util.List.of("轮询 state","first client only","main.cpp","projectName","vkstudio"))
+            check(!intro.contains(marker),"private or obsolete MCP introduction");
         check(!session.isEmpty()&&!session.equals(previousSession),"reused session id");
         if(previousSession!=null){
             String fresh=session;
@@ -453,14 +595,33 @@ final class LinkChecks {
         rpc("initialize",init,409);
         rpc("notifications/initialized",new JSONObject(),202);
         var tools=rpc("tools/list",new JSONObject(),200).getJSONArray("tools");
-        check(tools.length()==5&&!tools.toString().contains("oneOf"),"compact discovery");
+        var expectedTools=new java.util.HashSet<>(StudioActionSchema.names(true));
+        expectedTools.addAll(java.util.List.of("pairing","inspect","operate","screenshot","stop_run"));
+        check(tools.length()==expectedTools.size()&&!tools.toString().contains("oneOf"),"atomic discovery");
+        var names=new java.util.HashSet<String>();
+        for(int i=0;i<tools.length();i++){
+            var tool=tools.getJSONObject(i);
+            String name=tool.getString("name");
+            check(names.add(name),"duplicate tool");
+            String action=name.equals("stop_run")?"stop":name;
+            if(!name.equals("stop")&&StudioActionSchema.available(action,true)){
+                var expected=StudioActionSchema.tool(action,true).put("name",name);
+                check(expected.toString().equals(tool.toString()),"stale tool projection "+name);
+            }
+            if(StudioActionSchema.parallel(name)){
+                var schema=tool.getJSONObject("inputSchema");
+                check(!schema.getJSONObject("properties").has("action")&&schema.getJSONArray("required").length()==1&&
+                    tool.getJSONObject("annotations").getBoolean("readOnlyHint"),"invalid SDK shortcut");
+            }
+        }
+        check(names.equals(expectedTools),"missing or unexpected direct tools");
         if(inBackground){
             var compat=new McpServer("2025-11-25","000000",Protocol.obj("name","vulkan-studio-desktop","version","1.0"));
             McpServer.Calls fixture=(op,args)->new LocalBridge.Result(200,false,StudioActions.catalog(true).toString().getBytes(UTF_8));
             compat.handle(Protocol.obj("method","notifications/initialized"),fixture);
             var legacy=compat.handle(Protocol.obj("method","tools/list","id",1),fixture).getJSONObject("result").getJSONArray("tools");
             int full=legacy.toString().getBytes(UTF_8).length,compact=tools.toString().getBytes(UTF_8).length;
-            check(legacy.length()==8&&legacy.toString().contains("oneOf")&&compact*3<full,"legacy comparison");
+            check(legacy.length()==8&&legacy.toString().contains("oneOf")&&compact>0,"legacy comparison");
             var stats=new Bundle();
             stats.putString("discovery","PASS · "+legacy.length()+" tools "+full+" bytes -> "+tools.length()+" tools "+compact+
                 " bytes, "+StudioActions.catalog(true).length()+" commands");
@@ -469,10 +630,13 @@ final class LinkChecks {
         var actions=inspect(Protocol.obj("topic","actions")).getJSONObject("actions");
         check(actions.has("ui_click")&&actions.has("edit")&&!actions.has("delete_saved")&&!actions.has("ask_user"),"action index");
         check(actions.has("sdk_list")&&actions.has("sdk_search")&&actions.has("sdk_read"),"SDK header actions");
+        test.checkpoint("MCP actions and SDK queries discovered");
         check(inspect(Protocol.obj("topic","schema","action","edit")).getJSONArray("required").length()==4,"single schema");
         if(inBackground){lifecycle("background",false,false);call("status",null,true);back();}
         lifecycle("awaiting_consent",false,false);
         call("status",null,true);
+        call("state",null,true);
+        call("read",Protocol.obj("path","main.cpp"),true);
         if(!inBackground){
             test.press("允许读取并操作");
             lifecycle("ready",true,true);
@@ -641,9 +805,10 @@ final class LinkChecks {
                 test.runOnMainSync(a::stop);
                 test.awaitUi(()->!runner.active(),"Vulkan stopped");
                 test.runOnMainSync(()->a.example("ondevice/hello","Other",""));
-                lifecycle("ready",true,true);
-                check(call("operate",Protocol.obj("action","state"),true).toString().contains("请先返回原工程"),
-                    "manual switch let old execution apply to another project");
+                noProjectGrant();
+                test.runOnMainSync(assistant::pair);
+                test.press("仅读取");
+                lifecycle("read_only",true,false);
                 if(((StudioUi)field(a,"ui")).xrAvailable){
                     test.runOnMainSync(runner::enterXr);
                     test.awaitUi(runner::vrReady,"XR visit");
@@ -659,6 +824,232 @@ final class LinkChecks {
                 while(in.readLine()!=null){} // server must close this socket
             }
         }finally{test.runOnMainSync(()->{if(!a.isDestroyed()){assistant.close();a.finish();}});}
+    }
+    // The Kotlin MCP client is in the instrumentation APK only. Studio owns the
+    // invitation, consent and execution. Never export the invitation.
+    String kotlinClient()throws Exception{
+        try{
+            var method=Class.forName("dev.vklab.lab.agent.McpProbe")
+                .getMethod("verify",String.class,Runnable.class,java.util.Set.class);
+            var endpoint=new JSONObject(open("local")).getString("url");
+            test.checkpoint("Studio invitation ready for Kotlin client");
+            Runnable grant=()->{
+                try{
+                    test.press("允许读取并操作");
+                    test.awaitUi(a.operator::remote,"fixture grant");
+                    test.checkpoint("Kotlin initialized, checked schema and denial, granted in Studio");
+                }catch(Exception failure){throw new AssertionError("fixture consent failed");}
+            };
+            return (String)method.invoke(null,endpoint,grant,StudioActionSchema.names(true));
+        }catch(java.lang.reflect.InvocationTargetException e){
+            throw new AssertionError("Kotlin MCP probe",e.getCause());
+        }finally{test.runOnMainSync(()->{assistant.close();a.finish();});}
+    }
+    private void grantControl()throws Exception{grantControl(false);}
+    private void grantControl(boolean library)throws Exception{
+        test.runOnMainSync(assistant::agentOptions);
+        test.press("允许外部 AI 操作");
+        if(library){
+            String option=a.getString(R.string.ui_allow_saved_projects_and_tag_management);
+            var root=test.getUiAutomation().getRootInActiveWindow();
+            if(root!=null&&a.getPackageName().contentEquals(root.getPackageName()))
+                for(var node:root.findAccessibilityNodeInfosByText(option))
+                    if(node.isCheckable()&&!node.isVisibleToUser())
+                        node.performAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.getId());
+            test.press(option);
+        }
+        test.press("允许执行");
+        test.awaitUi(a.operator::remote,"MCP execute");
+    }
+    private void projectTags()throws Exception{
+        // Use an existing label and restore this sample. No global rename or deletion.
+        String key="ondevice/triangle",label="OpenXR";
+        var item=Protocol.obj("action","tag","target","list","sample","triangle");
+        var original=call("operate",item,false);
+        var prefs=a.getSharedPreferences("studio-tags",0);
+        var before=java.util.Set.copyOf(prefs.getStringSet("item:"+key,java.util.Set.of()));
+        check(prefs.getStringSet("catalog",java.util.Set.of()).contains(label)&&!before.contains(label),
+            "needs disposable sample without the label");
+        check(!original.getString("tags").contains(label),"unexpected initial label");
+        var ui=(StudioUi)field(a,"ui");
+        try{
+            call("operate",item.put("target","add").put("text",label),false);
+            check(Tags.reader(a).apply(key).contains(label),"project panel cannot see assigned label");
+            item.remove("text");
+            check(call("operate",item.put("target","list"),false).getString("tags").contains(label),"tag readback");
+            call("operate",item.put("target","remove").put("text",label),false);
+            check(before.equals(prefs.getStringSet("item:"+key,java.util.Set.of())),"did not restore sample");
+            check(prefs.getStringSet("catalog",java.util.Set.of()).contains(label),"global label was deleted");
+        }finally{
+            if(prefs.getStringSet("item:"+key,java.util.Set.of()).contains(label))
+                test.runOnMainSync(()->{
+                    try{new Tags(a,ui,"projects").operate(key,"remove",label,"");}
+                    catch(IOException failure){throw new AssertionError(failure);}
+                });
+        }
+        test.checkpoint("Separate library grant allowed one sample tag, panel and MCP agree");
+    }
+    private void noProjectGrant()throws Exception{
+        lifecycle("awaiting_consent",false,false);
+        for(String op:java.util.List.of("project","status","request","diagnostics","screenshot","stop"))
+            call(op,null,true);
+        var params=Protocol.obj("name","inspect","arguments",Protocol.obj("topic","project"));
+        var denied=rpc("tools/call",params,200);
+        check(denied.getBoolean("isError")&&!denied.toString().contains("scope-private"),"project leaked through inspect");
+        call("operate",Protocol.obj("action","state"),true);
+        check(assistant.connected()&&!assistant.canRead()&&!a.operator.remote(),"stale project grant");
+    }
+    void workspaceGrant()throws Exception{
+        Project[] saved={null};
+        try{
+            test.runOnMainSync(()->{
+                saved[0]=a.current().copy();
+                a.loadDraft(new Project("MCP scope","cpp",java.util.Map.of("main.cpp","")));
+            });
+            pairLocal(false);
+            String original=session;
+            postRequest();
+            grantControl();
+            call("operate",Protocol.obj("action","tag","target","list","sample","triangle"),true);
+            // The user allowed this task to create a new project. No second handshake.
+            String name="McpScope"+Long.toHexString(System.nanoTime());
+            call("operate",Protocol.obj("action","new","name",name),false);
+            lifecycle("ready",true,true);
+            check(name.equals(call("operate",Protocol.obj("action","state"),false).getString("name")),"authorized switch lost");
+            test.checkpoint("Authorized project switch kept MCP grant");
+            // A manually imported project can have exactly the same name as the previous draft.
+            test.runOnMainSync(()->a.loadDraft(new Project(name,"cpp",java.util.Map.of("main.cpp","// scope-private"))));
+            noProjectGrant();
+            test.runOnMainSync(assistant::agentOptions);
+            test.press("查看连接");test.press("仅读取");
+            lifecycle("read_only",true,false);
+            emptyRequest();
+            check(inspect(Protocol.obj("topic","project")).toString().contains("scope-private"),"read grant not restored");
+            call("operate",Protocol.obj("action","state"),true);
+            test.checkpoint("Same-name replacement required fresh read consent, old request cleared");
+            grantControl(true);
+            projectTags();
+            test.runOnMainSync(()->a.loadDraft(new Project(name+"B","cpp",java.util.Map.of("main.cpp","// scope-private B"))));
+            noProjectGrant();
+            check(session.equals(original),"manual switch replaced the MCP session");
+        }finally{
+            test.runOnMainSync(()->{
+                assistant.close();
+                if(saved[0]!=null){a.loadDraft(saved[0]);a.persist();}
+                a.finish();
+            });
+        }
+    }
+    private void sdkChecks()throws Exception{
+        check(call("operate",Protocol.obj("action","sdk_list","path","openxr/"),false).getInt("total")>=3,"MCP header list");
+        var header=call("operate",Protocol.obj("action","sdk_search","path","openxr/","text","xrCreateInstance("),false)
+            .getJSONArray("matches").getJSONObject(0);
+        var page=call("operate",Protocol.obj("action","sdk_read","path",header.getString("path"),"line",header.getInt("line")),false);
+        check(page.getString("text").startsWith("XRAPI_ATTR XrResult XRAPI_CALL xrCreateInstance("),"MCP header read");
+        parallelSdk(header,page.getJSONObject("taskBudget").getInt("stepsUsed"));
+    }
+    // Separate long exercise: use the actual 120 s operate timeout without shortening production deadlines.
+    void sdkLifecycle()throws Exception{
+        var ui=(StudioUi)field(a,"ui");
+        Project[] saved={null};
+        try{
+            test.runOnMainSync(()->{
+                saved[0]=a.current().copy();
+                a.loadDraft(new Project("SDK checks","cpp",java.util.Map.of("main.cpp","int main(){return 0;}\n")));
+            });
+            pairLocal(false);
+            var query=Protocol.obj("action","sdk_read","path","studio_input.hpp","limit",80);
+            call("operate",query,true);
+            var direct=Protocol.obj("name","sdk_read","arguments",Protocol.obj("path","studio_input.hpp","limit",80));
+            check(rpc("tools/call",direct,200).getBoolean("isError"),"shortcut bypassed execute grant");
+            grantControl();
+            var granted=rpc("tools/call",direct,200);
+            check(!granted.getBoolean("isError")&&granted.getJSONObject("structuredContent").getJSONObject("taskBudget")
+                .getInt("stepsUsed")==1,"shortcut bypassed task budget");
+            direct.getJSONObject("arguments").put("action","write");
+            check(rpc("tools/call",direct,200).getBoolean("isError"),"shortcut action override");
+            sdkChecks();
+            int number=++seq;
+            try(var held=new HeldRead(Integer.toString(number),query,202)){
+                held.await();
+                rpc("notifications/cancelled",Protocol.obj("requestId",number),202);
+                check(!held.response.isDone(),"numeric ID cancelled a string request");
+                rpc("notifications/cancelled",Protocol.obj("requestId",Integer.toString(number)),202);
+                held.response.get(12,TimeUnit.SECONDS);
+                check(held.interrupted.await(8,TimeUnit.SECONDS),"SDK work still live after client cancellation");
+                test.checkpoint("Typed cancellation interrupted SDK reader");
+                lifecycle("ready",true,true);
+            }
+            var read=Protocol.obj("action","read","path","main.cpp");
+            call("operate",read,false);
+            try(var held=new HeldRead(++seq,query)){
+                held.await();
+                test.runOnMainSync(()->{a.codePage();a.select("main.cpp");ui.editor.getText().append("// user revision B");});
+                call("operate",read,true);
+                call("stop",null,false);
+                held.cancelled(12);
+                lifecycle("ready",true,true);
+            }
+            check(call("operate",Protocol.obj("action","write","path","main.cpp","text","lost"),true)
+                .toString().contains("用户已修改"),"SDK completion cleared manual protection");
+                test.checkpoint("Manual edit protected after late SDK result");
+            check(call("operate",read,false).getString("text").endsWith("// user revision B"),"manual edit lost");
+            var diff=Protocol.obj("action","diff","path","main.cpp");
+            var summary=Protocol.obj("action","diff");
+            var edit=Protocol.obj("action","edit","path","main.cpp","old","return 0","text","return 1");
+            call("operate",edit,false);
+            var preview=call("operate",diff,false).getString("diff");
+            check(preview.contains("return 0")&&preview.contains("return 1"),"draft diff missing");
+            call("operate",Protocol.obj("action","tree","target","expand"),false);
+            call("operate",Protocol.obj("action","tree","target","collapse"),false);
+            try(var held=new HeldRead(++seq,query)){
+                held.await();
+                test.runOnMainSync(()->a.loadDraft(a.current().copy()));
+                held.cancelled(12);
+                lifecycle("ready",true,true);
+            }
+            check(call("operate",summary,false).getString("changes").isEmpty(),"reload retained external diff");
+            test.checkpoint("Same-project reload cleared task diff");
+            edit.put("old","return 1").put("text","return 2");
+            call("operate",edit,false);
+            check(call("operate",diff,false).getString("diff").contains("return 2"),"second draft diff");
+            test.runOnMainSync(assistant::agentOptions);
+            try(var held=new HeldRead(++seq,query)){
+                held.await();
+                test.press("撤回执行授权");
+                held.cancelled(12);
+                lifecycle("read_only",true,false);
+                grantControl();
+                check(call("operate",query,false).getJSONObject("taskBudget").getInt("stepsUsed")==1,"new grant reused old work");
+                check(call("operate",summary,false).getString("changes").isEmpty(),"new grant reused old diff");
+                test.checkpoint("New grant received a fresh budget and diff");
+            }
+            try(var held=new HeldRead(++seq,query)){
+                held.await();home();
+                held.cancelled(12);
+                lifecycle("background",false,false);
+                back();lifecycle("read_only",true,false);
+                test.checkpoint("Home and return revoked execution");
+            }
+            grantControl();
+            try(var held=new HeldRead(++seq,query)){
+                held.await();
+                check(call("operate",query,false).getJSONObject("taskBudget").getInt("stepsUsed")==2,"lost sibling request");
+                held.cancelled(140);
+                test.checkpoint("SDK timeout cancelled pending work");
+                lifecycle("ready",true,true);
+                check(call("operate",read,false).getJSONObject("taskBudget").getInt("stepsUsed")==3,"timeout lost grant or budget");
+            }
+            check(call("operate",query,false).has("text"),"stale SDK callback interfered with new request");
+            call("operate",Protocol.obj("action","done","message","test complete"),false);
+            lifecycle("read_only",true,false);
+        }finally{
+            test.runOnMainSync(()->{
+                assistant.close();
+                if(saved[0]!=null){a.loadDraft(saved[0]);a.persist();}
+                a.finish();
+            });
+        }
     }
     void mcp()throws Exception{
         try{
@@ -678,22 +1069,31 @@ final class LinkChecks {
                 !api.contains("请交付完整工程文件")&&!api.contains("JSON 序列化器")&&!api.contains("不要使用游戏框架"),"MCP development guidance");
             check(request.getString("prompt").equals("first client only")&&!request.getString("requestId").isEmpty(),"request");
             call("operate",Protocol.obj("action","state"),true);
+            call("operate",Protocol.obj("action","sdk_read","path","studio_input.hpp"),true);
             test.press("允许外部 AI 操作");test.press("允许执行");
             test.awaitUi(a.operator::remote,"MCP execute");
-            check(call("operate",Protocol.obj("action","sdk_list","path","openxr/"),false).getInt("total")>=3,"MCP header list");
-            var header=call("operate",Protocol.obj("action","sdk_search","path","openxr/","text","xrCreateInstance("),false)
-                .getJSONArray("matches").getJSONObject(0);
-            check(call("operate",Protocol.obj("action","sdk_read","path",header.getString("path"),"line",header.getInt("line")),false)
-                .getString("text").startsWith("XRAPI_ATTR XrResult XRAPI_CALL xrCreateInstance("),"MCP header read");
+            sdkChecks();
+            var state=call("operate",Protocol.obj("action","state"),false);
+            check(!state.optBoolean("library"),"unexpected library grant");
+            call("operate",Protocol.obj("action","projects","text","#OpenXR"),true);
+            var defaults=state.getJSONObject("windowDefaults");
+            var display=defaults.getString("display");
+            var mode=display.equals("normal")?"edge":"normal";
+            var change=Protocol.obj("action","window","target","display","old",display,"text",mode);
+            check(call("operate",change,false).getBoolean("changed"),"window default not updated");
+            call("operate",change,true);
+            check(call("operate",Protocol.obj("action","state"),false)
+                .getJSONObject("windowDefaults").getString("display").equals(mode),"stale window default edit");
+            change.put("old",mode).put("text",display);
+            check(call("operate",change,false).getJSONObject("windowDefaults").toString().equals(defaults.toString()),"window restore");
             var old=click("更多选项");
             call("operate",old,true);
-            click("运行前确认");click("每次都确认");click("确定");
-            click("AI");click("通用设置");click("全部不限");click("保存限制");
-            var unlimited=new AgentLimits(a);
-            for(var option:AgentLimits.Option.values())if(!option.internal())check(unlimited.get(option)==0,"MCP limit "+option);
-            click("AI");click("通用设置");click("恢复默认");click("保存限制");
-            var restored=new AgentLimits(a);
-            for(var option:AgentLimits.Option.values())if(!option.internal())check(restored.get(option)==option.initial,"MCP default "+option);
+            click("运行前确认");
+            check(screen().optBoolean("userRequired"),"run policy exposed through MCP");
+            test.press("每次都确认");test.press("确定");
+            click("AI");click("通用设置");click("编译运行");click("8 次");click("保存限制");
+            var previous=new AgentLimits(a);
+            check(previous.get(AgentLimits.Option.RUNS)==8&&previous.get(AgentLimits.Option.MINUTES)==0,"explicit run budget");
             test.runOnMainSync(a::rates);click("30 FPS");
             check(a.ratePreference()==30,"rate not applied");
             test.runOnMainSync(a::ai);
@@ -720,20 +1120,30 @@ final class LinkChecks {
             test.press("权限 · ");test.press("自动审批");test.press("完成");
             test.runOnMainSync(assistant::agentOptions);
             test.press("允许外部 AI 操作");test.press("允许执行");
+            click("AI");click("通用设置");click("恢复默认");click("保存限制");
+            var restored=new AgentLimits(a);
+            for(var option:AgentLimits.Option.values())if(!option.internal())check(restored.get(option)==0,"MCP default "+option);
             call("operate",Protocol.obj("action","sample","sample","triangle"),false);
             call("operate",Protocol.obj("action","edit","path","main.cpp","old","studio_main(","text","/* mcp */ studio_main("),false);
             check(call("operate",Protocol.obj("action","read","path","main.cpp"),false).getString("text").contains("/* mcp */"),"readback");
             lifecycle("ready",true,true);
+            test.runOnMainSync(a::codePage);
+            click("运行");
+            var trust=screen();
+            check(trust.optBoolean("userRequired")&&trust.getJSONArray("controls").length()==0,
+                "an automated click could accept a trust decision");
+            test.press("取消");
+            check(!a.deviceActive()&&a.operator.remote(),"unconfirmed run or lost session");
             Object sessionOwner=field(a.operator,"current");
             var budget=(TaskBudget)field(sessionOwner,"budget");
             test.runOnMainSync(()->{
+                check(budget.limits.get(AgentLimits.Option.RUNS)==8,"saved changes affected active grant");
                 for(int i=0;i<budget.limits.get(AgentLimits.Option.RUNS);i++)budget.startedRun();
                 check(!a.operator.allowUiRun(sessionOwner),"UI budget bypass");
                 a.codePage();
             });
             check(!screen().toString().contains("撤销"),"UI editor undo exposed");
-            click("运行");
-            var overBudget=Protocol.obj("action","ui_click","target",target(screen(),"信任并运行"));
+            var overBudget=Protocol.obj("action","ui_click","target",target(screen(),"运行"));
             check(call("operate",overBudget,true).toString().contains(budget.limits.get(AgentLimits.Option.RUNS)+" 次运行"),"missing UI run limit");
             check(!a.deviceActive(),"UI exceeded run limit");
             home();

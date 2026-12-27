@@ -27,17 +27,24 @@ final class TaskChanges {
             concurrent.add(path);originals.remove(path);
         }
     }
+    // This metadata key cannot be a project filename.
+    static final String WINDOW="windowDefaults";
     void record(Project before,Project after){
+        if(!before.window.equals(after.window))
+            record(WINDOW,before.window.json().toString(),after.window.json().toString(),false);
         var paths=new LinkedHashSet<>(before.files.keySet());paths.addAll(after.files.keySet());
         for(String path:paths){
             if(Project.document(path))continue;
             String old=before.files.get(path),fresh=after.files.get(path);
             if(Objects.equals(old,fresh))continue;
-            if(!originals.containsKey(path))originals.put(path,old);
-            String first=originals.get(path);
-            if(Objects.equals(first,fresh)){files.remove(path);continue;}
-            files.put(path,describe(first,fresh,Project.binaryFile(path)));
+            record(path,old,fresh,Project.binaryFile(path));
         }
+    }
+    private void record(String path,String old,String fresh,boolean binary){
+        if(!originals.containsKey(path))originals.put(path,old);
+        String first=originals.get(path);
+        if(Objects.equals(first,fresh))files.remove(path);
+        else files.put(path,describe(first,fresh,binary));
     }
     private static String[] lines(String s){
         if(s==null||s.isEmpty())return new String[0];
@@ -128,8 +135,8 @@ final class TaskChanges {
         if(path.isEmpty()){
             String[] names=files.keySet().toArray(new String[0]);
             String[] labels=new String[names.length];
-            for(int i=0;i<names.length;i++)labels[i]=names[i]+"   "+label(names[i]);
-            StudioControls.dialog(a,StudioControls.NORMAL).setTitle(a.getString(R.string.ui_ai_edits)+names.length+" 个文件")
+            for(int i=0;i<names.length;i++)labels[i]=(names[i].equals(WINDOW)?a.getString(R.string.window_title):names[i])+"   "+label(names[i]);
+            StudioControls.dialog(a,StudioControls.NORMAL).setTitle(a.getString(R.string.ui_ai_edits)+names.length)
                 .setItems(labels,(d,n)->show(a,ui,names[n])).setNegativeButton(a.getString(R.string.ui_close),null).show();
             return;
         }

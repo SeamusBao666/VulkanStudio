@@ -26,17 +26,41 @@ final class Assistant {
     }
     private int epoch;
     int grantEpoch(){return epoch;}
-    boolean canRead(){return connected()&&a.foreground()&&session.verified;}
+    private boolean verified(){
+        return session.owner==this&&!session.restoring&&session.project!=null&&session.project.equals(Project.key(a.projectName()));
+    }
+    boolean canRead(){return connected()&&inForeground()&&verified();}
+    private void clearReadGrant(){
+        session.project=null;
+        session.requestId=session.prompt="";
+    }
+    // A manual load is not permission to share a new project, even under the same
+    // name. An authorized command may switch its own workspace synchronously.
+    void workspaceChanging(Project next){
+        codex.workspaceChanging();
+        if(session.owner!=this||session.restoring||local.peer()==null)return;
+        epoch++;
+        dismissLinkDialogs();
+        if(verified()){
+            if(a.operator.applyingExternal()){session.project=next.key();return;}
+            if(a.unchanged(next))return;
+        }
+        clearReadGrant();
+        if(a.operator.remote())a.operator.interrupt(a.getString(R.string.ui_project_or_access_changed_verify_again));
+        ui.indicator.removeCallbacks(resetIndicator);
+        ui.indicator.setText(a.getString(R.string.ui_verify));
+        codex.refreshAccess();
+    }
     String traffic(){return session.traffic.summary();}
     private final Runnable resetIndicator=this::restoreIndicator;
     private void restoreIndicator(){
-        if(session.owner==this&&session.verified&&connected()&&!session.traffic.busy())
+        if(session.owner==this&&verified()&&connected()&&!session.traffic.busy())
             ui.indicator.setText(session.route!=null?R.string.mcp_status:R.string.wifi_status);
     }
     void trafficChanged(){
         if(!connected())return;
         codex.updateTraffic();
-        if(session.verified){
+        if(verified()){
             ui.indicator.removeCallbacks(resetIndicator);
             ui.indicator.setText(session.traffic.active());
             if(!session.traffic.busy())ui.indicator.postDelayed(resetIndicator,3500);
@@ -45,11 +69,11 @@ final class Assistant {
     String linkStatus(){
         boolean waiting=local.peer()==null;
         return (session.route==null?a.getString(R.string.ui_legacy_interface):session.route.title)+" · "+
-            (waiting?a.getString(R.string.ui_pair_by)+cutoff():!session.verified?a.getString(R.string.ui_verify):a.operator.remote()?a.getString(R.string.ui_connected_control):a.getString(R.string.ui_connected_read_only));
+            (waiting?a.getString(R.string.ui_pair_by)+cutoff():!verified()?a.getString(R.string.ui_verify):a.operator.remote()?a.getString(R.string.ui_connected_control):a.getString(R.string.ui_connected_read_only));
     }
     void paired(){
         if(!connected()){close();return;}
-        if(local.peer()==null||session.verified)return;
+        if(local.peer()==null||verified())return;
         AdbInvitation.revoke(session);
         session.secret=null;clearInvitation();
         ui.indicator.setText(a.getString(R.string.ui_verify));codex.refreshAccess();
@@ -70,18 +94,18 @@ final class Assistant {
         if(session.restoring){
             session.restoring=false;
             if(connected()){
-                if(!Objects.equals(session.project,a.current().key()))session.verified=false;
+                if(!verified())clearReadGrant();
                 showLink();
                 if(local.peer()==null)pair();
             }
         }
         codex.onResume();
         if(session.secret==null)clearInvitation();
-        if(connected()||session.secret!=null||session.wifi!=null||session.route!=null||session.verified){paired();codex.refreshAccess();}
+        if(connected()||session.secret!=null||session.wifi!=null||session.route!=null||verified()){paired();codex.refreshAccess();}
     }
     void resetPage(){exportId++;preparing=false;codex.close();}
     void logChanged(){codex.logChanged();}
-    void imagePicked(android.net.Uri uri){codex.imagePicked(uri);}
+    void imagePicked(int code,Intent data){codex.imagePicked(code,data);}
     boolean connected(){return local.port()!=0;}
     void agentOptions(){
         if(opening){a.hint(a.getString(R.string.ui_connecting));return;}
@@ -97,7 +121,7 @@ final class Assistant {
     private int exportId;
 
     void brief(boolean includeSource,boolean includeLog){
-        copyBrief(new AiPackage("",includeSource?a.current().copy():null,includeLog?a.debugText():"",null));
+        copyBrief(new AiPackage("",includeSource?a.current().copy():null,includeLog?a.debugText():"",List.of()));
     }
     void copyBrief(AiPackage selection){
         a.hideKeyboard();
@@ -105,7 +129,7 @@ final class Assistant {
         try{text=selection.copyText();}
         catch(IOException e){a.hint(e.getMessage());return;}
         if(text==null)offerPackage(selection,a.getString(R.string.ui_too_long_to_copy_nothing_truncated));
-        else if(copy(text,true))a.hint(selection.image()==null?a.getString(R.string.ui_copied_paste_into_your_ai_app):a.getString(R.string.ui_text_copied_without_images));
+        else if(copy(text,true))a.hint(selection.images().isEmpty()?a.getString(R.string.ui_copied_paste_into_your_ai_app):a.getString(R.string.ui_text_copied_without_images));
         else offerPackage(selection,a.getString(R.string.ui_cannot_copy_all_content));
     }
     static Intent textIntent(String text){
@@ -125,9 +149,9 @@ final class Assistant {
         if(!a.foreground()||save&&!format.file())return;
         a.hideKeyboard();
         boolean photo=format==ShareFormat.PHOTO;
-        if(photo&&selection.image()==null){a.hint(a.getString(R.string.ui_add_an_image_first));return;}
+        if(photo&&selection.images().isEmpty()){a.hint(a.getString(R.string.ui_add_an_image_first));return;}
         String caption;
-        try{caption=format.file()?format.caption():selection.copyText();}
+        try{caption=format.file()?format.caption():selection.copyText(photo);}
         catch(IOException e){a.hint(e.getMessage());return;}
         if(caption==null){offerPackage(selection,a.getString(R.string.ui_too_long_to_send_nothing_truncated));return;}
         if(format==ShareFormat.TEXT){choose(textIntent(caption),format,selection);return;}
@@ -138,16 +162,20 @@ final class Assistant {
         if(onAi)codex.preparing(true);
         new Thread(()->{
             try{
-                var uri=photo
-                    ?ShareProvider.create(a,name,AiScreenshot.png(selection.image()))
-                    :ShareProvider.create(a,name,out->format.writePackage(selection,out));
+                var uris=new ArrayList<android.net.Uri>();
+                if(photo){
+                    for(var image:selection.images()){
+                        String file=selection.images().size()==1?name:"Vulkan-Studio-"+(uris.size()+1)+".png";
+                        uris.add(ShareProvider.create(a,file,image.png));
+                    }
+                }else uris.add(ShareProvider.create(a,name,out->format.writePackage(selection,out)));
                 a.runOnUiThread(()->{
                     if(id!=exportId)return;
                     preparing=false;
                     if(onAi)codex.preparing(false);
                     if(!a.foreground()||a.isDestroyed()||onAi&&(!ui.onPage(Page.AI)||!codex.externalMode()))return;
-                    if(save)a.savePackage(uri,name,format.mime);
-                    else choose(ShareProvider.send(uri,name,format.mime,caption),format,selection);
+                    if(save)a.savePackage(uris.get(0),name,format.mime);
+                    else choose(ShareProvider.send(uris,name,format.mime,caption),format,selection);
                 });
             }catch(Exception e){
                 a.runOnUiThread(()->{
@@ -247,6 +275,7 @@ final class Assistant {
             .setPositiveButton(a.getString(R.string.ui_start_mcp),(d,i)->start(target.lan,target)).show();
     }
     private void start(boolean lan,McpRoute target){
+        if(a.controls.clicking())return;
         if(android.os.Build.VERSION.SDK_INT>=36)StudioFunctions.revoke();
         if(!a.foreground()||opening||connected()||a.operator.active()||busy())return;
         if(session.wifi!=null||session.secret!=null||session.route!=null)close();
@@ -273,7 +302,7 @@ final class Assistant {
     }
     private void showLink(){
         ui.debug(true);
-        if(session.verified)ui.indicator.setText(session.route!=null?R.string.mcp_status:R.string.wifi_status);
+        if(verified())ui.indicator.setText(session.route!=null?R.string.mcp_status:R.string.wifi_status);
         else ui.indicator.setText(local.peer()==null?a.getString(R.string.ui_pairing):a.getString(R.string.ui_verify));
         ui.indicator.setOnClickListener(v->agentOptions());
         codex.refreshAccess();
@@ -299,7 +328,7 @@ final class Assistant {
         if(pairing!=null)pairing.dismiss();
         boolean lan=session.wifi!=null;
         String peer=local.peer();
-        boolean confirm=peer!=null&&!session.verified;
+        boolean confirm=peer!=null&&!verified();
         if(confirm&&session.route!=null){
             confirmClient(peer);
             return;
@@ -338,9 +367,9 @@ final class Assistant {
         AlertDialog.Builder dialog=new AlertDialog.Builder(a).setTitle(session.route!=null?session.route.title:lan?a.getString(R.string.ui_legacy_wi_fi):a.getString(R.string.ui_legacy_local_adb))
             .setView(scroll).setNeutralButton(a.getString(R.string.ui_disconnect),(d,i)->close()).setNegativeButton(a.getString(R.string.ui_hide),null);
         if(confirm)dialog.setPositiveButton(a.getString(R.string.ui_allow_reading),(d,i)->{
-            if(pairing==d&&inForeground()&&connected()&&peer.equals(local.peer())){
+            if(!a.controls.clicking()&&pairing==d&&inForeground()&&connected()&&peer.equals(local.peer())){
                 clearInvitation();
-                session.verified=true;ui.indicator.setText(session.route!=null?R.string.mcp_status:R.string.wifi_status);codex.refreshAccess();a.hint(a.getString(R.string.ui_read_access_granted_authorize_control_separately));
+                session.project=a.current().key();ui.indicator.setText(session.route!=null?R.string.mcp_status:R.string.wifi_status);codex.refreshAccess();a.hint(a.getString(R.string.ui_read_access_granted_authorize_control_separately));
             }
         });
         pairing=dialog.create();
@@ -364,15 +393,15 @@ final class Assistant {
         var library=OperatorPanel.library(a,panel);
         var scroll=new ScrollView(a);scroll.addView(panel);
         DialogInterface.OnClickListener accept=(d,button)->{
-            if(pairing!=d||!pairing.isShowing()||!inForeground()||session.owner!=this||!connected()||
-                !peer.equals(local.peer())||session.verified)return;
+            if(a.controls.clicking()||pairing!=d||!pairing.isShowing()||!inForeground()||session.owner!=this||!connected()||
+                !peer.equals(local.peer())||verified())return;
             if(opened!=epoch||mode!=a.approvalMode()||!a.unchanged(project)){
                 a.hint(a.getString(R.string.ui_project_or_access_changed_verify_again));pair();return;
             }
             boolean execute=button==AlertDialog.BUTTON_POSITIVE;
-            session.verified=true;
+            session.project=a.current().key();
             if(execute&&!a.operator.startExternal(new StudioOperator.Grant(library.isChecked(),mode==Approval.MANUAL))){
-                session.verified=false;pair();return;
+                clearReadGrant();pair();return;
             }
             clearInvitation();ui.indicator.setText(R.string.mcp_status);
             if(!execute)agentOptions();
@@ -396,7 +425,6 @@ final class Assistant {
         resetPage();
         if(a.isFinishing()||!connected()){close();return;}
         // Only the transport survives an Android UI recreation, never a View or a write grant.
-        session.project=a.current().key();
         session.owner=null;
         dismissLinkDialogs();
     }
@@ -454,6 +482,7 @@ final class Assistant {
                 });
             }
             case "stop" -> {
+                a.operator.cancelSdkReads("已停止 SDK 查询");
                 if(permission!=null&&permission.isShowing())permission.cancel();
                 a.stopButton();reply.json(a.status());
             }
@@ -467,7 +496,7 @@ final class Assistant {
                     permission=new AlertDialog.Builder(a).setTitle(a.getString(R.string.ui_load)+incoming.name+"？")
                         .setMessage(String.join(" · ",incoming.files.keySet())+"\n\n"+(a.atRisk()?a.draftNotice()+"\n":"")+a.getString(R.string.ui_review_source_before_running_manually))
                         .setNegativeButton(a.getString(R.string.ui_cancel),null)
-                        .setPositiveButton(a.getString(R.string.ui_load_only),(d,i)->{if(permission==d&&canRead()&&a.unchanged(approved))a.open(incoming);else a.hint(a.getString(R.string.ui_project_changed_not_loaded));}).show();
+                        .setPositiveButton(a.getString(R.string.ui_load_only),(d,i)->{if(!a.controls.clicking()&&permission==d&&canRead()&&a.unchanged(approved))a.open(incoming);else a.hint(a.getString(R.string.ui_project_changed_not_loaded));}).show();
                     reply.json(obj("status","pending","message",a.getString(R.string.ui_waiting_for_manual_import_and_run)));
                 }catch(IOException e){reply.error(e.getMessage());}
             }

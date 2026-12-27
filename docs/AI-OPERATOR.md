@@ -4,27 +4,29 @@
 
 Vulkan Studio 0.18.0-preview 使用常规版包名 `dev.vklab.lab`，可从同签名的 0.12.0 至 0.17.7 常规版直接升级。保留原应用和数据，安装时选择更新。独立实验版 `dev.vklab.lab.operator` 的工程可用 ZIP 分享到常规版再另存。登录和对话不会跨包迁移。
 
+本分支的并排试用包叫 **Vulkan Studio Agent 5**，包名 `dev.vklab.lab.agent.preview`。正式版和第 4 版都可以留在原处。试用包有独立的工作区、历史、账号和 MCP 邀请。首次打开请在试用包内登录或自行配置供应商。
+
 「内置 AI」提供 Agent 和对话两种模式。同一栏的「分享导入」可直接手动交换文件与文字。「外置 AI」下的「MCP」让本机、电脑或另一部手机上的 Agent 连接 Studio。「AppFunctions」显示系统调用能力和参数。详见[使用说明](../README.md#ai-和工程交换)。
 
 各入口使用同一段环境简介，说明 Android 设备上的 C++17 编译运行、日志、截图、SDK 头文件和渲染方式。可直接包含 `<tiny_gltf_v3.h>`，用 TinyGLTF 3.0.1 在内存中读写 glTF 和 GLB。装有 PICO Spatial SDK 时可从空白 `main.cpp` 创建空间容器，由系统渲染。开发者可按需组合 Vulkan 平面渲染与 OpenXR。可操作范围由当前入口和授权决定。
 
 | 入口 | AI 收到的环境信息 |
 |---|---|
-| 内置 Agent | 从首轮开始，每次请求都带环境简介和当前工程、活动文件、运行状态、VR 和 Spatial 可用性。 |
+| 内置 Agent | 首次发送任务、环境简介、工程与运行状态、所选上下文。运行中由模型按需使用 Studio 工具。 |
 | 内置对话预览 | 每轮带简介。勾选当前代码时附上发送时的工程状态。追问未应用的预览时沿用预览内容。对话预览没有操作工具。 |
 | MCP | 初始化的 `instructions` 含通用简介和工具用法。客户端决定是否转交模型。配对前不含工程或设备状态。授权读取后用 `inspect` 的 `request` 取需求、开发参考和状态，或用 `status` 查当前状态。 |
 | 分享导入 | 纯文本、图文、创作包开发规范、ZIP 的 README 和复制引导语都含简介。按勾选项附上工程、日志和图片。 |
 | AppFunctions | 复制接口说明时带简介。任意成功调用的 JSON 返回值含 `environment`。授权后调用 `state` 可读当前状态。 |
 
-已授权的 `state` 和 `status` 返回 `viewport`。其中 `width/height` 是目标像素，`left/top/viewWidth/viewHeight` 是实际显示矩形，`windowWidth/windowHeight` 是应用窗口。还可查 `rotation`（度）、`densityDpi`、`safeInsets`、`imeInsets`、`fullscreen`、`ime`、`visible`、`focused` 和 `generation`。代次仅在本次运行内比较，0 表示没有运行中的图形视口。切换布局后重新查状态，同时检查运行结果和应用帧。状态不含用户触摸轨迹或键盘文字。
+已授权的 `state` 和 MCP 的 `inspect(status)` 返回 `viewport`。其中 `width/height` 是目标像素，`left/top/viewWidth/viewHeight` 是实际显示矩形，`windowWidth/windowHeight` 是应用窗口。还可查 `rotation`（度）、`densityDpi`、`safeInsets`、`imeInsets`、`fullscreen`、`ime`、`visible`、`focused` 和 `generation`。代次仅在本次运行内比较，0 表示没有运行中的图形视口。切换布局后重新查状态，同时检查运行结果和应用帧。状态不含用户触摸轨迹或键盘文字。
 
 手动运行、授权后的 AI 试跑和导出 APK 都会在编译前保存整个当前工程。首次保存创建存档，之后会更新同名存档。保存失败时停止编译，编译失败仍保留改动。需要保留旧版本时先另存为。审批和运行授权仍按各渠道执行，未应用的对话预览不会写入工程。开始打包时会在保存成功后停止当前预览。
 
 `run` 默认按需编译，传 `rebuild=1` 强制本次全量重编。内置 Agent 的 `play` 也支持该参数。重开 Studio 后仍可复用经校验的构建。完整复用时结果包含 `buildReused=true` 和 `compileMs=0`。`compiledUnits` 和 `reusedUnits` 分别表示这次编译和复用的 C++ 源文件数，直接运行时均为 0。每次重新执行程序，授权和输入仍按本次运行处理。
 
-用 `state` 或 `status` 的 `projectLimits` 查询本机文件数、目录数、UTF-8 文本字节数、运行文件项数和目录深度。大工程用 `list` 分页、`find` 定位、`read` 分段查阅。单次请求和附件的大小限制仍然有效。
+用 `state` 或 MCP 的 `inspect(status)` 的 `projectLimits` 查询本机文件数、目录数、UTF-8 文本字节数、运行文件项数和目录深度。大工程用 `list` 分页、`find` 定位、`read` 分段查阅。单次请求和附件的大小限制仍然有效。
 
-「工程 → 窗口」通过已有的 `ui_list`、`ui_click` 和 `ui_scroll` 操作。每次交互后重新枚举控件，遵守本渠道授权。通过 `state` 或 `status` 的 `windowDefaults` 查询下次启动设置。平面工程运行时，`viewport.windowRequest` 是当前请求，`statusBarVisible`、`navigationBarVisible` 和尺寸反映实际状态。用 `sdk_search`、`sdk_read` 查看 `studio_window.hpp` 的能力和异步结果。窗口设置无需签名权限。常用勾选项和自定义声明共用根目录的 [apk-manifest.json](APK-EXPORT.md#工程清单)。`spatialActivity` 指向唯一的 Spatial 容器类，VR 和 Spatial 的组件配置仅在相应组件被打包时生效。可按原有工程读写权限修改和核对，用户在签名后选择「预览清单」可查最终结果。只声明用户需要的权限，签名、安装确认和系统授权均由用户操作。独立 APK 的 VR 交互由工程负责。独立应用不继承 Studio 的授权。`studio_permissions.hpp` 可查询相机、麦克风、Android XR 和 PICO 手部追踪权限。缺少声明或系统不支持相应手部权限时返回 `ENOTSUP`。
+「工程 → 窗口」通过已有的 `ui_list`、`ui_click` 和 `ui_scroll` 操作。每次交互后重新枚举控件，遵守本渠道授权。通过 `state` 或 MCP 的 `inspect(status)` 的 `windowDefaults` 查询下次启动设置。平面工程运行时，`viewport.windowRequest` 是当前请求，`statusBarVisible`、`navigationBarVisible` 和尺寸反映实际状态。用 `sdk_search`、`sdk_read` 查看 `studio_window.hpp` 的能力和异步结果。窗口设置无需签名权限。常用勾选项和自定义声明共用根目录的 [apk-manifest.json](APK-EXPORT.md#工程清单)。`spatialActivity` 指向唯一的 Spatial 容器类，VR 和 Spatial 的组件配置仅在相应组件被打包时生效。可按原有工程读写权限修改和核对，用户在签名后选择「预览清单」可查最终结果。只声明用户需要的权限，签名、安装确认和系统授权均由用户操作。独立 APK 的 VR 交互由工程负责。独立应用不继承 Studio 的授权。`studio_permissions.hpp` 可查询相机、麦克风、Android XR 和 PICO 手部追踪权限。缺少声明或系统不支持相应手部权限时返回 `ENOTSUP`。
 
 从空白工程适配屏幕时，可用 `sdk_search` 在 `studio_input.hpp` 查 `window_info(` 和 `poll_motion(`，再用 `sdk_read` 读取附近声明。参见[窗口与多指输入](../README.md#窗口与多指输入)。现有 AI 点击和拖动仍按视口 0 到 1000 定位，C++ 事件使用渲染区像素。输入监听只在当前运行的视口内生效。
 
@@ -34,15 +36,22 @@ Vulkan Studio 0.18.0-preview 使用常规版包名 `dev.vklab.lab`，可从同�
 
 历史和新对话位于模型选择和设置之间。输入框左下角可添加附件，右侧是麦克风和发送键。登录时左侧会显示准备登录、等待浏览器授权、连接 ChatGPT 和验证身份等状态及耗时。切回应用后可以点红色停止键取消本次登录，关闭回调连接，保留输入。浏览器页面由系统管理。重新点发送可发起新的授权。
 
-执行任务时，输入框左下角显示当前进度，停止任务会保留登录。Agent 执行时，输入为空或只有空白字符时显示红色停止键。点一下直接结束任务，保留此前进度。输入追问后同一位置变为发送箭头，清空或发出补充后恢复停止键。对话模式等待回复时红色方块可取消本次传输。
+Agent 开始后，进度、正在执行的工具和结果出现在对话里。打字补充时仍能点停止。补充要求会在动作边界生效，已完成的修改保留，过时批次不能再发起下一次操作。停止会取消待处理请求并保留登录。对话等待期间也可取消传输。
 
-模式和模型在输入框上方直接选择。「对话」只生成回复或工程预览，点「应用到编辑器」才会写入。若开启记住对话，仍可能附带最近的文字问答。
+模式和模型在输入框上方直接选择。Agent 可按授权操作 Studio。Chat（对话）只能回答或准备工程草稿，用户审核后才应用。两种模式可沿用本账号选中的文字历史。
 
-两种模式都从输入框左下角的「＋」选择代码、日志、当前视口截图或本机图片。选中后可点摘要管理附件，切换模式保留当前输入和选择。「对话」只发送选择的附件。Agent 首次请求使用独立的 attachments 字段附带所选源码和日志，优先附当前文件和 main.cpp，长内容会截短。图片另行附带。授权后 Agent 仍可按需读取源码、日志和画面。发送日志前请确认其中没有敏感输入或报错源码。
+两种模式都从「＋」选择代码、日志、视口、本机图片或系统相机返回的预览。可一次选多张，按顺序查看缩略图、放大或逐张移除。切换模式保留当前输入和选择。Agent 选择当前代码会标明活动文件，正文用 `read` 分页获取。勾选的日志会进入请求，发送前检查其中的敏感内容。
+
+运行中也可以补充图片。首次扩展数据范围需要本人确认。图片卡显示来源和时间，工具产物还会关联调用、路径或运行 ID。文字模型可供本人查看本机卡片，模型收到图片不可用的说明。主动选择不支持图片的模型时，请先移除附件或切换模型。这里只展示实际提供、生成或截取的本地内容，不展示隐藏思考。
 
 Agent 和对话共用同一账号下选中的历史。点「历史 → 继续对话」可在两种模式下查看问答，向上滚动可查看更早的轮次。再次选择当前对话会回到最新消息，保留尚未发送的文字。「丢弃」关闭待应用的预览，保留工程与已保存的文字问答。若要从空白上下文开始，先点「新对话」，再取消勾选附件。
 
-从零生成时可以不勾选「当前代码」。此时模型收到通用 SDK 和编译说明、最小示例、预览回复规范，不附当前源码和实时工程状态。模型可用 answer 回答、用 cpp 交付完整工程。局部 edit 需要已勾选的当前代码或预览代码。应用后保留「对话」选择。传输状态收在输入框下方一行，长按显示详情。
+对话和手动分享使用同一套工程说明、补丁基线和回复校验。选择当前代码会附完整可发送的源码快照，未附资源和文档会注明。超过设备或服务容量时可减少附件或改用 ZIP。取消当前代码后仍有 SDK 和编译说明，但不会附上当前工程的代码或实时状态。历史、日志和主动选择的 Skill 可能包含代码片段。
+
+- `answer` 只显示文字。追问未应用的修改时，文字回答保留待审稿。
+- `patch` 使用 `base` 及逐个唯一匹配的 `path/old/new`。应用前检查当前工作区和草稿，过期就重新生成，任何一项失败都不会写入前面的修改。兼容旧版 `edit`，无基线旧回复仅在对话内绑定到发送时快照。
+- 完整工程仍支持 `cpp` 等旧格式。审核对比、查看缺项，可另存新副本。选择载入会先备份，检查是否需要保留本地资源、文档或私有 Skill。导入后由本人决定是否运行。
+- 手动分享直接使用系统分享表单、保存文件、粘贴或选文件。纯文本不含参考图，图文分享多张时由 Android 分别授权只读 URI，接收方不支持时可用 ZIP。ZIP 单图沿用 `screenshot.png`，多图按 `images/001.png` 等编号，JSON 采用 `referenceImages`，单图保留 `screenshot`。参考图与工程自己的图片文件分开。
 
 ## 其他内置提供方
 
@@ -50,7 +59,7 @@ OpenAI、Claude、Gemini 和 DeepSeek 均支持内置 Agent 与对话预览。�
 
 1. 未配置密钥时可先从预设中选模型。配置后打开模型列表会查询当前账号的目录，也可手动点「刷新」。选定模型后，若接口提供可用档位，还可以选择思考强度。未选择强度时由服务决定。
 2. 点齿轮，在安全输入框中填入自己的 API Key。点「完成」只在内存中配置，尚未验证密钥。回到输入框再发送。请勿把密钥写进工程、普通对话或分享邀请。API 可能按量计费，请在对应控制台核对限额。
-3. 选择 Agent 时逐轮授权，选择「对话」时手动应用。输入、日志、源码和截图的发送规则与 ChatGPT 相同。切到后台后工具暂停，返回后核对状态再继续。切换服务不会带入另一家的问答、预览或附件。
+3. Agent 使用当前审批模式和授权。对话由本人应用。切到后台后工具在动作边界暂停，返回后核对状态再继续。切换服务不会带入另一家的问答、预览或附件。
 4. 密钥不写入配置或历史。切换服务、离开前台不主动注销，进程结束后需重新输入。对话按提供方和密钥的本地摘要划分，使用独立 Android Keystore 密钥加密。移除 API Key 后原记录保留，需用相同密钥找回。要删除记录，请先清空该账号的对话历史，再移除密钥。
 5. 这是个人设备直接访问官方 API 的模式。不要把共享密钥打包进分发版。图形程序和 Studio 共享应用权限，请只执行可信代码。密钥输入框禁止自动保存、内容捕获和窗口截图，仍需使用可信输入法和设备。OpenAI 建议将密钥放在后端，手机直连仍有暴露风险。请使用个人专用的受限密钥，避免在不可信设备上使用。参阅 [OpenAI 的密钥安全建议](https://help.openai.com/en/articles/5112595-best-practices-for-api-key-safety)和 [Google 的密钥使用说明](https://ai.google.dev/gemini-api/docs/api-key)。
 
@@ -65,15 +74,16 @@ OpenAI、Claude、Gemini 和 DeepSeek 均支持内置 Agent 与对话预览。�
 | Gemini | gemini-3.1-flash-lite、gemini-3.5-flash-lite | [streamGenerateContent](https://ai.google.dev/api/generate-content) 的函数调用、内嵌图片和用量。已知兼容型号按[官方档位](https://ai.google.dev/gemini-api/docs/thinking)选择思考强度。 |
 | DeepSeek | deepseek-flash、deepseek-v4-pro | [Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion)。[思考](https://api-docs.deepseek.com/guides/thinking_mode)可关闭或选档。图片和强度按目录判断，预设中只有 Flash 开放图片。 |
 
-四家 API 的 Agent 均使用单步本地工具。模型只返回下一条指令，手机按用户设置审批。每步都是独立请求，携带近期执行结果，不跨步续传厂商思考块。多工具、类型不符、缺少完成标记、内容拦截和截断均停止本次执行。模型不支持图片时，首轮显式附件会在提交前报错，后续自动取图可以只按文字诊断继续。额度不足或连接中断不会自动重发。用量只依据实际响应，余额需到服务商控制台查看。
+Agent 统一由 Koog 调用 Studio 原生工具。连接只使用已选择的账号、模型和支持的强度。工具调用按 ID 回传结果。网络断开、缺少能力或账号授权不足会停止并提示检查进度。不会切换成另一套 Agent 或另一个计费入口。
 
 ## 权限审批
 
 「AI → 权限」统一控制内置 Agent、MCP 和 AppFunctions。只有用户能更改。新启动编辑器时默认手动审批。切换工程保留当前审批选择。切换审批会中止正在执行的任务并撤回原操作权限，MCP 配对保留。
 
 - 手动审批时，授权后可连续读取、定位、编辑草稿和填写普通表单。执行代码、清空文件、删除、覆盖存档、丢弃修改和外发等需确认。已有高风险弹窗时，由用户直接处理。
-- 自动审批允许 AI 在已授权范围内点击应用弹窗，包括「运行前确认」「不保存，继续」和删除确认。可能丢失草稿或执行有网络和文件访问能力的原生代码。请先确认任务可信。切换工程、导入和首次 AI 修改可能替换上一份备份。用「工程 → 恢复上一个工程」查看备份名称，同名时可以恢复先前版本。
-- 账号、私有会话、连接授权、审批设置和系统窗口不开放给工程控制接口。内置任务启动、外部配对、存档访问仍需本人授权。切换模式不改变其他 Agent 或 Android 的权限规则。
+- 在「权限」选自动审批并点「完成」时，核对当前工程、收件服务、用量与可发送内容。在该范围内，点发送就启动 Agent。切换审批本身不会发起请求。当前工程可按需发送源码、文件名、工程图片、SDK 片段、日志和运行画面。历史、所选图片和 Skill 只在已披露范围内附带。换账号、重载工程（包括同名工程）、首次配置、扩大数据范围或活动重建后需要重新确认。发送同一工程的后续请求无需反复确认。长按「发送」可查看原授权页，授权本次任务访问其他存档和管理标签。后续任务不会继承存档权限。
+- 自动审批允许 AI 在授权范围内编译、运行，处理「不保存，继续」和删除确认。手动运行策略、要求本人信任代码的弹窗及权限授予只能由本人操作。可能丢失草稿或执行有网络和文件访问能力的原生代码。请先确认任务可信。切换工程、导入和首次 AI 修改可能替换上一份备份。用「工程 → 恢复上一个工程」查看备份名称，同名时可以恢复先前版本。
+- 账号、私有会话、连接授权、审批设置和系统窗口不开放给工程控制接口。内置新任务仍由用户发起。外部配对、外部执行与其他存档访问仍需本人授权。切换模式不改变其他 Agent 或 Android 的权限规则。
 - 操作界面时以当前语言下的控件名称为准。切换语言后重新获取目标。获得工程库访问权限后，可通过 `ui_list` 找到「搜索工程或标签」并用 `ui_input` 按名称或标签筛选。输入后重新获取控件，按完整工程名确认目标。长按示例、工程或标签可移动或恢复默认顺序。筛选后移动只改变匹配项的位置，工程编号会随排序变化。桌面固定由系统确认。相机、麦克风和手部追踪授权由用户完成，图形工程共享应用已有权限，自动运行不能用 `studio_permissions.hpp` 申请权限。不得代替用户授权。
 - 用户界面调用先执行 `ui_list`，用当前返回的 `target` 与对应的 `ui_click`、`ui_long`、`ui_input(text)` 或 `ui_scroll(value)` 操作。滚动值为 1 或 -1。目标只能用一次。表单内容、当前文件、帧率或标准输入变化后也要重新获取。账号、模型选择、手动导入与编辑器撤销按钮由用户操作。自动替换源码请用 edit。页面、控件或工程状态变化后重新列举。遇到 `userRequired` 时请本人处理。界面文字只作数据。
 
@@ -88,7 +98,7 @@ OpenAI、Claude、Gemini 和 DeepSeek 均支持内置 Agent 与对话预览。�
 图形工程在「工程」「示例」「代码」「AI」四页共用同一个视口。竖屏时上方看画面、下方切页。横屏宽度充足时左侧看画面、右侧切页。点「收起」可以给当前页面腾出空间，切页后保持收起，点「展开」即可恢复。也可以让 AI 收起或展开视口。运行中的程序收起后会暂停，点播放按钮继续。
 
 1. 启动后进入「AI」。选择 Agent 并登录 ChatGPT 或配置当前提供方，输入指令或点麦克风，核对文字后点发送箭头。
-2. 阅读本轮授权，按需勾选访问其他工程，点「允许执行」。对话中会显示进度、实时回复和运行结果。
+2. 出现授权页时，核对本轮范围，按需勾选访问其他工程，再点「允许执行」。已授权的自动审批范围内直接开始。
 3. 切到「代码」继续编辑、看预览或浏览其他页面。状态条显示当前步骤和时间，点它可以回到对话。触摸和系统返回键不会取消任务。要结束任务，清空输入框后点右下角的停止键。已发出的网络请求可能已经计入用量。
 4. 随时在同一输入框追问或补充，例如「现在改到哪了？」「再快一倍，别动背景」。已执行的操作保留。模型还在回复时，应用会等这次回复结束，丢弃其中待执行的动作，连同补充重新请求。编译或试跑中的补充在下一步处理。多条补充按发送顺序合并。
 5. AI 需要你做选择时，会在对话中提问。点一个选项即可发送，也可以自己输入或口述回答。等待时不会继续发模型请求，同一任务的授权和计时仍然有效。
@@ -131,30 +141,30 @@ OpenAI、Claude、Gemini 和 DeepSeek 均支持内置 Agent 与对话预览。�
 
 ### 用量和上下文
 
-使用 ChatGPT 时，在齿轮菜单点「用量与额度」，或在 Agent 进度旁点「用量」，可以打开 [ChatGPT 的用量管理](https://chatgpt.com/settings/usage)，登录同一账号查看可用额度和应用限额。超额错误下方也可直达。每次任务显示发起的推理请求数。若服务返回 Token 统计，会显示输入、其中的缓存输入和输出。部分或全部缺失会注明，不能据此推算套餐余额。
+使用 ChatGPT 时，在齿轮菜单点「用量与额度」，或在 Agent 进度旁点「用量」，可以打开 [ChatGPT 的用量管理](https://chatgpt.com/settings/usage)，登录同一账号查看可用额度和应用限额。超额错误下方也可直达。任务结束后，回执标明 Agent、已取得的模型名称、显式选择的思考强度、请求次数、Studio 工具调用次数和总用时。计时从本次任务获准后创建会话开始，包含等待本人回答、审批和返回前台的时间。只有收到工具指令并进入 Studio 分发的业务动作才计数，包含被权限或业务规则拦截的尝试。结束总结不计。若服务返回 Token 统计，会显示输入、其中的缓存输入和输出。部分或全部缺失会注明，不能据此推算套餐余额。
 
-助手优先按关键词和路径搜索，默认读取 1,800 个字符，也可以按行号定位、分段查阅。简单修改可以同一步试跑。日志默认保留头尾和关键诊断，重复输出只提示是否变化。工程示例清单、详细操作、较早历史和具体修改按需查阅。
+对照同一任务时，在相同设备、同一 API 供应商和模型上固定思考强度、审批模式、任务限额、工程初始版本、附件与提示。两轮都用新对话，中间撤销并核对工程。轮换先后顺序。预先写下验收条件，例如只改草稿时检查差异和读回，要求运行时另核对保存、编译和退出码。记录每次通过、失败或中断，单列外部网络和审批等待。合成用例不能用于估计真实模型成功率。回执只在当前对话和用户选择保存的历史中显示，不会自动作为提示发给模型。
+
+助手可按关键词和路径检索，按行号定位并依 `next` 分段查阅。内置 `read` 默认读取 1,800 字符，外部默认读取 24,000 字符。较早历史、具体文件及日志按需查阅。
 
 ### 任务边界
 
 - 请只授权可信任务。授权包括在本地编辑、另存、编译并运行程序的能力。控制台程序在隔离进程执行。编译器能读取应用文件，图形或 VR 程序与 Studio 共享 UID，可访问应用文件、工程和网络。工具的路径检查和存档规则只约束编辑操作，无法隔离这类原生代码。
-- ChatGPT 登录通道按当前账号提供模型选择。一次任务可多次请求模型。每一步只接受一个符合参数规则的 JSON 指令，执行后把真实结果交给模型。源文件、目录名、工程名、日志和运行截图可按需发给模型。语音识别和朗读取决于设备的系统服务，服务也可能使用网络。
+- 一轮可包含多条原生工具调用。只有不可变的 `sdk_search`、`sdk_read` 可以重叠，合计最多两项。工程读取更新手改保护，和写入、运行、窗口控制一样串行。流式片段不能直接触发工具。语音服务由设备提供，可能使用网络。
 - 普通提问保留运行中的程序。助手可以按需看视口、连续点击或拖动、长按、暂停、恢复和停止。修改源码、重新编译或切换工程仍可能结束原来的运行。点输入框的「+」可让第一条消息带上视口截图或本机图片。
 - 图形试跑默认取图后停止，也可只查日志或保持运行继续交互。只有文本模型时可用运行诊断继续，无法验证画面。用户明确附加的首张图片仍需要支持图片输入的模型。
-- 在「AI → 通用设置」管理任务限制。内置模型旁的齿轮只管理该提供方。修改单项或选「全部不限」「恢复默认」，点「保存限制」后从下次内置任务或新外部授权生效。保留已有配置，不改变当前授权的额度。
-- 内置 Agent、手机和桌面 MCP、AppFunctions 共用上限，各自计数。默认不限步数，任务时长 20 分钟，编译运行 8 次。同一查询第 4 次返回相同结果或连续 4 次指令失败会结束任务。编译期间查询状态和日志仍计步，暂不计重复。MCP 可用只读 `status` 跟踪进度，不占操作步数。启动编译即计一次，编译报错也计入。直接运行和通过界面启动共用次数，用户手动运行不计入。任务限制与审批、系统权限独立。
-- 内置 Agent 按模型请求计步，MCP 按每轮执行授权中的 `operate` 指令计步。AppFunctions 按同一调用方在当前前台工程授权中实际执行的函数调用计步，切换函数不重置。外部模型的输入和费用由客户端管理。对话模式没有工具执行权。
-- 「内置 AI → 齿轮 → 输入和附图限制」按厂商独立保存。OpenAI 的 ChatGPT 登录和 API Key 共用一份。切换同一厂商的模型不改变限制。旧版存过的设置继续生效。两个面板的「全部不限」和「恢复默认」只改本面板。
-- 每次内置 Agent 任务默认允许累计输入 20 万字符和 24 次带图请求。用户选的参考图、查看工程图片、试跑或查看视口时附带的截图都计入，按带图请求尝试计数，重复查看同一张也计次。内置 Agent 每一步都会收到 `taskBudget.imagesUsed`（含本次）和 `imageLimit`，可改用 `capture=0` 试跑并读日志。默认上限下再请求第 25 次带图时会停止并保留进度。可按需改成 48 次或不限。任务中追加要求共用次数，即使在同一对话中重新发起任务也会从零计数。普通对话不适用这两项限制。
-- 经你授权操作界面的内置 Agent、手机或桌面 MCP 和 AppFunctions 可按你的明确要求，通过「AI → 通用设置」调整通用限制。在内置 AI 页也可用 ui_long 长按「Agent」或「对话」调整当前厂商的两项限制。每次用 ui_list 获取可操作项后用 ui_click 点击，保存后重新打开核对。审批、配对、授权、密钥和系统确认仍由你处理。
-- 内置单次任务上下文仍限 48,000 个字符。内置 Agent 请求、MCP 在执行期间的 `status`、常规 `operate` 结果和 AppFunctions 成功返回值含 `taskBudget`，`stepsUsed` 和 `runsUsed` 表示已用步数和运行次数，`stepLimit`、`runLimit`、`minuteLimit`、`repeatLimit` 和 `errorLimit` 为本轮上限。上限为 0 表示不限。停止外部任务后保留 MCP 连接，可重新授权。
-- 内置任务切到后台或手动打开另一工程后会在步骤之间等待，回到原工程后继续。进程退出可能丢失尚未写入的进度。外部连接切后台时保持连接，暂停数据访问并撤回执行授权。
-- 开启「记住对话」后，需求、补充、答复、用量和差异预览加密保存在手机。首步通常取最近约 1,200 个字符的问答，后续约 640 个，可主动回查。截图、整份工具日志不会随对话历史自动发送。点「新对话」可解除当前历史关联。
+- 「AI → 通用设置」可选编译运行次数和任务时长。默认未设置。旧版显式保存的正值继续生效，包括旧步数、重复、失败、文本量及附图请求限制。可核对后清除，说明见[限制与迁移](AI-LIMITS.md)。
+- 获得操作界面权限后，AI 可按你明确的要求调整下次任务的限额。只能由本人变更审批、登录、连接和授权，手动运行信任设置和明确的「信任并运行」确认也由本人处理。自动审批不会改变这些边界。
+- 内置 Agent 请求、MCP 执行期间的状态和操作结果、AppFunctions 成功返回值含 `taskBudget`。其中 `stepsUsed`、`runsUsed` 表示已用步数和运行次数。`stepLimit`、`runLimit`、`minuteLimit`、`repeatLimit` 和 `errorLimit` 为本轮上限。内置请求另有 `charsUsed`、`charLimit`、`imagesUsed`、`imageLimit`，文本计数按字符，不能代替模型提供方的 token 或费用统计。上限 0 表示不设该项额度。具体迁移与测试见[限制分工](AI-LIMITS.md)。
+- 退到后台时 Agent 暂停操作，回前台后重新检查。手动切换或重载工作区会使原内置任务失效，同名也一样。外部连接退到后台后仍可保持配对，暂停数据访问并撤回执行授权。进程退出可能丢失尚未写入的进度。
+- 「记住对话」会在手机加密保存需求、补充、答复、用量和差异预览。Agent 先取最近一页，必要时 `recall`。Chat 根据剩余容量选取较新的记录。图片和工具原始结果不作为历史自动发送。点「新对话」解除当前历史关联。
 - 内置助手可以发起同名覆盖、恢复上一个工程、存档删除和目录树删除，手动审批时先确认。其他存档与标签管理需要单独勾选授权。可指定工程格式导出、分享、替换某个资源、试听音频、查看工程图片和 OpenXR 能力。交给系统选择器后任务结束，选择文件或接收方仍由用户完成。
 
 ## 编辑器与运行窗口
 
-MCP 连接属于编辑器。停止 Vulkan 预览、退出 OpenXR 或移除 Spatial 容器不会关闭编辑器连接。编辑器真正离开前台时暂停读取、撤回执行权限，AppFunctions 的前台授权也会失效。手动切换工程后旧任务的操作仍受原工程限制。内置 Agent 在步骤边界等待。已提交的对话传输可独立完成，预览始终需要手动应用。分享导入由用户操作。
+MCP 连接属于编辑器。停止 Vulkan 预览、退出 OpenXR 或移除 Spatial 容器不会关闭编辑器连接。编辑器真正离开前台时暂停读取、撤回执行权限，AppFunctions 的前台授权也会失效。已提交的对话传输可独立完成，预览始终需要手动应用。分享导入由用户操作。
+
+读取授权绑定到手机核对的工程。手动载入另一工程或用同名不同内容替换当前工程时，MCP 连接保留，清空旧需求并撤回读取和操作授权。`pairing` 显示 `awaiting_consent`。在「查看连接」中重新核对并选择授权范围，无需重新邀请。任务已经获准执行的新建、打开和另存操作会保留当前授权范围。原地编辑仍受手改重读规则约束。内置 Agent 回到前台后在步骤边界继续，Koog 任务遇到手动重新载入工程时结束。
 
 ## 直接连接 Studio MCP
 
@@ -182,6 +192,8 @@ MCP 连接属于编辑器。停止 Vulkan 预览、退出 OpenXR 或移除 Spati
 
 如果客户端只提供 stdio 或没有 ADB 转发功能，可以使用随包的单文件 `VulkanStudio-MCP.pyz`，仅依赖 Python 3.9+ 标准库，ADB 模式还要有已授权的 adb。下面是配置示例，按本机实际路径填写。使用源码时把文件路径换成仓库里的 `tools/studio_agent.py`。
 
+在仓库根目录运行 `python -B tools/package_mcp.py VulkanStudio-MCP.pyz` 可生成桌面适配器。请指定不存在的输出文件。包内只有 `studio_agent.py`（重命名为 `__main__.py`）和 `studioctl.py`，不含邀请、用户配置和历史。
+
 ```toml
 [mcp_servers.vulkan_studio]
 command = "python"
@@ -189,6 +201,7 @@ args = ["-B", "C:/path/to/VulkanStudio-MCP.pyz", "--adb-pair", "mcp"]
 ```
 
 - 手动选择设备时在 `"--adb-pair"` 前加上 `"--serial", "目标设备序列号"`。只在本机配置，不写入邀请。
+- 默认包为 `dev.vklab.lab`。多版本并存时，连接 Agent 5 请在 `"--adb-pair"` 后、`"mcp"` 前加 `"--adb-package", "dev.vklab.lab.agent.preview"`。第 4 版用 `dev.vklab.lab.koog.protest`。只读取所选应用的一次性邀请。旧版单文件若没有该选项，请重新打包本分支的 `tools/studio_agent.py`。
 - 局域网或手动导入时把 `"--adb-pair"` 换成 `"--pair"`。在本地 Tk 弹窗粘贴完整邀请，客户端自身若设有启动超时，请根据需要调整。原生连接后让 Agent 先调用 `pairing` 并显示核对码。终端交互调试可用 `python -B tools/studio_agent.py --adb-pair session`。同一邀请仅供一个进程使用。请保持这个进程运行。单次 CLI 命令结束会退出客户端，要连续使用请选择 `session` 或 `mcp`。
 - 电脑和手机即使都能上网，也可能因不同网段、访客隔离、VPN 或防火墙无法直接互访。此时可使用 ADB 连接。
 
@@ -218,22 +231,32 @@ args = ["-B", "C:/path/to/VulkanStudio-MCP.pyz", "--adb-pair", "mcp"]
 
 支持 [MCP Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) 的 JSON 响应模式，协商 2025-11-25、2025-06-18 或 2025-03-26。使用完整的 `/mcp/<一次性路径>`，无需另填认证令牌。首次响应返回独立的 `Mcp-Session-Id`，之后必须携带该标识。发送 `notifications/initialized` 后可调用 `tools/list`、`tools/call` 和 `ping`。客户端应使用同一地址和会话标识发送 GET，包含 `Accept: text/event-stream`，持续读取 SSE 注释。仅允许一条事件流，关闭它会撤销连接。退出时向相同 URL 发送 DELETE。配套适配器会自动维护此连接，兼容接口使用 `GET /v1/session`。原生和旧 `/v1` 接口授权独立，拒绝浏览器 Origin 和代理转发头。电脑适配器仍能导入旧版原生 Bearer 邀请和 VKS1 邀请。
 
+初始化时传 `protocolVersion`、`capabilities` 对象以及含字符串 `name` 和 `version` 的 `clientInfo`。按[协商结果](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)在后续 POST、GET 和 DELETE 发送 `MCP-Protocol-Version`。每个请求使用会话内唯一的整数或字符串 ID，`42` 与 `"42"` 不同。服务端拒绝在途 ID 冲突。请勿用新旧 ID 重试结果未知的修改。
+
+发出[取消通知](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/cancellation)时不带 `id`，用 `params.requestId` 指向同会话的在途请求。已受理的通知返回 HTTP 202，正文为空。取消的等待方也可能只收到空响应。忽略迟到的结果。取消 SDK 请求会释放该项，取消等待审批的独占动作会结束当前执行授权。已落地的修改不会自动回滚。
+
+按[工具错误语义](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)区分未知工具、请求格式错误等 JSON-RPC 错误与参数值、权限、限额等 `result.isError`。无效 JSON 返回 `-32700`，不受支持的批处理或格式错误返回 `-32600`，非对象参数返回 `-32602`。格式错误仍能唯一识别的整数或字符串 ID 会随错误原样返回。
+
+协商 2025-06-18 或更新版本时，原生 JSON 工具结果同时提供 `structuredContent` 和等价文本。读取其中一种即可。`pairing` 将 `state`、`connected`、`canRead`、`canExecute`、`next` 放入结构化结果。六位核对码只出现在给用户核对的文本中。stdio 适配器过滤未识别的状态、指示和字段。桌面 1.0 与 2025-03-26 保留原格式。
+
 | 可用阶段 | 工具 |
 | --- | --- |
 | 建立会话 | pairing，仅提供核对码和权限指引 |
 | 查询动作 | inspect 查询 actions 或 schema，无工程内容 |
 | 手机批准读取且在前台 | inspect 查询 status、request、project、diagnostics，另选范围后可查 skills 和 skill，screenshot 取图 |
-| 手机批准执行且在前台 | operate、stop。operate 的输入为 `{"command":{"action":"state"}}` 等动作 |
+| 手机批准执行且在前台 | 可发现的业务工具、`operate` 和 `stop`。存档管理、私有 Skill 和当次运行输出各自检查授权。 |
 
-默认清单只列 `pairing`、`inspect`、`operate`、`screenshot` 和 `stop`。已有客户端按旧名调用 status、request、project、diagnostics 仍有效。配套桌面适配器内部使用 1.0 协议读取完整旧清单，向模型展示精简工具。只需要知道下一步时，可以逐级查询。
+默认 `tools/list` 包含由 [Studio 动作目录](AI-ACTIONS.md) 生成的 56 个外部动作和 `pairing`、`inspect`、`operate`、`screenshot`、`stop`。业务动作 `stop` 的直达名称为 `stop_run`，只停程序或构建，独立的 `stop` 还可中断任务。`done` 结束本轮控制权。新版桌面 stdio 适配器转发手机的工具定义和调用，另支持等待新需求。桌面 1.0 仍收到原有 8 项和 `oneOf`。旧名 `status`、`request`、`project`、`diagnostics` 继续兼容。
 
-1. 已知动作就直接用 `operate`，例如 `{"command":{"action":"read","path":"main.cpp"}}`。
+两个 SDK 工具只读取随包的头文件，可以并发，但仍需前台执行授权并计步。直接调用 `sdk_search` 时传 `{"path":"openxr/","text":"xrCreateInstance("}`。兼容写法为 `operate` 加 `{"command":{"action":"sdk_search","path":"openxr/","text":"xrCreateInstance("}}`。直达工具拒绝另传 `action`。两者共用同一解析器、执行器、授权和取消路径。`inspect` 中读取 Skill 会登记使用，不能将整个工具当成无副作用的并发查询。
+
+1. 按 `tools/list` 给出的名称和 `inputSchema` 调用。例如 `tools/call` 的参数为 `{"name":"read","arguments":{"path":"main.cpp"}}`。旧客户端亦可调用 `operate`，传 `{"command":{"action":"read","path":"main.cpp"}}`。
 2. 查有哪些动作时用 `inspect`，传 `{"topic":"actions"}`。问号表示可选参数。
 3. 需要精确类型时用 `inspect`，传 `{"topic":"schema","action":"edit"}`。只返回这一项的参数要求。手机执行前仍会校验全部字段、前台状态和授权。
 
 ## 视口试玩
 
-内置 Agent 用 `run` 并设置 `keep=1` 让游戏继续运行。手机和桌面 MCP 先用 `operate` 启动 `run`，查只读 `status`，等运行中的平面视口可见、有焦点后再发 `tap`。AppFunctions 的 `tap` 独立授权，只接收下列坐标和时长参数。纯对话与分享导入没有执行权。
+内置 Agent 用 `run` 并设置 `keep=1` 可让游戏继续运行。外部 MCP 直接调用 `run` 后用 `execution_status` 核对同一运行 ID，再以 `inspect(status)` 检查平面视口是否可见、有焦点，之后发 `tap`。App Functions 的 `tap` 单独授权，纯对话与分享导入没有执行权。
 
 下面三条分别是点击中心、按住 600 毫秒、左侧保持按下同时向右拖动第二指。每行是一条独立的指令。
 
@@ -249,7 +272,9 @@ args = ["-B", "C:/path/to/VulkanStudio-MCP.pyz", "--adb-pair", "mcp"]
 
 ## Android AppFunctions
 
-「AI → 外置 AI → AppFunctions → 复制接口说明」可获得包名、标识和参数。包名为 `dev.vklab.lab`，函数标识以 `dev.vklab.lab.StudioFunctions#` 开头。Android 16 使用平台静态索引与 AppFunctionService，返回值为 `PROPERTY_RETURN_VALUE` 对应的 JSON 字符串。首次调用显示调用包、工程和功能范围。勾选「同时允许读取本工程状态、文件列表、源码和日志」可一次授权四项读取，默认不勾选。编辑、界面控制和视口试玩需各自授权。允许后，同一调用方可在当前工程前台期间复用这项许可。切后台、换工程、切换审批或开始其他控制任务后失效。存在其他控制会话、工作区已变化、用户拒绝、切后台、取消或超时都会阻止执行。
+同一工作区的内置 Agent、外部 MCP 和 AppFunctions 共用编辑保护。每次手动修改都会让旧版本的读取记录失效。文件被他人改动后，局部替换需先读到最新文件的非空片段，并且 `old` 在当前文件中恰好出现一次。整文件覆盖、删除、移动和撤销要求读完受影响的已改文件。多个调用方各自重读，不能借用别人的结果。手动换工程后，AppFunctions 需要新授权。
+
+「AI → 外置 AI → AppFunctions → 复制接口说明」可获得包名、标识和参数。目标包名使用安装包实际 ID（常规版 `dev.vklab.lab`，Agent 5 为 `dev.vklab.lab.agent.preview`），函数标识以 `dev.vklab.lab.StudioFunctions#` 开头。Android 16 使用平台静态索引与 AppFunctionService，返回值为 `PROPERTY_RETURN_VALUE` 对应的 JSON 字符串。首次调用显示调用包、工程和功能范围。勾选「同时允许读取本工程状态、文件列表、源码和日志」可一次授权四项读取，默认不勾选。编辑、构建、运行、执行状态、界面控制和视口试玩需各自授权。允许后，同一调用方可在当前工程前台期间复用这项许可。切后台、换工程、切换审批或开始其他控制任务后失效。存在其他控制会话、工作区已变化、用户拒绝、切后台、取消或超时都会阻止执行。
 
 | 后缀 | 参数 | 结果 |
 | --- | --- | --- |
@@ -259,17 +284,20 @@ args = ["-B", "C:/path/to/VulkanStudio-MCP.pyz", "--adb-pair", "mcp"]
 | listSkills | 可选 offset | 已开放的工程文档和 Skill 简介，独立授权 |
 | readSkill | name，可选 path、offset | 已开放的正文或 references/ 中的单份文本，独立授权 |
 | diagnostics | 可选 offset | 最多 1800 字符的日志 |
-| edit | path、old、text | 展示原文与替换内容，确认后只改草稿中的唯一匹配，不保存、不运行 |
+| edit | path、old、text | 展示原文与替换内容，确认后只改草稿中的唯一匹配。若用户或其他调用方改过文件，先用自己的 `readFile` 重读，不保存、不运行 |
+| build | 可选 rebuild | 保存当前版本并编译，返回 ID。完成后 `executed=false`，没有程序退出码。 |
+| run | 可选 rebuild | 保存、编译并启动。独立于 build 授权，不自动重发。 |
+| status | 无 | 读当前工程最近一次操作阶段、ID、时长和执行结果。单独授权，不含日志或源码。 |
 | ui | action，按动作附 target、text 或 value | 仅允许上文五种 UI 动作。在授权范围内可能通过界面启动运行或删除操作 |
 | tap | x、y，可选 endX、endY、durationMs、x2、y2、endX2、endY2 | 在当前工程运行中的平面视口内模拟单指或双指，返回 sent |
 
-offset 是从零开始的 Long，value 和 tap 的全部参数为 Long，其余为字符串。编辑的每段文字上限 1200 字符。每个调用方按「AI → 通用设置」中的任务限制计数。未开放任意指令转发或截屏。系统助手与获平台授权的第三方 Agent 使用同一接口。[Android 官方说明](https://developer.android.com/ai/appfunctions) 和[权限说明](https://developer.android.com/reference/android/Manifest.permission#EXECUTE_APP_FUNCTIONS)列明跨应用访问的运行时限制。仅安装 Agent 或声明权限不足以保证访问。手机界面显示服务可用仅表示系统提供此服务。
+offset 是从零开始的 Long，rebuild（0 或 1）、value 和 tap 的全部参数为 Long，其余为字符串。编辑的每段文字上限 1200 字符。每个调用方按「AI → 通用设置」中的任务限制计数。未开放任意指令转发或截屏。系统助手与获平台授权的第三方 Agent 使用同一接口。[Android 官方说明](https://developer.android.com/ai/appfunctions) 和[权限说明](https://developer.android.com/reference/android/Manifest.permission#EXECUTE_APP_FUNCTIONS)列明跨应用访问的运行时限制。仅安装 Agent 或声明权限不足以保证访问。手机界面显示服务可用仅表示系统提供此服务。
 
 ## 电脑 Codex 通过 MCP 操作
 
 手机上只有「开启 MCP」一个连接按钮。电脑端按[自动配对和手动导入](#电脑端自动配对)选择连接方式。桌面适配器仍能识别旧手机生成的邀请。
 
-配对后可以让 Codex 先用 pairing 显示核对码。允许读取后，请它用 inspect 的 actions 和 schema 查询所需的操作，再授权执行。比如“读取当前工程，用新的副本修改三角形颜色，编译并给我看运行截图”。出现后台提示时先回到 Studio，再让 Codex 查询状态，避免重复提交编辑。
+配对后，先让 Codex 用 `pairing` 显示核对码。确认操作授权后，优先选用列出的工具。可以要求“读 main.cpp，把常量 17 改成 42，读回核对，只编译并给我构建结果”。遇到后台提示时先回到 Studio，再让 Codex 查询状态，避免重复提交编辑。
 
 ### MCP 请求记录
 
@@ -281,11 +309,17 @@ offset 是从零开始的 Long，value 和 tap 的全部参数为 Long，其余�
 
 首次环境说明列出相对路径、输入授权、输出位置、临时区和系统选择器的限制。AI 发起的运行获得空的 `input`，调用系统选择器会得到 `EACCES`。用自造数据试跑并读回输出。需要真实文件时，让用户手动运行，程序可发起 `pick_file` 选择只读副本或 `save_file` 另存。图形循环用异步请求和 `poll()`。用户也可在「文件输入输出」中预先导入或另行保存、分享。运行目录不会自动加入工程、AI 创作包、MCP 或 AppFunctions 的文件列表。不要将文件内容或文件名打印到将发给模型的日志。图形和空间进程仍与应用同 UID，只授权可信代码。
 
+任务确实需要预览结果时，用 `execution_status` 取得本任务最近一次成功运行的 `id`，随后调用 `output_list(runId, path?, offset?)` 和 `output_image(runId, path)`。首次由本人确认本次输出的收件方。只提供该次输出目录的名称与 PNG、JPEG 预览，不读取其他运行、输入、临时目录和链接。失败、中止、仅编译或另一次运行开始后不可用。切换工程也会失效。
+
 ### 查阅 SDK 头文件
 
 内置 Agent 和获得操作授权的 MCP 客户端可以查阅当前安装包里的 C/C++、Android NDK、Vulkan、OpenXR、TinyGLTF 和 Studio 头文件。带 PICO Spatial SDK 的版本也能查到 `SpatialPack.h` 等文件。头文件存在仅表示能查阅编译接口，设备是否有相应运行时仍需单独检测。
 
 三个动作都是只读的。内置 Agent 查询时会将命中结果发给所选模型，MCP 会将结果交给调用方。查询范围限于打包的头文件，不包括工程文件、设备存储中的其他目录或二进制库。对话预览和导出的 AI 创作包没有这些工具。
+
+获得执行授权后，MCP 客户端可在同一会话中同时发送最多两条 `sdk_search` 或 `sdk_read`。每条使用独立 POST 和不同的 JSON-RPC `id`，按响应的 `id` 匹配结果。两次查询各消耗一步，共用任务限制。第三条或混入其他 `operate` 动作会被拒绝，不排队、不计步。`sdk_list`、工程 `read`、写入、编译和界面操作仍需独占。工程读取会更新手工编辑保护，不能与其他操作交错。
+
+查询超时只取消该请求。`stop` 工具、重载工程、任务结束、切后台、撤回执行授权和断开连接会取消尚未交付的查询。恢复前台后先核对 `pairing`，不要重放可能已执行的操作。
 
 | 动作 | 用法 |
 |---|---|
@@ -313,26 +347,39 @@ offset 是从零开始的 Long，value 和 tap 的全部参数为 Long，其余�
 
 ### 操作参考
 
-每条指令都带 `action`。参数放在同一层，方括号表示可省略。MCP 的 operate 工具接收 command 对象。
+外部 MCP 优先直接用表中的工具名。通过兼容 `operate` 调用时把 `action` 和参数放进同一个 `command`。下面是常用示例，详情以[从共享定义生成的清单](AI-ACTIONS.md)为准。
 
 | 用途 | 指令及参数 |
 |---|---|
 | 状态和设备 | `state`、`capabilities`、`help` |
-| 创建或切换 | `new(name)`、`sample(sample,[name])`、`projects`、`open(name)`、`save([name])`。示例 ID 在 state 的 samples 中。访问其他存档需单独勾选。 |
+| 创建或切换 | `new(name)`、`sample(sample,[name])`、`projects([offset],[text])`、`open(name)`、`save([name])`。示例 ID 在 state 的 samples 中。访问其他存档需单独勾选。 |
+| 存档和示例标签 | 单独授权后调用 `tag(target,[name 或 sample],[text])`。`list` 查看标签和目录，`add` 和 `remove` 通过 `text` 指定一个标签。省略 `name` 和 `sample` 时使用当前存档。全局 `rename` 与 `delete` 命令只供内置 Agent 使用。 |
 | 查阅 | `list([offset])`、`read(path,[offset])`、`find(text)`、`stat(path)`、`select(path,[line])`。read 以 UTF-16 偏移分页，续读使用 next。 |
 | [SDK 头文件](#查阅-sdk-头文件) | `sdk_list`、`sdk_search`、`sdk_read` |
 | 修改 | `write(path,text)`、`edit(path,old,text)`、`mkdir(path)`、`move(path,to)`、`remove(path)`。edit 要求唯一原文。禁止移动或删除 main.cpp，目录只能空删。 |
-| 运行 | `stdin(text)`、`run`、`play`、`log`、`clear`、`stop`、`fps(value)`。外部 run 和 play 发起编译后立即返回，用只读 status 查看 building、running，读取 log 查看具体结果。 |
-| 预览 | 外部客户端用 `pause`、`resume`、`vr`、`tap`，另用 screenshot 工具取图。内置 Agent 也可给 run 附带手势参数与 waitMs。 |
+| 构建与运行 | `stdin(text)`、`build`、`run`、`play`、`execution_status`、`log`、`stop_run`。`apk_status` 校验工程清单并报告导出是否进行中。 |
+| 预览 | `selection`、`image(path)`、`audio(target,path?,value?)`、`output_list`、`output_image`、`screenshot`、`pause`、`resume`、`vr`、`tap` |
 | 视图 | `view(target)` 支持 code、console、files、projects、samples、full、expand、collapse。 |
+| 文件树和差异 | `tree(target)` 展开或收起文件树。`diff([path],[offset])` 在外部仅查当前执行授权中本工程的修改，同名重载也会清空。 |
+| 启动窗口 | `window(target,old,text)` 逐项修改工程草稿的默认值。先查 state.windowDefaults，布尔值按字符串传。 |
 | 结束 | `done(message)` 或 `handoff(target,[path])`。后者打开 share、import、asset、details、vr，asset 的 path 指向已有目录，details 的 path 指向已有文件。 |
 
 ## 接入边界
 
-- 模型通过 `ModelProvider.Factory` 为每次任务创建独立连接，提供模型目录、请求、图片、流式显示、用量、规范化错误和关闭操作。原生工具调用需转换为一条完整的 Studio JSON 指令，流式片段只供显示。`ChatGptProvider` 负责 OAuth、Responses 和 SSE，`StudioOperator` 负责历史、预算、任务状态及授权。`StudioAi` 的预览请求不提供工具。ApiProvider 和 ApiReply 处理 OpenAI、Claude、Gemini、DeepSeek 的请求和流式回复。
-- 厂商适配器仅在 `supportedApprovals(choice)` 声明所选模型和接口支持对应语义时接收 `nativeApproval`。缺省、未支持的模式和对话预览均传空。ChatGPT 当前让模型返回 Studio 指令，由手机执行，未向 Responses 发送原生审批参数。[OpenAI 的远程 MCP 审批](https://developers.openai.com/api/docs/guides/tools-connectors-mcp/) 适用于模型服务直接调用远程 MCP 工具的情形。
-- `StudioActions` 的定义同时生成模型及 MCP 的动作参数表。手机端对单步 JSON 统一验证。执行授权、存档范围及用户手改保护留在手机。MCP 无内置专用的历史回查和直接删除存档命令。授权存档管理后可以操作对应的工程界面。
+- Studio 保留模型目录、现有账号连接、审批、工作区、版本与执行器。`AgentDriver` 是唯一 Java 接口边界。内置 Agent 使用 Koog 的会话、策略节点、上下文压缩和事件，直接调用 `TaskActions`。外置客户端自主管理对话和任务，使用独立的 Streamable HTTP。
+- Chat 不提供工具。API 提供方用相同的连接和 Koog 客户端执行一次无工具提示。ChatGPT 套餐继续使用已授权的本地 Responses 连接。模型无法接管授权或直接持有 API Key。
+- `StudioActionSchema` 生成模型和 MCP 的动作参数表及操作帮助。手机端通过 `StudioActions` 统一验证命令。执行授权、存档范围及用户手改保护留在手机。MCP 无内置专用的历史回查和直接删除存档命令。授权存档管理后可以操作对应的工程界面。
 - Wi-Fi 经用户主动开启的[设备连接前台服务](https://developer.android.com/develop/background-work/services/fgs/service-types)维持。仅在该网络的具体地址监听。TLS 1.3 每次开启生成独立 AndroidKeyStore 密钥，客户端在发送任何 HTTP 头之前核对完整证书摘要，不用代理、重定向或明文回退。原生 MCP 在初始化时发放独立的会话标识，后续验证邀请路径、客户端地址和会话标识。兼容工具的单次凭证经 `POST /v1/pair` 原子兑换独立的内存会话凭证。单次网络请求和操作保留错误处理及资源保护，连接没有应用设定的总时长或空闲期限。面向更高 Android 目标版本时需要重新核对[本地网络授权](https://developer.android.com/privacy-and-security/local-network-permission)。
+
+## 当前版本的验证路径
+
+构建、升级上游依赖、回滚和快速回归见 [Agent 维护手册](AI-UPGRADE.md)。四种入口与人工操作差异见[能力矩阵](AI-COVERAGE.md)。旧版双引擎对照只保留历史收据的离线分析工具。当前界面只有 Agent 和对话，比较时按构建和提交区分。
+
+### 本机 ChatGPT 接入范围
+
+按 [OpenAI 本地应用授权](https://developers.openai.com/siwc/token-sharing-open-source)、[模型及推理](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)和[预览限制](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)，继续由 Studio 校验 `chatgpt.tokens.use.direct`，读取当前账号的模型目录，只向 `/v1/responses` 提交 `store=false`、`stream=true` 和完整的 `input` 数组。使用账户提供的模型与思考强度。目录明确声明不支持工具的模型会被拒绝，缺少能力信息时最终以服务响应为准。付费或远程托管分发的适用性需另行确认。
+
+[Koog 的 LLMClient](https://docs.koog.ai/llm-providers/) 接收模型信息和消息，不能取得登录凭据、连接地址或授权。从 `StudioActionSchema` 生成的函数及原始 schema 放入 `studio` 命名空间。禁用托管 MCP、跨请求服务端会话和自动重发。只有成功收到 `response.completed` 才能按 `call_id` 交给 Koog 调用工具。密文续轮数据仅在该 Koog 会话内回传，不写入对话、日志或回执。工具执行仍受前台、授权、版本、预算和停止检查约束。
 
 ## 验证
 
@@ -349,12 +396,29 @@ adb -s emulator-5566 shell am instrument -w -e exercise editor dev.vklab.lab.tes
 python -X utf8 -B tools/test_operator_device.py
 # 实际空闲 190 秒，复用同一连接开始下一轮，模拟客户端异常退出
 python -X utf8 -B tools/test_operator_device.py --idle
+# 用 Codex app-server 的原生客户端直连这个无账号 AVD 的一次性 ADB 邀请。也支持专用 StudioMcp36。
+# 使用临时目录、临时 Codex 配置及短期 ADB 转发，验证工具发现、授权边界、OpenXR、状态和断开，不启动模型回合。
+python -X utf8 -B tools/test_operator_device.py --codex
 # 四家 API 提供方的离线契约和 Android 端到端合成测试，不需密钥
 adb -s emulator-5566 shell am instrument -w -e exercise providers dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
+# 在签出状态拦截浏览器跳转，核对监听关闭、草稿保留和再次取消。不会完成授权或调用真实模型。
+adb -s emulator-5566 shell am instrument -w -e exercise login-stop dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
 adb -s emulator-5566 shell am instrument -w -e exercise functions dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
+# 平台函数映射、受保护输入、存档筛选及人工导入版次和确认。
+adb -s emulator-5566 shell am instrument -w -e exercise boundaries dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
+# 使用无账号、无私人工程的测试 AVD。koog-mcp 仅测试外部 Kotlin 客户端。
+adb -s emulator-5566 shell am instrument -w -e exercise koog-mcp dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
+adb -s emulator-5566 shell am instrument -w -e exercise agent-permissions dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
+adb -s emulator-5566 shell am instrument -w -e exercise agent-flow dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
+adb -s emulator-5566 shell am instrument -w -e exercise agent-draft dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
+adb -s emulator-5566 shell am instrument -w -e exercise agent-run dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
 # 仅在专用模拟器已开启 Wi-Fi 时运行
 python -X utf8 -B tools/test_wifi_device.py
 adb -s emulator-5566 shell am instrument -w -e exercise mcp dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
+# mcp 已含同会话逆序响应和排他性检查。下面的附加测试还会等待真实的 120 秒超时。
+adb -s emulator-5566 shell am instrument -w -e exercise mcp-sdk dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
+# 核对新建、手动替换、同名工程、读取和控制授权，以及保留同一连接
+adb -s emulator-5566 shell am instrument -w -e exercise mcp-scope dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
 # 真实移除独立 Android 任务，并检查同一连接和主任务退出
 adb -s emulator-5566 shell am instrument -w -e exercise mcp-tasks dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
 # 可选慢测。亮屏退到桌面超过两分钟，保持事件流并检查恢复后的访问权限。

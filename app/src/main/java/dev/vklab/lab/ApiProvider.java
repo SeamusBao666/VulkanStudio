@@ -6,10 +6,9 @@ import java.util.*;
 import javax.net.ssl.HttpsURLConnection;
 import org.json.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
-import static dev.vklab.lab.Protocol.obj;
 
 /** One HTTPS POST per step. The server never receives a Studio address or an execution grant. */
-final class ApiProvider implements ModelProvider {
+final class ApiProvider implements AgentProvider {
     interface Open { HttpsURLConnection connection(URL url)throws IOException; }
     private final ApiVendor vendor;
     private final String owner;
@@ -17,7 +16,7 @@ final class ApiProvider implements ModelProvider {
     private final Open open;
     private volatile boolean closed;
     private volatile HttpsURLConnection active;
-    private String name="";
+    private volatile String name="";
     ApiProvider(ApiVendor vendor,Observer events){
         this(vendor,events,url->(HttpsURLConnection)url.openConnection());
     }
@@ -88,79 +87,10 @@ final class ApiProvider implements ModelProvider {
         var connection=active;
         if(connection!=null)new Thread(connection::disconnect,"Studio-Disconnect").start();
     }
+    @Override public boolean sessionActive(){return !closed&&owner.equals(vendor.profile());}
     private void check()throws IOException{
         if(closed||Thread.currentThread().isInterrupted())throw new InterruptedIOException();
         if(!owner.equals(vendor.profile()))throw new IOException("账号已切换，请重新提交");
-    }
-    // A single flat declaration fits the different schema dialects. StudioActions validates the
-    // required and allowed fields for the chosen action again, after the final event.
-    private static JSONObject parameters(String catalog)throws JSONException{
-        var actions=new JSONObject(catalog);
-        var names=new TreeSet<String>();
-        var fields=obj();
-        for(var it=actions.keys();it.hasNext();){
-            String name=it.next();names.add(name);
-            var props=actions.getJSONObject(name).getJSONObject("properties");
-            for(var keys=props.keys();keys.hasNext();){
-                String key=keys.next();
-                if(!key.equals("action"))fields.put(key,props.getJSONObject(key));
-            }
-        }
-        fields.put("action",obj("type","string","enum",new JSONArray(names)));
-        return obj("type","object","properties",fields,"required",new JSONArray().put("action"));
-    }
-    private JSONObject body(Request r,String model)throws JSONException{
-        boolean agent=r.tools()!=null;
-        var schema=agent?parameters(r.tools()):null;
-        String system=r.instructions()+(agent?"\n通过 studio_step 提交唯一的一步，参数即上述 JSON 对象。禁止并行调用，不要在工具外输出其他指令。":"");
-        String description="Submit exactly one Studio action. The device checks all arguments and permissions.";
-        String image=r.image(),data=image==null?null:image.substring(image.indexOf(',')+1);
-        var parts=new JSONArray();
-        switch(vendor){
-            case CLAUDE -> {
-                if(data!=null)parts.put(obj("type","image","source",obj("type","base64","media_type","image/png","data",data)));
-                parts.put(obj("type","text","text",r.input()));
-                var body=obj("model",model,"stream",true,"max_tokens",16384,"system",system,
-                    "messages",new JSONArray().put(obj("role","user","content",parts)));
-                if(!r.choice().effort().isEmpty())body.put("output_config",obj("effort",r.choice().effort()));
-                if(agent)body.put("tools",new JSONArray().put(obj("name","studio_step","description",description,"input_schema",schema)));
-                return body;
-            }
-            case GEMINI -> {
-                if(data!=null)parts.put(obj("inlineData",obj("mimeType","image/png","data",data)));
-                parts.put(obj("text",r.input()));
-                var body=obj("systemInstruction",obj("parts",new JSONArray().put(obj("text",system))),
-                    "contents",new JSONArray().put(obj("role","user","parts",parts)));
-                if(agent)body.put("tools",new JSONArray().put(obj("functionDeclarations",new JSONArray().put(
-                    obj("name","studio_step","description",description,"parameters",schema)))));
-                var config=new JSONObject();
-                if(!agent)config.put("responseMimeType","application/json");
-                if(!r.choice().effort().isEmpty())
-                    config.put("thinkingConfig",obj("thinkingLevel",r.choice().effort().toUpperCase(Locale.ROOT)));
-                if(config.length()>0)body.put("generationConfig",config);
-                return body;
-            }
-            case OPENAI,DEEPSEEK -> {
-                if(image!=null)parts.put(obj("type","image_url","image_url",obj("url",image)));
-                parts.put(obj("type","text","text",r.input()));
-                var body=obj("model",model,"stream",true,"stream_options",obj("include_usage",true),
-                    "messages",new JSONArray().put(obj("role","system","content",system))
-                    .put(obj("role","user","content",image==null?r.input():parts)));
-                String effort=r.choice().effort();
-                if(vendor==ApiVendor.OPENAI){
-                    body.put("store",false);
-                    if(!effort.isEmpty())body.put("reasoning_effort",effort);
-                    if(agent)body.put("parallel_tool_calls",false).put("tool_choice","required");
-                }else if(effort.equals("none"))body.put("thinking",obj("type","disabled"));
-                else if(!effort.isEmpty())
-                    body.put("thinking",obj("type","enabled")).put("reasoning_effort",effort);
-                if(agent)body.put("tools",new JSONArray().put(obj("type","function","function",
-                    obj("name","studio_step","description",description,"parameters",schema))));
-                else body.put("response_format",obj("type","json_object"));
-                return body;
-            }
-        }
-        throw new AssertionError();
     }
     private Failure http(int status){
         String why=switch(status){
@@ -174,22 +104,99 @@ final class ApiProvider implements ModelProvider {
         return new Failure(vendor.title+" HTTP "+status+" · "+why,
             status==429||status==402?Reason.QUOTA:Reason.OTHER);
     }
-    public String complete(Request request)throws Exception{
-        final String model,key;
-        final ApiCatalog.Entry entry;
+    private String resolve(Selection choice,boolean image,boolean tools)throws IOException{
         synchronized(vendor){
             check();
-            model=vendor.resolve(request.choice());
-            entry=vendor.entry(model);
-            key=vendor.credential();
+            String model=vendor.resolve(choice);
+            var entry=vendor.entry(model);
+            if(image&&!Boolean.TRUE.equals(entry.image()))
+                throw new Failure("该模型仅支持文字，请取消图片或切换模型",Reason.NO_VISION);
+            if(tools&&Boolean.FALSE.equals(entry.tools()))
+                throw new Failure("该模型不支持工具调用，请切换到对话或选择其他模型",Reason.OTHER);
+            name=vendor.title+" · "+model;
+            return model;
         }
-        if(request.image()!=null&&Boolean.FALSE.equals(entry.image()))
-            throw new Failure("该模型仅支持文字，请取消图片或切换模型",Reason.NO_VISION);
-        if(request.tools()!=null&&Boolean.FALSE.equals(entry.tools()))
-            throw new Failure("该模型不支持工具调用，请切换到对话或选择其他模型",Reason.OTHER);
-        name=vendor.title+" · "+model;
-        check();
-        byte[] payload=body(request,model).toString().getBytes(UTF_8);
+    }
+    @Override public long contextTokens(Selection choice)throws IOException{
+        return vendor.agentSpec(resolve(choice,false,false),choice.effort()).contextTokens();
+    }
+    public String complete(Request request)throws Exception{
+        var choice=request.choice();
+        var images=request.images();
+        var model=vendor.agentSpec(resolve(choice,!images.isEmpty(),false),choice.effort());
+        final Failure[] error={null};
+        try(var driver=AgentDriver.open()){
+            return driver.chat(new AgentDriver.Transport(){
+                public void post(String body,java.util.function.Consumer<String> sink)throws Exception{
+                    try{send(choice,body,sink,(n,i)->{},false);}
+                    catch(Failure failure){error[0]=failure;throw failure;}
+                }
+                public void text(String delta){events.output(delta.length());events.delta(delta);}
+            },model,request.instructions(),request.input(),images);
+        }catch(Exception failure){
+            if(error[0]!=null)throw error[0];
+            throw new Failure(vendor.title+" 对话未完成，请检查模型和网络后重试",Reason.INTERRUPTED);
+        }
+    }
+
+    @Override public AgentDriver.Model agentSpec(Selection choice,boolean image)throws IOException{
+        return vendor.agentSpec(resolve(choice,image,true),choice.effort());
+    }
+    void stream(Selection choice,String body,java.util.function.Consumer<String> sink)throws Exception{
+        stream(choice,body,sink,(length,image)->{});
+    }
+    @Override public void stream(Selection choice,String body,java.util.function.Consumer<String> sink,Admission admission)throws Exception{
+        send(choice,body,sink,admission,true);
+    }
+    // Koog serializes messages. Only the selected app account decides the model,
+    // destination and credentials. Never follow a remote attachment or redirect.
+    private void send(Selection choice,String body,java.util.function.Consumer<String> sink,
+                      Admission admission,boolean agent)throws Exception{
+        JSONObject request=new JSONObject(body);
+        boolean google=vendor==ApiVendor.GEMINI;
+        if(!agent&&request.has("tools"))throw new Failure("对话不能执行工具",Reason.OTHER);
+        long images=0;
+        int imageCount=0;
+        JSONArray messages=request.getJSONArray(google?"contents":"messages");
+        for(int i=0;i<messages.length();i++){
+            JSONArray parts=messages.getJSONObject(i).optJSONArray(google?"parts":"content");
+            if(parts==null)continue;
+            for(int n=0;n<parts.length();n++){
+                var item=parts.getJSONObject(n);
+                if(item.has("fileData"))throw invalidImage();
+                if("image_url".equals(item.optString("type"))){
+                    String url=item.getJSONObject("image_url").getString("url");
+                    if(!url.startsWith("data:image/png;base64,"))throw invalidImage();
+                    images+=url.length();imageCount++;
+                }else if("image".equals(item.optString("type"))||item.has("inlineData")){
+                    var data=item.getJSONObject(google?"inlineData":"source");
+                    if(!"image/png".equals(data.opt(google?"mimeType":"media_type"))||
+                            !google&&!"base64".equals(data.opt("type")))throw invalidImage();
+                    int length=data.getString("data").length();
+                    if(vendor==ApiVendor.CLAUDE&&length>10_000_000)
+                        throw new Failure("单张图片编码超过 Claude 的 10 MB 限制，未发送",Reason.OTHER);
+                    images+=length;imageCount++;
+                }
+            }
+        }
+        String model=resolve(choice,images>0,agent);
+        if(!google&&(!model.equals(request.opt("model"))||!Boolean.TRUE.equals(request.opt("stream")))||
+                vendor==ApiVendor.OPENAI&&!Boolean.FALSE.equals(request.opt("store")))
+            throw new Failure("请求与所选模型或隐私设置不匹配",Reason.OTHER);
+        if(imageCount>vendor.imageLimit(model))
+            throw new Failure("图片数量超过 "+model+" 的单次请求上限，未发送",Reason.OTHER);
+        byte[] bytes=ModelProvider.utf8(body,vendor.bodyLimit());
+        admission.before(body.length()-images,images>0);
+        post(model,bytes,(input,type)->{
+            new ApiReply(vendor,events).forward(input,type,this::check,sink);
+            return null;
+        });
+    }
+    private Failure invalidImage(){return new Failure("仅支持本地 PNG 图片",Reason.OTHER);}
+    private interface Decoder {String read(InputStream input,String type)throws Exception;}
+    private String post(String model,byte[] payload,Decoder decoder)throws Exception{
+        final String key;
+        synchronized(vendor){check();key=vendor.credential();}
         HttpsURLConnection connection=null;
         try{
             events.beforePost();check();
@@ -214,7 +221,7 @@ final class ApiProvider implements ModelProvider {
             if(status!=200)throw http(status);
             check();events.stage(Stage.HEADERS);
             try(InputStream in=connection.getInputStream()){
-                String result=new ApiReply(vendor,events,request.tools()!=null).read(in,connection.getContentType(),this::check);
+                String result=decoder.read(in,connection.getContentType());
                 check();
                 return result;
             }

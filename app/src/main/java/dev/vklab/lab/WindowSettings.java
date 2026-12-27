@@ -24,6 +24,31 @@ record WindowSettings(int orientation,int display,boolean avoidCutout,boolean ke
     static final String ASSET="studio-window.json";
     private static final List<String> DIRECTIONS=List.of("system","sensor","landscape","portrait","locked");
     private static final List<String> MODES=List.of("normal","edge","immersive");
+    private static final List<String> FLAGS=List.of("true","false");
+    static final List<String> FIELDS=List.of("orientation","display","avoidCutout","keepScreenOn");
+    static List<String> options(String field){
+        return switch(field){
+            case "orientation" -> DIRECTIONS;
+            case "display" -> MODES;
+            case "avoidCutout","keepScreenOn" -> FLAGS;
+            default -> List.of();
+        };
+    }
+    static final List<String> VALUES=FIELDS.stream().flatMap(k->options(k).stream()).distinct()
+        .collect(java.util.stream.Collectors.toUnmodifiableList());
+    // Only compare and replace the requested project default. A simultaneous
+    // edit to another field survives, and a stale request cannot reset this one.
+    WindowSettings replace(String field,String expected,String value)throws IOException{
+        if(!options(field).contains(value))throw new IOException("无效的窗口设置");
+        var current=json();
+        if(!expected.equals(current.optString(field)))
+            throw new IOException("窗口设置已变化，请读取最新 state.windowDefaults");
+        try{
+            if(current.opt(field) instanceof Boolean)current.put(field,Boolean.parseBoolean(value));
+            else current.put(field,value);
+        }catch(JSONException impossible){throw new AssertionError(impossible);}
+        return decode(current);
+    }
     private static final int[] ANDROID={ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED,
         ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR,ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
         ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT,ActivityInfo.SCREEN_ORIENTATION_LOCKED};

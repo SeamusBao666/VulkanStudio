@@ -1,0 +1,76 @@
+# Studio 动作目录
+
+由 `tools/test_agent.py` 从内置原生工具、外部 MCP 的统一描述和 Android 静态索引生成。业务流程、手动分享导入、本人确认与测试范围见 [四入口验收](AI-COVERAGE.md)。
+
+内置 65 项，外部 56 项。平台 12 个函数映射到 16 种动作。手动导入仅交换文件或文本，不接受在线动作。
+
+参数名带 `?` 表示可选，省略通用的可选 `message`。“无参数”表示不需要额外字段，“—”表示该入口未声明此语义操作。若外部与内置同名但枚举不同，外部以 `inspect(schema)` 为准。外部可直接调用每项动作，也兼容 `operate`。直接 `stop_run` 对应业务动作 `stop`，独立的 `stop` 同时可中断任务。App Functions 的 `ui` 按该行的动作名填写 `action`。实际可用性仍须检查授权、工作区、设备、请求状态和参数。
+
+| 动作 | 用途 | 内置参数 | 外部参数 | App Functions | 调度 |
+|---|---|---|---|---|---|
+| `apk_status` | 核对 APK 配置 | 无参数 | 无参数 | — | 只读串行 |
+| `ask_user` | 提问 | `message ?option1 ?option2 ?option3` | — | — | 独占 |
+| `audio` | 试听音频 | `target ?path ?value` | `target ?path ?value` | — | 独占 |
+| `build` | 仅编译 | `?rebuild` | `?rebuild` | `build` `?rebuild` | 独占 |
+| `capabilities` | 查询设备 | `?offset ?target` | `?offset ?target` | — | 独占 |
+| `clear` | 清空日志 | 无参数 | 无参数 | — | 独占 |
+| `delete_saved` | 删除存档 | `name` | — | — | 独占 |
+| `diff` | 检查修改 | `?offset ?path` | `?offset ?path` | — | 只读串行 |
+| `discard` | 丢弃草稿 | 无参数 | — | — | 独占 |
+| `done` | 提交结果 | `message` | `message` | — | 独占 |
+| `edit` | 替换 | `old path text ?capture ?then` | `old path text` | `edit` `old path text` | 独占 |
+| `execution_status` | 构建与运行结果 | 无参数 | 无参数 | `status` 无参数 | 只读串行 |
+| `find` | 查找 | `text ?offset ?path` | `text ?offset ?path` | — | 只读串行 |
+| `fps` | 调整帧率 | `value` | `value` | — | 独占 |
+| `frame` | 查看视口 | 无参数 | — | — | 只读串行 |
+| `handoff` | 打开操作界面 | `target ?format ?path` | `target ?path` | — | 独占 |
+| `help` | 查看开发规范 | 无参数 | 无参数 | — | 只读串行 |
+| `image` | 查看图片 | `path` | `path` | — | 只读串行 |
+| `input` | 查看输入 | 无参数 | — | — | 只读串行 |
+| `list` | 列出文件 | `?offset` | `?offset` | `listFiles` `?offset` | 只读串行 |
+| `log` | 查看输出 | `?limit ?offset` | `?limit ?offset` | `diagnostics` `?offset` | 只读串行 |
+| `mkdir` | 创建目录 | `path` | `path` | — | 独占 |
+| `move` | 移动 | `path to` | `path to` | — | 独占 |
+| `new` | 新建 | `name` | `name` | — | 独占 |
+| `open` | 打开存档 | `name` | `name` | — | 独占 |
+| `output_image` | 查看本次输出图片 | `path runId` | `path runId` | — | 独占 |
+| `output_list` | 列出本次输出 | `runId ?offset ?path` | `runId ?offset ?path` | — | 独占 |
+| `overwrite` | 更新存档 | 无参数 | — | — | 独占 |
+| `pause` | 暂停 | 无参数 | 无参数 | — | 独占 |
+| `play` | 启动 | `?rebuild` | `?rebuild` | — | 独占 |
+| `projects` | 查看存档 | `?offset ?text` | `?offset ?text` | — | 只读串行 |
+| `read` | 读取 | `path ?limit ?line ?offset` | `path ?limit ?line ?offset` | `readFile` `path ?offset` | 独占 |
+| `recall` | 查找历史 | `?offset ?text` | — | — | 只读串行 |
+| `redo` | 重做 | 无参数 | — | — | 独占 |
+| `remove` | 移除草稿文件 | `path` | `path` | — | 独占 |
+| `restore` | 恢复工程 | 无参数 | — | — | 独占 |
+| `resume` | 继续 | 无参数 | 无参数 | — | 独占 |
+| `run` | 编译试跑 | `?capture ?durationMs ?endX ?endX2 ?endY ?endY2 ?keep ?rebuild ?waitMs ?x ?x2 ?y ?y2` | `?rebuild` | `run` `?rebuild` | 独占 |
+| `sample` | 打开示例 | `sample ?name` | `sample ?name` | — | 独占 |
+| `samples` | 查看示例 | 无参数 | 无参数 | — | 只读串行 |
+| `save` | 另存 | `?name` | `?name` | — | 独占 |
+| `sdk_list` | 列出 SDK 头文件 | `?offset ?path` | `?offset ?path` | — | 只读串行 |
+| `sdk_read` | 读取 SDK 头文件 | `path ?limit ?line ?offset` | `path ?limit ?line ?offset` | — | 只读并发 ×2 |
+| `sdk_search` | 搜索 SDK 声明 | `text ?offset ?path` | `text ?offset ?path` | — | 只读并发 ×2 |
+| `select` | 定位 | `path ?line` | `path ?line` | — | 独占 |
+| `selection` | 读取选区 | 无参数 | 无参数 | — | 只读串行 |
+| `skill_list` | 查询 Skill | `?offset` | `?offset` | `listSkills` `?offset` | 独占 |
+| `skill_read` | 读取 Skill | `name ?offset ?path` | `name ?offset ?path` | `readSkill` `name ?offset ?path` | 独占 |
+| `stat` | 查看文件信息 | `path` | `path` | — | 只读串行 |
+| `state` | 查看状态 | 无参数 | 无参数 | `state` 无参数 | 只读串行 |
+| `stdin` | 设置输入 | `text` | `text` | — | 独占 |
+| `stop` | 停止 | 无参数 | 无参数 | — | 独占 |
+| `tag` | 管理标签 | `target ?name ?sample ?text ?to` | `target ?name ?sample ?text` | — | 独占 |
+| `tap` | 预览交互 | `x y ?durationMs ?endX ?endX2 ?endY ?endY2 ?x2 ?y2` | `x y ?durationMs ?endX ?endX2 ?endY ?endY2 ?x2 ?y2` | `tap` `x y ?durationMs ?endX ?endX2 ?endY ?endY2 ?x2 ?y2` | 独占 |
+| `tools` | 查看操作 | 无参数 | 无参数 | — | 只读串行 |
+| `tree` | 整理文件树 | `target` | `target` | — | 独占 |
+| `ui_click` | 点击 | `target` | `target` | `ui` `target` | 独占 |
+| `ui_input` | 填写 | `target text` | `target text` | `ui` `target text` | 独占 |
+| `ui_list` | 查看界面 | 无参数 | 无参数 | `ui` 无参数 | 独占 |
+| `ui_long` | 长按 | `target` | `target` | `ui` `target` | 独占 |
+| `ui_scroll` | 滚动 | `target value` | `target value` | `ui` `target value` | 独占 |
+| `undo` | 撤销 | 无参数 | — | — | 独占 |
+| `view` | 切换视图 | `target` | `target` | — | 独占 |
+| `vr` | 切换 VR | — | 无参数 | — | 独占 |
+| `window` | 修改窗口默认值 | `old target text` | `old target text` | — | 独占 |
+| `write` | 写入 | `path text ?capture ?then` | `path text` | — | 独占 |

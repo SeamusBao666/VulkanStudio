@@ -1,0 +1,91 @@
+# 维护内置 Agent
+
+## 先确定修改位置
+
+内置 Agent 只有一个驱动。Studio 负责业务、权限和手机交互，Koog 负责会话、提示历史、策略运行、原生工具调用及事件。添加业务能力时先改 `StudioActionSchema` 和共用执行器，声明适用渠道、副作用、校验和并发。随后运行 [入口对照测试](AI-COVERAGE.md#验证证据)。无须改 Koog、逐家写工具列表或为 MCP 写第二个业务函数。
+
+| 位置 | 只处理这些职责 |
+|---|---|
+| `app/src/main/java/dev/vklab/lab/AgentDriver.java` | Java 接口。应用类加载器的 `ServiceLoader` 必须恰好找到一个实现。Agent 使用限本任务的 Host。Chat 只取得 Transport，没有 Actions。对外不可指定加载类或服务地址。 |
+| `StudioOperator.Session`、`TaskActions`、`StudioActions`、`EditGuard`、`TaskBudget` | 授权、范围、前台、取消、修改保护、显式预算和执行。工具调用直到落地仍复核。Java 业务层不依赖 Koog 类型。 |
+| `studio-agent/src/main/kotlin/dev/vklab/lab/agent/` | 所有产品代码对 Koog API 的依赖。`KoogDriver.kt` 选择一个已授权连接和一个 executor。`StudioAgent.kt` 把同一份声明转为原生工具，组合会话节点和事件。其余三个文件处理消息格式差异。 |
+| `ApiProvider`、`ChatGptProvider`、`ChatGptResponses`、`StudioAi` | 模型目录和能力、原有认证及固定端点、传输生命周期、用量、Chat 的输入和回复。已授权的 ChatGPT 套餐连接与 OpenAI API 分离。没有密钥转交、自动改用付费 API 或旧 Agent 回退。 |
+| `McpServer`、`StudioFunctions`、`AiPackage` 和 `Project.incoming` | 外部由客户端管理自己的 Agent。App Functions 保留 Android 调用者权限。手工分享使用选定快照和本机审核，不发模型请求。修改 Koog 不应改变三条入口的权限。 |
+
+## 升级依赖
+
+1. 在独立分支记录当前提交、已签 APK 的包名、版本和公开证书指纹。先用现有基线跑下面短测，可将结果与候选版本对照。
+2. 查 [上游发行说明](https://github.com/JetBrains/koog/releases)、[客户端接口](https://docs.koog.ai/llm-providers/) 和 [Maven Central 稳定产物](https://repo.maven.apache.org/maven2/ai/koog/agents-core/1.5.0/)。只在 `studio-agent/build.gradle` 调整 `koogVersion`，本轮为 1.5.0。五个模块同步升级。禁止静默跟随动态或预览版。
+3. `./gradlew :studio-agent:dependencies --configuration runtimeClasspath` 检查实际解析的版本，尤其是 Kotlin、序列化与 Ktor。基线 Gradle 8.13、AGP 8.13.0、JDK 17、Kotlin 2.4.21、Ktor BOM 3.6.1。必要时单独提交兼容修改。Kotlin MCP SDK 0.17.0 仅用于客户端测试，不能混入内置 Agent。
+4. 依次检查下表。升级时先尝试删除已经由上游覆盖的适配。每删一处先验证当年需要它的场景。不要复制 Koog 源码、另维护规划器或通过另一套工具表适配。
+5. 对照 DEX、ServiceLoader 和两个 ABI，执行设备验收。升级和无关业务改动分开提交。确认成功前保留原包和源码。
+
+### 1.5.0 的适配和退出条件
+
+| 接触点 | 原因 | 何时可删 |
+|---|---|---|
+| `StudioAgent.studioRun` | 使用 `AIAgent.createSession`、`strategy`、`ToolRegistry`、`nodeExecuteTools` 和 `EventHandler`。内置统一并行开关不能同时表达两项 SDK 查询并发和其余操作串行。补充消息到达后要丢弃尚未执行的旧批次，并拦截重复或缺失的工具 ID。 | 上游策略可根据工具声明选择并发、在落地前接收补充并保持工具调用与结果成对后，用预置策略通过并发、停止、追问和重放测试。Studio 执行器仍做最终互斥。 |
+| `nodeLLMCompressHistory` | 1.5.0 的历史压缩预设在压缩后可能丢掉最新一组结果。目前把上游压缩节点的输出送入下一轮，使用 `WholeHistory`，阈值来自所选模型窗口和 token 用量。节点上限显式设为 `Int.MAX_VALUE`，避免默认 50 个节点提前终止，费用风险见[任务边界](AI-LIMITS.md)。 | 预置策略压缩后工具 ID、结果和下一轮提示一致，且提供适合现有预算语义的开关。必须保留显式的用户预算。 |
+| `Tool.encodeResultToParts` | 结果保留请求 ID。图片按工具名和 ID 附在普通结果之后的 user 消息中，兼容只接受用户图片的连接。用户补充单独排序。 | 各客户端原生支持工具图并通过两张不同图片、逆序响应、非视觉模型、本机显示和取消用例后简化。 |
+| `StudioChatClient.kt`、`KoogDriver.kt` | OpenAI 兼容和 Anthropic 使用上游客户端。保留 Studio schema 条件约束、选中强度、输出上限与流终止检查。DeepSeek 连续工具的 `reasoning_content` 仅在任务内按协议回传，不交给界面、日志和持久历史。 | 上游直接保留完整约束、思考设置、流式多工具和中断语义，断流测试证明不会执行半条指令。应用始终控制实际账号和网络连接。 |
+| `GeminiClient.kt` | 该版本 Google 客户端仍为预览，流式调用未保留所需的 `thoughtSignature`。目前只处理 GenerateContent 消息和不带 ID 的工具调用，复用 Koog `LLMClient`。 | 稳定 Google 客户端在合成的有签名、无 ID、多工具、图片、用量和取消用例全部通过，并可沿用当前认证。 |
+| `StudioResponsesClient.kt` | 套餐登录沿用用户选择的 Studio 授权和 Responses 通道。保留 `studio` 命名空间、工具 ID、必要的不透明延续字段和完成事件。 | 官方支持的等价绑定满足现有登录范围，并通过 `ChatGptDriverChecks` 和本人登录的设备冒烟。不能用 API Key 机制替换订阅。 |
+
+## 升级短测
+
+按 [构建说明](../CONTRIBUTING.md#build-and-checks) 准备工具链、JDK 17、SDK 36、Android 36 SDK Sources（离线 Responses 测试）、NDK 27.2.12479018、CMake 3.22.1 和 Python。下面以 Linux 为例，将路径替换为本机依赖。测试使用合成响应，无需模型账号。
+
+~~~sh
+./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :studio-agent:clientClasspath
+export STUDIO_TEST_JARS="/path/json-20250517.jar:/path/gson-2.11.0.jar"
+export STUDIO_TEST_KOOG=1
+python3 -B tools/test_agent.py -v JVMTests.test_platform_projection JVMTests.test_action_contract \
+  JVMTests.test_task_koog JVMTests.test_provider_contract JVMTests.test_chatgpt_koog \
+  JVMTests.test_shared_limits_and_edits
+python3 -B tools/test_chatgpt_responses.py
+~~~
+
+检查每项都是 `ok`，不要把缺依赖的 `skipped` 计为通过。完整互通检查先安装 Python 的 `mcp` 和 `jsonschema`，准备支持 app-server 的 Codex，再运行 `STUDIO_TEST_CODEX=1 python3 -B tools/test_agent.py -v`。Codex 检查用隔离的空配置，仅连接本机桥接，不调用模型。检查发现列表、授权前后差异、工具参数、读写互斥、同值不同类型 ID、取消和旧 `inspect/operate`。
+
+宿主 UI 使用 Linux x86_64，Gradle 保持 JDK 17，单独给 Robolectric 测试进程 JDK 21。需要的 JAR 可在线解析或用 `-PstudioTestAndroid=/path/to/cache` 指定本地 Robolectric Android 16 缓存目录。省略 `--tests` 可执行全部宿主 UI 场景。下方先测试默认包，再加 `-PagentPreview` 验证独立并装包。两个变体都要从实际入口核对包名、标签和调试开关。
+
+~~~sh
+./gradlew -I tools/host-ui/test.gradle \
+  -PstudioTestJavaHome=/path/to/jdk21 -PstudioTestNdk="$ANDROID_HOME/ndk/27.2.12479018" \
+  :app:testDebugUnitTest --tests '*ComposerFlow.scope*' --tests '*ComposerFlow.toolCardsBeforeNextAnswer' \
+  --tests '*ComposerFlow.chatPatchAndFollowUp' --tests '*ComposerFlow.agentBuildFromComposer' \
+  --tests '*PlatformFlow.*'
+~~~
+
+核对 `app/build/host-evidence/` 中对应场景生成的截图和 ELF 检查记录。宿主机用真实 NDK 编译 Android 目标，不在宿主执行 Android 程序。平台服务的合成调用包无法证明系统授权。常规包的专用设备命令见[操作指南](AI-OPERATOR.md#验证)。禁止对本人使用中的工程或账号运行自动化设备测试。
+
+## 设备验收
+
+1. 安装测试包，确认图标、包名和原版分离。新包须自行配置账号。在一次性控制台工程写入以下内容，先由本人保存。
+
+~~~cpp
+#include <cstdio>
+int main() {
+    int value = 17;
+    std::printf("AGENT-%d\n", value);
+    return 0;
+}
+~~~
+
+2. 在「内置 AI → OpenAI」选择 ChatGPT，使用系统浏览器本人登录，选择 Agent、可用模型和强度。要求“先读 main.cpp，只把 17 改成 42，读回，保存并运行。报告实际输出、退出码和用量”。核对回执为 Agent 与 ChatGPT 和所选模型，检查差异、重开已保存工程、控制台 `AGENT-42` 和退出码 0。编译完成、口头答复或返回值 42 都不能代替输出。对有授权和额度的其他账户重复同一任务，记录实际模型、强度、次数、耗时、可见 token 及结果。不同供应商不作同模型基准。
+3. 手动模式拒绝一次试跑，再由本人切到自动审批，确认原范围内只需主动点发送。切账号、同名重载、扩大范围均重新核对。工具不能切审批或登录。补充指令、回答追问、Home 再返回、停止后迟到的结果不得覆盖新操作。
+4. 在有视觉能力的模型选择两张易区分的图，追问再附图。工具返回时点开图片，核对来源、调用和运行记录。拒绝一次输出访问，再允许当前任务自己的试跑。非视觉模型应明确提示。Chat 同样测试多图、取消、继续修改、过期补丁和完整工程另存。用实际接收应用核对多图分享，接收方不支持时另存 ZIP。
+5. 用真实 MCP 客户端从配对到授权读写和状态查询，再撤权。Android 16 专用环境核对序列号后用 `adb -s "$SERIAL" shell cmd app_function help` 判断平台工具能力。按系统支持情况检查注册，另用有平台权限的独立应用在用户授权下调用 `dev.vklab.lab.StudioFunctions#state` 和草稿编辑、构建、状态。应用自调用、第三方调用和系统助手语音三项分别记录。
+
+## 签名与回滚
+
+`-PagentPreview` 使用独立 ID `dev.vklab.lab.agent.preview`。构建任务沿用 debug 变体名称，预览包关闭调试和备份。Gradle 本机自动签名不能证明能覆盖已交付的包。发布测试包前，用拥有者保管的同一测试证书对已对齐的 APK 签名。测试签名不能用作正式版签名。运行以下两项分别检查并排安装和将来的同包升级。更新名称时同步核对验证脚本中预期的标签。
+
+~~~sh
+python3 -B tools/verify_agent_preview.py "$CANDIDATE" --alongside "$V4_APK"
+python3 -B tools/verify_agent_preview.py "$NEXT" --upgrade-from "$CANDIDATE"
+~~~
+
+测试签名由项目所有者在受控密钥库保管。使用独立的密码管理服务和加密备份。签名前后核对公开证书指纹，验证备份恢复和同包升级。仓库、日志及源码包不得包含私钥、口令或个人配置。签名不可恢复时保留旧包及数据，不能用不同证书原位覆盖。
+
+回滚时从最后通过的提交开新分支，或只撤回升级提交，重跑短测。需替换已安装的新版时使用相同包名、相同签名并递增 versionCode。不要降级、清除数据或卸载。旧 Agent 只能从历史提交找回。第 4 版独立包保留自己的数据和登录状态，不会从第 5 版继承任何授权。

@@ -4,6 +4,9 @@ apply plugin: 'com.android.application'
 def previewPlay = project.hasProperty('playPreview')
 def storePlay = project.hasProperty('playStore')
 def play = previewPlay || storePlay
+def agentPreview = project.hasProperty('agentPreview')
+if (agentPreview && (play || project.hasProperty('spatialPreview')))
+    throw new GradleException('Use -PagentPreview without Play or Spatial preview flags')
 if (play && project.hasProperty('spatialPreview')) throw new GradleException('Play builds must use dev.vklab.lab')
 if (play) layout.buildDirectory.set(file(storePlay ? 'build/store' : 'build/play'))
 def playOrigin = storePlay ? project.findProperty('playOrigin') : ''
@@ -34,6 +37,10 @@ configurations { openxrSdk }
 def xrLoader = project.hasProperty("openxrAar") ? files(project.property("openxrAar")) :
     'org.khronos.openxr:openxr_loader_for_android:1.1.65@aar'
 dependencies {
+    // Studio depends on the Java port at compile time. All distributions use
+    // the same implementation. Test probes never enter the main APK.
+    runtimeOnly project(':studio-agent')
+    androidTestRuntimeOnly project(path: ':studio-agent', configuration: 'androidProbes')
     implementation 'com.android.tools.build:apksig:8.13.0'
     implementation 'org.yaml:snakeyaml:2.7'
     implementation xrLoader
@@ -89,6 +96,15 @@ android {
     externalNativeBuild {
         cmake { path file('src/main/cpp/CMakeLists.txt'); version '3.22.1' }
     }
+    if (agentPreview) {
+        buildTypes.debug {
+            applicationIdSuffix '.agent.preview'
+            versionNameSuffix '-agent.5'
+            manifestPlaceholders.studioLabel = 'Vulkan Studio Agent 5'
+            debuggable false
+            jniDebuggable false
+        }
+    }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
@@ -111,6 +127,15 @@ android {
     sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/lessons'))
     sourceSets.androidTest.assets.srcDir(rootProject.file('samples/spatial'))
     sourceSets.androidTest.assets.srcDir(rootProject.file('samples/runtime'))
+}
+
+// Only the separate preview package advances. Keep all normal versions unchanged.
+if (agentPreview) {
+    androidComponents {
+        onVariants(selector().withBuildType('debug')) { variant ->
+            variant.outputs.each { output -> output.versionCode.set(60) }
+        }
+    }
 }
 
 if (spatialEnabled) {

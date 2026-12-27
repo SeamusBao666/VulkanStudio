@@ -71,6 +71,8 @@ final class LibraryOrder {
 
     private static final Pattern SAVE=Pattern.compile("saved-[a-f0-9]{64}\\.json");
     private record Save(String name,long modified){}
+    static String searchKey(String name,String labels){return (name+" "+labels).toLowerCase(Locale.ROOT);}
+    static String query(String text){return text.strip().toLowerCase(Locale.ROOT);}
     static List<String> projectFiles(Context context){
         File[] files=context.getFilesDir().listFiles(f->SAVE.matcher(f.getName()).matches());
         if(files==null)return List.of();

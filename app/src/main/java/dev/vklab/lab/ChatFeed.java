@@ -18,6 +18,8 @@ final class ChatFeed {
     private TextView partial,undo,resume,hint,inspect,run,create;
     private final EditText composer;
     private LinearLayout options;
+    private record ToolRow(TextView view,String label){}
+    private final java.util.Map<String,ToolRow> tools=new java.util.HashMap<>();
     private boolean follow=true;
 
     ChatFeed(StudioActivity a,StudioUi ui,ScrollView scroll,EditText input,ReplySpeech speech){
@@ -126,6 +128,7 @@ final class ChatFeed {
     void beforeAnswer(AiRequestService.Transcript transcript){
         history(transcript.previous());
         if(!transcript.prompt().isEmpty())user(transcript.prompt());
+        transcript.images().forEach(image->image(null,image,true));
         // The result viewer scrolls to the start of the answer, including for long replies.
         follow=false;
     }
@@ -169,6 +172,50 @@ final class ChatFeed {
         TextView item=text("·   "+value,13,MUTED);
         ui.pad(item,3,4,3,4);
         live.addView(item,ui.params(ui.match,ui.wrap));
+    }
+    // Only this open feed retains local thumbnails. A failed or superseded
+    // model delivery is distinct from the user being able to inspect a frame.
+    private record Card(LinearLayout row,long cost){}
+    private final java.util.ArrayDeque<Card> cards=new java.util.ArrayDeque<>();
+    private long retained;
+    void image(String id,AiImage image,boolean sent){
+        while(!cards.isEmpty()&&retained+image.cost()>AiImage.BUDGET){
+            var old=cards.removeFirst();
+            retained-=old.cost();
+            old.row().removeAllViews();
+            old.row().addView(text(a.getString(R.string.ai_image_released),12,MUTED));
+        }
+        var row=ui.box(true,BG);
+        row.setTag(id);
+        row.setBackground(ui.round(BG,10));
+        ui.pad(row,10,6,10,6);
+        row.addView(image.thumb(a),ui.params(ui.match,120));
+        var source=text(image.caption()+(sent?"":" · "+a.getString(R.string.ai_preview_local)),12,sent?MUTED:LILAC);
+        source.setOnClickListener(v->image.inspect(a));
+        row.addView(source,ui.params(ui.match,ui.wrap));
+        var params=ui.params(ui.match,ui.wrap);
+        params.bottomMargin=ui.dp(6);
+        live.addView(row,params);
+        cards.add(new Card(row,image.cost()));
+        retained+=image.cost();
+        bottom();
+    }
+    void tool(String id,String label,AgentDriver.Phase phase){
+        if(id==null)return;
+        if(phase==AgentDriver.Phase.STARTED){
+            TextView line=text(a.getString(R.string.ai_tool_status,label,a.getString(R.string.ui_running_status)),13,MUTED);
+            tools.put(id,new ToolRow(line,label));
+            ui.pad(line,3,4,3,4);
+            live.addView(line,ui.params(ui.match,ui.wrap));
+            bottom();
+        }else{
+            ToolRow row=tools.remove(id);
+            if(row==null)return;
+            boolean failed=phase==AgentDriver.Phase.FAILED;
+            row.view().setText(a.getString(R.string.ai_tool_status,row.label(),
+                a.getString(failed?R.string.ai_tool_failed:R.string.ui_completed)));
+            if(failed)row.view().setTextColor(RED);
+        }
     }
     void partial(String value){
         if(value.isEmpty()){
@@ -234,6 +281,9 @@ final class ChatFeed {
         if(recovery.getChildCount()>0)group.addView(recovery,ui.params(ui.match,ui.wrap));
     }
     void finish(String value,boolean ok,String replyText){
+        for(var row:tools.values())row.view().setText(a.getString(R.string.ai_tool_status,row.label(),
+            a.getString(ok?R.string.ui_finished:R.string.ui_stopped)));
+        tools.clear();
         clearOptions();
         partial("");
         TextView line=bubble(live,value,false);

@@ -17,6 +17,7 @@ import java.security.SecureRandom;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Pattern;
 
 import static java.nio.charset.StandardCharsets.US_ASCII;
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -34,7 +35,13 @@ public final class LocalBridge implements AutoCloseable {
     public interface Reply {
         boolean active();
         default void observe(java.util.function.Consumer<Boolean> done){}
+        /** Independent of the traffic observer. A timed-out request must release its own work only. */
+        default void onCancel(Runnable cancel){}
         void json(JSONObject result);
+        // Project and output previews are already downsampled and encoded off the UI thread.
+        default void previewPng(JSONObject result,byte[] png){error("无法传送图片");}
+        // A task preview remains owned by Studio (including its last-run frame).
+        default void preview(JSONObject result,Bitmap borrowed){error("无法传送图片");}
         /** Transfers ownership. Don't reuse the bitmap after calling this. */
         void png(Bitmap bitmap);
         void error(String message);
@@ -209,6 +216,7 @@ public final class LocalBridge implements AutoCloseable {
         private synchronized boolean revoke(){
             if(!live())return false;
             revoked=true;
+            if(mcp!=null)mcp.close();
             sessionId=null;
             if(credential!=null)Arrays.fill(credential,(byte)0);
             credential=null;
@@ -223,7 +231,7 @@ public final class LocalBridge implements AutoCloseable {
         // owns this event stream can end it by closing the stream. No tool activity is needed.
         private void watch(Socket socket,Request r,DataInputStream in,DataOutputStream out,
                            ScheduledFuture<?> header,ScheduledFuture<?> limit)throws IOException{
-            if(r.length!=0||!r.field("accept").toLowerCase(Locale.ROOT).contains("text/event-stream"))
+            if(r.length!=0||!r.accepts("text/event-stream"))
                 throw new Problem(406,"需要 text/event-stream");
             synchronized(this){
                 if(!live()||peerLabel==null||nativeMcp&&!sameClient(r))throw new Problem(404,"会话不存在");
@@ -297,6 +305,7 @@ public final class LocalBridge implements AutoCloseable {
             if (closed) return;
             closed = true;
             expiry.cancel(false);
+            if(mcp!=null)mcp.close();
             main.removeCallbacksAndMessages(this);
             quietClose(listener);
             // TLS close can write a close_notify record and block. Revoke access and stop
@@ -361,7 +370,7 @@ public final class LocalBridge implements AutoCloseable {
                     if (!post && r.length != 0) throw invalid();
                     JSONObject body = new JSONObject();
                     if (r.length > 0) {
-                        if (!r.field("content-type").matches("(?i)application/json( *; *charset=utf-8)?"))
+                        if (!Request.JSON_TYPE.matcher(r.field("content-type")).matches())
                             throw new Problem(415, "需要 application/json");
                         byte[] bytes = new byte[r.length];
                         in.readFully(bytes);
@@ -387,32 +396,27 @@ public final class LocalBridge implements AutoCloseable {
         }
         private synchronized McpServer initialize(Request r,JSONObject params,InetAddress address)throws Problem{
             if(!live()||mcp!=null||r.headers.containsKey("mcp-session-id"))throw new Problem(409,"配对已使用或已撤销");
-            if(params==null||!(params.opt("protocolVersion") instanceof String version)||
-                    params.optJSONObject("capabilities")==null||params.optJSONObject("clientInfo")==null)throw invalid();
             String check=String.format(Locale.ROOT,"%06d",new SecureRandom().nextInt(1000000));
             sessionId=randomKey();
-            mcp=new McpServer(version,check,params.optJSONObject("clientInfo"));
+            mcp=new McpServer(params.optString("protocolVersion"),check,params.optJSONObject("clientInfo"));
             bindClient(address,check);
             return mcp;
         }
         private void mcpRequest(Socket socket,Request r,DataInputStream in,DataOutputStream out,ScheduledFuture<?> timeout,ScheduledFuture<?> limit)throws IOException{
             if(!messages.take())throw new Problem(429,"请求过于频繁");
-            if(r.method.equals("GET")){
+            if(r.method.equals("GET")||r.method.equals("DELETE")){
                 if(!sameClient(r))throw new Problem(404,"会话不存在");
                 if(r.headers.containsKey("mcp-protocol-version")&&!mcp.version.equals(r.field("mcp-protocol-version")))
                     throw new Problem(400,"协议版本不匹配");
-                watch(socket,r,in,out,timeout,limit);return;
-            }
-            if(r.method.equals("DELETE")){
-                if(!sameClient(r)||r.length!=0)throw new Problem(404,"会话不存在");
-                disconnect(out);
+                if(r.length!=0)throw invalid();
+                if(r.method.equals("GET"))watch(socket,r,in,out,timeout,limit);
+                else disconnect(out);
                 return;
             }
             if(!r.method.equals("POST"))throw new Problem(405,"请使用 POST");
-            if(!r.field("content-type").matches("(?i)application/json( *; *charset=utf-8)?"))
+            if(!Request.JSON_TYPE.matcher(r.field("content-type")).matches())
                 throw new Problem(415,"需要 application/json");
-            String accept=r.field("accept").toLowerCase(Locale.ROOT);
-            if(!accept.contains("application/json")||!accept.contains("text/event-stream"))
+            if(!r.accepts("application/json")||!r.accepts("text/event-stream"))
                 throw new Problem(406,"请同时接受 JSON 和 SSE");
             byte[] raw=new byte[r.length];
             in.readFully(raw);
@@ -420,15 +424,15 @@ public final class LocalBridge implements AutoCloseable {
             JSONObject msg;
             try{msg=McpServer.parse(raw);}
             catch(Exception invalid){sendHttp(out,json(400,McpServer.error(null,-32700,"无效 JSON")));return;}
+            JSONObject invalid=McpServer.requestError(msg);
+            if(invalid!=null){sendHttp(out,json(400,invalid));return;}
             Object id=msg.opt("id");
-            if(!"2.0".equals(msg.opt("jsonrpc"))||!(msg.opt("method") instanceof String method)||
-                    (msg.has("id")&&!(id instanceof Long||id instanceof String))||
-                    msg.has("params")&&msg.optJSONObject("params")==null||
-                    msg.has("result")||msg.has("error")||id==null&&!method.startsWith("notifications/")){
-                sendHttp(out,json(400,McpServer.error(null,-32600,"请求无效")));return;
-            }
-            if(method.equals("initialize")){
-                McpServer server=initialize(r,msg.optJSONObject("params"),socket.getInetAddress());
+            if("initialize".equals(msg.opt("method"))){
+                var params=msg.optJSONObject("params");
+                if(!McpServer.canInitialize(params)){
+                    sendHttp(out,json(400,McpServer.error(id,-32602,"需要 protocolVersion、capabilities 和 clientInfo.name/version")));return;
+                }
+                McpServer server=initialize(r,params,socket.getInetAddress());
                 try{sendHttp(out,json(200,server.initialize(id)),"Mcp-Session-Id: "+sessionId+"\r\nStudio-Events: 1\r\n");}
                 catch(IOException e){
                     if(revoke())main.postAtTime(paired,this,SystemClock.uptimeMillis());
@@ -441,11 +445,14 @@ public final class LocalBridge implements AutoCloseable {
             if(!sameClient(r))throw new Problem(404,"会话不存在");
             if(r.headers.containsKey("mcp-protocol-version")&&!server.version.equals(r.field("mcp-protocol-version")))
                 throw new Problem(400,"协议版本不匹配");
-            JSONObject response=server.handle(msg,this::invoke);
+            JSONObject response=server.dispatch(msg,new Pending(main,this,this::live),this::invoke);
             if(live())sendHttp(out,response==null?new Result(202,false,new byte[0]):json(200,response));
         }
 
         private Result invoke(String op, JSONObject body) throws Problem {
+            return invoke(op,body,new Pending(main,this,this::live));
+        }
+        private Result invoke(String op, JSONObject body,Pending pending) throws Problem {
             if(!live())throw new Problem(401,"连接已关闭");
             if (!calls.take()) throw new Problem(429, "请求过于频繁");
             if (!OPS.contains(op)) throw new Problem(404, "未知操作");
@@ -462,33 +469,14 @@ public final class LocalBridge implements AutoCloseable {
             if (capture && !capturing.compareAndSet(false,true)) throw new Problem(409, "正在读取预览");
 
             // Only the bounded worker waits. All UI callbacks are tied to this session.
-            Pending pending = new Pending();
             boolean success=false;
             try {
                 synchronized (this) {
-                    if (closed || !main.postAtTime(() -> {
-                        if (!pending.active()) return;
-                        try { controller.handle(op, body, pending); }
-                        catch (RuntimeException e) { pending.error("操作失败"); }
-                    }, this, SystemClock.uptimeMillis())) throw new Problem(503, "会话已关闭");
+                    if(closed||!pending.post(controller,op,body))throw new Problem(503,"会话已关闭");
                 }
-                Object value = pending.value.get(run || op.equals("operate") ? 120 : 15, SECONDS);
-                if (value instanceof Bitmap) {
-                    Bitmap bitmap = (Bitmap) value;
-                    try {
-                        if (closed || !op.equals("screenshot") || bitmap.isRecycled() ||
-                                (long)bitmap.getWidth() * bitmap.getHeight() > 12_000_000)
-                            throw new Problem(422, "无法获取预览");
-                        ByteArrayOutputStream data = new ByteArrayOutputStream();
-                        if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, data) || data.size() > (16<<20))
-                            throw new Problem(422, "预览编码失败");
-                        success=true;
-                        return new Result(200, true, data.toByteArray());
-                    } finally { bitmap.recycle(); }
-                }
-                if (value instanceof Result) return (Result) value;
-                Result response=json(200,(JSONObject)value);
-                success=!"error".equals(((JSONObject)value).optString("status"));
+                Object value=pending.value.get(run||op.equals("operate")?120:15,SECONDS);
+                Result response=pending.resolve(value,capture||op.equals("operate")&&value instanceof Result);
+                success=response.code==200&&(!(value instanceof JSONObject json)||!"error".equals(json.optString("status")));
                 return response;
             } catch (TimeoutException e) {
                 throw new Problem(504, "操作超时");
@@ -501,25 +489,6 @@ public final class LocalBridge implements AutoCloseable {
                 if(observer!=null)main.postAtTime(()->observer.accept(ok),this,SystemClock.uptimeMillis());
                 if (run) running.set(false);
                 if (capture) capturing.set(false);
-            }
-        }
-
-        final class Pending implements Reply {
-            volatile java.util.function.Consumer<Boolean> observer;
-            @Override public void observe(java.util.function.Consumer<Boolean> done){observer=done;}
-            final CompletableFuture<Object> value = new CompletableFuture<>();
-            @Override public boolean active() { return live() && !value.isDone(); }
-            @Override public void json(JSONObject result) { value.complete(Objects.requireNonNull(result)); }
-            @Override public void error(String message) { value.complete(problem(422, message)); }
-            @Override public void png(Bitmap bitmap) {
-                if (!value.complete(Objects.requireNonNull(bitmap))) bitmap.recycle();
-            }
-            void finish() {
-                // Also release an image which arrived between a timeout and cancellation.
-                if (!value.cancel(false)) {
-                    Object v = value.getNow(null);
-                    if (v instanceof Bitmap && !((Bitmap)v).isRecycled()) ((Bitmap)v).recycle();
-                }
             }
         }
 
@@ -588,6 +557,10 @@ public final class LocalBridge implements AutoCloseable {
     }
 
     private static final class Request {
+        private static final String CHARSET="(?: *; *charset *= *(?:utf-8|\"utf-8\"))?";
+        private static final Pattern JSON_TYPE=Pattern.compile("(?i)application/json"+CHARSET);
+        private static final Pattern ACCEPT_TYPE=Pattern.compile("(?i)(application/json|text/event-stream)"+CHARSET+
+            "(?: *; *q *= *(0(?:\\.[0-9]{0,3})?|1(?:\\.0{0,3})?))?");
         final String method, op, pairId;
         final int length;
         final Map<String,String> headers = new HashMap<>();
@@ -628,6 +601,16 @@ public final class LocalBridge implements AutoCloseable {
         }
 
         String field(String key) { return headers.getOrDefault(key, ""); }
+
+        // MCP asks clients to name the supported formats. A suffix or q=0 is not an offer.
+        boolean accepts(String type){
+            for(String range:field("accept").split(",")){
+                var match=ACCEPT_TYPE.matcher(range.trim());
+                if(match.matches()&&type.equalsIgnoreCase(match.group(1))&&
+                        (match.group(2)==null||Double.parseDouble(match.group(2))>0))return true;
+            }
+            return false;
+        }
 
         boolean trusted(String expected) {
             String host = field("host");
@@ -705,18 +688,89 @@ public final class LocalBridge implements AutoCloseable {
         return value;
     }
 
+    /** One operation, shared by transports. Use the owner token for all UI callbacks. */
+    static final class Pending implements Reply {
+        private final Handler main;
+        private final Object owner;
+        private final java.util.function.BooleanSupplier live;
+        Pending(Handler main,Object owner,java.util.function.BooleanSupplier live){
+            this.main=main;this.owner=owner;this.live=live;
+        }
+        boolean post(Controller controller,String op,JSONObject body){
+            return post(reply->controller.handle(op,body,reply));
+        }
+        boolean post(java.util.function.Consumer<Reply> action){
+            return main.postAtTime(()->{
+                if(!active())return;
+                try{action.accept(this);}
+                catch(RuntimeException e){error("操作失败");}
+            },owner,SystemClock.uptimeMillis());
+        }
+        volatile java.util.function.Consumer<Boolean> observer;
+        @Override public void observe(java.util.function.Consumer<Boolean> done){observer=done;}
+        final CompletableFuture<Object> value = new CompletableFuture<>();
+        @Override public void onCancel(Runnable cancel){
+            value.whenComplete((result,error)->{
+                if(value.isCancelled())main.postAtTime(cancel,owner,SystemClock.uptimeMillis());
+            });
+        }
+        @Override public boolean active() { return live.getAsBoolean() && !value.isDone(); }
+        @Override public void json(JSONObject result) { value.complete(Objects.requireNonNull(result)); }
+        @Override public void error(String message) { value.complete(problem(422, message)); }
+        @Override public void previewPng(JSONObject result,byte[] png){
+            value.complete(new Result(200,true,png,result));
+        }
+        private record Preview(JSONObject result,Bitmap bitmap){}
+        @Override public void preview(JSONObject result,Bitmap borrowed){
+            value.complete(new Preview(result,borrowed));
+        }
+        @Override public void png(Bitmap bitmap) {
+            if (!value.complete(Objects.requireNonNull(bitmap))) bitmap.recycle();
+        }
+        Result resolve(Object raw,boolean imageAllowed)throws Problem{
+            Preview preview=raw instanceof Preview frame?frame:null;
+            if((preview==null?raw:preview.bitmap()) instanceof Bitmap bitmap){
+                try{
+                    if(!live.getAsBoolean()||!imageAllowed||bitmap.isRecycled()||
+                            (long)bitmap.getWidth()*bitmap.getHeight()>12_000_000)
+                        throw new Problem(422,"无法获取预览");
+                    ByteArrayOutputStream data=new ByteArrayOutputStream();
+                    if(!bitmap.compress(Bitmap.CompressFormat.PNG,100,data)||data.size()>(16<<20))
+                        throw new Problem(422,"预览编码失败");
+                    return new Result(200,true,data.toByteArray(),preview==null?null:preview.result());
+                }finally{if(preview==null)bitmap.recycle();}
+            }
+            if(raw instanceof Result result){
+                if(result.png&&(!imageAllowed||!live.getAsBoolean()||result.bytes.length>(8<<20)))
+                    throw new Problem(422,"无法获取预览");
+                return result;
+            }
+            return LocalBridge.json(200,(JSONObject)raw);
+        }
+        void finish() {
+            // Also release an image which arrived between a timeout and cancellation.
+            if (!value.cancel(false)&&!value.isCancelled()) {
+                Object v = value.getNow(null);
+                if (v instanceof Bitmap && !((Bitmap)v).isRecycled()) ((Bitmap)v).recycle();
+            }
+        }
+    }
+
     static final class Result {
         final int code;
         final boolean png;
         final byte[] bytes;
-        Result(int code, boolean png, byte[] bytes) {
+        final JSONObject details;
+        Result(int code,boolean png,byte[] bytes){this(code,png,bytes,null);}
+        Result(int code,boolean png,byte[] bytes,JSONObject details){
+            this.details=details;
             this.code = code;
             this.png = png;
             this.bytes = bytes;
         }
     }
 
-    private static final class Problem extends IOException {
+    static final class Problem extends IOException {
         final int code;
         Problem(int code, String message) { super(message); this.code = code; }
     }

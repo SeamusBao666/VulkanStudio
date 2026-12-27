@@ -127,6 +127,21 @@ final class DeviceRunner implements SurfaceHolder.Callback {
         return Viewport.capture(host,ui.root,screen!=null?screen:ui.canvas,screen!=null&&attached,ui.full,host.foreground()).json(0);
     }
     Object runToken(){return current;}
+    private String completedOutput;
+    RunFiles outputs(Object owner,String id)throws java.io.IOException{
+        if(current!=null||!(owner instanceof Task task)||!task.runId.equals(completedOutput)||
+                !task.p.key().equals(host.current().key())||!id.equals(task.runId.substring(0,8)))
+            throw new java.io.IOException("本任务无匹配的已完成运行，请先核对 execution_status");
+        task.files.outputRoot();
+        return task.files;
+    }
+    JSONObject executionStatus(){
+        if(current==null)return null;
+        String phase=running()?(paused()?"paused":"running"):(current.compiled==0?"building":"starting");
+        return obj("id",previewRunId(),"operation",current.compileOnly?"build":"run","phase",phase,
+            "executed",current.started,"runMs",current.executionTime(SystemClock.elapsedRealtime()));
+    }
+    String previewRunId(){return current==null?"":current.runId.substring(0,8);}
     boolean active() { return current != null; }
     boolean running() { return current!=null && current.started; }
     // Synthetic events go straight to the current project's touch encoder. They never enter the Android window.
@@ -305,6 +320,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
     }
     void reset() {
         stop();
+        completedOutput=null;
         if (screen != null) {
             screen.setOnTouchListener(null);
             screen.setOnGenericMotionListener(null);
@@ -372,8 +388,11 @@ final class DeviceRunner implements SurfaceHolder.Callback {
         start(source,input,authorized,manual,false,done);
     }
     void start(Project source,String input,boolean authorized,boolean manual,boolean force,Consumer<JSONObject> done) {
+        start(source,input,authorized,manual,force,false,done);
+    }
+    void start(Project source,String input,boolean authorized,boolean manual,boolean force,boolean compileOnly,Consumer<JSONObject> done) {
         reset();
-        Task task = current = new Task(source, input, authorized, manual, done);
+        Task task = current = new Task(source, input, authorized, manual, compileOnly, done);
         task.compiler.forceRebuild(force);
         if(!host.operator.chatting())ui.setConsolePage(true);
         ui.busy(true);
@@ -389,6 +408,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
 
     private final class Task implements ServiceConnection, DisplayManager.DisplayListener {
         final Project p;
+        final boolean compileOnly;
         final String runId=UUID.randomUUID().toString();
         boolean events, eventsOnly, spatial;
         boolean graphics;
@@ -556,7 +576,8 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             catch(RuntimeException error){document=0;throw error;}
             return true;
         }
-        Task(Project p, String input, boolean authorized, boolean manual, Consumer<JSONObject> done) {
+        Task(Project p, String input, boolean authorized, boolean manual, boolean compileOnly, Consumer<JSONObject> done) {
+            this.compileOnly=compileOnly;
             files=new RunFiles(host,p,authorized,manual?new RunPicker.Launcher(){
                 public boolean open(Intent intent){return openDocument(intent);}
                 public void saved(android.net.Uri uri){
@@ -578,6 +599,11 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                 var entries=ElfEntry.read(elf);
                 main.post(() -> {
                     if (current != this) return;
+                    if(compileOnly){
+                        compiled=SystemClock.elapsedRealtime();
+                        finish(0,null);
+                        return;
+                    }
                     program = elf;
                     var launch=ElfEntry.launch(entries,ui.spatialAvailable);
                     boolean window=launch.window();
@@ -595,7 +621,8 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                     }
                     events=launch.events();
                     if ((window && !graphics) || (eventsOnly && !p.vr() && !graphics) || (spatial && !p.spatial())) {
-                        permission = StudioControls.dialog(host,StudioControls.RISK).setTitle(host.getString(R.string.ui_graphics_spatial_or_vr_entry_point))
+                        // A newly discovered graphics entry point changes the program's isolation.
+                        permission = new android.app.AlertDialog.Builder(host).setTitle(host.getString(R.string.ui_graphics_spatial_or_vr_entry_point))
                             .setMessage(host.getString(R.string.ui_graphics_and_spatial_processes_can_access)+"\n"+host.getString(R.string.permission_scope))
                             .setNegativeButton(host.getString(R.string.ui_cancel),(d,i)->finish(130,null))
                             .setOnCancelListener(d->finish(130,null))
@@ -832,6 +859,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             boolean stopped = code == 130 && issue == null;
             boolean ok = code == 0 && issue == null;
             String result = ok ? host.getString(R.string.ui_finished_status) : stopped ? host.getString(R.string.ui_stopped) : compiled == 0 ? host.getString(R.string.ui_build_failed) : host.getString(R.string.ui_run_failed);
+            if(ok&&compileOnly)result=host.getString(R.string.ai_compiled_only);
             int color = ok ? MINT : stopped ? MUTED : RED;
             JSONArray errors = new JSONArray();
             if (!ok && !stopped) {
@@ -848,7 +876,8 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             }
             long runMs=executionTime(now);
             String summary = host.getString(compiler.reused()?R.string.build_check:R.string.ui_build) + ms + " ms" + (started ? host.getString(R.string.ui_run_time_prefix) + runMs + " ms" : "")
-                + (compiled == 0 ? "" : "  ·  exit=" + code);
+                + (started ? "  ·  exit=" + code : "");
+            if(ok&&started&&!compileOnly)completedOutput=runId;
             if(files.finish(ok))ui.note(host.getString(R.string.ui_files_output_path)+files.run.getFileName()+(ok?"":host.getString(R.string.ui_possibly_incomplete))+"\n",LILAC);
             ui.busy(false);
             ui.note((ui.console.getText().toString().endsWith("\n") ? "" : "\n") + summary, color);
@@ -861,7 +890,8 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             }
             done.accept(obj("status", ok ? "ok" : stopped ? "stopped" : "error", "backend", "native",
                 "mode", p.mode, "buildReused",compiler.reused(),"compiledUnits",compiler.compiledUnits(),"reusedUnits",compiler.reusedUnits(), "compileMs", compiler.reused()?0:ms, "runMs", runMs,
-                "exitCode", code, "diagnostics", errors));
+                "operation",compileOnly?"build":"run","id",runId.substring(0,8),"executed",started,
+                "exitCode",started?code:null,"diagnostics", errors));
         }
     }
 }

@@ -1,0 +1,35 @@
+allprojects { pr ->
+    if (pr.path==':app') {
+        pr.pluginManager.withPlugin("com.android.application") {
+            def root = pr.rootProject.file('tools/host-ui')
+            pr.android.testOptions.unitTests.includeAndroidResources = true
+            pr.android.sourceSets.test.java.srcDir new File(root,'src')
+            pr.dependencies.add('testImplementation','junit:junit:4.13.2')
+            pr.dependencies.add('testImplementation','org.robolectric:robolectric:4.16.1')
+            pr.dependencies.add('testRuntimeOnly',pr.dependencies.project(path: ':studio-agent',configuration: 'androidProbes'))
+            pr.tasks.withType(Test).configureEach {
+                systemProperty "studio.preview", pr.hasProperty('agentPreview') && name == 'testDebugUnitTest'
+                if (pr.hasProperty('studioTestJavaHome'))
+                    executable = new File(pr.property('studioTestJavaHome'), 'bin/java')
+                if (pr.hasProperty('studioTestAndroid')) {
+                    systemProperty "robolectric.offline", "true"
+                    systemProperty "robolectric.dependency.dir", pr.property('studioTestAndroid')
+                }
+                if (pr.hasProperty("studioTestNdk")) {
+                    systemProperty "studio.ndk.bin", new File(pr.property("studioTestNdk"),"toolchains/llvm/prebuilt/linux-x86_64/bin")
+                    doFirst {
+                        systemProperty "studio.xr.aar", pr.configurations.openxrSdk.singleFile
+                        systemProperty "studio.spatial", new File(pr.buildDir,"generated/spatial")
+                        systemProperty "studio.evidence", new File(pr.buildDir,"host-evidence")
+                    }
+                }
+                maxHeapSize = '2500m'
+                testLogging {
+                    events "passed","skipped","failed"
+                    exceptionFormat "full"
+                    showCauses true
+                }
+            }
+        }
+    }
+}

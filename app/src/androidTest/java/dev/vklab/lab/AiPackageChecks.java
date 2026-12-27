@@ -31,7 +31,7 @@ final class AiPackageChecks {
     }
     static void run(Project tree)throws Exception{
         String prompt="  保持文件结构 🌙\n只改第二行。  ";
-        AiPackage blank=new AiPackage(prompt,null,"",null);
+        AiPackage blank=new AiPackage(prompt,null,"",List.of());
         var bare=unzip(blank);
         var jsonBytes=new ByteArrayOutputStream();
         blank.writeJson(jsonBytes);
@@ -53,7 +53,7 @@ final class AiPackageChecks {
         large.files.put("assets/模型/mesh.bin",Base64.getEncoder().encodeToString(model));
         large.check();
         var pixel=Bitmap.createBitmap(2,2,Bitmap.Config.ARGB_8888);
-        var request=new AiPackage(prompt,large,"test log",pixel);
+        var request=new AiPackage(prompt,large,"test log",List.of(AiImage.freeze("one",pixel)));
         check(AiPackage.preferZip(large)&&request.copyText()==null,"oversize switches to file without truncation");
         var items=unzip(request);
         jsonBytes.reset();
@@ -110,12 +110,12 @@ final class AiPackageChecks {
             Project.write(out,"unrelated.bin",model);
         }
         invalid("unknown package attachment",()->Project.read(unexpected.toByteArray()));
-        var small=new AiPackage(prompt,tree,"",null);
+        var small=new AiPackage(prompt,tree,"",List.of());
         String base=AiPackage.revision(tree);
-        var withImage=new AiPackage(prompt,tree,"",pixel);
+        var withImage=new AiPackage(prompt,tree,"",List.of(AiImage.freeze("one",pixel)));
         var text=Assistant.textIntent(withImage.copyText());
         check(Intent.ACTION_SEND.equals(text.getAction())&&"text/plain".equals(text.getType())
-            &&small.copyText().equals(text.getStringExtra(Intent.EXTRA_TEXT))
+            &&text.getStringExtra(Intent.EXTRA_TEXT).startsWith(small.copyText())&&text.getStringExtra(Intent.EXTRA_TEXT).contains("未包含所选参考图")
             &&!text.hasExtra(Intent.EXTRA_STREAM)&&text.getClipData()==null
             &&text.getComponent()==null&&text.getPackage()==null,"plain text only, no forced receiver");
         check(small.copyText().contains(base)&&small.copyText().contains("result.zip")&&

@@ -24,6 +24,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Base64;
 import java.util.Locale;
+import java.util.Set;
+import java.util.function.Consumer;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.net.ssl.HttpsURLConnection;
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -64,7 +66,7 @@ final class ChatGptResponses {
 
     private static final Observer NONE=new Observer(){};
     private final Observer observer;
-    // One ChatPlanner owns one connection. Never reuse a catalog across tokens or sessions.
+    // One task owns one connection. Never reuse a catalog across tokens or sessions.
     private JSONObject catalog;
     private String catalogOwner;
     void reuseCatalogFor(String tokenFingerprint){
@@ -78,7 +80,9 @@ final class ChatGptResponses {
         Observer progress=NONE;
         final List<Model> choices=new ArrayList<>();
         Selection selection=Selection.AUTO;
-        boolean listing;
+        boolean listing,agent;
+        AgentDriver.Model spec;
+        Consumer<String> events;
         JSONObject catalog;
         boolean image;
         volatile HttpsURLConnection active;
@@ -110,11 +114,7 @@ final class ChatGptResponses {
 
     /** Blocking, for use on an I/O executor only. No retry or billing fallback. */
     String generate(String accessToken, String instructions, String userText) throws Exception {
-        return generate(accessToken,instructions,userText,null);
-    }
-
-    String generate(String accessToken, String instructions, String userText, String screenshotDataUrl) throws Exception {
-        return generate(accessToken,instructions,userText,screenshotDataUrl,Selection.AUTO);
+        return generate(accessToken,instructions,userText,List.of(),Selection.AUTO);
     }
 
     List<Model> models(String token,boolean image) throws Exception {
@@ -125,14 +125,83 @@ final class ChatGptResponses {
         return List.copyOf(turn.choices);
     }
 
-    String generate(String token,String instructions,String text,String image,Selection selection) throws Exception {
+    String generate(String token,String instructions,String text,List<String> images,Selection selection) throws Exception {
         Turn turn=new Turn();
-        turn.image=image!=null&&!image.isEmpty();
+        turn.image=!images.isEmpty();
         turn.selection=selection;
-        return execute(turn,token,instructions,text,image);
+        return execute(turn,token,instructions,text,images);
     }
 
-    private String execute(Turn turn,String accessToken,String instructions,String userText,String screenshotDataUrl)
+    AgentDriver.Model agentModel(String token,Selection selection,boolean image)throws Exception{
+        Turn turn=new Turn();
+        turn.agent=turn.listing=true;
+        turn.selection=selection;
+        turn.image=image;
+        execute(turn,token,null,null,null);
+        return turn.spec;
+    }
+
+    // The driver supplies only the body. Never accept an endpoint, headers, server-side
+    // conversation reference, hosted tool or third-party image URL from a driver.
+    void stream(String token,AgentDriver.Model model,String body,Consumer<String> events,
+                AgentProvider.Admission admission)throws Exception{
+        JSONObject request=object(body);
+        var allowed=Set.of("model","input","stream","store","reasoning","tools");
+        for(var keys=request.keys();keys.hasNext();)if(!allowed.contains(keys.next()))throw invalidRequest();
+        JSONObject reasoning=request.optJSONObject("reasoning");
+        if(!model.id().equals(request.opt("model"))||!Boolean.TRUE.equals(request.opt("stream"))||
+                !Boolean.FALSE.equals(request.opt("store"))||
+                (model.effort().isEmpty()?request.has("reasoning"):
+                    reasoning==null||reasoning.length()!=1||!model.effort().equals(reasoning.opt("effort"))))
+            throw invalidRequest();
+        if(request.has("tools")){
+            JSONArray groups=request.getJSONArray("tools");
+            JSONObject group=groups.getJSONObject(0);
+            if(groups.length()!=1||!"namespace".equals(group.opt("type"))||!"studio".equals(group.opt("name")))
+                throw invalidRequest();
+            var tools=group.getJSONArray("tools");
+            for(int i=0;i<tools.length();i++)
+                if(!"function".equals(tools.getJSONObject(i).opt("type")))throw invalidRequest();
+        }
+        long images=0;
+        var input=request.getJSONArray("input");
+        if(input.length()==0)throw invalidRequest();
+        for(int i=0;i<input.length();i++){
+            var item=input.getJSONObject(i);
+            switch(item.getString("type")){
+                case "message" -> {
+                    String role=item.getString("role");
+                    if(!Set.of("user","developer","assistant").contains(role))throw invalidRequest();
+                    var parts=item.getJSONArray("content");
+                    for(int j=0;j<parts.length();j++){
+                        var part=parts.getJSONObject(j);
+                        if("input_image".equals(part.opt("type"))&&"user".equals(role)&&model.vision()){
+                            String url=part.getString("image_url");
+                            validatePng(url);
+                            images+=url.length();
+                        }else if(!("assistant".equals(role)?"output_text":"input_text").equals(part.opt("type")))
+                            throw invalidRequest();
+                    }
+                }
+                case "function_call" -> {if(!"studio".equals(item.opt("namespace")))throw invalidRequest();}
+                case "function_call_output" -> {if(!(item.opt("output") instanceof String))throw invalidRequest();}
+                case "reasoning" -> {if(item.has("content"))throw invalidRequest();}
+                default -> throw invalidRequest();
+            }
+        }
+        Turn turn=new Turn();
+        turn.agent=true;
+        turn.events=events;
+        turn.image=images>0;
+        turn.selection=new Selection(model.id(),model.effort());
+        admission.before(body.length()-images,turn.image);
+        execute(turn,token,null,body,null);
+    }
+    private static Failure invalidRequest(){
+        return new Failure("请求与所选 ChatGPT 模型、工具或隐私设置不匹配");
+    }
+
+    private String execute(Turn turn,String accessToken,String instructions,String userText,List<String> images)
             throws Exception {
         if (accessToken == null || accessToken.isEmpty() || accessToken.length() > 65536 ||
                 !accessToken.chars().allMatch(ch -> ch >= 33 && ch < 127))
@@ -152,12 +221,19 @@ final class ChatGptResponses {
             }
             turn.check();
             if (turn.listing) return "";
-            JSONObject body = requestBody(model,instructions,userText,screenshotDataUrl);
-            if (!turn.selection.effort().isEmpty())
-                body.put("reasoning",new JSONObject().put("effort",turn.selection.effort()));
+            String payload=userText;
+            if(!turn.agent){
+                JSONObject body = requestBody(model,instructions,userText,images);
+                if (!turn.selection.effort().isEmpty())
+                    body.put("reasoning",new JSONObject().put("effort",turn.selection.effort()));
+                payload=body.toString();
+            }
+            byte[] bytes;
+            try{bytes=ModelProvider.utf8(payload,Long.MAX_VALUE);}
+            catch(ModelProvider.Failure tooLarge){throw new Failure(tooLarge.getMessage());}
             observer.beforePost();
             turn.check();
-            String result = request(turn,accessToken,body.toString().getBytes(UTF_8));
+            String result = request(turn,accessToken,bytes);
             turn.check();
             modelName=turn.modelName.isEmpty()?model:turn.modelName;
             return result;
@@ -176,14 +252,16 @@ final class ChatGptResponses {
 
     // Keep the original string content for text-only turns. Image data is a separate input
     // part and is never interpolated into the prompt or sent to the model catalog.
-    static JSONObject requestBody(String model, String instructions, String text, String screenshot)
+    static JSONObject requestBody(String model, String instructions, String text, List<String> images)
             throws JSONException, Failure {
         Object content = text;
-        if (screenshot != null && !screenshot.isEmpty()) {
-            validatePng(screenshot);
-            content = new JSONArray()
-                .put(new JSONObject().put("type","input_text").put("text",text))
-                .put(new JSONObject().put("type","input_image").put("image_url",screenshot));
+        if (!images.isEmpty()) {
+            var parts=new JSONArray().put(new JSONObject().put("type","input_text").put("text",text));
+            for(String url:images){
+                validatePng(url);
+                parts.put(new JSONObject().put("type","input_image").put("image_url",url));
+            }
+            content=parts;
         }
         JSONObject input = new JSONObject().put("role","user").put("content",content);
         JSONObject body = new JSONObject().put("model",model)
@@ -288,17 +366,23 @@ final class ChatGptResponses {
             JSONArray inputs = m.optJSONArray("input_modalities");
             if (slug.isEmpty() || !accepts(inputs,"text") ||
                     !accepts(m.optJSONArray("output_modalities"),"text") ||
-                    (turn.image && !accepts(inputs,"image"))) continue;
+                    (turn.image && (inputs==null||!accepts(inputs,"image")))) continue;
+            if(turn.agent&&(Boolean.FALSE.equals(m.opt("supports_tools"))||
+                    Boolean.FALSE.equals(m.opt("supports_function_calling"))))continue;
             String name = slug.toLowerCase(Locale.ROOT);
             if (name.matches(".*(audio|realtime|image|embedding|moderation|transcri|whisper|tts|sora).*")) continue;
-            // Prefer explicit image support over absent metadata when a screenshot is attached.
             int score = (turn.image && inputs != null ? 2 : 0) + (name.contains("codex") ? 1 : 0);
             String title=m.optString("display_name","").strip();
             if(title.isBlank()||title.length()>80||title.chars().anyMatch(Character::isISOControl))title=slug;
             Model choice=new Model(slug,title,efforts(m),identifier(m.opt("default_reasoning_level")));
             turn.choices.add(choice);
             if (!turn.selection.slug().isEmpty() && !slug.equals(turn.selection.slug())) continue;
-            if (score > best) { chosen=choice; best=score; }
+            if (score > best) {
+                chosen=choice;best=score;
+                if(turn.agent)turn.spec=new AgentDriver.Model("CHATGPT",slug,turn.selection.effort(),
+                    m.optLong("context_window",0),m.optLong("max_output_tokens",0),
+                    inputs!=null&&accepts(inputs,"image"));
+            }
         }
         if (chosen != null) {
             if(!turn.selection.effort().isEmpty() && !chosen.efforts().contains(turn.selection.effort()))
@@ -385,6 +469,7 @@ final class ChatGptResponses {
                 if (!"completed".equals(response.opt("status")) ||
                         !"response".equals(response.optString("object","response")) ||
                         response.optJSONArray("output")==null) throw incomplete(id,"json");
+                if(turn.agent)throw incomplete(id,"json");
                 return completed(turn,response,null,id);
             }
             if (first==':' || first=='d' || first=='e' || first=='i' || first=='r')
@@ -491,7 +576,8 @@ final class ChatGptResponses {
                     text.append(part);
                     if(!part.isEmpty()){
                         turn.progress.output(part.codePointCount(0,part.length()));
-                        turn.progress.delta(part);
+                        if(turn.events==null)turn.progress.delta(part);
+                        else turn.events.accept(new JSONObject().put("type",kind).put("delta",part).toString());
                     }
                     if (text.length()>MAX_TEXT) throw new Failure("ChatGPT 回复过长，请缩小任务范围");
                     break;
@@ -524,6 +610,23 @@ final class ChatGptResponses {
             }
             String served=identifier(response.opt("model"));
             if (!served.isEmpty()) turn.modelName=served;
+        }
+        if(turn.agent){
+            // Only the terminal output is authoritative. Forward neither partial
+            // arguments nor hidden reasoning deltas to the client or the UI.
+            if(response==null||!"completed".equals(response.opt("status"))||response.optJSONArray("output")==null)
+                throw incomplete(id,shape);
+            JSONArray items=response.optJSONArray("output");
+            for(int i=0;i<items.length();i++){
+                JSONObject item=items.optJSONObject(i);
+                if(item!=null&&"reasoning".equals(item.opt("type"))){
+                    item.remove("content");
+                    item.remove("summary");
+                }
+            }
+            turn.check();
+            turn.events.accept(response.toString());
+            return "";
         }
         StringBuilder answer=new StringBuilder();
         if (response==null || !response.has("output")) {

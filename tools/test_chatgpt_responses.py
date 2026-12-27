@@ -87,7 +87,7 @@ class ResponsesTest {
             return e;
         }
     }
-    public static void main(String[] args)throws Exception{
+    static void intercept(){
         URL.setURLStreamHandlerFactory(protocol -> {
             if(!"https".equals(protocol) && !"http".equals(protocol))return null;
             return new URLStreamHandler(){
@@ -98,6 +98,9 @@ class ResponsesTest {
                 }
             };
         });
+    }
+    public static void main(String[] args)throws Exception{
+        intercept();
         Fake first=prepare("\ufeff: ping\r\n\r\nevent: response.output_text.delta\r\ndata: {\"delta\":\r\ndata: \"你好\"}\r\n\r\n"+
                "data: {\"type\":\"response.output_text.delta\",\"delta\":\"🌍\"}\n\n"+DONE);
         check("你好🌍".equals(call()));
@@ -113,11 +116,11 @@ class ResponsesTest {
         new Fake("models",200,catalog);
         Fake manual=new Fake("responses",200,PART+DONE);
         var selected=new ModelProvider.Selection("gpt-example","high");
-        check("partial".equals(client.generate(TOKEN,"规则",SECRET,null,selected)));
+        check("partial".equals(client.generate(TOKEN,"规则",SECRET,java.util.List.of(),selected)));
         JSONObject custom=new JSONObject(manual.body.toString("UTF-8"));
         check(custom.getString("model").equals("gpt-example")&&custom.getJSONObject("reasoning").getString("effort").equals("high"));
         new Fake("models",200,LIST);
-        try { client.generate(TOKEN,"规则",SECRET,null,selected); throw new AssertionError(); }
+        try { client.generate(TOKEN,"规则",SECRET,java.util.List.of(),selected); throw new AssertionError(); }
         catch(ChatGptResponses.Failure e) { check(e.getMessage().contains("思考强度")&&requests.isEmpty()); }
         JSONObject msg=sent.getJSONArray("input").getJSONObject(0);
         check("user".equals(msg.getString("role")) && SECRET.equals(msg.getString("content")) && first.closed);
@@ -175,12 +178,14 @@ def main():
         work = Path(td)
         # Strip Android-only annotations in temporary test sources, never edit the SDK.
         for file in sources[-1].glob('*.java'):
-            src = re.sub(r'^import (?:dalvik|libcore|android)\..*?;\s*', '', file.read_text(encoding='utf8'), flags=re.M)
+            src = re.sub(r'^import (?:static )?(?:dalvik|libcore|android)\..*?;\s*', '', file.read_text(encoding='utf8'), flags=re.M)
+            src = re.sub(r'@SystemApi\(client\s*=\s*MODULE_LIBRARIES\)', '', src)
             src = re.sub(r'@(?:Nullable|NonNull|UnsupportedAppUsage|libcore\.api\.CorePlatformApi)\b', '', src)
             (work/file.name).write_text(src,encoding='utf8')
         (work/'ResponsesTest.java').write_text(HARNESS,encoding='utf8')
         subprocess.run([java/'javac','-encoding','UTF-8','--release','17','-d',work,
-                        JAVA,JAVA.with_name('ModelProvider.java'),JAVA.with_name('Approval.java'),*work.glob('*.java')],check=True,timeout=30)
+                        JAVA,JAVA.with_name('ModelProvider.java'),JAVA.with_name('Approval.java'),
+                        JAVA.with_name('AgentProvider.java'),JAVA.with_name('AgentDriver.java'),*work.glob('*.java')],check=True,timeout=30)
         subprocess.run([java/'java','-cp',work,'dev.vklab.lab.ResponsesTest'],check=True,timeout=20)
 
 

@@ -9,9 +9,10 @@ import static dev.vklab.lab.ModelProvider.Model;
 
 /** One complete, immutable catalog. Null means a capability was not advertised. */
 final class ApiCatalog {
-    record Entry(Model model,Boolean image,Boolean tools) {
+    record Entry(Model model,Boolean image,Boolean tools,long context,long output) {
+        Entry(Model model,Boolean image,Boolean tools){this(model,image,tools,0,0);}
         boolean usable(boolean withImage,boolean agent){
-            return !(withImage&&Boolean.FALSE.equals(image)||agent&&Boolean.FALSE.equals(tools));
+            return !(withImage&&!Boolean.TRUE.equals(image)||agent&&Boolean.FALSE.equals(tools));
         }
     }
     private final Map<String,Entry> entries;
@@ -131,6 +132,9 @@ final class ApiCatalog {
                 defaultEffort=effort==null?"":effort.optString("default_level","");
             }
         }
-        return new Entry(new Model(id,id,List.copyOf(levels),defaultEffort),image,tools);
+        long context=row.optLong("context_window",row.optLong("max_input_tokens",row.optLong("inputTokenLimit",0)));
+        long output=row.optLong("max_output_tokens",row.optLong("outputTokenLimit",0));
+        return new Entry(new Model(id,id,List.copyOf(levels),defaultEffort),image,tools,
+            Math.max(0,context),Math.max(0,output));
     }
 }

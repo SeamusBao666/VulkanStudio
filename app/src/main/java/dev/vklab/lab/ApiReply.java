@@ -14,34 +14,14 @@ final class ApiReply {
     interface Check {void run()throws IOException;}
     private final ApiVendor vendor;
     private final Observer events;
-    private final boolean agent;
-    private final StringBuilder text=new StringBuilder(),arguments=new StringBuilder();
-    private boolean tool,ended,started,toolBlock;
+    private boolean started,ended,finished;
     private int block=-1;
-    private String finish="",toolId="";
     private long input=-1,cache,output=-1;
-    ApiReply(ApiVendor vendor,Observer events,boolean agent){
-        this.vendor=vendor;this.events=events;this.agent=agent;
+    ApiReply(ApiVendor vendor,Observer events){
+        this.vendor=vendor;this.events=events;
     }
     private void require(boolean condition)throws IOException{
-        if(!condition)throw new Failure(vendor.title+" 回复不完整或包含多条指令，未执行",Reason.INTERRUPTED);
-    }
-    private void delta(String value,boolean argument)throws IOException{
-        if(value.isEmpty())return;
-        require(text.length()+arguments.length()+value.length()<=1_200_000);
-        (argument?arguments:text).append(value);
-        events.output(value.length());
-        if(argument||!tool)events.delta(value);
-    }
-    private void call(String name)throws IOException{
-        require(agent&&!tool&&name.equals("studio_step"));tool=true;
-    }
-    private void reason(String value)throws IOException{
-        if(value.isEmpty())return;
-        require(finish.isEmpty());
-        finish=value;
-        if(!Set.of("stop","tool_calls","end_turn","tool_use","STOP").contains(value))
-            throw new Failure(vendor.title+" 未正常完成，可能触发内容限制或长度上限，未执行",Reason.OTHER);
+        if(!condition)throw new Failure(vendor.title+" 流式回复不完整，未自动重发",Reason.INTERRUPTED);
     }
     private void usage(JSONObject u){
         if(u==null)return;
@@ -65,103 +45,14 @@ final class ApiReply {
             }
         }
     }
-    private void claudeBlock(JSONObject part)throws Exception{
-        switch(part.getString("type")){
-            case "text" -> delta(part.getString("text"),false);
-            case "thinking","redacted_thinking" -> events.stage(Stage.THINKING);
-            case "tool_use" -> {
-                call(part.getString("name"));toolBlock=true;
-                JSONObject args=part.getJSONObject("input");
-                if(args.length()!=0)delta(args.toString(),true);
-            }
-            default -> require(false);
-        }
-    }
-    private void claude(JSONObject event,boolean stream)throws Exception{
-        if(!stream){
-            var parts=event.getJSONArray("content");
-            for(int i=0;i<parts.length();i++)claudeBlock(parts.getJSONObject(i));
-            reason(event.getString("stop_reason"));usage(event.optJSONObject("usage"));ended=true;return;
-        }
-        switch(event.getString("type")){
-            case "ping" -> {}
-            case "message_start" -> {
-                require(!started);started=true;usage(event.getJSONObject("message").optJSONObject("usage"));
-            }
-            case "content_block_start" -> {
-                require(started&&block<0&&finish.isEmpty());block=event.getInt("index");require(block>=0);
-                claudeBlock(event.getJSONObject("content_block"));
-            }
-            case "content_block_delta" -> {
-                require(block>=0&&block==event.getInt("index"));
-                var d=event.getJSONObject("delta");
-                switch(d.getString("type")){
-                    case "text_delta" -> {require(!toolBlock);delta(d.getString("text"),false);}
-                    case "input_json_delta" -> {require(toolBlock);delta(d.getString("partial_json"),true);}
-                    case "thinking_delta","signature_delta" -> events.stage(Stage.THINKING);
-                    default -> require(false);
-                }
-            }
-            case "content_block_stop" -> {require(block>=0&&event.getInt("index")==block);block=-1;toolBlock=false;}
-            case "message_delta" -> {
-                require(started&&block==-1);
-                reason(event.getJSONObject("delta").optString("stop_reason",""));usage(event.optJSONObject("usage"));
-            }
-            case "message_stop" -> {require(started&&block==-1);ended=true;}
-            default -> require(false);
-        }
-    }
-    private void gemini(JSONObject event)throws Exception{
-        usage(event.optJSONObject("usageMetadata"));
-        var feedback=event.optJSONObject("promptFeedback");
-        if(feedback!=null&&feedback.has("blockReason"))throw new Failure("Gemini 内容被拦截，未执行",Reason.OTHER);
-        var candidates=event.optJSONArray("candidates");
-        if(candidates==null||candidates.length()==0){require(event.has("usageMetadata"));return;}
-        require(candidates.length()==1&&finish.isEmpty());
-        var candidate=candidates.getJSONObject(0);
-        require(candidate.optInt("index",0)==0);
-        var content=candidate.optJSONObject("content");
-        var parts=content==null?null:content.optJSONArray("parts");
-        for(int i=0;parts!=null&&i<parts.length();i++){
-            var part=parts.getJSONObject(i);
-            if(part.optBoolean("thought")){events.stage(Stage.THINKING);continue;}
-            if(part.has("functionCall")){
-                var function=part.getJSONObject("functionCall");
-                call(function.getString("name"));delta(function.getJSONObject("args").toString(),true);
-            }else if(part.has("text"))delta(part.getString("text"),false);
-            else require(part.has("thoughtSignature"));
-        }
-        reason(candidate.optString("finishReason",""));
-    }
-    private void chatCompletion(JSONObject event,boolean stream)throws Exception{
-        usage(event.optJSONObject("usage"));
-        var choices=event.getJSONArray("choices");
-        if(choices.length()==0){require(event.has("usage"));return;}
-        require(choices.length()==1&&finish.isEmpty());
-        var choice=choices.getJSONObject(0);
-        require(choice.optInt("index",0)==0);
-        var part=choice.getJSONObject(stream?"delta":"message");
-        if(!part.isNull("reasoning_content"))events.stage(Stage.THINKING);
-        if(!part.isNull("content"))delta(part.getString("content"),false);
-        require(part.isNull("refusal"));
-        var calls=part.optJSONArray("tool_calls");
-        if(calls!=null&&calls.length()>0){
-            require(calls.length()==1);
-            var item=calls.getJSONObject(0);
-            require(item.optInt("index",0)==0&&(item.isNull("type")||"function".equals(item.getString("type"))));
-            String id=item.isNull("id")?"":item.getString("id");
-            if(!id.isEmpty()){require(toolId.isEmpty());toolId=id;}
-            var function=item.getJSONObject("function");
-            if(!function.isNull("name")&&!function.getString("name").isEmpty())call(function.getString("name"));
-            require(tool);
-            if(!function.isNull("arguments"))delta(function.getString("arguments"),true);
-        }
-        if(!choice.isNull("finish_reason"))reason(choice.getString("finish_reason"));
-        if(!stream)ended=true;
-    }
-    private void event(String value,boolean stream)throws Exception{
+    // Transport framing and usage only. Koog owns all content and call assembly.
+    private void event(String value,java.util.function.Consumer<String> sink)throws Exception{
         require(!ended);
-        if(stream&&(vendor==ApiVendor.OPENAI||vendor==ApiVendor.DEEPSEEK)&&value.equals("[DONE]")){ended=true;return;}
+        if((vendor==ApiVendor.OPENAI||vendor==ApiVendor.DEEPSEEK)&&value.equals("[DONE]")){
+            ended=true;
+            sink.accept(value);
+            return;
+        }
         JSONObject row=strict(value);
         if(row.has("error")){
             var error=row.optJSONObject("error");
@@ -169,10 +60,44 @@ final class ApiReply {
             throw new Failure(vendor.title+(quota?" 额度或频率受限":" 服务中断，未执行"),quota?Reason.QUOTA:Reason.INTERRUPTED);
         }
         switch(vendor){
-            case CLAUDE -> claude(row,stream);
-            case GEMINI -> gemini(row);
-            case OPENAI,DEEPSEEK -> chatCompletion(row,stream);
+            case CLAUDE -> {
+                switch(row.getString("type")){
+                    case "message_start" -> {
+                        require(!started);started=true;
+                        usage(row.getJSONObject("message").optJSONObject("usage"));
+                    }
+                    case "content_block_start" -> {
+                        require(started&&block<0&&!finished);
+                        block=row.getInt("index");require(block>=0);
+                    }
+                    case "content_block_delta" -> require(block>=0&&row.getInt("index")==block);
+                    case "content_block_stop" -> {
+                        require(block>=0&&row.getInt("index")==block);block=-1;
+                    }
+                    case "message_delta" -> {
+                        require(started&&!finished&&block<0);
+                        finished=Set.of("end_turn","tool_use").contains(row.getJSONObject("delta").optString("stop_reason",""));
+                        require(finished);usage(row.optJSONObject("usage"));
+                    }
+                    case "message_stop" -> {require(finished);ended=true;}
+                    case "ping" -> {return;}
+                    default -> require(false);
+                }
+            }
+            case GEMINI -> {
+                usage(row.optJSONObject("usageMetadata"));
+                var candidates=row.optJSONArray("candidates");
+                if(candidates!=null&&candidates.length()>0){
+                    require(!finished&&candidates.length()==1);
+                    var candidate=candidates.getJSONObject(0);
+                    if(candidate.has("finishReason")){
+                        require("STOP".equals(candidate.getString("finishReason")));finished=true;
+                    }
+                }
+            }
+            default -> usage(row.optJSONObject("usage"));
         }
+        sink.accept(value);
     }
     // Reject duplicate keys before JSONObject can silently overwrite a tool name or argument.
     private static Object readValue(JsonReader in,int depth)throws Exception{
@@ -205,8 +130,9 @@ final class ApiReply {
             return obj;
         }
     }
-    String read(InputStream source,String type,Check check)throws Exception{
+    private void receive(InputStream source,String type,Check check,java.util.function.Consumer<String> sink)throws Exception{
         boolean stream=type!=null&&type.toLowerCase(Locale.ROOT).startsWith("text/event-stream");
+        if(!stream)throw new Failure("未收到流式回复，未自动重发",Reason.INTERRUPTED);
         var limited=new FilterInputStream(source){
             int bytes;
             public int read(byte[] buf,int start,int count)throws IOException{
@@ -219,27 +145,21 @@ final class ApiReply {
         var data=new StringBuilder();
         for(String line;(line=reader.readLine())!=null;){
             check.run();
-            if(!stream)data.append(line).append('\n');
-            else if(line.isEmpty()){
-                if(data.length()>0){event(data.toString().strip(),true);data.setLength(0);}
+            if(line.isEmpty()){
+                if(data.length()>0){event(data.toString().strip(),sink);data.setLength(0);}
                 if(ended)break;
             }else if(line.startsWith("data:")){
                 if(data.length()>0)data.append('\n');
                 data.append(line.substring(5));
             }
         }
-        if(data.length()>0)event(data.toString().strip(),stream);
+        if(data.length()>0)event(data.toString().strip(),sink);
         check.run();
-        require(switch(vendor){
-            case CLAUDE -> ended&&finish.equals(tool?"tool_use":"end_turn");
-            case GEMINI -> finish.equals("STOP");
-            case OPENAI -> ended&&agent==tool&&finish.equals(tool?"tool_calls":"stop");
-            case DEEPSEEK -> ended&&finish.equals(tool?"tool_calls":"stop");
-        });
+    }
+    // Preserve each event unchanged. Do not send provider errors or private metadata to the UI.
+    void forward(InputStream source,String type,Check check,java.util.function.Consumer<String> sink)throws Exception{
+        receive(source,type,check,java.util.Objects.requireNonNull(sink));
+        if(vendor==ApiVendor.GEMINI?!finished:!ended)throw new Failure("流式回复中断，未自动重发",Reason.INTERRUPTED);
         if(input>=0&&output>=0)events.usage(input,cache,output);
-        String result=(tool?arguments:text).toString().strip();
-        require(!result.isEmpty());
-        if(agent)return StudioActions.parse(result).toString();
-        return result;
     }
 }

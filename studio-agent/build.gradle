@@ -1,0 +1,60 @@
+buildscript {
+    repositories { mavenCentral(); google() }
+    dependencies { classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.21" }
+}
+apply plugin: 'org.jetbrains.kotlin.jvm'
+
+kotlin { jvmToolchain(17) }
+
+// Compile against the exact small interface shipped by Studio. Never include an
+// extra copy in the test APK and never depend on the Activity or Android SDK.
+sourceSets {
+    studioPort {
+        java.srcDir rootProject.file('app/src/main/java')
+        java.include 'dev/vklab/lab/AgentDriver.java'
+    }
+    main.compileClasspath += studioPort.output
+    test.compileClasspath += studioPort.output
+}
+// Upgrade all stable Koog modules together. No preview dependency in the app.
+def koogVersion = '1.5.0'
+dependencies {
+    implementation "ai.koog:agents-core:$koogVersion"
+    implementation "ai.koog:agents-features-event-handler:$koogVersion"
+    implementation "ai.koog:prompt-executor-openai-client:$koogVersion"
+    implementation "ai.koog:prompt-executor-anthropic-client:$koogVersion"
+    implementation "ai.koog:http-client-ktor:$koogVersion"
+    testImplementation 'io.modelcontextprotocol:kotlin-sdk-client:0.17.0'
+    implementation platform('io.ktor:ktor-bom:3.6.1')
+    testImplementation 'io.ktor:ktor-client-cio'
+    testImplementation 'io.ktor:ktor-client-mock'
+    implementation 'org.jetbrains.kotlinx:kotlinx-serialization-json:1.12.0'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0'
+}
+
+// Keep all synthetic providers, network probes and their supporting libraries in the
+// instrumentation APK. The app uses only the driver and direct Koog tools.
+configurations {
+    androidProbes {
+        canBeResolved = false
+        canBeConsumed = true
+        extendsFrom testImplementation
+    }
+}
+def probeJar = tasks.register("probeJar", Jar) {
+    archiveClassifier.set("probes")
+    from sourceSets.test.output
+}
+artifacts {
+    androidProbes probeJar
+}
+
+// Used by tools/test_agent.py to start a JVM client against the real LocalBridge fixture.
+tasks.register("clientClasspath") {
+    dependsOn testClasses
+    def classpath = sourceSets.test.runtimeClasspath + sourceSets.studioPort.output
+    def target = layout.buildDirectory.file("client-classpath.txt")
+    inputs.files(classpath)
+    outputs.file(target)
+    doLast { target.get().asFile.text = classpath.asPath }
+}

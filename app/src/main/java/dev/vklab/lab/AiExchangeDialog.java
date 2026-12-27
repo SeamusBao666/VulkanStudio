@@ -71,7 +71,7 @@ final class AiExchangeDialog {
     }
     void close(){dialog.dismiss();}
     void imageChanged(){
-        if(!dialog.isShowing()||screenshot==null||selection.image()==screenshot.selected())return;
+        if(!dialog.isShowing()||screenshot==null||selection.images().equals(screenshot.selected()))return;
         selection=new AiPackage(selection.prompt(),selection.project(),selection.log(),screenshot.selected(),selection.baseRevision());
         select(format);
     }
@@ -111,14 +111,14 @@ final class AiExchangeDialog {
         if(f.file())header.addView(ui.action(a.getString(R.string.ui_copy_instructions),LILAC,"",v->{
             if(assistant.copy(f.caption(),false))a.hint(a.getString(R.string.ui_copied_send_to_ai_with)+f.title+a.getString(R.string.ui_send_suffix));
         }),ui.params(88,44));
-        if(f==ShareFormat.PHOTO&&selection.image()!=null){
-            ImageView thumb=new ImageView(a);
-            thumb.setImageBitmap(selection.image());
-            thumb.setContentDescription(a.getString(R.string.ui_preview_image));
-            thumb.setOnClickListener(v->screenshot.inspect());
-            header.addView(thumb,ui.params(64,44));
-        }
         details.addView(header,ui.params(ui.match,48));
+        if(!selection.images().isEmpty()&&f!=ShareFormat.TEXT){
+            details.addView(AiImage.strip(a,ui,selection.images(),null),ui.params(ui.match,58));
+            if(f==ShareFormat.PHOTO){
+                buttons(a.getString(R.string.ui_choose_image_action),screenshot::pick,a.getString(R.string.ui_capture_frame),screenshot::capture);
+                if(selection.images().size()>1)line(a.getString(R.string.ai_multi_share),LILAC);
+            }
+        }
         if(f==ShareFormat.STUDIO&&selection.project()==null){
             line(a.getString(R.string.ui_select_current_project_to_create_a),MUTED);
             return;
@@ -128,7 +128,7 @@ final class AiExchangeDialog {
             buttons(a.getString(R.string.ui_switch_to_zip),()->select(ShareFormat.ZIP),"",null);
             return;
         }
-        if(f==ShareFormat.PHOTO&&selection.image()==null){
+        if(f==ShareFormat.PHOTO&&selection.images().isEmpty()){
             line(a.getString(R.string.ui_capture_a_running_frame_or_choose),MUTED);
             buttons(a.getString(R.string.ui_choose_image_action),screenshot::pick,a.getString(R.string.ui_capture_frame),screenshot::capture);
             return;
@@ -137,7 +137,7 @@ final class AiExchangeDialog {
         if(!selection.prompt().isBlank())included.add(a.getString(R.string.ui_request));
         included.add(a.getString(R.string.ui_development_and_delivery_instructions));
         if(selection.project()!=null)included.add(a.getString(R.string.ui_full_project)+selection.project().files.size()+a.getString(R.string.ui_attachment_count_end));
-        if(selection.image()!=null&&f!=ShareFormat.TEXT)included.add(a.getString(R.string.ui_image));
+        if(!selection.images().isEmpty()&&f!=ShareFormat.TEXT)included.add(a.getString(R.string.ui_image)+" × "+selection.images().size());
         if(!selection.log().isEmpty())included.add(a.getString(R.string.ui_run_log));
         line(String.join("、",included),INK);
         if(selection.project()==null)line(a.getString(R.string.ui_attach_project_hint),LILAC);
@@ -145,7 +145,7 @@ final class AiExchangeDialog {
             case ZIP -> selection.project()==null?a.getString(R.string.ui_save_a_package_and_upload_it):a.getString(R.string.ui_project_in_project_with_original_models);
             case STUDIO,JSON -> selection.project()==null?a.getString(R.string.ui_for_apps_accepting_json_attachments_only):a.getString(R.string.ui_vkstudio_and_json_have_identical_contents);
             case LOG -> throw new IllegalStateException();
-            case TEXT -> selection.image()==null?a.getString(R.string.ui_paste_into_chat_or_use_zip):a.getString(R.string.ui_text_only_choose_image_and_text);
+            case TEXT -> selection.images().isEmpty()?a.getString(R.string.ui_paste_into_chat_or_use_zip):a.getString(R.string.ui_text_only_choose_image_and_text);
             case PHOTO -> a.getString(R.string.ui_some_apps_only_accept_images_copy);
         },MUTED);
         var targets=receivers(f);
@@ -177,7 +177,8 @@ final class AiExchangeDialog {
         var pm=a.getPackageManager();
         var result=new LinkedHashSet<String>();
         android.content.pm.ResolveInfo first=null;
-        var intent=new Intent(Intent.ACTION_SEND).setType(f.mime);
+        boolean multi=f==ShareFormat.PHOTO&&selection.images().size()>1;
+        var intent=new Intent(multi?Intent.ACTION_SEND_MULTIPLE:Intent.ACTION_SEND).setType(f.mime);
         for(var match:pm.queryIntentActivities(intent,PackageManager.MATCH_DEFAULT_ONLY)){
             var info=match.activityInfo;
             if(!info.exported||info.packageName.equals(a.getPackageName())||

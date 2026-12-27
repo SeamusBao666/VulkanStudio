@@ -6,22 +6,26 @@ import java.util.List;
 /** One cancellable provider per task. No token or vendor wire type crosses this interface. */
 interface ModelProvider extends AutoCloseable {
     interface Factory { ModelProvider open(Observer observer); }
-    /** tools is null for preview. Native tool calls must be normalized into ONE
-     * complete Studio action JSON string. Partial deltas are never executable. */
-    // Only declare modes with equivalent semantics for this model and endpoint.
-    // A native hint never grants permission to execute anything in Studio.
-    default java.util.Set<Approval> supportedApprovals(Selection choice){return java.util.Set.of();}
-    record Request(String instructions,String input,String image,Selection choice,String tools,Approval nativeApproval){
-        static Request preview(String instructions,String input,String image,Selection choice){
-            return new Request(instructions,input,image,choice,null,null);
-        }
+    /** Typed Chat input has no action definitions or approval settings. */
+    record Request(String instructions,String input,List<String> images,Selection choice){
+        public Request{images=List.copyOf(images);}
     }
-    default Request agentRequest(String instructions,String input,String image,Selection choice,String tools,Approval requested){
-        Approval nativeMode=supportedApprovals(choice).contains(requested)?requested:null;
-        return new Request(instructions,input,image,choice,tools,nativeMode);
+    static long requestBudget(){return Runtime.getRuntime().maxMemory()/16;}
+    static void checkSize(long bytes,long limit)throws Failure{
+        if(bytes>Math.min(limit,requestBudget()))throw new Failure(
+            "请求超过设备或接口容量，请减少图片、日志或附件，也可改用分享 ZIP。未发送。",Reason.OTHER);
+    }
+    /** Fail before opening a connection, without clipping an instruction or an image. */
+    static byte[] utf8(String body,long endpointBytes)throws Failure{
+        checkSize(body.length(),endpointBytes);
+        byte[] bytes=body.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        checkSize(bytes.length,endpointBytes);
+        return bytes;
     }
     String complete(Request request)throws Exception;
     String modelName();
+    // Zero means the catalog did not report a window. Never infer a tokenizer from a model id.
+    default long contextTokens(Selection choice)throws IOException{return 0;}
     default List<Model> models(boolean image)throws Exception{return List.of();}
     @Override void close();
 

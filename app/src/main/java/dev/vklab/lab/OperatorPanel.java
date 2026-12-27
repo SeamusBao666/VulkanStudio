@@ -84,17 +84,33 @@ final class OperatorPanel {
             case AUTO -> a.getString(R.string.ui_allow_editing_building_running_testing_and);
         };
     }
+    private static String sharing(StudioActivity a){
+        var vendor=ApiVendor.selected;
+        return a.getString(R.string.ui_share_with)+(vendor==null?"ChatGPT":vendor.title)+
+            a.getString(R.string.ui_as_needed_project_code_file_names)+
+            a.getString(vendor==null?R.string.ui_uses_plan_allowance:R.string.ui_provider_api_charges_apply);
+    }
+    static String automatic(StudioActivity a,Approval.Scope scope){
+        if(scope==null)return a.getString(R.string.ai_auto_no_account);
+        var extra=new java.util.ArrayList<String>();
+        if(scope.history())extra.add(a.getString(R.string.ui_chat_history));
+        if(scope.image())extra.add(a.getString(R.string.ai_selected_images));
+        if(!scope.attached().isEmpty())extra.add(a.getString(R.string.skill_manage));
+        if(!scope.automatic().isEmpty())extra.add(a.getString(R.string.skill_auto));
+        String selected=extra.isEmpty()?"":"\n"+a.getString(R.string.ai_included,String.join(" · ",extra));
+        return a.getString(R.string.ai_auto_send,a.current().name,sharing(a),selected);
+    }
     static final int WARNING=R.string.ui_only_authorize_trusted_tasks_graphics_and;
     static CheckBox library(StudioActivity a,LinearLayout panel){
         var library=new CheckBox(a);library.setText(a.getString(R.string.ui_allow_saved_projects_and_tag_management));library.setTextColor(INK);
         library.setFilterTouchesWhenObscured(true);panel.addView(library);return library;
     }
-    void authorize(boolean remote,String prompt,Approval mode,Consumer<StudioOperator.Grant> start){
+    void authorize(boolean remote,String prompt,Approval mode,Approval.Scope disclosure,Consumer<StudioOperator.Grant> start){
         a.hideKeyboard();
         var panel=ui.box(true,0);ui.pad(panel,22,8,22,8);
+        a.controls.protect(panel);
         String data=remote?a.getString(R.string.ui_a_paired_client_can_issue_repeated):
-            a.getString(R.string.ui_share_with)+(ApiVendor.selected==null?"ChatGPT":ApiVendor.selected.title)+
-            a.getString(R.string.ui_as_needed_project_code_file_names)+(ApiVendor.selected==null?a.getString(R.string.ui_uses_plan_allowance):a.getString(R.string.ui_provider_api_charges_apply));
+            mode==Approval.AUTO?automatic(a,disclosure):sharing(a);
         data+=a.getString(R.string.ui_task_limits_caption)+new AgentLimits(a).summary(remote)+"。";
         var intro=ui.label((prompt.isBlank()?"":StudioActions.clip(prompt,160)+"\n\n")+data+
             (!remote?a.getString(R.string.ui_agent_access_scope):"")+
@@ -108,7 +124,11 @@ final class OperatorPanel {
         var scroll=new ScrollView(a);scroll.addView(panel);
         dialog=new AlertDialog.Builder(a).setTitle(remote?a.getString(R.string.ui_external_control_confirmation):a.getString(R.string.ui_run_in)+a.current().name+a.getString(R.string.ui_run_suffix))
             .setView(scroll).setNegativeButton(a.getString(R.string.ui_cancel),null)
-            .setPositiveButton(a.getString(R.string.ui_allow_execution),(d,i)->start.accept(new StudioOperator.Grant(library.isChecked(),mode==Approval.MANUAL))).show();
+            .setPositiveButton(a.getString(R.string.ui_allow_execution),(d,i)->{
+                if(dialog==d&&!a.controls.clicking()&&a.foreground()&&a.approvalMode()==mode)
+                    start.accept(new StudioOperator.Grant(library.isChecked(),mode==Approval.MANUAL));
+            }).show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
     }
     void dictate(EditText target){
         destination=target;

@@ -15,7 +15,6 @@ import android.text.Spanned;
 import android.text.style.ImageSpan;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import java.util.Map;
 import static dev.vklab.lab.StudioAiChecks.check;
 import static dev.vklab.lab.StudioAiChecks.field;
 import static dev.vklab.lab.Protocol.obj;
@@ -25,63 +24,6 @@ final class CommonSettingsChecks {
     private final StudioAiChecks test;
     CommonSettingsChecks(StudioAiChecks test){this.test=test;}
 
-    private void counters(){
-        var data=obj("text","sample");
-        var defaults=new TaskBudget(new AgentLimits(Map.of()));
-        check(!defaults.timedOut(1199999)&&defaults.timedOut(1200000),"default duration");
-        check(!new TaskBudget(new AgentLimits(Map.of("MINUTES",0))).timedOut(Long.MAX_VALUE),"unlimited duration");
-        for(int i=0;i<6;i++){
-            check(defaults.externalResult("state",obj("action","state"),data,true)==null,"compile status polling");
-            check(defaults.externalResult("log",obj("action","log"),data,true)==null,"compile log polling");
-        }
-        for(int i=0;i<8;i++){
-            check(defaults.canRun(),"early run limit");
-            defaults.startedRun();
-        }
-        check(!defaults.canRun()&&defaults.runsRemaining()==0,"default runs");
-        check(defaults.limits.get(AgentLimits.Option.CHARS)==20&&defaults.limits.get(AgentLimits.Option.IMAGES)==24,
-            "provider defaults");
-        for(int i=0;i<24;i++)check(defaults.beginImage(),"early image limit");
-        check(!defaults.beginImage()&&defaults.agentState().optInt("imagesUsed")==24
-            &&defaults.agentState().optInt("imageLimit")==24&&!defaults.state().has("imageLimit"),"image budget boundary");
-        var fresh=new TaskBudget(defaults.limits);
-        check(fresh.agentState().optInt("imagesUsed")==0&&fresh.beginImage(),"per-task images");
-        var unbounded=new TaskBudget(new AgentLimits(Map.of("IMAGES",0)));
-        for(int i=0;i<60;i++)check(unbounded.beginImage(),"unlimited images");
-        check(AgentLimits.Option.IMAGES.value(AgentLimits.Option.IMAGES.index(48))==48,"long task option");
-        var legacy=Map.of("CHARS",16,"IMAGES",6,"RUNS",5,"MINUTES",15,"CLAUDE.CHARS",0,
-            "OPENAI.CHARS",32,"GEMINI.IMAGES",12);
-        var chat=new AgentLimits(legacy,AgentLimits.manufacturer(null));
-        var api=new AgentLimits(legacy,AgentLimits.manufacturer(ApiVendor.OPENAI));
-        var gemini=new AgentLimits(legacy,AgentLimits.manufacturer(ApiVendor.GEMINI));
-        check(chat.get(AgentLimits.Option.CHARS)==32&&api.get(AgentLimits.Option.CHARS)==32
-            &&new AgentLimits(legacy,AgentLimits.manufacturer(ApiVendor.CLAUDE)).get(AgentLimits.Option.CHARS)==0
-            &&gemini.get(AgentLimits.Option.CHARS)==16&&gemini.get(AgentLimits.Option.IMAGES)==12
-            &&api.get(AgentLimits.Option.IMAGES)==6&&chat.get(AgentLimits.Option.RUNS)==5
-            &&gemini.get(AgentLimits.Option.MINUTES)==15,"limits migration or channel leak");
-        var ten=new TaskBudget(new AgentLimits(Map.of("STEPS",10,"RUNS",10)));
-        for(int i=0;i<10;i++){
-            check(ten.beginStep()==null&&ten.canRun(),"configured limit");
-            ten.startedRun();
-        }
-        check(ten.beginStep()!=null&&!ten.canRun()&&ten.state().optInt("runsUsed")==10,"configured ceiling");
-        var unlimited=new TaskBudget(new AgentLimits(Map.of("RUNS",0,"STEPS",0,"ERRORS",0,"REPEATS",0)));
-        var cmd=obj("action","read","path","main.cpp");
-        for(int i=0;i<130;i++){
-            check(unlimited.beginStep()==null&&unlimited.canRun()&&unlimited.failed()==null,"hidden limit");
-            unlimited.startedRun();
-            check(unlimited.externalResult("read",cmd,data,false)==null,"unlimited repeated query");
-        }
-        check(unlimited.runsRemaining()==null&&unlimited.steps()==130,"unlimited count");
-        var other=new TaskBudget(new AgentLimits(Map.of()));
-        check(other.runsRemaining()==8&&other.failed()==null&&other.failed()==null,"caller isolation");
-        check(other.externalResult("read",cmd,data,false)==null&&other.failed()==null,"success resets errors");
-        check(other.externalResult("read",cmd,data,false)==null&&other.externalResult("read",cmd,data,false)==null
-            &&other.externalResult("read",cmd,data,false)!=null,"repeat guard");
-        other.changed();
-        check(other.externalResult("read",cmd,data,false)==null,"changed file");
-        check(other.failed()==null&&other.failed()==null&&other.failed()==null&&other.failed()!=null,"error guard");
-    }
     // Exercise platform discovery and argument validation only. Neither call can request a grant.
     @android.annotation.TargetApi(36)
     private static void checkTapEndpoint(StudioActivity a)throws Exception{
@@ -109,7 +51,7 @@ final class CommonSettingsChecks {
             "clipped "+button.getContentDescription());
     }
     void run(Context ctx)throws Exception{
-        counters();
+        SharedChecks.run();
         var catalog=StudioActions.catalog(true);
         check(!catalog.getJSONObject("run").getJSONObject("properties").has("x")
             &&StudioActions.catalog(false).getJSONObject("run").getJSONObject("properties").has("x2"),"async run schema");
@@ -163,19 +105,19 @@ final class CommonSettingsChecks {
                 var dialog=(AlertDialog)field(menus,"limitsDialog");
                 check(dialog!=null&&dialog.isShowing(),"missing settings");
                 if(turn==0){
-                    test.press(ctx.getString(R.string.ai_limits_unlimited));
+                    test.press("编译运行");test.press("8 次");
                     test.runOnMainSync(()->{
                         var labels=new java.util.ArrayList<android.view.View>();
-                        dialog.getWindow().getDecorView().findViewsWithText(labels,"不限",android.view.View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
-                        check(labels.stream().filter(v->v.getContentDescription().toString().contains("　不限")).count()
-                            ==5,"unlimited must cover only shared limits");
+                        dialog.getWindow().getDecorView().findViewsWithText(labels,"编译运行　8 次",android.view.View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+                        check(labels.size()==1,"individual run budget");
                     });
                     test.press(ctx.getString(R.string.ai_limits_restore));
                     test.uiScreen("shared-defaults");
                     test.runOnMainSync(()->{
                         var labels=new java.util.ArrayList<android.view.View>();
-                        dialog.getWindow().getDecorView().findViewsWithText(labels,"编译运行　8 次",android.view.View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
-                        check(labels.size()==1,"run default not restored");
+                        dialog.getWindow().getDecorView().findViewsWithText(labels,"不限",android.view.View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+                        check(labels.stream().filter(v->v.getContentDescription().toString().contains("　不限")).count()
+                            ==2,"only time and run budgets by default");
                     });
                 }
                 test.runOnMainSync(()->dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick());
@@ -187,40 +129,18 @@ final class CommonSettingsChecks {
             test.press("OpenAI");test.uiScreen("openai-access");
             test.press("API Key");
             check(ApiVendor.selected==ApiVendor.OPENAI,"API Key branch");
-            test.press("OpenAI API 设置");test.press("输入和附图限制");
-            test.uiScreen("provider-limits");
-            var perVendor=(AlertDialog)field(menus,"limitsDialog");
-            check(perVendor!=null&&perVendor.isShowing(),"provider settings");
-            var root=auto.getRootInActiveWindow();
-            check(!root.findAccessibilityNodeInfosByText("累计输入文本").isEmpty()
-                &&!root.findAccessibilityNodeInfosByText("带图请求次数").isEmpty()
-                &&root.findAccessibilityNodeInfosByText("编译运行").isEmpty(),"settings separation");
-            test.press("恢复默认");
-            test.uiScreen("provider-defaults");
-            root=auto.getRootInActiveWindow();
-            check(!root.findAccessibilityNodeInfosByText("20 万字符").isEmpty()
-                &&!root.findAccessibilityNodeInfosByText("24 次").isEmpty(),"provider defaults UI");
-            test.runOnMainSync(()->perVendor.getButton(AlertDialog.BUTTON_NEGATIVE).performClick());
-            test.waitForIdleSync();
+            test.press("OpenAI API 设置");
+            check(auto.getRootInActiveWindow().findAccessibilityNodeInfosByText("输入和附图限制").isEmpty(),"duplicate limits");
             test.press("切换至 ChatGPT 登录");
             check(ApiVendor.selected==null,"ChatGPT branch");
             test.press("ChatGPT 设置");test.uiScreen("chatgpt-settings");
-            test.press("输入和附图限制");
-            var chatLimits=(AlertDialog)field(menus,"limitsDialog");
-            check(chatLimits!=null&&chatLimits.isShowing(),"ChatGPT limits");
-            test.runOnMainSync(()->chatLimits.getButton(AlertDialog.BUTTON_NEGATIVE).performClick());
             test.press("切换至 OpenAI API Key");
             check(ApiVendor.selected==ApiVendor.OPENAI,"switch to API");
             new ApiChecks(test).catalogPicker((CodexPanel)panel);
             test.press("内置 AI");test.press("OpenAI");test.press("ChatGPT 登录");
             check(ApiVendor.selected==null,"restore ChatGPT");
             var modePicker=(android.view.View)field(panel,"modePicker");
-            test.runOnMainSync(()->modePicker.performLongClick());
-            test.waitForIdleSync();
-            var shortcut=(AlertDialog)field(menus,"limitsDialog");
-            check(shortcut!=null&&shortcut.isShowing(),"provider limits shortcut");
-            test.runOnMainSync(()->shortcut.getButton(AlertDialog.BUTTON_NEGATIVE).performClick());
-            test.waitForIdleSync();
+            check(!modePicker.isLongClickable(),"obsolete hidden menu");
             check(before.equals(new AgentLimits(a).summary(false))&&approval==a.approvalMode(),"settings changed");
             for(int i=0;i<4;i++){
                 int index=i;

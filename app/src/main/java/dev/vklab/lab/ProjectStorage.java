@@ -189,18 +189,24 @@ final class ProjectStorage {
     }
     static BitmapFactory.Options bounds(String name,String value)throws IOException{return bounds(name,value,null);}
     static BitmapFactory.Options bounds(String name,String value,Batch batch)throws IOException{
+        try(InputStream in=open(value,batch)){return bounds(name,in);}
+    }
+    static BitmapFactory.Options bounds(String name,InputStream in)throws IOException{
         BitmapFactory.Options opts=new BitmapFactory.Options();
         opts.inJustDecodeBounds=true;
-        try(InputStream in=open(value,batch)){BitmapFactory.decodeStream(in,null,opts);}
+        BitmapFactory.decodeStream(in,null,opts);
         String expected=name.toLowerCase(Locale.ROOT).endsWith(".png")?"image/png":"image/jpeg";
         if(!expected.equals(opts.outMimeType)||opts.outWidth<1||opts.outHeight<1)
             throw new IOException("图片无效或后缀不符 · "+name);
         return opts;
     }
     static Bitmap thumbnail(String value,BitmapFactory.Options info,int edge)throws IOException{
+        try(InputStream in=open(value)){return thumbnail(in,info,edge);}
+    }
+    static Bitmap thumbnail(InputStream in,BitmapFactory.Options info,int edge){
         BitmapFactory.Options scaled=new BitmapFactory.Options();
         scaled.inSampleSize=1;
         while(Math.max(info.outWidth,info.outHeight)/scaled.inSampleSize>edge)scaled.inSampleSize*=2;
-        try(InputStream in=open(value)){return BitmapFactory.decodeStream(in,null,scaled);}
+        return BitmapFactory.decodeStream(in,null,scaled);
     }
 }

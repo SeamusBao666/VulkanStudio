@@ -194,8 +194,8 @@ final class ProjectSkills {
         }
         return result;
     }
-    AiPackage share(Project p,boolean code,String prompt,String log,android.graphics.Bitmap image)throws IOException{
-        JSONArray selected=attached(p,Use.SHARE,true,256000);
+    AiPackage share(Project p,boolean code,String prompt,String log,List<AiImage> images)throws IOException{
+        JSONArray selected=attached(p,Use.SHARE,true,Project.SOURCE_LIMIT);
         Project projected=code?p.codeOnly():null;
         if(selected.length()>0){
             prompt+="\n\n"+GUIDE+"\n本次选用 · "+String.join(", ",names(Use.SHARE));
@@ -205,7 +205,7 @@ final class ProjectSkills {
                 projected.check();
             }else prompt+="\nselectedSkills\n"+selected;
         }
-        return new AiPackage(prompt,projected,log,image,code?AiPackage.revision(p):"");
+        return new AiPackage(prompt,projected,log,images,code?AiPackage.revision(p):"");
     }
     private boolean allowed(Choice c,boolean external){
         return c!=null&&(external?c.uses.contains(Use.EXTERNAL):c.uses.contains(Use.AUTO)||c.uses.contains(Use.ATTACH));

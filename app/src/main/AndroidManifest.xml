@@ -28,6 +28,7 @@
         <intent><action android:name="android.intent.action.SEND"/><data android:mimeType="application/octet-stream"/></intent>
         <intent><action android:name="android.intent.action.SEND"/><data android:mimeType="text/plain"/></intent>
         <intent><action android:name="android.intent.action.SEND"/><data android:mimeType="image/png"/></intent>
+        <intent><action android:name="android.intent.action.SEND_MULTIPLE"/><data android:mimeType="image/png"/></intent>
     </queries>
     <application android:localeConfig="@xml/locales_config" android:theme="@style/Studio" android:label="${studioLabel}" android:icon="@drawable/ic_studio"
         android:extractNativeLibs="true" android:allowBackup="false" android:dataExtractionRules="@xml/data_extraction_rules"

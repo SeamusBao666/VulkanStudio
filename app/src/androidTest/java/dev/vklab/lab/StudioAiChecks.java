@@ -25,13 +25,13 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 /** Run on a disposable emulator only. Never sign in or access an external provider during checks. */
 public final class StudioAiChecks extends Instrumentation {
-    private String runtime;
+    private String runtime,agentTrial;
     private boolean playOnly;
-    private boolean skillsOnly;
+    private boolean skillsOnly,boundaries,loginOnly;
     private boolean chat,preview,slowChat,speechOnly,editorOnly,capabilitiesOnly,confirmationOnly,operatorOnly;
     private boolean settingsOnly,viewportOnly,exercise,glbOnly,largeOnly,treeOnly,windowOnly,framesOnly,layoutOnly,audioOnly;
     private int largeMiB,wifiPort;
-    private boolean providers,functions,localMcp,idleMcp,taskMcp,nativeWifi,adbPair,autoAdb,phoneWifi,sdkHeaders,gltfSdk;
+    private boolean providers,functions,localMcp,idleMcp,taskMcp,scopeMcp,sdkMcp,koogMcp,nativeWifi,adbPair,autoAdb,phoneWifi,sdkHeaders,gltfSdk;
     private String xrExercise,spatialExercise,upgrade;
     private String apkCheck;
     private int xrDisplay;
@@ -43,6 +43,7 @@ public final class StudioAiChecks extends Instrumentation {
         playOnly="play".equals(mode);
         if(mode!=null&&mode.startsWith("runtime-"))runtime=mode;
         skillsOnly="skills".equals(mode);
+        boundaries="boundaries".equals(mode);
         gltfSdk="gltf-sdk".equals(mode);
         if(mode!=null&&Set.of("spatial","spatial-single","spatial-double","spatial-close","spatial-sdk","spatial-ui","spatial-xr",
             "spatial-console","spatial-mixed","spatial-vr","spatial-fallback","spatial-phone","spatial-phone-loader","spatial-centers").contains(mode))spatialExercise=mode;
@@ -52,10 +53,14 @@ public final class StudioAiChecks extends Instrumentation {
         operatorOnly="operator".equals(mode);
         sdkHeaders="sdk-headers".equals(mode);
         providers="providers".equals(mode);
+        if(mode!=null&&Set.of("agent-draft","agent-flow","agent-run","agent-permissions").contains(mode))agentTrial=mode;
         functions="functions".equals(mode);
         idleMcp="mcp-idle".equals(mode);
         taskMcp="mcp-tasks".equals(mode);
-        localMcp=idleMcp||taskMcp||"mcp".equals(mode);nativeWifi="mcp-wifi".equals(mode);
+        scopeMcp="mcp-scope".equals(mode);
+        sdkMcp="mcp-sdk".equals(mode);
+        koogMcp="koog-mcp".equals(mode);
+        localMcp=idleMcp||taskMcp||scopeMcp||sdkMcp||koogMcp||"mcp".equals(mode);nativeWifi="mcp-wifi".equals(mode);
         autoAdb="mcp-usb".equals(mode);phoneWifi="mcp-phone".equals(mode);
         adbPair=autoAdb||"mcp-adb".equals(mode);
         nativeWifi|=phoneWifi;
@@ -76,6 +81,7 @@ public final class StudioAiChecks extends Instrumentation {
         windowOnly="window".equals(mode);
         framesOnly="frames".equals(mode);
         layoutOnly="layout".equals(mode);
+        loginOnly="login-stop".equals(mode);
         audioOnly="audio".equals(mode);
         exercise=glbOnly||treeOnly||windowOnly||framesOnly||"true".equals(mode);
         start();
@@ -101,8 +107,8 @@ public final class StudioAiChecks extends Instrumentation {
         awaitUi(()->manager.getAppTasks().stream().noneMatch(t->t.getTaskInfo().taskId==id),"remove "+root);
         waitForIdleSync();
     }
-    static void reject(String raw,String ctx)throws Exception{
-        try{StudioAi.decode(raw,ctx);throw new AssertionError("unexpected edit");}
+    static void reject(String raw,Project ctx)throws Exception{
+        try{Project.chatReply(raw,ctx);throw new AssertionError("unexpected edit");}
         catch(IOException expected){}
     }
     static void deny(Uri callback,String state,String response)throws Exception{
@@ -299,6 +305,11 @@ public final class StudioAiChecks extends Instrumentation {
                 status.putString("skills","PASS · YAML, isolation, archive round trips, preview, MCP, C++ console");
                 finish(Activity.RESULT_OK,status);return;
             }
+            if(boundaries){
+                new LinkChecks(this).boundaries();
+                status.putString("boundaries","PASS · 9 AppFunctions bindings, import revalidation, edit parity, protected inputs and authority actions");
+                finish(Activity.RESULT_OK,status);return;
+            }
             if(settingsOnly){
                 new CommonSettingsChecks(this).run(ctx);
                 status.putString("settings","PASS · task counters, general settings, navigation, rotation, four model catalogs, OpenAI access");
@@ -336,6 +347,11 @@ public final class StudioAiChecks extends Instrumentation {
                 status.putString("spatial","PASS · "+spatialExercise);
                 finish(Activity.RESULT_OK,status);return;
             }
+            if(agentTrial!=null){
+                new AgentChecks(this).run(agentTrial);
+                status.putString(agentTrial,"PASS · signed-out synthetic API, Studio UI and actual project");
+                finish(Activity.RESULT_OK,status);return;
+            }
             if(providers){
                 new ApiChecks(this).run();
                 status.putString("providers","PASS · four synthetic HTTPS adapters, tools, images, SSE and JSON, error and cancellation, key isolation, Agent pause/resume, OpenAI Agent and no-code manual preview, retained chat mode");
@@ -343,6 +359,20 @@ public final class StudioAiChecks extends Instrumentation {
             }
             if(functions||wifiPort!=0||localMcp){
                 var links=new LinkChecks(this);
+                if(koogMcp){
+                    status.putString("links",links.kotlinClient());
+                    finish(Activity.RESULT_OK,status);return;
+                }
+                if(scopeMcp){
+                    links.workspaceGrant();
+                    status.putString("links","PASS · authorized switch, manual replacement, project read and execution scope, same MCP connection");
+                    finish(Activity.RESULT_OK,status);return;
+                }
+                if(sdkMcp){
+                    links.sdkLifecycle();
+                    status.putString("links","PASS · SDK overlap, stop, manual edits, reload, revocation, background and timeout");
+                    finish(Activity.RESULT_OK,status);return;
+                }
                 if(taskMcp){
                     links.tasks();
                     status.putString("links","PASS · same MCP stream after auxiliary tasks, closed on editor removal");
@@ -366,7 +396,7 @@ public final class StudioAiChecks extends Instrumentation {
             }
             if(operatorOnly){
                 verifyOperator(ctx);
-                status.putString("operator","PASS · alternate model adapter, compile, repair, console, gesture, rollback, concurrent edit, on-demand frame, question and answer");
+                status.putString("operator","PASS · native tools, compile, repair, console, gesture, rollback, concurrent edit, on-demand frame, question and answer");
                 finish(Activity.RESULT_OK,status);
                 return;
             }
@@ -374,6 +404,25 @@ public final class StudioAiChecks extends Instrumentation {
                 verifyAudio(ctx);
                 status.putString("audio",BuildConfig.PLAY?"PASS · preview, assets, ZIP and unused audio dependency":
                     "PASS · preview, assets, raw PCM, AAudio, game pause and resume");
+                finish(Activity.RESULT_OK,status);
+                return;
+            }
+            if(loginOnly){
+                var fixture=new ApiChecks(this);
+                fixture.launch(fixture.signedOut());
+                try{
+                    awaitUi(fixture.activity::foreground,"editor foreground");
+                    press("AI");
+                    awaitUi(()->{
+                        try{return field(fixture.panel,"send") instanceof TextView button&&button.isShown();}
+                        catch(Exception e){throw new AssertionError(e);}
+                    },"signed-out composer");
+                    var send=(TextView)field(fixture.panel,"send");
+                    check(send.isShown()&&"登录 ChatGPT".contentEquals(send.getContentDescription()),
+                        "signed-out ChatGPT entry");
+                    verifyLoginStop(fixture.activity,fixture.panel,send);
+                    status.putString("login","PASS · signed-out browser handoff intercepted, stop, draft, retry, stop");
+                }finally{runOnMainSync(fixture.activity::finish);}
                 finish(Activity.RESULT_OK,status);
                 return;
             }
@@ -427,18 +476,18 @@ public final class StudioAiChecks extends Instrumentation {
             Project unused=Project.read("// studio.hpp\nint main(){return 0;}".getBytes(UTF_8));
             unused.files.put("unused.hpp","extern \"C\" int studio_main(void*);");
             check(unused.onDevice()&&!unused.graphics(),"unused prototype and comment");
-            String rules=SharePrompt.make(cube,true);
+            String rules=SharePrompt.chat(new AiPackage("",cube,"",java.util.List.of()));
             check(rules.contains("vkstudio")&&!rules.contains("wasm32")&&!rules.contains("drawRect"),"rules");
             check(rules.contains("studio_vr_enter")&&rules.contains("studio::enter_vr()")&&
                   rules.contains("XrInstanceCreateInfoAndroidKHR"),"missing XR authoring guidance");
-            var response=StudioAi.decode("{\"action\":\"cpp\",\"files\":[{\"path\":\"main.cpp\",\"source\":\"int main(){}\"}]}",rules);
-            check(Project.from(response.project()).onDevice(),"AI program");
-            reject("{\"action\":\"game\",\"files\":[]}",rules);
-            reject("{\"action\":\"cpp\",\"files\":[{\"path\":\"main.cpp\",\"source\":null}]}",rules);
-            reject("{\"action\":\"edit\",\"edits\":[{\"path\":\"main.cpp\",\"old\":\"studio_main\",\"new\":false}]}",rules);
-            reject("{\"action\":\"answer\",\"message\":{}}",rules);
-            reject("{\"action\":\"cpp\",\"files\":[{\"path\":\"../bad\",\"source\":\"\"}]}",rules);
-            reject("{\"action\":\"edit\",\"edits\":[{\"path\":\"bad\",\"old\":\"foo\",\"new\":\"\"}]}",rules);
+            var response=Project.chatReply("{\"action\":\"cpp\",\"files\":[{\"path\":\"main.cpp\",\"source\":\"int main(){}\"}]}",cube);
+            check(response.project().onDevice(),"AI program");
+            reject("{\"action\":\"game\",\"files\":[]}",cube);
+            reject("{\"action\":\"cpp\",\"files\":[{\"path\":\"main.cpp\",\"source\":null}]}",cube);
+            reject("{\"action\":\"edit\",\"edits\":[{\"path\":\"main.cpp\",\"old\":\"studio_main\",\"new\":false}]}",cube);
+            reject("{\"action\":\"answer\",\"message\":{}}",cube);
+            reject("{\"action\":\"cpp\",\"files\":[{\"path\":\"../bad\",\"source\":\"\"}]}",cube);
+            reject("{\"action\":\"edit\",\"edits\":[{\"path\":\"bad\",\"old\":\"foo\",\"new\":\"\"}]}",cube);
             for(String name:new String[]{"../a.cpp","studio_assets.hpp","payload.so","a.png"}){
                 Project invalid=cube.copy();
                 invalid.files.put(name,"broken");
@@ -475,7 +524,18 @@ public final class StudioAiChecks extends Instrumentation {
             if(exercise)exerciseCatalog(ctx,treeOnly?new String[0]:rows,tree);
             finish(Activity.RESULT_OK,status);
         }catch(Throwable e){
-            status.putString("failure",e.toString());
+            if(agentTrial!=null||koogMcp||loginOnly){
+                // Class and line numbers only, including failures inside Android transport adapters.
+                StringBuilder trace=new StringBuilder();
+                for(Throwable t=e;t!=null&&trace.length()<1500;t=t.getCause()){
+                    if(trace.length()>0)trace.append(" / ");
+                    trace.append(t.getClass().getName()).append(" at ");
+                    Arrays.stream(t.getStackTrace()).filter(f->f.getClassName().startsWith("dev.vklab.lab."))
+                        .limit(5).forEach(f->trace.append(f).append(' '));
+                }
+                status.putString("failure",e.getClass().getName());
+                status.putString("location",trace.toString());
+            }else status.putString("failure",e.toString());
             if(skillsOnly)status.putString("location",Arrays.stream(e.getStackTrace()).limit(5).toList().toString());
             if(providers)status.putString("location",Arrays.stream(e.getStackTrace()).filter(f->f.getClassName().contains("ApiChecks")).limit(3).toList().toString());
             finish(Activity.RESULT_CANCELED,status);
@@ -712,6 +772,12 @@ public final class StudioAiChecks extends Instrumentation {
         }
         image.recycle();
     }
+    // Static checkpoints only. Keep invitation URLs, user projects and provider data out of adb output.
+    void checkpoint(String label){
+        var stage=new Bundle();
+        stage.putString("checkpoint",label);
+        sendStatus(8,stage);
+    }
     void press(String label)throws Exception{
         clickButton(label);
         waitForUiFrame();
@@ -753,7 +819,9 @@ public final class StudioAiChecks extends Instrumentation {
                 var standalone=new Project("Unsupported","cpp",Map.of("main.cpp","#include <studio_spatial.hpp>\nextern \"C\" int studio_spatial_main(const StudioSpatialContext*){return 7;}")).check();
                 runOnMainSync(()->runner.start(standalone,"",results::offer));
                 awaitUi(()->!runner.active(),"skip unsupported standalone");
-                check(results.remove().optInt("exitCode",-1)==0&&ui.console.getText().toString().contains(a.getString(R.string.ui_no_pico_spatial_runtime_skipping_spatial)),ui.console.getText().toString());
+                var skipped=results.remove();
+                check("ok".equals(skipped.optString("status"))&&!skipped.optBoolean("executed",true)&&!skipped.has("exitCode")&&
+                    ui.console.getText().toString().contains(a.getString(R.string.ui_no_pico_spatial_runtime_skipping_spatial)),ui.console.getText().toString());
             }else check(ui.spatialAvailable,"no spatial runtime");
             if(mixed){
                 Project p=Project.sample(ctx,"ondevice/touch","Mixed");
@@ -966,7 +1034,7 @@ public final class StudioAiChecks extends Instrumentation {
         for(boolean remote:List.of(true,false)){
             JSONObject catalog=StudioActions.catalog(remote);
             for(String name:List.of("sdk_list","sdk_search","sdk_read"))
-                check(catalog.has(name)&&StudioActions.GUIDE.contains(name)&&SharePrompt.DIRECT.contains(name),"missing "+name);
+                check(catalog.has(name)&&StudioActions.TOOL_GUIDE.contains(name)&&SharePrompt.DIRECT.contains(name),"missing "+name);
         }
         for(String path:List.of("../main.cpp","/proc/self/maps","lib/x86_64/libvulkan.so","sdk.version",
                 "main.cpp","include/../SpatialPack.h","toolchain/studio_pause.c","assets/examples.tsv","")){
@@ -999,15 +1067,13 @@ public final class StudioAiChecks extends Instrumentation {
 
         var a=(StudioActivity)startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         Project[] before={null};
-        class Script implements StudioOperator.Planner {
+        class Script implements ProviderChecks.Reply {
             volatile int step;
             volatile boolean complete;
             volatile Throwable failure;
             public void completed(String answer){complete="verified".equals(answer);}
-            public String next(JSONObject packet,android.graphics.Bitmap frame)throws Exception{
+            public String respond(JSONObject result,android.graphics.Bitmap frame)throws Exception{
                 try{
-                    var steps=packet.getJSONArray("steps");
-                    var result=steps.length()==0?new JSONObject():steps.getJSONObject(steps.length()-1).getJSONObject("result");
                     check(!result.has("error"),"step "+step+" "+result.optString("error"));
                     return switch(step++){
                         case 0 -> Protocol.obj("action","sdk_list","path","spatialpack").toString();
@@ -1045,7 +1111,7 @@ public final class StudioAiChecks extends Instrumentation {
             runOnMainSync(()->{
                 before[0]=a.current().copy();
                 a.loadDraft(new Project("HeaderCheck","cpp",Map.of("main.cpp","int main() { return 0; }\n")));
-                a.operator.begin("检查 SDK",new StudioOperator.Grant(false,false),script,null);
+                ProviderChecks.begin(a,"检查 SDK",new StudioOperator.Grant(false,false),script,null);
             });
             awaitUi(()->!a.operator.active(),"header agent");
             if(script.failure!=null)throw new AssertionError("SDK step "+script.step,script.failure);
@@ -2127,6 +2193,9 @@ public final class StudioAiChecks extends Instrumentation {
             var root=getUiAutomation().getRootInActiveWindow();
             if(root!=null&&getTargetContext().getPackageName().contentEquals(root.getPackageName())){
                 for(var node:root.findAccessibilityNodeInfosByText(label)){
+                    // Search also returns main.cpp and other partial matches for the AI tab.
+                    if(label.equals("AI")&&!android.text.TextUtils.equals(label,node.getContentDescription())
+                            &&!android.text.TextUtils.equals(label,node.getText()))continue;
                     if(node.isVisibleToUser()&&node.isClickable()&&node.isEnabled()&&
                         node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)){
                         return;
@@ -2268,13 +2337,15 @@ public final class StudioAiChecks extends Instrumentation {
             check(input.getTop()-copy.getBottom()<=ui.dp(7)&&input.getBottom()>=scroller.getHeight()-ui.dp(2)
                 &&input.getHeight()>=ui.dp(38),"share editor must fill the gap after copy");
             var shot=(AiScreenshot)field(panel,"screenshot");
-            var select=AiScreenshot.class.getDeclaredMethod("select",android.graphics.Bitmap.class,String.class);
-            select.setAccessible(true);
+            var show=AiScreenshot.class.getDeclaredMethod("show",List.class);
+            show.setAccessible(true);
             int top=input.getTop(),height=input.getHeight();
+            var image=AiImage.freeze("测试截图",android.graphics.Bitmap.createBitmap(80,50,android.graphics.Bitmap.Config.ARGB_8888));
             runOnMainSync(()->{
-                try{select.invoke(shot,android.graphics.Bitmap.createBitmap(80,50,android.graphics.Bitmap.Config.ARGB_8888),"测试截图");}
+                try{show.invoke(shot,List.of(image,image));}
                 catch(Exception error){throw new AssertionError(error);}
             });
+            check(shot.selected().size()==2,"lost image");
             uiScreen("portrait-ai-image");
             check(input.getTop()>=top+ui.dp(59)&&input.getHeight()<height&&input.getSelectionStart()==3,"screenshot above share editor");
             runOnMainSync(shot::clear);
@@ -2382,7 +2453,7 @@ public final class StudioAiChecks extends Instrumentation {
 
     // Deterministic model responses, all editor, compiler, service, input and frame paths are real.
     private void verifyOperator(Context ctx)throws Exception{
-        verifyContextBudget();
+        verifyContextBudget(ctx);
         check("x86_64".equals(android.os.Build.SUPPORTED_ABIS[0])&&ctx.getPackageName().equals("dev.vklab.lab")
             &&!new ChatGptAuth(ctx).signedIn(),"requires signed-out operator AVD");
         for(String raw:List.of("{\"action\":\"done\",\"action\":\"state\"}","{\"action\":\"run\",\"shell\":\"x\"}",
@@ -2397,13 +2468,11 @@ public final class StudioAiChecks extends Instrumentation {
         var grant=new StudioOperator.Grant(false,false);
         var failure=new java.util.concurrent.atomic.AtomicReference<Throwable>();
         String[] original=new String[1];
-        class Script implements StudioOperator.Planner{
+        class Script implements ProviderChecks.Reply{
             int step;
             volatile boolean completed;
             public void completed(String answer){completed="验收通过".equals(answer);}
-            public String next(JSONObject packet,android.graphics.Bitmap image)throws Exception{
-                var steps=packet.getJSONArray("steps");
-                var result=steps.length()>0?steps.getJSONObject(steps.length()-1).getJSONObject("result"):new JSONObject();
+            public String respond(JSONObject result,android.graphics.Bitmap image)throws Exception{
                 String main="#include <cstdio>\nint main(){int x=0; std::scanf(\"%d\",&x); std::printf(\"RESULT=%d\\n\",x+2) return 0;}\n";
                 try{
                     if(result.has("error"))throw new AssertionError("step "+step+" "+result.optString("error"));
@@ -2457,7 +2526,7 @@ public final class StudioAiChecks extends Instrumentation {
                     new java.util.ArrayList<>(List.of("验证编译修复和图形截图")));
                 a.operator.dictated(Activity.RESULT_OK,words);
                 check(input.getText().toString().equals("验证编译修复和图形截图"),"dictation");
-                panel.authorize(false,input.getText().toString(),Approval.AUTO,g->a.operator.begin("验收",g,script,null));
+                panel.authorize(false,input.getText().toString(),Approval.AUTO,null,g->ProviderChecks.begin(a,"验收",g,script,null));
             });
             uiScreen("operator-grant");
             press("允许执行");
@@ -2468,12 +2537,10 @@ public final class StudioAiChecks extends Instrumentation {
             uiScreen("operator-done");
             press("还原草稿");press("恢复");
             runOnMainSync(()->check(original[0].equals(a.current().id()),"rollback mismatch"));
-            verifyAgentLimits(a,grant);
-            ProviderChecks.run(this,a,grant);
             var ready=new java.util.concurrent.CountDownLatch(1);
             var release=new java.util.concurrent.CountDownLatch(1);
             var phase=new java.util.concurrent.atomic.AtomicInteger();
-            runOnMainSync(()->a.operator.begin("并行编辑",grant,(packet,frame)->{
+            runOnMainSync(()->ProviderChecks.begin(a,"并行编辑",grant,(packet,frame)->{
                 int n=phase.getAndIncrement();
                 if(n==0){
                     ready.countDown();
@@ -2481,20 +2548,19 @@ public final class StudioAiChecks extends Instrumentation {
                     return Protocol.obj("action","write","path","main.cpp","text","late edit").toString();
                 }
                 if(n==1){
-                    if(!packet.getJSONArray("manualChanges").toString().contains("main.cpp")||
-                        !packet.getJSONArray("steps").getJSONObject(0).getJSONObject("result").has("error"))
+                    if(!packet.optBoolean("isError"))
                         throw new IOException("stale write was not blocked");
                     return Protocol.obj("action","undo").toString();
                 }
                 if(n==2){
-                    if(!packet.getJSONArray("steps").getJSONObject(1).getJSONObject("result").has("error"))
+                    if(!packet.optBoolean("isError"))
                         throw new IOException("undo bypassed manual edit protection");
                     return Protocol.obj("action","read","path","main.cpp").toString();
                 }
                 if(n==3)return Protocol.obj("action","edit","path","main.cpp","old","// concurrent-test","text","// concurrent-test + ai").toString();
                 return Protocol.obj("action","done","message","finished").toString();
             },null));
-            check(ready.await(4,TimeUnit.SECONDS),"planner not invoked");
+            check(ready.await(4,TimeUnit.SECONDS),"provider not invoked");
             runOnMainSync(()->{
                 a.codePage();
                 a.select("main.cpp");
@@ -2525,7 +2591,7 @@ public final class StudioAiChecks extends Instrumentation {
             });
             runOnMainSync(()->{
                 a.example("ondevice/hello","手动运行测试","");
-                a.operator.begin("等候输入",grant,(packet,frame)->
+                ProviderChecks.begin(a,"等候输入",grant,(packet,frame)->
                     Protocol.obj("action","ask_user","message","继续吗？").toString(),null);
             });
             awaitUi(a.operator::waiting,"question before manual run");
@@ -2536,7 +2602,7 @@ public final class StudioAiChecks extends Instrumentation {
             awaitUi(()->!a.deviceActive()&&a.report().optInt("exitCode",-1)==0,"manual build cancelled with chat");
             runOnMainSync(()->{
                 a.example("ondevice/triangle","视口测试","");
-                a.operator.begin("运行三角形",grant,(packet,frame)->Protocol.obj("action","play").toString(),null);
+                ProviderChecks.begin(a,"运行三角形",grant,(packet,frame)->Protocol.obj("action","play").toString(),null);
             });
             awaitUi(()->!a.operator.active()&&a.deviceActive(),"launch preview");
             Thread.sleep(800);
@@ -2551,10 +2617,10 @@ public final class StudioAiChecks extends Instrumentation {
             DeviceRunner live=(DeviceRunner)field(a,"deviceRunner");
             Object liveToken=live.runToken();
             phase.set(0);
-            runOnMainSync(()->a.operator.begin("看看当前画面，修改前先问我",grant,(packet,frame)->{
+            runOnMainSync(()->ProviderChecks.begin(a,"看看当前画面，修改前先问我",grant,(packet,frame)->{
                 switch(phase.getAndIncrement()){
                     case 0:
-                        if(frame!=null||!packet.optBoolean("frameAvailable"))throw new IOException("initial frame state");
+                        if(frame!=null)throw new IOException("initial frame state");
                         return Protocol.obj("action","frame","message","我先看看当前视口。").toString();
                     case 1:
                         if(frame==null||frame.getPixel(frame.getWidth()/2,frame.getHeight()/2)==frame.getPixel(1,1))
@@ -2562,16 +2628,16 @@ public final class StudioAiChecks extends Instrumentation {
                         return Protocol.obj("action","ask_user","message","三角形想换成什么颜色？",
                             "option1","日落橙","option2","天空蓝").toString();
                     case 2:
-                        if(!"天空蓝".equals(packet.getJSONArray("steps").getJSONObject(1)
-                            .getJSONObject("result").optString("answer")))throw new IOException("missing answer");
+                        if(!"天空蓝".equals(packet.optString("answer")))throw new IOException("missing answer");
                         return Protocol.obj("action","view","target","collapse").toString();
-                    case 3:
-                        if(!packet.getJSONObject("state").getBoolean("collapsed")
-                                ||!"AI".equals(packet.getJSONObject("state").getString("page")))
+                    case 3:return Protocol.obj("action","state").toString();
+                    case 4:
+                        if(!packet.getBoolean("collapsed")||!"AI".equals(packet.getString("page")))
                             throw new IOException("collapse did not keep chat open");
                         return Protocol.obj("action","view","target","expand").toString();
-                    case 4:
-                        if(packet.getJSONObject("state").getBoolean("collapsed"))throw new IOException("expand failed");
+                    case 5:return Protocol.obj("action","state").toString();
+                    case 6:
+                        if(packet.getBoolean("collapsed"))throw new IOException("expand failed");
                         return Protocol.obj("action","done","message","已收到你的选择").toString();
                     default:throw new IOException("unexpected request");
                 }
@@ -2622,7 +2688,7 @@ public final class StudioAiChecks extends Instrumentation {
             press("展开视窗");
             press("天空蓝");
             awaitUi(()->!a.operator.active(),"resume after answer");
-            check(phase.get()==5&&ui.onPage(StudioUi.Page.AI)&&ui.viewport.isShown(),"missing response or viewport");
+            check(phase.get()==7&&ui.onPage(StudioUi.Page.AI)&&ui.viewport.isShown(),"missing response or viewport");
             uiScreen("operator-answered");
             check(live.running()&&live.runToken()==liveToken,"question lost live renderer");
             if(live.paused()){
@@ -2630,10 +2696,9 @@ public final class StudioAiChecks extends Instrumentation {
                 awaitUi(()->!live.paused(),"resume before gestures");
             }
             phase.set(0);
-            runOnMainSync(()->a.operator.begin("连续交互",grant,(packet,frame)->{
-                var steps=packet.getJSONArray("steps");
+            runOnMainSync(()->ProviderChecks.begin(a,"连续交互",grant,(packet,frame)->{
                 int n=phase.getAndIncrement();
-                if(n==1||n==2)check(steps.getJSONObject(n-1).getJSONObject("result").optBoolean("sent"),"touch rejected");
+                if(n==1||n==2)check(packet.optBoolean("sent"),"touch rejected");
                 return switch(n){
                     case 0 -> Protocol.obj("action","tap","x",420,"y",400,"durationMs",250).toString();
                     case 1 -> Protocol.obj("action","tap","x",500,"y",500,"endX",700,"endY",720).toString();
@@ -2647,8 +2712,8 @@ public final class StudioAiChecks extends Instrumentation {
             awaitUi(()->ui.wide&&!ui.body.isLayoutRequested(),"wide pause");
             waitForIdleSync();
             check(Math.abs(surface.getWidth()-aspect*surface.getHeight())<2,"distorted paused frame");
-            runOnMainSync(()->a.operator.begin("恢复运行",grant,(packet,frame)->
-                (packet.getJSONArray("steps").length()==0?Protocol.obj("action","resume"):
+            runOnMainSync(()->ProviderChecks.begin(a,"恢复运行",grant,(packet,frame)->
+                (packet.length()==0?Protocol.obj("action","resume"):
                     Protocol.obj("action","done","message","已恢复")).toString(),null));
             awaitUi(()->!a.operator.active()&&!live.paused(),"resumed");
             check(live.runToken()==liveToken,"run replaced by controls");
@@ -2691,7 +2756,7 @@ public final class StudioAiChecks extends Instrumentation {
             });
             waitForIdleSync();
             check(zip.getHits()==1&&replace.getHits()==1,"picker MIME");
-            runOnMainSync(()->a.operator.begin("覆盖测试存档",new StudioOperator.Grant(false,true),(packet,frame)->{
+            runOnMainSync(()->ProviderChecks.begin(a,"覆盖测试存档",new StudioOperator.Grant(false,true),(packet,frame)->{
                 return switch(script.getAndIncrement()){
                     case 0 -> Protocol.obj("action","edit","path","main.cpp","old","spin = -0.32f","text","spin = -0.8f").toString();
                     case 1 -> Protocol.obj("action","overwrite").toString();
@@ -2721,50 +2786,7 @@ public final class StudioAiChecks extends Instrumentation {
         }
     }
 
-    private void verifyAgentLimits(StudioActivity a,StudioOperator.Grant grant)throws Exception{
-        var approval=a.approvalMode();
-        for(String preset:List.of("全部不限","恢复默认")){
-            var labels=List.of("AI","通用设置",preset,"保存限制");
-            var step=new java.util.concurrent.atomic.AtomicInteger();
-            var error=new java.util.concurrent.atomic.AtomicReference<String>();
-            runOnMainSync(()->a.operator.begin("将 Agent 任务限制改成"+preset,grant,(packet,frame)->{
-                int n=step.getAndIncrement();
-                if(n==labels.size()*2)return Protocol.obj("action","done","message","finished").toString();
-                if(n%2==0)return Protocol.obj("action","ui_list").toString();
-                var steps=packet.getJSONArray("steps");
-                var result=steps.getJSONObject(steps.length()-1).getJSONObject("result");
-                var controls=result.optJSONArray("controls");
-                String label=labels.get(n/2);
-                for(int i=0;controls!=null&&i<controls.length();i++){
-                    var item=controls.getJSONObject(i);
-                    if(item.optString("action").equals("ui_click")&&item.optString("label").equals(label))
-                        return Protocol.obj("action","ui_click","target",item.getString("target")).toString();
-                }
-                error.set("missing "+label+" in "+result);
-                throw new IOException("missing control");
-            },null));
-            awaitUi(()->!a.operator.active(),"Agent settings");
-            if(error.get()!=null)throw new AssertionError(error.get());
-            var limits=new AgentLimits(a);
-            check(step.get()==9&&a.approvalMode()==approval,"Agent settings changed approval or stopped early");
-            for(var option:AgentLimits.Option.values())if(!option.internal())check(limits.get(option)==(preset.equals("全部不限")?0:option.initial),"limit "+option);
-        }
-    }
-
-    private static void verifyContextBudget()throws Exception{
-        var m=new OperatorContext();
-        JSONObject cmd=Protocol.obj("action","read","path","main.cpp");
-        JSONObject result=Protocol.obj("text","unique snippet");
-        check(m.add("read",cmd,result)&&m.add("read",cmd,result)&&!m.add("read",cmd,result),"repeat guard");
-        var unlimited=new OperatorContext(0);
-        for(int i=0;i<30;i++)check(unlimited.add("read",cmd,result),"disabled repeat guard");
-        var five=new OperatorContext(5);
-        for(int i=1;i<=5;i++)check(five.add("find",cmd,result)==(i<5),"configured repeat guard");
-        m.changed("main.cpp");
-        check(!m.packet().toString().contains("unique snippet")&&m.add("read",cmd,result),"stale context");
-        var log=Protocol.obj("log","x".repeat(16000));
-        check(m.add("run",Protocol.obj("action","run"),log)&&m.add("log",Protocol.obj("action","log"),log)
-            &&m.packet().toString().length()<2000,"duplicate log");
+    private static void verifyContextBudget(Context ctx)throws Exception{
         var history=new org.json.JSONArray();
         for(int i=0;i<90;i++)history.put(Protocol.obj("user","turn"+i,"assistant","a".repeat(300)));
         JSONObject brief=AiHistory.context(history,0,"",1200);
@@ -2772,7 +2794,11 @@ public final class StudioAiChecks extends Instrumentation {
         check(AiHistory.context(history,0,"turn19",1200).toString().contains("turn19"),"explicit recall");
         var stats=new StudioOperator.Usage();
         stats.post();stats.record(100,50,30);stats.post();
-        check(stats.label().contains("部分统计")&&stats.label().contains("缓存 50"),"partial accounting");
+        check(stats.label(ctx).contains(ctx.getString(R.string.ai_usage_partial))&&
+            stats.label(ctx).contains(ctx.getString(R.string.ai_usage_cached,50L)),"partial accounting");
+        var noReport=new StudioOperator.Usage();
+        noReport.post();
+        check(noReport.label(ctx).contains(ctx.getString(R.string.ai_usage_missing)),"unknown tokens shown as zero");
         var diff=new TaskChanges();
         Project a=new Project("test","cpp",java.util.Map.of("main.cpp","red\nsame\n1"));
         Project b=new Project("test","cpp",java.util.Map.of("main.cpp","blue\nsame\n2"));
@@ -3489,7 +3515,7 @@ public final class StudioAiChecks extends Instrumentation {
                 var frame=screenCopy(a,true);
                 check(frame!=null&&Math.max(frame.getWidth(),frame.getHeight())<=1280,"AI screenshot");
                 String png=AiScreenshot.dataUrl(frame);
-                ChatGptResponses.requestBody("example","","test",png);
+                ChatGptResponses.requestBody("example","","test",List.of(png));
                 frame.recycle();
                 runOnMainSync(a::codePage);
             }

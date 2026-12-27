@@ -3,13 +3,16 @@ package dev.vklab.lab;
 import java.util.List;
 import java.util.Set;
 
-/** Responses uses strict JSON text for tools. Keep catalog, OAuth, SSE and API errors here. */
-final class ChatGptProvider implements ModelProvider {
+/** One SIWC connection for both Chat and Agent Responses calls. */
+final class ChatGptProvider implements AgentProvider {
     private final ChatGptAuth auth;
     private final ChatGptResponses connection;
     private final Observer observer;
+    private final long session;
+    private AgentDriver.Model pinned;
     ChatGptProvider(ChatGptAuth auth,Observer observer){
         this.auth=auth;this.observer=observer;
+        session=auth.planSession();
         connection=new ChatGptResponses(observer);
     }
     private Failure translate(ChatGptResponses.Failure e){
@@ -29,10 +32,44 @@ final class ChatGptProvider implements ModelProvider {
     }
     @Override public String complete(Request request)throws Exception{
         try{
-            observer.stage(Stage.AUTH);
-            String token=auth.accessToken();
-            connection.reuseCatalogFor(Protocol.hash(token));
-            return connection.generate(token,request.instructions(),request.input(),request.image(),request.choice());
+            String answer=connection.generate(authorize(),request.instructions(),request.input(),request.images(),request.choice());
+            checkSession();
+            return answer;
+        }catch(ChatGptResponses.Failure e){throw translate(e);}
+    }
+    @Override public boolean sessionActive(){return session>=0&&session==auth.planSession();}
+    private void checkSession()throws Failure{
+        if(!sessionActive())
+            throw new Failure("ChatGPT 登录或用量授权已变化，请重新发起任务",Reason.OTHER);
+    }
+    private String authorize()throws Failure{
+        checkSession();
+        observer.stage(Stage.AUTH);
+        String token;
+        try{token=auth.accessToken();}
+        catch(Exception unavailable){throw new Failure("请检查 ChatGPT 登录和用量授权",Reason.OTHER);}
+        checkSession();
+        connection.reuseCatalogFor(Protocol.hash(token));
+        return token;
+    }
+    @Override public AgentDriver.Model agentSpec(Selection choice,boolean image)throws Exception{
+        try{
+            pinned=connection.agentModel(authorize(),choice,image);
+            checkSession();
+            return pinned;
+        }catch(ChatGptResponses.Failure e){throw translate(e);}
+    }
+    @Override public void stream(Selection choice,String body,java.util.function.Consumer<String> sink,
+                                 Admission admission)throws Exception{
+        if(pinned==null||!pinned.effort().equals(choice.effort())||
+                !choice.slug().isEmpty()&&!pinned.id().equals(choice.slug()))
+            throw new Failure("请重新选择 ChatGPT 模型",Reason.OTHER);
+        try{
+            connection.stream(authorize(),pinned,body,sink,(chars,image)->{
+                admission.before(chars,image);
+                checkSession();
+            });
+            checkSession();
         }catch(ChatGptResponses.Failure e){throw translate(e);}
     }
     @Override public String modelName(){return connection.modelName();}

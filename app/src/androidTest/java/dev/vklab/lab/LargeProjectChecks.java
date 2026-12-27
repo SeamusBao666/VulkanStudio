@@ -66,11 +66,11 @@ final class LargeProjectChecks {
             String large=p.files.get("assets/large.glb");
             check(p.needsZip()&&ProjectStorage.reference(large)&&ProjectStorage.size(large)==model.length+extra+8,"local large file");
             check(p.files.size()==126&&p.sourceBudget("main.cpp")<Project.SOURCE_LIMIT-1024*1024,"large sources");
-            String context=SharePrompt.make(p,true,"lib/part119.hpp");
-            check(!context.contains(large)&&context.contains("omitted")&&context.length()<400000,"bounded prompt");
+            String context=SharePrompt.chat(new AiPackage("",p,"",java.util.List.of()));
+            check(!context.contains(large)&&context.contains("assets/large.glb")&&context.contains("lib/part119.hpp")&&context.contains("lib/part0.hpp")&&context.length()>450000,"complete source snapshot");
             var change=Protocol.obj("path","lib/part119.hpp","old","// 119","new","// changed");
-            var response=StudioAi.decode(Protocol.obj("action","edit","edits",new JSONArray().put(change)).toString(),context);
-            var patched=StudioAi.restoreFiles(response.project(),p);
+            var response=Project.chatReply(Protocol.obj("action","edit","edits",new JSONArray().put(change)).toString(),p);
+            var patched=response.project();
             check(patched.files.get("lib/part119.hpp").contains("// changed"),"active file missing in AI request");
             patched.files.put("lib/part119.hpp",p.files.get("lib/part119.hpp"));
             sameTree(p,patched,"AI edit preserves omitted files");

@@ -18,7 +18,7 @@ import static dev.vklab.lab.StudioUi.*;
 
 public final class StudioActivity extends Activity {
     private final Handler main=new Handler(Looper.getMainLooper());
-    private static final List<Integer> RATES=List.of(30,60,90,120,0);
+    private static final List<Integer> RATES=StudioActionSchema.RATES;
     private int rate;
     private StudioUi ui;
     StudioControls controls;
@@ -90,7 +90,10 @@ public final class StudioActivity extends Activity {
             if(ui.diff.active())ui.setConsolePage(false);
             operator.manualEdit(tab);
             boolean document=Project.document(tab);
-            if(!document){stop();recent=null;}
+            if(!document){
+                if(Build.VERSION.SDK_INT>=36)StudioFunctions.modified(tab);
+                stop();recent=null;
+            }
             else skills.changed(tab);
             String original=savedRevision==null?null:savedRevision.files.get(tab);
             if(original!=null&&original.contentEquals(ui.editor.getText()))changedPaths.remove(tab);
@@ -145,7 +148,11 @@ public final class StudioActivity extends Activity {
         return true;
     }
     private void load(Project p){
+        // Even a reload with identical bytes starts a different workspace.
+        ++readId;
+        if(importDialog!=null){importDialog.dismiss();importDialog=null;}
         apkExport.cancel();
+        if(project!=null)assistant.workspaceChanging(p);
         operator.beforeProjectLoad();
         skills.clear();
         RunDirectory.clear(this);
@@ -406,7 +413,7 @@ public final class StudioActivity extends Activity {
         project.window=settings;
         refreshChanges();
         persist();
-        projects();
+        if(ui.onPage(Page.PROJECTS))projects();
     }
     void projects(){
         hideKeyboard();
@@ -537,7 +544,8 @@ public final class StudioActivity extends Activity {
         ui.explorer.toggle();
     }
     String activePath(){return tab;}
-    boolean modify(Project p,String name){
+    boolean modify(Project p,String name){return modify(p,name,null);}
+    boolean modify(Project p,String name,EditGuard author){
         if(controls.clicking()){
             Project before=current();
             if(before.files.entrySet().stream().anyMatch(e->Project.document(e.getKey())&&!e.getValue().equals(p.files.get(e.getKey()))))return false;
@@ -552,7 +560,11 @@ public final class StudioActivity extends Activity {
             scroll.put(tab,ui.editor.getScrollY());
         }
         boolean keep=ui.collapsed;
-        if(!p.key().equals(project.key())){resetRunConfirmation();if(android.os.Build.VERSION.SDK_INT>=36)StudioFunctions.revoke();}
+        if(!p.key().equals(project.key())){
+            assistant.workspaceChanging(p);
+            resetRunConfirmation();
+            if(android.os.Build.VERSION.SDK_INT>=36)StudioFunctions.revoke();
+        }else if(Build.VERSION.SDK_INT>=36)StudioFunctions.modified(project,p,author);
         boolean metadataOnly=project.sameCode(p);
         skills.recheck(p);
         if(!metadataOnly){stop();deviceRunner.reset();confirmedRevision="";recent=null;}
@@ -808,8 +820,8 @@ public final class StudioActivity extends Activity {
             },"Save-AI-ZIP").start();
             return;
         }
-        if(request==AiScreenshot.PICK){
-            assistant.imagePicked(result==RESULT_OK&&data!=null?data.getData():null);
+        if(request==AiScreenshot.PICK||request==AiScreenshot.CAMERA){
+            assistant.imagePicked(request,result==RESULT_OK?data:null);
             return;
         }
         if(request==AssetImport.PICK){
@@ -875,7 +887,7 @@ public final class StudioActivity extends Activity {
                 else try(InputStream in=getContentResolver().openInputStream(uri)){incoming=Project.incoming(in,base);}
                 main.post(()->{
                     if(isDestroyed()||isFinishing()||id!=readId)return;
-                    previewImport(incoming,base);
+                    previewImport(incoming,base,id,false,()->{});
                 });
             }catch(Exception e){main.post(()->{
                 if(isDestroyed()||isFinishing()||id!=readId)return;
@@ -905,27 +917,53 @@ public final class StudioActivity extends Activity {
         String prefix=start==0?"":"…";
         return "− "+prefix+excerpt(before.substring(start),480)+"\n+ "+prefix+excerpt(after.substring(start),480);
     }
-    private void previewImport(Project.Incoming incoming,Project base){
-        if(!unchanged(base)){hint(getString(R.string.ui_workspace_changed_import_again));return;}
+    void reviewChat(Project.Incoming incoming,boolean bound,boolean currentVersion,Runnable applied){
+        if(!foreground||controls.clicking()||operator.active()||AiRequestService.busy())return;
+        if(bound&&!currentVersion){hint(getString(R.string.ai_patch_stale));return;}
+        if(importDialog!=null)importDialog.dismiss();
+        previewImport(incoming,current().copy(),++readId,!currentVersion,applied);
+    }
+    private boolean validReview(Project base,int id){
+        if(foreground&&!controls.clicking()&&!operator.active()&&id==readId&&unchanged(base))return true;
+        hint(getString(R.string.ui_workspace_changed_import_again));return false;
+    }
+    private void showReview(AlertDialog.Builder builder){
+        importDialog=builder.show();
+        for(int which:new int[]{AlertDialog.BUTTON_POSITIVE,AlertDialog.BUTTON_NEUTRAL}){
+            var button=importDialog.getButton(which);
+            if(button!=null)button.setFilterTouchesWhenObscured(true);
+        }
+        importDialog.setOnDismissListener(dialog->{if(importDialog==dialog)importDialog=null;});
+    }
+    private void previewImport(Project.Incoming incoming,Project base,int id,boolean stale,Runnable applied){
+        if(!validReview(base,id))return;
         Project received=incoming.project();
-        JSONArray edits=incoming.edits();
-        boolean missingDocs=edits==null&&base.files.keySet().stream().anyMatch(path->Project.document(path)&&!received.files.containsKey(path));
-        if(missingDocs&&received.onDevice()){
-            new AlertDialog.Builder(this).setTitle(R.string.skill_keep)
-                .setMessage(R.string.skill_keep_note)
-                .setNegativeButton(android.R.string.cancel,null)
-                .setNeutralButton(R.string.skill_original,(d,i)->reviewImport(received,null,base))
-                .setPositiveButton(R.string.skill_merge,(d,i)->{
-                    try{reviewImport(received.preserveDocuments(base),null,base);}
-                    catch(IOException e){hint(e.getMessage());}
-                }).show();
+        if(received==null){
+            showReview(new AlertDialog.Builder(this).setTitle(R.string.ui_import_reply)
+                .setMessage(incoming.message()).setPositiveButton(R.string.ui_close,null));
             return;
         }
-        reviewImport(received,edits,base);
+        if(!incoming.patch()&&received.missingLocalFiles(base)){
+            showReview(new AlertDialog.Builder(this).setTitle(R.string.ai_keep_local)
+                .setMessage(R.string.ai_missing_local).setNegativeButton(android.R.string.cancel,null)
+                .setNeutralButton(R.string.skill_original,(d,i)->reviewImport(incoming,base,id,stale,applied))
+                .setPositiveButton(R.string.skill_merge,(d,i)->{
+                    if(!validReview(base,id))return;
+                    try{reviewImport(new Project.Incoming(received.preserveLocalFiles(base),null,incoming.message()),
+                        base,id,stale,applied);}
+                    catch(IOException e){hint(e.getMessage());}
+                }));
+            return;
+        }
+        reviewImport(incoming,base,id,stale,applied);
     }
-    private void reviewImport(Project p,JSONArray edits,Project base){
-        if(!unchanged(base)){hint(getString(R.string.ui_workspace_changed_import_again));return;}
+    private void reviewImport(Project.Incoming incoming,Project base,int id,boolean stale,Runnable applied){
+        if(!validReview(base,id))return;
+        Project p=incoming.project();
+        JSONArray edits=incoming.edits();
         StringBuilder report=new StringBuilder();
+        if(stale)report.append(getString(R.string.ai_full_stale)).append("\n\n");
+        if(!incoming.message().isBlank())report.append(excerpt(incoming.message(),480)).append("\n\n");
         if(edits!=null){
             report.append(edits.length()).append(getString(R.string.ui_edits_version_and_original_text_verified));
             for(int index=0;index<edits.length();index++){
@@ -945,24 +983,40 @@ public final class StudioActivity extends Activity {
             }
             report.append("\n\nmain.cpp\n").append(excerpt(p.source(),1200));
         }
-        importDialog=new AlertDialog.Builder(this).setTitle((edits==null?getString(R.string.ui_import):getString(R.string.ui_apply_patch))+p.name)
+        var review=new AlertDialog.Builder(this).setTitle((edits==null?getString(R.string.ui_import):getString(R.string.ui_apply_patch))+p.name)
             .setMessage(getString(R.string.ui_a_backup_will_be_made_saved)+(atRisk()?draftNotice()+"\n":"")+"\n"+report)
             .setPositiveButton(edits==null?getString(R.string.ui_load_only):getString(R.string.ui_apply_changes),(d,i)->{
-                if(unchanged(base))open(p);else hint(getString(R.string.ui_workspace_changed_import_again));
-            }).setNegativeButton(getString(R.string.ui_cancel),null).show();
-        importDialog.setOnDismissListener(dialog->{if(importDialog==dialog)importDialog=null;});
-    }
-    void applyCodex(Project p){
-        if(!foreground||!backup())return;
-        boolean keep=confirmation==RunConfirmation.SKIP_PROJECT&&project.key().equals(p.key());
-        loadDraft(p);
-        if(keep)confirmation=RunConfirmation.SKIP_PROJECT;
-        persist();
+                if(importDialog!=d||!validReview(base,id))return;
+                open(p);
+                if(project==p)applied.run();
+            }).setNegativeButton(getString(R.string.ui_cancel),null);
+        if(edits==null)review.setNeutralButton(R.string.ui_save_as,(d,i)->{
+            if(importDialog!=d||!validReview(base,id))return;
+            ask(getString(R.string.ui_save_as),p.name+getString(R.string.ui_copy),name->{
+                if(!validReview(base,id))return;
+                Project copy=p.renamed(name);
+                try{copy.check();}catch(IOException e){hint(e.getMessage());return;}
+                if(copy.key().equals(base.key())||getFileStreamPath(copy.key()).exists()){
+                    hint(getString(R.string.ui_project_name_already_in_use));return;
+                }
+                if(store(copy,copy.key()))hint(getString(R.string.ui_saved)+copy.name);
+            });
+        });
+        showReview(review);
     }
     void pending(String title){
         ui.report(getString(R.string.ui_waiting_for_agent)+title,getString(R.string.ui_keep_studio_in_the_foreground_code),MINT);
     }
     JSONObject report(){return recent==null?status():recent;}
+    // Status access alone never discloses console input, logs or compiler source excerpts.
+    JSONObject executionStatus(){
+        JSONObject live=deviceRunner.executionStatus();
+        if(live!=null)return live;
+        if(recent==null)return obj("phase","idle");
+        return obj("phase","finished","status",recent.opt("status"),"operation",recent.opt("operation"),
+            "id",recent.opt("id"),"executed",recent.optBoolean("executed"),"exitCode",recent.opt("exitCode"),
+            "buildReused",recent.opt("buildReused"),"compileMs",recent.opt("compileMs"),"runMs",recent.opt("runMs"));
+    }
     boolean foreground(){return foreground;}
     void full(boolean on){
         deviceRunner.manualDisplay(on);
@@ -990,11 +1044,15 @@ public final class StudioActivity extends Activity {
     boolean acceptsFunction(){
         return foreground&&!operator.active()&&!assistant.connected()&&!assistant.busy()&&!deviceRunner.inXr();
     }
-    JSONObject functionCall(JSONObject action,Project approved,Object caller,boolean library)throws Exception{
+    JSONObject functionCall(JSONObject action,Project approved,Object caller,boolean library,EditGuard edits,TaskBudget budget)throws Exception{
         if(!acceptsFunction()||!unchanged(approved))throw new IOException(getString(R.string.ui_workspace_changed_or_busy));
-        if(action.optString("action").startsWith("ui_"))return controls.perform(action,caller,library);
-        var actions=new StudioActions(this,ui,deviceRunner,false);
-        return actions.execute(action);
+        String op=action.getString("action");
+        if(op.equals("run")||op.equals("build")){
+            if(!StudioFunctions.matchesLaunch(caller,op))throw new IOException(getString(R.string.ui_run_access_was_not_granted));
+            if(deviceActive())throw new IOException(getString(R.string.ai_execution_busy));
+            return startForAi(action,budget);
+        }
+        return new StudioActions(this,ui,deviceRunner,library,edits).execute(action,caller);
     }
 
     @Override public void onWindowFocusChanged(boolean focused){
@@ -1008,6 +1066,10 @@ public final class StudioActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){
         super.onRequestPermissionsResult(request,permissions,results);
+        if(request==AiScreenshot.CAMERA){
+            assistant.codex.cameraPermission(results.length>0&&results[0]==android.content.pm.PackageManager.PERMISSION_GRANTED);
+            return;
+        }
         deviceRunner.permissionResult(request);
     }
     @Override protected void onResume(){
@@ -1024,7 +1086,6 @@ public final class StudioActivity extends Activity {
         deviceRunner.refreshViewport();
         controls.clear();
         if(Build.VERSION.SDK_INT>=36)StudioFunctions.leave(this);
-        operator.pause();
         if(!deviceRunner.running()&&!deviceRunner.inXr())deviceRunner.stop();
         assistant.onPause();
         persist();
@@ -1110,9 +1171,10 @@ public final class StudioActivity extends Activity {
         group.addView(caution);
         var scroll=new ScrollView(this);
         scroll.addView(group);
-        StudioControls.dialog(this,StudioControls.RISK).setTitle(getString(R.string.ui_run_confirmation)).setView(scroll)
+        // The manual run policy and trust prompts always require the person at the device.
+        new AlertDialog.Builder(this).setTitle(getString(R.string.ui_run_confirmation)).setView(scroll)
             .setPositiveButton(getString(R.string.ui_ok),(d,i)->{
-                if(!foreground||epoch!=foregroundEpoch||target!=project){
+                if(controls.clicking()||!foreground||epoch!=foregroundEpoch||target!=project){
                     hint(getString(R.string.ui_project_or_foreground_state_changed_try));return;
                 }
                 View selected=group.findViewById(group.getCheckedRadioButtonId());
@@ -1161,11 +1223,16 @@ public final class StudioActivity extends Activity {
                 }).show();
             return;
         }
+        // Check the task before showing a trust prompt, and again when the user returns to it.
+        if((controls.clicking()||requester!=null)&&!operator.allowUiRun(requester)){
+            String why=operator.runLimitMessage(requester);
+            controls.reject(why);hint(why);return;
+        }
         if(consent==null&&(temporaryLogin||controls.clicking()&&approvalMode()==Approval.MANUAL||confirmation.prompt(key.equals(confirmedRevision)))){
             int epoch=foregroundEpoch;
             String note=temporaryLogin?getString(R.string.ui_sign_in_now_lasts_for_this):
                 confirmation==RunConfirmation.ALWAYS?getString(R.string.ui_confirmation_is_required_every_time):getString(R.string.ui_changes_or_leaving_the_app_will);
-            StudioControls.dialog(this,StudioControls.RISK).setTitle(snapshot.spatial()?getString(R.string.ui_run_pico_spatial_project):snapshot.vr()?getString(R.string.ui_run_project_with_vr_callbacks):snapshot.graphics()?getString(R.string.ui_run_native_vulkan_project):getString(R.string.ui_build_native_c_project))
+            new AlertDialog.Builder(this).setTitle(snapshot.spatial()?getString(R.string.ui_run_pico_spatial_project):snapshot.vr()?getString(R.string.ui_run_project_with_vr_callbacks):snapshot.graphics()?getString(R.string.ui_run_native_vulkan_project):getString(R.string.ui_build_native_c_project))
                 .setMessage(snapshot.name+" · "+snapshot.files.size()+getString(R.string.ui_files_n_n)+
                     getString(R.string.build_save_notice)+"\n"+
                     (snapshot.spatial()?getString(R.string.ui_spatial_apps_can_open_multiple_containers):
@@ -1174,24 +1241,24 @@ public final class StudioActivity extends Activity {
                     getString(R.string.ui_the_program_runs_in_an_isolated))+
                     (snapshot.graphics()||snapshot.spatial()||snapshot.vr()?"\n"+getString(R.string.permission_scope)+"\n":"")+getString(R.string.ui_only_run_code_you_have_reviewed)+note)
                 .setPositiveButton(getString(R.string.ui_trust_and_run),(d,i)->{
-                    if(foreground&&epoch==foregroundEpoch)runDevice(revision,requester,force);
+                    if(!controls.clicking()&&foreground&&epoch==foregroundEpoch)runDevice(revision,requester,force);
                 }).setNegativeButton(getString(R.string.ui_cancel),null).show();
             return;
         }
         if(consent!=null&&!revision.equals(consent)){hint(getString(R.string.ui_project_changed_run_again));return;}
-        if((controls.clicking()||requester!=null)&&!operator.allowUiRun(requester)){
-            String why=operator.runLimitMessage(requester);
-            controls.reject(why);hint(why);return;
-        }
         try{startSnapshot(snapshot,revision,auth,false,false,requester==null&&!controls.clicking(),force);}
         catch(IOException e){hint(e.getMessage());return;}
         if(requester!=null)operator.startedUiRun(requester);
-        confirmedRevision=key;
+        if(requester==null&&!controls.clicking())confirmedRevision=key;
     }
-    // Called only after the operator has checked the foreground task's explicit run grant.
-    void runForOperator()throws IOException{runForOperator(false);}
-    void runForOperator(boolean force)throws IOException{
-        if(!foreground||!operator.canRun()||assistant.busy())throw new IOException(getString(R.string.ui_run_access_was_not_granted));
+    JSONObject runForOperator(JSONObject action,TaskBudget budget)throws IOException{
+        if(!operator.owns(budget))throw new IOException(getString(R.string.ui_run_access_was_not_granted));
+        return startForAi(action,budget);
+    }
+    // Both callers reached this point through their own live scope and approval checks.
+    private JSONObject startForAi(JSONObject action,TaskBudget budget)throws IOException{
+        if(!foreground||assistant.busy()||!budget.canRun())throw new IOException(budget.runDenial());
+        boolean compileOnly="build".equals(action.optString("action"));
         Project p=current().copy().check();
         if(!p.onDevice())throw new IOException(getString(R.string.ui_migrate_this_legacy_project_first));
         if(ui.graphics!=p.graphics()){
@@ -1199,9 +1266,14 @@ public final class StudioActivity extends Activity {
             ui.showProject(p,examples.preview(p));ui.highlight(p,tab,dirty);
         }
         if(ui.graphics)ui.setCollapsed(false);
-        startSnapshot(p,p.id(),new ChatGptAuth(this),operator.chatting(),false,false,force);
+        startSnapshot(p,p.id(),new ChatGptAuth(this),operator.chatting(),false,false,action.optInt("rebuild")==1,compileOnly);
+        budget.startedRun();
+        return obj("startedBuild",true,"operation",compileOnly?"build":"run","id",deviceRunner.previewRunId());
     }
     private void startSnapshot(Project snapshot,String revision,ChatGptAuth auth,boolean keepChat,boolean authorized,boolean manual,boolean force)throws IOException{
+        startSnapshot(snapshot,revision,auth,keepChat,authorized,manual,force,false);
+    }
+    private void startSnapshot(Project snapshot,String revision,ChatGptAuth auth,boolean keepChat,boolean authorized,boolean manual,boolean force,boolean compileOnly)throws IOException{
         if(apkExport.building())throw new IOException(getString(R.string.apk_busy));
         saveForBuild(snapshot);
         if(!auth.prepareForExecution())throw new IOException(getString(R.string.ui_cannot_protect_local_accounts_run_canceled));
@@ -1212,7 +1284,7 @@ public final class StudioActivity extends Activity {
         stop();clearLog();
         loggedProject=revision;
         RunDirectory.clear(this);
-        deviceRunner.start(snapshot,standardInput,authorized,manual,force,result->{recent=result;loggedResult=result;});
+        deviceRunner.start(snapshot,standardInput,authorized,manual,force,compileOnly,result->{recent=result;loggedResult=result;});
     }
     private String searchQuery="";
     private boolean wholeProject;

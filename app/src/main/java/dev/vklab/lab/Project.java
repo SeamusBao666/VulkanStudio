@@ -165,6 +165,20 @@ final class Project implements RunFiles.Scope {
         for(int i=start;i<parts.length;i++)if(!segment(parts[i]))return false;
         return true;
     }
+    static void requireTextFile(String path)throws IOException{
+        if(!deviceFileName(path)||binaryFile(path))throw new IOException("需要工程内的源码路径");
+    }
+    // Shared by interactive tools, model previews and versioned share replies. The caller
+    // owns authorization and revision checks. Publish only after checking the entire project.
+    static String replaceUnique(String path,String source,String old,String replacement)throws IOException{
+        requireTextFile(path);
+        if(source==null)throw new IOException("只能修改工程中已有的文本文件。");
+        int at=source.indexOf(old);
+        if(old.isEmpty()||at<0||source.lastIndexOf(old)!=at)
+            throw new IOException(path+" 的修改位置不唯一或原文不匹配，请重新读取最新内容。");
+        if((long)source.length()-old.length()+replacement.length()>SOURCE_LIMIT)throw new IOException(sourceLimit());
+        return source.substring(0,at)+replacement+source.substring(at+old.length());
+    }
     static boolean deviceFileName(String path){
         if(ApkManifest.FILE.equals(path))return true;
         if(path==null||path.isEmpty()||path.length()>200)return false;
@@ -209,9 +223,13 @@ final class Project implements RunFiles.Scope {
         for(String dir:all)if(files.containsKey(dir))throw new IOException("路径同时用作文件和目录 · "+dir);
         if(!all.equals(folders)){folders.clear();folders.addAll(all);}
     }
-    Project preserveDocuments(Project base)throws IOException{
+    boolean missingLocalFiles(Project base){
+        return onDevice()&&base.files.keySet().stream().anyMatch(path->
+            (document(path)||binaryFile(path))&&!files.containsKey(path));
+    }
+    Project preserveLocalFiles(Project base)throws IOException{
         Project next=copy();
-        for(var e:base.files.entrySet())if(document(e.getKey()))next.files.putIfAbsent(e.getKey(),e.getValue());
+        for(var e:base.files.entrySet())if(document(e.getKey())||binaryFile(e.getKey()))next.files.putIfAbsent(e.getKey(),e.getValue());
         for(String dir:base.folders)if(skillPath(dir))next.folders.add(dir);
         return next.check();
     }
@@ -550,7 +568,7 @@ final class Project implements RunFiles.Scope {
             String key=reader.nextName();
             if(data.has(key))throw new IOException("工程字段重复 · "+key);
             switch(key){
-                case "name","mode","format","template","action","base" -> data.put(key,string(reader));
+                case "name","mode","format","template","action","base","message" -> data.put(key,string(reader));
                 case "window" -> data.put(key,WindowSettings.read(reader));
                 case "project" -> {
                     if(zip||nested)throw new IOException("不支持嵌套多个工程");
@@ -569,13 +587,26 @@ final class Project implements RunFiles.Scope {
                 case "files" -> {
                     if(zip){reader.skipValue();break;}
                     JSONObject files=new JSONObject();
-                    reader.beginObject();
+                    boolean array=reader.peek()==JsonToken.BEGIN_ARRAY;
+                    if(array)reader.beginArray();else reader.beginObject();
                     while(reader.hasNext()){
-                        String path=reader.nextName();
+                        String path,value;
+                        if(array){
+                            // Pre-0.18 Chat returned {action:"cpp", files:[{path,source}]}.
+                            JSONObject row=new JSONObject();
+                            reader.beginObject();
+                            while(reader.hasNext()){
+                                String field=reader.nextName();
+                                if(row.has(field)||!Set.of("path","source").contains(field))throw new IOException("工程文件字段错误");
+                                row.put(field,string(reader));
+                            }
+                            reader.endObject();
+                            path=row.getString("path");value=row.getString("source");
+                        }else{path=reader.nextName();value=string(reader);}
                         if(files.length()>=MAX_FILES||files.has(path))throw new IOException("文件重复或过多");
-                        files.put(path,string(reader));
+                        files.put(path,value);
                     }
-                    reader.endObject();
+                    if(array)reader.endArray();else reader.endObject();
                     data.put(key,files);
                 }
                 case "folders" -> {
@@ -617,8 +648,27 @@ final class Project implements RunFiles.Scope {
             throw new IOException("未知工程模板");
         return data;
     }
+    static void applyEdits(JSONObject files,JSONArray edits)throws IOException,JSONException{
+        if(edits.length()<1||edits.length()>64)throw new IOException("改动数量不合适，请分几次修改。");
+        // Validate all anchors against a working copy. A bad final operation
+        // must not change even the pending preview.
+        var staged=new LinkedHashMap<String,String>();
+        for(int i=0;i<edits.length();i++){
+            JSONObject change=edits.getJSONObject(i);
+            if(!(change.opt("path") instanceof String path)||!(change.opt("old") instanceof String old)
+                    ||!(change.opt("new") instanceof String replacement))throw new IOException("修改片段需要路径、原文和替换文字");
+            String source=staged.getOrDefault(path,files.opt(path) instanceof String text?text:null);
+            staged.put(path,replaceUnique(path,source,old,replacement));
+        }
+        for(var entry:staged.entrySet())files.put(entry.getKey(),entry.getValue());
+    }
     static Project read(byte[] b)throws IOException{return incoming(b,null).project();}
-    record Incoming(Project project,JSONArray edits){}
+    // A proposal never executes. A patch is tied to the exact snapshot that was
+    // supplied, including hidden documents and assets kept only on this device.
+    record Incoming(Project project,JSONArray edits,String message){
+        Incoming(Project project,JSONArray edits){this(project,edits,"");}
+        boolean patch(){return edits!=null;}
+    }
     static Incoming incoming(InputStream input,Project base)throws IOException{
         if(input==null)throw new IOException("无法打开工程");
         BufferedInputStream stream=new BufferedInputStream(input,65536);
@@ -628,7 +678,11 @@ final class Project implements RunFiles.Scope {
         if(zip)return new Incoming(readZip(stream),null);
         return incoming(stream.readNBytes(ARCHIVE_LIMIT+1),base);
     }
-    static Incoming incoming(byte[] b,Project base)throws IOException{
+    static Incoming incoming(byte[] b,Project base)throws IOException{return incoming(b,base,false);}
+    static Incoming chatReply(String raw,Project snapshot)throws IOException{
+        return incoming(raw.getBytes(UTF_8),snapshot,true);
+    }
+    private static Incoming incoming(byte[] b,Project base,boolean chat)throws IOException{
         if(b.length<2||b[0]!='P'||b[1]!='K'){
             if(b.length==0||b.length>ARCHIVE_LIMIT)throw new IOException("文本文件为空或超过 28 MiB，大工程请使用 ZIP");
             String s=text(b);
@@ -645,18 +699,38 @@ final class Project implements RunFiles.Scope {
             if(s.isBlank())throw new IOException("请复制工程 JSON 或 C++ 源码");
             if(s.stripLeading().startsWith("{")){
                 JSONObject data=readMetadata(s,false);
-                if(!data.has("edits")&&!"edit".equals(data.optString("action")))
-                    return new Incoming(from(data),null);
+                String action=data.optString("action"),message=data.optString("message");
+                if("answer".equals(action)){
+                    if(!chat&&base==null||message.isBlank()||data.has("edits")||data.has("files"))
+                        throw new IOException("答复不能替代工程或附带改动");
+                    return new Incoming(null,null,message);
+                }
+                if(action.isEmpty()||Set.of("cpp","project","full").contains(action)){
+                    if(data.has("edits"))throw new IOException("请返回单独的修改片段或完整工程");
+                    if(action.equals("cpp")&&!"cpp".equals(data.optString("mode","cpp")))
+                        throw new IOException("工程模式与回复类型不符");
+                    return new Incoming(from(data),null,message);
+                }
                 JSONArray changes=data.optJSONArray("edits");
-                if(!"edit".equals(data.optString("action"))||changes==null||data.has("files"))
+                if(!Set.of("patch","edit").contains(action)||changes==null||data.has("files"))
                     throw new IOException("请返回单独的修改片段或完整工程");
-                if(base==null||!base.onDevice()||!AiPackage.matchesRevision(base,data.optString("base")))
+                // Only a legacy Chat edit can omit a revision, because its
+                // in-memory request already carries the immutable source.
+                boolean legacy=chat&&"edit".equals(action)&&!data.has("base");
+                if(base==null||!base.onDevice()||!legacy&&!AiPackage.matchesRevision(base,data.optString("base")))
                     throw new IOException("修改片段与当前工程版本不符。请切回原工程，或附上最新代码重新生成。");
                 JSONObject result=base.json();
-                try{StudioAi.applyEdits(result.getJSONObject("files"),changes);}
-                catch(JSONException e){throw new IOException("无法解析修改片段",e);}
-                return new Incoming(local(result),changes);
+                try{
+                    for(int n=0;n<changes.length();n++){
+                        String path=changes.getJSONObject(n).getString("path");
+                        if(chat&&document(path))throw new IOException("修改片段不能写入未附的文档或 Skill");
+                    }
+                    applyEdits(result.getJSONObject("files"),changes);
+                }catch(JSONException e){throw new IOException("无法解析修改片段",e);}
+                return new Incoming(local(result),changes,message);
             }
+            if(chat&&!PROGRAM.matcher(COMMENTS.matcher(s).replaceAll(" ")).find())
+                return new Incoming(null,null,s.strip());
             if(s.getBytes(UTF_8).length>SOURCE_LIMIT)throw new IOException(sourceLimit());
             if(base!=null&&!PROGRAM.matcher(COMMENTS.matcher(s).replaceAll(" ")).find())
                 throw new IOException("请提供完整 C++ 程序、修改片段 JSON 或工程文件");
@@ -779,7 +853,7 @@ final class Project implements RunFiles.Scope {
         for(var item:entries.entrySet()){
             String path=item.getKey();
             if(packaged&&prefix.equals("project/")&&
-               (PACKAGE_DOCS.contains(path)||path.equals("screenshot.png")||path.equals("log.txt")))continue;
+               (PACKAGE_DOCS.contains(path)||path.equals("screenshot.png")||path.matches("images/[0-9]{3,6}[.]png")||path.equals("log.txt")))continue;
             if(!path.startsWith(prefix))throw new IOException("ZIP 含工程目录以外的文件 · "+path);
             if(path.equals(prefix)&&!prefix.isEmpty())continue;
             String n=path.substring(prefix.length());

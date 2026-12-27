@@ -55,23 +55,23 @@ final class ResponseChecks {
     }
 
     private static void requests() throws Exception {
-        JSONObject plain=requestBody("example","规则","问题",null);
+        JSONObject plain=requestBody("example","规则","问题",java.util.List.of());
         check(plain.getBoolean("stream") && !plain.getBoolean("store") &&
               "规则".equals(plain.getString("instructions")),"streaming without storage");
         JSONObject message=plain.getJSONArray("input").getJSONObject(0);
         check("user".equals(message.getString("role")) && "问题".equals(message.get("content")),
             "plain text unchanged");
-        JSONObject multimodal=requestBody("example","","解释这张图",PNG);
+        JSONObject multimodal=requestBody("example","","解释这张图",java.util.List.of(PNG,PNG));
         JSONArray parts=multimodal.getJSONArray("input").getJSONObject(0).getJSONArray("content");
         check(multimodal.getBoolean("stream") && !multimodal.getBoolean("store") &&
-              !multimodal.has("instructions") && parts.length()==2,"image request");
+              !multimodal.has("instructions") && parts.length()==3&&PNG.equals(parts.getJSONObject(2).getString("image_url")),"image request");
         check("input_text".equals(parts.getJSONObject(0).getString("type")) &&
               "解释这张图".equals(parts.getJSONObject(0).getString("text")),"image prompt");
         check("input_image".equals(parts.getJSONObject(1).getString("type")) &&
               PNG.equals(parts.getJSONObject(1).getString("image_url")),"inline PNG");
-        reject("external image",()->requestBody("example",null,"query","https://example.invalid/test.png"));
-        reject("invalid encoding",()->requestBody("example",null,"query","data:image/png;base64,%%%"));
-        reject("invalid image",()->requestBody("example",null,"query","data:image/png;base64,AAAA"));
+        reject("external image",()->requestBody("example",null,"query",java.util.List.of("https://example.invalid/test.png")));
+        reject("invalid encoding",()->requestBody("example",null,"query",java.util.List.of("data:image/png;base64,%%%")));
+        reject("invalid image",()->requestBody("example",null,"query",java.util.List.of("data:image/png;base64,AAAA")));
 
         JSONObject catalog=new JSONObject("""
             {"models":[
@@ -86,8 +86,8 @@ final class ResponseChecks {
         JSONObject vision=catalog.getJSONArray("models").getJSONObject(2);
         vision.put("supported_reasoning_levels",new JSONArray("[{\"effort\":\"low\"},{\"effort\":\"high\"}]"));
         turn.selection=new Selection("vision","high");
-        check("vision".equals(select(turn,catalog))&&turn.choices.size()==2&&
-              turn.choices.get(1).efforts().equals(java.util.List.of("low","high")),"visible effort choices");
+        check("vision".equals(select(turn,catalog))&&turn.choices.size()==1&&
+              turn.choices.get(0).efforts().equals(java.util.List.of("low","high")),"visible effort choices");
         turn.selection=new Selection("vision","unknown");
         reject("unknown effort",()->select(turn,catalog));
         turn.selection=new Selection("codex-text","");
@@ -96,7 +96,7 @@ final class ResponseChecks {
         catalog.getJSONArray("models").remove(2);
         reject("stale model",()->select(turn,catalog));
         turn.selection=Selection.AUTO;
-        check("codex-unknown".equals(select(turn,catalog)),"missing modalities");
+        reject("missing image capability",()->select(turn,catalog));
         catalog.getJSONArray("models").remove(1);
         reject("no text-only fallback",()->select(turn,catalog));
     }

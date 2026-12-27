@@ -201,8 +201,15 @@ final class RunFiles extends Binder {
         reply.writeByteArray(page.toByteArray());
     }
 
+    // No capability for a manual launch, a picker, injected input, or an unfinished run.
+    private boolean shareable;
+    Path outputRoot()throws IOException{
+        if(!shareable)throw new IOException("本次运行没有可供查看的完整输出");
+        return output;
+    }
     boolean finish(boolean success){
         closed=true;
+        shareable=success&&produced&&!authorized&&picker==null;
         if(picker!=null)picker.close();
         new Thread(()->{
             synchronized(this){

@@ -98,24 +98,24 @@ final class SkillChecks {
         invalid("external separation",()->store.read(p,true,ID,"",0));
         store.select(p,item,Use.ATTACH,true);
         check(!store.has(ID,Use.AUTO)&&store.attached(p,Use.ATTACH,true,10000).toString().contains("ref-private"),"chat docs");
-        String preview=SharePrompt.make(p,true,path(ID));
+        String preview=SharePrompt.chat(new AiPackage("",p,"",java.util.List.of()));
         check(!preview.contains("private")&&!preview.contains("check-frame"),"private documents leaked");
         String patch=obj("action","edit","edits",new JSONArray().put(obj("path","main.cpp","old","42","new","43"))).toString();
-        Project restored=StudioAi.restoreFiles(StudioAi.decode(patch,preview).project(),p);
+        Project restored=Project.chatReply(patch,p).project();
         check(restored.source().contains("43")&&restored.files.get(path(ID)).equals(text)&&restored.folders.equals(p.folders),"preview retention");
-        check(!store.share(p,true,"go","",null).copyText().contains("private"),"share is separate");
+        check(!store.share(p,true,"go","",java.util.List.of()).copyText().contains("private"),"share is separate");
         store.select(p,item,Use.SHARE,true);
         for(ShareFormat fmt:List.of(ShareFormat.STUDIO,ShareFormat.JSON,ShareFormat.ZIP)){
             check(StudioActions.needsExportChoice(p,fmt),"automatic export would include private documents");
             bytes.reset();fmt.writeProject(p,"",bytes);
             sameTree(p,Project.read(bytes.toByteArray()),"export "+fmt.title);
-            var ai=store.share(p,true,"check","",null);
+            var ai=store.share(p,true,"check","",java.util.List.of());
             check(ai.delivery().contains(AiPackage.revision(p)),"patch base reflects private snapshot");
             bytes.reset();fmt.writePackage(ai,bytes);
             Project back=Project.read(bytes.toByteArray());
             check(back.files.size()==3&&back.files.containsKey(path(ID))&&!back.files.containsKey(RULES)&&
                     !back.folders.contains("private-folder"),"AI scope "+fmt.title);
-            sameTree(p,back.preserveDocuments(p),"AI round trip");
+            sameTree(p,back.preserveLocalFiles(p),"AI round trip");
         }
         var modified=p.copy();modified.files.put(ROOT+"references/guide.md","changed");
         invalid("updated references",()->store.read(modified,false,ID,"",0));

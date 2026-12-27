@@ -18,7 +18,8 @@ final class McpSession {
     WifiLink wifi;
     McpRoute route;
     String secret,copiedId,project,prompt="",requestId="";
-    boolean verified,restoring;
+    // A transport is paired once. Its read grant belongs to the approved project only.
+    boolean restoring;
     private long generation;
 
     static McpSession attach(StudioActivity a,Assistant next){
@@ -61,11 +62,12 @@ final class McpSession {
         if(active!=this||!reply.active()){reply.error("会话已撤销");return;}
         traffic.track(op,body,reply,()->{if(owner!=null)owner.trafficChanged();});
         boolean front=owner!=null&&owner.inForeground()&&!restoring;
-        boolean execute=front&&verified&&owner.executing();
+        boolean read=front&&owner.canRead();
+        boolean execute=read&&owner.executing();
         if(op.equals("lifecycle")){
-            reply.json(obj("state",!front?"background":!verified?"awaiting_consent":execute?"ready":"read_only",
-                "connected",true,"canRead",front&&verified,"canExecute",execute,
-                "next",!front?"wait_for_foreground":!verified?"confirm_read":execute?"continue":"request_execution_if_needed"));
+            reply.json(obj("state",!front?"background":!read?"awaiting_consent":execute?"ready":"read_only",
+                "connected",true,"canRead",read,"canExecute",execute,
+                "next",!front?"wait_for_foreground":!read?"confirm_read":execute?"continue":"request_execution_if_needed"));
         }else if(op.equals("catalog"))reply.json(StudioActions.catalog(true));
         else if(!front)reply.error(waitMessage());
         else owner.control(op,body,reply);
@@ -77,7 +79,7 @@ final class McpSession {
         generation++;
         traffic.clear();
         bridge.close();
-        secret=project=null;requestId=prompt="";verified=restoring=false;
+        secret=project=null;requestId=prompt="";restoring=false;
         if(wifi!=null){wifi.close();wifi=null;}
         AdbInvitation.revoke(this);
         route=null;

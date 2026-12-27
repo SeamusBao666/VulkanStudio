@@ -43,9 +43,45 @@ final class ConversationChecks {
         public OutputStream getOutputStream(){return data;}
         public int getResponseCode(){return 200;}
         public String getContentType(){return "text/event-stream";}
-        JSONObject payload()throws Exception{
-            return new JSONObject(new JSONObject(data.toString("UTF-8")).getJSONArray("input")
-                .getJSONObject(0).getString("content"));
+        JSONArray items()throws Exception{return new JSONObject(data.toString("UTF-8")).getJSONArray("input");}
+        List<String> messages(String role)throws Exception{
+            var messages=new ArrayList<String>();
+            var rows=items();
+            for(int i=0;i<rows.length();i++){
+                var item=rows.getJSONObject(i);
+                if(role.equals(item.opt("role"))){
+                    var parts=item.getJSONArray("content");
+                    for(int n=0;n<parts.length();n++){
+                        var part=parts.getJSONObject(n);
+                        if(part.has("text"))messages.add(part.getString("text"));
+                    }
+                }
+            }
+            return messages;
+        }
+        JSONObject payload()throws Exception{return new JSONObject(messages("user").get(0));}
+        List<JSONObject> results()throws Exception{
+            var results=new ArrayList<JSONObject>();
+            var rows=items();
+            for(int i=0;i<rows.length();i++){
+                var item=rows.getJSONObject(i);
+                if("function_call_output".equals(item.optString("type"))){
+                    check(item.getString("call_id").equals("turn-"+results.size()),"tool call id");
+                    results.add(new JSONObject(item.getString("output")));
+                }
+            }
+            return results;
+        }
+        static String completed(JSONObject command,int step)throws Exception{
+            String name=(String)command.remove("action");
+            var out="done".equals(name)?
+                Protocol.obj("type","message","role","assistant","phase","final_answer","status","completed","content",
+                    new JSONArray().put(Protocol.obj("type","output_text","text",command.getString("message")))):
+                Protocol.obj("type","function_call","namespace","studio","name",name,"arguments",command.toString(),
+                    "id","fc_"+step,"call_id","turn-"+step,"status","completed");
+            return "data: "+Protocol.obj("type","response.completed","response",Protocol.obj("status","completed",
+                "output",new JSONArray().put(out),"usage",
+                Protocol.obj("input_tokens",100,"output_tokens",15,"input_tokens_details",Protocol.obj("cached_tokens",25))))+"\n\n";
         }
         volatile boolean hold;
         public InputStream getInputStream()throws IOException{
@@ -56,7 +92,7 @@ final class ConversationChecks {
                 var wire=new JSONObject(data.toString("UTF-8"));
                 if(wire.has("approval")||wire.has("require_approval")||wire.has("nativeApproval"))throw new IOException("unexpected approval field");
                 JSONObject packet=payload();
-                int step=packet.getJSONArray("steps").length();
+                int step=results().size();
                 if(packet.getString("task").equals("quota after edit")&&step>0){
                     hold=true;
                     gate.await(10,TimeUnit.SECONDS);
@@ -74,7 +110,7 @@ final class ConversationChecks {
                             "#include <cstdio>\nint main(){puts(\"operator live\");}\n");
                         case 1 -> Protocol.obj("action","run");
                         case 2 -> Protocol.obj("action","done","message",
-                            packet.getJSONArray("steps").getJSONObject(1).getJSONObject("result")
+                            results().get(1)
                                 .getString("log").contains("operator live")?"已运行，控制台输出了 operator live。":"missing output");
                         default -> throw new IOException("unexpected step");
                     };
@@ -83,11 +119,9 @@ final class ConversationChecks {
                         Protocol.obj("action","ask_user","message","想把盒子换成什么颜色？","option1","暖橙色","option2","浅蓝色"):
                         Protocol.obj("action","done","message","已收到你的回答。");
                     case "检查一下刚才的代码" -> {
-                        if(packet.getJSONArray("updates").length()==0){
-                            String start="data: "+Protocol.obj("type","response.output_text.delta","delta",
-                                "{\"action\":\"write\",\"message\":\"正在检查\\n主文件")+"\n\n";
-                            String rest="data: "+Protocol.obj("type","response.output_text.delta","delta",
-                                "。\",\"path\":\"main.cpp\",\"text\":\"stale\"}")+"\n\ndata: {\"type\":\"response.completed\"}\n\n";
+                        if(messages("user").size()==1){
+                            String start="data: "+Protocol.obj("type","response.output_text.delta","delta","正在检查\n主文件")+"\n\n";
+                            String rest=completed(Protocol.obj("action","write","path","main.cpp","text","stale"),step);
                             yield Protocol.obj("fixtureStart",start,"fixtureRest",rest);
                         }
                         if(step==0)yield Protocol.obj("action","read","message","已收到补充，检查最新文件。","path","main.cpp");
@@ -111,9 +145,7 @@ final class ConversationChecks {
                     };
                     return new SequenceInputStream(first,last);
                 }
-                String stream="data: "+Protocol.obj("type","response.output_text.delta","delta",command.toString())+
-                    "\n\ndata: "+Protocol.obj("type","response.completed","response",Protocol.obj("usage",
-                        Protocol.obj("input_tokens",100,"output_tokens",15,"input_tokens_details",Protocol.obj("cached_tokens",25))))+"\n\n";
+                String stream=completed(command,step);
                 return new ByteArrayInputStream(stream.getBytes(UTF_8));
             }catch(Exception e){throw new IOException("fixture",e);}
         }
@@ -147,7 +179,7 @@ final class ConversationChecks {
     private void send(String prompt)throws Exception{
         test.runOnMainSync(()->((EditText)field("input")).setText(prompt));
         click("send");
-        test.press("允许执行");
+        if(panel.manualApproval())test.press("允许执行");
     }
     private void screen(String name)throws Exception{
         test.waitForIdleSync();
@@ -262,12 +294,12 @@ final class ConversationChecks {
             await("foreground task ended",()->!a.operator.active());
             AiRequestService.DISK.submit(()->{}).get();
             check(posts.size()==3,"expected three turns, received "+posts.size());
-            check(posts.get(0).payload().getJSONArray("steps").length()==0,"first turn");
-            check(new JSONObject(posts.get(0).data.toString("UTF-8")).getString("instructions").startsWith(SharePrompt.INTRO),"ChatGPT Agent environment");
+            check(posts.get(0).results().isEmpty(),"first turn");
+            check(posts.get(0).messages("developer").get(0).startsWith(SharePrompt.INTRO),"ChatGPT Agent environment");
             var initial=posts.get(0).payload().getJSONObject("state");
             for(String key:List.of("name","active","running","building","vrAvailable","spatialAvailable"))
                 check(initial.has(key),"missing initial state "+key);
-            check(posts.get(2).payload().toString().contains("operator live"),"console feedback");
+            check(posts.get(2).results().get(1).toString().contains("operator live"),"console feedback");
             String id=history.list().get(0).id();
             check("已运行，控制台输出了 operator live。".equals(history.turns(id).getJSONObject(0).getString("assistant")),"history");
             check(new ChatGptAuth(ctx).temporary(),"execution protected client account");
@@ -331,12 +363,11 @@ final class ConversationChecks {
             test.runOnMainSync(()->a.startActivity(new Intent(a,StudioActivity.class)));
             await("foreground restored",a::foreground);
             await("supplement acknowledged",()->!a.operator.active());
-            check(new ChatGptAuth(ctx).signedIn()&&"resumed".equals(posts.get(4).payload()
-                .getJSONObject("lifecycle").optString("state")),"login or model resume signal lost");
+            check(new ChatGptAuth(ctx).signedIn()&&posts.get(4).results().isEmpty(),"login lost or stale batch executed");
             AiRequestService.DISK.submit(()->{}).get();
-            check(posts.size()==6&&posts.get(4).payload().getJSONArray("updates").getString(0).contains("保留我写的注释"),
+            check(posts.size()==6&&posts.get(4).messages("user").get(1).contains("保留我写的注释"),
                 "supplement missing");
-            check(posts.get(5).payload().getJSONArray("steps").getJSONObject(0).getJSONObject("result")
+            check(posts.get(5).results().get(0)
                 .getString("text").endsWith("// human"),"manual edit not observed");
             test.runOnMainSync(()->check(a.current().source().endsWith("// human"),"stale action executed"));
             screen("supplement");
@@ -366,8 +397,7 @@ final class ConversationChecks {
             click("send");
             await("answer",()->!a.operator.active());
             AiRequestService.DISK.submit(()->{}).get();
-            check(posts.size()==10&&posts.get(9).payload().getJSONArray("steps").getJSONObject(0)
-                .getJSONObject("result").getString("answer").equals("改成薄荷绿"),"free form answer");
+            check(posts.size()==10&&posts.get(9).results().get(0).getString("answer").equals("改成薄荷绿"),"free form answer");
             String[] key={""};
             test.runOnMainSync(()->key[0]=a.current().key());
             String nextId=history.selected(key[0]);
@@ -413,7 +443,7 @@ final class ConversationChecks {
             await("combined edit and compile",()->!a.operator.active());
             AiRequestService.DISK.submit(()->{}).get();
             check(posts.size()==13&&!posts.get(11).payload().getJSONObject("state").has("samples")
-                &&posts.get(12).payload().getJSONArray("steps").getJSONObject(1).getJSONObject("result")
+                &&posts.get(12).results().get(0)
                     .getJSONObject("report").getInt("exitCode")==0,"combined run and lean state");
             JSONObject combined=history.turns(nextId).getJSONObject(1);
             check(combined.getString("usage").contains("输入 200（缓存 50）")&&combined.has("changes")

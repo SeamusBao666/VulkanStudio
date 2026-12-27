@@ -35,7 +35,7 @@ final class AiMenus {
         box.addView(caption,ui.params(-1,34));
         return box;
     }
-    private void option(LinearLayout box,String title,String detail,String icon,boolean selected,Runnable choose){
+    private LinearLayout option(LinearLayout box,String title,String detail,String icon,boolean selected,Runnable choose){
         var row=ui.box(false,0);
         row.setBackground(ui.touch(selected?SELECTED:0,11));
         ui.pad(row,11,6,10,6);
@@ -53,6 +53,7 @@ final class AiMenus {
         if(choose==null){row.setAlpha(.55f);row.setEnabled(false);}
         else row.setOnClickListener(v->{dismiss();choose.run();});
         box.addView(row,ui.params(-1,48));
+        return row;
     }
     private void display(View anchor,LinearLayout box,boolean above,boolean expose){
         var frame=new Rect();anchor.getWindowVisibleDisplayFrame(frame);
@@ -93,10 +94,12 @@ final class AiMenus {
         }
         display(anchor,box,false,true);
     }
-    void mode(View anchor,boolean chat,Consumer<Boolean> choose){
+    enum Mode { AGENT, CHAT }
+    void mode(View anchor,Mode selected,Consumer<Mode> choose){
         var box=start(a.getString(R.string.ui_mode));
-        option(box,"Agent",a.getString(R.string.ui_edit_and_run),"ai",!chat,()->choose.accept(false));
-        option(box,a.getString(R.string.ui_chat_mode),a.getString(R.string.ui_apply_manually),"",chat,()->choose.accept(true));
+        option(box,"Agent",a.getString(R.string.ui_edit_and_run),"ai",selected==Mode.AGENT,()->choose.accept(Mode.AGENT));
+        option(box,a.getString(R.string.ui_chat_mode),a.getString(R.string.ui_apply_manually),"",selected==Mode.CHAT,
+            ()->choose.accept(Mode.CHAT));
         display(anchor,box,true,true);
     }
     private LinearLayout sheet(String title){
@@ -124,6 +127,7 @@ final class AiMenus {
     }
     private void done(LinearLayout box,Runnable commit){
         var ok=ui.action(a.getString(R.string.ui_done),0xff082c2a,"",v->{dismiss();commit.run();});
+        ok.setFilterTouchesWhenObscured(true);
         ok.setBackground(ui.touch(MINT,13));ok.setTextSize(16);
         var size=ui.params(-1,46);size.topMargin=ui.dp(14);box.addView(ok,size);
         show(box);
@@ -132,8 +136,9 @@ final class AiMenus {
         var sub=ui.label(text,13,MUTED,false);
         sub.setSingleLine(false);sub.setEllipsize(null);return sub;
     }
-    void approval(Approval mode,Consumer<Approval> choose){
+    void approval(Approval mode,String notice,Consumer<Approval> choose){
         var box=sheet(a.getString(R.string.ui_approval_mode));
+        a.controls.protect(box);
         var group=new RadioGroup(a);
         group.setOrientation(LinearLayout.VERTICAL);box.addView(group,ui.params(-1,ui.wrap));
         for(var option:Approval.values()){
@@ -146,7 +151,10 @@ final class AiMenus {
             ui.pad(item,8,10,8,10);
             var params=new RadioGroup.LayoutParams(-1,-2);params.bottomMargin=ui.dp(7);group.addView(item,params);
         }
+        var disclosure=info(notice+"\n"+a.getString(OperatorPanel.WARNING)+"\n"+a.getString(R.string.permission_scope));
+        box.addView(disclosure);
         group.setOnCheckedChangeListener((g,id)->{
+            disclosure.setVisibility(id!=View.NO_ID&&g.findViewById(id).getTag()==Approval.AUTO?View.VISIBLE:View.GONE);
             for(int i=0;i<g.getChildCount();i++){
                 var item=g.getChildAt(i);
                 boolean active=item.getId()==id;
@@ -159,25 +167,19 @@ final class AiMenus {
         done(box,()->choose.accept((Approval)group.findViewById(group.getCheckedRadioButtonId()).getTag()));
     }
 
-    void editLimits(){editLimits(false);}
-    void addLimits(LinearLayout box){
-        var limits=ui.action(a.getString(R.string.ai_limits_internal),LILAC,"",v->editLimits(true));
-        limits.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);limits.setTextSize(15);
-        box.addView(limits,ui.params(-1,48));
-    }
-    void editLimits(boolean internal){
+    void editLimits(){
         if(!a.foreground()||limitsDialog!=null)return;
         a.hideKeyboard();
         var current=new AgentLimits(a);
         var vendor=ApiVendor.selected;
-        String channel=internal?AgentLimits.manufacturer(vendor):null;
+        String channel=AgentLimits.manufacturer(vendor);
         String provider=vendor==null?ApiVendor.OPENAI.title:vendor.title;
         var choices=new java.util.EnumMap<AgentLimits.Option,Integer>(AgentLimits.Option.class);
         var rows=new java.util.EnumMap<AgentLimits.Option,TextView>(AgentLimits.Option.class);
         var scroll=new ScrollView(a);
         var box=ui.box(true,0);
         ui.pad(box,20,8,16,0);scroll.addView(box);
-        box.addView(info(internal?a.getString(R.string.ai_channel_note,provider):a.getString(R.string.ai_limits_note)));
+        box.addView(info(a.getString(R.string.ai_limits_note)));
         Runnable refresh=()->{
             rows.forEach((option,row)->{
                 String label=a.getString(option.label)+"　"+option.display(a,choices.get(option));
@@ -185,36 +187,43 @@ final class AiMenus {
             });
             a.controls.clear();
         };
-        var presets=ui.box(false,0);
-        box.addView(presets,ui.params(-1,46));
-        presets.addView(ui.action(a.getString(R.string.ai_limits_unlimited),LILAC,"",v->{
-            choices.replaceAll((option,value)->0);refresh.run();
-        }),ui.weight(true,1));
-        presets.addView(ui.action(a.getString(R.string.ai_limits_restore),MINT,"",v->{
-            choices.replaceAll((option,value)->option.initial);refresh.run();
-        }),ui.weight(true,1));
-        if(!internal){
-            box.addView(ui.label(a.getString(R.string.ai_limits_shared),15,MINT,true),ui.params(-1,34));
-            box.addView(info(a.getString(R.string.ai_limits_steps)));
-        }
+        boolean legacy=false;
         for(var option:AgentLimits.Option.values()){
-            if(option.internal()!=internal)continue;
+            if(!option.offered()&&current.get(option)==0)continue;
+            if(!option.offered()&&!legacy){
+                box.addView(info(a.getString(R.string.ai_limits_existing,provider)));
+                legacy=true;
+            }
             choices.put(option,current.get(option));
-            var row=ui.action(a.getString(option.label),INK,"",v->a.controlMenu(a.getString(option.label),List.of(option.labels(a)),index->{
-                choices.put(option,option.value(index));
-                refresh.run();
-            }));
+            var row=ui.action(a.getString(option.label),INK,"",v->{
+                if(option.offered()){
+                    a.controlMenu(a.getString(option.label),List.of(option.labels(a)),index->{
+                        choices.put(option,option.value(index));
+                        refresh.run();
+                    });
+                }else{
+                    a.controlMenu(a.getString(option.label),List.of(option.display(a,current.get(option)),
+                        option.display(a,0)),index->{
+                        choices.put(option,index==0?current.get(option):0);
+                        refresh.run();
+                    });
+                }
+            });
             row.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
             row.setTextSize(15);
             rows.put(option,row);box.addView(row,ui.params(-1,48));
         }
+        box.addView(ui.action(a.getString(R.string.ai_limits_restore),MINT,"",v->{
+            choices.replaceAll((option,value)->0);
+            refresh.run();
+        }),ui.params(-1,46));
         refresh.run();
-        var dialog=StudioControls.dialog(a,StudioControls.NORMAL).setTitle(internal?a.getString(R.string.ai_channel_title,provider):a.getString(R.string.ai_general_title)).setView(scroll)
+        var dialog=StudioControls.dialog(a,StudioControls.NORMAL).setTitle(a.getString(R.string.ai_general_title)).setView(scroll)
             .setNegativeButton(a.getString(R.string.ui_cancel),null)
             .setPositiveButton(a.getString(R.string.ai_limits_save),(d,i)->{
                 if(!a.foreground()||limitsDialog!=d)return;
-                if(internal&&ApiVendor.selected!=vendor)return;
-                AgentLimits.save(a,channel,choices);
+                if(ApiVendor.selected!=vendor)return;
+                current.save(a,channel,choices);
                 a.hint(a.getString(R.string.ai_limits_saved));
             }).create();
         limitsDialog=dialog;
@@ -236,7 +245,6 @@ final class AiMenus {
         var quota=ui.action(a.getString(BuildConfig.PLAY?R.string.ui_usage:R.string.ui_usage_and_limits),INK,"",v->{dismiss();usage.run();});
         quota.setTextSize(15);quota.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
         card.addView(quota,ui.params(-1,52));
-        addLimits(card);
         var api=ui.action(a.getString(R.string.ai_use_api),LILAC,"",v->{dismiss();switchToApi.run();});
         api.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);api.setTextSize(15);
         card.addView(api,ui.params(-1,48));

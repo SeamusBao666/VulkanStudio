@@ -1,0 +1,73 @@
+package dev.vklab.lab.agent
+
+import dev.vklab.lab.AgentDriver
+import kotlinx.coroutines.*
+import kotlinx.serialization.json.*
+
+/** Host and signed-out instrumentation only. Never reads accounts or opens a port. */
+object TaskProbe {
+    @JvmStatic
+    fun verify(actions: AgentDriver.Actions, expected: Set<String>): String = runBlocking(Dispatchers.IO) {
+        withTimeout(90_000) {
+            val tools = studioActions(actions)
+            val schemas = tools.mapValues { it.value.schema }
+            check(tools.keys == expected)
+            check("vr" !in tools && "pairing" !in tools && "operate" !in tools)
+            check("ask_user" in tools && "undo" in tools && "frame" in tools && "diff" in tools)
+            check("dependentRequired" in schemas.getValue("edit"))
+            check("not" in schemas.getValue("read"))
+            check("waitMs" in schemas.getValue("run").getValue("properties").jsonObject)
+            for ((name, tool) in tools) {
+                check("action" !in tool.schema.getValue("properties").jsonObject)
+                check(tool.maxParallel == if (name in listOf("sdk_search", "sdk_read")) 2 else 1)
+                StudioTool(tool)
+            }
+            check(!actions.call("state", "{}").error())
+            check(actions.call("read", """{"action":"write"}""").error())
+            val report = AgentProbe.verify(tools, schemas)
+            mixed(tools, schemas)
+            "PASS direct tools · ${tools.size} actions · $report · ordered edit/read"
+        }
+    }
+
+    /** Only the disposable JVM fixture accepts these exact text edits. */
+    private suspend fun mixed(tools: Map<String, StudioAction>, schemas: Map<String, JsonObject>) {
+        val model = FixtureApi.model(true)
+        val marker = java.util.UUID.randomUUID().toString()
+        val order = mutableListOf<String>()
+        val events = object : AgentEvents {
+            override fun tool(id: String?, name: String, phase: String) { order += "$phase/$name" }
+            override fun text(delta: String) {}
+            override fun usage(input: Int?, output: Int?) {}
+        }
+        var turns = 0
+        val batch = listOf(
+            FixtureApi.call("r", "sdk_read", buildJsonObject { put("path", "studio_input.hpp") }),
+            FixtureApi.call("e", "edit", buildJsonObject {
+                put("path", "main.cpp"); put("old", "return 0"); put("text", "return 17")
+            }),
+            FixtureApi.call("v", "read", buildJsonObject { put("path", "main.cpp") }),
+        )
+        val result = FixtureApi.withProvider(model, schemas, events, respondTo = { request ->
+            check(request.getValue("tools").jsonArray.size == tools.size)
+            when (++turns) {
+                1 -> FixtureApi.reply(model.id, batch, 1, marker)
+                2 -> {
+                    val messages = request.getValue("messages").jsonArray.map { it.jsonObject }
+                    check(messages.single { "tool_calls" in it }.getValue("reasoning_content").jsonPrimitive.content == marker)
+                    val replies = messages.filter { "tool_call_id" in it }
+                    check(replies.map { it.getValue("tool_call_id").jsonPrimitive.content } == listOf("r", "e", "v"))
+                    check("studio_input.hpp" in replies[0].toString() && "changed" in replies[1].toString())
+                    check("return 17" in replies[2].toString() && "return 0" !in replies[2].toString())
+                    FixtureApi.reply(model.id, emptyList(), 2, null, "Verified draft.")
+                }
+                else -> error("Unexpected replay")
+            }
+        }) { executor ->
+            runStudioAgent(executor, model, tools.values, "Use the Studio tools.",
+                "Inspect the input header, change the exit code to 17, and read back the draft.", events)
+        }
+        check(result == "Verified draft." && turns == 2)
+        check(order == listOf("sdk_read", "edit", "read").flatMap { listOf("started/$it", "completed/$it") })
+    }
+}
