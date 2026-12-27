@@ -29,8 +29,24 @@ public interface AgentDriver extends AutoCloseable {
     record Turn(String text,List<String> images){
         public Turn{images=List.copyOf(images);}
     }
-    record Result(String content,List<String> images,boolean error){
-        public Result{images=List.copyOf(images);}
+    /** A user-reviewed, bounded attachment. No paths, remote URLs or persistent file handles. */
+    record Attachment(String mime,byte[] bytes){
+        public static final int LIMIT=1<<20;
+        public Attachment{
+            if(!("video/mp4".equals(mime)||"application/pdf".equals(mime))||bytes.length==0||bytes.length>LIMIT)
+                throw new IllegalArgumentException("Unsupported attachment");
+            bytes=bytes.clone();
+        }
+        @Override public byte[] bytes(){return bytes.clone();}
+        public int size(){return bytes.length;}
+        @Override public String toString(){return mime+" ("+size()+" bytes)";}
+    }
+    record Result(String content,List<String> images,boolean error,Attachment attachment){
+        public Result{
+            images=List.copyOf(images);
+            if(attachment!=null&&(error||!images.isEmpty()))throw new IllegalArgumentException();
+        }
+        public Result(String content,List<String> images,boolean error){this(content,images,error,null);}
         public Result(String content,boolean error){this(content,List.of(),error);}
     }
     interface Actions {
@@ -48,7 +64,17 @@ public interface AgentDriver extends AutoCloseable {
         Turn update()throws IOException;
     }
 
-    record Model(String provider,String id,String effort,long contextTokens,long outputTokens,boolean vision){}
+    record Model(String provider,String id,String effort,long contextTokens,long outputTokens,boolean vision,
+                 boolean video,boolean pdf){
+        public Model(String provider,String id,String effort,long contextTokens,long outputTokens,boolean vision){
+            this(provider,id,effort,contextTokens,outputTokens,vision,false,false);
+        }
+        /** Both the selected model and this connection must implement the input type. */
+        public boolean accepts(String mime){
+            return vision&&"GEMINI".equals(provider)&&
+                (video&&"video/mp4".equals(mime)||pdf&&"application/pdf".equals(mime));
+        }
+    }
     /** One tool-free Chat prompt. Has no access to Host or Actions. */
     String chat(Transport transport,Model model,String guide,String task,List<String> images)throws Exception;
     String run(Host host,Model model,String guide,String task,List<String> images)throws Exception;

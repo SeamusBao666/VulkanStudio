@@ -52,7 +52,9 @@ enum ApiVendor {
             case CLAUDE -> List.of();
         };
         var model=new Model(id,id,levels,this==DEEPSEEK?"high":this==OPENAI?"none":"");
-        return new ApiCatalog.Entry(model,!id.equals("deepseek-v4-pro"),true);
+        // Only the published presets below have been checked for inline video and PDF.
+        boolean files=this==GEMINI&&(id.equals("gemini-3.1-flash-lite")||id.equals("gemini-3.5-flash-lite"));
+        return new ApiCatalog.Entry(model,!id.equals("deepseek-v4-pro"),true,0,0,files,files);
     }
     ApiCatalog.Entry entry(String id){
         var live=catalog;
@@ -93,7 +95,8 @@ enum ApiVendor {
             if(descriptor.context()>0)context=descriptor.context();
             if(descriptor.output()>0)output=descriptor.output();
         }
-        return new AgentDriver.Model(name(),id,effort,context,output,descriptor!=null&&Boolean.TRUE.equals(descriptor.image()));
+        return new AgentDriver.Model(name(),id,effort,context,output,descriptor!=null&&Boolean.TRUE.equals(descriptor.image()),
+            descriptor!=null&&descriptor.video(),descriptor!=null&&descriptor.pdf());
     }
     // Inline limits on our actual first-party API endpoints. Never upload large
     // files separately or forward them to a different provider as a workaround.

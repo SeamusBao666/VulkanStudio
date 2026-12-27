@@ -102,6 +102,8 @@ class KoogDriver : AgentDriver {
             if (!chat) add(LLMCapability.Tools)
             add(LLMCapability.Thinking)
             if (model.vision()) add(LLMCapability.Vision.Image)
+            if (!chat && model.accepts("video/mp4")) add(LLMCapability.Vision.Video)
+            if (!chat && model.accepts("application/pdf")) add(LLMCapability.Document)
         }
         val context = model.contextTokens().takeIf { it > 0 }
         val output = model.outputTokens().takeIf { it > 0 }
@@ -118,7 +120,7 @@ class KoogDriver : AgentDriver {
             override suspend fun update(): AgentDriver.Turn? = runInterruptible(Dispatchers.IO) { host?.update() }
         }
         return runBlocking(Dispatchers.IO + lifetime) {
-            val tools = host?.let { studioActions(it.actions()) }.orEmpty()
+            val tools = host?.let { studioActions(it.actions(), model) }.orEmpty()
             val schemas = tools.mapValues { it.value.schema }
             val executor = when (model.provider()) {
                 "CHATGPT" -> MultiLLMPromptExecutor(mapOf(provider to StudioResponsesClient(transport, schemas, model.effort(), chat)))
