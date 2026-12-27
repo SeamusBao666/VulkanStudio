@@ -106,10 +106,11 @@ final class ApiCatalog {
             video=contains(inputs,"video")||contains(inputs,"video/mp4");
             pdf=contains(inputs,"pdf")||contains(inputs,"application/pdf");
         }
-        video=vendor==ApiVendor.GEMINI&&supported(caps,"video_input",video);
-        pdf=vendor==ApiVendor.GEMINI&&supported(caps,"pdf_input",pdf);
+        // An explicit exclusion in either representation wins, even when the directory disagrees.
+        video=vendor==ApiVendor.GEMINI&&(inputs==null||video)&&supported(caps,"video_input",video);
+        pdf=vendor==ApiVendor.GEMINI&&(inputs==null||pdf)&&supported(caps,"pdf_input",pdf);
         if(outputs!=null&&!contains(outputs,"text"))return null;
-        image=supported(caps,"image_input",image);
+        if(inputs==null||Boolean.TRUE.equals(image))image=supported(caps,"image_input",image);
         tools=supported(caps,"tool_use",supported(caps,"function_calling",supported(row,"supports_tools",tools)));
         var levels=new ArrayList<String>();
         String defaultEffort="";

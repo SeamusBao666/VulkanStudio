@@ -480,6 +480,7 @@ final class StudioOperator {
             final TaskActions taskActions;
             private Thread thread;
             private volatile boolean vision;
+            private volatile AgentDriver.Model selected;
             private boolean selectedImagesAllowed;
             private final List<AiImage> queued=new ArrayList<>();
             private long imageBytes;
@@ -512,6 +513,7 @@ final class StudioOperator {
                 thread=new Thread(()->{
                     try{
                         var model=agent.provider.agentSpec(agent.selection,!images.isEmpty());
+                        selected=model;
                         vision=model.vision();
                         agent.prepare(packet);
                         String answer=agent.driver.run(this,model,StudioActions.TOOL_GUIDE,packet.toString(),
@@ -856,14 +858,24 @@ final class StudioOperator {
             int batch=revision,epoch=assistant.grantEpoch();
             var pending=reply;
             String op=command.optString("action");
-            web.submit(command,()->valid()&&reply==pending&&batch==revision&&sent==revision&&
-                    epoch==assistant.grantEpoch()&&a.projectName().equals(expected.name),result->advance(()->{
+            web.submit(command,host.selected,()->valid()&&reply==pending&&batch==revision&&sent==revision&&
+                    epoch==assistant.grantEpoch()&&a.projectName().equals(expected.name),(result,media)->advance(()->{
                 if(reply!=pending)return;
                 if(batch!=revision||epoch!=assistant.grantEpoch()){failed(op,"revoked");return;}
                 if(result.has("error"))assistant.codex.step(a.getString(R.string.web_unavailable,WebResearch.explain(a,result.optString("error"))));
                 else if("empty".equals(result.optString("status")))assistant.codex.step(a.getString(R.string.web_empty));
                 else assistant.codex.step(label(op)+" · "+clip(result.optString("title",result.optString("query")),100));
-                deliver(op,result,null);
+                if(media==null){deliver(op,result,null);return;}
+                var file=media.file();
+                if(!media.sendImage())assistant.codex.image(host.imageCall,media.preview(),false);
+                if(file!=null){
+                    if(!host.selected.accepts(file.mime())||host.imageBytes+file.size()>AiImage.BUDGET){
+                        failed(op,"attachment_budget");return;
+                    }
+                    host.imageBytes+=file.size();
+                }
+                reply=null;
+                toolResult(pending,op,command,result,null,media.sendImage()?media.preview().png:null,file);
             }));
         }
         void inspectMedia(JSONObject command)throws IOException{
@@ -1035,6 +1047,10 @@ final class StudioOperator {
             toolResult(pending,op,command,result,image,null);
         }
         void toolResult(LocalBridge.Reply pending,String op,JSONObject command,JSONObject result,Bitmap image,byte[] png){
+            toolResult(pending,op,command,result,image,png,null);
+        }
+        void toolResult(LocalBridge.Reply pending,String op,JSONObject command,JSONObject result,Bitmap image,byte[] png,
+                        AgentDriver.Attachment file){
             if(pending==null||!pending.active())return;
             String reason;
             if(result.has("error")){
@@ -1048,7 +1064,8 @@ final class StudioOperator {
             try{result.put("taskBudget",host!=null?budget.agentState():budget.state());}
             catch(JSONException impossible){throw new IllegalStateException(impossible);}
             if(!result.has("error"))progressed=true;
-            if(png!=null)pending.previewPng(result,png);
+            if(file!=null&&host!=null)host.taskActions.reviewed(pending,result,file);
+            else if(png!=null)pending.previewPng(result,png);
             else if(image!=null&&host!=null)pending.preview(result,image);
             else pending.json(result);
             progress((host!=null?"Agent":"外部 AI")+" · "+budget.steps()+" · "+label(op));

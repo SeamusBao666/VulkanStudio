@@ -48,9 +48,9 @@ class PublicWeb internal constructor(private val client: OkHttpClient) : Closeab
 
     /** Search grants cover text only. Do not even read a binary body under that grant. */
     @Throws(WebFailure::class)
-    fun read(input: String, preview: Boolean): Reading = checked {
+    @JvmOverloads fun read(input: String, preview: Boolean, remaining: Int = MEDIA_LIMIT): Reading = checked {
         val url = PublicAddress.parse(input) ?: throw WebFailure("unsafe_url")
-        val response = get(url, if (preview) Purpose.PREVIEW else Purpose.TEXT)
+        val response = get(url, if (preview) Purpose.PREVIEW else Purpose.TEXT, remaining.coerceIn(0, MEDIA_LIMIT))
         checkActive()
         val reading = if (response.mime in mediaTypes)
             Media(response.url.toString(), response.redirects, input, response.mime, response.bytes)
@@ -97,7 +97,7 @@ class PublicWeb internal constructor(private val client: OkHttpClient) : Closeab
 
     private enum class Purpose { SOURCE, TEXT, PREVIEW }
 
-    private fun get(start: HttpUrl, purpose: Purpose): Download {
+    private fun get(start: HttpUrl, purpose: Purpose, remaining: Int = MEDIA_LIMIT): Download {
         val source = purpose == Purpose.SOURCE
         val types = when (purpose) {
             Purpose.SOURCE -> sourceTypes
@@ -114,9 +114,9 @@ class PublicWeb internal constructor(private val client: OkHttpClient) : Closeab
                 .header("Accept", if (source) "text/plain" else types.joinToString(", "))
                 .header("User-Agent", "VulkanStudio/0.18 (public documentation)").build()
             val call = client.newCall(request)
-            val remaining = deadline - System.nanoTime()
-            if (remaining <= 0) throw WebFailure("timeout")
-            call.timeout().timeout(remaining, TimeUnit.NANOSECONDS)
+            val timeLeft = deadline - System.nanoTime()
+            if (timeLeft <= 0) throw WebFailure("timeout")
+            call.timeout().timeout(timeLeft, TimeUnit.NANOSECONDS)
             call.execute().use { response ->
                 val status = response.code
                 if (response.isRedirect) {
@@ -143,14 +143,15 @@ class PublicWeb internal constructor(private val client: OkHttpClient) : Closeab
                         throw WebFailure("unsupported_type", status)
                     val media = mime in mediaTypes
                     val limit = when {
-                        media -> MEDIA_LIMIT
+                        media -> remaining
                         source -> SOURCE_LIMIT
                         else -> PAGE_LIMIT
                     }
                     // OkHttp may already have decompressed gzip and removed Content-Length.
-                    if (body.contentLength() > limit) throw WebFailure("too_large", status)
+                    val tooLarge = if (media && remaining < MEDIA_LIMIT) "preview_limit" else "too_large"
+                    if (limit == 0 || body.contentLength() > limit) throw WebFailure(tooLarge, status)
                     val bytes = body.byteStream().readNBytes(limit + 1)
-                    if (bytes.size > limit) throw WebFailure("too_large", status)
+                    if (bytes.size > limit) throw WebFailure(tooLarge, status)
                     if (bytes.isEmpty()) throw WebFailure("empty", status)
                     if (media) {
                         if (!magic(mime, bytes)) throw WebFailure("invalid_media", status)
@@ -172,10 +173,22 @@ class PublicWeb internal constructor(private val client: OkHttpClient) : Closeab
         private val mediaTypes = setOf("image/png", "image/jpeg", "image/webp", "application/pdf", "video/mp4")
         private val pageTypes = setOf("text/html", "application/xhtml+xml", "text/plain", "text/markdown", "text/vtt")
 
-        // Gate by both declared MIME and signature. The isolated decoder validates the actual format.
+        // Gate by declared MIME and signature. The platform decoder independently validates format and protection.
         private fun magic(mime: String, bytes: ByteArray): Boolean {
             fun at(offset: Int, signature: String) = bytes.size >= offset + signature.length &&
                 signature.indices.all { (bytes[it + offset].toInt() and 255) == signature[it].code }
+            // Reject common protection/animation markers before attempting to open the file.
+            // Conservative prefilter only. Never parse credentials or request a key.
+            fun contains(marker: String): Boolean {
+                val first = marker[0].code.toByte()
+                return (0..bytes.size - marker.length).any { bytes[it] == first && at(it, marker) }
+            }
+            if (mime == "application/pdf" && contains("/Encrypt") ||
+                mime == "video/mp4" && (contains("pssh") || contains("encv") || contains("enca")))
+                throw WebFailure("protected_media", 200)
+            if (mime == "image/png" && contains("acTL") ||
+                mime == "image/webp" && at(12, "VP8X") && bytes.size > 20 && bytes[20].toInt() and 2 != 0)
+                return false
             return when (mime) {
                 "image/png" -> at(0, "\u0089PNG\r\n\u001a\n") && at(12, "IHDR")
                 "image/jpeg" -> at(0, "\u00ff\u00d8\u00ff")

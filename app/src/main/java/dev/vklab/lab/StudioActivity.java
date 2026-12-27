@@ -22,6 +22,7 @@ public final class StudioActivity extends Activity {
     private int rate;
     private StudioUi ui;
     StudioControls controls;
+    WebPreview.Decoder webDecoder=WebPreviewService::open;
     java.util.function.Supplier<dev.vklab.lab.web.PublicWeb> webClient=dev.vklab.lab.web.PublicWeb::new;
     final LibraryPanel libraries=new LibraryPanel(this);
     final RunFilePanel runFiles=new RunFilePanel(this);

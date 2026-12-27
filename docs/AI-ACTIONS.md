@@ -73,7 +73,7 @@
 | `undo` | 撤销 | 无参数 | — | — | 独占 |
 | `view` | 切换视图 | `target` | `target` | — | 独占 |
 | `vr` | 切换 VR | — | 无参数 | — | 独占 |
-| `web_fetch` | 读取公共网页 | `url ?offset` | — | — | 只读串行 |
+| `web_fetch` | 读取公共资料 | `url ?offset ?page` | — | — | 只读串行 |
 | `web_search` | 联网搜索 | `query` | — | — | 只读串行 |
 | `window` | 修改窗口默认值 | `old target text` | `old target text` | — | 独占 |
 | `write` | 写入 | `path text ?capture ?then` | `path text` | — | 独占 |

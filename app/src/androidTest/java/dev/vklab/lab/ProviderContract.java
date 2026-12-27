@@ -254,6 +254,14 @@ class ProviderContract {
         if(v==ApiVendor.GEMINI){
             var reduced=ApiCatalog.fetch(v,path->modelPage(v,selection.slug(),false)).get(selection.slug());
             check(reduced.image()&&!reduced.pdf()&&!reduced.video(),"capability downgrade ignored");
+            var conflict=ApiCatalog.fetch(v,path->{
+                var page=modelPage(v,selection.slug(),false);
+                page.getJSONArray("models").getJSONObject(0)
+                    .put("inputModalities",new JSONArray().put("text"))
+                    .put("capabilities",obj("image_input",true,"video_input",true,"pdf_input",true));
+                return page;
+            }).get(selection.slug());
+            check(!conflict.image()&&!conflict.pdf()&&!conflict.video(),"conflicting modality enabled media");
         }
     }
     public static void main(String[] args)throws Exception{catalogContracts();}

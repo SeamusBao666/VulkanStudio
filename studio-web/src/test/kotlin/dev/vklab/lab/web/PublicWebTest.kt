@@ -159,6 +159,8 @@ class PublicWebTest {
                     assertEquals(mime, result.mime)
                     assertArrayEquals(bytes, result.bytes)
                     fails("unsupported_type") { it.read(url, false) }
+                    fails("preview_limit") { it.read(url, true, bytes.size - 1) }
+                    fails("preview_limit") { it.read(url, true, 0) }
                 }
             offline { response(it, "<html>fake</html>", type = mime) }
                 .use { fails("invalid_media") { it.read(url, true) } }
@@ -173,6 +175,20 @@ class PublicWebTest {
             .use { fails("too_large") { it.read(url, true) } }
         offline { response(it, "", 302, location = "https://other.org/path.png") }
             .use { fails("unsafe_redirect") { it.read(url, true) } }
+    }
+
+    @Test fun protectedOrAnimatedBytesAreNotEligibleForPreview() {
+        for ((mime, content, reason) in listOf(
+            Triple("application/pdf", "%PDF-1.7\ntrailer<</Encrypt 1 0 R>>\n%%EOF", "protected_media"),
+            Triple("video/mp4", "1234ftypisomxxxxpssh", "protected_media"),
+            Triple("video/mp4", "1234ftypisomxxxxencv", "protected_media"),
+            Triple("image/png", "\u0089PNG\r\n\u001a\nxxxxIHDRxxxxacTL", "invalid_media"),
+            Triple("image/webp", "RIFFxxxxWEBPVP8Xxxxx\u0002", "invalid_media")
+        )) {
+            val bytes = content.toByteArray(Charsets.ISO_8859_1)
+            offline { response(it, "", type = mime).newBuilder().body(bytes.toResponseBody(mime.toMediaType())).build() }
+                .use { fails(reason) { it.read(url, true) } }
+        }
     }
 
     @Test fun redirectsNeverBroadenConsent() {
