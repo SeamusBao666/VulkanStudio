@@ -101,6 +101,80 @@ class PublicWebTest {
         }
     }
 
+    @Test fun structureAndReferencesAreBoundedPassiveAndRelativeToTheFinalUrl() {
+        val requests = mutableListOf<String>()
+        offline { req ->
+            requests += req.url.toString()
+            if (requests.size == 1) response(req, "", 302, location = "/course/page.html")
+            else response(req, """<base href="https://evil.org/"><title>Study</title>
+                <main><h2>Buffers</h2><p>Use <code>VkBuffer</code> for <a href="api.html">the API</a>.</p>
+                <ol start="3"><li>Bind</li><li>Read</li></ol>
+                <blockquote cite="https://docs.vulkan.org/spec">Aligned</blockquote>
+                <pre><code class="language-cpp">if (ok) {
+
+    render();
+}</code></pre><table><tr><th>Type</th><th>Mask</th></tr>
+<tr><td>Stage</td><td><code>A | B</code></td></tr></table>
+                <figure><img src="chart.png" alt="Pipeline"><figcaption>Figure 1</figcaption></figure>
+                <video poster="frame.jpg"><source src="render.mp4"><track kind="captions" src="render.vtt" srclang="en"></video>
+                <a href="/secret?token=hunter2">skip</a><a href="file:///tmp">bad</a>
+                <a href="https://metadata.google.internal/">bad</a>
+                <iframe src="https://evil.org/other"></iframe></main>""")
+        }.use { web ->
+            val page = web.read(url, true) as Page
+            assertEquals(url, page.originalUrl)
+            assertEquals("https://docs.vulkan.org/course/page.html", page.url)
+            assertEquals("text/html", page.mime)
+            for (expected in listOf("## Buffers", "Use `VkBuffer` for the API [1].", "3. Bind\n4. Read", "> Aligned [2]",
+                "```cpp\nif (ok) {\n\n    render();\n}\n```", "| Type | Mask |\n| --- | --- |\n| Stage | `A \\| B` |", "Figure 1"))
+                assertTrue("$expected missing from ${page.text}", expected in page.text)
+            assertEquals(listOf("link", "citation", "image", "poster", "video", "captions"), page.references.map { it.kind })
+            assertEquals("https://docs.vulkan.org/course/api.html", page.references[0].url)
+            assertEquals("Pipeline", page.references[2].label)
+            assertTrue(page.references.none { "evil" in it.url || "secret" in it.url || "metadata" in it.url })
+            assertEquals(listOf(url, page.url), requests)
+        }
+        offline { response(it, "<main>" + (1..9000).joinToString("") { i -> "<a href='x$i'>detail</a>" } + "</main>") }
+            .use { assertEquals(12, it.fetch(url).references.size) }
+    }
+
+    @Test fun plainTextMarkdownAndSubtitlesPreserveBlankLinesAndTimes() {
+        for (mime in listOf("text/markdown", "text/plain", "text/vtt")) {
+            val text = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n  A\n\n  B"
+            offline { response(it, text, type = mime) }.use {
+                assertEquals(text, (it.read(url, true) as Page).text)
+            }
+        }
+    }
+
+    @Test fun explicitPreviewRequiresStrictSignaturesTypesAndSizes() {
+        for ((mime, signature) in listOf("application/pdf" to "%PDF-1.7\n%%EOF",
+            "image/png" to "\u0089PNG\r\n\u001a\n\u0000\u0000\u0000\rIHDR", "image/jpeg" to "\u00ff\u00d8\u00ff",
+            "image/webp" to "RIFF1234WEBP", "video/mp4" to "1234ftypisom")) {
+            val bytes = signature.toByteArray(Charsets.ISO_8859_1)
+            offline { response(it, "", type = mime).newBuilder().body(bytes.toResponseBody(mime.toMediaType())).build() }
+                .use {
+                    val result = it.read(url, true) as Media
+                    assertEquals(url, result.url)
+                    assertEquals(mime, result.mime)
+                    assertArrayEquals(bytes, result.bytes)
+                    fails("unsupported_type") { it.read(url, false) }
+                }
+            offline { response(it, "<html>fake</html>", type = mime) }
+                .use { fails("invalid_media") { it.read(url, true) } }
+            offline { response(it, signature, type = mime, attachment = true) }
+                .use { fails("unsupported_type") { it.read(url, true) } }
+        }
+        for (type in listOf("image/svg+xml", "image/gif", "application/zip", "application/octet-stream",
+            "application/x-mpegurl", "video/webm", "audio/mpeg")) {
+            offline { response(it, "content", type = type) }.use { fails("unsupported_type") { it.read(url, true) } }
+        }
+        offline { response(it, "x".repeat(PublicWeb.MEDIA_LIMIT + 1), type = "image/png") }
+            .use { fails("too_large") { it.read(url, true) } }
+        offline { response(it, "", 302, location = "https://other.org/path.png") }
+            .use { fails("unsafe_redirect") { it.read(url, true) } }
+    }
+
     @Test fun redirectsNeverBroadenConsent() {
         for (location in listOf("https://127.0.0.1", "//169.254.169.254/latest/meta-data", "https://other.org/",
             "http://docs.vulkan.org/", "file:///data", "/file?token=123", "https://user@docs.vulkan.org/",

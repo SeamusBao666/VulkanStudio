@@ -29,7 +29,24 @@ class LiveWebTest {
             val page = it.fetch("https://docs.vulkan.org/guide/latest/synchronization_examples.html")
             assertTrue(page.title.contains("Synchronization"))
             assertTrue(page.text.contains("VK_KHR_synchronization2"))
+            assertTrue(page.text.contains("```c\nvkCmdDispatch"))
+            assertTrue(page.references.any { it.url.endsWith("extensions/VK_KHR_synchronization2.html") })
             println("LIVE fetch " + page.status + " " + page.url + " · " + page.title + " · characters=" + page.text.length)
+        }
+    }
+
+    @Test fun publicDiagramAndPdf() {
+        val page = service().use { it.fetch("https://docs.vulkan.org/guide/latest/queues.html") }
+        val diagram = "https://docs.vulkan.org/guide/latest/_images/queues_cmd_draw.png"
+        assertTrue(page.references.any { it.kind == "image" && it.url == diagram })
+        for ((url, type) in listOf(diagram to "image/png",
+            "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf" to "application/pdf")) {
+            val item = service().use { it.read(url, true) as Media }
+            assertEquals(type, item.mime)
+            assertEquals(url, item.url)
+            assertTrue(item.bytes.size > 1000)
+            val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(item.bytes))
+            println("LIVE download 200 " + item.url + " · " + item.mime + " · bytes=" + item.bytes.size + " · SHA-256=" + digest)
         }
     }
 

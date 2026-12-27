@@ -1,13 +1,11 @@
 package dev.vklab.lab.web
 
 import okhttp3.*
-import org.jsoup.Jsoup
 import java.io.Closeable
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.Proxy
 import java.net.UnknownHostException
-import java.nio.ByteBuffer
 import java.nio.charset.Charset
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
@@ -17,8 +15,17 @@ import javax.net.ssl.SSLException
 class WebFailure(val reason: String, val status: Int = 0) : IOException(reason)
 
 @JvmRecord data class Source(val title: String, val url: String, val snippet: String)
+sealed interface Reading
+@JvmRecord data class Reference(val kind: String, val url: String, val label: String)
 @JvmRecord data class Page(val title: String, val url: String, val status: Int, val text: String,
-                           val truncated: Boolean, val redirects: Int)
+                           val truncated: Boolean, val redirects: Int, val originalUrl: String, val mime: String,
+                           val references: List<Reference>) : Reading
+
+/** Only accepted for an explicit direct read. Never serialize bytes in a tool result or log them. */
+@JvmRecord data class Media(val url: String, val redirects: Int, val originalUrl: String,
+                            val mime: String, val bytes: ByteArray) : Reading {
+    override fun toString() = "Media($mime, ${bytes.size} bytes)"
+}
 
 /** One owner per foreground operation. No cookies, account, model transport, browser or disk cache. */
 class PublicWeb internal constructor(private val client: OkHttpClient) : Closeable {
@@ -37,11 +44,18 @@ class PublicWeb internal constructor(private val client: OkHttpClient) : Closeab
     }
 
     @Throws(WebFailure::class)
-    fun fetch(input: String): Page = checked {
+    fun fetch(input: String): Page = read(input, false) as Page
+
+    /** Search grants cover text only. Do not even read a binary body under that grant. */
+    @Throws(WebFailure::class)
+    fun read(input: String, preview: Boolean): Reading = checked {
         val url = PublicAddress.parse(input) ?: throw WebFailure("unsafe_url")
-        val response = get(url, false)
+        val response = get(url, if (preview) Purpose.PREVIEW else Purpose.TEXT)
         checkActive()
-        DocumentReader.parse(response).also { checkActive() }
+        val reading = if (response.mime in mediaTypes)
+            Media(response.url.toString(), response.redirects, input, response.mime, response.bytes)
+        else DocumentReader.parse(response, input)
+        reading.also { checkActive() }
     }
 
     @Throws(WebFailure::class)
@@ -56,7 +70,7 @@ class PublicWeb internal constructor(private val client: OkHttpClient) : Closeab
         val url = PublicAddress.parse(input) ?: throw WebFailure("unsafe_url")
         if (!input.startsWith("https://") || url.query != null || url.fragment != null)
             throw WebFailure("unsafe_url")
-        get(url, true).bytes.also { checkActive() }
+        get(url, Purpose.SOURCE).bytes.also { checkActive() }
     }
 
     private inline fun <T> checked(block: () -> T): T {
@@ -81,7 +95,15 @@ class PublicWeb internal constructor(private val client: OkHttpClient) : Closeab
         }
     }
 
-    private fun get(start: HttpUrl, source: Boolean): Download {
+    private enum class Purpose { SOURCE, TEXT, PREVIEW }
+
+    private fun get(start: HttpUrl, purpose: Purpose): Download {
+        val source = purpose == Purpose.SOURCE
+        val types = when (purpose) {
+            Purpose.SOURCE -> sourceTypes
+            Purpose.TEXT -> pageTypes
+            Purpose.PREVIEW -> pageTypes + mediaTypes
+        }
         var url = start
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(18)
         val visited = hashSetOf<String>()
@@ -89,7 +111,7 @@ class PublicWeb internal constructor(private val client: OkHttpClient) : Closeab
             checkActive()
             if (!visited.add(url.toString())) throw WebFailure("redirect_loop")
             val request = Request.Builder().url(url).get()
-                .header("Accept", if (source) "text/plain" else "text/html, application/xhtml+xml, text/plain, text/markdown")
+                .header("Accept", if (source) "text/plain" else types.joinToString(", "))
                 .header("User-Agent", "VulkanStudio/0.18 (public documentation)").build()
             val call = client.newCall(request)
             val remaining = deadline - System.nanoTime()
@@ -115,18 +137,24 @@ class PublicWeb internal constructor(private val client: OkHttpClient) : Closeab
                     val body = response.body ?: throw WebFailure("empty", status)
                     val type = body.contentType() ?: throw WebFailure("unsupported_type", status)
                     val mime = type.type + "/" + type.subtype
-                    val allowed = if (source) sourceTypes else pageTypes
-                    if (mime !in allowed || response.header("Content-Disposition")?.let {
-                            !it.substringBefore(';').trim().equals("inline", true)
-                        } == true || response.header("Content-Encoding")?.let { it != "identity" } == true)
+                    if (mime !in types || response.headers("Content-Type").size > 1 ||
+                        response.headers("Content-Disposition").any { !it.substringBefore(';').trim().equals("inline", true) } ||
+                        response.headers("Content-Encoding").any { it != "identity" })
                         throw WebFailure("unsupported_type", status)
-                    val limit = if (source) SOURCE_LIMIT else PAGE_LIMIT
+                    val media = mime in mediaTypes
+                    val limit = when {
+                        media -> MEDIA_LIMIT
+                        source -> SOURCE_LIMIT
+                        else -> PAGE_LIMIT
+                    }
                     // OkHttp may already have decompressed gzip and removed Content-Length.
                     if (body.contentLength() > limit) throw WebFailure("too_large", status)
                     val bytes = body.byteStream().readNBytes(limit + 1)
                     if (bytes.size > limit) throw WebFailure("too_large", status)
                     if (bytes.isEmpty()) throw WebFailure("empty", status)
-                    if (bytes.any { it == 0.toByte() } || bytes.take(4) == listOf<Byte>(80, 75, 3, 4) ||
+                    if (media) {
+                        if (!magic(mime, bytes)) throw WebFailure("invalid_media", status)
+                    } else if (bytes.any { it == 0.toByte() } || bytes.take(4) == listOf<Byte>(80, 75, 3, 4) ||
                         bytes.take(4) == listOf<Byte>(127, 69, 76, 70) ||
                         bytes.take(4) == listOf<Byte>(37, 80, 68, 70))
                         throw WebFailure("binary", status)
@@ -140,7 +168,23 @@ class PublicWeb internal constructor(private val client: OkHttpClient) : Closeab
     companion object {
         internal const val PAGE_LIMIT = 1024 * 1024
         internal const val SOURCE_LIMIT = 512 * 1024
-        private val pageTypes = setOf("text/html", "application/xhtml+xml", "text/plain", "text/markdown")
+        internal const val MEDIA_LIMIT = 4 * 1024 * 1024
+        private val mediaTypes = setOf("image/png", "image/jpeg", "image/webp", "application/pdf", "video/mp4")
+        private val pageTypes = setOf("text/html", "application/xhtml+xml", "text/plain", "text/markdown", "text/vtt")
+
+        // Gate by both declared MIME and signature. The isolated decoder validates the actual format.
+        private fun magic(mime: String, bytes: ByteArray): Boolean {
+            fun at(offset: Int, signature: String) = bytes.size >= offset + signature.length &&
+                signature.indices.all { (bytes[it + offset].toInt() and 255) == signature[it].code }
+            return when (mime) {
+                "image/png" -> at(0, "\u0089PNG\r\n\u001a\n") && at(12, "IHDR")
+                "image/jpeg" -> at(0, "\u00ff\u00d8\u00ff")
+                "image/webp" -> at(0, "RIFF") && at(8, "WEBP")
+                "application/pdf" -> at(0, "%PDF-") && (maxOf(0, bytes.size - 1024)..bytes.size - 5).any { at(it, "%%EOF") }
+                "video/mp4" -> at(4, "ftyp") && listOf("isom", "iso2", "mp41", "mp42", "avc1").any { at(8, it) }
+                else -> false
+            }
+        }
         private val sourceTypes = setOf("text/plain", "text/x-c", "text/x-c++", "text/x-c++src", "text/x-c++hdr")
         internal fun transport() = OkHttpClient.Builder()
             .proxy(Proxy.NO_PROXY).dns(PublicDns())
@@ -160,46 +204,3 @@ class PublicWeb internal constructor(private val client: OkHttpClient) : Closeab
 
 internal data class Download(val url: HttpUrl, val bytes: ByteArray, val mime: String,
                              val charset: Charset?, val redirects: Int)
-
-internal object DocumentReader {
-    private const val TEXT_LIMIT = 96_000
-    private val challenge = Regex("""(?i)enable javascript|javascript (?:is )?required|please log in|sign in to continue|登录后|启用\s*javascript|checking your browser|just a moment|verify you are human""")
-    private val controls = Regex("""[\p{Cf}\p{Cc}&&[^\r\n\t]]""")
-
-    fun parse(file: Download): Page {
-        val (url, bytes, mime, charset, redirects) = file
-        var title = url.host
-        val content = if (mime == "text/plain" || mime == "text/markdown") {
-            try {
-                (charset ?: Charsets.UTF_8).newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
-            } catch (_: java.nio.charset.CharacterCodingException) { throw WebFailure("invalid_text", 200) }
-        } else {
-            val doc = Jsoup.parse(bytes.inputStream(), charset?.name(), url.toString())
-            title = doc.title().replace(controls, "").trim().take(180).trimEnd { it.isHighSurrogate() }.ifBlank { url.host }
-            val login = doc.selectFirst("input[type=password]") != null
-            val dynamic = doc.selectFirst("script, noscript") != null
-            doc.select("script, style, noscript, template, nav, aside, footer, form, iframe, object, embed, svg, canvas, [hidden], [aria-hidden=true], .toc, .toolbar, .navbar").remove()
-            val primary = doc.selectFirst("article.doc") ?: doc.selectFirst("main, article, [role=main], #content")
-            val root = primary ?: doc.body()
-            // Keep adjacent elements separate without flattening whitespace inside code blocks.
-            root.select("p, h1, h2, h3, h4, h5, h6, li, pre, tr, section").forEach { it.appendText("\n") }
-            root.select("th, td").forEach { it.appendText("\t") }
-            // An anchor in a long technical document should start at the requested section.
-            val target = url.fragment?.let { doc.getElementById(it) }
-            val section = target?.closest("section, .sect1, .sect2, .sect3, .sect4")
-            val text = (section ?: root).wholeText().trim()
-            if (login && (primary == null || text.length < 1200)) throw WebFailure("login_required", 200)
-            if (text.length < 1200 && challenge.containsMatchIn("$title $text") || dynamic && text.length < 32)
-                throw WebFailure("dynamic_or_restricted", 200)
-            text
-        }
-        // A regular expression that backtracks over a long run of spaces can tie up
-        // the reader. Normalize linearly and preserve code indentation.
-        val text = content.replace(controls, "").lineSequence().map { it.trimEnd() }
-            .filter { it.isNotEmpty() }.joinToString("\n").trim()
-        if (text.isBlank()) throw WebFailure("empty", 200)
-        val end = if (text.length <= TEXT_LIMIT) text.length
-            else if (text[TEXT_LIMIT - 1].isHighSurrogate()) TEXT_LIMIT - 1 else TEXT_LIMIT
-        return Page(title, url.toString(), 200, text.take(end), text.length > end, redirects)
-    }
-}
