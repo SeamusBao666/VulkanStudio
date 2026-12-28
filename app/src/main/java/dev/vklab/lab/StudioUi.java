@@ -37,7 +37,8 @@ final class StudioUi {
     final TextView result,run,stop,bridge,indicator,device,exit,expand,console,heading,activeTab,title;
     final ScrollView terminal;
     final StudioTerminal commands;
-    final TextView commandTab;
+    private PopupMenu consoleMenu;
+    private boolean preferCommands;
     final TextView runtimeFiles;
     final TextView consoleTab,stdin,code,undo,redo,collapse,idle,fullRun;
     final RunButton vr,fullVr;
@@ -215,18 +216,12 @@ final class StudioUi {
         changesSize.leftMargin=dp(4);
         tabBar.addView(changes,changesSize);
         TextView search=toolbar(a.getString(R.string.ui_search_file_or_project),"search",LILAC,v->a.findText());
-        consoleTab=toolbar(a.getString(R.string.ui_console),"terminal",MUTED,v->a.openConsole());
+        consoleTab=toolbar(a.getString(R.string.ui_console),"terminal",MUTED,v->consoleChoices());
+        consoleTab.setText("▾");consoleTab.setTextSize(11);
         undo=toolbar(a.getString(R.string.ui_undo),"undo",MUTED,v->editHistory(false));
         redo=toolbar(a.getString(R.string.ui_redo),"redo",MUTED,v->editHistory(true));
         save=toolbar(a.getString(R.string.ui_save),"save",INK,v->a.save());
         for(TextView item:List.of(search,consoleTab,undo,redo,save))tabBar.addView(item,params(40,40));
-        commandTab=action(a.getString(R.string.cli_title),MINT,"",v->{
-            if(commandsVisible())setConsolePage(true);
-            else showCommands();
-        });
-        commandTab.setAutoSizeTextTypeUniformWithConfiguration(9,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);
-        commandTab.setVisibility(View.GONE);
-        tabBar.addView(commandTab,tabBar.indexOfChild(save),params(78,36));
         right.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
             if(r-l==or-ol)return;
             if(a.operator!=null)showChanges(a.operator.preview());
@@ -241,11 +236,11 @@ final class StudioUi {
             stdin.setLayoutParams(params(compact?40:56,match));
             info.setGravity(Gravity.CENTER_VERTICAL|Gravity.END);
             int width=r-l<dp(330)?32:r-l<dp(380)?36:40;
-            commandTab.setLayoutParams(params(width*2-2,36));
+            pad(consoleTab,3,0,1,0);
             for(TextView item:List.of(files,search,consoleTab,undo,redo,save)){
                 if(item.getLayoutParams().width==dp(width))continue;
                 item.setLayoutParams(params(width,40));
-                pad(item,(width-19)/2,0,0,0);
+                if(item!=consoleTab)pad(item,(width-19)/2,0,0,0);
             }
         });
         buffer=new FrameLayout(a);
@@ -338,8 +333,7 @@ final class StudioUi {
     void languageChanged(Project project,boolean noInput,DeviceRunner runner){
         translateToolbar.run();
         commands.languageChanged();
-        commandTab.setText(commandsVisible()?R.string.cli_output:R.string.cli_title);
-        commandTab.setContentDescription(commandTab.getText());
+        updateConsoleTab();
         int[] labels={R.string.nav_projects,R.string.nav_samples,R.string.nav_code};
         for(int i=0;i<labels.length;i++){
             TextView t=(TextView)tools.getChildAt(i);
@@ -470,7 +464,7 @@ final class StudioUi {
     boolean onPage(Page id){return page==id;}
     Page currentPage(){return page;}
     void showPage(Page id,View pane){
-        if(id!=Page.CODE&&commandsVisible())setConsolePage(true);
+        if(id!=Page.CODE)endConsoleSession();
         if(id!=Page.CODE)explorer.close();
         if(pages.getChildCount()>1)pages.removeViewAt(1);
         page=id;
@@ -728,34 +722,48 @@ final class StudioUi {
         a.showFileDiff(false);
     }
     boolean commandsVisible(){return commands!=null&&commands.root.getVisibility()==View.VISIBLE;}
-    private void showCommands(){
-        if(!consolePage||!a.foreground()||a.controls.clicking()||a.gitVisible())return;
-        if(a.operator.active()){a.hint(a.getString(R.string.ui_workspace_changed_or_busy));return;}
-        a.operator.revokeWeb();
-        a.controls.clear();
-        info.setVisibility(View.GONE);
-        terminal.setVisibility(View.GONE);
-        commandTab.setText(R.string.cli_output);
-        commandTab.setContentDescription(commandTab.getText());
-        commandTab.setBackground(touch(0xff153332,7));
-        commands.enter();
+    private void consoleChoices(){
+        if(a.controls.clicking()){a.openConsole();return;}
+        if(!a.foreground()||a.gitVisible()||consoleMenu!=null)return;
+        a.hideKeyboard();
+        var menu=consoleMenu=new PopupMenu(a,consoleTab);
+        var choices=menu.getMenu();
+        choices.add(1,1,0,R.string.cli_output);
+        choices.add(1,2,1,R.string.cli_title);
+        choices.setGroupCheckable(1,true,true);
+        choices.findItem(preferCommands?2:1).setChecked(true);
+        menu.setOnMenuItemClickListener(item->{
+            if(consoleMenu!=menu||!a.foreground()||a.gitVisible()||a.controls.clicking())return true;
+            boolean commands=item.getItemId()==2;
+            if(commands&&a.operator.active()){a.hint(a.getString(R.string.ui_workspace_changed_or_busy));return true;}
+            preferCommands=commands;
+            if(consolePage&&commands==commandsVisible())return true;
+            a.hideKeyboard();
+            explorer.close();
+            if(commands){a.operator.revokeWeb();a.controls.clear();}
+            displayConsole(true,commands);
+            return true;
+        });
+        menu.setOnDismissListener(m->{if(consoleMenu==m)consoleMenu=null;});
+        menu.show();
     }
-    void setConsolePage(boolean show){
-        if(commandsVisible())commands.leave();
+    void endConsoleSession(){
+        if(consoleMenu!=null){consoleMenu.dismiss();consoleMenu=null;}
+        if(commandsVisible())setConsolePage(true);
+        commands.reset();
+        preferCommands=false;
+    }
+    void setConsolePage(boolean show){if(show)preferCommands=false;displayConsole(show,false);}
+    private void displayConsole(boolean show,boolean commandMode){
+        if(commandsVisible()&&!commandMode)commands.hide();
         if(diff.active())diff.close();
         consolePage=show;
-        commandTab.setVisibility(show?View.VISIBLE:View.GONE);
-        commandTab.setText(R.string.cli_title);
-        commandTab.setContentDescription(commandTab.getText());
-        commandTab.setBackground(touch(0xff202b40,7));
-        undo.setVisibility(show?View.GONE:View.VISIBLE);
-        redo.setVisibility(show?View.GONE:View.VISIBLE);
         buffer.setVisibility(show?View.GONE:View.VISIBLE);
-        info.setVisibility(show?View.VISIBLE:View.GONE);
-        terminal.setVisibility(show?View.VISIBLE:View.GONE);
+        info.setVisibility(show&&!commandMode?View.VISIBLE:View.GONE);
+        terminal.setVisibility(show&&!commandMode?View.VISIBLE:View.GONE);
+        if(commandMode)commands.enter();
         updateFileMode();
         updateConsoleTab();
-        if(show)terminal.post(()->terminal.scrollTo(0,console.getHeight()));
     }
     void updateFileMode(){
         boolean compare=diff.active(),editing=!consolePage&&!compare;
@@ -779,6 +787,9 @@ final class StudioUi {
     }
     private void updateConsoleTab(){
         consoleTab.setSelected(consolePage);
+        String label=a.getString(R.string.ui_console);
+        if(consolePage)label+=" · "+a.getString(commandsVisible()?R.string.cli_title:R.string.cli_output);
+        consoleTab.setContentDescription(label);consoleTab.setTooltipText(label);
         int tint=error?RED:consolePage?MINT:MUTED;
         StudioGlyph terminalIcon=(StudioGlyph)consoleTab.getCompoundDrawables()[0];
         terminalIcon.ink.setColor(tint);terminalIcon.invalidateSelf();

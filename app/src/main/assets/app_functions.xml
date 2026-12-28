@@ -56,4 +56,48 @@
         <function_id>dev.vklab.lab.StudioFunctions#openGit</function_id>
         <enabled_by_default>true</enabled_by_default>
     </appfunction>
+    <appfunction>
+        <function_id>dev.vklab.lab.StudioFunctions#gitBranches</function_id>
+        <enabled_by_default>true</enabled_by_default>
+    </appfunction>
+    <appfunction>
+        <function_id>dev.vklab.lab.StudioFunctions#gitLog</function_id>
+        <enabled_by_default>true</enabled_by_default>
+    </appfunction>
+    <appfunction>
+        <function_id>dev.vklab.lab.StudioFunctions#gitDiff</function_id>
+        <enabled_by_default>true</enabled_by_default>
+    </appfunction>
+    <appfunction>
+        <function_id>dev.vklab.lab.StudioFunctions#gitInit</function_id>
+        <enabled_by_default>true</enabled_by_default>
+    </appfunction>
+    <appfunction>
+        <function_id>dev.vklab.lab.StudioFunctions#gitAdd</function_id>
+        <enabled_by_default>true</enabled_by_default>
+    </appfunction>
+    <appfunction>
+        <function_id>dev.vklab.lab.StudioFunctions#gitUnstage</function_id>
+        <enabled_by_default>true</enabled_by_default>
+    </appfunction>
+    <appfunction>
+        <function_id>dev.vklab.lab.StudioFunctions#gitCommit</function_id>
+        <enabled_by_default>true</enabled_by_default>
+    </appfunction>
+    <appfunction>
+        <function_id>dev.vklab.lab.StudioFunctions#gitCreateBranch</function_id>
+        <enabled_by_default>true</enabled_by_default>
+    </appfunction>
+    <appfunction>
+        <function_id>dev.vklab.lab.StudioFunctions#gitSwitch</function_id>
+        <enabled_by_default>true</enabled_by_default>
+    </appfunction>
+    <appfunction>
+        <function_id>dev.vklab.lab.StudioFunctions#gitRestoreFile</function_id>
+        <enabled_by_default>true</enabled_by_default>
+    </appfunction>
+    <appfunction>
+        <function_id>dev.vklab.lab.StudioFunctions#gitRestore</function_id>
+        <enabled_by_default>true</enabled_by_default>
+    </appfunction>
 </appfunctions>

@@ -802,8 +802,8 @@
     <string name="ui_cancel_remaining_steps_and_keep_changes">将取消后续步骤，保留已完成的修改。</string>
     <string name="ui_continue_task">继续执行</string>
     <string name="ui_stop_task">确认终止</string>
-    <string name="ui_edit_drafts_use_controls_and_test">可直接编辑草稿、操作界面和在视口内试玩。运行、覆盖、删除或放弃未保存内容时会询问。</string>
-    <string name="ui_allow_editing_building_running_testing_and">可自动修改、编译、运行、试玩、操作界面和弹窗，可能丢弃未保存内容。可覆盖当前存档。访问其他存档需另行授权。</string>
+    <string name="ui_edit_drafts_use_controls_and_test">可编辑草稿、操作界面、试玩和读取本地 Git 历史及差异。更改 Git、运行、覆盖、删除或放弃改动前会询问。Git 身份和远端同步由本人操作。</string>
+    <string name="ui_allow_editing_building_running_testing_and">可自动编辑、编译、运行、试玩和操作界面，可读取 Git 历史及差异、初始化、提交、切换分支和恢复。可覆盖当前存档或丢弃改动。Git 身份、远端同步由本人操作。其他存档另行授权。</string>
     <string name="ui_only_authorize_trusted_tasks_graphics_and">仅授权可信任务。图形和 Spatial 程序能读写应用文件并联网。未开启保持登录时，运行后登录仅在进程内有效。</string>
     <string name="ui_allow_saved_projects_and_tag_management">允许访问本地存档和管理标签</string>
     <string name="ui_a_paired_client_can_issue_repeated">已配对的客户端可以持续发出操作指令，并读取工程源码、选区、工程图片、内置 SDK 头文件、日志和画面，并试听工程音频。</string>
@@ -1117,9 +1117,9 @@
     <string name="web_local_error">本机无法预览，请使用公开正文或字幕。</string>
     <string name="web_review_required">搜索仅授权正文。要预览其他资料，请本人粘贴公开直链。</string>
     <string name="web_search_title">用 Exa 搜索</string>
-    <string name="web_search_scope">Exa 会收到下方公开检索词和常规连接信息，空白时请本人填写。不要包含账号、密钥、代码或私有信息。搜索摘要将发给所选模型，也可允许本任务读取最多 5 个结果页。免密钥试用有额度限制。</string>
+    <string name="web_search_scope">请核对或修改 Agent 建议的公开检索词。确认后 Exa 会收到下方文字和常规连接信息，摘要发给所选模型。「仅搜索」不会访问结果页，另可允许本轮读取最多 5 个结果页。免密钥试用有额度限制。</string>
     <string name="web_words">公开检索词</string>
-    <string name="web_words_error">请输入 2 至 120 个公开文字、数字、空格或 . _ + - #</string>
+    <string name="web_words_error">仅限 2 至 120 个公开检索字符。请去掉账号、密钥、代码、路径和地址。</string>
     <string name="web_search_read">搜索并读原文</string>
     <string name="web_search_only">仅搜索</string>
     <string name="web_hit">Exa · 搜索结果</string>
@@ -1147,6 +1147,7 @@
     <string name="lib_bad_identity">库名用小写字母开头，版本用数字开头，许可填单个标识</string>
     <string name="lib_limits">最多 32 个文件，每个 512 KiB，总计 2 MiB，ZIP 最大 3 MiB</string>
     <string name="lib_missing">请附源码或头文件以及 LICENSE 许可文件</string>
+    <string name="web_origin_limit">当前网站限制了请求频率，请稍后再试。</string>
     <string name="web_rate_limit">Exa 试用暂时限流，请稍后重试或直接提供网址</string>
     <string name="web_search_error">Exa 未返回可用结果，请稍后重试或直接提供公开网址</string>
     <string name="web_network">连接失败，请检查网络或稍后重试</string>
@@ -1166,4 +1167,5 @@
     <string name="lib_fetching">正在校验源码文件…</string>
     <string name="lib_verified">%2$d 个文件的哈希都与清单一致。加入「%1$s」？\n\n哈希一致不能保证代码安全，请审查许可证和源码。保存和分享工程会包含这些文件，导出的 APK 会附带 LICENSE.txt。本次不会编译或运行。\n</string>
     <string name="lib_add">加入草稿</string>
+    <string name="git_identity">本地提交身份</string>
 </resources>

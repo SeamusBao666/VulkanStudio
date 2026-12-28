@@ -2,7 +2,7 @@
 
 由 `tools/test_agent.py` 从内置原生工具、外部 MCP 的统一描述和 Android 静态索引生成。业务流程、手动分享导入、本人确认与测试范围见 [四入口验收](AI-COVERAGE.md)。
 
-内置 74 项，外部 58 项。平台 14 个函数映射到 18 种动作。手动导入仅交换文件或文本，不接受在线动作。
+内置 85 项，外部 69 项。平台 25 个函数映射到 29 种动作。手动导入仅交换文件或文本，不接受在线动作。
 
 参数名带 `?` 表示可选，省略通用的可选 `message`。“无参数”表示不需要额外字段，“—”表示该入口未声明此语义操作。若外部与内置同名但枚举不同，外部以 `inspect(schema)` 为准。外部可直接调用每项动作，也兼容 `operate`。直接 `stop_run` 对应业务动作 `stop`，独立的 `stop` 同时可中断任务。App Functions 的 `ui` 按该行的动作名填写 `action`。实际可用性仍须检查授权、工作区、设备、请求状态和参数。
 
@@ -27,7 +27,18 @@
 | `find` | 查找 | `text ?offset ?path` | `text ?offset ?path` | — | 只读串行 |
 | `fps` | 调整帧率 | `value` | `value` | — | 独占 |
 | `frame` | 查看视口 | 无参数 | — | — | 只读串行 |
-| `git_status` | 查看 Git 状态 | 无参数 | 无参数 | `gitStatus` 无参数 | 只读串行 |
+| `git_add` | 选择 Git 文件 | `path revision` | `path revision` | `gitAdd` `path revision` | 独占 |
+| `git_branches` | 列出 Git 分支 | `?offset` | `?offset` | `gitBranches` `?offset` | 只读串行 |
+| `git_commit` | 本地 Git 提交 | `revision subject` | `revision subject` | `gitCommit` `revision subject` | 独占 |
+| `git_create_branch` | 新建 Git 分支 | `name revision` | `name revision` | `gitCreateBranch` `name revision` | 独占 |
+| `git_diff` | 查看 Git 差异 | `path ?offset` | `path ?offset` | `gitDiff` `path ?offset` | 只读串行 |
+| `git_init` | 初始化 Git | 无参数 | 无参数 | `gitInit` 无参数 | 独占 |
+| `git_log` | 查看 Git 历史 | `?offset` | `?offset` | `gitLog` `?offset` | 只读串行 |
+| `git_restore` | 从历史恢复草稿 | `commit revision` | `commit revision` | `gitRestore` `commit revision` | 独占 |
+| `git_restore_file` | 从 HEAD 恢复文件 | `path revision` | `path revision` | `gitRestoreFile` `path revision` | 独占 |
+| `git_status` | 查看 Git 状态 | `?offset` | `?offset` | `gitStatus` `?offset` | 只读串行 |
+| `git_switch` | 切换 Git 分支 | `name revision` | `name revision` | `gitSwitch` `name revision` | 独占 |
+| `git_unstage` | 取消 Git 文件选择 | `path revision` | `path revision` | `gitUnstage` `path revision` | 独占 |
 | `handoff` | 打开操作界面 | `target ?format ?path` | `target ?path` | — | 独占 |
 | `help` | 查看开发规范 | 无参数 | 无参数 | — | 只读串行 |
 | `image` | 查看图片 | `path` | `path` | — | 只读串行 |

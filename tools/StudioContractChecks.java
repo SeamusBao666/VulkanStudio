@@ -51,12 +51,16 @@ public final class StudioContractChecks {
                 check(StudioActionSchema.parallel(name)==Set.of("sdk_read","sdk_search").contains(name),name);
             }
             output.put(remote?"externalTools":"internalTools",tools);
-            for(String name:List.of("git_status","open_git")){
+            for(String name:List.of("git_status","git_branches","git_log","git_diff","git_init","git_add","git_unstage",
+                    "git_commit","git_switch","git_create_branch","git_restore_file","git_restore","open_git")){
                 var tool=tools.getJSONObject(name);
                 var schema=tool.getJSONObject("inputSchema");
-                check(schema.getJSONObject("properties").keySet().equals(Set.of("message")),name+" fields");
-                check(schema.getJSONArray("required").length()==0,name+" unexpected argument");
-                check(tool.getJSONObject("annotations").getBoolean("readOnlyHint")==name.equals("git_status"),name);
+                boolean read=Set.of("git_status","git_branches","git_log","git_diff").contains(name);
+                check(tool.getJSONObject("annotations").getBoolean("readOnlyHint")==read,name);
+                if(name.startsWith("git_"))check((StudioActionSchema.gitWarning(obj("action",name))!=null)==!read,name+" approval");
+                var fields=schema.getJSONObject("properties").keySet();
+                check(Collections.disjoint(fields,Set.of("url","email","author","token","force","approval")),name);
+                if(!read&&!name.equals("open_git")&&!name.equals("git_init"))check(fields.contains("revision"),name);
             }
         }
         for(String tool:List.of("device_view","device_tap","device_swipe","device_text")){
@@ -114,7 +118,9 @@ public final class StudioContractChecks {
                 obj("action","log","offset",2147483648L),obj("action","read","path","x","line","1"),
                 obj("action","git_status","path","private.md"),obj("action","open_git","target","push"),
                 obj("action","open_git","token","example"),obj("action","handoff","target","git"),
-                obj("action","git_push"),obj("action","state","approval","auto"),obj("action","setPermissions"))){
+                obj("action","git_push"),obj("action","git_clone"),obj("action","git_pull"),
+                obj("action","git_restore_file","path","main.cpp"),obj("action","git_init","author","a"),
+                obj("action","git_commit","revision","r","subject","ok","email","test@example.invalid"),obj("action","state","approval","auto"),obj("action","setPermissions"))){
             try{StudioActionSchema.parse(bad.toString());throw new AssertionError("accepted "+bad);}
             catch(IOException expected){}
         }

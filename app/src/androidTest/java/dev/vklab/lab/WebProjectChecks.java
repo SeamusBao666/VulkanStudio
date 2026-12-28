@@ -19,7 +19,8 @@ final class WebProjectChecks {
         var model=new AgentDriver.Model("fixture","text","",0,0,false);
         var replies=new ArrayList<String>();
         String url="https://docs.vulkan.org/guide/latest/queues.html";
-        var web=new WebResearch(a,"Vulkan "+url);
+        var web=new WebResearch(a,"帮我找一个用于多边形三角剖分的C++库并集成");
+        String terms="C++ polygon triangulation library";
         var initial=new Project[1];
         var client=a.webClient;
         test.runOnMainSync(()->{
@@ -27,7 +28,9 @@ final class WebProjectChecks {
             a.webClient=()->{throw new AssertionError("unexpected network request");};
             web.submit(Protocol.obj("action","web_fetch","url","https://docs.vulkan.org/other"),model,
                 ()->true,(result,choice)->replies.add(result.optString("error")));
-            web.submit(Protocol.obj("action","web_search","query","Vulkan"),model,
+            web.submit(Protocol.obj("action","web_search","query","private 10.1.1.2"),model,
+                ()->true,(result,choice)->replies.add(result.optString("error")));
+            web.submit(Protocol.obj("action","web_search","query",terms),model,
                 ()->true,(result,choice)->replies.add(result.optString("error")));
         });
         test.awaitUi(()->!a.hasWindowFocus(),"search review");
@@ -35,9 +38,16 @@ final class WebProjectChecks {
         check(CaptureChecks.protectedWindow(search.getWindow())&&!CaptureChecks.protectedWindow(a.getWindow()),"search window scope");
         test.runOnMainSync(()->{
             check(a.controls.focusedWindow()==null,"exposed search review");
-            web.revoke();
+            var views=search.getWindow().getDecorView().getFocusables(android.view.View.FOCUS_FORWARD);
+            var input=(android.widget.EditText)views.stream().filter(android.widget.EditText.class::isInstance).findFirst().orElseThrow();
+            check(terms.contentEquals(input.getText())&&!input.isSaveEnabled(),"suggested public search");
+            input.setText("C++ earcut");
+            check("C++ earcut".contentEquals(input.getText())&&search.getButton(-3).isShown()&&search.getButton(-1).isShown(),"editable scopes");
+            search.cancel();
         });
         test.awaitUi(a::hasWindowFocus,"search dismissed");
+        test.runOnMainSync(()->web.submit(Protocol.obj("action","web_search","query",terms),model,
+            ()->true,(result,choice)->replies.add(result.optString("error"))));
         test.runOnMainSync(()->a.libraries.choose("earcut",()->true,(ready,error)->replies.add(error)));
         test.awaitUi(()->!a.hasWindowFocus(),"source review");
         var source=(android.app.AlertDialog)StudioAiChecks.field(a.libraries,"dialog");
@@ -51,7 +61,7 @@ final class WebProjectChecks {
             web.close();
             a.webClient=client;
             check(a.gitVisible()&&a.unchanged(initial[0])&&a.approvalMode()==Approval.MANUAL,"private Git handoff");
-            check(replies.equals(List.of("url_out_of_scope","revoked","cancelled","revoked")),replies.toString());
+            check(replies.equals(List.of("url_out_of_scope","unsafe_query","denied","denied","cancelled","revoked")),replies.toString());
         });
     }
     private static SourceLibrary preset(Instrumentation test,String id)throws IOException{
@@ -107,7 +117,7 @@ final class WebProjectChecks {
         try(var web=new PublicWeb()){
             String guide="https://docs.vulkan.org/guide/latest/";
             if(search){
-                var hits=web.search("Vulkan synchronization examples docs.vulkan.org");
+                var hits=web.search("Khronos Vulkan synchronization examples");
                 var hit=hits.stream().filter(s->s.url().startsWith("https://docs.vulkan.org/")).findFirst().orElseThrow();
                 var page=web.fetch(hit.url());
                 check(page.status()==200&&page.text().toLowerCase(Locale.ROOT).contains("synchronization"),"search result");

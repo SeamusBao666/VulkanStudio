@@ -15,7 +15,7 @@ import static org.junit.Assert.*;
 /** Test-only transport selection. Only explicit live tests use the test host's CONNECT proxy. */
 final class PublicReads {
     static final String DOC="https://docs.vulkan.org/guide/latest/synchronization_examples.html";
-    static final String QUERY="Vulkan synchronization examples docs.vulkan.org";
+    static final String QUERY="Khronos Vulkan synchronization examples";
 
     static PublicWeb live(){
         var client=new PublicWeb();

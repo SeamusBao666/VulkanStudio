@@ -18,7 +18,9 @@ final class LinkChecks {
     LinkChecks(StudioAiChecks test)throws Exception{
         this.test=test;
         Context ctx=test.getTargetContext();
-        check(java.util.Set.of("dev.vklab.lab","dev.vklab.lab.spatial").contains(ctx.getPackageName())&&"x86_64".equals(Build.SUPPORTED_ABIS[0])&&
+        boolean target=java.util.Set.of("dev.vklab.lab","dev.vklab.lab.spatial").contains(ctx.getPackageName())||
+            test.gitBoundaries&&"dev.vklab.lab.atoms.preview".equals(ctx.getPackageName());
+        check(target&&"x86_64".equals(Build.SUPPORTED_ABIS[0])&&
             (Build.FINGERPRINT.contains("generic")||Build.MODEL.contains("sdk_gphone")||Build.PRODUCT.equals("gms_sdk_xr64_x86_64")),"AVD only");
         check(!new ChatGptAuth(ctx).signedIn(),"requires signed out");
         a=(StudioActivity)test.startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -32,7 +34,7 @@ final class LinkChecks {
         try(var driver=AgentDriver.open()){
             check(a.approvalMode()==Approval.MANUAL&&!assistant.connected(),"requires fresh, signed-out AVD");
             test.awaitUi(a::hasWindowFocus,"editor");
-            for(String op:java.util.List.of("git_status","open_git","web_fetch","web_search","library_import")){
+            for(String op:java.util.List.of("git_status","git_init","git_log","git_branches","open_git","web_fetch","web_search","library_import")){
                 var reply=new LocalBridge.Pending(new Handler(Looper.getMainLooper()),this,()->true);
                 try{
                     var command=Protocol.obj("command",Protocol.obj("action",op).toString());
@@ -42,7 +44,7 @@ final class LinkChecks {
                 }finally{reply.finish();}
             }
             var manager=a.getSystemService(AppFunctionManager.class);
-            for(String name:java.util.List.of("gitStatus","openGit")){
+            for(String name:java.util.List.of("gitStatus","gitInit","gitBranches","gitLog","openGit")){
                 var request=new ExecuteAppFunctionRequest.Builder(a.getPackageName(),StudioFunctions.PREFIX+name).build();
                 var signal=new CancellationSignal();
                 var result=new CompletableFuture<Integer>();
@@ -52,6 +54,10 @@ final class LinkChecks {
                 });
                 test.awaitUi(()->!a.hasWindowFocus()||result.isDone(),"function confirmation");
                 check(!result.isDone()&&!a.gitVisible(),"Git function before consent");
+                var field=StudioFunctions.class.getDeclaredField("pending");
+                field.setAccessible(true);
+                var consent=(android.app.AlertDialog)field.get(null);
+                check(CaptureChecks.protectedWindow(consent.getWindow())&&!CaptureChecks.protectedWindow(a.getWindow()),"scoped platform grant");
                 signal.cancel();
                 test.awaitUi(a::hasWindowFocus,"function dismissed on cancel");
                 check(!a.gitVisible()&&a.approvalMode()==Approval.MANUAL&&result.getNow(-1)!=0,"canceled Git function");

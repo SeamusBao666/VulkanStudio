@@ -45,7 +45,7 @@ public final class StudioActivity extends Activity {
         confirmedRevision="";
         if(confirmation==RunConfirmation.SKIP_PROJECT)confirmation=RunConfirmation.DEFAULT;
     }
-    private int foregroundEpoch;
+    private int foregroundEpoch,gitEpoch;
     private Assistant assistant;
     StudioOperator operator;
     final ProjectSkills skills=new ProjectSkills();
@@ -78,7 +78,6 @@ public final class StudioActivity extends Activity {
         git=new GitPanel(this,ui);
         controls=new StudioControls(this,ui);
         controls.protect(ui.runtimeFiles);
-        controls.protect(ui.commandTab);
         controls.protect(ui.commands.root);
         controls.saveButton(ui.save);
         setContentView(ui.root);
@@ -157,9 +156,10 @@ public final class StudioActivity extends Activity {
     }
     private void load(Project p){
         // Even a reload with identical bytes starts a different workspace.
-        ++readId;
+        ++readId;gitEpoch++;
         if(importDialog!=null){importDialog.dismiss();importDialog=null;}
         git.close();
+        ui.endConsoleSession();
         apkExport.cancel();
         if(project!=null)assistant.workspaceChanging(p);
         operator.beforeProjectLoad();
@@ -376,11 +376,12 @@ public final class StudioActivity extends Activity {
         if(ui.diff.active())ui.setConsolePage(false);
     }
     boolean gitVisible(){return git!=null&&git.active();}
-    boolean canReviewWeb(){
+    boolean canUseProjectTools(){
         return foreground()&&!controls.clicking()&&!gitVisible()&&!ui.commandsVisible();
     }
     void gitCommand(List<String> args){
         if(!ui.commandsVisible()||!foreground||controls.clicking()||operator.active()||gitVisible())return;
+        gitEpoch++;
         git.command(ui.commands,args);
     }
     void git(){
@@ -389,6 +390,7 @@ public final class StudioActivity extends Activity {
         // A pending download must not open a review over private Git controls.
         operator.revokeWeb();
         controls.clear();
+        gitEpoch++;
         git.show();
     }
     private void saveChecked(Project snapshot)throws IOException{
@@ -403,14 +405,15 @@ public final class StudioActivity extends Activity {
     interface GitUpdate { void publish()throws Exception; }
     // Incoming trees have already passed Project.check on the worker. Only
     // publish the branch change after both local manifests can be written.
-    void applyGit(Project next,GitUpdate update)throws Exception{
+    void applyGit(Project next,GitUpdate update)throws Exception{applyGit(next,update,null);}
+    void applyGit(Project next,GitUpdate update,EditGuard author)throws Exception{
         Project old=current().copy();
         boolean replacing=next.name.equals(old.name);
         if(replacing){
             if(dirty)throw new IOException(getString(R.string.git_dirty));
             next.checkSaveTarget(this,savedRevision);
         }else if(getFileStreamPath(next.key()).exists())throw new IOException(getString(R.string.ui_project_name_already_in_use));
-        if(!backup())return;
+        if(!backup())throw new IOException(getString(R.string.git_error));
         try{
             next.save(this);
             update.publish();
@@ -419,8 +422,13 @@ public final class StudioActivity extends Activity {
             else{deleteFile(next.key());old.store(this,"work.json");}
             throw e;
         }
-        operator.interrupt(getString(R.string.git_changed));
-        load(next);
+        if(author!=null){
+            if(!modify(next,Project.ENTRY,author))throw new IOException(getString(R.string.git_error));
+            compareWith(next);
+        }else{
+            operator.interrupt(getString(R.string.git_changed));
+            load(next);
+        }
     }
     boolean save(){
         try{
@@ -1084,6 +1092,7 @@ public final class StudioActivity extends Activity {
             "id",recent.opt("id"),"executed",recent.optBoolean("executed"),"exitCode",recent.opt("exitCode"),
             "buildReused",recent.opt("buildReused"),"compileMs",recent.opt("compileMs"),"runMs",recent.opt("runMs"));
     }
+    int gitEpoch(){return gitEpoch;}
     boolean foreground(){return foreground;}
     void full(boolean on){
         deviceRunner.manualDisplay(on);
@@ -1150,9 +1159,9 @@ public final class StudioActivity extends Activity {
     }
     @Override protected void onPause(){
         git.close();
-        if(ui.commandsVisible())ui.setConsolePage(true);
+        ui.endConsoleSession();
         skills.revoke(ProjectSkills.Use.EXTERNAL);
-        foreground=false;resetRunConfirmation();foregroundEpoch++;
+        foreground=false;resetRunConfirmation();foregroundEpoch++;gitEpoch++;
         operator.devices.stop();
         deviceRunner.refreshViewport();
         controls.clear();
@@ -1170,6 +1179,7 @@ public final class StudioActivity extends Activity {
     }
     @Override protected void onDestroy(){
         git.close();
+        ui.endConsoleSession();
         apkExport.cancel();
         libraries.picker.clear();
         libraries.close();

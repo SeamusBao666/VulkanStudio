@@ -805,8 +805,8 @@
     <string name="ui_cancel_remaining_steps_and_keep_changes">Cancel remaining steps and keep changes already made.</string>
     <string name="ui_continue_task">Continue task</string>
     <string name="ui_stop_task">Stop task</string>
-    <string name="ui_edit_drafts_use_controls_and_test">Edit drafts, use controls and test the viewport. Ask before running, overwriting, deleting or discarding changes.</string>
-    <string name="ui_allow_editing_building_running_testing_and">Allow editing, building, running, testing and operating dialogs automatically. Changes may be lost and the current save overwritten. Other saves require separate access.</string>
+    <string name="ui_edit_drafts_use_controls_and_test">Edit drafts, use controls, test and read local Git history and diffs. Ask before Git changes, running, overwriting, deleting or discarding. Only you manage identity and sync.</string>
+    <string name="ui_allow_editing_building_running_testing_and">Allow automatic edits, builds, runs, tests, UI actions and local Git history, diffs, initialization, commits, branches and restores. Changes may be lost and the current save overwritten. Only you manage identity and sync. Other saves require separate access.</string>
     <string name="ui_only_authorize_trusted_tasks_graphics_and">Only authorize trusted tasks. Graphics and Spatial code can access files and the network. Unless Stay signed in is enabled, sign-in ends with the process after running.</string>
     <string name="ui_allow_saved_projects_and_tag_management">Allow saved projects and tag management</string>
     <string name="ui_a_paired_client_can_issue_repeated">A paired client can issue repeated commands and read project code, the editor selection, project images, SDK headers, logs and screenshots, and play project audio.</string>
@@ -1121,9 +1121,9 @@
     <string name="web_local_error">Local preview failed. Use a public text source or subtitles.</string>
     <string name="web_review_required">Paste the direct public link yourself to review a non-text result.</string>
     <string name="web_search_title">Search with Exa</string>
-    <string name="web_search_scope">Exa receives the public terms below and standard connection details. Enter your own if blank. Exclude accounts, keys, code and private details. Search snippets go to your selected model. You can also allow up to 5 result pages in this task. This keyless trial has usage limits.</string>
+    <string name="web_search_scope">Review or edit the suggested public terms. On confirmation, Exa receives the terms below and connection details. Snippets go to your model. Search only skips result pages. You can also allow up to 5 pages this turn. Trial limits apply.</string>
     <string name="web_words">Public search terms</string>
-    <string name="web_words_error">Use 2–120 public letters, numbers, spaces or . _ + - #</string>
+    <string name="web_words_error">Use 2–120 public search characters. Remove accounts, keys, code, paths and addresses.</string>
     <string name="web_search_read">Search + read</string>
     <string name="web_search_only">Search only</string>
     <string name="web_hit">Exa · Search result</string>
@@ -1151,6 +1151,7 @@
     <string name="lib_bad_identity">Start the name with a lowercase letter and the version with a digit. Use one license ID.</string>
     <string name="lib_limits">Limit of 32 files, 512 KiB each, 2 MiB total. ZIP up to 3 MiB.</string>
     <string name="lib_missing">Include source or headers and a LICENSE file.</string>
+    <string name="web_origin_limit">This source is rate limiting requests. Try again later.</string>
     <string name="web_rate_limit">Exa trial rate limit. Try later or provide the URL directly.</string>
     <string name="web_search_error">Exa could not return usable results. Try later or provide a public URL.</string>
     <string name="web_network">Connection failed. Check your network or try again later.</string>
@@ -1170,4 +1171,5 @@
     <string name="lib_fetching">Verifying source files…</string>
     <string name="lib_verified">All hashes match. Add to %1$s? Files verified · %2$d\n\nA matching hash does not guarantee safe code. Review the license and source before use. Saving or sharing the project includes this code. The export APK includes LICENSE.txt. No build or run now.\n</string>
     <string name="lib_add">Add to draft</string>
+    <string name="git_identity">Local commit identity</string>
 </resources>

@@ -51,7 +51,7 @@ class LiveWebTest {
     }
 
     @Test fun exaThenKhronos() {
-        val results = service().use { it.search("Vulkan synchronization examples docs.vulkan.org") }
+        val results = service().use { it.search("Khronos Vulkan synchronization examples") }
         println("LIVE Exa " + results.map { it.url })
         val found = results.first { URI(it.url).host == "docs.vulkan.org" }
         val page = service().use { it.fetch(found.url) }
@@ -60,7 +60,7 @@ class LiveWebTest {
     }
 
     @Test fun discoverAndReadLibrary() {
-        val hits = service().use { it.search("mapbox earcut.hpp official GitHub polygon triangulation") }
+        val hits = service().use { it.search("mapbox earcut C++ official GitHub polygon triangulation") }
         println("LIVE Exa library " + hits.map { it.url })
         assertTrue(hits.any { it.url.trimEnd('/') == "https://github.com/mapbox/earcut.hpp" })
         val path = "https://raw.githubusercontent.com/mapbox/earcut.hpp/4811a2b69b91f6127a75e780de6e2113609ddabb/include/mapbox/earcut.hpp"

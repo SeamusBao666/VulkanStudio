@@ -26,7 +26,8 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 /** Run on a disposable emulator only. Never sign in or access an external provider during checks. */
 public final class StudioAiChecks extends Instrumentation {
     private String runtime,agentTrial,deviceTrial;
-    private boolean playOnly,gitOnly,gitCatalog,gitBoundaries,terminalOnly;
+    private boolean playOnly,gitOnly,gitCatalog,terminalOnly;
+    boolean gitBoundaries;
     private boolean captureOnly;
     private String gitTestCert;
     private boolean skillsOnly,boundaries,loginOnly,webMedia;

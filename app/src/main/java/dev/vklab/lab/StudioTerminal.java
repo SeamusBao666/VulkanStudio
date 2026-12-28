@@ -21,9 +21,9 @@ final class StudioTerminal {
     private final StudioUi ui;
     private final List<String> history=new ArrayList<>();
     private int cursor;
+    private boolean started;
     private String cwd="",pending="";
-    private final Set<String> selected=new LinkedHashSet<>();
-    private GitStore.Status reviewed;
+    private final GitStore.Selection staged=new GitStore.Selection();
 
     StudioTerminal(StudioActivity a,StudioUi ui){
         this.a=a;this.ui=ui;
@@ -98,18 +98,23 @@ final class StudioTerminal {
     void enter(){
         root.setVisibility(View.VISIBLE);
         updateLocation();
-        print(a.getString(R.string.cli_intro),MUTED);
+        if(!started)print(a.getString(R.string.cli_intro),MUTED);
+        started=true;
         input.requestFocus();
         input.post(()->{
             var controller=input.getWindowInsetsController();
             if(controller!=null&&input.isShown()&&input.hasFocus())controller.show(WindowInsets.Type.ime());
         });
     }
-    void leave(){
+    void hide(){
         a.hideKeyboard();
         root.setVisibility(View.GONE);
-        input.clearFocus();input.setText("");transcript.setText("");location.setText("");
-        pending=cwd="";cursor=0;history.clear();selected.clear();reviewed=null;
+        input.clearFocus();
+    }
+    void reset(){
+        started=false;
+        input.setText("");transcript.setText("");location.setText("");
+        pending=cwd="";cursor=0;history.clear();staged.clear();
     }
     private void recall(int delta){
         if(cursor==history.size())pending=input.getText().toString();
@@ -210,7 +215,7 @@ final class StudioTerminal {
             switch(cmd){
                 case "help" -> help();
                 case "clear" -> transcript.setText("");
-                case "exit" -> ui.setConsolePage(true);
+                case "exit" -> ui.endConsoleSession();
                 case "pwd" -> write("/"+cwd);
                 case "ls" -> list(p,arg.isEmpty()?cwd:path(arg));
                 case "cd" -> {
@@ -236,9 +241,7 @@ final class StudioTerminal {
         catch(IOException e){print(Objects.toString(e.getMessage(),a.getString(R.string.cli_invalid)),RED);}
     }
     Set<String> selection(GitStore.Status status){
-        if(reviewed!=null&&(!reviewed.head().equals(status.head())||!reviewed.key().equals(status.key())||
-                !reviewed.revision().equals(status.revision())))selected.clear();
-        reviewed=status;
-        return selected;
+        staged.review(status);
+        return staged.paths;
     }
 }

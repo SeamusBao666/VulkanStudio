@@ -843,13 +843,16 @@ class JVMTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 return json.loads(result.stdout)
             functions = probe("FunctionContractChecks", *ids)
-            self.assertEqual(len(ids), 14)
-            self.assertEqual(len(functions), 18)
-            self.assertEqual(functions["git_status"], {"function":"gitStatus","fields":[]})
+            self.assertEqual(len(ids), 25)
+            self.assertEqual(len(functions), 29)
+            self.assertEqual(functions["git_status"], {"function":"gitStatus","fields":["offset"]})
             self.assertEqual(functions["open_git"], {"function":"openGit","fields":[]})
             self.assertEqual({item["function"] for item in functions.values()}, {name.split("#")[1] for name in ids})
             contract = probe("StudioContractChecks")
             self.assertLessEqual(set(functions), set(contract["external"]))
+            for name, tool in contract["externalTools"].items():
+                if name.startswith("git_"):
+                    self.assertEqual(set(tool["inputSchema"]["properties"]) - {"message"}, set(functions[name]["fields"]))
             doc = root / "docs/AI-ACTIONS.md"
             rendered = action_matrix(contract, functions)
             if os.environ.get("STUDIO_WRITE_AI_MATRIX") == "1":

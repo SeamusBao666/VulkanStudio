@@ -137,6 +137,12 @@ final class GitChecks {
             });
             test.press(a.getString(R.string.git_init));
             test.awaitUi(()->views(dialogs,CheckBox.class).size()==3,"commit list");
+            test.press(a.getString(R.string.git_identity));
+            test.awaitUi(()->views(dialogs,EditText.class).size()==2,"local identity form");
+            test.runOnMainSync(()->check(dialogs.stream().anyMatch(d->d.isShowing()&&d.getWindow().getDecorView().hasWindowFocus()&&
+                CaptureChecks.protectedWindow(d.getWindow()))&&!CaptureChecks.protectedWindow(a.getWindow()),"identity window only"));
+            test.press(a.getString(R.string.ui_cancel));
+            test.awaitUi(()->views(dialogs,CheckBox.class).size()==3,"return to git");
             test.runOnMainSync(()->{
                 check(a.controls.focusedWindow()==null,"private Git UI");
                 check(!a.acceptsFunction(),"no cross-app actions behind Git");
@@ -159,9 +165,6 @@ final class GitChecks {
                 panel.close();
                 try{
                     var actions=new StudioActions(a,ui,runner,false);
-                    var status=actions.execute(Protocol.obj("action","git_status"));
-                    check(status.length()==4&&status.getBoolean("initialized")&&status.getBoolean("hasCommits")
-                        &&status.getBoolean("saved")&&!status.getBoolean("draftUnsaved"),"private Git summary");
                     check(actions.state().getBoolean("git"),"editor state");
                     check(actions.execute(Protocol.obj("action","open_git")).getBoolean("userRequired"),"handoff");
                 }catch(Exception e){throw new AssertionError(e);}
@@ -208,6 +211,8 @@ final class GitChecks {
             var exit=result.poll(60,TimeUnit.SECONDS);
             check(exit!=null&&exit.optInt("exitCode",-1)==0,"run recovered code "+exit);
             test.awaitUi(()->ui.console.getText().toString().contains("git round trip"),"recovered stdout");
+            test.runOnMainSync(runner::reset);
+            atoms(test,a);
         }finally{
             test.runOnMainSync(()->{
                 runner.reset();panel.close();
@@ -216,6 +221,102 @@ final class GitChecks {
             });
             ctx.deleteFile(demo.key());
             GitStore.remove(GitStore.directory(ctx,demo.key()));
+        }
+    }
+    // Exercise the same async executor as Agent, MCP and AppFunctions, without a
+    // grant or account. Only disposable local projects may enter this fixture.
+    private static void atoms(StudioAiChecks test,StudioActivity a)throws Exception{
+        var sample=new Project("Atoms "+UUID.randomUUID().toString().substring(0,8),"cpp",
+            Map.of("main.cpp","int main(){return 0;}\n","data/blob.bin","YWJjZA==","notes.md","private fixture")).check();
+        var actions=new StudioActions(a,(StudioUi)field(a,"ui"),(DeviceRunner)field(a,"deviceRunner"),false);
+        var git=actions.git;
+        var edits=actions.edits;
+        class Calls {
+            boolean revoke;
+            org.json.JSONObject request(String op,Object... args)throws Exception{
+                var c=Protocol.obj(args).put("action","git_"+op);
+                var command=StudioActions.parse(c.toString());
+                var result=new CompletableFuture<org.json.JSONObject>();
+                test.runOnMainSync(()->{
+                    try{
+                        String warning=actions.confirmation(command);
+                        check((warning==null)==Set.of("status","branches","log","diff").contains(op),"manual review");
+                        if(op.equals("commit"))check(warning.contains(Project.ENTRY),"review selected paths");
+                    }catch(IOException e){throw new AssertionError(e);}
+                    boolean[] current={true};
+                    git.submit(a,edits,command,()->current[0],(reply,error)->
+                        result.complete(error==null?reply:Protocol.obj("failure",error)));
+                    if(revoke)current[0]=false;
+                });
+                var reply=result.get(10,TimeUnit.SECONDS);
+                for(String secret:List.of("notes.md","private fixture","studio@example.invalid","Local Author","YWJjZA=="))
+                    check(!reply.toString().contains(secret),"git disclosure");
+                return reply;
+            }
+            org.json.JSONObject call(String op,Object... args)throws Exception{
+                var reply=request(op,args);
+                check(!reply.has("failure"),op+" "+reply.optString("failure"));
+                return reply;
+            }
+            void refused(String op,Object... args)throws Exception{
+                check(request(op,args).has("failure"),"should refuse "+op);
+            }
+            String revision()throws Exception{return call("status").getString("revision");}
+            void modify(String path,String text){
+                test.runOnMainSync(()->{
+                    var changed=a.current().copy();changed.files.put(path,text);
+                    check(a.modify(changed,Project.ENTRY),"fixture edit");
+                });
+            }
+        }
+        var calls=new Calls();
+        try{
+            test.runOnMainSync(()->a.loadDraft(sample));
+            check(!calls.call("status").getBoolean("initialized"),"fresh project");
+            calls.revoke=true;calls.refused("init");calls.revoke=false;
+            check(!GitStore.exists(a,sample.key()),"revoked before publication");
+            calls.call("init");calls.refused("init");
+            String rev=calls.revision();
+            check(calls.call("status").getInt("changeCount")==2,"private paths");
+            calls.refused("diff","path","notes.md");
+            check(calls.call("diff","path","data/blob.bin").getLong("newBytes")==4,"binary diff");
+            check(calls.call("diff","path",Project.ENTRY).getString("text").contains("return 0"),"text diff");
+            check(calls.call("add","revision",rev,"path",".").getInt("selectedCount")==2,"add");
+            check(calls.call("unstage","revision",rev,"path","data").getInt("selectedCount")==1,"unstage");
+            check(calls.call("commit","revision",rev,"subject","First").getBoolean("userRequired"),"needs local author");
+            try(var repo=GitStore.open(a,sample.key())){repo.identity("Local Author","studio@example.invalid");}
+            calls.refused("commit","revision",rev,"subject","stale identity");
+            rev=calls.revision();
+            calls.call("add","revision",rev,"path","main.cpp");
+            calls.revoke=true;calls.refused("commit","revision",rev,"subject","Cancelled");calls.revoke=false;
+            check(!calls.call("status").getBoolean("hasCommits"),"no revoked commit");
+            String first=calls.call("commit","revision",rev,"subject","First").getString("commit");
+            calls.refused("create_branch","revision",rev,"name","stale");
+            calls.call("create_branch","revision",calls.revision(),"name","topic");
+            check(calls.call("branches").getJSONArray("branches").length()==2,"branches");
+            rev=calls.revision();
+            calls.modify(Project.ENTRY,"int main(){return 7;}\n");
+            calls.refused("add","revision",rev,"path",".");
+            rev=calls.revision();
+            calls.refused("switch","revision",rev,"name","main");
+            calls.call("add","revision",rev,"path",Project.ENTRY);
+            calls.call("commit","revision",rev,"subject","Second");
+            check(calls.call("log").getJSONArray("commits").length()==2,"history");
+            calls.modify(Project.ENTRY,"int main(){return 9;}\n");
+            edits.modified(Project.ENTRY);
+            calls.refused("restore_file","revision",calls.revision(),"path",Project.ENTRY);
+            edits.clear();
+            calls.call("restore_file","revision",calls.revision(),"path",Project.ENTRY);
+            check(Project.load(a,"before.json").source().contains("return 9"),"restore backup");
+            calls.call("switch","revision",calls.revision(),"name","main");
+            check(Project.load(a,sample.key()).sameContents(sample),"keep untracked binary and private document");
+            calls.call("switch","revision",calls.revision(),"name","topic");
+            calls.call("restore","revision",calls.revision(),"commit",first);
+            test.runOnMainSync(()->check(a.unsaved()&&a.current().sameContents(sample),"restored draft only"));
+            check(Project.load(a,sample.key()).source().contains("return 7"),"saved contents untouched");
+        }finally{
+            a.deleteFile(sample.key());
+            GitStore.remove(GitStore.directory(a,sample.key()));
         }
     }
     @SuppressWarnings("unchecked")
@@ -239,6 +340,43 @@ final class GitChecks {
             "lib/value.hpp","#define VALUE \"cli round trip\"\n","notes.md","local-only-note")).check();
         class Session {
             void ready()throws Exception{test.awaitUi(()->a.hasWindowFocus()&&!a.gitVisible(),"ready");}
+            void tap(View target)throws Exception{
+                var bounds=new android.graphics.Rect();
+                test.runOnMainSync(()->{
+                    var pos=new int[2];
+                    target.getLocationOnScreen(pos);
+                    bounds.set(pos[0],pos[1],pos[0]+target.getWidth(),pos[1]+target.getHeight());
+                });
+                long now=android.os.SystemClock.uptimeMillis();
+                for(int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP}){
+                    var event=MotionEvent.obtain(now,android.os.SystemClock.uptimeMillis(),action,bounds.centerX(),bounds.centerY(),0);
+                    event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+                    try{test.sendPointerSync(event);}finally{event.recycle();}
+                }
+            }
+            void show(boolean command)throws Exception{
+                ready();
+                tap(ui.consoleTab);
+                test.awaitUi(()->!a.hasWindowFocus(),"console menu");
+                test.waitForUiFrame();
+                String title=a.getString(command?R.string.cli_title:R.string.cli_output);
+                var target=new TextView[1];
+                test.awaitUi(()->{
+                    for(View root:android.view.inspector.WindowInspector.getGlobalWindowViews()){
+                        if(!root.hasWindowFocus()||root==a.getWindow().getDecorView())continue;
+                        var items=new ArrayList<TextView>();
+                        find(root,TextView.class,items);
+                        for(var item:items)if(item.isShown()&&title.contentEquals(item.getText())&&item.getWidth()>0){
+                            target[0]=item;return true;
+                        }
+                    }
+                    return false;
+                },"visible menu row");
+                if(!ui.consolePage)test.uiScreen("cli-menu");
+                else if(ui.root.getWidth()>ui.root.getHeight())test.uiScreen("cli-wide-menu");
+                tap(target[0]);
+                test.awaitUi(()->a.hasWindowFocus()&&ui.consolePage&&ui.commandsVisible()==command,"selected console");
+            }
             void send(String line)throws Exception{
                 ready();
                 test.runOnMainSync(()->{
@@ -261,14 +399,14 @@ final class GitChecks {
             test.runOnMainSync(()->{
                 old[0]=a.current().copy();
                 a.loadDraft(demo);a.setInput("test stdin");
-                ui.consoleTab.performClick();
-                check(ui.consolePage&&ui.commandTab.isShown()&&ui.stdin.isShown(),"console");
             });
+            cli.show(false);
+            test.runOnMainSync(()->check(ui.consoleTab.isShown()&&ui.stdin.isShown(),"console"));
             test.uiScreen("cli-output");
+            cli.show(true);
             test.runOnMainSync(()->{
-                ui.commandTab.performClick();
                 check(a.controls.focusedWindow()==null&&!a.acceptsFunction()&&!ui.stdin.isShown(),"private surface");
-                check(!a.canReviewWeb(),"web review over console");
+                check(!a.canUseProjectTools(),"web review over console");
                 var failures=new ArrayList<String>();
                 a.libraries.choose("earcut",()->true,(ready,error)->failures.add(error));
                 check(failures.equals(List.of("revoked")),"source review over console");
@@ -349,28 +487,28 @@ final class GitChecks {
             cli.send("exit");
             test.runOnMainSync(()->{
                 check(!ui.commandsVisible()&&ui.consolePage&&text.length()==0&&ui.stdin.isShown(),"output restored");
-                ui.commandTab.performClick();
             });
+            cli.show(true);
             cli.send("git commit");cli.expect(a.getString(R.string.cli_add_first));
             cli.send("git switch main");test.press(a.getString(R.string.git_switch));
             cli.ready();
             test.runOnMainSync(()->{
                 check(!ui.commandsVisible()&&a.current().sameContents(demo),"branch reload preserved draft");
-                ui.consoleTab.performClick();ui.commandTab.performClick();
             });
+            cli.show(true);
             cli.send("open lib/value.hpp");
             test.runOnMainSync(()->{
                 check("lib/value.hpp".equals(a.activePath())&&!ui.consolePage,"open header");
-                ui.consoleTab.performClick();ui.commandTab.performClick();
             });
+            cli.show(true);
             cli.send("build");
             test.awaitUi(()->"finished".equals(a.executionStatus().optString("phase")),"compile");
             test.runOnMainSync(()->{
                 var result=a.executionStatus();
                 check("ok".equals(result.optString("status"))&&"build".equals(result.optString("operation"))
                     &&!result.optBoolean("executed")&&ui.consolePage&&!ui.commandsVisible(),"compile only");
-                ui.commandTab.performClick();
             });
+            cli.show(true);
             cli.send("run");
             test.press(a.getString(R.string.ui_cancel));
             cli.ready();
@@ -378,13 +516,37 @@ final class GitChecks {
                 "build".equals(a.executionStatus().optString("operation")),"cancelled manual run"));
             var assets=new Project("Assets "+UUID.randomUUID().toString().substring(0,8),"cpp",
                 Map.of("main.cpp","int main(){}","data/blob.bin","YWJjZA==")).check();
-            test.runOnMainSync(()->{a.loadDraft(assets);ui.consoleTab.performClick();ui.commandTab.performClick();});
+            test.runOnMainSync(()->a.loadDraft(assets));
+            cli.show(true);
             cli.send("cat data/blob.bin");cli.expect("4 B");
             test.runOnMainSync(()->{
                 check(!text.getText().toString().contains("YWJjZA=="),"binary preview");
-                ui.commandTab.performClick();
-                check(ui.consolePage&&!ui.commandsVisible()&&text.length()==0,"back to program output");
+                input.setText("pwd");
             });
+            var scroll=(ScrollView)field(ui.commands,"scroll");
+            test.runOnMainSync(()->ui.commands.write("scroll test\n".repeat(120)));
+            test.awaitUi(()->scroll.getScrollY()>100,"command scroll");
+            test.runOnMainSync(()->scroll.scrollTo(0,75));
+            cli.show(false);
+            test.runOnMainSync(()->{
+                check(ui.stdin.isShown()&&text.length()>0,"back to program output");
+                ui.note("output\n".repeat(120),StudioUi.INK);
+            });
+            test.awaitUi(()->ui.terminal.getScrollY()>100,"output scroll");
+            test.runOnMainSync(()->ui.terminal.scrollTo(0,85));
+            cli.show(true);
+            test.runOnMainSync(()->check("pwd".contentEquals(input.getText())&&scroll.getScrollY()==75,"command draft and scroll"));
+            cli.show(false);
+            test.runOnMainSync(()->check(ui.terminal.getScrollY()==85,"program scroll"));
+            var automation=test.getUiAutomation();
+            try{
+                check(automation.setRotation(android.app.UiAutomation.ROTATION_FREEZE_90),"landscape");
+                test.awaitUi(()->ui.root.getWidth()>ui.root.getHeight(),"landscape console");
+                cli.show(true);
+                test.uiScreen("cli-wide");
+                cli.show(false);
+                test.runOnMainSync(()->check(ui.stdin.isShown()&&"pwd".contentEquals(input.getText()),"landscape toggle"));
+            }finally{automation.setRotation(android.app.UiAutomation.ROTATION_UNFREEZE);}
         }finally{
             test.runOnMainSync(()->{
                 runner.reset();panel.close();

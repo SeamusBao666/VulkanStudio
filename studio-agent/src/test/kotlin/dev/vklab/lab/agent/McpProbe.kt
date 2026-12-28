@@ -64,6 +64,9 @@ object McpProbe {
                         check(client.callTool("git_status", emptyMap()).isError == true)
                         grantInFixture.run()
                     }
+                    check(setOf("git_init", "git_diff", "git_add", "git_commit", "git_restore").all { it in tools })
+                    check(client.callTool("git_restore_file", mapOf("path" to "main.cpp")).isError == true)
+                    check(client.callTool("git_init", mapOf("author" to "fixture")).isError == true)
                     val git = query("git_status", emptyMap())
                     for (field in listOf("initialized", "hasCommits", "saved", "draftUnsaved")) {
                         check(git.getValue(field).jsonPrimitive.booleanOrNull != null)

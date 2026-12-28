@@ -255,7 +255,7 @@ final class LibraryPanel implements AutoCloseable {
 
     private boolean allowed(){
         if(done==null)return false;
-        if(!a.canReviewWeb()||!a.unchanged(base)||!valid.getAsBoolean()){
+        if(!a.canUseProjectTools()||!a.unchanged(base)||!valid.getAsBoolean()){
             finish(null,"revoked");return false;
         }
         return true;

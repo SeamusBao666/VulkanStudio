@@ -22,7 +22,7 @@ import static dev.vklab.lab.Protocol.obj;
 
 /** Main-thread consent, provenance and bounded snapshots for one built-in task.
  * Only actual composer input (never a question, tool result, history or attachment)
- * contributes URLs or pre-filled search words. */
+ * contributes candidate URLs. Search suggestions always require independent review. */
 final class WebResearch implements AutoCloseable {
     private static final Pattern LINK=Pattern.compile("(?i)https?://[^\\s<>\"'‘’“”。，；！？、【】（）]+");
     private static final int PAGE_SIZE=6000;
@@ -44,7 +44,8 @@ final class WebResearch implements AutoCloseable {
     private final Map<String,WebFailure> failures=new HashMap<>();
     private final Map<String,String> evidence=new LinkedHashMap<>();
     private final Set<String> opened=new HashSet<>();
-    private String userText,searchTerm;
+    private String searchTerm;
+    private WebFailure searchFailure;
     private JSONObject searchResult;
     private boolean denied,received;
     private AlertDialog dialog;
@@ -56,7 +57,6 @@ final class WebResearch implements AutoCloseable {
     void user(String text){
         revoke();
         denied=false;
-        userText=text;
         var links=LINK.matcher(text);
         while(supplied.size()<8&&links.find()){
             String raw=links.group().replaceFirst("[.,;!?]+$","");
@@ -80,6 +80,7 @@ final class WebResearch implements AutoCloseable {
                     searchResult.remove("taskBudget");
                     finish(searchResult);
                 }
+                else if(query.equals(searchTerm)&&searchFailure!=null)failed(searchFailure);
                 else error("new_query_requires_user");
                 return;
             }
@@ -106,7 +107,7 @@ final class WebResearch implements AutoCloseable {
         WebFailure previous=failures.get(url);
         if(previous!=null){failed(previous);return;}
         if(!visited.contains(url)&&visited.size()>=8){error("page_limit");return;}
-        if(directGrants.contains(url)||permitted.contains(url)&&!supplied.containsKey(url)){fetch(key,model);return;}
+        if(directGrants.contains(url)||permitted.contains(url)){fetch(key,model);return;}
         if(!supplied.containsKey(url)){error("url_out_of_scope");return;}
         show(new AlertDialog.Builder(a).setTitle(R.string.web_read_title)
             .setMessage(a.getString(R.string.web_read_scope,url))
@@ -122,9 +123,12 @@ final class WebResearch implements AutoCloseable {
         var field=new EditText(a);
         field.setSingleLine(true);
         field.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(120)});
+        field.setSaveEnabled(false);
+        field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        field.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         field.setHint(R.string.web_words);
-        if(userText.contains(query))field.setText(query);
+        field.setText(query);
+        field.setSelection(field.length());
         field.setFilterTouchesWhenObscured(true);
         a.controls.protect(field);
         show(new AlertDialog.Builder(a).setTitle(R.string.web_search_title)
@@ -160,7 +164,7 @@ final class WebResearch implements AutoCloseable {
     }
     private boolean allowed(){
         if(completion==null)return false;
-        if(!a.canReviewWeb()||!valid.getAsBoolean()){
+        if(!a.canUseProjectTools()||!valid.getAsBoolean()){
             error("revoked");return false;
         }
         return true;
@@ -168,7 +172,7 @@ final class WebResearch implements AutoCloseable {
     private void search(String query,boolean follow){
         pending=new WebRequest<List<Source>>(a.webClient,26_000,web->web.search(query),(hits,failure)->{
             if(!allowed())return;
-            if(failure!=null){failed(failure);return;}
+            if(failure!=null){searchFailure=failure;failed(failure);return;}
             var items=new JSONArray();
             for(Source item:hits){
                 if(follow)permitted.add(item.url());
@@ -185,7 +189,7 @@ final class WebResearch implements AutoCloseable {
         String url=key.url();
         visited.add(url);
         boolean direct=directGrants.contains(url);
-        String original=supplied.getOrDefault(url,url);
+        String original=direct?supplied.get(url):url;
         Media stored=documents.get(url);
         int byteLimit=(8<<20)-mediaBytes;
         boolean canPreview=previews<4;
@@ -213,7 +217,16 @@ final class WebResearch implements AutoCloseable {
         },(loaded,failure)->{
             if(!allowed())return;
             if(failure!=null){
-                if(!direct&&"unsupported_type".equals(failure.getReason()))failure=new WebFailure("direct_url_required",failure.getStatus());
+                if(!direct&&"unsupported_type".equals(failure.getReason())){
+                    // Search permits text only. A user-supplied media URL needs a
+                    // separate direct grant, even if it also occurred in results.
+                    if(supplied.containsKey(url)){
+                        permitted.remove(url);
+                        error("direct_url_required");
+                        return;
+                    }
+                    failure=new WebFailure("direct_url_required",failure.getStatus());
+                }
                 failures.put(url,failure);
                 failed(failure);return;
             }
@@ -388,7 +401,8 @@ final class WebResearch implements AutoCloseable {
     }
     static String explain(StudioActivity a,String reason){
         return switch(reason){
-            case "rate_limited"->a.getString(R.string.web_rate_limit);
+            case "unsafe_query"->a.getString(R.string.web_words_error);
+            case "rate_limited"->a.getString(R.string.web_origin_limit);
             case "search_error","search_format"->a.getString(R.string.web_search_error);
             case "dns","network","timeout"->a.getString(R.string.web_network);
             case "dynamic_or_restricted","login_required"->a.getString(R.string.web_restricted);
@@ -402,7 +416,7 @@ final class WebResearch implements AutoCloseable {
         };
     }
     void revoke(){
-        permitted.clear();supplied.clear();pages.clear();failures.clear();searchTerm=null;searchResult=null;
+        permitted.clear();supplied.clear();pages.clear();failures.clear();searchTerm=null;searchResult=null;searchFailure=null;
         directGrants.clear();visited.clear();documents.clear();snapshots.clear();badPages.clear();mediaBytes=0;previews=0;
         if(completion!=null)error("revoked");
     }

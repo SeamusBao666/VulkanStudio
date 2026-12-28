@@ -52,7 +52,13 @@ public final class FunctionContractChecks {
             if(!id.startsWith(prefix))throw new AssertionError("foreign function");
             switch(id.substring(prefix.length())){
                 case "state","status" -> probe(id);
-                case "gitStatus","openGit" -> {
+                case "gitAdd","gitUnstage","gitRestoreFile" -> probe(id,"revision","fixture","path","main.cpp");
+                case "gitCommit" -> probe(id,"revision","fixture","subject","test");
+                case "gitRestore" -> probe(id,"revision","fixture","commit","a".repeat(40));
+                case "gitCreateBranch","gitSwitch" -> probe(id,"revision","fixture","name","feature");
+                case "gitDiff" -> probe(id,"path","main.cpp","offset",0);
+                case "gitBranches","gitLog","gitStatus" -> {probe(id,"offset",0);parse(id,fields());}
+                case "gitInit","openGit" -> {
                     probe(id);
                     for(String name:List.of("url","token","branch","force","push","project","path"))
                         reject(id,fields(name,"unexpected"));

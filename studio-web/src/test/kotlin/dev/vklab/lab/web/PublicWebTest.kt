@@ -46,7 +46,11 @@ class PublicWebTest {
             "$url;JSESSIONID=private", "$url/api-key=1234", "$url/ghp_abcdef", "$url/sk-abcdefhijklmnopqrstuvw", "$url%EF%BB%BF", "$url#access_token=x", "$url%0a", "$url\u202E", "$url?X-Amz-Signature=q", url+"x".repeat(2048)))
             assertNull(bad, PublicAddress.normalize(bad))
         assertTrue(PublicAddress.publicQuery("Vulkan 1.3 synchronization2 C++"))
-        for (bad in listOf("x@y.com", "int main(){}", "ghp_abcdef", "Bearer a123", "secret=foo",
+        assertTrue(PublicAddress.publicQuery("C++ polygon triangulation library"))
+        assertTrue(PublicAddress.publicQuery("多边形三角剖分 C++"))
+        for (bad in listOf("PrivateProjectIdentifier", "DemoAccount883", "a\u202eb", "#include example", "account some-name", "username alice", "账号 abc", "api key abc", "127.0.0.1 demo",
+            "demo 192.168.2.10", "localhost", "host.internal", "main.cpp", "foo/abc", "123456789",
+            "x@y.com", "int main(){}", "ghp_abcdef", "Bearer a123", "secret=foo",
             "file:///private/file", "a\nb", "b".repeat(121))) assertFalse(PublicAddress.publicQuery(bad))
         val transport = PublicWeb.transport().build()
         assertEquals(Proxy.NO_PROXY, transport.proxy)

@@ -23,7 +23,10 @@ object TaskProbe {
                 StudioTool(tool)
             }
             check(!actions.call("state", "{}").error())
-            check("git_status" in tools && "open_git" in tools)
+            check(setOf("git_init", "git_status", "git_log", "git_add", "git_commit", "git_switch", "open_git").all { it in tools })
+            check("git_push" !in tools && "git_pull" !in tools)
+            check(actions.call("git_init", """{"url":"https://example.invalid"}""").error())
+            check(actions.call("git_add", """{"path":"main.cpp"}""").error())
             check(!actions.call("git_status", "{}").error())
             check(actions.call("open_git", """{"target":"push"}""").error())
             check(actions.call("read", """{"action":"write"}""").error())
@@ -51,6 +54,7 @@ object TaskProbe {
             }),
             FixtureApi.call("v", "read", buildJsonObject { put("path", "main.cpp") }),
             FixtureApi.call("g", "git_status", buildJsonObject {}),
+            FixtureApi.call("i", "git_init", buildJsonObject {}),
         )
         val result = FixtureApi.withProvider(model, schemas, events, respondTo = { request ->
             check(request.getValue("tools").jsonArray.size == tools.size)
@@ -60,19 +64,19 @@ object TaskProbe {
                     val messages = request.getValue("messages").jsonArray.map { it.jsonObject }
                     check(messages.single { "tool_calls" in it }.getValue("reasoning_content").jsonPrimitive.content == marker)
                     val replies = messages.filter { "tool_call_id" in it }
-                    check(replies.map { it.getValue("tool_call_id").jsonPrimitive.content } == listOf("r", "e", "v", "g"))
+                    check(replies.map { it.getValue("tool_call_id").jsonPrimitive.content } == listOf("r", "e", "v", "g", "i"))
                     check("studio_input.hpp" in replies[0].toString() && "changed" in replies[1].toString())
                     check("return 17" in replies[2].toString() && "return 0" !in replies[2].toString())
-                    check("initialized" in replies[3].toString())
+                    check("initialized" in replies[3].toString() && "fixture-main" in replies[4].toString())
                     FixtureApi.reply(model.id, emptyList(), 2, null, "Verified draft.")
                 }
                 else -> error("Unexpected replay")
             }
         }) { executor ->
             runStudioAgent(executor, model, tools.values, "Use the Studio tools.",
-                "Inspect the input header, change the exit code to 17, and read back the draft.", events)
+                "Inspect the input header, change the exit code to 17, read back the draft, check Git status and initialize the repository.", events)
         }
         check(result == "Verified draft." && turns == 2)
-        check(order == listOf("sdk_read", "edit", "read", "git_status").flatMap { listOf("started/$it", "completed/$it") })
+        check(order == listOf("sdk_read", "edit", "read", "git_status", "git_init").flatMap { listOf("started/$it", "completed/$it") })
     }
 }

@@ -40,14 +40,31 @@ final class GitStore implements AutoCloseable {
         return new File(new File(c.getNoBackupFilesDir(),"git"),key+".git");
     }
     static boolean exists(Context c,String key){return new File(directory(c,key),HEAD).isFile();}
-    // No work-tree scan on the UI thread. Do not expose history or private document changes.
-    static JSONObject summary(Context c,String key,boolean unsaved)throws IOException{
-        boolean initialized=exists(c,key),committed=false;
-        if(initialized)try(var repo=open(c,key)){
-            committed=repo.head().id()!=null;
-        }catch(IOException|RuntimeException e){throw new IOException(c.getString(R.string.git_error));}
-        return Protocol.obj("initialized",initialized,"hasCommits",committed,
-            "saved",c.getFileStreamPath(key).isFile(),"draftUnsaved",unsaved);
+    static void publish(Context c,String key,File pending)throws IOException{
+        File target=directory(c,key);
+        if(target.exists())throw new IOException(c.getString(R.string.ui_project_name_already_in_use));
+        java.nio.file.Files.move(pending.toPath(),target.toPath());
+    }
+    // Selection is local to a terminal or one caller's grant. It never writes a shared index.
+    static final class Selection {
+        private Status reviewed;
+        private String revision;
+        final Set<String> paths=new LinkedHashSet<>();
+        void clear(){paths.clear();reviewed=null;revision=null;}
+        String review(Status status){
+            if(!status.equals(reviewed)){
+                clear();reviewed=status;revision=UUID.randomUUID().toString();
+            }
+            return revision;
+        }
+        Status reviewed(String token){return token.equals(revision)?reviewed:null;}
+    }
+    static Set<String> paths(Status status,String path){
+        var result=new LinkedHashSet<String>();
+        for(Change c:status.changes)if(path.isEmpty()||c.path.equals(path)||c.path.startsWith(path+"/"))
+            result.add(c.path);
+        if(result.isEmpty())throw new IllegalArgumentException();
+        return result;
     }
     private static boolean swept;
     static void cleanup(Context c){
@@ -261,11 +278,29 @@ final class GitStore implements AutoCloseable {
         return !s.isBlank()&&s.length()<=160&&!s.matches("(?s).*[\\p{Cc}\\p{Cf}<>].*");
     }
     static void checkIdentity(Context context,String message,String author,String email)throws IOException{
-        if(message.isBlank()||message.length()>4096||message.indexOf(0)>=0||!validField(author)||
-            !validField(email)||!email.matches("[^\\s@]+@[^\\s@]+"))
+        if(message.isBlank()||message.length()>4096||message.indexOf(0)>=0)
+            throw new IOException(context.getString(R.string.git_identity_error));
+        checkAuthor(context,author,email);
+    }
+    static void checkAuthor(Context context,String author,String email)throws IOException{
+        if(!validField(author)||!validField(email)||!email.matches("[^\\s@]+@[^\\s@]+"))
             throw new IOException(context.getString(R.string.git_identity_error));
     }
     ObjectId commit(Project p,Status status,Set<String> selected,String message,String author,String email)throws IOException{
+        ObjectId id=prepareCommit(p,status,selected,message,author,email);
+        identity(author,email);
+        checkCancel();
+        advance(status.head,id);
+        return id;
+    }
+    void identity(String author,String email)throws IOException{
+        checkAuthor(context,author,email);
+        StoredConfig cfg=db.getConfig();
+        cfg.setString("user",null,"name",author);
+        cfg.setString("user",null,"email",email);
+        cfg.save();
+    }
+    ObjectId prepareCommit(Project p,Status status,Set<String> selected,String message,String author,String email)throws IOException{
         require(p,status);
         checkIdentity(context,message,author,email);
         Map<String,Blob> files=tree(status.head.id);
@@ -306,12 +341,7 @@ final class GitStore implements AutoCloseable {
         }
         // Partial commits can combine incompatible paths/settings from two revisions.
         if(count<status.changes.size())read(p.name,id);
-        StoredConfig cfg=db.getConfig();
-        cfg.setString("user",null,"name",author);
-        cfg.setString("user",null,"email",email);
-        cfg.save();
         checkCancel();
-        advance(status.head,id);
         return id;
     }
     void advance(Head from,ObjectId to)throws IOException{

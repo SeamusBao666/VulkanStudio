@@ -20,7 +20,7 @@ public final class StudioFunctions extends AppFunctionService {
     static String guide(String packageName){
         return SharePrompt.INTRO+"Android AppFunctions · "+packageName+"\n标识前缀 "+PREFIX+
             "\nstate() · listFiles([offset]) · readFile(path,[offset]) · listSkills([offset]) · readSkill(name,[path],[offset]) 仅用户开放的文档或 Skill · diagnostics([offset]) · edit(path,old,text)"+
-            "\ngitStatus() 只读当前工程的 Git 初始化、是否有提交和本机保存状态。openGit() 仅打开版本管理，后续由本人操作。"+
+            "\ngitStatus([offset]) 返回 revision，gitBranches([offset])、gitLog([offset])、gitDiff(path,[offset])。gitInit()、gitAdd(revision,path)、gitUnstage(revision,path)、gitCommit(revision,subject)、gitCreateBranch(revision,name)、gitSwitch(revision,name)、gitRestoreFile(revision,path)、gitRestore(revision,commit)。openGit() 交还本人配置身份、同步。"+
             "\nbuild([rebuild]) 保存并仅编译 · run([rebuild]) 保存并编译运行，rebuild 是 Long 0 或 1。二者分别授权，异步返回 id，不能自动重发。status() 读取同一 id 的阶段、用时和退出码，日志另查 diagnostics。"+
             "\n参数为字符串，offset 为从 0 开始的 Long。edit 仅替换唯一匹配，每段最多 1200 字符。文件被他人修改后先重新 readFile。"+
             "\nui(action,[target],[text],[value]) 先 ui_list，再按返回的 action 和 target 单次 ui_click、ui_long、ui_input(text)、ui_scroll(value 为 Long 1 或 -1)。"+
@@ -63,9 +63,13 @@ public final class StudioFunctions extends AppFunctionService {
             case "state" -> {
                 command=obj("action","state");title="允许读取工程状态？";detail="工程名、文件名、运行和视口状态，不含源码。";
             }
-            case "gitStatus" -> {
-                command=obj("action","git_status");title="允许查看当前工程的 Git 状态？";
-                detail="仅查询是否初始化、有无提交和本地保存状态。不提供历史、路径、身份、远端或凭据。";
+            case "gitStatus","gitBranches","gitLog","gitDiff","gitInit","gitAdd",
+                 "gitUnstage","gitCommit","gitCreateBranch","gitSwitch","gitRestoreFile","gitRestore" -> {
+                String op=name.replaceAll("([A-Z])","_$1").toLowerCase(java.util.Locale.ROOT);
+                command=obj("action",op);
+                inputs(args,names,command);
+                title="允许"+StudioActionSchema.label(op)+"？";
+                detail=StudioActionSchema.tool(op,true).getString("description")+" 仅限本地，不提供账号和远端配置。";
             }
             case "openGit" -> {
                 command=obj("action","open_git");title="允许打开 Git 面板？";
@@ -150,7 +154,7 @@ public final class StudioFunctions extends AppFunctionService {
     private static Object generation=new Object();
     // Permissions remain scoped per function. Limits span all functions of one
     // caller in this foreground/project, so changing functions cannot reset them.
-    private record Task(TaskBudget budget,EditGuard edits){}
+    private record Task(TaskBudget budget,EditGuard edits,GitActions git){}
     private static final java.util.Map<String,Task> tasks=new java.util.HashMap<>();
     private static Task uiTask(Object caller){
         return caller instanceof Scope scope&&allowed.containsKey(scope)&&scope.function.equals(PREFIX+"ui")
@@ -237,7 +241,7 @@ public final class StudioFunctions extends AppFunctionService {
                     (!allowed.containsKey(scope)||!a.controls.owns(call.action(),scope))){
                 reply.onError(new AppFunctionException(ERROR_DENIED,"请重新获取目标"));return;
             }
-            String warning=ui?a.controls.warning(call.action()):
+            String warning=operation.startsWith("git_")?StudioActionSchema.gitWarning(call.action()):ui?a.controls.warning(call.action()):
                 "edit".equals(call.action().optString("action"))&&StudioActions.clearsFile(approved,call.action())?"清空文件？":null;
             var mode=a.approvalMode();
             boolean once=mode==Approval.MANUAL&&(launch||warning!=null);
@@ -254,7 +258,7 @@ public final class StudioFunctions extends AppFunctionService {
                         ||launch&&(!approvedInput.equals(a.standardInput())||a.deviceActive())){
                     reply.onError(new AppFunctionException(ERROR_DENIED,"工程或权限已变化"));return;
                 }
-                var current=prior==null?new Task(new TaskBudget(limits),new EditGuard()):prior;
+                var current=prior==null?new Task(new TaskBudget(limits),new EditGuard(),new GitActions()):prior;
                 var task=current.budget;
                 String blocked=task.beginStep();
                 if(blocked!=null){
@@ -283,6 +287,19 @@ public final class StudioFunctions extends AppFunctionService {
                     }
                     reply.onResult(new ExecuteAppFunctionResponse(result));
                 };
+                if(operation.startsWith("git_")){
+                    dispatchPending=true;
+                    current.git.submit(a,current.edits,call.action(),()->!cancel.isCanceled()&&a==visible&&generation==epoch
+                        &&a.acceptsFunction()&&mode==a.approvalMode()&&!task.expired()&&tasks.get(caller)==prior,(data,error)->{
+                        dispatchPending=false;
+                        if(error==null)complete.accept(data);
+                        else{
+                            if(task.failed()!=null)end(caller,current);
+                            reply.onError(new AppFunctionException(cancel.isCanceled()?ERROR_CANCELLED:ERROR_DENIED,error));
+                        }
+                    });
+                    return;
+                }
                 if(tap){
                     dispatchPending=true;
                     java.util.function.BooleanSupplier valid=()->!cancel.isCanceled()&&a==visible&&generation==epoch
@@ -319,6 +336,7 @@ public final class StudioFunctions extends AppFunctionService {
                 (call.action().has("text")?"\n"+call.action().optString("text"):"");
             if(launch&&!once)detail+="\n自动审批下，此前台授权包括本工程之后的新改动。";
             if(once&&warning!=null)detail+="\n\n"+warning;
+            if(operation.equals("git_commit")&&prior!=null)detail+=prior.git.selectionNotice();
             if(once&&launch)detail+="\n仅执行本次已核对的版本。";
             if(!once)detail+="\n\n本次前台期间，该调用方可在当前工程重复使用 "+scope.function().substring(PREFIX.length())+
                 "。切换工程、离开前台或更改审批后失效。"+(a.approvalMode()==Approval.MANUAL?"高风险操作将再询问。":"");
@@ -334,7 +352,7 @@ public final class StudioFunctions extends AppFunctionService {
             }
             // Retain only a weak reference to the target window across user confirmation.
             var previous=new java.lang.ref.WeakReference<View>(ui||tap?a.controls.focusedWindow():null);
-            AlertDialog dialog=builder.setNegativeButton("拒绝",(d,i)->d.cancel())
+            AlertDialog dialog=StudioUi.privateDialog(builder.setNegativeButton("拒绝",(d,i)->d.cancel())
                 .setPositiveButton(once?"允许一次":"允许本次前台",(d,i)->{
                     if(pending!=d)return;
                     if(a.controls.clicking()){d.cancel();return;}
@@ -357,7 +375,7 @@ public final class StudioFunctions extends AppFunctionService {
                     if(pending!=d)return;
                     pending=null;
                     reply.onError(new AppFunctionException(cancel.isCanceled()?ERROR_CANCELLED:ERROR_DENIED,"已取消"));
-                }).create();
+                }));
             pending=dialog;
             Runnable timeout=dialog::cancel;
             dialog.setOnDismissListener(d->{main.removeCallbacks(timeout);cancel.setOnCancelListener(null);});

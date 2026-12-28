@@ -7,7 +7,6 @@ import android.text.style.ForegroundColorSpan;
 import android.view.*;
 import android.widget.*;
 import java.io.*;
-import java.nio.file.Files;
 import java.text.DateFormat;
 import java.util.*;
 import java.util.concurrent.*;
@@ -148,9 +147,7 @@ final class GitPanel {
         query(repo->repo.status(snapshot),this::dashboard);
     }
     private void publish(Project p)throws IOException{
-        File target=GitStore.directory(a,p.key());
-        if(target.exists())throw new IOException(s(R.string.ui_project_name_already_in_use));
-        Files.move(pending.toPath(),target.toPath());
+        GitStore.publish(a,p.key(),pending);
         pending=null;
     }
     private TextView note(String text,int color){
@@ -193,6 +190,7 @@ final class GitPanel {
                 remote(new Operation[]{Operation.PULL,Operation.PUSH,Operation.CLONE}[i])));
         });
         header.addView(nav,ui.params(ui.match,44));
+        header.addView(ui.action(s(R.string.git_identity),LILAC,"",v->{if(valid())identity();}),ui.params(ui.match,40));
         if(state.other()>0)header.addView(note(s(R.string.git_other,state.other()),MUTED));
         List<Change> changes=status.changes();
         header.addView(note(changes.isEmpty()?s(R.string.git_clean):s(R.string.git_changes,changes.size()),INK));
@@ -318,6 +316,17 @@ final class GitPanel {
             shown.dismiss();
         }));
     }
+    private void identity(){
+        var box=section();
+        var author=field(box,R.string.git_author,state.author());
+        var email=field(box,R.string.git_email,state.email());
+        form(R.string.git_identity,box,R.string.ui_save,()->{
+            String name=author.getText().toString().strip(),address=email.getText().toString().strip();
+            GitStore.checkAuthor(a,name,address);
+            Project snapshot=draft.copy();
+            query(repo->{repo.identity(name,address);return repo.status(snapshot);},this::dashboard);
+        },true);
+    }
     private void commit(Set<String> selected,String initial){
         var box=section();
         box.addView(note(s(R.string.git_selection,selected.size(),state.head().branch()),MUTED));
@@ -337,7 +346,7 @@ final class GitPanel {
             query(repo->repo.commit(snapshot,expected,selected,subject,name,address),id->{
                 completed(s(R.string.git_committed,shortId(id)));
             });
-        },false);
+        },true);
     }
     private boolean clean(){
         if(state.canCheckout()&&!a.unsaved())return true;
@@ -448,11 +457,7 @@ final class GitPanel {
         for(String arg:args){
             if(arg.startsWith("-"))throw new IllegalArgumentException();
             String path=terminal.path(arg);
-            boolean found=false;
-            for(Change c:state.changes())if(path.isEmpty()||c.path().equals(path)||c.path().startsWith(path+"/")){
-                result.add(c.path());found=true;
-            }
-            if(!found)throw new IllegalArgumentException();
+            result.addAll(GitStore.paths(state,path));
         }
         return result;
     }

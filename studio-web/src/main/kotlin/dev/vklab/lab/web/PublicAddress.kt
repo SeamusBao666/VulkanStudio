@@ -46,10 +46,18 @@ object PublicAddress {
         return url.newBuilder().scheme("https").port(443).build()
     }
 
+    // Reject addresses, account labels and opaque identifiers both before
+    // suggesting terms and before transmitting a user-reviewed search.
+    private val searchText = Regex("""[\p{L}0-9 ._+#-]+""")
+    private val address = Regex("""(?i)(?:\.\.|\.(?=\p{L})|\d+\s*\.\s*\d+\s*\.\s*\d+\s*\.|\d{7}|0x[\da-f]{6})""")
+    private val identifier = Regex("""(?:[a-zA-Z0-9_-]{32}|[a-zA-Z0-9_-]{16,}\d[a-zA-Z0-9_-]{4,}|[a-z]+[A-Z][a-z]+[A-Z][a-z]+|[a-zA-Z]{7,}\d{3,})""")
+    private val privateQuery = Regex("""(?i)(?:#(?:include|define)|(?:api|access)[ -]+key|account|username|private|(?:^| )(?:user|email|login|localhost|passphrase|cookie|ssh|sk|key)(?:[ ._-]|$)|账号|帐号|用户名|密码|口令|密钥|令牌|私钥|凭据|验证码|内网|私有|邮箱|手机号)""")
     @JvmStatic fun publicQuery(input: String): Boolean =
         input.length in 2..120 && input == input.trim() &&
-            input.matches(Regex("""[\p{L}\p{N} ._+#-]+""")) &&
-            !secret.containsMatchIn(input) && !keyMaterial.containsMatchIn(input) && !Regex("""[a-zA-Z0-9_-]{40}""").containsMatchIn(input)
+            input.matches(searchText) && input.any { it.isLetter() } &&
+            !address.containsMatchIn(input) && !identifier.containsMatchIn(input) &&
+            !privateQuery.containsMatchIn(input) &&
+            !secret.containsMatchIn(input) && !keyMaterial.containsMatchIn(input)
 }
 
 /** This resolver supplies the actual socket candidates. No validation-only DNS lookup.

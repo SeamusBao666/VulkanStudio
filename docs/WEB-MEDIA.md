@@ -10,7 +10,7 @@
 2. **图片**　`只看这张图 https://docs.vulkan.org/guide/latest/_images/queues_cmd_draw.png ，说明命令和队列的关系。不能看图请直说。` 首次只同意打开，看到 500 × 270 的预览后再选「附预览」「仅文字」或取消。支持视觉的连接才显示「附预览」。
 3. **PDF**　`读 https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf 第一页，列出实际文字和页数。` 正常提取时应见 `Dummy PDF file`。可在预览里核实文字。没有文字层时，可选发本页预览给支持图像的模型。
 4. **短片**　`我有权使用 MDN 的公开样片。只取 https://developer.mozilla.org/shared-assets/videos/flower.mp4 的三个画面，按时间说变化，不传视频文件。` 核对从花苞到开放的三幅画面，再选「附预览」。来自 [MDN 视频示例](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/video)。有公开 WebVTT 或简介时可先让 Agent 只读文字。
-5. **搜索**　`搜索 Vulkan synchronization examples docs.vulkan.org ，打开 Khronos 的说明，给出使用的同步扩展和可点出处。` 本人核对检索词，选「搜索并读原文」。只选「仅搜索」就只给摘要。Exa 托管 MCP 是[限额试用](https://exa.ai/docs/get-started/exa-mcp)。遇到限流可直接贴文档链接，无需手动填搜索密钥。
+5. **搜索**　`搜索 Khronos Vulkan synchronization examples ，打开 Khronos 的说明，给出使用的同步扩展和可点出处。` 本人核对检索词，选「搜索并读原文」。只选「仅搜索」就只给摘要。Exa 托管 MCP 是[限额试用](https://exa.ai/docs/get-started/exa-mcp)。遇到限流可直接贴文档链接，无需手动填搜索密钥。
 
 查阅网页不会自动打开其中的嵌入内容。需要某张图、某份 PDF 或某段视频时，由本人把安全直链贴入当前消息。网址或检索词会随任务交给所选模型。网站仅接收直接请求和常规连接信息，搜索服务仅接收确认过的公开词、固定的检索参数和连接信息。不要在 URL、输入框或批准框填私有内容。应用只提供本地回执的可点击链接，打开时由本人转到外部浏览器。模型写出的链接需另行核对。
 

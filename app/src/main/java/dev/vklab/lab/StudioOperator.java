@@ -91,6 +91,7 @@ final class StudioOperator {
     }
     void beforeProjectLoad(){
         a.libraries.picker.clear();
+        if(current!=null)current.actions.git.clear();
         revokeWeb();
         devices.stop();
         cancelSdkReads("工程已重新加载");
@@ -761,7 +762,7 @@ final class StudioOperator {
             String input=a.standardInput(),tab=a.activePath();
             int fps=a.ratePreference(),epoch=assistant.grantEpoch();
             progress("等待你确认");
-            confirmation=new android.app.AlertDialog.Builder(a).setTitle("确认 Agent 操作")
+            confirmation=StudioUi.privateDialog(new android.app.AlertDialog.Builder(a).setTitle("确认 Agent 操作")
                 .setMessage(warning)
                 .setPositiveButton("确认操作",(d,i)->{
                     if(confirmation!=d||a.controls.clicking()||!valid())return;
@@ -780,7 +781,8 @@ final class StudioOperator {
                         main.postDelayed(approved,this,100);
                     }else approved.run();
                 }).setNegativeButton("取消操作",(d,i)->decline())
-                .setOnCancelListener(d->decline()).show();
+                .setOnCancelListener(d->decline()));
+            confirmation.show();
             confirmation.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
         }
         void decline(){if(current==this)finish("你取消了操作，保留此前的进度",false);}
@@ -790,6 +792,20 @@ final class StudioOperator {
             if(ui.commandsVisible()){finish("用户正在使用工程命令行，未执行后续操作。",false,false);return;}
             String op=c.optString("action"),path=c.optString("path");
             try{
+                if(op.startsWith("git_")){
+                    int batch=revision,epoch=assistant.grantEpoch();
+                    var ticket=reply;
+                    actions.git.submit(a,actions.edits,c,()->valid()&&reply==ticket&&batch==revision&&sent==revision
+                        &&epoch==assistant.grantEpoch()&&!ui.commandsVisible(),(result,error)->{
+                        if(current!=this||reply!=ticket)return;
+                        if(error!=null){failed(op,error);return;}
+                        loadedDuringCommand=false;
+                        if(!a.unchanged(expected))actions.changed=true;
+                        try{recordResult(c,path,op,result);}
+                        catch(Exception e){failed(op,"请重新核对 Git 状态");}
+                    });
+                    return;
+                }
                 if(c.has("then")&&(modelTask==null||!hasRuns()))throw new IOException("无法同时试跑");
                 switch(op){
                     case "ask_user" -> {
@@ -902,7 +918,12 @@ final class StudioOperator {
                     epoch==assistant.grantEpoch()&&a.projectName().equals(expected.name),(result,media)->advance(()->{
                 if(reply!=pending)return;
                 if(batch!=revision||epoch!=assistant.grantEpoch()){failed(op,"revoked");return;}
-                if(result.has("error"))assistant.codex.step(a.getString(R.string.web_unavailable,WebResearch.explain(a,result.optString("error"))));
+                if(result.has("error")){
+                    String error=result.optString("error");
+                    String reason=op.equals("web_search")&&error.equals("rate_limited")?
+                        a.getString(R.string.web_rate_limit):WebResearch.explain(a,error);
+                    assistant.codex.step(a.getString(R.string.web_unavailable,reason));
+                }
                 else if("empty".equals(result.optString("status")))assistant.codex.step(a.getString(R.string.web_empty));
                 else assistant.codex.step(label(op)+" · "+clip(result.optString("title",result.optString("query")),100));
                 if(media==null){deliver(op,result,null);return;}
@@ -992,7 +1013,7 @@ final class StudioOperator {
                 Set.of("new","sample","open","restore","discard").contains(op);
             Project next=a.current().copy();
             if(switched){
-                actions.edits.clear();budget.changed();changes.clear();initialFrame=null;
+                actions.edits.clear();actions.git.clear();budget.changed();changes.clear();initialFrame=null;
             }else if(!a.unchanged(expected)){
                 initialFrame=null;
                 changes.record(expected,next);

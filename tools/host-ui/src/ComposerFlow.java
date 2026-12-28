@@ -538,13 +538,16 @@ public class ComposerFlow {
         List<String> reads=new CopyOnWriteArrayList<>();
         a.webClient=PublicReads.offline(chain->{reads.add("unexpected");throw new IOException();});
         script.add(turn("web_search","asked",obj("query","PrivateProjectIdentifier")));
-        script.add(turn("web_search","again",obj("query","Vulkan")));
+        String terms="C++ polygon triangulation library";
+        script.add(turn("web_search","suggested",obj("query",terms)));
+        script.add(turn("web_search","again",obj("query",terms)));
         script.add(done());
-        enter("查找 Vulkan");click("send");
+        enter("帮我找一个用于多边形三角剖分的C++库并集成");click("send");
         waitFor("public terms review",()->webDialog()!=null);
         View v=webDialog().getWindow().getDecorView();
         var words=PublicReads.find(v,EditText.class);
-        assertNotNull(words);assertEquals("",words.getText().toString());
+        assertNotNull(words);assertEquals(terms,words.getText().toString());
+        assertTrue(inputAt(1).contains("unsafe_query"));
         assertFalse(text(v,"PrivateProjectIdentifier"));
         words.setText("sk-abcdefghijklmnop");
         webChoice(AlertDialog.BUTTON_POSITIVE);
@@ -552,7 +555,7 @@ public class ComposerFlow {
         webChoice(AlertDialog.BUTTON_NEGATIVE);
         waitFor("rejection is sticky",()->!a.operator.active());
         assertTrue(reads.isEmpty());
-        assertTrue(inputAt(2).contains("denied"));
+        assertTrue(inputAt(3).contains("denied"));
     }
     @Test public void webSearchOnlyNeverContactsTheResult()throws Exception{
         mode(Approval.AUTO);

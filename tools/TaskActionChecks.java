@@ -187,6 +187,7 @@ public final class TaskActionChecks {
                 }
                 else if(name.equals("state")&&!reads.busy())reply.json(obj("source","task-fixture"));
                 else if(name.equals("git_status")&&!reads.busy())reply.json(obj("initialized",false));
+                else if(name.equals("git_init")&&!reads.busy())reply.json(obj("initialized",true,"branch","fixture-main"));
                 else if(!reads.busy()&&"main.cpp".equals(command.optString("path"))&&name.equals("edit")){
                     draft.set(Project.replaceUnique("main.cpp",draft.get(),command.getString("old"),command.getString("text")));
                     reply.json(obj("changed",true));
