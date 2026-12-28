@@ -82,8 +82,7 @@ internal object ExaSearch {
                             "query" to query, "numResults" to HITS,
                             "objective" to "Find primary technical documentation and original source repositories."
                         ))
-                        if (result.isError == true) throw WebFailure("search_error")
-                        parse(result.content.filterIsInstance<TextContent>().map { it.text })
+                        parse(result.content.filterIsInstance<TextContent>().map { it.text }, result.isError == true)
                     } finally {
                         client.close()
                     }
@@ -110,7 +109,13 @@ internal object ExaSearch {
 
     // Exa's hosted service currently emits text blocks. Never treat a URL in a
     // highlight as another result, or turn a provider format change into an answer.
-    internal fun parse(blocks: List<String>): List<Source> {
+    internal fun parse(blocks: List<String>, isError: Boolean = false): List<Source> {
+        // The public endpoint can signal a trial limit inside a successful HTTP
+        // response. Do not forward the server's account or API key instructions.
+        if (isError) {
+            val limited = blocks.any { it.contains("rate limit", ignoreCase = true) }
+            throw WebFailure(if (limited) "rate_limited" else "search_error")
+        }
         val results = linkedMapOf<String, Source>()
         var unknown = false
         for (raw in blocks) {

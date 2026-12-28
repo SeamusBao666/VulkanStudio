@@ -1148,6 +1148,7 @@
     <string name="lib_limits">最多 32 个文件，每个 512 KiB，总计 2 MiB，ZIP 最大 3 MiB</string>
     <string name="lib_missing">请附源码或头文件以及 LICENSE 许可文件</string>
     <string name="web_rate_limit">Exa 试用暂时限流，请稍后重试或直接提供网址</string>
+    <string name="web_search_error">Exa 未返回可用结果，请稍后重试或直接提供公开网址</string>
     <string name="web_network">连接失败，请检查网络或稍后重试</string>
     <string name="web_restricted">该页需要登录、浏览器验证或脚本，请提供可公开读取的页面</string>
 

@@ -400,6 +400,10 @@ class AgentTests(unittest.TestCase):
                 (root / fname).write_bytes(text.encode())
             self.assertEqual(agent.load_project(root, name=CONSOLE["name"]), CONSOLE)
             self.assertEqual(set(agent.load_project(root/"main.cpp")["files"]), {"main.cpp"})
+            extra = {"area.c", "detail.hxx", "data.inc", "code.inl", "templates.tpp"}
+            for path in extra:
+                (root / path).write_bytes(b"/* test */")
+            self.assertEqual(set(agent.load_project(root)["files"]), set(CONSOLE["files"]) | extra)
             descriptor = root / "studio.json"
             descriptor.write_bytes(agent.encode(GAME))
             self.assertEqual(agent.load_project(root), GAME)

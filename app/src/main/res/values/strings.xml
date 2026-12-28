@@ -1152,6 +1152,7 @@
     <string name="lib_limits">Limit of 32 files, 512 KiB each, 2 MiB total. ZIP up to 3 MiB.</string>
     <string name="lib_missing">Include source or headers and a LICENSE file.</string>
     <string name="web_rate_limit">Exa trial rate limit. Try later or provide the URL directly.</string>
+    <string name="web_search_error">Exa could not return usable results. Try later or provide a public URL.</string>
     <string name="web_network">Connection failed. Check your network or try again later.</string>
     <string name="web_restricted">Page needs sign-in, browser verification or JavaScript. Choose a publicly readable page.</string>
 

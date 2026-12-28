@@ -41,7 +41,8 @@ ADB_PACKAGES = ("dev.vklab.lab", "dev.vklab.lab.koog", "dev.vklab.lab.spatial", 
 ENVIRONMENT = "Android 空白 C++17、C17、源码库、Vulkan、OpenXR、PICO Spatial 可按需组合。SDK 头文件 studio_input.hpp window_info() poll_motion() viewport，studio_window.hpp。TinyGLTF<tiny_gltf_v3.h> glTF/GLB。studio_files.hpp open_fd，文件输入输出，手动授权 pick_file 另存 save_file。AI 运行 input 为空。MediaMuxer。studio_permissions.hpp 仅手动申请。编译先保存。apk-manifest.json 仅导出，手动签名预览。"
 MAX_INPUT, MAX_OUTPUT = 2 << 20, 16 << 20
 MAX_CODE, MAX_SHADER, MAX_FILES = 256 << 10, 16 << 10, 32
-CODE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*[.](?:cpp|cc|cxx|hpp|hh|h)")
+CODE_SUFFIXES = (".c", ".cpp", ".cc", ".cxx", ".hpp", ".hh", ".h", ".hxx", ".inc", ".inl", ".tpp")
+CODE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*(?:" + "|".join(map(re.escape, CODE_SUFFIXES)) + ")")
 SHADERS = ("main.vert", "main.frag")
 DEVICE_SHADERS = ("triangle.vert", "triangle.frag")
 DEVICE_FILES = {"device.hpp", *DEVICE_SHADERS}
@@ -617,7 +618,7 @@ def tool(name, catalog=None):
             "files": {
                 "type": "object", "maxProperties": MAX_FILES,
                 "anyOf": [{"required": ["main.cpp"]}, {"required": ["device.hpp"]}],
-                "description": ("文件名到 UTF-8 源码的映射。console 和 game 必填 main.cpp，可附 .cpp/.cc/.cxx/.h/.hh/.hpp，"
+                "description": ("文件名到 UTF-8 源码的映射。console 和 game 必填 main.cpp，可附 " + "/".join(CODE_SUFFIXES) + "，"
                                 "不含子目录或 studio.hpp，总计 256 KiB。game 可选 main.vert 和 main.frag。"
                                 "device 仅允许 device.hpp 和可选的 triangle.vert、triangle.frag。着色器每份 16 KiB。"),
                 "properties": {"main.cpp": {"type": "string"}, "device.hpp": {"type": "string"}},
@@ -874,7 +875,7 @@ def load_project(path, mode=None, name=None):
         for child in path.iterdir():
             if mode == "device" and child.name not in DEVICE_FILES:
                 continue
-            if child.suffix not in (".cpp", ".cc", ".cxx", ".hpp", ".hh", ".h", ".vert", ".frag"):
+            if child.suffix not in CODE_SUFFIXES + (".vert", ".frag"):
                 continue
             if len(files) >= MAX_FILES:
                 raise ValueError("工程最多包含 32 个文件")

@@ -134,6 +134,17 @@ android {
     // Optional generated test-only media. These are never part of the application APK.
     if (project.hasProperty('studioMediaFixtures'))
         sourceSets.androidTest.assets.srcDir(rootProject.file(project.property('studioMediaFixtures')))
+    if (project.hasProperty('studioLocalLibraries')) {
+        def fixtures = tasks.register('prepareLibraryFixtures', Sync) {
+            from(rootProject.file('samples')) { include 'libraries/*.cpp', 'libraries/*.c', 'research/*' }
+            from(rootProject.file(project.property('studioLocalLibraries'))) {
+                include 'earcut-2.2.4.zip', 'tinyxml2-11.0.0.zip'
+            }
+            into layout.buildDirectory.dir('generated/libraryFixtures')
+        }
+        sourceSets.androidTest.assets.srcDir(layout.buildDirectory.dir('generated/libraryFixtures'))
+        tasks.named('preBuild').configure { dependsOn fixtures }
+    }
 }
 
 // Only the separate preview package advances. Keep all normal versions unchanged.

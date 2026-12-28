@@ -159,7 +159,7 @@ final class WebResearch implements AutoCloseable {
     }
     private boolean allowed(){
         if(completion==null)return false;
-        if(a.controls.clicking()||!a.foreground()||!valid.getAsBoolean()){
+        if(a.controls.clicking()||!a.foreground()||a.gitVisible()||!valid.getAsBoolean()){
             error("revoked");return false;
         }
         return true;
@@ -388,6 +388,7 @@ final class WebResearch implements AutoCloseable {
     static String explain(StudioActivity a,String reason){
         return switch(reason){
             case "rate_limited"->a.getString(R.string.web_rate_limit);
+            case "search_error","search_format"->a.getString(R.string.web_search_error);
             case "dns","network","timeout"->a.getString(R.string.web_network);
             case "dynamic_or_restricted","login_required"->a.getString(R.string.web_restricted);
             case "invalid_media","unsupported_type"->a.getString(R.string.web_media_error);

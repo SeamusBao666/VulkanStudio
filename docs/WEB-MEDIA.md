@@ -99,3 +99,19 @@ python3 tools/web-fixtures/verify_vulkan.py "$WORK/Aperture-offline.zip" \
 ~~~
 
 `-PstudioMediaFixtures` 仅将测试输入放在测试 APK。`StudioAiChecks` 的 `exercise=web-media` 可在独立测试设备核对真实绑定、FD 读取、PDF 页码、视频采样与静音片段。发布给体验者的并装包不含这些测试文件。验收包中的记录标明实际执行过的检查，编出测试 APK 不算跑过设备测试。
+
+### 在专用 Android 16 模拟器复测
+
+普通调试包和测试包使用同一工作树构建。为测试 APK 指定 `-PstudioMediaFixtures=<媒体目录>` 和 `-PstudioLocalLibraries=<源码库目录>`。前者包含上面生成的素材，后者包含 `earcut-2.2.4.zip` 和 `tinyxml2-11.0.0.zip`。两个源码包的清单必须与应用内固定版本一致。只使用空白、未登录的测试 AVD，先核对 `adb -s "$SERIAL" emu avd name`。
+
+在安装两个包后运行 `adb -s "$SERIAL" shell am instrument -w -e exercise "$CASE" dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks`。每次只选择一项，核对 PASS 和 `INSTRUMENTATION_CODE: -1`。
+
+| CASE | 验证内容 |
+| --- | --- |
+| `web-media` | 离线核对系统解码、页码、三帧及静音片段 |
+| `git-boundaries` | 核对未配对 MCP、App Functions 取消、检索词审阅与撤权、Git 面板打开时中止源码库导入。全程保留手动审批 |
+| `runtime-web-libraries` | 断网后分别从 ZIP 组装库，拒绝冲突和错误哈希。普通工程经本地 Git、工程 ZIP 回读后运行 C17 和 C++17，核对面积 140 及 Vulkan 输出 PNG 的全部像素 |
+| `web-live` | 仅在允许联网时执行。直读 Khronos 文档和图片、W3C PDF、MDN 公开视频，核对三帧差异与两个库的固定源文件和许可哈希 |
+| `web-search` | 另行使用 Exa 免费额度检索 Vulkan 同步并读取 Khronos 命中。遇到限流应记录为未通过，即使直接读取已成功 |
+
+以上测试不使用模型账号，也不替用户操作审批。Git、本机文件选择器、外部调用者和真实模型的验证范围分别记录。

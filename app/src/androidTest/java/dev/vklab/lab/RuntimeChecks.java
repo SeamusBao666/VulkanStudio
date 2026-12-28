@@ -62,6 +62,7 @@ final class RuntimeChecks {
             }
             if(mode.equals("runtime-reuse")){reuse();return;}
             if(mode.equals("runtime-library")){new LibraryChecks(this).run();return;}
+            if(mode.equals("runtime-web-libraries")){WebProjectChecks.offline(this);return;}
             if(mode.equals("runtime-permissions")){
                 String source="""
                     #include <studio_files.hpp>
@@ -549,13 +550,16 @@ final class RuntimeChecks {
         else check(result.getInt("exitCode")==0&&log.contains("reuse-check "+line)&&log.contains("isolated uid="),log);
     }
     private void checkExecution(Project p,boolean grant,int exit)throws Exception{
+        checkExecution(p,grant,exit,"");
+    }
+    void checkExecution(Project p,boolean grant,int exit,String input)throws Exception{
         var results=new ArrayBlockingQueue<JSONObject>(1);
         p.check();
         test.runOnMainSync(()->{
             a.clearLog();
             ui.showProject(p,0);
             if(p.graphics())ui.setCollapsed(false);
-            runner.start(p,"",grant,results::offer);
+            runner.start(p,input,grant,results::offer);
         });
         test.awaitUi(()->!runner.active(),"runtime");
         String log=ui.console.getText().toString();

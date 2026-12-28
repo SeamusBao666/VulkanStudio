@@ -1,6 +1,6 @@
 # Vulkan Studio Web 62 试用指南
 
-本地实验分支 `feature/web-research`。安装后打开 **Vulkan Studio Web 62**。包名 `dev.vklab.lab.web.media`，版本 `0.18.0-preview-web.2`、版本码 62。Android 14 起，支持 `arm64-v8a` 和 `x86_64`。独立签名、独立存档，可与正式版、Agent 5 和 Web 61 并装。先用一次性工程试验，运行和导出会保存整份工程，包括对同名存档的更新。
+使用 `-PwebPreview` 构建后打开 **Vulkan Studio Web 62**。包名 `dev.vklab.lab.web.media`，版本 `0.18.0-preview-web.2`、版本码 62。Android 14 起，支持 `arm64-v8a` 和 `x86_64`。可与正式版、Agent 5 和 Web 61 并装，工程和账号各自独立。同名 Web 62 的签名可能不同，请先导出需要保留的工程。先用一次性工程试验，运行和导出会保存整份工程，包括对同名存档的更新。
 
 | 要做的事 | 从哪里开始 | 网络和账号 |
 | --- | --- | --- |

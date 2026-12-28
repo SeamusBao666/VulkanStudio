@@ -375,6 +375,8 @@ public final class StudioActivity extends Activity {
     boolean gitVisible(){return git!=null&&git.active();}
     void git(){
         if(gitVisible())return;
+        // A pending download must not open a review over private Git controls.
+        operator.revokeWeb();
         controls.clear();
         git.show();
     }

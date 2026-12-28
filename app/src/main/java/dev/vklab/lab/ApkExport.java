@@ -27,7 +27,8 @@ final class ApkExport {
             if(!id.matches("[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+")||id.length()>127
                     ||id.equals("dev.vklab.lab")||id.equals("dev.vklab.lab.spatial")||id.equals("dev.vklab.lab.koog")
                     ||id.equals("dev.vklab.lab.koog.protest")||id.equals("dev.vklab.lab.agent.preview")
-                    ||id.equals("dev.vklab.lab.web.preview")||id.equals(BuildConfig.APPLICATION_ID))
+                    ||id.equals("dev.vklab.lab.web.preview")||id.equals("dev.vklab.lab.web.media")
+                    ||id.equals(BuildConfig.APPLICATION_ID))
                 throw new IllegalArgumentException("applicationId");
             if(label.isBlank()||label.length()>80||version.isBlank()||version.length()>64||
                     (label+version).matches("(?s).*[\\p{Cntrl}].*")||code<1||code>2100000000)

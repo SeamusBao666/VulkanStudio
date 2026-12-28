@@ -47,6 +47,9 @@ def check_url(url, confirm=None):
             '[analytics]\nenabled = false\n[feedback]\nenabled = false\n', encoding="utf-8")
         env = {"HOME": work, "CODEX_HOME": str(home), "PATH": os.environ["PATH"], "LANG": "C.UTF-8",
                "TMPDIR": work, "XDG_RUNTIME_DIR": work}
+        if os.name == "nt":
+            # SQLite needs a writable temp directory for app-server's initial migration.
+            env.update(SystemRoot=os.environ["SystemRoot"], USERPROFILE=work, TEMP=work, TMP=work)
         with process(["codex", "app-server", "--stdio"], cwd=work, env=env, stderr=subprocess.DEVNULL) as client:
             incoming = queue.Queue()
             def read():
@@ -102,7 +105,8 @@ def check_url(url, confirm=None):
 
             actions = call("inspect", topic="actions")["actions"]
             schema = call("inspect", topic="schema", action="sdk_read")
-            if ({"frame", "undo", "recall", "ask_user"}.intersection(actions) or "path" not in schema["required"]
+            if ({"frame", "undo", "recall", "ask_user", "web_search", "web_fetch", "library_import"}.intersection(actions)
+                    or "path" not in schema["required"]
                     or "undo" in tools):
                 raise AssertionError("Wrong scope")
             if set(tools) != set(actions) | {"pairing", "inspect", "operate", "screenshot", "stop_run"}:

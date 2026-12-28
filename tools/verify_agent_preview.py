@@ -4,6 +4,7 @@ from pathlib import Path
 import os
 import re
 import subprocess
+import tempfile
 from zipfile import ZipFile
 
 from verify_play import ABIS, check_elf, require
@@ -19,7 +20,8 @@ DRIVER = "dev.vklab.lab.agent.KoogDriver"
 
 
 def identity(tools, apk):
-    report = subprocess.check_output([tools / "apksigner", "verify", "--verbose", "--print-certs", apk], text=True)
+    signer = ["java", "-jar", tools / "lib/apksigner.jar"] if os.name == "nt" else [tools / "apksigner"]
+    report = subprocess.check_output([*signer, "verify", "--verbose", "--print-certs", apk], text=True)
     certificates = re.findall(r"^Signer #\d+ certificate SHA-256 digest: ([0-9a-f]{64})$", report, re.M)
     require(len(certificates) == 1, "Expected one verified signer")
     badging = subprocess.check_output([tools / "aapt", "dump", "badging", apk], text=True)
@@ -70,11 +72,24 @@ def check_classes(tools, apk, package):
                          "Ldev/vklab/lab/WebResearch;", "Ldev/vklab/lab/SourceLibrary;", "Ldev/vklab/lab/LibraryPanel;",
                          "Ldev/vklab/lab/WebPreviewService;", "Ldev/vklab/lab/WebPreviewService$Frames;",
                          "Ldev/vklab/lab/WebVideo;", "Ldev/vklab/lab/web/DocumentReader;",
-                         "Lio/modelcontextprotocol/kotlin/sdk/client/Client;", "Lorg/jsoup/Jsoup;"})
+                         "Lio/modelcontextprotocol/kotlin/sdk/client/Client;", "Lorg/jsoup/Jsoup;",
+                         "Ldev/vklab/lab/GitStore;", "Lorg/eclipse/jgit/lib/Repository;"})
     fields = {}
+    # Windows build-tools 36 dexdump cannot mmap compressed entries inside
+    # an APK. Check each DEX in the signed archive as an ordinary file.
+    with tempfile.TemporaryDirectory() as work, ZipFile(apk) as archive:
+        files = [archive.extract(entry, work) for entry in archive.infolist()
+                 if re.fullmatch(r"classes[0-9]*\.dex", entry.filename)]
+        require(files and len(set(files)) == len(files), "Missing or duplicate DEX")
+        inspect_dex(tools, files, fields, expected)
+    require("AGENT_PILOT" not in fields and fields.get("APPLICATION_ID") == f'"{package}"'
+            and fields.get("PLAY") == fields.get("DEBUG") == "false", "Incorrect Agent flags")
+
+
+def inspect_dex(tools, files, fields, expected):
     config = False
     key = ""
-    with subprocess.Popen([tools / "dexdump", apk], stdout=subprocess.PIPE, text=True, errors="replace") as dex:
+    with subprocess.Popen([tools / "dexdump", *files], stdout=subprocess.PIPE, text=True, errors="replace") as dex:
         for line in dex.stdout:
             line = line.lstrip()
             if line.startswith("Class descriptor"):
@@ -85,15 +100,14 @@ def check_classes(tools, apk, package):
                                              "Ldev/vklab/lab/pilot/", "Ldev/vklab/lab/StudioOperator$ChatPlanner"))
                         and name not in {"Ldev/vklab/lab/TaskMcp;", "Ldev/vklab/lab/OperatorContext;"} and
                         not name.endswith(("/FixtureApi;", "/TaskProbe;", "/StudioAiChecks;", "/ProviderContract;", "/PublicReads;", "/LibraryChecks;", "/ComposerFlow;",
-                                               "/HostMedia;", "/WebMediaChecks;")),
+                                               "/HostMedia;", "/WebMediaChecks;", "/WebProjectChecks;")),
                         "Test or obsolete implementation in APK")
             elif config and line.startswith("name "):
                 key = line.split("'")[1]
             elif config and line.startswith("value "):
                 fields[key] = line.partition(":")[2].strip()
-        require(dex.wait() == 0 and not expected, f"Missing production classes {sorted(expected)}")
-    require("AGENT_PILOT" not in fields and fields.get("APPLICATION_ID") == f'"{package}"'
-            and fields.get("PLAY") == fields.get("DEBUG") == "false", "Incorrect Agent flags")
+        require(dex.wait() == 0, "dexdump failed")
+        require(not expected, f"Missing production classes {sorted(expected)}")
 
 
 def check(tools, apk, previous, alongside=None, web=False):

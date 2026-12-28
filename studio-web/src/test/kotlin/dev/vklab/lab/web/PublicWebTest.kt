@@ -284,6 +284,15 @@ class PublicWebTest {
         result.get(5, TimeUnit.SECONDS)
     }
 
+    @Test fun mcpToolErrorsCannotBecomeSourcesOrExposeProviderInstructions() {
+        val block = "Title: Rate limits\nURL: $url\nPublished: N/A\nAuthor: N/A\nHighlights:\nAPI key instructions"
+        assertEquals(url, ExaSearch.parse(listOf(block)).single().url)
+        val limited = fails("rate_limited") { ExaSearch.parse(listOf(block), isError = true) }
+        assertEquals("rate_limited", limited.message)
+        assertEquals(0, limited.status) // No invented HTTP 429.
+        fails("search_error") { ExaSearch.parse(listOf("Provider details"), isError = true) }
+    }
+
     @Test fun parsesOnlySearchHeadersAndRefusesUnknownShapes() {
         val one = "Title: Vulkan\nURL: $url\nPublished: N/A\nAuthor: N/A\nHighlights:\nExample\nURL: https://wrong.org"
         val two = "Title: Private\nURL: https://127.0.0.1/\nPublished: N/A\nAuthor: N/A\nHighlights:\nPrivate"
