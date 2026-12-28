@@ -372,8 +372,7 @@ final class Assistant {
                 session.project=a.current().key();ui.indicator.setText(session.route!=null?R.string.mcp_status:R.string.wifi_status);codex.refreshAccess();a.hint(a.getString(R.string.ui_read_access_granted_authorize_control_separately));
             }
         });
-        pairing=dialog.create();
-        pairing.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        pairing=StudioUi.privateDialog(dialog);
         pairing.show();
         if(confirm)pairing.getWindow().getDecorView().post(this::windowFocused);
     }
@@ -407,10 +406,9 @@ final class Assistant {
             if(!execute)agentOptions();
             codex.refreshAccess();
         };
-        pairing=new AlertDialog.Builder(a).setTitle(session.route.title+a.getString(R.string.ui_verify_connection))
+        pairing=StudioUi.privateDialog(new AlertDialog.Builder(a).setTitle(session.route.title+a.getString(R.string.ui_verify_connection))
             .setView(scroll).setNeutralButton(a.getString(R.string.ui_disconnect),(d,i)->{if(pairing==d)close();})
-            .setNegativeButton(a.getString(R.string.ui_read_only_action),accept).setPositiveButton(a.getString(R.string.ui_read_and_control),accept).create();
-        pairing.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+            .setNegativeButton(a.getString(R.string.ui_read_only_action),accept).setPositiveButton(a.getString(R.string.ui_read_and_control),accept));
         pairing.show();
         for(int id:new int[]{AlertDialog.BUTTON_NEGATIVE,AlertDialog.BUTTON_POSITIVE})
             pairing.getButton(id).setFilterTouchesWhenObscured(true);

@@ -14,6 +14,14 @@ import android.text.style.ImageSpan;
 import java.util.*;
 
 final class StudioUi {
+    // Protect only the window carrying secrets or a private grant, before its first frame.
+    // The editor, Agent feed and render surfaces never inherit a dialog's window flags.
+    static AlertDialog privateDialog(AlertDialog.Builder builder){
+        AlertDialog dialog=builder.create();
+        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        dialog.getWindow().getDecorView().setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
+        return dialog;
+    }
     static final int BG=0xff0d111a,PANEL=0xff181f2c,INK=0xffedf3ff,MUTED=0xffa3b1c6,
         LINE=0xff2a3344,MINT=0xff70e5ca,LILAC=0xffadbdff,RED=0xffff9696;
     private static final int PHONE_BAR=42, PROJECT_ROW=38, PHONE_NAV=48;
@@ -28,6 +36,8 @@ final class StudioUi {
     final FileDiff diff;
     final TextView result,run,stop,bridge,indicator,device,exit,expand,console,heading,activeTab,title;
     final ScrollView terminal;
+    final StudioTerminal commands;
+    final TextView commandTab;
     final TextView runtimeFiles;
     final TextView consoleTab,stdin,code,undo,redo,collapse,idle,fullRun;
     final RunButton vr,fullVr;
@@ -210,6 +220,13 @@ final class StudioUi {
         redo=toolbar(a.getString(R.string.ui_redo),"redo",MUTED,v->editHistory(true));
         save=toolbar(a.getString(R.string.ui_save),"save",INK,v->a.save());
         for(TextView item:List.of(search,consoleTab,undo,redo,save))tabBar.addView(item,params(40,40));
+        commandTab=action(a.getString(R.string.cli_title),MINT,"",v->{
+            if(commandsVisible())setConsolePage(true);
+            else showCommands();
+        });
+        commandTab.setAutoSizeTextTypeUniformWithConfiguration(9,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        commandTab.setVisibility(View.GONE);
+        tabBar.addView(commandTab,tabBar.indexOfChild(save),params(78,36));
         right.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
             if(r-l==or-ol)return;
             if(a.operator!=null)showChanges(a.operator.preview());
@@ -224,6 +241,7 @@ final class StudioUi {
             stdin.setLayoutParams(params(compact?40:56,match));
             info.setGravity(Gravity.CENTER_VERTICAL|Gravity.END);
             int width=r-l<dp(330)?32:r-l<dp(380)?36:40;
+            commandTab.setLayoutParams(params(width*2-2,36));
             for(TextView item:List.of(files,search,consoleTab,undo,redo,save)){
                 if(item.getLayoutParams().width==dp(width))continue;
                 item.setLayoutParams(params(width,40));
@@ -238,6 +256,8 @@ final class StudioUi {
         buffer.addView(diff.root,new FrameLayout.LayoutParams(match,match));
         right.addView(info,params(match,39));
         right.addView(terminal,weight(false,1));
+        commands=new StudioTerminal(a,this);
+        right.addView(commands.root,weight(false,1));
 
         tools=box(false,BG);
         pad(tools,5,0,5,0);
@@ -317,6 +337,9 @@ final class StudioUi {
     }
     void languageChanged(Project project,boolean noInput,DeviceRunner runner){
         translateToolbar.run();
+        commands.languageChanged();
+        commandTab.setText(commandsVisible()?R.string.cli_output:R.string.cli_title);
+        commandTab.setContentDescription(commandTab.getText());
         int[] labels={R.string.nav_projects,R.string.nav_samples,R.string.nav_code};
         for(int i=0;i<labels.length;i++){
             TextView t=(TextView)tools.getChildAt(i);
@@ -447,6 +470,7 @@ final class StudioUi {
     boolean onPage(Page id){return page==id;}
     Page currentPage(){return page;}
     void showPage(Page id,View pane){
+        if(id!=Page.CODE&&commandsVisible())setConsolePage(true);
         if(id!=Page.CODE)explorer.close();
         if(pages.getChildCount()>1)pages.removeViewAt(1);
         page=id;
@@ -703,9 +727,28 @@ final class StudioUi {
         a.hideKeyboard();
         a.showFileDiff(false);
     }
+    boolean commandsVisible(){return commands!=null&&commands.root.getVisibility()==View.VISIBLE;}
+    private void showCommands(){
+        if(!consolePage||!a.foreground()||a.controls.clicking()||a.gitVisible())return;
+        if(a.operator.active()){a.hint(a.getString(R.string.ui_workspace_changed_or_busy));return;}
+        a.controls.clear();
+        info.setVisibility(View.GONE);
+        terminal.setVisibility(View.GONE);
+        commandTab.setText(R.string.cli_output);
+        commandTab.setContentDescription(commandTab.getText());
+        commandTab.setBackground(touch(0xff153332,7));
+        commands.enter();
+    }
     void setConsolePage(boolean show){
+        if(commandsVisible())commands.leave();
         if(diff.active())diff.close();
         consolePage=show;
+        commandTab.setVisibility(show?View.VISIBLE:View.GONE);
+        commandTab.setText(R.string.cli_title);
+        commandTab.setContentDescription(commandTab.getText());
+        commandTab.setBackground(touch(0xff202b40,7));
+        undo.setVisibility(show?View.GONE:View.VISIBLE);
+        redo.setVisibility(show?View.GONE:View.VISIBLE);
         buffer.setVisibility(show?View.GONE:View.VISIBLE);
         info.setVisibility(show?View.VISIBLE:View.GONE);
         terminal.setVisibility(show?View.VISIBLE:View.GONE);

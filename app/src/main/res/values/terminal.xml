@@ -1,0 +1,19 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="cli_location" translatable="false">"%1$s   /%2$s"</string>
+    <string name="cli_title">Commands</string>
+    <string name="cli_output">Output</string>
+    <string name="cli_hint">ls, git status…</string>
+    <string name="cli_go">Enter</string>
+    <string name="cli_prev">Previous command</string>
+    <string name="cli_next">Next command</string>
+    <string name="cli_intro">Studio · Project commands\nType help or git help. History and Git selections clear when you leave. Never enter a token here.</string>
+    <string name="cli_help">pwd · ls [dir] · cd [dir]\ncat file · open file · status\nsave · build · run · stop\ngit help · clear · exit\nUse quotes around paths with spaces. / is the project root. Build and run save the project. No shell scripts or pipelines.</string>
+    <string name="cli_git_help" tools:ignore="TypographyDashes">git init · git status · git branch\ngit add path… · git add .\ngit restore --staged path…\ngit diff [--staged] [path]\ngit commit -m \"message\"\ngit log [--oneline]\ngit switch [-c] branch\ngit clone · git pull · git push\nEnter the URL and credentials in the remote form. Selection applies to this session only.</string>
+    <string name="cli_invalid">Unsupported command or argument. Try help or git help.</string>
+    <string name="cli_path">No matching project file or folder.</string>
+    <string name="cli_initialized">Local Git repository ready. Try git status.</string>
+    <string name="cli_no_repo">No Git repository. Try git init or git clone.</string>
+    <string name="cli_selected">Selected for this session · %1$d</string>
+    <string name="cli_add_first">Select changes with git add first.</string>
+    <string name="cli_no_diff">No matching changes. Try git status.</string>
+</resources>

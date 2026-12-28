@@ -118,7 +118,7 @@ final class StudioControls {
         }.run();
     }
     private Surface surface(boolean library){
-        if(!a.foreground()||a.isFinishing()||a.isDestroyed()||a.gitVisible())return null;
+        if(!a.foreground()||a.isFinishing()||a.isDestroyed()||a.gitVisible()||ui.commandsVisible())return null;
         for(PopupWindow menu:menus){
             View content=menu.getContentView();
             if(menu.isShowing()&&content!=null&&content.hasWindowFocus())return new Surface(content,NORMAL,"菜单");

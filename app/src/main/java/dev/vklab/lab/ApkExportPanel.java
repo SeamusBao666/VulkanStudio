@@ -127,9 +127,8 @@ final class ApkExportPanel {
         var note=new TextView(host);
         note.setText(host.getString(R.string.apk_note,host.getString(R.string.build_save_notice)));
         box.addView(note);
-        var dialog=new AlertDialog.Builder(host).setTitle(R.string.apk_export).setView(scroll)
-                .setNegativeButton(android.R.string.cancel,null).setPositiveButton(R.string.apk_sign,null).create();
-        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        var dialog=StudioUi.privateDialog(new AlertDialog.Builder(host).setTitle(R.string.apk_export).setView(scroll)
+                .setNegativeButton(android.R.string.cancel,null).setPositiveButton(R.string.apk_sign,null));
         signing=dialog;
         dialog.setOnDismissListener(d->{if(signing==dialog)signing=null;});
         dialog.show();

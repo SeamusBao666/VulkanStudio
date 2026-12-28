@@ -118,8 +118,7 @@ final class CodexPanel {
         var builder=new AlertDialog.Builder(a).setTitle(builtin.name()+a.getString(R.string.ui_settings)).setView(scrollBox)
             .setNegativeButton(a.getString(R.string.ui_cancel),null).setPositiveButton(a.getString(R.string.ui_done),null);
         if(vendor.ready())builder.setNeutralButton(a.getString(R.string.ui_remove_key),null);
-        var dialog=builder.create();popup=dialog;
-        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        var dialog=StudioUi.privateDialog(builder);popup=dialog;
         if(vendor==ApiVendor.OPENAI){
             var chat=ui.action(a.getString(R.string.ai_use_chatgpt),LILAC,"",v->{
                 if(!a.foreground()||vendor!=ApiVendor.selected)return;

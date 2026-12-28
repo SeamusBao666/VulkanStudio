@@ -218,6 +218,179 @@ final class GitChecks {
             GitStore.remove(GitStore.directory(ctx,demo.key()));
         }
     }
+    @SuppressWarnings("unchecked")
+    static void terminal(StudioAiChecks test,Context ctx)throws Exception{
+        check(android.os.Build.MODEL.contains("sdk_gphone"),"phone AVD only");
+        check(StudioTerminal.words("git commit -m \"two words\"").equals(List.of("git","commit","-m","two words")),"quoted words");
+        for(String line:List.of("ls | cat","build;run","cd 'broken","pwd\nrun","ls > x","$(ls)","x".repeat(4097))){
+            try{StudioTerminal.words(line);throw new AssertionError("unsupported syntax");}
+            catch(IllegalArgumentException expected){}
+        }
+        var a=(StudioActivity)test.startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        var ui=(StudioUi)field(a,"ui");
+        var panel=(GitPanel)field(a,"git");
+        var dialogs=(Set<AlertDialog>)field(panel,"dialogs");
+        var runner=(DeviceRunner)field(a,"deviceRunner");
+        var text=(TextView)field(ui.commands,"transcript");
+        var input=ui.commands.input;
+        var old=new Project[1];
+        var demo=new Project("CLI "+UUID.randomUUID().toString().substring(0,8),"cpp",Map.of(
+            "main.cpp","#include <cstdio>\n#include \"lib/value.hpp\"\nint main(){puts(VALUE);}\n",
+            "lib/value.hpp","#define VALUE \"cli round trip\"\n","notes.md","local-only-note")).check();
+        class Session {
+            void ready()throws Exception{test.awaitUi(()->a.hasWindowFocus()&&!a.gitVisible(),"ready");}
+            void send(String line)throws Exception{
+                ready();
+                test.runOnMainSync(()->{
+                    check(ui.commandsVisible()&&ui.commands.submit.isShown(),"visible terminal");
+                    input.setText(line);ui.commands.submit.performClick();
+                    check(input.length()==0,"consumed");
+                });
+            }
+            void expect(String result)throws Exception{
+                ready();
+                var match=new boolean[1];
+                test.runOnMainSync(()->match[0]=text.getText().toString().contains(result));
+                if(!match[0])test.uiScreen("cli-failure");
+                check(match[0],"command output");
+            }
+        }
+        var cli=new Session();
+        try{
+            cli.ready();
+            test.runOnMainSync(()->{
+                old[0]=a.current().copy();
+                a.loadDraft(demo);a.setInput("test stdin");
+                ui.consoleTab.performClick();
+                check(ui.consolePage&&ui.commandTab.isShown()&&ui.stdin.isShown(),"console");
+            });
+            test.uiScreen("cli-output");
+            test.runOnMainSync(()->{
+                ui.commandTab.performClick();
+                check(a.controls.focusedWindow()==null&&!a.acceptsFunction()&&!ui.stdin.isShown(),"private surface");
+                input.setText("ls");
+                input.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_GO);
+            });
+            cli.expect("lib/");
+            cli.send("cd lib");cli.send("cat value.hpp");cli.expect("cli round trip");
+            test.uiScreen("cli-browse");
+            boolean touch=input.isInTouchMode();
+            try{
+                test.runOnMainSync(()->input.getWindowInsetsController().hide(WindowInsets.Type.ime()));
+                test.setInTouchMode(false);
+                test.runOnMainSync(input::requestFocus);
+                test.awaitUi(()->!ui.ime&&input.hasFocus()&&input.hasWindowFocus(),"hardware input");
+                test.waitForUiFrame();
+                test.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP);
+                test.awaitUi(()->"cat value.hpp".contentEquals(input.getText()),"history");
+                test.runOnMainSync(()->{
+                    input.setText("pwd");
+                    input.setSelection(input.length());
+                });
+                test.sendKeyDownUpSync(KeyEvent.KEYCODE_ENTER);
+                test.awaitUi(()->input.length()==0,"enter");
+                cli.expect("❯ pwd");
+            }finally{
+                // A keyboard navigation event otherwise shifts the next ListView past its non-selectable header.
+                test.setInTouchMode(touch);
+            }
+            cli.send("cd ../../");cli.expect(a.getString(R.string.cli_invalid));
+            cli.send("cd ..");cli.send("cat notes.md");cli.expect("local-only-note");
+            test.runOnMainSync(()->{
+                check("test stdin".equals(a.standardInput()),"stdin isolation");
+                check(!ui.console.getText().toString().contains("local-only-note")&&!a.debugText().contains("local-only-note"),"log isolation");
+            });
+            cli.send("clear");
+            cli.send("git init");test.press(a.getString(R.string.git_init));
+            cli.expect(a.getString(R.string.cli_initialized));
+            cli.send("git add .");cli.expect(a.getString(R.string.cli_selected,3));
+            cli.send("git restore --staged notes.md");cli.expect(a.getString(R.string.cli_selected,2));
+            cli.send("git diff --staged");cli.expect("+int main()");
+            cli.send("git status");cli.expect("?? notes.md");
+            test.uiScreen("cli");
+            cli.send("git commit -m \"CLI snapshot\"");
+            test.awaitUi(()->views(dialogs,EditText.class).size()==3,"commit form");
+            test.runOnMainSync(()->{
+                var fields=views(dialogs,EditText.class);
+                check("CLI snapshot".contentEquals(fields.get(0).getText()),"prefilled message");
+                fields.get(1).setText("Studio Test");fields.get(2).setText("studio@example.invalid");
+            });
+            test.press(a.getString(R.string.git_save_commit));
+            cli.send("git log --oneline");cli.expect("CLI snapshot");
+            try(var repo=GitStore.open(ctx,demo.key())){
+                check(repo.read(demo.name,repo.head().id()).project().sameContents(demo.codeOnly()),"partial tree");
+            }
+            cli.send("clear");
+            cli.send("git push --force");cli.expect(a.getString(R.string.cli_invalid));
+            cli.send("git push");
+            test.awaitUi(()->views(dialogs,EditText.class).size()==3,"private remote form");
+            test.runOnMainSync(()->{
+                var dialog=dialogs.stream().filter(AlertDialog::isShowing).findFirst().orElseThrow();
+                check(CaptureChecks.protectedWindow(dialog.getWindow()),"protected form");
+                views(dialogs,EditText.class).get(0).setText("https://example.invalid/user/repo.git");
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            });
+            test.awaitUi(()->views(dialogs,EditText.class).isEmpty()&&!views(dialogs,Button.class).isEmpty(),"push confirmation");
+            test.runOnMainSync(()->{
+                var dialog=dialogs.stream().filter(AlertDialog::isShowing).findFirst().orElseThrow();
+                check(CaptureChecks.protectedWindow(dialog.getWindow()),"protected target");
+            });
+            test.press(a.getString(R.string.ui_cancel));
+            cli.send("git clone https://example.invalid/test-credential");cli.ready();
+            test.runOnMainSync(()->check(!text.getText().toString().contains("test-credential"),"do not echo"));
+            cli.send("git switch -c local/demo");
+            test.press(a.getString(R.string.git_new_branch));
+            cli.send("git branch");cli.expect("* local/demo");
+            cli.send("git add notes.md");cli.expect(a.getString(R.string.cli_selected,1));
+            cli.send("exit");
+            test.runOnMainSync(()->{
+                check(!ui.commandsVisible()&&ui.consolePage&&text.length()==0&&ui.stdin.isShown(),"output restored");
+                ui.commandTab.performClick();
+            });
+            cli.send("git commit");cli.expect(a.getString(R.string.cli_add_first));
+            cli.send("git switch main");test.press(a.getString(R.string.git_switch));
+            cli.ready();
+            test.runOnMainSync(()->{
+                check(!ui.commandsVisible()&&a.current().sameContents(demo),"branch reload preserved draft");
+                ui.consoleTab.performClick();ui.commandTab.performClick();
+            });
+            cli.send("open lib/value.hpp");
+            test.runOnMainSync(()->{
+                check("lib/value.hpp".equals(a.activePath())&&!ui.consolePage,"open header");
+                ui.consoleTab.performClick();ui.commandTab.performClick();
+            });
+            cli.send("build");
+            test.awaitUi(()->"finished".equals(a.executionStatus().optString("phase")),"compile");
+            test.runOnMainSync(()->{
+                var result=a.executionStatus();
+                check("ok".equals(result.optString("status"))&&"build".equals(result.optString("operation"))
+                    &&!result.optBoolean("executed")&&ui.consolePage&&!ui.commandsVisible(),"compile only");
+                ui.commandTab.performClick();
+            });
+            cli.send("run");
+            test.press(a.getString(R.string.ui_cancel));
+            cli.ready();
+            test.runOnMainSync(()->check(!a.deviceActive()&&!ui.commandsVisible()&&
+                "build".equals(a.executionStatus().optString("operation")),"cancelled manual run"));
+            var assets=new Project("Assets "+UUID.randomUUID().toString().substring(0,8),"cpp",
+                Map.of("main.cpp","int main(){}","data/blob.bin","YWJjZA==")).check();
+            test.runOnMainSync(()->{a.loadDraft(assets);ui.consoleTab.performClick();ui.commandTab.performClick();});
+            cli.send("cat data/blob.bin");cli.expect("4 B");
+            test.runOnMainSync(()->{
+                check(!text.getText().toString().contains("YWJjZA=="),"binary preview");
+                ui.commandTab.performClick();
+                check(ui.consolePage&&!ui.commandsVisible()&&text.length()==0,"back to program output");
+            });
+        }finally{
+            test.runOnMainSync(()->{
+                runner.reset();panel.close();
+                if(old[0]!=null){a.loadDraft(old[0]);a.persist();}
+                a.finish();
+            });
+            ctx.deleteFile(demo.key());
+            GitStore.remove(GitStore.directory(ctx,demo.key()));
+        }
+    }
     static Project roundTrip(Context ctx,Project source)throws Exception{
         File dir=GitStore.temporary(ctx);
         try(var repo=GitStore.create(ctx,dir,"main")){

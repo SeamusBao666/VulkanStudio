@@ -9,6 +9,25 @@
 3. 勾选这次要提交的文件。首次提交需包含 `main.cpp`。填写提交说明、作者名和邮箱，点「保存并提交」。Studio 保存整个工程，只提交所选文件。作者信息会写进提交，并在这个仓库中记住。
 4. 改动代码、保存或运行，然后重新打开 Git。即使编辑器已显示保存成功，Git 里仍能查看和提交这些变化。文件勾选只对本次面板有效，没有持久暂存区。
 
+## 用命令行操作
+
+从「代码 → 控制台 → 命令行」进入。每次只输入一行。下面的例子适用于只有 `main.cpp` 的新工程。初始化和提交会打开确认窗口。
+
+~~~text
+git init
+git status
+git add main.cpp
+git diff --staged
+git commit -m "首次提交"
+git log --oneline
+~~~
+
+- `git status` 中 `??` 表示未跟踪，第一列 A、M、D 表示已勾选，第二列表示尚未勾选的已跟踪更改。`git diff` 查看未勾选的已跟踪更改。两种 diff 都可追加路径。
+- `git add 路径` 可选多个文件或目录。`git add .` 会勾选当前目录下的所有更改，包括文档、二进制文件和删除项。请先检查列表。`git restore --staged 路径` 仅取消勾选，保留草稿。两者都只改变本次会话的选择。离开命令行、切换工程、退到后台或发现草稿、分支、提交已变化时，需重新勾选。
+- `git commit` 可带 `-m "说明"` 预填表单，确认后才会提交。`git log` 最多列出最近 100 条提交的简短摘要。`git branch` 列出本地分支。`git switch -c demo` 新建分支，`git switch main` 切回主分支。
+- `git clone`、`git pull`、`git push` 只打开对应的远程表单。请在表单中输入地址和凭据，命令行不接受这些参数。没有强制推送。更多操作可使用右上角 Git 面板。
+- 命令行仅供用户在前台操作。命令记录与程序日志分开，不通过 AI 工具读取或执行。不要将令牌粘贴到命令行。
+
 ## 分支和恢复
 
 - 在「分支」中新建分支，从当前提交开始，保留手头的修改。切换已有分支会更新工程存档和草稿。
@@ -49,6 +68,7 @@ python tools/check_git_https.py emulator-5566
 adb -s emulator-5566 shell am instrument -w -e exercise git-catalog dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
 adb -s emulator-5566 shell am instrument -w -e exercise git-boundaries dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
 adb -s emulator-5566 shell am instrument -w -e exercise runtime-archive dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
+adb -s emulator-5566 shell am instrument -w -e exercise terminal dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
 ~~~
 
 第一项从右上角菜单提交普通多文件工程，读回并在设备上编译运行，还覆盖分支、未跟踪文件、二进制内容、ZIP 往返和失效版本。第二项需要桌面 Git、ADB 和 Python 的 `cryptography`，通过临时回环 HTTPS 服务和测试进程专用证书验证推送、克隆、获取更新、错误凭据及非快进拒绝。仅传输合成测试数据，最后用桌面 Git 校验对象和内容。
@@ -58,3 +78,5 @@ adb -s emulator-5566 shell am instrument -w -e exercise runtime-archive dev.vkla
 第四项在未登录、未配对、默认手动审批的 Android 16 模拟器上检查驱动加载、未授权的 MCP 请求和两项 App Functions 的取消，不授予权限。
 
 第五项从带有大模型文件、贴图和嵌套目录的普通工程开始，检查流式 ZIP、源码补丁、大文件的 Git 读回和实际运行输出。
+
+第六项从控制台进入命令行，验证键盘、目录、部分提交和读回、标准输入及日志隔离、退出清理和只编译。

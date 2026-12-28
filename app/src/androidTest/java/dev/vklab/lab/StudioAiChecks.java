@@ -26,7 +26,8 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 /** Run on a disposable emulator only. Never sign in or access an external provider during checks. */
 public final class StudioAiChecks extends Instrumentation {
     private String runtime,agentTrial;
-    private boolean playOnly,gitOnly,gitCatalog,gitBoundaries;
+    private boolean playOnly,gitOnly,gitCatalog,gitBoundaries,terminalOnly;
+    private boolean captureOnly;
     private String gitTestCert;
     private boolean skillsOnly,boundaries,loginOnly;
     private boolean chat,preview,slowChat,speechOnly,editorOnly,capabilitiesOnly,confirmationOnly,operatorOnly;
@@ -45,6 +46,8 @@ public final class StudioAiChecks extends Instrumentation {
         gitCatalog="git-catalog".equals(mode);
         gitBoundaries="git-boundaries".equals(mode);
         gitOnly="git".equals(mode)||gitCatalog||gitBoundaries;
+        terminalOnly="terminal".equals(mode);
+        captureOnly="capture".equals(mode);
         if(gitOnly)gitTestCert=extras.getString("localCert");
         if(mode!=null&&mode.startsWith("runtime-"))runtime=mode;
         skillsOnly="skills".equals(mode);
@@ -291,6 +294,16 @@ public final class StudioAiChecks extends Instrumentation {
         Bundle status=new Bundle();
         try{
             Context ctx=getTargetContext();
+            if(captureOnly){
+                CaptureChecks.run(this,ctx);
+                status.putString("capture","PASS · editor, synthetic Agent events, protected grant, restored Agent");
+                finish(Activity.RESULT_OK,status);return;
+            }
+            if(terminalOnly){
+                GitChecks.terminal(this,ctx);
+                status.putString("terminal","PASS · console, keyboard, project, Git, privacy, build");
+                finish(Activity.RESULT_OK,status);return;
+            }
             if(gitOnly){
                 if(gitBoundaries){
                     new LinkChecks(this).gitBoundaries();
@@ -544,7 +557,7 @@ public final class StudioAiChecks extends Instrumentation {
             if(exercise)exerciseCatalog(ctx,treeOnly?new String[0]:rows,tree);
             finish(Activity.RESULT_OK,status);
         }catch(Throwable e){
-            if(gitOnly||agentTrial!=null||koogMcp||loginOnly){
+            if(gitOnly||terminalOnly||captureOnly||agentTrial!=null||koogMcp||loginOnly){
                 // Class and line numbers only, including failures inside Android transport adapters.
                 StringBuilder trace=new StringBuilder();
                 for(Throwable t=e;t!=null&&trace.length()<1500;t=t.getCause()){

@@ -9,6 +9,7 @@
 | 手动流程与源码入口 | 内置 Agent | 外部 MCP | Android App Functions | 对话 / 分享 | 验收和仍需补齐 |
 |---|---|---|---|---|---|
 | 右上角 ⋮ → Git（GitPanel、GitStore） | `git_status open_git` | 同名动作 | `gitStatus openGit` | 工程文件不含 Git 仓库 | [GitChecks](GIT.md) 核对本机状态与交接。用户亲自确认提交、恢复、远程操作和删除历史。 |
+| 控制台 → 命令行（StudioTerminal） | 沿用文件、构建、运行与 Git 的独立动作 | 同左，不能输入命令或读回记录 | 会话中暂停受控操作 | 不附命令记录 | 用户手动输入，和程序 stdin、日志及截图接口分开。无 Shell 工具。见 [terminal 验收](GIT.md#开发验证)。 |
 | 工程页新建、示例、打开存档、另存（ProjectPanel、Examples） | `new samples sample projects open save` | 同名动作 | 已授权的 Studio 控件 | 用户选择完整工程、确认载入 | 切换前保留草稿，存档列表和打开其他工程需要独立存档权限。校验另存名称冲突。 |
 | 更新同名存档、恢复、丢弃、删除（ProjectPanel、StudioActivity） | `overwrite restore discard delete_saved` | 部分控件，未开放同组直达动作 | 授权控件，按范围分别批准 | 载入前对比与备份，不能指定覆盖存档 | 区分当前草稿和命名存档。破坏性动作需审查存档范围、界面确认和撤销能力后再扩大直达范围。 |
 | 标签、过滤、排序、固定快捷方式（Tags、LibraryOrder、ProjectShortcuts） | `tag`、`projects(text)`，排序用控件 | 独立存档授权后可用 `tag` 查询、增减单项关联并用 `projects(text)` 筛选 | 默认不授予存档权限 | 不传标签或授权 | `projects` 按当前存档顺序分段检索，未命中也要检查 `next`。不会修改本人的界面筛选。排序仍靠界面。全局删除和重命名标签未加入外部工具。系统桌面固定步骤本人确认。 |

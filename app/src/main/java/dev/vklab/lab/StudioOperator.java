@@ -736,6 +736,7 @@ final class StudioOperator {
         void execute(JSONObject c){
             // The user can also open Git from the overflow menu while a command is pending.
             if(a.gitVisible()){finish("已交还 Git 面板，未执行后续操作。",false,false);return;}
+            if(ui.commandsVisible()){finish("用户正在使用工程命令行，未执行后续操作。",false,false);return;}
             String op=c.optString("action"),path=c.optString("path");
             try{
                 if(c.has("then")&&(modelTask==null||!hasRuns()))throw new IOException("无法同时试跑");

@@ -25,6 +25,7 @@ final class GitPanel {
     private Future<?> task;
     private Project original,draft;
     private Status state;
+    private StudioTerminal terminal;
     private int generation;
     private File pending;
     private interface Action {void run()throws Exception;}
@@ -50,9 +51,12 @@ final class GitPanel {
         discardPending();
         draft=original=null;
         state=null;
+        terminal=null;
     }
     private AlertDialog display(AlertDialog.Builder builder){
-        AlertDialog dialog=builder.create();
+        return display(builder.create());
+    }
+    private AlertDialog display(AlertDialog dialog){
         dialogs.add(dialog);
         dialog.setOnDismissListener(ignored->{
             if(dialogs.remove(dialog)&&dialogs.isEmpty()&&task==null)close();
@@ -112,23 +116,32 @@ final class GitPanel {
         display(new AlertDialog.Builder(a).setTitle(title).setMessage(message)
             .setNegativeButton(R.string.ui_cancel,null).setPositiveButton(button,(d,i)->attempt(yes)));
     }
-    void show(){
+    private void begin(){
         close();
-        if(!a.foreground())return;
-        a.hideKeyboard();
         original=a.current();
         draft=original.copy();
+    }
+    private void completed(String message){
+        if(terminal!=null){terminal.write(message);return;}
+        a.hint(message);
+        show();
+    }
+    private void initialize()throws IOException{
+        a.saveForGit(draft.copy());
+        File dir=pending=GitStore.temporary(a);
+        work(false,()->{try(var repo=GitStore.create(a,dir,"main")){return repo.head();}},
+            head->{publish(draft);completed(s(R.string.cli_initialized));});
+    }
+    void show(){
+        if(!a.foreground())return;
+        a.hideKeyboard();
+        begin();
         if(!GitStore.exists(a,draft.key())){
             display(new AlertDialog.Builder(a).setTitle(R.string.git_title)
                 .setMessage(draft.name+"\n\n"+s(R.string.git_start))
                 .setNegativeButton(R.string.ui_close,null)
                 .setNeutralButton(R.string.git_clone,(d,i)->remote(Operation.CLONE))
-                .setPositiveButton(R.string.git_init,(d,i)->attempt(()->{
-                    a.saveForGit(draft.copy());
-                    File dir=pending=GitStore.temporary(a);
-                    work(false,()->{try(var repo=GitStore.create(a,dir,"main")){return repo.head();}},
-                        head->{publish(draft);show();});
-                })));
+                .setPositiveButton(R.string.git_init,(d,i)->attempt(this::initialize)));
             return;
         }
         Project snapshot=draft.copy();
@@ -207,7 +220,7 @@ final class GitPanel {
             commit.setText(s(R.string.git_commit,selected.size()));
         };
         adapter.update.run();
-        commit.setOnClickListener(v->attempt(()->commit(Set.copyOf(selected))));
+        commit.setOnClickListener(v->attempt(()->commit(Set.copyOf(selected),"")));
     }
     private final class Changes extends BaseAdapter {
         final List<Change> changes;
@@ -299,17 +312,17 @@ final class GitPanel {
     private void form(int title,LinearLayout box,int action,Action onSubmit,boolean secret){
         var dialog=new AlertDialog.Builder(a).setTitle(title).setView(scroll(box))
             .setPositiveButton(action,null).setNegativeButton(R.string.ui_cancel,null);
-        var shown=display(dialog);
-        if(secret)shown.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        var shown=display(secret?StudioUi.privateDialog(dialog):dialog.create());
         shown.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->attempt(()->{
             onSubmit.run();
             shown.dismiss();
         }));
     }
-    private void commit(Set<String> selected){
+    private void commit(Set<String> selected,String initial){
         var box=section();
         box.addView(note(s(R.string.git_selection,selected.size(),state.head().branch()),MUTED));
-        EditText message=field(box,R.string.git_message,"");
+        if(terminal!=null)box.addView(note(String.join("\n",new TreeSet<>(selected)),LILAC));
+        EditText message=field(box,R.string.git_message,initial);
         message.setSingleLine(false);message.setMaxLines(5);
         EditText author=field(box,R.string.git_author,state.author());
         EditText email=field(box,R.string.git_email,state.email());
@@ -322,8 +335,7 @@ final class GitPanel {
             Project snapshot=draft.copy();
             a.saveForGit(snapshot);
             query(repo->repo.commit(snapshot,expected,selected,subject,name,address),id->{
-                a.hint(s(R.string.git_committed,shortId(id)));
-                show();
+                completed(s(R.string.git_committed,shortId(id)));
             });
         },false);
     }
@@ -350,19 +362,27 @@ final class GitPanel {
                     var name=field(box,R.string.git_branch,"");
                     form(R.string.git_new_branch,box,R.string.git_new_branch,()->{
                         String branch=name.getText().toString().strip();
-                        checkBranch(a,branch);
-                        query(repo->{repo.switchTo(head,new Head(branch,head.id()),true);return repo.head();},ignored->show());
+                        createBranch(head,branch);
                     },false);
                 }else{
                     Head target=branches.get(i-1);
-                    if(head.equals(target)||!clean())return;
-                    Project local=draft;
-                    Status expected=state;
-                    confirm(s(R.string.git_switch),s(R.string.git_switch_prompt,target.branch()),R.string.git_switch,()->
-                        query(repo->repo.checkout(local,expected,target.id()),project->apply(head,project,target)));
+                    switchBranch(head,target);
                 }
             }));
         });
+    }
+    private void createBranch(Head head,String branch)throws IOException{
+        checkBranch(a,branch);
+        query(repo->{repo.switchTo(head,new Head(branch,head.id()),true);return repo.head();},
+            next->completed(s(R.string.git_branch)+" · "+next.branch()));
+    }
+    private void switchBranch(Head head,Head target){
+        if(head.equals(target)){if(terminal!=null)terminal.write(head.branch());return;}
+        if(!clean())return;
+        Project local=draft;
+        Status expected=state;
+        confirm(s(R.string.git_switch),s(R.string.git_switch_prompt,target.branch()),R.string.git_switch,()->
+            query(repo->repo.checkout(local,expected,target.id()),project->apply(head,project,target)));
     }
     private void apply(Head from,Project p,Head target)throws Exception{
         if(!clean())return;
@@ -398,6 +418,113 @@ final class GitPanel {
         list.setAdapter(new Changes(changes,null));
         display(new AlertDialog.Builder(a).setTitle(title).setView(list).setNegativeButton(R.string.ui_cancel,null)
             .setPositiveButton(button,(d,i)->attempt(action)));
+    }
+
+    // Typed Git commands are another view of this panel. Nothing here invokes a process.
+    void command(StudioTerminal console,List<String> args){
+        boolean exists=GitStore.exists(a,a.current().key());
+        if(args.equals(List.of("init"))&&exists){console.write(s(R.string.cli_initialized));return;}
+        if(!exists&&!args.equals(List.of("init"))&&!args.equals(List.of("clone"))){
+            console.fail(R.string.cli_no_repo);return;
+        }
+        begin();
+        terminal=console;
+        if(args.equals(List.of("init"))){
+            confirm(s(R.string.git_init),draft.name+"\n"+s(R.string.git_start),R.string.git_init,this::initialize);
+        }else if(args.equals(List.of("clone")))remote(Operation.CLONE);
+        else{
+            Project snapshot=draft.copy();
+            query(repo->repo.status(snapshot),status->{
+                state=status;
+                try{dispatch(args,console.selection(status));}
+                catch(IllegalArgumentException e){console.fail(R.string.cli_invalid);}
+            });
+        }
+    }
+    private Set<String> paths(List<String> args){
+        if(!args.isEmpty()&&args.get(0).equals("--"))args=args.subList(1,args.size());
+        if(args.isEmpty())throw new IllegalArgumentException();
+        var result=new LinkedHashSet<String>();
+        for(String arg:args){
+            if(arg.startsWith("-"))throw new IllegalArgumentException();
+            String path=terminal.path(arg);
+            boolean found=false;
+            for(Change c:state.changes())if(path.isEmpty()||c.path().equals(path)||c.path().startsWith(path+"/")){
+                result.add(c.path());found=true;
+            }
+            if(!found)throw new IllegalArgumentException();
+        }
+        return result;
+    }
+    private void dispatch(List<String> args,Set<String> selected)throws IOException{
+        Head head=state.head();
+        String op=args.get(0);
+        List<String> rest=args.subList(1,args.size());
+        if(Set.of("push","pull").contains(op)&&rest.isEmpty()){
+            remote(op.equals("push")?Operation.PUSH:Operation.PULL);
+        }else if(op.equals("status")&&(rest.isEmpty()||rest.equals(List.of("-s"))||rest.equals(List.of("--short")))){
+            var text=new StringBuilder("## ").append(head.branch());
+            if(head.id()!=null)text.append(" · ").append(shortId(head.id()));
+            for(Change change:state.changes()){
+                boolean staged=selected.contains(change.path());
+                text.append('\n').append(staged?change.kind()+" ":change.before()==null?"??":" "+change.kind())
+                    .append(' ').append(change.path());
+            }
+            text.append("\n").append(state.changes().isEmpty()?s(R.string.git_clean):s(R.string.cli_selected,selected.size()));
+            terminal.write(text.toString());
+        }else if(op.equals("add")||op.equals("restore")&&!rest.isEmpty()&&rest.get(0).equals("--staged")){
+            if(op.equals("add"))selected.addAll(paths(rest));
+            else selected.removeAll(paths(rest.subList(1,rest.size())));
+            terminal.write(s(R.string.cli_selected,selected.size()));
+        }else if(op.equals("commit")&&(rest.isEmpty()||rest.size()==2&&rest.get(0).equals("-m"))){
+            if(selected.isEmpty()){terminal.fail(R.string.cli_add_first);return;}
+            commit(Set.copyOf(selected),rest.isEmpty()?"":rest.get(1));
+        }else if(op.equals("diff")){
+            boolean staged=!rest.isEmpty()&&Set.of("--cached","--staged").contains(rest.get(0));
+            var filter=staged?rest.subList(1,rest.size()):rest;
+            Set<String> only=filter.isEmpty()?null:paths(filter);
+            var changes=state.changes().stream().filter(c->(only==null||only.contains(c.path()))&&
+                (staged?selected.contains(c.path()):!selected.contains(c.path())&&c.before()!=null)).toList();
+            Project snapshot=draft;
+            query(repo->{
+                repo.require(head);
+                var text=new StringBuilder();
+                for(Change c:changes){
+                    if(text.length()>=32000)break;
+                    var diff=repo.diff(c,snapshot);
+                    text.append(c.kind()).append("  ").append(c.path()).append('\n')
+                        .append(diff.text()!=null?diff.text():s(R.string.git_size,diff.oldBytes(),diff.newBytes())).append('\n');
+                }
+                return text.length()==0?s(R.string.cli_no_diff):text.toString();
+            },terminal::write);
+        }else if(op.equals("log")&&(rest.isEmpty()||rest.equals(List.of("--oneline")))){
+            if(head.id()==null){terminal.write(s(R.string.git_first));return;}
+            query(repo->repo.log(head.id(),100),log->{
+                var text=new StringBuilder();
+                for(Log entry:log)text.append(shortId(entry.id())).append("  ").append(entry.subject()).append('\n');
+                terminal.write(text.toString());
+            });
+        }else if(op.equals("branch")&&(rest.isEmpty()||rest.equals(List.of("--show-current")))){
+            if(!rest.isEmpty()||head.id()==null){terminal.write(head.branch());return;}
+            query(GitStore::branches,branches->{
+                var text=new StringBuilder();
+                for(Head branch:branches)text.append(head.equals(branch)?"* ":"  ").append(branch.branch()).append('\n');
+                terminal.write(text.toString());
+            });
+        }else if((op.equals("switch")||op.equals("checkout"))&&committed()){
+            if(rest.size()==2&&rest.get(0).equals(op.equals("switch")?"-c":"-b")){
+                String name=rest.get(1);
+                checkBranch(a,name);
+                confirm(s(R.string.git_new_branch),name,R.string.git_new_branch,()->createBranch(head,name));
+            }else if(rest.size()==1){
+                String name=rest.get(0);
+                checkBranch(a,name);
+                query(GitStore::branches,branches->{
+                    for(Head target:branches)if(target.branch().equals(name)){switchBranch(head,target);return;}
+                    terminal.fail(R.string.git_bad_branch);
+                });
+            }else terminal.fail(R.string.cli_invalid);
+        }else terminal.fail(R.string.cli_invalid);
     }
 
     private enum Operation {CLONE,PULL,PUSH}
@@ -438,15 +565,15 @@ final class GitPanel {
                 Status expected=state;
                 Head head=state.head();
                 if(push){
-                    confirm(s(R.string.git_push),address+"\n"+head.branch()+"  ·  "+shortId(head.id())+"\n\n"+s(R.string.git_push_note),
-                        R.string.git_push,()->work(true,()->{
-                            try(var repo=GitStore.open(a,key)){
-                                return new GitRemote(a,address,true).push(repo,head,username,password);
-                            }
-                        },result->{
-                            a.hint(s(result==RemoteRefUpdate.Status.OK?R.string.git_pushed:R.string.git_unchanged));
-                            show();
-                        }));
+                    Action send=()->work(true,()->{
+                        try(var repo=GitStore.open(a,key)){
+                            return new GitRemote(a,address,true).push(repo,head,username,password);
+                        }
+                    },result->completed(s(result==RemoteRefUpdate.Status.OK?R.string.git_pushed:R.string.git_unchanged)));
+                    display(StudioUi.privateDialog(new AlertDialog.Builder(a).setTitle(R.string.git_push)
+                        .setMessage(address+"\n"+head.branch()+"  ·  "+shortId(head.id())+"\n\n"+s(R.string.git_push_note))
+                        .setNegativeButton(R.string.ui_cancel,null)
+                        .setPositiveButton(R.string.git_push,(d,i)->attempt(send))));
                 }else work(true,()->{
                     try(var repo=GitStore.open(a,key)){
                         repo.require(head);
@@ -456,7 +583,7 @@ final class GitPanel {
                         return new Incoming(id,repo.checkout(local,expected,id),repo.changes(head.id(),id));
                     }
                 },incoming->{
-                    if(incoming==null){a.hint(s(R.string.git_unchanged));show();return;}
+                    if(incoming==null){completed(s(R.string.git_unchanged));return;}
                     review(s(R.string.git_preview)+" · "+shortId(incoming.id),incoming.changes,R.string.git_apply,
                         ()->apply(head,incoming.project,new Head(head.branch(),incoming.id)));
                 });

@@ -122,12 +122,13 @@ final class OperatorPanel {
         ui.pad(warning,0,12,0,8);panel.addView(warning);
         var library=library(a,panel);
         var scroll=new ScrollView(a);scroll.addView(panel);
-        dialog=new AlertDialog.Builder(a).setTitle(remote?a.getString(R.string.ui_external_control_confirmation):a.getString(R.string.ui_run_in)+a.current().name+a.getString(R.string.ui_run_suffix))
+        dialog=StudioUi.privateDialog(new AlertDialog.Builder(a).setTitle(remote?a.getString(R.string.ui_external_control_confirmation):a.getString(R.string.ui_run_in)+a.current().name+a.getString(R.string.ui_run_suffix))
             .setView(scroll).setNegativeButton(a.getString(R.string.ui_cancel),null)
             .setPositiveButton(a.getString(R.string.ui_allow_execution),(d,i)->{
                 if(dialog==d&&!a.controls.clicking()&&a.foreground()&&a.approvalMode()==mode)
                     start.accept(new StudioOperator.Grant(library.isChecked(),mode==Approval.MANUAL));
-            }).show();
+            }));
+        dialog.show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
     }
     void dictate(EditText target){

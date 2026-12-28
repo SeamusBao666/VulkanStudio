@@ -1,0 +1,18 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="cli_title">命令行</string>
+    <string name="cli_output">程序输出</string>
+    <string name="cli_hint">ls、git status…</string>
+    <string name="cli_go">执行</string>
+    <string name="cli_prev">上一条命令</string>
+    <string name="cli_next">下一条命令</string>
+    <string name="cli_intro">Studio · 工程命令行\n输入 help 或 git help 查看用法。退出后清空历史和 Git 勾选。请勿在此输入令牌。</string>
+    <string name="cli_help">pwd · ls [目录] · cd [目录]\ncat 文件 · open 文件 · status\nsave · build · run · stop\ngit help · clear · exit\n含空格的路径加引号。/ 表示工程根目录。编译、运行会保存工程。不支持 Shell 脚本或管道。</string>
+    <string name="cli_git_help" tools:ignore="TypographyDashes">git init · git status · git branch\ngit add 路径… · git add .\ngit restore --staged 路径…\ngit diff [--staged] [路径]\ngit commit -m \"提交说明\"\ngit log [--oneline]\ngit switch [-c] 分支名\ngit clone · git pull · git push\n地址和凭据请在远程表单输入。勾选仅在本次命令行会话中有效。</string>
+    <string name="cli_invalid">命令或参数不支持。输入 help 或 git help 查看用法。</string>
+    <string name="cli_path">找不到对应的工程文件或目录。</string>
+    <string name="cli_initialized">本机 Git 仓库已就绪。输入 git status 查看更改。</string>
+    <string name="cli_no_repo">尚未初始化，请输入 git init 或 git clone。</string>
+    <string name="cli_selected">本次已勾选 %1$d 个文件</string>
+    <string name="cli_add_first">请先用 git add 勾选需要提交的文件。</string>
+    <string name="cli_no_diff">没有匹配的差异，请用 git status 查看文件状态。</string>
+</resources>

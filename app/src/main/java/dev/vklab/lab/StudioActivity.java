@@ -75,6 +75,8 @@ public final class StudioActivity extends Activity {
         git=new GitPanel(this,ui);
         controls=new StudioControls(this,ui);
         controls.protect(ui.runtimeFiles);
+        controls.protect(ui.commandTab);
+        controls.protect(ui.commands.root);
         controls.saveButton(ui.save);
         setContentView(ui.root);
         deviceRunner=new DeviceRunner(this,ui);
@@ -112,6 +114,7 @@ public final class StudioActivity extends Activity {
             else if(ui.full)full(false);
             else if(!ui.onPage(Page.CODE))codePage();
             else if(ui.explorer.visible())ui.explorer.close();
+            else if(ui.commandsVisible())ui.setConsolePage(true);
             else if(ui.consolePage||ui.diff.active())ui.setConsolePage(false);
             else if(ui.graphics&&ui.collapsed)toggleViewport();
             else if(operator.active())ai();
@@ -370,8 +373,13 @@ public final class StudioActivity extends Activity {
         if(ui.diff.active())ui.setConsolePage(false);
     }
     boolean gitVisible(){return git!=null&&git.active();}
+    void gitCommand(List<String> args){
+        if(!ui.commandsVisible()||!foreground||controls.clicking()||operator.active()||gitVisible())return;
+        git.command(ui.commands,args);
+    }
     void git(){
         if(gitVisible())return;
+        if(ui.commandsVisible())ui.setConsolePage(true);
         controls.clear();
         git.show();
     }
@@ -478,7 +486,7 @@ public final class StudioActivity extends Activity {
     void samples(){hideKeyboard();ui.showPage(Page.SAMPLES,examples.page());}
     void codePage(){hideKeyboard();ui.showPage(Page.CODE,null);}
     void openConsole(){
-        if(ui.consolePage)return;
+        if(ui.consolePage&&!ui.commandsVisible())return;
         hideKeyboard();
         ui.setConsolePage(true);
     }
@@ -1090,7 +1098,7 @@ public final class StudioActivity extends Activity {
         deviceRunner.gesture(owner,action,valid,done);
     }
     boolean acceptsFunction(){
-        return foreground&&!gitVisible()&&!operator.active()&&!assistant.connected()&&!assistant.busy()&&!deviceRunner.inXr();
+        return foreground&&!gitVisible()&&!ui.commandsVisible()&&!operator.active()&&!assistant.connected()&&!assistant.busy()&&!deviceRunner.inXr();
     }
     JSONObject functionCall(JSONObject action,Project approved,Object caller,boolean library,EditGuard edits,TaskBudget budget)throws Exception{
         if(!acceptsFunction()||!unchanged(approved))throw new IOException(getString(R.string.ui_workspace_changed_or_busy));
@@ -1130,6 +1138,7 @@ public final class StudioActivity extends Activity {
     }
     @Override protected void onPause(){
         git.close();
+        if(ui.commandsVisible())ui.setConsolePage(true);
         skills.revoke(ProjectSkills.Use.EXTERNAL);
         foreground=false;resetRunConfirmation();foregroundEpoch++;
         deviceRunner.refreshViewport();
@@ -1353,6 +1362,13 @@ public final class StudioActivity extends Activity {
         else runCurrent();
     }
     void runCurrent(){runCurrent(false);}
+    void buildFromConsole()throws IOException{
+        if(!foreground||controls.clicking()||operator.active()||deviceActive()||assistant.busy())
+            throw new IOException(getString(R.string.ui_workspace_changed_or_busy));
+        Project snapshot=current().copy().check();
+        if(!snapshot.onDevice())throw new IOException(getString(R.string.ui_migrate_legacy_source));
+        startSnapshot(snapshot,snapshot.id(),new ChatGptAuth(this),false,false,true,false,true);
+    }
     private void runCurrent(boolean force){
         hideKeyboard();
         Project p=current();
@@ -1379,7 +1395,7 @@ public final class StudioActivity extends Activity {
     void capture(Consumer<Bitmap> sink){
         if(ui.graphics){deviceRunner.snapshot(0,sink);return;}
         int w=ui.terminal.getWidth(),h=ui.terminal.getHeight();
-        if(!ui.consolePage||w<1||h<1){sink.accept(null);return;}
+        if(!ui.consolePage||ui.commandsVisible()||w<1||h<1){sink.accept(null);return;}
         Bitmap image=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
         ui.terminal.draw(new Canvas(image));sink.accept(image);
     }
