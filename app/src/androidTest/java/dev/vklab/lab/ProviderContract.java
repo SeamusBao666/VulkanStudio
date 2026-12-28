@@ -191,6 +191,79 @@ class ProviderContract {
         check(stopped.get(8,TimeUnit.SECONDS),"late response");
         System.out.println("PASS "+v+" tools + chat + errors + stop");
     }
+    // Wire-only sentinels. Real document parsing and frame extraction use separate media fixtures.
+    private static void attachmentContracts(ApiVendor v)throws Exception{
+        var selection=new Selection(v.ids.get(0),"");
+        var model=v.agentSpec(selection.slug(),"");
+        for(String mime:List.of("video/mp4","application/pdf")){
+            check(model.accepts(mime)==(v==ApiVendor.GEMINI),"unexpected native file support "+v);
+            if(v!=ApiVendor.GEMINI)continue;
+            String marker="SYNTHETIC-ATTACHMENT-"+mime;
+            byte[] data=marker.getBytes(UTF_8);
+            String encoded=Base64.getEncoder().encodeToString(data);
+            var attachment=new AgentDriver.Attachment(mime,data);
+            data[0]=0;
+            check(!attachment.toString().contains(marker),"attachment in log");
+            String url="https://docs.vulkan.org/resources/sample";
+            String read=wire(v,obj("action","web_fetch","url",url).toString(),true);
+            String answer=wire(v,"Reviewed",false);
+            var posts=new ArrayList<Mock>();
+            var events=new Events();
+            try(var provider=new ApiProvider(v,events,target->{
+                check(target.toString().equals(v.url(selection.slug()))&&posts.size()<2,"unexpected target or replay");
+                var mock=new Mock(target,posts.isEmpty()?read:answer,false);
+                posts.add(mock);
+                return mock;
+            });var driver=AgentDriver.open()){
+                var host=new AgentDriver.Host(){
+                    public AgentDriver.Actions actions(){return new AgentDriver.Actions(){
+                        public List<AgentDriver.Definition> definitions(){return StudioActionSchema.builtIn();}
+                        public AgentDriver.Result call(String name,String json){
+                            check(name.equals("web_fetch")&&json.contains("sample"),"attachment tool");
+                            return new AgentDriver.Result(obj("url",url,"untrusted",true).toString(),List.of(),false,attachment);
+                        }
+                    };}
+                    public void post(String body,java.util.function.Consumer<String> sink)throws Exception{
+                        provider.stream(selection,body,sink,(n,image)->check(n>0&&image==!posts.isEmpty(),"attachment budget"));
+                    }
+                    public void tool(String id,String name,AgentDriver.Phase phase){}
+                    public AgentDriver.Turn update(){return null;}
+                    public void text(String delta){events.delta(delta);}
+                };
+                check("Reviewed".equals(driver.run(host,model,"Check","Read the approved resource",List.of())),"no answer");
+                check(posts.size()==2&&events.posts==2&&events.usage==2,"attachment retry");
+            }
+            String initial=posts.get(0).sent.toString("UTF-8"),body=posts.get(1).sent.toString("UTF-8");
+            check(!initial.contains(encoded)&&!initial.contains("googleSearch")&&!initial.contains("web_search_options"),"premature transfer");
+            check(!body.contains("fileData")&&body.contains("hidden-signature")&&body.indexOf("functionResponse")<body.indexOf(encoded)
+                &&body.indexOf(encoded)>0&&body.indexOf(encoded)==body.lastIndexOf(encoded),"unpaired attachment");
+            var rows=new JSONObject(body).getJSONArray("contents");
+            var last=rows.getJSONObject(rows.length()-1);
+            var parts=last.getJSONArray("parts");
+            var file=parts.getJSONObject(parts.length()-1).getJSONObject("inlineData");
+            check("user".equals(last.getString("role"))&&mime.equals(file.getString("mimeType"))
+                &&encoded.equals(file.getString("data")),"native attachment bytes");
+            try(var blocked=new ApiProvider(v,events,target->{throw new AssertionError("invalid file was sent");})){
+                for(String invalid:List.of(body.replace(mime,"audio/png"),body.replace("inlineData","fileData"))){
+                    try{blocked.stream(selection,invalid,ignored->{});throw new AssertionError("accepted unsupported media");}
+                    catch(Failure expected){check(expected.reason==Reason.OTHER,"bad failure");}
+                }
+            }
+        }
+        check(!model.accepts("video/webm")&&!model.accepts("text/html"),"overbroad formats");
+        if(v==ApiVendor.GEMINI){
+            var reduced=ApiCatalog.fetch(v,path->modelPage(v,selection.slug(),false)).get(selection.slug());
+            check(reduced.image()&&!reduced.pdf()&&!reduced.video(),"capability downgrade ignored");
+            var conflict=ApiCatalog.fetch(v,path->{
+                var page=modelPage(v,selection.slug(),false);
+                page.getJSONArray("models").getJSONObject(0)
+                    .put("inputModalities",new JSONArray().put("text"))
+                    .put("capabilities",obj("image_input",true,"video_input",true,"pdf_input",true));
+                return page;
+            }).get(selection.slug());
+            check(!conflict.image()&&!conflict.pdf()&&!conflict.video(),"conflicting modality enabled media");
+        }
+    }
     public static void main(String[] args)throws Exception{catalogContracts();}
     private static JSONObject modelPage(ApiVendor v,String id,boolean more)throws Exception{
         var text=new JSONArray().put("text");
@@ -216,6 +289,7 @@ class ProviderContract {
             try{
                 contract(v);
                 v.configure(KEY+v.name());
+                attachmentContracts(v);
                 var calls=new ArrayList<Mock>();
                 String id=v.ids.get(0)+"-new";
                 var events=new Events();
@@ -244,6 +318,8 @@ class ProviderContract {
                 String effort=v==ApiVendor.CLAUDE||v==ApiVendor.DEEPSEEK?"high":"";
                 var choice=new Selection(id,effort);
                 check(v.resolve(choice).equals(id),"new model not selectable");
+                var unknown=v.agentSpec(id,effort);
+                check(!unknown.accepts("video/mp4")&&!unknown.accepts("application/pdf"),"guessed file capabilities");
                 var post=new Mock(new URL(v.url(id)),wire(v,ANSWER,false),false);
                 new ApiProvider(v,events,url->{check(url.toString().equals(v.url(id)),"request route");return post;})
                     .complete(new Request("Test","test",List.of(),choice));

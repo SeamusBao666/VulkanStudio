@@ -46,6 +46,10 @@ final class TaskActions implements AgentDriver.Actions,AutoCloseable {
             // Waiting for an approval, foreground or answer is governed by this task.
             Object raw=reply.value.get();
             if(closed||Thread.currentThread().isInterrupted())throw new CancellationException();
+            if(raw instanceof AgentDriver.Result reviewed){
+                if(!name.equals("web_fetch")||reviewed.attachment()==null)throw new IOException("附件不可用");
+                return reviewed;
+            }
             if(raw instanceof JSONObject data)
                 return new AgentDriver.Result(data.toString(),"error".equals(data.opt("status"))||data.has("error"));
             // Use the same PNG ownership, size checks and background encoding as the bridge.
@@ -70,6 +74,12 @@ final class TaskActions implements AgentDriver.Actions,AutoCloseable {
             pending.remove(reply);
             reply.finish();
         }
+    }
+    // Only the built-in task owns this Pending. Never add binary files to the external bridge protocol.
+    void reviewed(LocalBridge.Reply target,JSONObject details,AgentDriver.Attachment file){
+        if(target instanceof LocalBridge.Pending reply&&pending.contains(reply)&&reply.active())
+            reply.value.complete(new AgentDriver.Result(details.toString(),List.of(),false,file));
+        else target.error("附件授权已失效");
     }
     @Override public void close(){
         closed=true;

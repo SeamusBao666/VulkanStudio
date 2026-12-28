@@ -268,6 +268,10 @@ final class GitChecks {
             test.runOnMainSync(()->{
                 ui.commandTab.performClick();
                 check(a.controls.focusedWindow()==null&&!a.acceptsFunction()&&!ui.stdin.isShown(),"private surface");
+                check(!a.canReviewWeb(),"web review over console");
+                var failures=new ArrayList<String>();
+                a.libraries.choose("earcut",()->true,(ready,error)->failures.add(error));
+                check(failures.equals(List.of("revoked")),"source review over console");
                 input.setText("ls");
                 input.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_GO);
             });

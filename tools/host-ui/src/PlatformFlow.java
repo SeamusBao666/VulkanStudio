@@ -41,6 +41,21 @@ public class PlatformFlow {
         if(controller!=null)controller.destroy();
         if(activity!=null)activity.pause().stop().destroy();
     }
+    @Test public void pinSavedProjectAndRejectDeletedShortcut()throws Exception{
+        var launcher=a.getSystemService(android.content.pm.ShortcutManager.class);
+        shadowOf(launcher).setIsRequestPinShortcutSupported(true);
+        var project=a.current().copy();
+        var key=project.key();
+        project.store(a,key);
+        ProjectShortcuts.pin(a,key);
+        for(int i=0;i<500&&launcher.getPinnedShortcuts().isEmpty();i++){idle();Thread.sleep(8);}
+        var shortcuts=launcher.getPinnedShortcuts();
+        assertEquals(1,shortcuts.size());
+        var intent=shortcuts.get(0).getIntent();
+        assertTrue(project.sameContents(ProjectShortcuts.resolve(a,intent)));
+        ProjectShortcuts.forget(a,key);
+        assertNull(ProjectShortcuts.resolve(a,intent));
+    }
     private AlertDialog pending(){return ReflectionHelpers.getStaticField(StudioFunctions.class,"pending");}
     private void consent(boolean yes){
         AlertDialog d=pending();assertNotNull(d);assertTrue(d.isShowing());

@@ -218,7 +218,7 @@ class AgentTests(unittest.TestCase):
         link = {"route": "adb", "transport": "streamable-http", "guide": "",
                 "expires": int(time.time()) + 300, "url": "http://127.0.0.1:1245/mcp/" + "R" * 43}
         run.return_value = SimpleNamespace(stdout=agent.encode(link), returncode=0)
-        for chosen in (None, "dev.vklab.lab", "dev.vklab.lab.koog", "dev.vklab.lab.spatial", "dev.vklab.lab.koog.protest", "dev.vklab.lab.agent.preview"):
+        for chosen in (None, "dev.vklab.lab", "dev.vklab.lab.koog", "dev.vklab.lab.spatial", "dev.vklab.lab.koog.protest", "dev.vklab.lab.agent.preview", "dev.vklab.lab.web.preview", "dev.vklab.lab.web.media"):
             args.adb_package = chosen
             run.reset_mock()
             self.assertEqual(json.loads(agent.adb_invitation(args)), link)
@@ -400,6 +400,10 @@ class AgentTests(unittest.TestCase):
                 (root / fname).write_bytes(text.encode())
             self.assertEqual(agent.load_project(root, name=CONSOLE["name"]), CONSOLE)
             self.assertEqual(set(agent.load_project(root/"main.cpp")["files"]), {"main.cpp"})
+            extra = {"area.c", "detail.hxx", "data.inc", "code.inl", "templates.tpp"}
+            for path in extra:
+                (root / path).write_bytes(b"/* test */")
+            self.assertEqual(set(agent.load_project(root)["files"]), set(CONSOLE["files"]) | extra)
             descriptor = root / "studio.json"
             descriptor.write_bytes(agent.encode(GAME))
             self.assertEqual(agent.load_project(root), GAME)
@@ -1020,7 +1024,7 @@ class JVMTests(unittest.TestCase):
                 self.assertIn("inspect", tools)
                 self.assertNotIn("oneOf", tools["operate"].inputSchema["properties"]["command"])
                 self.assertTrue({"run","edit","read","sdk_read","sdk_search","stop_run","stop"} <= tools.keys())
-                self.assertFalse({"ask_user","recall","undo","overwrite","delete_saved"} & tools.keys())
+                self.assertFalse({"ask_user","recall","undo","overwrite","delete_saved","web_fetch","web_search","library_import"} & tools.keys())
                 self.assertFalse(tools["read"].annotations.readOnlyHint)
                 self.assertFalse(tools["edit"].annotations.readOnlyHint)
                 self.assertEqual(tools["edit"].inputSchema["required"],["path","old","text"])
@@ -1232,7 +1236,7 @@ class JVMTests(unittest.TestCase):
         message["id"] = 4
         tools = {t["name"]:t for t in post(message, 200)[1]["result"]["tools"]}
         self.assertTrue({"pairing","inspect","operate","screenshot","stop","stop_run","state","sdk_search","sdk_read"} <= tools.keys())
-        self.assertFalse({"frame","ask_user","recall","undo","overwrite","delete_saved"} & tools.keys())
+        self.assertFalse({"frame","ask_user","recall","undo","overwrite","delete_saved","web_fetch","web_search","library_import"} & tools.keys())
         self.assertEqual(set(tools["run"]["inputSchema"]["properties"]),{"message","rebuild"})
         self.assertFalse(tools["read"]["annotations"]["readOnlyHint"])
         self.assertFalse(tools["ui_list"]["annotations"]["readOnlyHint"])
@@ -1286,7 +1290,7 @@ class JVMTests(unittest.TestCase):
                 self.assertEqual(set(tools),{"pairing","request","project","diagnostics","operate","screenshot","stop","status"})
                 external = {s["properties"]["action"]["enum"][0]:s for s in op["oneOf"]}
                 self.assertIn("sdk_search",external)
-                self.assertNotIn("ask_user",external)
+                self.assertFalse({"ask_user","web_fetch","web_search","library_import"} & external.keys())
                 self.assertNotIn("capture",external["run"]["properties"])
             else:
                 self.assertEqual(set(tools),set(external) | {"pairing","inspect","operate","screenshot","stop_run"})

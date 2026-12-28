@@ -32,13 +32,13 @@ final class LinkChecks {
         try(var driver=AgentDriver.open()){
             check(a.approvalMode()==Approval.MANUAL&&!assistant.connected(),"requires fresh, signed-out AVD");
             test.awaitUi(a::hasWindowFocus,"editor");
-            for(String op:java.util.List.of("git_status","open_git")){
+            for(String op:java.util.List.of("git_status","open_git","web_fetch","web_search","library_import")){
                 var reply=new LocalBridge.Pending(new Handler(Looper.getMainLooper()),this,()->true);
                 try{
                     var command=Protocol.obj("command",Protocol.obj("action",op).toString());
                     check(reply.post(assistant::control,"operate",command),"MCP command");
                     var result=reply.resolve(reply.value.get(5,TimeUnit.SECONDS),false);
-                    check(result.code==422&&!a.gitVisible(),"unpaired MCP must not read or open Git");
+                    check(result.code==422&&!a.gitVisible(),"unpaired MCP accepted "+op);
                 }finally{reply.finish();}
             }
             var manager=a.getSystemService(AppFunctionManager.class);
@@ -56,6 +56,7 @@ final class LinkChecks {
                 test.awaitUi(a::hasWindowFocus,"function dismissed on cancel");
                 check(!a.gitVisible()&&a.approvalMode()==Approval.MANUAL&&result.getNow(-1)!=0,"canceled Git function");
             }
+            WebProjectChecks.boundaries(test,a);
         }finally{test.runOnMainSync(a::finish);}
     }
     void functions()throws Exception{

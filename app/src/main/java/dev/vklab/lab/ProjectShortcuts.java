@@ -39,12 +39,25 @@ final class ProjectShortcuts {
             Project project=Project.load(a,key);
             if(project==null||!project.key().equals(key)){a.hint(a.getString(R.string.pin_missing));return;}
             var info=build(a,project);
-            for(var pinned:manager.getPinnedShortcuts())if(info.getId().equals(pinned.getId())&&pinned.isEnabled()){
-                a.hint(a.getString(R.string.pin_exists));return;
-            }
-            // Acceptance belongs to the launcher. A true return value only means request dispatched.
-            if(!manager.requestPinShortcut(info,null))a.hint(a.getString(R.string.pin_unsupported));
+            // Both launcher queries are @WorkerThread. A save may be deleted while we wait.
+            new Thread(()->{
+                int message;
+                try{message=requestPin(a,key,manager,info);}
+                catch(RuntimeException e){message=R.string.pin_failed;}
+                int result=message;
+                if(result!=0)a.runOnUiThread(()->{
+                    if(a.foreground()&&info.getId().equals(ids(a).getString(key,null)))
+                        a.hint(a.getString(result));
+                });
+            },"Studio-pin-project").start();
         }catch(RuntimeException e){a.hint(a.getString(R.string.pin_failed));}
+    }
+    private static int requestPin(StudioActivity a,String key,ShortcutManager manager,ShortcutInfo info){
+        for(var pinned:manager.getPinnedShortcuts())
+            if(info.getId().equals(pinned.getId())&&pinned.isEnabled())return R.string.pin_exists;
+        if(!a.foreground()||!info.getId().equals(ids(a).getString(key,null)))return 0;
+        // Acceptance belongs to the launcher. A true return value only means request dispatched.
+        return manager.requestPinShortcut(info,null)?0:R.string.pin_unsupported;
     }
     static Project resolve(Context context,Intent intent){
         if(!OPEN.equals(intent.getAction()))return null;

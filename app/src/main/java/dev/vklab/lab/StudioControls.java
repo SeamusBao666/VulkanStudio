@@ -31,6 +31,14 @@ final class StudioControls {
     void sensitive(View v,String reason){sensitive.put(v,reason);}
     boolean clicking(){return clickOwner!=null;}
     Object clickOwner(){return clickOwner;}
+    String webWarning(JSONObject c){
+        String op=c.optString("action");
+        if(!Set.of("ui_click","ui_long","ui_input").contains(op))return null;
+        Target chosen=targets.get(c.optString("target"));
+        if(chosen==null)return null; // perform rejects stale targets
+        return "已读取外部资料。允许 "+StudioActionSchema.label(op)+"「"+clip(chosen.label(),120)+"」？"+
+            (op.equals("ui_input")?"\n"+c.optString("text"):"");
+    }
     String warning(JSONObject c){
         Target target=targets.get(c.optString("target"));
         if(target==null)return null;

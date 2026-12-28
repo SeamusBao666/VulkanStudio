@@ -1,5 +1,7 @@
 # 维护内置 Agent
 
+修改前对照 [AI 架构与边界](AI-ARCHITECTURE.md)，先判断业务归属、渠道和授权，再决定是否需要修改驱动。
+
 ## 先确定修改位置
 
 内置 Agent 只有一个驱动。Studio 负责业务、权限和手机交互，Koog 负责会话、提示历史、策略运行、原生工具调用及事件。添加业务能力时先改 `StudioActionSchema` 和共用执行器，声明适用渠道、副作用、校验和并发。随后运行 [入口对照测试](AI-COVERAGE.md#验证证据)。无须改 Koog、逐家写工具列表或为 MCP 写第二个业务函数。
@@ -16,7 +18,7 @@
 
 1. 在独立分支记录当前提交、已签 APK 的包名、版本和公开证书指纹。先用现有基线跑下面短测，可将结果与候选版本对照。
 2. 查 [上游发行说明](https://github.com/JetBrains/koog/releases)、[客户端接口](https://docs.koog.ai/llm-providers/) 和 [Maven Central 稳定产物](https://repo.maven.apache.org/maven2/ai/koog/agents-core/1.5.0/)。只在 `studio-agent/build.gradle` 调整 `koogVersion`，本轮为 1.5.0。五个模块同步升级。禁止静默跟随动态或预览版。
-3. `./gradlew :studio-agent:dependencies --configuration runtimeClasspath` 检查实际解析的版本，尤其是 Kotlin、序列化与 Ktor。基线 Gradle 8.13、AGP 8.13.0、JDK 17、Kotlin 2.4.21、Ktor BOM 3.6.1。必要时单独提交兼容修改。Kotlin MCP SDK 0.17.0 仅用于客户端测试，不能混入内置 Agent。
+3. `./gradlew :studio-agent:dependencies --configuration runtimeClasspath` 检查实际解析的版本，尤其是 Kotlin、序列化与 Ktor。基线 Gradle 8.13、AGP 8.13.0、JDK 17、Kotlin 2.4.21、Ktor BOM 3.6.1。AGP 内附的 D8 8.13.6 报 Kotlin 元数据改写错误，按 [Android 兼容表](https://developer.android.com/build/kotlin-support) 在 settings.gradle 单独指定 D8/R8 9.1.57（仅构建用，BSD-3-Clause / Apache-2.0）。AGP 自带兼容版本时移除。默认 Lint 也无法读取 Kotlin 2.4 元数据，暂以 `android.experimental.lint.version=9.5.3` 切换到 Lint 32.5.3。该开关属于 AGP 实验选项，升级后一起移除并重跑 `:app:lintDebug`。必要时单独提交兼容修改。Kotlin MCP SDK 0.17.0 在 `:studio-agent` 仍仅用于客户端测试。在独立的 `:studio-web` 中它只连接固定的 Exa 搜索工具，不能向 Koog 注册远端工具或影响 Studio MCP 服务端。
 4. 依次检查下表。升级时先尝试删除已经由上游覆盖的适配。每删一处先验证当年需要它的场景。不要复制 Koog 源码、另维护规划器或通过另一套工具表适配。
 5. 对照 DEX、ServiceLoader 和两个 ABI，执行设备验收。升级和无关业务改动分开提交。确认成功前保留原包和源码。
 
@@ -29,6 +31,8 @@
 | `Tool.encodeResultToParts` | 结果保留请求 ID。图片按工具名和 ID 附在普通结果之后的 user 消息中，兼容只接受用户图片的连接。用户补充单独排序。 | 各客户端原生支持工具图并通过两张不同图片、逆序响应、非视觉模型、本机显示和取消用例后简化。 |
 | `StudioChatClient.kt`、`KoogDriver.kt` | OpenAI 兼容和 Anthropic 使用上游客户端。保留 Studio schema 条件约束、选中强度、输出上限与流终止检查。DeepSeek 连续工具的 `reasoning_content` 仅在任务内按协议回传，不交给界面、日志和持久历史。 | 上游直接保留完整约束、思考设置、流式多工具和中断语义，断流测试证明不会执行半条指令。应用始终控制实际账号和网络连接。 |
 | `GeminiClient.kt` | 该版本 Google 客户端仍为预览，流式调用未保留所需的 `thoughtSignature`。目前只处理 GenerateContent 消息和不带 ID 的工具调用，复用 Koog `LLMClient`。 | 稳定 Google 客户端在合成的有签名、无 ID、多工具、图片、用量和取消用例全部通过，并可沿用当前认证。 |
+| `AgentDriver.Model`、`StudioTool` 与 `GeminiClient` | Koog 1.5.0 的 `LLMCapability` 和 `AttachmentSource` 表达图片、PDF、视频。Studio 先核验所选模型与端点，用户核对附件，现有 Gemini 适配只把标准二进制部分投射为 `inlineData`。 | 优先切换到能保留签名、工具顺序、原生附件和撤权行为的上游实现。移除适配前核对 `ProviderContract`、`ComposerFlow.webMedia*`、[功能及费用边界](WEB-MEDIA.md)。禁止根据 SDK 字段自动开启托管搜索。 |
+| `:studio-web` 的 `PublicWeb`、`ExaSearch` | jsoup 1.24.1 提取正文。Ktor 3.6.1 的 OkHttp 引擎显式搭配 OkHttp 4.12.1，默认 5.5.x Android 组件要求 SDK 37。服务返回文本格式有变时安全失败。 | 先看 `:app:dependencies --configuration debugRuntimeClasspath`。升级 SDK / AGP 后重新评估默认传输和原生搜索授权，保留实际套接字地址检查、取消和结果来源。检查 APK 的 `simplelogger.properties`，确保 Koog、Ktor 和 MCP 不在默认日志中输出工具参数。用[分层验证](WEB-RESEARCH.md)检查服务协议，禁止在 CI 自动联网检索。 |
 | `StudioResponsesClient.kt` | 套餐登录沿用用户选择的 Studio 授权和 Responses 通道。保留 `studio` 命名空间、工具 ID、必要的不透明延续字段和完成事件。 | 官方支持的等价绑定满足现有登录范围，并通过 `ChatGptDriverChecks` 和本人登录的设备冒烟。不能用 API Key 机制替换订阅。 |
 
 ## 升级短测
@@ -36,7 +40,7 @@
 按 [构建说明](../CONTRIBUTING.md#build-and-checks) 准备工具链、JDK 17、SDK 36、Android 36 SDK Sources（离线 Responses 测试）、NDK 27.2.12479018、CMake 3.22.1 和 Python。下面以 Linux 为例，将路径替换为本机依赖。测试使用合成响应，无需模型账号。
 
 ~~~sh
-./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :studio-agent:clientClasspath
+./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :studio-agent:clientClasspath :studio-web:test
 export STUDIO_TEST_JARS="/path/json-20250517.jar:/path/gson-2.11.0.jar"
 export STUDIO_TEST_KOOG=1
 python3 -B tools/test_agent.py -v JVMTests.test_platform_projection JVMTests.test_action_contract \
@@ -47,7 +51,7 @@ python3 -B tools/test_chatgpt_responses.py
 
 检查每项都是 `ok`，不要把缺依赖的 `skipped` 计为通过。完整互通检查先安装 Python 的 `mcp` 和 `jsonschema`，准备支持 app-server 的 Codex，再运行 `STUDIO_TEST_CODEX=1 python3 -B tools/test_agent.py -v`。Codex 检查用隔离的空配置，仅连接本机桥接，不调用模型。检查发现列表、授权前后差异、工具参数、读写互斥、同值不同类型 ID、取消和旧 `inspect/operate`。
 
-宿主 UI 使用 Linux x86_64，Gradle 保持 JDK 17，单独给 Robolectric 测试进程 JDK 21。需要的 JAR 可在线解析或用 `-PstudioTestAndroid=/path/to/cache` 指定本地 Robolectric Android 16 缓存目录。省略 `--tests` 可执行全部宿主 UI 场景。下方先测试默认包，再加 `-PagentPreview` 验证独立并装包。两个变体都要从实际入口核对包名、标签和调试开关。
+宿主 UI 使用 Linux x86_64，Gradle 保持 JDK 17，单独给 Robolectric 测试进程 JDK 21。需要的 JAR 可在线解析或用 `-PstudioTestAndroid=/path/to/cache` 指定本地 Robolectric Android 16 缓存目录。省略 `--tests` 可执行全部宿主 UI 场景。下方先测试默认包，再加 `-PwebPreview` 验证本分支的独立并装包。`-PagentPreview` 仍保留给原 Agent 预览版。两个变体都要从实际入口核对包名、标签和调试开关。
 
 ~~~sh
 ./gradlew -I tools/host-ui/test.gradle \
@@ -78,6 +82,8 @@ int main() {
 5. 用真实 MCP 客户端从配对到授权读写和状态查询，再撤权。Android 16 专用环境核对序列号后用 `adb -s "$SERIAL" shell cmd app_function help` 判断平台工具能力。按系统支持情况检查注册，另用有平台权限的独立应用在用户授权下调用 `dev.vklab.lab.StudioFunctions#state` 和草稿编辑、构建、状态。应用自调用、第三方调用和系统助手语音三项分别记录。
 
 ## 签名与回滚
+
+`-PwebPreview` 生成 `dev.vklab.lab.web.media`，版本码 62。用 `python3 -B tools/verify_agent_preview.py --web "$CANDIDATE" --alongside "$WEB61_APK"` 检查并装、权限、解码进程和签名。用[媒体测试](WEB-MEDIA.md#复现命令)复核预览、原件勾选、文本降级和离线工程。
 
 `-PagentPreview` 使用独立 ID `dev.vklab.lab.agent.preview`。构建任务沿用 debug 变体名称，预览包关闭调试和备份。Gradle 本机自动签名不能证明能覆盖已交付的包。发布测试包前，用拥有者保管的同一测试证书对已对齐的 APK 签名。测试签名不能用作正式版签名。运行以下两项分别检查并排安装和将来的同包升级。更新名称时同步核对验证脚本中预期的标签。
 

@@ -29,7 +29,8 @@ public final class StudioAiChecks extends Instrumentation {
     private boolean playOnly,gitOnly,gitCatalog,gitBoundaries,terminalOnly;
     private boolean captureOnly;
     private String gitTestCert;
-    private boolean skillsOnly,boundaries,loginOnly;
+    private boolean skillsOnly,boundaries,loginOnly,webMedia;
+    private String webCheck;
     private boolean chat,preview,slowChat,speechOnly,editorOnly,capabilitiesOnly,confirmationOnly,operatorOnly;
     private boolean settingsOnly,viewportOnly,exercise,glbOnly,largeOnly,treeOnly,windowOnly,framesOnly,layoutOnly,audioOnly;
     private int largeMiB,wifiPort;
@@ -50,6 +51,8 @@ public final class StudioAiChecks extends Instrumentation {
         captureOnly="capture".equals(mode);
         if(gitOnly)gitTestCert=extras.getString("localCert");
         if(mode!=null&&mode.startsWith("runtime-"))runtime=mode;
+        webMedia="web-media".equals(mode);
+        if("web-live".equals(mode)||"web-search".equals(mode))webCheck=mode;
         skillsOnly="skills".equals(mode);
         boundaries="boundaries".equals(mode);
         gltfSdk="gltf-sdk".equals(mode);
@@ -332,6 +335,16 @@ public final class StudioAiChecks extends Instrumentation {
                 status.putString("play","PASS · policies, report privacy, offline console, ZIP, Vulkan, store screenshots");
                 finish(Activity.RESULT_OK,status);return;
             }
+            if(webCheck!=null){
+                check(android.os.Build.MODEL.contains("sdk_gphone"),"use a disposable emulator");
+                status.putString(webCheck,WebProjectChecks.live(this,webCheck.equals("web-search")));
+                finish(Activity.RESULT_OK,status);return;
+            }
+            if(webMedia){
+                WebMediaChecks.run(this);
+                status.putString("web-media","PASS · platform FD/IPC, PNG, PDF pages, three MP4 frames and muted excerpt");
+                finish(Activity.RESULT_OK,status);return;
+            }
             if(skillsOnly){
                 SkillChecks.run(this,ctx);
                 AiPackageChecks.run(treeFixture());
@@ -569,7 +582,8 @@ public final class StudioAiChecks extends Instrumentation {
                 status.putString("failure",e.getClass().getName());
                 status.putString("location",trace.toString());
             }else status.putString("failure",e.toString());
-            if(skillsOnly)status.putString("location",Arrays.stream(e.getStackTrace()).limit(5).toList().toString());
+            if(skillsOnly||webMedia||webCheck!=null||"runtime-web-libraries".equals(runtime))
+                status.putString("location",Arrays.stream(e.getStackTrace()).limit(5).toList().toString());
             if(providers)status.putString("location",Arrays.stream(e.getStackTrace()).filter(f->f.getClassName().contains("ApiChecks")).limit(3).toList().toString());
             finish(Activity.RESULT_CANCELED,status);
         }

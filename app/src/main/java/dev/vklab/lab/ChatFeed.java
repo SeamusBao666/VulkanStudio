@@ -261,6 +261,7 @@ final class ChatFeed {
     private void receipt(LinearLayout group,String stats,boolean quota,boolean interrupted,TaskChanges changes){
         if(!stats.isBlank()){
             var label=text(stats,12,MUTED);
+            WebResearch.links(a,label,stats);
             ui.pad(label,3,1,3,6);
             group.addView(label,ui.params(ui.match,ui.wrap));
         }

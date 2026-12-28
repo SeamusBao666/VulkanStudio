@@ -731,6 +731,7 @@ final class StudioUi {
     private void showCommands(){
         if(!consolePage||!a.foreground()||a.controls.clicking()||a.gitVisible())return;
         if(a.operator.active()){a.hint(a.getString(R.string.ui_workspace_changed_or_busy));return;}
+        a.operator.revokeWeb();
         a.controls.clear();
         info.setVisibility(View.GONE);
         terminal.setVisibility(View.GONE);

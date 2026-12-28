@@ -157,22 +157,29 @@ final class ApiProvider implements AgentProvider {
         if(!agent&&request.has("tools"))throw new Failure("对话不能执行工具",Reason.OTHER);
         long images=0;
         int imageCount=0;
+        String attachment=null;
         JSONArray messages=request.getJSONArray(google?"contents":"messages");
         for(int i=0;i<messages.length();i++){
             JSONArray parts=messages.getJSONObject(i).optJSONArray(google?"parts":"content");
             if(parts==null)continue;
             for(int n=0;n<parts.length();n++){
                 var item=parts.getJSONObject(n);
-                if(item.has("fileData"))throw invalidImage();
+                if(item.has("fileData")||item.has("file_data")||item.has("inline_data")||
+                        google&&item.has("type")||!google&&item.has("inlineData"))throw invalidImage();
                 if("image_url".equals(item.optString("type"))){
                     String url=item.getJSONObject("image_url").getString("url");
                     if(!url.startsWith("data:image/png;base64,"))throw invalidImage();
                     images+=url.length();imageCount++;
                 }else if("image".equals(item.optString("type"))||item.has("inlineData")){
                     var data=item.getJSONObject(google?"inlineData":"source");
-                    if(!"image/png".equals(data.opt(google?"mimeType":"media_type"))||
-                            !google&&!"base64".equals(data.opt("type")))throw invalidImage();
+                    String mime=data.optString(google?"mimeType":"media_type");
                     int length=data.getString("data").length();
+                    if(!"image/png".equals(mime)){
+                        if(!google||!agent||!"user".equals(messages.getJSONObject(i).opt("role"))||
+                                attachment!=null||length<4||length>4*((AgentDriver.Attachment.LIMIT+2)/3))throw invalidImage();
+                        attachment=mime;
+                    }
+                    if(!google&&!"base64".equals(data.opt("type")))throw invalidImage();
                     if(vendor==ApiVendor.CLAUDE&&length>10_000_000)
                         throw new Failure("单张图片编码超过 Claude 的 10 MB 限制，未发送",Reason.OTHER);
                     images+=length;imageCount++;
@@ -180,6 +187,7 @@ final class ApiProvider implements AgentProvider {
             }
         }
         String model=resolve(choice,images>0,agent);
+        if(attachment!=null&&!vendor.agentSpec(model,choice.effort()).accepts(attachment))throw invalidImage();
         if(!google&&(!model.equals(request.opt("model"))||!Boolean.TRUE.equals(request.opt("stream")))||
                 vendor==ApiVendor.OPENAI&&!Boolean.FALSE.equals(request.opt("store")))
             throw new Failure("请求与所选模型或隐私设置不匹配",Reason.OTHER);
@@ -192,7 +200,7 @@ final class ApiProvider implements AgentProvider {
             return null;
         });
     }
-    private Failure invalidImage(){return new Failure("仅支持本地 PNG 图片",Reason.OTHER);}
+    private Failure invalidImage(){return new Failure("所选连接不支持此附件，未发送",Reason.OTHER);}
     private interface Decoder {String read(InputStream input,String type)throws Exception;}
     private String post(String model,byte[] payload,Decoder decoder)throws Exception{
         final String key;

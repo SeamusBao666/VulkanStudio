@@ -64,12 +64,12 @@ jobs:
         shell: bash
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon --console=plain :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug
+          ./gradlew --no-daemon --console=plain :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug :studio-web:test
 
       - name: Build debug APK, test APK and lint (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: .\gradlew.bat --no-daemon --console=plain :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug
+        run: .\gradlew.bat --no-daemon --console=plain :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug :studio-web:test
 
       - name: Verify packaged examples and native tools
         shell: bash

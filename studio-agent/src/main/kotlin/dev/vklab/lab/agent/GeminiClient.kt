@@ -57,9 +57,9 @@ internal class GeminiClient(
                             when (part) {
                                 is MessagePart.Text -> put("text", part.text)
                                 is MessagePart.Attachment -> putJsonObject("inlineData") {
-                                    val image = part.source as AttachmentSource.Image
-                                    put("mimeType", "image/png")
-                                    put("data", (image.content as AttachmentContent.Binary).asBase64())
+                                    val source = part.source
+                                    put("mimeType", source.mimeType)
+                                    put("data", (source.content as AttachmentContent.Binary).asBase64())
                                 }
                                 is MessagePart.Tool.Result -> putJsonObject("functionResponse") {
                                     put("name", part.tool)

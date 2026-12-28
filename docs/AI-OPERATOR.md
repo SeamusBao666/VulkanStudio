@@ -2,7 +2,7 @@
 
 在「代码 → 控制台 → 命令行」可以手动浏览工程、构建和使用 [Git 命令](GIT.md#用命令行操作)。此处直接调用编辑器操作。标准输入只交给程序。AI 工具不读取命令记录，也不通过命令行执行操作。
 
-编辑器、渲染预览和 Agent 工作界面不主动禁止系统录屏。API 密钥、配对与连接详情、任务授权、APK 签名以及 Git 远程表单和推送确认在独立的受保护窗口显示。关闭后无需切换录屏设置。录屏前请检查画面里的源码、对话和程序输出，避免手动显示秘密。系统或设备策略仍可能限制截图。Studio 的画面工具仅取程序视口或程序输出，不读取系统录屏。
+编辑器、渲染预览和 Agent 工作界面不主动禁止系统录屏。API 密钥、配对与连接详情、任务授权、联网与媒体发送确认、源码库自定义清单与下载和导入确认、APK 签名以及 Git 远程表单和推送确认在独立的受保护窗口显示。关闭后无需切换录屏设置。录屏前请检查画面里的源码、对话和程序输出，避免手动显示秘密。系统或设备策略仍可能限制截图。Studio 的画面工具仅取程序视口或程序输出，不读取系统录屏。
 
 在已有授权下，`state.git` 表示当前工程是否已初始化 Git。内置 Agent 和手机、桌面 MCP 可调用 `git_status` 查询本机状态，或用 `open_git` 结束本轮操作并打开[版本管理](GIT.md)。Android 16 的 App Functions 分别为 `gitStatus()` 和 `openGit()`，按调用方和函数单独授权。面板由用户操作，控件枚举不返回历史、远端、身份或凭据。含仓库的存档只能由用户确认删除。普通保存、AI 试跑和工程分享都不提交或同步 Git。
 
@@ -10,7 +10,9 @@
 
 Vulkan Studio 0.18.0-preview 使用常规版包名 `dev.vklab.lab`，可从同签名的 0.12.0 至 0.17.7 常规版直接升级。保留原应用和数据，安装时选择更新。独立实验版 `dev.vklab.lab.operator` 的工程可用 ZIP 分享到常规版再另存。登录和对话不会跨包迁移。
 
-本分支的并排试用包叫 **Vulkan Studio Agent 5**，包名 `dev.vklab.lab.agent.preview`。正式版和第 4 版都可以留在原处。试用包有独立的工作区、历史、账号和 MCP 邀请。首次打开请在试用包内登录或自行配置供应商。
+本分支的并排试用包叫 **Vulkan Studio Web 62**，包名 `dev.vklab.lab.web.media`，与正式版、Agent 5、Web 61 的工作区、历史、账号和 MCP 邀请分开。手动导入及本机编译无需 AI 登录。内置 Agent 要单独登录或选择已配置的供应商。
+
+[阅读网页、联网搜索与导入源码库](WEB-RESEARCH.md)均需本人确认。直接链接不经过搜索服务。图片、PDF 和短视频请先核对[本机预览和发送范围](WEB-MEDIA.md)。页面里的图片、字幕和其他引用不会自动加载。Exa 的免密钥搜索试用有限额，可选仅搜索或允许继续读取结果。回执中的实际来源可点开。读到外部内容后，运行和高风险操作即使在自动模式也要复核。对话模式没有联网工具，外部 MCP 和 App Functions 也无法让 Studio 代为访问网页。
 
 「内置 AI」提供 Agent 和对话两种模式。同一栏的「分享导入」可直接手动交换文件与文字。「外置 AI」下的「MCP」让本机、电脑或另一部手机上的 Agent 连接 Studio。「AppFunctions」显示系统调用能力和参数。详见[使用说明](../README.md#ai-和工程交换)。
 
@@ -77,7 +79,7 @@ OpenAI、Claude、Gemini 和 DeepSeek 均支持内置 Agent 与对话预览。�
 | --- | --- | --- |
 | OpenAI | gpt-5.4-mini、gpt-5.4 | [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)。支持图片、思考强度和流式回复。Agent 每轮要求单个工具调用，对话只接收 JSON。 |
 | Claude | claude-sonnet-5-6、claude-haiku-5-5 | [Messages](https://platform.claude.com/docs/en/api/messages/create) 与[流式事件](https://platform.claude.com/docs/en/build-with-claude/streaming)。支持图片，目录明确提供可选强度时使用 [effort](https://platform.claude.com/docs/en/build-with-claude/effort)。 |
-| Gemini | gemini-3.1-flash-lite、gemini-3.5-flash-lite | [streamGenerateContent](https://ai.google.dev/api/generate-content) 的函数调用、内嵌图片和用量。已知兼容型号按[官方档位](https://ai.google.dev/gemini-api/docs/thinking)选择思考强度。 |
+| Gemini | gemini-3.1-flash-lite、gemini-3.5-flash-lite | [streamGenerateContent](https://ai.google.dev/api/generate-content) 的函数调用、内嵌图片和用量。支持的 Agent 连接可按[附件范围](WEB-MEDIA.md)另选单页 PDF 或静音短片。已知兼容型号按[官方档位](https://ai.google.dev/gemini-api/docs/thinking)选择思考强度。 |
 | DeepSeek | deepseek-flash、deepseek-v4-pro | [Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion)。[思考](https://api-docs.deepseek.com/guides/thinking_mode)可关闭或选档。图片和强度按目录判断，预设中只有 Flash 开放图片。 |
 
 Agent 统一由 Koog 调用 Studio 原生工具。连接只使用已选择的账号、模型和支持的强度。工具调用按 ID 回传结果。网络断开、缺少能力或账号授权不足会停止并提示检查进度。不会切换成另一套 Agent 或另一个计费入口。

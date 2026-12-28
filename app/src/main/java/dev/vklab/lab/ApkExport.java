@@ -26,7 +26,9 @@ final class ApkExport {
                 throw new IllegalArgumentException("ABI");
             if(!id.matches("[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+")||id.length()>127
                     ||id.equals("dev.vklab.lab")||id.equals("dev.vklab.lab.spatial")||id.equals("dev.vklab.lab.koog")
-                    ||id.equals("dev.vklab.lab.koog.protest")||id.equals("dev.vklab.lab.agent.preview")||id.equals(BuildConfig.APPLICATION_ID))
+                    ||id.equals("dev.vklab.lab.koog.protest")||id.equals("dev.vklab.lab.agent.preview")
+                    ||id.equals("dev.vklab.lab.web.preview")||id.equals("dev.vklab.lab.web.media")
+                    ||id.equals(BuildConfig.APPLICATION_ID))
                 throw new IllegalArgumentException("applicationId");
             if(label.isBlank()||label.length()>80||version.isBlank()||version.length()>64||
                     (label+version).matches("(?s).*[\\p{Cntrl}].*")||code<1||code>2100000000)
@@ -172,6 +174,7 @@ final class ApkExport {
             zip.putNextEntry(new ZipEntry("assets/"+WindowSettings.ASSET));
             zip.write(project.window.json().toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
             zip.closeEntry();
+            writeLibraryLicenses(zip,project);
             for(String notice:List.of("LICENSE","libcxx.txt","libcxxabi.txt","compiler-rt.txt","LLVM.txt",
                     "TinyGLTF.txt","OpenXR.txt")){
                 if(notice.equals("OpenXR.txt")&&!openxr)continue;
@@ -200,6 +203,10 @@ final class ApkExport {
         skipped=manifest.omitted(runtime);
         check();
         return output;
+    }
+    static void writeLibraryLicenses(ZipOutputStream zip,Project project)throws IOException{
+        for(var entry:project.files.entrySet())if(Project.libraryNotice(entry.getKey()))
+            Project.write(zip,"assets/licenses/"+entry.getKey(),entry.getValue().getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
     private void add(ZipOutputStream zip,String name,File source)throws IOException{
         zip.putNextEntry(new ZipEntry(name));

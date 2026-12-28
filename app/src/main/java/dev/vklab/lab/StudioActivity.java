@@ -23,6 +23,9 @@ public final class StudioActivity extends Activity {
     private StudioUi ui;
     private GitPanel git;
     StudioControls controls;
+    WebPreview.Decoder webDecoder=WebPreviewService::open;
+    java.util.function.Supplier<dev.vklab.lab.web.PublicWeb> webClient=dev.vklab.lab.web.PublicWeb::new;
+    final LibraryPanel libraries=new LibraryPanel(this);
     final RunFilePanel runFiles=new RunFilePanel(this);
     final ApkExportPanel apkExport=new ApkExportPanel(this);
     private DeviceRunner deviceRunner;
@@ -373,6 +376,9 @@ public final class StudioActivity extends Activity {
         if(ui.diff.active())ui.setConsolePage(false);
     }
     boolean gitVisible(){return git!=null&&git.active();}
+    boolean canReviewWeb(){
+        return foreground()&&!controls.clicking()&&!gitVisible()&&!ui.commandsVisible();
+    }
     void gitCommand(List<String> args){
         if(!ui.commandsVisible()||!foreground||controls.clicking()||operator.active()||gitVisible())return;
         git.command(ui.commands,args);
@@ -380,6 +386,8 @@ public final class StudioActivity extends Activity {
     void git(){
         if(gitVisible())return;
         if(ui.commandsVisible())ui.setConsolePage(true);
+        // A pending download must not open a review over private Git controls.
+        operator.revokeWeb();
         controls.clear();
         git.show();
     }
@@ -857,6 +865,9 @@ public final class StudioActivity extends Activity {
         if(apkExport.receive(request,result==RESULT_OK&&data!=null?data.getData():null))return;
         if(deviceRunner.documentResult(request,result==RESULT_OK?data:null))return;
         if(skillPanel.receive(request,result==RESULT_OK&&data!=null?data.getData():null))return;
+        if(request==LibraryPicker.PICK){
+            libraries.picker.receive(result==RESULT_OK&&data!=null?data.getData():null);return;
+        }
         if(request==RunFilePanel.LOCATE)return;
         if(request==RunFilePanel.PICK){
             runFiles.receive(result==RESULT_OK&&data!=null?data.getData():null);return;
@@ -1135,6 +1146,7 @@ public final class StudioActivity extends Activity {
         deviceRunner.resumeAfterDocument();
         if(Build.VERSION.SDK_INT>=36)StudioFunctions.enter(this);
         assistant.resumePage();
+        libraries.picker.resume();
     }
     @Override protected void onPause(){
         git.close();
@@ -1158,6 +1170,8 @@ public final class StudioActivity extends Activity {
     @Override protected void onDestroy(){
         git.close();
         apkExport.cancel();
+        libraries.picker.clear();
+        libraries.close();
         runFiles.cancel();
         ui.diff.close();
         operator.destroy();
