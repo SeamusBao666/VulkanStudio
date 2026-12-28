@@ -9,8 +9,7 @@ import static dev.vklab.lab.ModelProvider.Model;
 
 /** One complete, immutable catalog. Null means a capability was not advertised. */
 final class ApiCatalog {
-    record Entry(Model model,Boolean image,Boolean tools,long context,long output) {
-        Entry(Model model,Boolean image,Boolean tools){this(model,image,tools,0,0);}
+    record Entry(Model model,Boolean image,Boolean tools,long context,long output,boolean video,boolean pdf) {
         boolean usable(boolean withImage,boolean agent){
             return !(withImage&&!Boolean.TRUE.equals(image)||agent&&Boolean.FALSE.equals(tools));
         }
@@ -100,12 +99,18 @@ final class ApiCatalog {
         JSONArray inputs=row.optJSONArray("input_modalities"),outputs=row.optJSONArray("output_modalities");
         if(inputs==null)inputs=row.optJSONArray("inputModalities");
         if(outputs==null)outputs=row.optJSONArray("outputModalities");
+        boolean video=preset!=null&&preset.video(),pdf=preset!=null&&preset.pdf();
         if(inputs!=null){
             if(!contains(inputs,"text"))return null;
             image=contains(inputs,"image");
+            video=contains(inputs,"video")||contains(inputs,"video/mp4");
+            pdf=contains(inputs,"pdf")||contains(inputs,"application/pdf");
         }
+        // An explicit exclusion in either representation wins, even when the directory disagrees.
+        video=vendor==ApiVendor.GEMINI&&(inputs==null||video)&&supported(caps,"video_input",video);
+        pdf=vendor==ApiVendor.GEMINI&&(inputs==null||pdf)&&supported(caps,"pdf_input",pdf);
         if(outputs!=null&&!contains(outputs,"text"))return null;
-        image=supported(caps,"image_input",image);
+        if(inputs==null||Boolean.TRUE.equals(image))image=supported(caps,"image_input",image);
         tools=supported(caps,"tool_use",supported(caps,"function_calling",supported(row,"supports_tools",tools)));
         var levels=new ArrayList<String>();
         String defaultEffort="";
@@ -135,6 +140,6 @@ final class ApiCatalog {
         long context=row.optLong("context_window",row.optLong("max_input_tokens",row.optLong("inputTokenLimit",0)));
         long output=row.optLong("max_output_tokens",row.optLong("outputTokenLimit",0));
         return new Entry(new Model(id,id,List.copyOf(levels),defaultEffort),image,tools,
-            Math.max(0,context),Math.max(0,output));
+            Math.max(0,context),Math.max(0,output),video,pdf);
     }
 }

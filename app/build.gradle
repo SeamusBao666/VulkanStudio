@@ -5,8 +5,9 @@ def previewPlay = project.hasProperty('playPreview')
 def storePlay = project.hasProperty('playStore')
 def play = previewPlay || storePlay
 def agentPreview = project.hasProperty('agentPreview')
-if (agentPreview && (play || project.hasProperty('spatialPreview')))
-    throw new GradleException('Use -PagentPreview without Play or Spatial preview flags')
+def webPreview = project.hasProperty('webPreview')
+if ((agentPreview || webPreview) && (play || project.hasProperty('spatialPreview') || agentPreview && webPreview))
+    throw new GradleException('Choose just one Studio preview variant')
 if (play && project.hasProperty('spatialPreview')) throw new GradleException('Play builds must use dev.vklab.lab')
 if (play) layout.buildDirectory.set(file(storePlay ? 'build/store' : 'build/play'))
 def playOrigin = storePlay ? project.findProperty('playOrigin') : ''
@@ -40,6 +41,7 @@ dependencies {
     // Studio depends on the Java port at compile time. All distributions use
     // the same implementation. Test probes never enter the main APK.
     runtimeOnly project(':studio-agent')
+    implementation project(':studio-web')
     androidTestRuntimeOnly project(path: ':studio-agent', configuration: 'androidProbes')
     implementation 'org.eclipse.jgit:org.eclipse.jgit:7.8.1.202611041320-r'
     implementation 'com.android.tools.build:apksig:8.13.0'
@@ -97,11 +99,11 @@ android {
     externalNativeBuild {
         cmake { path file('src/main/cpp/CMakeLists.txt'); version '3.22.1' }
     }
-    if (agentPreview) {
+    if (agentPreview || webPreview) {
         buildTypes.debug {
-            applicationIdSuffix '.agent.preview'
-            versionNameSuffix '-agent.5'
-            manifestPlaceholders.studioLabel = 'Vulkan Studio Agent 5'
+            applicationIdSuffix(webPreview ? '.web.media' : '.agent.preview')
+            versionNameSuffix(webPreview ? '-web.2' : '-agent.5')
+            manifestPlaceholders.studioLabel = webPreview ? 'Vulkan Studio Web 62' : 'Vulkan Studio Agent 5'
             debuggable false
             jniDebuggable false
         }
@@ -129,13 +131,16 @@ android {
     sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/lessons'))
     sourceSets.androidTest.assets.srcDir(rootProject.file('samples/spatial'))
     sourceSets.androidTest.assets.srcDir(rootProject.file('samples/runtime'))
+    // Optional generated test-only media. These are never part of the application APK.
+    if (project.hasProperty('studioMediaFixtures'))
+        sourceSets.androidTest.assets.srcDir(rootProject.file(project.property('studioMediaFixtures')))
 }
 
 // Only the separate preview package advances. Keep all normal versions unchanged.
-if (agentPreview) {
+if (agentPreview || webPreview) {
     androidComponents {
         onVariants(selector().withBuildType('debug')) { variant ->
-            variant.outputs.each { output -> output.versionCode.set(60) }
+            variant.outputs.each { output -> output.versionCode.set(webPreview ? 62 : 60) }
         }
     }
 }
@@ -195,7 +200,7 @@ def copyLessons = tasks.register('copyLessons', Sync) {
     from(rootProject.file('samples/input.cpp')) { into 'ondevice/input'; rename { 'main.cpp' } }
     from(rootProject.file('samples/score.cpp')) { into 'ondevice/score'; rename { 'main.cpp' } }
     from(rootProject.file('samples')) { include 'score.hpp','sum.cpp'; into 'ondevice/score' }
-    from(file('src/main/assets')) { include 'app_functions.xml','toolchain/studio_input.hpp','toolchain/studio_window.hpp','toolchain/studio_mapped.hpp','toolchain/studio_pause.c' }
+    from(file('src/main/assets')) { include 'app_functions.xml','libraries/*.json','toolchain/studio_input.hpp','toolchain/studio_window.hpp','toolchain/studio_mapped.hpp','toolchain/studio_pause.c' }
     from(files('src/main/assets/examples.tsv','src/main/assets/examples_en.tsv')) {
         if (!spatialEnabled || play) {
             filteringCharset = 'UTF-8'

@@ -9,6 +9,8 @@ import ai.koog.agents.core.dsl.extension.*
 import ai.koog.agents.features.eventHandler.feature.EventHandler
 import ai.koog.prompt.executor.model.PromptExecutor
 import ai.koog.prompt.llm.LLModel
+import ai.koog.prompt.message.AttachmentContent
+import ai.koog.prompt.message.AttachmentSource
 import ai.koog.prompt.message.Message
 import ai.koog.prompt.message.MessagePart
 import ai.koog.serialization.JSONSerializer
@@ -26,12 +28,15 @@ internal class StudioAction(
     val call: suspend (JsonObject) -> AgentDriver.Result,
 )
 
-internal fun studioActions(actions: AgentDriver.Actions): Map<String, StudioAction> =
+internal fun studioActions(actions: AgentDriver.Actions, model: AgentDriver.Model? = null): Map<String, StudioAction> =
     actions.definitions().associate { definition ->
         val name = definition.name()
         val schema = Json.parseToJsonElement(definition.inputSchema()).jsonObject
         name to StudioAction(name, definition.description(), schema, definition.maxParallel()) { arguments ->
-            runInterruptible(Dispatchers.IO) { actions.call(name, arguments.toString()) }
+            runInterruptible(Dispatchers.IO) { actions.call(name, arguments.toString()) }.also { result ->
+                check(result.images().isEmpty() || model?.vision() != false)
+                result.attachment()?.let { check(name == "web_fetch" && model?.accepts(it.mime()) == true) }
+            }
         }
     }
 
@@ -59,6 +64,15 @@ internal class StudioTool(private val action: StudioAction) :
         buildList {
             add(MessagePart.Text(encodeResultToString(result, serializer)))
             if (!result.error()) result.images().forEach { add(MessagePart.Attachment(png(it))) }
+            result.attachment()?.let { file ->
+                val bytes = AttachmentContent.Binary.Bytes(file.bytes())
+                val source = when (file.mime()) {
+                    "video/mp4" -> AttachmentSource.Video(bytes, "mp4")
+                    "application/pdf" -> AttachmentSource.File(bytes, "pdf", file.mime(), "page.pdf")
+                    else -> error("Unsupported attachment")
+                }
+                add(MessagePart.Attachment(source))
+            }
         }
 
     companion object {
@@ -115,7 +129,7 @@ private fun studioRun(definitions: Collection<StudioAction>, config: HistoryComp
                     if (illustrated.isNotEmpty()) user {
                         for (result in illustrated) {
                             text("Studio 工具结果 " + result.tool + " · " + result.id)
-                            result.parts.orEmpty().filterIsInstance<MessagePart.Attachment>().forEach { image(it.source as ai.koog.prompt.message.AttachmentSource.Image) }
+                            result.parts.orEmpty().filterIsInstance<MessagePart.Attachment>().forEach { attachment(it.source) }
                         }
                     }
                     if (addition != null) user {

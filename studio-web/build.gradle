@@ -1,0 +1,21 @@
+apply plugin: 'org.jetbrains.kotlin.jvm'
+kotlin { jvmToolchain(17) }
+
+// Public network reads are independent of Koog, the model provider and the phone MCP server.
+dependencies {
+    implementation 'org.jsoup:jsoup:1.24.1'
+    implementation "com.squareup.okhttp3:okhttp:$okhttpVersion"
+    implementation platform("io.ktor:ktor-bom:$ktorVersion")
+    // Keep Ktor's matching Okio and coroutines. Only replace its default OkHttp
+    // 5.5 Android dependency, which requires compileSdk 37.
+    implementation("io.ktor:ktor-client-okhttp-jvm:$ktorVersion") {
+        exclude group: 'com.squareup.okhttp3'
+    }
+    implementation "io.modelcontextprotocol:kotlin-sdk-client:$mcpClientVersion"
+    testImplementation 'junit:junit:4.13.2'
+}
+
+test {
+    systemProperty 'studio.live', project.hasProperty('studioLive')
+    testLogging { events 'passed', 'skipped', 'failed'; exceptionFormat 'full' }
+}

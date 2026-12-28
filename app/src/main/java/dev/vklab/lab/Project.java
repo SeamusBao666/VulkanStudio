@@ -77,7 +77,7 @@ final class Project implements RunFiles.Scope {
     private boolean contains(java.util.regex.Pattern pattern,boolean headers){
         if(!onDevice())return false;
         for(var f:files.entrySet()){
-            if(document(f.getKey())||!f.getKey().matches(headers?".*[.](cpp|cc|cxx|h|hh|hpp)":".*[.](cpp|cc|cxx)"))continue;
+            if(document(f.getKey())||!f.getKey().matches(headers?".*[.](c|cpp|cc|cxx|h|hh|hpp|hxx|inc|inl|tpp)":".*[.](c|cpp|cc|cxx)"))continue;
             if(pattern.matcher(COMMENTS.matcher(f.getValue()).replaceAll(" ")).find())return true;
         }
         return false;
@@ -102,7 +102,7 @@ final class Project implements RunFiles.Scope {
     private static boolean segment(String s){
         if(s.isEmpty()||s.length()>64||s.contains("..")||s.endsWith(".")||s.endsWith(" "))return false;
         String lower=s.toLowerCase(Locale.ROOT);
-        if(lower.equals("project.json")||lower.equals("studio.hpp")||lower.matches("studio_.*[.](h|hh|hpp)"))
+        if(lower.equals("project.json")||lower.equals("studio.hpp")||lower.matches("studio_.*[.](h|hh|hpp|hxx|inc|inl|tpp)"))
             return false;
         return s.matches("[a-zA-Z0-9_\u3400-\u9fff][a-zA-Z0-9_\u3400-\u9fff. -]*");
     }
@@ -179,6 +179,9 @@ final class Project implements RunFiles.Scope {
         if((long)source.length()-old.length()+replacement.length()>SOURCE_LIMIT)throw new IOException(sourceLimit());
         return source.substring(0,at)+replacement+source.substring(at+old.length());
     }
+    static final String LIBRARY_NAME="[a-z][a-z0-9_-]{0,31}";
+    static boolean translationUnit(String path){return path.matches(".*[.](c|cpp|cc|cxx)");}
+    static boolean libraryNotice(String path){return path.matches("third_party/"+LIBRARY_NAME+"/LICENSE[.]txt");}
     static boolean deviceFileName(String path){
         if(ApkManifest.FILE.equals(path))return true;
         if(path==null||path.isEmpty()||path.length()>200)return false;
@@ -190,8 +193,9 @@ final class Project implements RunFiles.Scope {
             if(!path.startsWith(SKILLS)||path.indexOf('/',SKILLS.length())<0)return false;
             if(file.matches(".*[.](txt|yaml|yml|json)"))return true;
         }
+        if(libraryNotice(path)||path.matches("third_party/"+LIBRARY_NAME+"/library[.]json"))return true;
         return file.toLowerCase(Locale.ROOT).endsWith(".md")||(modelFile(file)||audioFile(file)||
-            file.matches("[A-Za-z0-9_][A-Za-z0-9_.-]*[.](cpp|cc|cxx|h|hh|hpp|vert|frag|comp|(?i:png|jpg|jpeg))"));
+            file.matches("[A-Za-z0-9_][A-Za-z0-9_.-]*[.](c|cpp|cc|cxx|h|hh|hpp|hxx|inc|inl|tpp|vert|frag|comp|(?i:png|jpg|jpeg))"));
     }
     static String assetSymbol(String path){
         StringBuilder id=new StringBuilder();
@@ -324,7 +328,7 @@ final class Project implements RunFiles.Scope {
     }
     static boolean validFile(String f) {
         return f.length()<=64&&!f.contains("..")&&!f.equals("studio.hpp")&&
-            f.matches("[A-Za-z0-9_][A-Za-z0-9_.-]*[.](cpp|cc|cxx|h|hh|hpp)");
+            f.matches("[A-Za-z0-9_][A-Za-z0-9_.-]*[.](c|cpp|cc|cxx|h|hh|hpp|hxx|inc|inl|tpp)");
     }
     private static void checkHeader(String name,String mode,boolean hasEntry,int count)throws IOException{
         if(name.isBlank()||name.length()>40||!UTF_8.newEncoder().canEncode(name)||name.matches("(?s).*[\\p{Cntrl}/\\\\].*"))
@@ -743,23 +747,24 @@ final class Project implements RunFiles.Scope {
     }
     // ZipInputStream alone accepts a download cut short between complete entries.
     // Require an end record and check its entry count before accepting a partial project.
+    static int zipEnd(ByteBuffer buf)throws IOException{
+        int end=buf.limit()-22;
+        for(int i=end;i>=Math.max(0,end-65535);i--)
+            if(buf.getInt(i)==0x06054b50&&Short.toUnsignedInt(buf.getShort(i+20))==end-i)return i;
+        throw new IOException("ZIP 不完整，请重新下载完整工程");
+    }
     static int zipEntryCount(byte[] bytes)throws IOException{
         ByteBuffer buf=ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN);
-        int end=bytes.length-22;
-        for(int i=end;i>=Math.max(0,end-65535);i--){
-            if(buf.getInt(i)!=0x06054b50||Short.toUnsignedInt(buf.getShort(i+20))!=end-i)continue;
-            int count=Short.toUnsignedInt(buf.getShort(i+10));
-            // ZIP64 end record followed by its locator and the legacy end record.
-            if(count==65535&&i>=76&&buf.getInt(i-20)==0x07064b50){
-                int pos=i-76;
-                if(buf.getInt(pos)!=0x06064b50||buf.getLong(pos+4)!=44)throw new IOException("ZIP64 目录无效");
-                long actual=buf.getLong(pos+32);
-                if(actual<65535||actual>Integer.MAX_VALUE)throw new IOException("ZIP64 文件数无效");
-                return (int)actual;
-            }
-            return count;
+        int i=zipEnd(buf),count=Short.toUnsignedInt(buf.getShort(i+10));
+        // ZIP64 end record followed by its locator and the legacy end record.
+        if(count==65535&&i>=76&&buf.getInt(i-20)==0x07064b50){
+            int pos=i-76;
+            if(buf.getInt(pos)!=0x06064b50||buf.getLong(pos+4)!=44)throw new IOException("ZIP64 目录无效");
+            long actual=buf.getLong(pos+32);
+            if(actual<65535||actual>Integer.MAX_VALUE)throw new IOException("ZIP64 文件数无效");
+            return (int)actual;
         }
-        throw new IOException("ZIP 不完整，请重新下载完整工程");
+        return count;
     }
     // Preserve the end record check without holding the compressed archive in memory.
     private static final class ZipTail extends FilterInputStream {

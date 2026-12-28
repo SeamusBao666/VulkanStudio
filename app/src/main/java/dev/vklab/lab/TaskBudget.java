@@ -10,7 +10,7 @@ import static dev.vklab.lab.Protocol.obj;
 final class TaskBudget {
     final AgentLimits limits;
     private final long start=SystemClock.elapsedRealtime();
-    private static final Set<String> OBSERVATIONS=Set.of("skill_list","skill_read","read","find","list","stat",
+    private static final Set<String> OBSERVATIONS=Set.of("web_search","web_fetch","skill_list","skill_read","read","find","list","stat",
         "selection","input","state","execution_status","samples","tools","help","log","projects","capabilities","recall","sdk_list","sdk_search","sdk_read");
     // Allocate fingerprints only for users who explicitly saved this old guard.
     private final Map<String,Integer> observations=new LinkedHashMap<>();

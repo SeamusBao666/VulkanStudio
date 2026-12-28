@@ -51,7 +51,7 @@ final class BuildCache {
     static String environment(Context c)throws Exception{
         var info=c.getPackageManager().getPackageInfo(c.getPackageName(),0);
         try(var in=c.getAssets().open("sdk.version")){
-            return Protocol.hash("clang-v1:"+info.lastUpdateTime+":"+info.getLongVersionCode()+":"+
+            return Protocol.hash("clang-v2-c17:"+info.lastUpdateTime+":"+info.getLongVersionCode()+":"+
                     c.getApplicationInfo().sourceDir+":"+new String(in.readAllBytes(),UTF_8));
         }
     }

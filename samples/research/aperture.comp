@@ -1,0 +1,28 @@
+#version 450
+// Input triangle soup and output pixels share a coherent storage buffer.
+layout(local_size_x=8,local_size_y=8) in;
+layout(std430,binding=0) buffer Result {
+    vec2 vertex[48];
+    uint pixel[];
+};
+layout(push_constant) uniform Palette { uint ink; uint paper; } color;
+
+float edge(vec2 a, vec2 b, vec2 p) {
+    vec2 u=b-a, v=p-a;
+    return u.x*v.y-u.y*v.x;
+}
+
+void main() {
+    uvec2 id=gl_GlobalInvocationID.xy;
+    vec2 p=vec2(id)+vec2(0.25,0.5);
+    bool covered=false;
+    for (int i=0; i<48; i+=3) {
+        vec2 a=vertex[i], b=vertex[i+1], c=vertex[i+2];
+        vec3 side=vec3(edge(a,b,p),edge(b,c,p),edge(c,a,p));
+        if (all(lessThanEqual(side,vec3(0))) || all(greaterThanEqual(side,vec3(0)))) {
+            covered=true;
+            break;
+        }
+    }
+    pixel[id.y*320+id.x]=covered ? color.ink : color.paper;
+}

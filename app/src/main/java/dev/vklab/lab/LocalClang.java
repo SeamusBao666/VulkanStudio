@@ -137,7 +137,7 @@ final class LocalClang {
                 if (Project.binaryFile(file)) continue;
                 hashes.put(file,ProjectStorage.textHash(entry.getValue()));
                 Files.write(sourcePath(file), entry.getValue().getBytes(UTF_8), StandardOpenOption.CREATE_NEW);
-                if (file.matches(".*[.](cpp|cc|cxx)")) units.add(file);
+                if (Project.translationUnit(file)) units.add(file);
             }
             if (units.isEmpty()) throw new IOException("工程需要 C++ 源文件");
             for(String header:List.of("studio_input.hpp","studio_window.hpp","studio_mapped.hpp")){
@@ -180,7 +180,7 @@ final class LocalClang {
                          boolean assets,Consumer<String> log,BuildCache cache,String layout,Map<String,String> hashes)throws Exception{
         boolean arm = abi.equals("arm64-v8a");
         String triple = (arm ? "aarch64" : "x86_64") + "-linux-android";
-        log.accept("C++17 · " + abi + " · NDK API 35 · uid=" + android.os.Process.myUid() + " · -O2 LTO"
+        log.accept("C++17"+(units.stream().anyMatch(file->file.endsWith(".c"))?" / C17":"")+" · " + abi + " · NDK API 35 · uid=" + android.os.Process.myUid() + " · -O2 LTO"
                 + "\nmain.cpp SHA-256 " + sha256(sources.resolve(Project.ENTRY)) + "\n");
         String inc = sdk.resolve("include").toString();
         String libs = sdk.resolve("lib/" + abi).toString();
@@ -204,21 +204,28 @@ final class LocalClang {
                 continue;
             }
             Files.deleteIfExists(deps);
-            // Resolve quoted includes beside the current file, then from the project root.
-            // Keep the compiler's working directory here so diagnostics use project paths.
-            run(sources, log, "Clang " + file, "libclang-tool.so",
-                    "--driver-mode=g++", target, "--sysroot=" + sdk,
+            boolean c=file.endsWith(".c");
+            var flags=new ArrayList<>(List.of(
+                    c?"--driver-mode=gcc":"--driver-mode=g++", target, "--sysroot=" + sdk,
                     // Emit optimized bitcode so Clang vectorizes loops before adding
                     // checkpoints. ThinLTO would defer that work past instrumentation.
-                    "-resource-dir", sdk.toString(), "-std=c++17", "-O2", "-emit-llvm", "-fPIC",
+                    "-resource-dir", sdk.toString(), c?"-std=c17":"-std=c++17", "-O2", "-emit-llvm", "-fPIC",
                     // Retain even non-returning loops. Basic blocks avoid splitting edges.
                     "-fno-finite-loops", "-fsanitize-coverage=bb,trace-pc,no-prune",
-                    "-fno-color-diagnostics", "-ferror-limit=12", "-nostdinc",
-                    "-iquote", ".", "-I", headers.toString(), "-I", "include",
-                    "-isystem", inc + "/c++/v1", "-isystem", sdk + "/builtin",
+                    "-fno-color-diagnostics", "-ferror-limit=12", "-nostdinc"));
+            // A library's own sources can still use their original local include names.
+            // Never put those private search directories on unrelated compilation units.
+            if(file.matches("third_party/"+Project.LIBRARY_NAME+"/src/.+")){
+                String own="include/"+file.split("/",3)[1];
+                Collections.addAll(flags,"-iquote",own,"-I",own);
+            }
+            Collections.addAll(flags,"-iquote",".","-I",headers.toString(),"-I","include");
+            if(!c)Collections.addAll(flags,"-isystem",inc+"/c++/v1");
+            Collections.addAll(flags,"-isystem", sdk + "/builtin",
                     "-isystem", inc + "/" + triple, "-isystem", inc,
                     "-MD","-MT","unit","-MF",deps.toString(),
                     "-c", file, "-o", output.toString());
+            run(sources,log,"Clang "+file,"libclang-tool.so",flags.toArray(String[]::new));
             built++;
             compiledUnits++;
             cache.remember(file,output,deps,sources,headers,sdk,hashes);

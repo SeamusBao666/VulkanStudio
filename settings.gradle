@@ -1,2 +1,12 @@
+// AGP 8.13.0 embeds D8 8.13.6. Kotlin 2.4 metadata requires D8/R8 >= 9.1.29.
+// Remove the build-only override when AGP ships a compatible compiler.
+// https://developer.android.com/build/kotlin-support
+pluginManagement {
+    buildscript {
+        repositories { google(); mavenCentral() }
+        dependencies { classpath 'com.android.tools:r8:9.1.57' }
+    }
+}
+
 rootProject.name = 'StudioLab'
-include ':app', ':standalone', ':studio-agent'
+include ':app', ':standalone', ':studio-agent', ':studio-web'

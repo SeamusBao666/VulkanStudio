@@ -108,7 +108,8 @@ final class BridgeFlow {
             var names=new HashSet<String>();
             for(int i=0;i<tools.length();i++)assertTrue(names.add(tools.getJSONObject(i).getString("name")));
             assertTrue(names.containsAll(List.of("selection","image","audio","apk_status","output_list","output_image","build","operate","inspect")));
-            for(String key:List.of("approval","authorize","ask_user","recall","overwrite","delete_saved"))assertFalse(names.contains(key));
+            for(String key:List.of("approval","authorize","ask_user","recall","overwrite","delete_saved",
+                    "web_fetch","web_search","library_import"))assertFalse(names.contains(key));
             concurrentReads();
             var image=call("image",obj("path","tile.png"),false);
             assertEquals("tile.png",image.getJSONObject("structuredContent").getString("path"));
@@ -118,6 +119,9 @@ final class BridgeFlow {
             call("output_list",obj("runId","01234567"),true);
             call("operate",obj("command",obj("action","approval","mode","auto")),true);
             call("ui_click",obj("target","approval"),true);
+            call("operate",obj("command",obj("action","web_search","query","Vulkan")),true);
+            call("operate",obj("command",obj("action","web_fetch","url",PublicReads.DOC)),true);
+            call("operate",obj("command",obj("action","library_import","name","earcut")),true);
             assertEquals(Approval.MANUAL,activity.approvalMode());
             var before=call("read",obj("path","main.cpp"),false);
             assertTrue(before.toString().contains("return 17"));

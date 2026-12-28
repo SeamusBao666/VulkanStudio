@@ -2,7 +2,7 @@
 
 由 `tools/test_agent.py` 从内置原生工具、外部 MCP 的统一描述和 Android 静态索引生成。业务流程、手动分享导入、本人确认与测试范围见 [四入口验收](AI-COVERAGE.md)。
 
-内置 67 项，外部 58 项。平台 14 个函数映射到 18 种动作。手动导入仅交换文件或文本，不接受在线动作。
+内置 70 项，外部 58 项。平台 14 个函数映射到 18 种动作。手动导入仅交换文件或文本，不接受在线动作。
 
 参数名带 `?` 表示可选，省略通用的可选 `message`。“无参数”表示不需要额外字段，“—”表示该入口未声明此语义操作。若外部与内置同名但枚举不同，外部以 `inspect(schema)` 为准。外部可直接调用每项动作，也兼容 `operate`。直接 `stop_run` 对应业务动作 `stop`，独立的 `stop` 同时可中断任务。App Functions 的 `ui` 按该行的动作名填写 `action`。实际可用性仍须检查授权、工作区、设备、请求状态和参数。
 
@@ -28,6 +28,7 @@
 | `help` | 查看开发规范 | 无参数 | 无参数 | — | 只读串行 |
 | `image` | 查看图片 | `path` | `path` | — | 只读串行 |
 | `input` | 查看输入 | 无参数 | — | — | 只读串行 |
+| `library_import` | 导入源码库 | `?name` | — | — | 独占 |
 | `list` | 列出文件 | `?offset` | `?offset` | `listFiles` `?offset` | 只读串行 |
 | `log` | 查看输出 | `?limit ?offset` | `?limit ?offset` | `diagnostics` `?offset` | 只读串行 |
 | `mkdir` | 创建目录 | `path` | `path` | — | 独占 |
@@ -74,5 +75,7 @@
 | `undo` | 撤销 | 无参数 | — | — | 独占 |
 | `view` | 切换视图 | `target` | `target` | — | 独占 |
 | `vr` | 切换 VR | — | 无参数 | — | 独占 |
+| `web_fetch` | 读取公共资料 | `url ?offset ?page` | — | — | 只读串行 |
+| `web_search` | 联网搜索 | `query` | — | — | 只读串行 |
 | `window` | 修改窗口默认值 | `old target text` | `old target text` | — | 独占 |
 | `write` | 写入 | `path text ?capture ?then` | `path text` | — | 独占 |

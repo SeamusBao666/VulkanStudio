@@ -28,7 +28,7 @@ public final class StudioAiChecks extends Instrumentation {
     private String runtime,agentTrial;
     private boolean playOnly,gitOnly,gitCatalog,gitBoundaries;
     private String gitTestCert;
-    private boolean skillsOnly,boundaries,loginOnly;
+    private boolean skillsOnly,boundaries,loginOnly,webMedia;
     private boolean chat,preview,slowChat,speechOnly,editorOnly,capabilitiesOnly,confirmationOnly,operatorOnly;
     private boolean settingsOnly,viewportOnly,exercise,glbOnly,largeOnly,treeOnly,windowOnly,framesOnly,layoutOnly,audioOnly;
     private int largeMiB,wifiPort;
@@ -47,6 +47,7 @@ public final class StudioAiChecks extends Instrumentation {
         gitOnly="git".equals(mode)||gitCatalog||gitBoundaries;
         if(gitOnly)gitTestCert=extras.getString("localCert");
         if(mode!=null&&mode.startsWith("runtime-"))runtime=mode;
+        webMedia="web-media".equals(mode);
         skillsOnly="skills".equals(mode);
         boundaries="boundaries".equals(mode);
         gltfSdk="gltf-sdk".equals(mode);
@@ -317,6 +318,11 @@ public final class StudioAiChecks extends Instrumentation {
             if(playOnly){
                 PlayChecks.run(this,ctx);
                 status.putString("play","PASS · policies, report privacy, offline console, ZIP, Vulkan, store screenshots");
+                finish(Activity.RESULT_OK,status);return;
+            }
+            if(webMedia){
+                WebMediaChecks.run(this);
+                status.putString("web-media","PASS · platform FD/IPC, PNG, PDF pages, three MP4 frames and muted excerpt");
                 finish(Activity.RESULT_OK,status);return;
             }
             if(skillsOnly){
