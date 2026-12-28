@@ -21,6 +21,8 @@ Thanks for considering a contribution. Please keep changes focused and report ex
 
 JDK 17, Python 3.13, Android SDK Platform 36, Build Tools 36.0.0, NDK 27.2.12479018 and CMake 3.22.1 are required. Set `JAVA_HOME` and `ANDROID_HOME`. On Windows use `gradlew.bat`; on Linux and macOS use `./gradlew`.
 
+Direct builds use the pinned local ADB inputs listed in [tools/local_adb/prepare.py](tools/local_adb/prepare.py). The first online build downloads and verifies them in the Gradle user cache. For an offline build, set `STUDIO_ADB_DEPS` to a directory with the same files or prime the cache first. The restricted LibADB sources are generated at build time. See [notices and relinking](licenses/local-adb/NOTICE.md). Neither Play nor exported programs bundle this backend.
+
 The toolchain archives are pinned in [prebuilt/toolchain-debs](prebuilt/toolchain-debs) and covered by `native/Experiment/toolchain/lock-*.json`. Rebuild the host inputs offline from the repository:
 
 ```sh

@@ -262,6 +262,10 @@ args = ["-B", "C:/path/to/VulkanStudio-MCP.pyz", "--adb-pair", "mcp"]
 2. 查有哪些动作时用 `inspect`，传 `{"topic":"actions"}`。问号表示可选参数。
 3. 需要精确类型时用 `inspect`，传 `{"topic":"schema","action":"edit"}`。只返回这一项的参数要求。手机执行前仍会校验全部字段、前台状态和授权。
 
+## 独立导出应用的 Computer Use
+
+直装版可在「AI → 通用设置 → Computer Use」中选择本人导出并安装的无权限 APK，手动配对本机无线调试。每个任务单独确认目标和图片接收方。只对支持视觉的内置 Agent 任务开放，退到后台即断开。见[操作说明和限制](DEVICE-CONTROL.md)。
+
 ## 视口试玩
 
 内置 Agent 用 `run` 并设置 `keep=1` 可让游戏继续运行。外部 MCP 直接调用 `run` 后用 `execution_status` 核对同一运行 ID，再以 `inspect(status)` 检查平面视口是否可见、有焦点，之后发 `tap`。App Functions 的 `tap` 单独授权，纯对话与分享导入没有执行权。

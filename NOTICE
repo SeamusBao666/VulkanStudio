@@ -13,6 +13,7 @@ Vulkan Studio's own code is covered by [LICENSE](LICENSE). This project also use
 | Model Context Protocol Kotlin client 0.17.0 | Outbound search only | [Upstream MIT and Apache 2.0 transition notice](licenses/MCP-Kotlin.txt) |
 | [Earcut.hpp 2.2.4](https://github.com/mapbox/earcut.hpp/tree/v2.2.4) and [TinyXML2 11.0.0](https://github.com/leethomason/tinyxml2/tree/11.0.0) | Optional source manifests. Users choose a local ZIP or approve a verified download into an ordinary project. | ISC and Zlib respectively. The project retains each original license in `third_party/<name>/LICENSE.txt`. |
 | SnakeYAML 2.7 | Project Skill metadata parsing | [licenses/SnakeYAML.txt](licenses/SnakeYAML.txt) |
+| LibADB Android 3.1.1, SPAKE2 Android 2.2.1, Conscrypt Android 2.5.3, Bouncy Castle 1.81 | Local wireless debugging in direct Studio builds | [Notices, versions, licenses and relinking](licenses/local-adb/NOTICE.md) |
 | Eclipse JGit 7.8.1, JavaEWAH 1.2.3, SLF4J API 2.0.19, Apache Commons Codec 1.22.1 | Editor Git repositories and smart HTTPS transport | [licenses/JGit.txt](licenses/JGit.txt) |
 | Android Open Source Project apksig 8.13.0 | Signing and verifying standalone applications in the editor | [licenses/apksig.txt](licenses/apksig.txt) |
 | PICO Spatial SDK public release loader and headers | Spatial volume support in Spatial-enabled builds | [File checksums](native/spatial-public.json) and [verification instructions](docs/PICO-SPATIAL.md). PICO's terms apply separately. |

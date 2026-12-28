@@ -54,6 +54,8 @@ public final class TaskActionChecks {
         ExecutorService pool=Executors.newFixedThreadPool(2);
         try(task){
             var remaining=StudioActionSchema.names(false);
+            remaining.removeIf(StudioActionSchema::device);
+            check(task.call("device_view","{}").error());
             for(var definition:task.definitions()){
                 String name=definition.name();
                 check(remaining.remove(name));
@@ -194,7 +196,9 @@ public final class TaskActionChecks {
             }catch(Exception invalid){reply.error("invalid");}
         })){
             var verify=Class.forName("dev.vklab.lab.agent.TaskProbe").getMethod("verify",AgentDriver.Actions.class,Set.class);
-            System.out.println(verify.invoke(null,task,StudioActionSchema.names(false)));
+            var enabled=StudioActionSchema.names(false);
+            enabled.removeIf(StudioActionSchema::device);
+            System.out.println(verify.invoke(null,task,enabled));
             check(draft.get().equals("int main(){return 17;}"));
         }
         driver(false,0);

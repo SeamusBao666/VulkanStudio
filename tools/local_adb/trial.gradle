@@ -1,0 +1,11 @@
+// Opt-in, attended test only. Keep the user's normal installation and workspace intact.
+allprojects { p ->
+    p.plugins.withId('com.android.application') {
+        if (p.name == 'app') p.androidComponents.finalizeDsl { dsl ->
+            if (['playPreview','playStore','spatialPreview','agentPreview'].any { p.hasProperty(it) })
+                throw new GradleException('Build the device trial alone')
+            dsl.buildTypes.debug.applicationIdSuffix = '.device.trial'
+            dsl.buildTypes.debug.manifestPlaceholders.studioLabel = 'Studio Device Trial'
+        }
+    }
+}

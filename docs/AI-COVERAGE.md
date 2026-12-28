@@ -1,6 +1,6 @@
 # 四入口业务覆盖和本人操作边界
 
-从 [Studio 动作明细](AI-ACTIONS.md) 可核对字段、枚举和入口。当前内置 Agent 有 70 项，外部 MCP 有 58 项，57 项同名共用。另有 13 项仅内置，`vr` 仅外部。外部的 `screenshot` 与内置 `frame` 提供相近的视口体验。Android 16 静态索引的 14 个函数映射到 18 种动作。调用方权限仍逐项生效。
+从 [Studio 动作明细](AI-ACTIONS.md) 可核对字段、枚举和入口。当前内置 Agent 默认 70 项，直装版另有 4 项设备工具仅对单次授权的视觉任务开放。外部 MCP 有 58 项，57 项同名共用。共有 17 项仅内置，`vr` 仅外部。外部的 `screenshot` 与内置 `frame` 提供相近的视口体验。Android 16 静态索引的 14 个函数映射到 18 种动作。调用方权限仍逐项生效。
 
 内置入口同时提供两种模式。Agent 可执行操作，Chat 和手动分享同属非执行式协作。表中“对话 / 分享”列描述可交付内容。Chat 由 Studio 向所选模型发送，手动分享由用户指定接收方。它们都不能替用户操作编辑器。
 
@@ -8,6 +8,7 @@
 
 | 手动流程与源码入口 | 内置 Agent | 外部 MCP | Android App Functions | 对话 / 分享 | 验收和仍需补齐 |
 |---|---|---|---|---|---|
+| AI → 通用设置 → Computer Use（DeviceAccess、DeviceExecutor） | `device_view device_tap device_swipe device_text` | 无 | 无 | 无 | [私有屏与配对](DEVICE-CONTROL.md)。用户选择自己导出的无权限应用，亲自配对并按任务授权。 |
 | 右上角 ⋮ → Git（GitPanel、GitStore） | `git_status open_git` | 同名动作 | `gitStatus openGit` | 工程文件不含 Git 仓库 | [GitChecks](GIT.md) 核对本机状态与交接。用户亲自确认提交、恢复、远程操作和删除历史。 |
 | 控制台 → 命令行（StudioTerminal） | 沿用文件、构建、运行与 Git 的独立动作 | 同左，不能输入命令或读回记录 | 会话中暂停受控操作 | 不附命令记录 | 用户手动输入，和程序 stdin、日志及截图接口分开。无 Shell 工具。见 [terminal 验收](GIT.md#开发验证)。 |
 | 工程页新建、示例、打开存档、另存（ProjectPanel、Examples） | `new samples sample projects open save` | 同名动作 | 已授权的 Studio 控件 | 用户选择完整工程、确认载入 | 切换前保留草稿，存档列表和打开其他工程需要独立存档权限。校验另存名称冲突。 |

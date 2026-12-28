@@ -25,6 +25,8 @@ final class StudioOperator {
     private final OperatorPanel panel;
     private final Handler main=new Handler(Looper.getMainLooper());
     SdkReads.Reader sdkReader;
+    final DeviceAccess devices;
+    int grantEpoch(){return assistant.grantEpoch();}
     private Session current;
     private Snapshot undo,after;
     private final TaskChanges emptyPreview=new TaskChanges();
@@ -37,6 +39,7 @@ final class StudioOperator {
     record Snapshot(Project project,String tab,String input,int fps){}
     StudioOperator(StudioActivity a,StudioUi ui,Assistant assistant,DeviceRunner runner){
         this.a=a;this.ui=ui;this.assistant=assistant;this.runner=runner;
+        devices=new DeviceAccess(a);
         panel=new OperatorPanel(a,ui);
         sdkReader=command->SdkHeaders.query(a.getAssets(),command);
     }
@@ -89,6 +92,7 @@ final class StudioOperator {
     void beforeProjectLoad(){
         a.libraries.picker.clear();
         revokeWeb();
+        devices.stop();
         cancelSdkReads("工程已重新加载");
         if(remote()){
             if(!current.applying&&current.reply!=null){interrupt("工程已重新加载，请核对后重新授权");return;}
@@ -108,6 +112,10 @@ final class StudioOperator {
     boolean canSee(){return chatting()&&current.host.vision;}
     boolean add(String prompt,List<AiImage> images){
         if(a.controls.clicking()||!chatting()||!a.foreground()||!current.valid()||prompt.isBlank())return false;
+        if(current.modelTask.device!=null&&current.lastCommand!=null&&
+           StudioActionSchema.device(current.lastCommand.optString("action"))&&current.reply!=null){
+            devices.stop();return false;
+        }
         if(!images.isEmpty()){
             if(!current.host.vision){a.hint(a.getString(R.string.ai_images_no_vision));return false;}
             if(!current.host.reserve(images)){a.hint(a.getString(R.string.ai_images_too_large));return false;}
@@ -120,6 +128,7 @@ final class StudioOperator {
         current.revision++;
         current.declinedLibrary=false;
         a.libraries.cancel();
+        if(current.modelTask.device!=null)current.modelTask.device.invalidate();
         current.budget.changed();
         current.question=null;
         assistant.codex.supplement(prompt,answer,images);
@@ -163,7 +172,8 @@ final class StudioOperator {
         var scope=codex.sendScope();
         if(scope==null){a.hint(a.getString(R.string.ui_project_or_access_changed_verify_again));return;}
         var approval=a.approvalMode();
-        Consumer<Grant> start=grant->{
+        String recipient=(vendor==null?"ChatGPT":vendor.title)+" · "+(choice.slug().isEmpty()?a.getString(R.string.device_task_auto):choice.slug());
+        Consumer<Grant> start=grant->devices.authorize(recipient,device->{
             if(a.controls.clicking()||!a.foreground()||epoch!=assistant.grantEpoch()||!a.unchanged(base)||
                     approval!=a.approvalMode()||vendor!=ApiVendor.selected||!scope.equals(codex.sendScope())){
                 a.hint(a.getString(R.string.ui_project_or_access_changed_verify_again));return;
@@ -177,11 +187,11 @@ final class StudioOperator {
             // current pages through the checked workspace, never stale prefixes.
             modelTask.tab=includeCode?tab:null;
             modelTask.log=log;
-            if(beginTask(prompt,grant,modelTask,images)){
+            if(beginTask(prompt,grant,modelTask,images,device)){
                 codex.confirmed(scope);
                 accepted.run();
             }else modelTask.close();
-        };
+        });
         // Only the user's Send action can take this path. Never retain a library grant.
         if(codex.direct(scope,review))start.accept(new Grant(false,false));
         else panel.authorize(false,prompt,approval,scope,start);
@@ -205,6 +215,10 @@ final class StudioOperator {
     }
 
     boolean beginTask(String prompt,Grant grant,ProviderTask modelTask,List<AiImage> images){
+        return beginTask(prompt,grant,modelTask,images,null);
+    }
+    boolean beginTask(String prompt,Grant grant,ProviderTask modelTask,List<AiImage> images,DeviceExecutor device){
+        if(device!=null&&(modelTask==null||!devices.granted(device)||grant.manual()!=(a.approvalMode()==Approval.MANUAL)))return false;
         if(a.controls.clicking()||active()||!a.foreground()||assistant.busy()||AiRequestService.available()||
                 (modelTask!=null&&assistant.connected())||runner.inXr()){
             a.hint("请先结束其他请求、连接或 VR 窗口");return false;
@@ -214,6 +228,7 @@ final class StudioOperator {
         if(ui.full)a.full(false);
         if(modelTask==null)assistant.agentOptions();else a.ai();
         if(android.os.Build.VERSION.SDK_INT>=36)StudioFunctions.revoke();
+        if(modelTask!=null)modelTask.device=device;
         Session session=new Session(prompt,grant,modelTask);
         a.skills.begin();
         current=session;
@@ -249,6 +264,7 @@ final class StudioOperator {
     }
 
     final class ProviderTask {
+        private DeviceExecutor device;
         private final AgentDriver driver;
         private final AgentProvider provider;
         private volatile ModelProvider.Failure failure;
@@ -261,7 +277,7 @@ final class StudioOperator {
                 while(!closed&&!a.foreground()){
                     try{Thread.sleep(200);}catch(InterruptedException e){throw new IOException("已取消");}
                 }
-                if(closed||!provider.sessionActive())
+                if(closed||device!=null&&!device.active()||!provider.sessionActive())
                     throw new IOException("任务已取消或账号已变化");
                 usage.post();
             }
@@ -297,7 +313,11 @@ final class StudioOperator {
                 if(page.has("next"))request.put("olderOffset",page.getInt("next"));
             }
         }
-        void close(){closed=true;provider.close();driver.close();}
+        void close(){
+            closed=true;
+            if(device!=null)devices.stop();
+            provider.close();driver.close();
+        }
         String stats(){return usage.label(a);}
         String receipt(long elapsed){
             var title=new StringJoiner(" · ").add("Agent");
@@ -385,6 +405,9 @@ final class StudioOperator {
         boolean valid(){
             if(current!=this)return false;
             if(budget.expired()){finish("已到任务时长上限",false);return false;}
+            if(modelTask!=null&&modelTask.device!=null&&!devices.granted(modelTask.device)){
+                finish("设备授权已失效",false);return false;
+            }
             if(host!=null&&!host.agent.provider.sessionActive()){
                 finish("账号或用量授权已变化，请重新发起任务",false);return false;
             }
@@ -500,7 +523,8 @@ final class StudioOperator {
             DriverHost(ProviderTask agent){
                 this.agent=agent;
                 taskActions=new TaskActions(main,(command,pending)->
-                    advance(()->dispatch(command,pending,null)),this::preview);
+                    advance(()->dispatch(command,pending,null)),this::preview,
+                    ()->vision&&agent.device!=null&&agent.device.active());
             }
             void start(List<AiImage> images){
                 selectedImagesAllowed=!images.isEmpty();
@@ -512,7 +536,10 @@ final class StudioOperator {
                 progress("正在准备任务");
                 thread=new Thread(()->{
                     try{
-                        var model=agent.provider.agentSpec(agent.selection,!images.isEmpty());
+                        var model=agent.provider.agentSpec(agent.selection,!images.isEmpty()||agent.device!=null);
+                        if(agent.device!=null&&!model.vision()){
+                            main.post(()->finish("设备控制需要支持图片的模型",false));return;
+                        }
                         selected=model;
                         vision=model.vision();
                         agent.prepare(packet);
@@ -628,6 +655,8 @@ final class StudioOperator {
                 // The card remains useful on the phone even for text-only models.
                 boolean send=foreground(()->{
                     boolean include=vision&&sent==revision&&reserve(List.of(image));
+                    if(result.has("deviceFrame"))include=include&&agent.device!=null&&devices.valid()&&
+                        agent.device.shared(result.optString("deviceFrame"));
                     assistant.codex.image(imageCall,image,include);
                     return include;
                 });
@@ -714,6 +743,8 @@ final class StudioOperator {
                         confirm(c,a.getString(R.string.ai_run_output_scope,id,recipient),files);return;
                     }
                 }
+                if(StudioActionSchema.device(op)&&(host==null||!host.vision||modelTask.device==null||sent!=revision||!devices.valid()))
+                    throw new IOException("本次任务未授权设备操作");
                 String warning=actions.confirmation(c);
                 if(untrusted()&&warning==null)warning=a.controls.webWarning(c);
                 if(requireReview()&&warning!=null){confirm(c,warning);return;}
@@ -794,6 +825,7 @@ final class StudioOperator {
                         }
                         deliver(op,source.diff(path,c.optInt("offset")),null);
                     }
+                    case "device_view","device_tap","device_swipe","device_text" -> device(c);
                     case "image","output_list","output_image" -> inspectMedia(c);
                     case "done" -> {
                         String message=c.getString("message").strip();
@@ -886,6 +918,35 @@ final class StudioOperator {
                 toolResult(pending,op,command,result,null,media.sendImage()?media.preview().png:null,file);
             }));
         }
+        void device(JSONObject command){
+            if(host==null||modelTask.device==null||!host.vision||sent!=revision||!devices.valid()){
+                finish("设备操作已失效",false);return;
+            }
+            String op=command.optString("action");
+            var ticket=reply;
+            worker=new Thread(()->{
+                try{
+                    var result=actions.device(modelTask.device,command);
+                    main.post(()->{
+                        if(current!=this||reply!=ticket||!valid())return;
+                        worker=null;
+                        deliver(op,result.details(),result.image());
+                    });
+                }catch(DeviceControlBackend.Changed stale){
+                    main.post(()->{
+                        if(current!=this||reply!=ticket||!valid())return;
+                        worker=null;
+                        failed(op,"图片过期或画面已变化，未发送目标操作。请重新查看。");
+                    });
+                }catch(Exception|LinkageError failure){
+                    main.post(()->{
+                        if(current==this&&reply==ticket)finish("设备操作未能核实，已断开。请核对目标、聚焦和连接，勿重复输入。",false);
+                    });
+                }
+            },"Studio-device");
+            worker.start();
+        }
+
         void inspectMedia(JSONObject command)throws IOException{
             String op=command.optString("action"),path=command.optString("path"),id=command.optString("runId");
             String value=expected.files.get(path);

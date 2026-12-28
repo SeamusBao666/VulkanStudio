@@ -585,7 +585,7 @@ def inspection(args, catalog):
             signatures[name] = " ".join(("" if k in spec.get("required", ()) else "?") + k
                                         for k in spec.get("properties", {})
                                         if k != "action" and (k != "message" or name == "done"))
-        return None, {"actions": signatures, "hint": "? 可选。参数和 action 同级。ui_scroll 的 value 为 1 或 -1，tap 按平面视口左上 0,0 到右下 1000,1000 点按或拖动。x2,y2 为同步第二指，durationMs 为 40 到 5000。"}
+        return None, {"actions": signatures, "hint": "? 可选。参数和 action 同级。ui_scroll 的 value 为 1 或 -1，外部 MCP 不使用内置 Agent 私有屏授权。tap 按平面视口左上 0,0 到右下 1000,1000 点按或拖动。x2,y2 为同步第二指，durationMs 为 40 到 5000。"}
     validate(topic, params)
     return topic, params
 

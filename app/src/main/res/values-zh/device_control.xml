@@ -1,0 +1,27 @@
+<resources>
+    <string name="device_pair_entry">Computer Use · 配对导出应用</string>
+    <string name="device_pair_stop">停止 Computer Use</string>
+    <string name="device_pair_stopped">已停止设备控制</string>
+    <string name="device_pair_before">请在新任务前配对</string>
+    <string name="device_pair_expired">设备连接已结束，请重新配对</string>
+    <string name="device_pair_title">Computer Use · 本机 ADB</string>
+    <string name="device_pair_note">只测试你自己导出并安装的无权限 APK。请先与系统无线调试分屏，再填写包名、核对签名并手动配对。</string>
+    <string name="device_pair_package">导出应用包名</string>
+    <string name="device_pair_check">核对应用</string>
+    <string name="device_pair_invalid">无法核对应用。请确认已在主用户安装无权限、非调试、禁止备份的 Studio 导出 APK。</string>
+    <string name="device_pair_identity">%1$s · 版本号 %2$d\nSHA-256  %3$s\n\n只连接本机。配对会在系统中登记 Studio-Device，临时私钥在断开后丢弃。配对成功后 3 分钟内发送 Agent 任务，另行确认图片和输入。</string>
+    <string name="device_pair_connect">无线调试主页端口</string>
+    <string name="device_pair_port">配对弹窗端口</string>
+    <string name="device_pair_pin">六位配对码</string>
+    <string name="device_pair_local">配对本机</string>
+    <string name="device_pair_ports">请核对两个不同的端口</string>
+    <string name="device_pair_pin_error">请输入六位数字</string>
+    <string name="device_pair_busy">正在配对，请保持系统配对弹窗打开…</string>
+    <string name="device_pair_ready">已连接。请在 3 分钟内发送 Agent 任务，通用设置可随时停止。</string>
+    <string name="device_pair_error">配对未完成 · %1$s</string>
+    <string name="device_task_title">允许本次 Agent 操作导出应用？</string>
+    <string name="device_task_note">%1$s\n\n仅本次任务可启动此应用、将私有屏图片发送给 %2$s 并点击、滑动或输入非敏感字母数字。请只测试自己可信的无隐私程序。\n\n当前为%3$s。若未聚焦，手势前会先在 (60, 72) 按下并取消，按下也可能触发操作。后台、停止或配对满 3 分钟即断开。</string>
+    <string name="device_task_cancel">取消并断开</string>
+    <string name="device_task_allow">仅允许本次</string>
+    <string name="device_task_auto">自动选择模型</string>
+</resources>

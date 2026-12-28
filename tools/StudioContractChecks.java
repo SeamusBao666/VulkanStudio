@@ -42,7 +42,8 @@ public final class StudioContractChecks {
                     String key=required.getString(i);
                     var field=fields.getJSONObject(key);
                     var choices=field.optJSONArray("enum");
-                    sample.put(key,choices!=null?choices.get(0):field.getString("type").equals("integer")?0:"example");
+                    sample.put(key,choices!=null?choices.get(0):field.getString("type").equals("integer")?
+                        Math.max(0,field.optInt("minimum")):key.equals("deviceFrame")?"1a2b3c4d":"example");
                 }
                 var parsed=StudioActionSchema.parse(sample.toString());
                 check(StudioActionSchema.internalOnly(parsed)==!external.has(name),name+" scope");
@@ -57,6 +58,11 @@ public final class StudioContractChecks {
                 check(schema.getJSONArray("required").length()==0,name+" unexpected argument");
                 check(tool.getJSONObject("annotations").getBoolean("readOnlyHint")==name.equals("git_status"),name);
             }
+        }
+        for(String tool:List.of("device_view","device_tap","device_swipe","device_text")){
+            check(!external.has(tool)&&internal.has(tool)&&StudioActionSchema.device(tool),"device visibility");
+            check(StudioActionSchema.builtIn().stream().noneMatch(t->tool.equals(t.name())),"default device grant");
+            check(StudioActionSchema.builtIn(true).stream().anyMatch(t->tool.equals(t.name())),"missing device tool");
         }
         check(external.has("vr")&&!internal.has("vr"),"VR is external-only. Built-in uses handoff.");
         check(external.has("diff")&&external.has("tree"),"missing task inspection");
@@ -85,7 +91,12 @@ public final class StudioContractChecks {
                 obj("action","ui_input","target","t","text","🚀".repeat(4000)),
                 obj("action","sdk_read","path","🚀".repeat(256))))
             check(StudioActionSchema.parse(sample.toString()).similar(sample),"Unicode length mismatch");
-        for(var bad:List.of(obj("action","ui_scroll","value",0,"target","t"),obj("action","fps","value",999),
+        for(var bad:List.of(obj("action","device_view","package","example.test"),
+                obj("action","device_text","deviceFrame","01234567","text","a;b"),
+                obj("action","device_tap","deviceFrame","00000000","x",500,"y",500,"display",0),
+                obj("action","device_tap","deviceFrame","0000000X","x",500,"y",500),
+                obj("action","device_swipe","deviceFrame","00000000","x",0,"y",0,"endX",10,"endY",10,"durationMs",1001),
+                obj("action","ui_scroll","value",0,"target","t"),obj("action","fps","value",999),
                 obj("action","done","message",""),obj("action","ask_user","message",""),
                 obj("action","sdk_search","text","🚀".repeat(161)),obj("action","find","text","🚀".repeat(513)),
                 obj("action","tag","target","list","name","X","sample","triangle"),

@@ -179,6 +179,17 @@ final class AiMenus {
         var scroll=new ScrollView(a);
         var box=ui.box(true,0);
         ui.pad(box,20,8,16,0);scroll.addView(box);
+        if(!BuildConfig.PLAY){
+            var devices=a.operator.devices;
+            var button=ui.action(a.getString(devices.open()?R.string.device_pair_stop:R.string.device_pair_entry),MINT,"",v->{
+                if(a.controls.clicking()||!a.foreground())return;
+                if(limitsDialog!=null)limitsDialog.dismiss();
+                devices.show();
+            });
+            a.controls.protect(button);
+            button.setFilterTouchesWhenObscured(true);
+            box.addView(button,ui.params(-1,48));
+        }
         box.addView(info(a.getString(R.string.ai_limits_note)));
         Runnable refresh=()->{
             rows.forEach((option,row)->{

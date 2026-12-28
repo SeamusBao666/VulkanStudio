@@ -168,6 +168,29 @@ if (spatialEnabled) {
 
 // Allow using a python3 command on Unix while keeping Windows' python launcher.
 def python = findProperty('python') ?: (System.getProperty('os.name').toLowerCase().contains('windows') ? 'python' : 'python3')
+// Direct Studio builds only. Neither Play nor the exported runtime includes this transport.
+if (!play) {
+    def dest = layout.buildDirectory.dir('generated/local-adb').get().asFile
+    def cache = new File(gradle.gradleUserHomeDir, 'caches/studio-local-adb/3.1.1')
+    def prepareAdb = tasks.register('prepareLocalAdb', Exec) {
+        inputs.files(rootProject.fileTree('tools/local_adb') { include '*.py' })
+        outputs.dir dest
+        commandLine python, '-B', rootProject.file('tools/local_adb/prepare.py'), dest, cache,
+            gradle.startParameter.offline ? 'offline' : 'online'
+    }
+    android.sourceSets.androidTest.java.srcDir('src/directTest/java')
+    android.sourceSets.main.java.srcDirs('src/direct/java', new File(dest,'upstream'))
+    android.sourceSets.main.jniLibs.srcDir(new File(dest,'jni'))
+    dependencies {
+        implementation files(['bc','bcutil','bcpkix','conscrypt','spake'].collect {
+            new File(dest, it+'.jar')
+        }).builtBy(prepareAdb)
+        // The transport is Java only. Koog supplies its own Kotlin runtime.
+        compileOnly 'androidx.annotation:annotation:1.1.0'
+    }
+    tasks.named('preBuild').configure { dependsOn prepareAdb }
+} else android.sourceSets.main.java.srcDir('src/play/java')
+
 def pythonScript = { String script, String... args ->
     [python, '-B', script, *args]
 }
@@ -224,6 +247,7 @@ def copyLessons = tasks.register('copyLessons', Sync) {
         into 'play'
     }
     from(rootProject.file('licenses')) { include '*.txt', 'NATIVE-COMPONENTS.md'; into 'licenses' }
+    if (!play) from(rootProject.file('licenses/local-adb')) { into 'licenses/local-adb' }
     from(rootProject.files('LICENSE', 'NOTICE')) { into 'licenses' }
     into layout.buildDirectory.dir('generated/lessons')
 }

@@ -879,11 +879,12 @@ class JVMTests(unittest.TestCase):
                         sample = {}
                         for key in item["required"]:
                             field = item["properties"][key]
-                            sample[key] = field.get("enum", [0 if field["type"] == "integer" else "x"])[0]
+                            default = max(0, field.get("minimum", 0)) if field["type"] == "integer" else "x"
+                            sample[key] = field.get("enum", ["01234567" if key == "deviceFrame" else default])[0]
                         validator.validate(sample)
                         for key, field in item["properties"].items():
                             if "maxLength" in field:
-                                full = "🚀" * field["maxLength"]
+                                full = ("a" if field.get("pattern") else "🚀") * field["maxLength"]
                                 validator.validate({**sample, key: full})
                                 self.assertFalse(validator.is_valid({**sample, key: full + "x"}))
                             if field.get("minLength") == 1:

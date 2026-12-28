@@ -15,18 +15,24 @@ final class TaskActions implements AgentDriver.Actions,AutoCloseable {
     private final Set<LocalBridge.Pending> pending=ConcurrentHashMap.newKeySet();
     interface Preview { boolean attach(JSONObject details,byte[] png)throws IOException; }
     private final Preview preview;
+    private final java.util.function.BooleanSupplier device;
     private volatile boolean closed;
 
     TaskActions(Handler main,BiConsumer<JSONObject,LocalBridge.Reply> dispatch){
         this(main,dispatch,(details,png)->true);
     }
     TaskActions(Handler main,BiConsumer<JSONObject,LocalBridge.Reply> dispatch,Preview preview){
+        this(main,dispatch,preview,()->false);
+    }
+    TaskActions(Handler main,BiConsumer<JSONObject,LocalBridge.Reply> dispatch,Preview preview,
+                java.util.function.BooleanSupplier device){
+        this.device=device;
         this.preview=preview;
         this.main=main;
         this.dispatch=dispatch;
     }
     @Override public List<AgentDriver.Definition> definitions(){
-        return StudioActionSchema.builtIn();
+        return StudioActionSchema.builtIn(device.getAsBoolean());
     }
 
     @Override public AgentDriver.Result call(String name,String arguments)throws IOException{
@@ -34,6 +40,7 @@ final class TaskActions implements AgentDriver.Actions,AutoCloseable {
         final JSONObject command;
         try{
             if(name==null||arguments==null)throw new IOException("无效工具参数");
+            if(StudioActionSchema.device(name)&&!device.getAsBoolean())throw new IOException("设备工具未获得本次授权");
             command=StudioActionSchema.parse(arguments,name);
         }catch(Exception invalid){
             String reason=invalid.getClass()==IOException.class?invalid.getMessage():"无效工具参数";

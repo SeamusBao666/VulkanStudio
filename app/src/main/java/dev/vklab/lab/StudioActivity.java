@@ -1153,6 +1153,7 @@ public final class StudioActivity extends Activity {
         if(ui.commandsVisible())ui.setConsolePage(true);
         skills.revoke(ProjectSkills.Use.EXTERNAL);
         foreground=false;resetRunConfirmation();foregroundEpoch++;
+        operator.devices.stop();
         deviceRunner.refreshViewport();
         controls.clear();
         if(Build.VERSION.SDK_INT>=36)StudioFunctions.leave(this);

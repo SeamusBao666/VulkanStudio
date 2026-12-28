@@ -16,11 +16,12 @@ final class ProviderChecks implements AgentProvider {
     interface Reply {
         String respond(JSONObject previous,Bitmap frame)throws Exception;
         default void completed(String answer){}
+        default boolean deviceTools(){return false;}
     }
     private final Reply reply;
     private final Observer events;
     private volatile boolean closed;
-    private ProviderChecks(Reply reply,Observer events){this.reply=reply;this.events=events;}
+    ProviderChecks(Reply reply,Observer events){this.reply=reply;this.events=events;}
     public String modelName(){return "Fixture";}
     public boolean sessionActive(){return !closed;}
     public void close(){closed=true;}
@@ -31,7 +32,7 @@ final class ProviderChecks implements AgentProvider {
     public void stream(Selection choice,String body,Consumer<String> event,Admission admission)throws Exception{
         var request=new JSONObject(body);
         var messages=request.getJSONArray("messages");
-        check(request.getJSONArray("tools").length()==StudioActionSchema.builtIn().size(),"schema coverage");
+        check(request.getJSONArray("tools").length()==StudioActionSchema.builtIn(reply.deviceTools()).size(),"schema coverage");
         var last=messages.getJSONObject(messages.length()-1);
         Bitmap frame=null;
         JSONArray content=last.optJSONArray("content");

@@ -94,6 +94,7 @@ public final class ChatGptDriverChecks implements AgentDriver.Host,AutoCloseable
         check(group.getString("type").equals("namespace")&&group.getString("name").equals("studio"));
         var functions=group.getJSONArray("tools");
         var pending=StudioActionSchema.names(false);
+        pending.removeIf(StudioActionSchema::device);
         for(int i=0;i<functions.length();i++){
             var f=functions.getJSONObject(i);
             String name=f.getString("name");

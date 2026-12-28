@@ -22,6 +22,7 @@ final class StudioActions {
         需要用户补充时用 ask_user 单独提问。遇到 userRequired 交给本人。不要替用户登录或确认。
         区分草稿、已保存文件和实际试跑。build 只保存编译，run 保存后试跑。execution_status 区分是否执行。图片不可用时按日志判断，不得声称已看图。
         用 read、list、log、skill_read、recall 按需取工程、日志、已授权的 Skill 和本次会话历史，依 next 翻页。
+        设备工具只操作用户选定的导出应用私有屏。先查看，再凭这张图片的 deviceFrame 操作一次，随后重新查看。输入回执不能证明生效。公开资料用 Web 工具。不得操作权限、凭据或系统页面。
         直接用自然语言报告可验证的结果、失败及待确认事项。
         """;
     static final int CHUNK=24000;
@@ -160,8 +161,13 @@ final class StudioActions {
         return old!=null&&!old.isBlank()&&c.optString("text").isBlank()&&
             ("write".equals(c.optString("action"))||!c.optString("old").isEmpty()&&old.replace(c.optString("old"),"").isBlank());
     }
+    DeviceExecutor.Result device(DeviceExecutor session,JSONObject c)throws Exception{
+        if(session==null||!a.foreground()||!StudioActionSchema.device(c.optString("action")))throw new IOException();
+        return session.execute(c);
+    }
     String confirmation(JSONObject c)throws IOException{
         String op=c.optString("action"),path=c.optString("path"),target=c.optString("target");
+        if(StudioActionSchema.device(op))return DeviceExecutor.warning(c);
         if(Set.of("tag","delete_saved","restore","discard").contains(op)&&!library)
             throw new IOException("本次任务未授权存档和标签管理");
         return switch(op){

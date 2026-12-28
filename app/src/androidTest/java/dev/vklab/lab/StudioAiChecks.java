@@ -25,7 +25,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 /** Run on a disposable emulator only. Never sign in or access an external provider during checks. */
 public final class StudioAiChecks extends Instrumentation {
-    private String runtime,agentTrial;
+    private String runtime,agentTrial,deviceTrial;
     private boolean playOnly,gitOnly,gitCatalog,gitBoundaries,terminalOnly;
     private boolean captureOnly;
     private String gitTestCert;
@@ -41,6 +41,7 @@ public final class StudioAiChecks extends Instrumentation {
     @Override public void onCreate(Bundle extras){
         super.onCreate(extras);
         String mode=extras==null?null:extras.getString("exercise");
+        if("device-tools".equals(mode)||"device-screen".equals(mode)||"device-live".equals(mode))deviceTrial=mode;
         if(extras!=null)xrDisplay=Integer.parseInt(extras.getString("xrDisplay","0"));
         if("apk".equals(mode)||"apk-permissions".equals(mode)||"apk-window".equals(mode)||"apk-xr".equals(mode))apkCheck=mode;
         playOnly="play".equals(mode);
@@ -393,6 +394,20 @@ public final class StudioAiChecks extends Instrumentation {
                 status.putString("spatial","PASS · "+spatialExercise);
                 finish(Activity.RESULT_OK,status);return;
             }
+            if(deviceTrial!=null){
+                if("device-live".equals(deviceTrial)){
+                    String result=(String)Class.forName("dev.vklab.lab.LiveDeviceChecks")
+                        .getDeclaredMethod("run",StudioAiChecks.class).invoke(null,this);
+                    status.putString(deviceTrial,result);
+                    finish(Activity.RESULT_OK,status);return;
+                }
+                if("device-tools".equals(deviceTrial))DeviceChecks.run(this);
+                else Class.forName("dev.vklab.lab.DirectDeviceChecks").getDeclaredMethod("run",StudioAiChecks.class).invoke(null,this);
+                status.putString(deviceTrial,"device-tools".equals(deviceTrial)?
+                    "PASS · Koog synthetic vision, mock input, scope and cancellation":
+                    "PASS · export identity, unpaired launch denied, protected pairing UI, transport restrictions");
+                finish(Activity.RESULT_OK,status);return;
+            }
             if(agentTrial!=null){
                 new AgentChecks(this).run(agentTrial);
                 status.putString(agentTrial,"PASS · signed-out synthetic API, Studio UI and actual project");
@@ -582,7 +597,8 @@ public final class StudioAiChecks extends Instrumentation {
                 status.putString("failure",e.getClass().getName());
                 status.putString("location",trace.toString());
             }else status.putString("failure",e.toString());
-            if(skillsOnly||webMedia||webCheck!=null||"runtime-web-libraries".equals(runtime))
+            if(deviceTrial!=null&&e.getCause()!=null)e=e.getCause();
+            if(skillsOnly||deviceTrial!=null||webMedia||webCheck!=null||"runtime-web-libraries".equals(runtime))
                 status.putString("location",Arrays.stream(e.getStackTrace()).limit(5).toList().toString());
             if(providers)status.putString("location",Arrays.stream(e.getStackTrace()).filter(f->f.getClassName().contains("ApiChecks")).limit(3).toList().toString());
             finish(Activity.RESULT_CANCELED,status);

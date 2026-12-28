@@ -114,6 +114,12 @@ def check(apk, results=None):
                 'LLVM.txt', 'libcxx.txt', 'libcxxabi.txt', 'compiler-rt.txt', 'shaderc-ndk.txt',
                 'OpenXR.txt', 'TinyGLTF.txt', 'SnakeYAML.txt', 'JGit.txt', 'libffi.txt', 'libxml2.txt',
                 'libiconv-COPYING.LIB.txt', 'libiconv-COPYING.txt', 'zlib.txt', 'zstd-LICENSE.txt'))
+            for abi in ("arm64-v8a", "x86_64"):
+                for lib in ("libconscrypt_jni.so", "libspake2.so"):
+                    assert (f"lib/{abi}/{lib}" in z.namelist()) == (not play)
+            if not play:
+                for notice in (root/"licenses/local-adb").iterdir():
+                    assert z.read("assets/licenses/local-adb/" + notice.name) == notice.read_bytes()
             for notice in notices:
                 assert z.read('assets/licenses/' + notice.name) == notice.read_bytes(), notice.name
             assert 'include/aaudio/AAudio.h' in sdk.namelist()
