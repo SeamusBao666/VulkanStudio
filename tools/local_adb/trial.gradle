@@ -2,7 +2,7 @@
 allprojects { p ->
     p.plugins.withId('com.android.application') {
         if (p.name == 'app') p.androidComponents.finalizeDsl { dsl ->
-            if (['playPreview','playStore','spatialPreview','agentPreview'].any { p.hasProperty(it) })
+            if (['playPreview','playStore','spatialPreview','agentPreview','webPreview'].any { p.hasProperty(it) })
                 throw new GradleException('Build the device trial alone')
             dsl.buildTypes.debug.applicationIdSuffix = '.device.trial'
             dsl.buildTypes.debug.manifestPlaceholders.studioLabel = 'Studio Device Trial'

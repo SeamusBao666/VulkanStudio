@@ -71,7 +71,7 @@ final class DeviceAccess {
         if(!open()){run.accept(null);return;}
         if(!valid()||claimed!=null){stop();return;}
         var value=connection;
-        var window=new AlertDialog.Builder(activity).setTitle(R.string.device_task_title)
+        var window=StudioUi.privateDialog(new AlertDialog.Builder(activity).setTitle(R.string.device_task_title)
             .setMessage(activity.getString(R.string.device_task_note,target,recipient,
                 activity.getString(activity.approvalMode()==Approval.MANUAL?R.string.ui_manual:R.string.ui_approval_auto_short)))
             .setNegativeButton(R.string.device_task_cancel,(d,i)->stop()).setOnCancelListener(d->stop())
@@ -81,8 +81,9 @@ final class DeviceAccess {
                 claimed=new DeviceExecutor(value);
                 run.accept(claimed);
                 if(!activity.operator.active())stop();
-            }).show();
+            }));
         dialog=window;
+        window.show();
         window.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
     }
 }

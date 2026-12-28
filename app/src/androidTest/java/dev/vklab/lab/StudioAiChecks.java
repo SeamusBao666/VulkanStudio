@@ -41,7 +41,8 @@ public final class StudioAiChecks extends Instrumentation {
     @Override public void onCreate(Bundle extras){
         super.onCreate(extras);
         String mode=extras==null?null:extras.getString("exercise");
-        if("device-tools".equals(mode)||"device-screen".equals(mode)||"device-live".equals(mode)||"device-input".equals(mode))deviceTrial=mode;
+        if("device-tools".equals(mode)||"device-screen".equals(mode)||"device-live".equals(mode)||
+            "device-input".equals(mode)||"device-display".equals(mode))deviceTrial=mode;
         if(extras!=null)xrDisplay=Integer.parseInt(extras.getString("xrDisplay","0"));
         if("apk".equals(mode)||"apk-permissions".equals(mode)||"apk-window".equals(mode)||"apk-xr".equals(mode))apkCheck=mode;
         playOnly="play".equals(mode);
@@ -395,23 +396,21 @@ public final class StudioAiChecks extends Instrumentation {
                 finish(Activity.RESULT_OK,status);return;
             }
             if(deviceTrial!=null){
-                if("device-input".equals(deviceTrial)){
-                    String result=(String)Class.forName("dev.vklab.lab.DeviceInputChecks")
-                        .getDeclaredMethod("run",StudioAiChecks.class).invoke(null,this);
-                    status.putString(deviceTrial,result);
-                    finish(Activity.RESULT_OK,status);return;
+                if("device-tools".equals(deviceTrial)){
+                    DeviceChecks.run(this);
+                    status.putString(deviceTrial,"PASS · Koog synthetic vision, mock input, scope and cancellation");
+                }else{
+                    String fixture=switch(deviceTrial){
+                        case "device-input" -> "DeviceInputChecks";
+                        case "device-live" -> "LiveDeviceChecks";
+                        case "device-display","device-screen" -> "DirectDeviceChecks";
+                        default -> throw new AssertionError("unknown device test");
+                    };
+                    String method="device-display".equals(deviceTrial)?"display":"run";
+                    Object result=Class.forName("dev.vklab.lab."+fixture).getDeclaredMethod(method,StudioAiChecks.class).invoke(null,this);
+                    status.putString(deviceTrial,"device-screen".equals(deviceTrial)?
+                        "PASS · export identity, unpaired launch denied, protected pairing UI, transport restrictions":(String)result);
                 }
-                if("device-live".equals(deviceTrial)){
-                    String result=(String)Class.forName("dev.vklab.lab.LiveDeviceChecks")
-                        .getDeclaredMethod("run",StudioAiChecks.class).invoke(null,this);
-                    status.putString(deviceTrial,result);
-                    finish(Activity.RESULT_OK,status);return;
-                }
-                if("device-tools".equals(deviceTrial))DeviceChecks.run(this);
-                else Class.forName("dev.vklab.lab.DirectDeviceChecks").getDeclaredMethod("run",StudioAiChecks.class).invoke(null,this);
-                status.putString(deviceTrial,"device-tools".equals(deviceTrial)?
-                    "PASS · Koog synthetic vision, mock input, scope and cancellation":
-                    "PASS · export identity, unpaired launch denied, protected pairing UI, transport restrictions");
                 finish(Activity.RESULT_OK,status);return;
             }
             if(agentTrial!=null){

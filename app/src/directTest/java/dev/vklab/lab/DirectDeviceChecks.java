@@ -10,8 +10,41 @@ import java.nio.charset.StandardCharsets;
 import static dev.vklab.lab.DeviceControlBackend.*;
 import static dev.vklab.lab.StudioAiChecks.*;
 
-/** Dedicated x86_64 AVD only. Check the known export and display restrictions without pairing or injecting input. */
+/** Neither test pairs, sends input, or captures the system display. */
 final class DirectDeviceChecks {
+    // Trial package only. Exercise the display backend with a window owned entirely by this app.
+    static String display(StudioAiChecks test)throws Exception{
+        var ctx=test.getTargetContext();
+        check(ctx.getPackageName().equals("dev.vklab.lab.device.trial"),"standalone trial required");
+        var a=(StudioActivity)test.startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        var window=new android.app.Presentation[1];
+        try(var screen=new PrivateScreen()){
+            test.awaitUi(()->a.foreground()&&a.hasWindowFocus(),"editor");
+            check(!a.operator.devices.open()&&!a.operator.active()&&a.approvalMode()==Approval.MANUAL,"unexpected session");
+            screen.open(a,()->{});
+            int id=screen.id();
+            check(id>0,"private display");
+            var owned=a.getSystemService(android.hardware.display.DisplayManager.class).getDisplay(id);
+            test.runOnMainSync(()->{
+                var w=new android.app.Presentation(a,owned);
+                window[0]=w;
+                w.setContentView(new android.view.View(w.getContext()){
+                    @Override protected void onDraw(android.graphics.Canvas canvas){
+                        canvas.drawColor(android.graphics.Color.BLUE);
+                        if(w.isShowing())postInvalidateOnAnimation();
+                    }
+                });
+                w.show();
+            });
+            try{
+                test.awaitUi(()->window[0].isShowing()&&window[0].getDisplay().getDisplayId()==id,"private window");
+                var frame=screen.stable();
+                check(frame.getWidth()==WIDTH&&frame.getHeight()==HEIGHT&&
+                    frame.getPixel(WIDTH/2,HEIGHT/2)==android.graphics.Color.BLUE,"test pattern");
+                return "PASS · trial, private display "+id+", "+WIDTH+"x"+HEIGHT+", blue center, no pairing or input";
+            }finally{test.runOnMainSync(window[0]::dismiss);}
+        }finally{test.runOnMainSync(a::finish);}
+    }
     private static void rejects(Runnable test){
         try{test.run();throw new AssertionError("accepted unsafe input");}
         catch(IllegalArgumentException expected){}
