@@ -138,6 +138,7 @@ final class AiMenus {
     }
     void approval(Approval mode,String notice,Consumer<Approval> choose){
         var box=sheet(a.getString(R.string.ui_approval_mode));
+        StudioUi.protectWindow(sheet);
         a.controls.protect(box);
         var group=new RadioGroup(a);
         group.setOrientation(LinearLayout.VERTICAL);box.addView(group,ui.params(-1,ui.wrap));
@@ -151,7 +152,7 @@ final class AiMenus {
             ui.pad(item,8,10,8,10);
             var params=new RadioGroup.LayoutParams(-1,-2);params.bottomMargin=ui.dp(7);group.addView(item,params);
         }
-        var disclosure=info(notice+"\n"+a.getString(OperatorPanel.WARNING)+"\n"+a.getString(R.string.permission_scope));
+        var disclosure=info(notice+"\n"+OperatorPanel.scope(a,Approval.AUTO)+"\n"+a.getString(OperatorPanel.WARNING)+"\n"+a.getString(R.string.permission_scope));
         box.addView(disclosure);
         group.setOnCheckedChangeListener((g,id)->{
             disclosure.setVisibility(id!=View.NO_ID&&g.findViewById(id).getTag()==Approval.AUTO?View.VISIBLE:View.GONE);

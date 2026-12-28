@@ -14,6 +14,22 @@ final class DeviceAccess {
     private AlertDialog dialog;
     private DeviceExecutor claimed;
     private boolean paired;
+    private android.widget.Button stopButton;
+    private void indicator(){
+        var ui=activity.deviceUi();
+        stopButton=new android.widget.Button(activity);
+        stopButton.setAllCaps(false);
+        stopButton.setTextSize(12);
+        stopButton.setTextColor(0xffffffff);
+        stopButton.setBackground(ui.round(0xff982d38,16));
+        stopButton.setFilterTouchesWhenObscured(true);
+        stopButton.setOnClickListener(v->{if(!activity.controls.clicking())stop();});
+        activity.controls.protect(stopButton);
+        var box=new android.widget.FrameLayout.LayoutParams(ui.dp(156),ui.dp(42),
+            android.view.Gravity.END|android.view.Gravity.CENTER_VERTICAL);
+        box.setMarginEnd(ui.dp(8));
+        ui.root.addView(stopButton,box);
+    }
     private int epoch;
 
     DeviceAccess(StudioActivity activity){this.activity=activity;}
@@ -47,12 +63,14 @@ final class DeviceAccess {
             activity.hint(activity.getString(R.string.device_pair_expired));
             return;
         }
+        if(stopButton!=null)stopButton.setText(activity.getString(R.string.device_active,value.target()));
         main.postDelayed(()->watch(value),this,500);
     }
     boolean valid(){
         return paired&&open()&&activity.foreground()&&epoch==activity.operator.grantEpoch()&&connection.alive();
     }
     void stop(){
+        if(stopButton!=null){activity.deviceUi().root.removeView(stopButton);stopButton=null;}
         DeviceExecutor task=claimed;
         claimed=null;
         paired=false;
@@ -78,7 +96,10 @@ final class DeviceAccess {
             .setPositiveButton(R.string.device_task_allow,(d,i)->{
                 if(dialog!=d||activity.controls.clicking()||!owns(value)||!valid()||claimed!=null){stop();return;}
                 dialog=null;
+                value.granted();
                 claimed=new DeviceExecutor(value);
+                indicator();
+                stopButton.setText(activity.getString(R.string.device_active,value.target()));
                 run.accept(claimed);
                 if(!activity.operator.active())stop();
             }));

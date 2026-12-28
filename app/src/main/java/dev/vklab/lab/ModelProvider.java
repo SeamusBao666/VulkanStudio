@@ -5,6 +5,9 @@ import java.util.List;
 
 /** One cancellable provider per task. No token or vendor wire type crosses this interface. */
 interface ModelProvider extends AutoCloseable {
+    static String toolTitle(String title,Boolean tools){
+        return title+(tools==null?" · tools unknown":tools?"":" · chat only");
+    }
     interface Factory { ModelProvider open(Observer observer); }
     /** Typed Chat input has no action definitions or approval settings. */
     record Request(String instructions,String input,List<String> images,Selection choice){

@@ -1,15 +1,15 @@
 <resources>
-    <string name="device_pair_entry">Computer Use · Pair an export</string>
+    <string name="device_pair_entry">Computer Use · Choose apps</string>
     <string name="device_pair_stop">Stop Computer Use</string>
     <string name="device_pair_stopped">Device control stopped</string>
     <string name="device_pair_before">Pair before starting a task</string>
     <string name="device_pair_expired">Device session ended. Pair again to continue.</string>
     <string name="device_pair_title">Computer Use · Local ADB</string>
-    <string name="device_pair_note">Use a trusted, permission-free APK you exported and installed. Check the package and signer. Open Wireless debugging alongside Studio in split screen before pairing.</string>
-    <string name="device_pair_package">Exported application ID</string>
+    <string name="device_pair_note">Choose trusted apps with no private content. Close old tasks. Use a clean, signed-out browser. Open Wireless debugging alongside Studio in split screen.</string>
+    <string name="device_pair_package">Primary app package</string>
     <string name="device_pair_check">Check app</string>
-    <string name="device_pair_invalid">Could not verify the app. Install the export in the primary profile with no permissions, debugging or backup.</string>
-    <string name="device_pair_identity">%1$s · version code %2$d\nSHA-256  %3$s\n\nLocal device only. Android lists Studio-Device as paired. Studio discards the temporary key on disconnect. Start an Agent task within 3 minutes and confirm image sharing and input separately.</string>
+    <string name="device_pair_invalid">Check the package, launcher and primary profile. Do not choose settings, accounts, payment or authentication apps.</string>
+    <string name="device_pair_identity">Verify each app, version and certificate. Pair this device only. Keys are discarded on disconnect. Start a task within 3 minutes.</string>
     <string name="device_pair_connect">Port on Wireless debugging page</string>
     <string name="device_pair_port">Port in pairing dialog</string>
     <string name="device_pair_pin">Six-digit pairing code</string>
@@ -19,9 +19,15 @@
     <string name="device_pair_busy">Pairing… Keep the system pairing dialog open.</string>
     <string name="device_pair_ready">Connected. Start an Agent task within 3 minutes. Stop at any time in General settings.</string>
     <string name="device_pair_error">Pairing failed · %1$s</string>
-    <string name="device_task_title">Allow this Agent task to operate your export?</string>
-    <string name="device_task_note">%1$s\n\nThis task can launch the app, send private display images to %2$s, tap, swipe and type non-sensitive letters or digits. Use a trusted app with no private content.\n\nApproval mode · %3$s. To obtain focus before a gesture, Studio may press and cancel at (60, 72). A press can trigger app actions. Backgrounding or stopping Studio ends control. The connection expires 3 minutes after pairing.</string>
+    <string name="device_task_title">Allow this task to control the selected apps?</string>
+    <string name="device_task_note">%1$s\n\nAllow launch, private display images, switching, gestures, public text and navigation in these apps only. Images go to %2$s and can be sent again in context. Use clean apps. No login, payment or permissions. Only unfocused Studio exports get an extra press and cancel at (60,72), which can have side effects.\n\nMode · %3$s. Auto approval skips repeat prompts. The red Stop button, backgrounding, task end or 15 minutes ends control.</string>
     <string name="device_task_cancel">Cancel and disconnect</string>
     <string name="device_task_allow">Allow this task</string>
     <string name="device_task_auto">Automatic model selection</string>
+    <string name="device_secondary">Second app package (optional)</string>
+    <string name="device_browser">Use default browser</string>
+    <string name="device_active">Live · %1$s · Stop</string>
+    <string name="device_url">Browser start page (optional, public HTTPS without query)</string>
+    <string name="device_export">Studio export</string>
+    <string name="device_launcher">Launcher app</string>
 </resources>

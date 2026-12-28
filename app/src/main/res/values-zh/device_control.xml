@@ -1,15 +1,15 @@
 <resources>
-    <string name="device_pair_entry">Computer Use · 配对导出应用</string>
+    <string name="device_pair_entry">Computer Use · 选择应用</string>
     <string name="device_pair_stop">停止 Computer Use</string>
     <string name="device_pair_stopped">已停止设备控制</string>
     <string name="device_pair_before">请在新任务前配对</string>
     <string name="device_pair_expired">设备连接已结束，请重新配对</string>
     <string name="device_pair_title">Computer Use · 本机 ADB</string>
-    <string name="device_pair_note">只测试你自己导出并安装的无权限 APK。请先与系统无线调试分屏，再填写包名、核对签名并手动配对。</string>
-    <string name="device_pair_package">导出应用包名</string>
+    <string name="device_pair_note">选择本人信任且不含隐私的应用。只操作独立私有屏。请关闭目标的旧任务，用分屏打开无线调试。浏览器请使用干净、未登录的环境。</string>
+    <string name="device_pair_package">主应用包名</string>
     <string name="device_pair_check">核对应用</string>
-    <string name="device_pair_invalid">无法核对应用。请确认已在主用户安装无权限、非调试、禁止备份的 Studio 导出 APK。</string>
-    <string name="device_pair_identity">%1$s · 版本号 %2$d\nSHA-256  %3$s\n\n只连接本机。配对会在系统中登记 Studio-Device，临时私钥在断开后丢弃。配对成功后 3 分钟内发送 Agent 任务，另行确认图片和输入。</string>
+    <string name="device_pair_invalid">无法确认启动入口。请核对主用户、包名和系统限制，勿选设置、账号、支付或验证程序。</string>
+    <string name="device_pair_identity">请核对以上安装来源、版本和签名。仅配对本机，临时密钥在断开后丢弃。连接后 3 分钟内开启任务。</string>
     <string name="device_pair_connect">无线调试主页端口</string>
     <string name="device_pair_port">配对弹窗端口</string>
     <string name="device_pair_pin">六位配对码</string>
@@ -19,9 +19,15 @@
     <string name="device_pair_busy">正在配对，请保持系统配对弹窗打开…</string>
     <string name="device_pair_ready">已连接。请在 3 分钟内发送 Agent 任务，通用设置可随时停止。</string>
     <string name="device_pair_error">配对未完成 · %1$s</string>
-    <string name="device_task_title">允许本次 Agent 操作导出应用？</string>
-    <string name="device_task_note">%1$s\n\n仅本次任务可启动此应用、将私有屏图片发送给 %2$s 并点击、滑动或输入非敏感字母数字。请只测试自己可信的无隐私程序。\n\n当前为%3$s。若未聚焦，手势前会先在 (60, 72) 按下并取消，按下也可能触发操作。后台、停止或配对满 3 分钟即断开。</string>
+    <string name="device_task_title">允许本次任务控制所选应用？</string>
+    <string name="device_task_note">%1$s\n\n仅允许上述目标。可启动、查看、切换、点击、滑动、输入公开文字和应用内导航。私有屏画面会发给 %2$s，可能随上下文重复发送。仅选无敏感信息的应用。禁止登录、付款或确认权限。仅 Studio 导出程序在未聚焦时，会先在 (60,72) 按下并取消，按下可能触发动作。\n\n当前为%3$s。自动模式范围内不逐步询问。点红色停止按钮、离开前台、任务结束或授权满 15 分钟即断开。</string>
     <string name="device_task_cancel">取消并断开</string>
     <string name="device_task_allow">仅允许本次</string>
     <string name="device_task_auto">自动选择模型</string>
+    <string name="device_secondary">第二应用包名（可选）</string>
+    <string name="device_browser">填入默认浏览器</string>
+    <string name="device_active">控制中 · %1$s · 停止</string>
+    <string name="device_url">浏览器起始页（可选，公开 HTTPS 无参数）</string>
+    <string name="device_export">Studio 导出程序</string>
+    <string name="device_launcher">普通应用</string>
 </resources>

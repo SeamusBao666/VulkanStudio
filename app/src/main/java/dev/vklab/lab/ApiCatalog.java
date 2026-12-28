@@ -139,7 +139,7 @@ final class ApiCatalog {
         }
         long context=row.optLong("context_window",row.optLong("max_input_tokens",row.optLong("inputTokenLimit",0)));
         long output=row.optLong("max_output_tokens",row.optLong("outputTokenLimit",0));
-        return new Entry(new Model(id,id,List.copyOf(levels),defaultEffort),image,tools,
+        return new Entry(new Model(id,ModelProvider.toolTitle(id,tools),List.copyOf(levels),defaultEffort),image,tools,
             Math.max(0,context),Math.max(0,output),video,pdf);
     }
 }

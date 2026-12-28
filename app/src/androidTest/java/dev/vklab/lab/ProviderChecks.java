@@ -16,6 +16,7 @@ final class ProviderChecks implements AgentProvider {
     interface Reply {
         String respond(JSONObject previous,Bitmap frame)throws Exception;
         default void completed(String answer){}
+        default void imagePart(Bitmap image){}
         default boolean deviceTools(){return false;}
     }
     private final Reply reply;
@@ -43,6 +44,7 @@ final class ProviderChecks implements AgentProvider {
                 String url=part.getJSONObject("image_url").getString("url");
                 byte[] png=Base64.getDecoder().decode(url.substring(url.indexOf(',')+1));
                 frame=BitmapFactory.decodeByteArray(png,0,png.length);
+                reply.imagePart(frame);
             }
             if(frame!=null)last=messages.getJSONObject(messages.length()-2);
         }

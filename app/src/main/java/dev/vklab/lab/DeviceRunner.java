@@ -127,7 +127,10 @@ final class DeviceRunner implements SurfaceHolder.Callback {
         return Viewport.capture(host,ui.root,screen!=null?screen:ui.canvas,screen!=null&&attached,ui.full,host.foreground()).json(0);
     }
     Object runToken(){return current;}
-    private String completedOutput;
+    private String completedOutput,completedReport;
+    boolean ownsReport(Object owner){
+        return owner instanceof Task task && (current==null?task.runId.equals(completedReport):current==task);
+    }
     RunFiles outputs(Object owner,String id)throws java.io.IOException{
         if(current!=null||!(owner instanceof Task task)||!task.runId.equals(completedOutput)||
                 !task.p.key().equals(host.current().key())||!id.equals(task.runId.substring(0,8)))
@@ -321,6 +324,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
     void reset() {
         stop();
         completedOutput=null;
+        completedReport=null;
         if (screen != null) {
             screen.setOnTouchListener(null);
             screen.setOnGenericMotionListener(null);
@@ -888,6 +892,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                 ui.idle.setText(result);
                 ui.idle.setVisibility(View.VISIBLE);
             }
+            completedReport=runId;
             done.accept(obj("status", ok ? "ok" : stopped ? "stopped" : "error", "backend", "native",
                 "mode", p.mode, "buildReused",compiler.reused(),"compiledUnits",compiler.compiledUnits(),"reusedUnits",compiler.reusedUnits(), "compileMs", compiler.reused()?0:ms, "runMs", runMs,
                 "operation",compileOnly?"build":"run","id",runId.substring(0,8),"executed",started,

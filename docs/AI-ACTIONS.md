@@ -2,7 +2,7 @@
 
 由 `tools/test_agent.py` 从内置原生工具、外部 MCP 的统一描述和 Android 静态索引生成。业务流程、手动分享导入、本人确认与测试范围见 [四入口验收](AI-COVERAGE.md)。
 
-内置 85 项，外部 69 项。平台 25 个函数映射到 29 种动作。手动导入仅交换文件或文本，不接受在线动作。
+内置 86 项，外部 69 项。平台 25 个函数映射到 29 种动作。手动导入仅交换文件或文本，不接受在线动作。
 
 参数名带 `?` 表示可选，省略通用的可选 `message`。“无参数”表示不需要额外字段，“—”表示该入口未声明此语义操作。若外部与内置同名但枚举不同，外部以 `inspect(schema)` 为准。外部可直接调用每项动作，也兼容 `operate`。直接 `stop_run` 对应业务动作 `stop`，独立的 `stop` 同时可中断任务。App Functions 的 `ui` 按该行的动作名填写 `action`。实际可用性仍须检查授权、工作区、设备、请求状态和参数。
 
@@ -15,10 +15,11 @@
 | `capabilities` | 查询设备 | `?offset ?target` | `?offset ?target` | — | 独占 |
 | `clear` | 清空日志 | 无参数 | 无参数 | — | 独占 |
 | `delete_saved` | 删除存档 | `name` | — | — | 独占 |
-| `device_swipe` | 滑动导出应用 | `deviceFrame durationMs endX endY x y` | — | — | 独占 |
-| `device_tap` | 点击导出应用 | `deviceFrame x y` | — | — | 独占 |
-| `device_text` | 输入导出应用 | `deviceFrame text` | — | — | 独占 |
-| `device_view` | 查看导出应用 | 无参数 | — | — | 独占 |
+| `device_key` | 应用内导航 | `deviceFrame target` | — | — | 独占 |
+| `device_swipe` | 滑动指定应用 | `deviceFrame durationMs endX endY x y` | — | — | 独占 |
+| `device_tap` | 点击指定应用 | `deviceFrame x y` | — | — | 独占 |
+| `device_text` | 输入指定应用 | `deviceFrame text` | — | — | 独占 |
+| `device_view` | 查看指定应用 | `?target` | — | — | 独占 |
 | `diff` | 检查修改 | `?offset ?path` | `?offset ?path` | — | 只读串行 |
 | `discard` | 丢弃草稿 | 无参数 | — | — | 独占 |
 | `done` | 提交结果 | `message` | `message` | — | 独占 |

@@ -28,7 +28,7 @@ import io.github.muntashirakon.adb.AdbConnection;
 import io.github.muntashirakon.adb.AdbStream;
 import io.github.muntashirakon.adb.PairingConnectionCtx;
 
-/** One ephemeral pairing, one TLS connection, one private display. No reusable command API. */
+/** One ephemeral pairing, one TLS connection, one active private display at a time. No reusable command API. */
 public final class AdbClient {
     private static final ThreadLocal<AdbClient> OWNER = new ThreadLocal<>();
     private final AtomicReference<Socket> active = new AtomicReference<>();
@@ -36,13 +36,7 @@ public final class AdbClient {
     private volatile AdbConnection connection;
     private int expectedPort;
     private boolean paired, ready;
-    private int launchDisplay=-1;
-    private boolean launchAttempted;
     private volatile java.util.function.BooleanSupplier permission;
-    private final AdbPolicy policy;
-    private AdbPolicy.Window initial;
-
-    AdbClient(AdbPolicy policy){this.policy=policy;}
 
     // Called synchronously by the two socket creation sites in the pinned upstream client.
     public static Socket dial(String host, int port) throws IOException {
@@ -61,7 +55,7 @@ public final class AdbClient {
             if (!s.getInetAddress().isLoopbackAddress() || !s.getLocalAddress().isLoopbackAddress()) {
                 throw new IOException();
             }
-            s.setSoTimeout(owner.paired ? AdbPolicy.READY_MS + 10000 : 10000);
+            s.setSoTimeout(owner.paired ? AdbPolicy.TASK_MS + 10000 : 10000);
             owner.check();
             return s;
         } catch (IOException | RuntimeException failure) {
@@ -150,18 +144,21 @@ public final class AdbClient {
         return !closed && adb!=null && adb.isConnectionEstablished();
     }
 
-    static final class LaunchDenied extends IOException {}
-    static final class FocusDenied extends IOException {}
-
-    void launch(int id) throws Exception {
+    private void requireReady()throws IOException{
         check();
-        if (!ready || !alive() || launchAttempted || id<=0 || permission==null) throw new IOException();
-        launchAttempted=true;
-        byte[] reply=receipt(connection.open(policy.launch(id)));
-        try {
-            if (!policy.launched(reply)) throw new LaunchDenied();
-            launchDisplay=id;
-        } finally { Arrays.fill(reply,(byte)0); }
+        if(!ready||!alive()||permission==null)throw new IOException();
+    }
+    AdbControl control(AdbPolicy policy){
+        return new AdbControl(new AdbControl.Wire(){
+            public byte[] query(String service)throws Exception{
+                requireReady();
+                return receipt(connection.open(service));
+            }
+            public void perform(String service)throws Exception{
+                requireReady();
+                silent(connection.open(service));
+            }
+        },policy);
     }
 
     private byte[] receipt(AdbStream opened) throws Exception {
@@ -180,52 +177,13 @@ public final class AdbClient {
                 if (n<=0) break;
                 count+=n;
             }
-            if (count>limit) throw new LaunchDenied();
+            if (count>limit) throw new IOException();
             check();
             if (!alive()) throw new IOException();
             return Arrays.copyOf(result,count);
         } finally {
             Arrays.fill(result,(byte)0);
         }
-    }
-
-    private AdbPolicy.Window window(int id) throws Exception {
-        check();
-        byte[] reply=receipt(connection.open(policy.window()));
-        try { return AdbPolicy.Window.parse(reply,id,policy); }
-        finally { Arrays.fill(reply,(byte)0); }
-    }
-
-    AdbPolicy.Window verifyWindow(int id) throws Exception {
-        if(id<=0 || id!=launchDisplay || !ready || !alive())throw new FocusDenied();
-        AdbPolicy.Window current=window(id);
-        if(current==null || initial!=null && !initial.same(current))throw new FocusDenied();
-        initial=current;
-        return current;
-    }
-
-    interface Check { void run() throws Exception; }
-
-    void send(int id,DeviceControlBackend.Input action,Check verifyPixels) throws Exception {
-        String command=AdbPolicy.command(id,action);
-        if(!verifyWindow(id).focused){
-            // Never synthesize focus for keyboard events. A user-approved cancelled contact
-            // may still affect a program on DOWN. Require an unchanged scene afterwards.
-            if(action instanceof DeviceControlBackend.Text)throw new FocusDenied();
-            verifyPixels.run();
-            check();
-            silent(connection.open(AdbPolicy.focusGesture(id,false)));
-            check();
-            silent(connection.open(AdbPolicy.focusGesture(id,true)));
-            for(int i=0;i<4;i++){
-                Thread.sleep(100);
-                if(verifyWindow(id).focused)break;
-            }
-        }
-        verifyPixels.run();
-        if(!verifyWindow(id).focused)throw new FocusDenied();
-        check();
-        silent(connection.open(command));
     }
 
     private void silent(AdbStream opened) throws Exception {

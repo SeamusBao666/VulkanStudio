@@ -21,6 +21,7 @@ public final class StudioActivity extends Activity {
     private static final List<Integer> RATES=StudioActionSchema.RATES;
     private int rate;
     private StudioUi ui;
+    StudioUi deviceUi(){return ui;}
     private GitPanel git;
     StudioControls controls;
     WebPreview.Decoder webDecoder=WebPreviewService::open;
@@ -355,10 +356,8 @@ public final class StudioActivity extends Activity {
         File repo=GitStore.directory(this,key);
         if(repo.exists()){
             if(!confirmedGit||controls.clicking())return false;
-            File detached=new File(repo.getParentFile(),"removed-"+UUID.randomUUID());
-            if(!repo.renameTo(detached))return false;
-            if(!deleteFile(key)){detached.renameTo(repo);return false;}
-            GitStore.WORKER.execute(()->GitStore.remove(detached));
+            try{GitJournal.delete(this,key);}
+            catch(IOException failed){return false;}
         }else if(!deleteFile(key))return false;
         Tags.forgetProject(this,key);
         ProjectShortcuts.forget(this,key);
@@ -403,6 +402,15 @@ public final class StudioActivity extends Activity {
         saveChecked(snapshot);
     }
     interface GitUpdate { void publish()throws Exception; }
+    void publishGit(Project snapshot,GitUpdate change)throws Exception{
+        if(!unchanged(snapshot))throw new IOException(getString(R.string.git_changed));
+        snapshot.checkSaveTarget(this,savedRevision);
+        GitJournal.publish(this,snapshot,change);
+        main.removeCallbacks(autosave);
+        compareWith(snapshot);
+        if(ui.diff.active())ui.setConsolePage(false);
+        if(ui.onPage(Page.PROJECTS))projects();
+    }
     // Incoming trees have already passed Project.check on the worker. Only
     // publish the branch change after both local manifests can be written.
     void applyGit(Project next,GitUpdate update)throws Exception{applyGit(next,update,null);}
@@ -414,14 +422,9 @@ public final class StudioActivity extends Activity {
             next.checkSaveTarget(this,savedRevision);
         }else if(getFileStreamPath(next.key()).exists())throw new IOException(getString(R.string.ui_project_name_already_in_use));
         if(!backup())throw new IOException(getString(R.string.git_error));
-        try{
-            next.save(this);
-            update.publish();
-        }catch(Exception e){
-            if(replacing)old.save(this);
-            else{deleteFile(next.key());old.store(this,"work.json");}
-            throw e;
-        }
+        // Mark the incoming tree before publication, so process death after HEAD cannot skip review.
+        GitActions.imported(this,next);
+        GitJournal.publish(this,next,update);
         if(author!=null){
             if(!modify(next,Project.ENTRY,author))throw new IOException(getString(R.string.git_error));
             compareWith(next);

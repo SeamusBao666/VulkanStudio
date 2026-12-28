@@ -19,7 +19,8 @@ final class PrivateScreen implements AutoCloseable {
     private ImageReader reader;
     private final HandlerThread thread=new HandlerThread("Studio-private-screen");
     private Bitmap pending;
-    private boolean waiting,closed;
+    private boolean closed;
+    private Image latest;
     private int id=-1;
 
     synchronized void open(Context context,Runnable lost) throws IOException {
@@ -47,8 +48,24 @@ final class PrivateScreen implements AutoCloseable {
     }
     private synchronized void image(ImageReader source){
         if(closed||reader!=source)return;
-        try(Image image=source.acquireLatestImage()){
-            if(image==null||!waiting)return;
+        // Static Android views do not continually submit identical frames. Hold one opaque buffer,
+        // and only read its pixels when view/send has verified the target on this display.
+        Image image=source.acquireLatestImage();
+        if(image==null)return;
+        if(latest!=null)latest.close();
+        latest=image;
+        notifyAll();
+    }
+    private synchronized Bitmap next(long end)throws Exception{
+        while(latest==null&&pending==null&&!closed){
+            long remaining=end-SystemClock.elapsedRealtime();
+            if(remaining<=0)throw new Changed();
+            wait(remaining);
+        }
+        if(id()<=0)throw new IOException();
+        if(latest==null)return pending;
+        try(Image image=latest){
+            latest=null;
             var plane=image.getPlanes()[0];
             int stride=plane.getRowStride();
             if(plane.getPixelStride()!=4||stride<WIDTH*4||image.getWidth()!=WIDTH||image.getHeight()!=HEIGHT)
@@ -71,37 +88,25 @@ final class PrivateScreen implements AutoCloseable {
             frame.copyPixelsFromBuffer(data);
             pending=frame;
         }catch(RuntimeException invalid){pending=null;}
-        waiting=false;
-        notifyAll();
-    }
-    private synchronized Bitmap next(long end)throws Exception{
-        if(id()<=0)throw new IOException();
-        waiting=true;
-        pending=null;
-        while(waiting&&!closed){
-            long remaining=end-SystemClock.elapsedRealtime();
-            if(remaining<=0)throw new Changed();
-            wait(remaining);
-        }
-        if(pending==null||id()<=0)throw new IOException();
-        Bitmap frame=pending;
-        pending=null;
-        return frame;
+        if(pending==null)throw new IOException();
+        return pending;
     }
     Bitmap stable()throws Exception{
         long end=SystemClock.elapsedRealtime()+2500;
         Bitmap last=next(end);
-        for(;;){
+        do{
+            Thread.sleep(100);
             Bitmap frame=next(end);
-            if(last.sameAs(frame))return frame;
+            if(last==frame||last.sameAs(frame))return frame;
             last=frame;
-        }
+        }while(SystemClock.elapsedRealtime()<end);
+        throw new Changed();
     }
     @Override public synchronized void close(){
         if(closed)return;
         closed=true;
-        waiting=false;
         notifyAll();
+        if(latest!=null){latest.close();latest=null;}
         if(display!=null)display.release();
         if(reader!=null)reader.close();
         pending=null;

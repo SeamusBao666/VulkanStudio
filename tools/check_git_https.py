@@ -70,6 +70,7 @@ def serve(root):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('emulator')
+    parser.add_argument('--package', default='dev.vklab.lab', choices=('dev.vklab.lab','dev.vklab.lab.review.dec28'))
     args = parser.parse_args()
     adb = ['adb', '-s', args.emulator]
     if not args.emulator.startswith('emulator-'):
@@ -97,7 +98,7 @@ def main():
         subprocess.run(adb + ['reverse', '--no-rebind', port, port], check=True)
         try:
             output = subprocess.check_output(adb + ['shell', 'am', 'instrument', '-w', '-e', 'exercise',
-                'git', '-e', 'localCert', public, 'dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks'],
+                'git', '-e', 'localCert', public, args.package + '.test/dev.vklab.lab.StudioAiChecks'],
                 timeout=120, encoding='utf-8')
             print(output)
             if 'git=PASS' not in output:

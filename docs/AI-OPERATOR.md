@@ -205,12 +205,12 @@ MCP 连接属于编辑器。停止 Vulkan 预览、退出 OpenXR 或移除 Spati
 ```toml
 [mcp_servers.vulkan_studio]
 command = "python"
-args = ["-B", "C:/path/to/VulkanStudio-MCP.pyz", "--adb-pair", "mcp"]
+args = ["-B", "C:/path/to/VulkanStudio-MCP.pyz", "--adb-pair", "--adb-package", "dev.vklab.lab", "mcp"]
 ```
 
 - 手动选择设备时在 `"--adb-pair"` 前加上 `"--serial", "目标设备序列号"`。只在本机配置，不写入邀请。
-- 默认包为 `dev.vklab.lab`。多版本并存时，连接 Agent 5 请在 `"--adb-pair"` 后、`"mcp"` 前加 `"--adb-package", "dev.vklab.lab.agent.preview"`。第 4 版用 `dev.vklab.lab.koog.protest`。只读取所选应用的一次性邀请。旧版单文件若没有该选项，请重新打包本分支的 `tools/studio_agent.py`。
-- 局域网或手动导入时把 `"--adb-pair"` 换成 `"--pair"`。在本地 Tk 弹窗粘贴完整邀请，客户端自身若设有启动超时，请根据需要调整。原生连接后让 Agent 先调用 `pairing` 并显示核对码。终端交互调试可用 `python -B tools/studio_agent.py --adb-pair session`。同一邀请仅供一个进程使用。请保持这个进程运行。单次 CLI 命令结束会退出客户端，要连续使用请选择 `session` 或 `mcp`。
+- 使用 `--adb-pair` 必须用 `--adb-package` 明确指定安装。常规包填 `dev.vklab.lab`，本轮整改包填 `dev.vklab.lab.review.dec28`，上一轮候选填 `dev.vklab.lab.atoms.preview`。不自动回退。只读取所选应用的一次性邀请。旧版单文件若没有该选项，请重新打包本分支的 `tools/studio_agent.py`。
+- 局域网或手动导入时去掉 `--adb-package` 和包名，再把 `"--adb-pair"` 换成 `"--pair"`。在本地 Tk 弹窗粘贴完整邀请，客户端自身若设有启动超时，请根据需要调整。原生连接后让 Agent 先调用 `pairing` 并显示核对码。终端交互调试可用 `python -B tools/studio_agent.py --adb-pair --adb-package dev.vklab.lab session`。同一邀请仅供一个进程使用。请保持这个进程运行。单次 CLI 命令结束会退出客户端，要连续使用请选择 `session` 或 `mcp`。
 - 电脑和手机即使都能上网，也可能因不同网段、访客隔离、VPN 或防火墙无法直接互访。此时可使用 ADB 连接。
 
 ### 一次性邀请和断开
@@ -254,7 +254,7 @@ args = ["-B", "C:/path/to/VulkanStudio-MCP.pyz", "--adb-pair", "mcp"]
 | 手机批准读取且在前台 | inspect 查询 status、request、project、diagnostics，另选范围后可查 skills 和 skill，screenshot 取图 |
 | 手机批准执行且在前台 | 可发现的业务工具、`operate` 和 `stop`。存档管理、私有 Skill 和当次运行输出各自检查授权。 |
 
-默认 `tools/list` 包含由 [Studio 动作目录](AI-ACTIONS.md) 生成的 58 个外部动作和 `pairing`、`inspect`、`operate`、`screenshot`、`stop`。业务动作 `stop` 的直达名称为 `stop_run`，只停程序或构建，独立的 `stop` 还可中断任务。`done` 结束本轮控制权。新版桌面 stdio 适配器转发手机的工具定义和调用，另支持等待新需求。桌面 1.0 仍收到原有 8 项和 `oneOf`。旧名 `status`、`request`、`project`、`diagnostics` 继续兼容。
+默认 `tools/list` 包含由 [Studio 动作目录](AI-ACTIONS.md) 生成的 69 个外部动作和 `pairing`、`inspect`、`operate`、`screenshot`、`stop`。业务动作 `stop` 的直达名称为 `stop_run`，只停程序或构建，独立的 `stop` 还可中断任务。`done` 结束本轮控制权。新版桌面 stdio 适配器转发手机的工具定义和调用，另支持等待新需求。桌面 1.0 仍收到原有 8 项和 `oneOf`。旧名 `status`、`request`、`project`、`diagnostics` 继续兼容。
 
 两个 SDK 工具只读取随包的头文件，可以并发，但仍需前台执行授权并计步。直接调用 `sdk_search` 时传 `{"path":"openxr/","text":"xrCreateInstance("}`。兼容写法为 `operate` 加 `{"command":{"action":"sdk_search","path":"openxr/","text":"xrCreateInstance("}}`。直达工具拒绝另传 `action`。两者共用同一解析器、执行器、授权和取消路径。`inspect` 中读取 Skill 会登记使用，不能将整个工具当成无副作用的并发查询。
 
@@ -262,9 +262,9 @@ args = ["-B", "C:/path/to/VulkanStudio-MCP.pyz", "--adb-pair", "mcp"]
 2. 查有哪些动作时用 `inspect`，传 `{"topic":"actions"}`。问号表示可选参数。
 3. 需要精确类型时用 `inspect`，传 `{"topic":"schema","action":"edit"}`。只返回这一项的参数要求。手机执行前仍会校验全部字段、前台状态和授权。
 
-## 独立导出应用的 Computer Use
+## 已授权应用的 Computer Use
 
-直装版可在「AI → 通用设置 → Computer Use」中选择本人导出并安装的无权限 APK，手动配对本机无线调试。每个任务单独确认目标和图片接收方。只对支持视觉的内置 Agent 任务开放，退到后台即断开。见[操作说明和限制](DEVICE-CONTROL.md)。
+直装版可在「AI → 通用设置 → Computer Use」中选择已安装的浏览器、普通启动器应用或 Studio 导出程序，最多两个。本人配对本机无线调试。每个任务单独确认目标和图片接收方。只对支持视觉的内置 Agent 任务开放，退到后台即断开。见[操作说明和限制](DEVICE-CONTROL.md)。模型名称旁的 `tools unknown` 表示目录未说明是否支持工具，`chat only` 表示明确不支持。首轮失败时，同工程同账号下空输入框可恢复原文字。请重新核对图片，点击发送才重试。
 
 ## 视口试玩
 

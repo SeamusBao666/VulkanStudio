@@ -9,8 +9,9 @@ from types import SimpleNamespace
 
 import studio_agent as client
 
-SERIAL = "emulator-5566"
-PACKAGE = "dev.vklab.lab"
+REVIEW = "--review" in sys.argv
+SERIAL = "emulator-5574" if REVIEW else "emulator-5566"
+PACKAGE = "dev.vklab.lab.review.dec28" if REVIEW else "dev.vklab.lab"
 
 
 def adb(*args):
@@ -28,7 +29,7 @@ def paired_test(native=False, *, codex=False):
         reverse = int(adb("reverse", "tcp:0", f"tcp:{listener.getsockname()[1]}"))
         try:
             run = subprocess.Popen(["adb", "-s", SERIAL, "shell", "am", "instrument", "-w", "-e", "exercise", "mcp-usb" if native else "mcp-adb",
-                                    "-e", "port", str(reverse), "dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks"],
+                                    "-e", "port", str(reverse), PACKAGE + ".test/dev.vklab.lab.StudioAiChecks"],
                                    stdout=subprocess.PIPE)
             with listener.accept()[0] as control, control.makefile("rb") as stream:
                 control.settimeout(timeout)
@@ -39,7 +40,7 @@ def paired_test(native=False, *, codex=False):
                 raw = stream.readline(2048).decode().strip()
                 if native:
                     assert raw=="ready"
-                    args = SimpleNamespace(serial=SERIAL, adb=None, adb_pair=True, pair=False, ws=False, op="session")
+                    args = SimpleNamespace(serial=SERIAL, adb_package=PACKAGE, adb=None, adb_pair=True, pair=False, ws=False, op="session")
                     if codex:
                         link = client.parse_link(client.adb_invitation(args))
                         assert link["native"] and link["route"] == "adb" and link["mode"] == "loopback"
@@ -87,6 +88,8 @@ def paired_test(native=False, *, codex=False):
 
 def require_test_device(codex):
     allowed = (b"VulkanStudio_API36", b"StudioMcp36") if codex else (b"VulkanStudio_API36",)
+    if REVIEW:
+        allowed = (b"VulkanStudio_Git36",)
     if (not __debug__ or adb("emu", "avd", "name").splitlines()[0].strip() not in allowed
             or adb("shell", "getprop", "ro.boot.qemu").strip() != b"1"
             or adb("shell", "getprop", "ro.build.version.sdk").strip() != b"36"
@@ -192,6 +195,8 @@ def check():
 
 
 if __name__ == "__main__":
+    if REVIEW:
+        sys.argv.remove("--review")
     if sys.argv[1:] not in ([], ["--idle"], ["--codex"]):
         raise SystemExit("Expected --idle or --codex")
     codex = "--codex" in sys.argv

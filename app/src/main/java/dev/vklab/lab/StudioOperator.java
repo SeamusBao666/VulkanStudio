@@ -44,6 +44,9 @@ final class StudioOperator {
         sdkReader=command->SdkHeaders.query(a.getAssets(),command);
     }
     boolean active(){return current!=null;}
+    boolean deviceTools(){
+        return chatting()&&current.host!=null&&current.host.vision&&devices.granted(current.modelTask.device);
+    }
     boolean owns(TaskBudget budget){return current!=null&&current.budget==budget&&current.valid();}
     boolean canRun(){return active()&&a.foreground()&&current.budget.canRun();}
     JSONObject taskBudget(){return current==null?null:current.budget.state();}
@@ -472,6 +475,7 @@ final class StudioOperator {
             if(modelTask==null)assistant.codex.refreshAccess();
             a.controls.clear();
             main.removeCallbacksAndMessages(this);
+            actions.git.clear();
             sdkReads.cancelAll(message);
             if(web!=null){web.close();a.libraries.close();}
             if(worker!=null)worker.interrupt();
@@ -747,8 +751,12 @@ final class StudioOperator {
                 if(StudioActionSchema.device(op)&&(host==null||!host.vision||modelTask.device==null||sent!=revision||!devices.valid()))
                     throw new IOException("本次任务未授权设备操作");
                 String warning=actions.confirmation(c);
-                if(untrusted()&&warning==null)warning=a.controls.webWarning(c);
-                if(requireReview()&&warning!=null){confirm(c,warning);return;}
+                boolean source=!StudioActionSchema.device(op)&&actions.git.needsReview(a,expected,op);
+                if((untrusted()||source)&&warning==null)warning=a.controls.webWarning(c);
+                if((requireReview()||source)&&warning!=null){
+                    confirm(c,source?"刚读取了不可信的历史、差异、应用画面或外部源码。请核对后决定。\n"+warning:warning);
+                    return;
+                }
                 if(op.equals("ui_list")&&a.controls.focusedWindow()==null){
                     a.controls.afterWindowChange(()->advance(()->execute(c)));
                 }else execute(c);
@@ -773,6 +781,7 @@ final class StudioOperator {
                            !input.equals(a.standardInput())||fps!=a.ratePreference()||!tab.equals(a.activePath())){
                             finish("操作已失效，未执行。请重新检查工程。",false);return;
                         }
+                        actions.git.reviewed(a,base,command.optString("action"));
                         if(outputs!=null){approvedOutputs=outputs;outputEpoch=epoch;}
                         execute(command);
                     };
@@ -841,7 +850,7 @@ final class StudioOperator {
                         }
                         deliver(op,source.diff(path,c.optInt("offset")),null);
                     }
-                    case "device_view","device_tap","device_swipe","device_text" -> device(c);
+                    case "device_view","device_tap","device_swipe","device_text","device_key" -> device(c);
                     case "image","output_list","output_image" -> inspectMedia(c);
                     case "done" -> {
                         String message=c.getString("message").strip();
@@ -900,6 +909,7 @@ final class StudioOperator {
                     applying=true;
                     try{actions.addLibrary(ready.candidate());}finally{applying=false;}
                     importedLibrary=true;
+                    GitActions.imported(a,ready.candidate());
                     var spec=ready.spec();
                     var files=new JSONArray();
                     for(var item:spec.files())files.put(item.path(spec.name()));
@@ -951,6 +961,7 @@ final class StudioOperator {
                     main.post(()->{
                         if(current!=this||reply!=ticket||!valid())return;
                         worker=null;
+                        actions.git.observe(result.details());
                         deliver(op,result.details(),result.image());
                     });
                 }catch(DeviceControlBackend.Changed stale){
@@ -1028,7 +1039,7 @@ final class StudioOperator {
                 progressed=true;
                 lastCommand=obj("action","run");
                 var run=obj("action","run","capture",c.optInt("capture",1));
-                if(requireReview())confirm(run,actions.confirmation(run));
+                if(requireReview()||actions.git.needsReview(a,next,"run"))confirm(run,actions.confirmation(run));
                 else startRun(run);
                 return;
             }
@@ -1086,7 +1097,7 @@ final class StudioOperator {
         void waitForRun(JSONObject c,long started){
             if(!valid())return;
             String op=c.optString("action");
-            if(runner.active()&&runner.runToken()!=ownRun){
+            if(!runner.ownsReport(ownRun)){
                 deliver(op,obj("status","用户启动了另一次运行"),null);return;
             }
             if(!runner.active()){
@@ -1111,6 +1122,7 @@ final class StudioOperator {
         }
         void collect(JSONObject c,boolean attempted,boolean touched){
             if(!valid())return;
+            if(!runner.ownsReport(ownRun)){deliver("run",obj("status","运行已替换"),null);return;}
             if(!runner.active()){deliver("run",actions.output(),null);return;}
             Consumer<Bitmap> complete=image->advance(()->{
                 if(ownRun!=runner.runToken()){deliver("run",obj("status","运行已切换或结束"),null);return;}

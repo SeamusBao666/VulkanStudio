@@ -28,6 +28,7 @@ final class ApkExport {
                     ||id.equals("dev.vklab.lab")||id.equals("dev.vklab.lab.spatial")||id.equals("dev.vklab.lab.koog")
                     ||id.equals("dev.vklab.lab.koog.protest")||id.equals("dev.vklab.lab.agent.preview")
                     ||id.equals("dev.vklab.lab.web.preview")||id.equals("dev.vklab.lab.web.media")
+                    ||id.equals("dev.vklab.lab.atoms.preview")||id.equals("dev.vklab.lab.review.dec28")
                     ||id.equals(BuildConfig.APPLICATION_ID))
                 throw new IllegalArgumentException("applicationId");
             if(label.isBlank()||label.length()>80||version.isBlank()||version.length()>64||

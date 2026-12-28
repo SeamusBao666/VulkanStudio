@@ -18,9 +18,14 @@ public final class StudioContractChecks {
         var output=obj("external",external,"internal",internal);
         for(boolean remote:List.of(true,false)){
             var catalog=remote?external:internal;
-            String guide=StudioActionSchema.guide(remote);
+            String guide=StudioActionSchema.guide(remote,!remote);
             var help=new HashSet<String>();
             for(String row:guide.split("\\n"))if(row.contains("("))help.add(row.substring(0,row.indexOf('(')));
+            var defaultHelp=new HashSet<String>();
+            for(String row:StudioActionSchema.guide(remote).split("\\n"))if(row.contains("("))defaultHelp.add(row.substring(0,row.indexOf('(')));
+            var expected=new HashSet<>(catalog.keySet());
+            expected.removeIf(StudioActionSchema::device);
+            check(defaultHelp.equals(expected),"default help differs from granted tools");
             check(help.equals(catalog.keySet()),"tools help has stale or inaccessible commands");
             check(guide.contains(remote?"run(?rebuild)":"ask_user("),"missing help fields");
             if(remote)check(!guide.contains("waitMs")&&!guide.contains("capture")&&!guide.contains("usage"),
@@ -63,7 +68,7 @@ public final class StudioContractChecks {
                 if(!read&&!name.equals("open_git")&&!name.equals("git_init"))check(fields.contains("revision"),name);
             }
         }
-        for(String tool:List.of("device_view","device_tap","device_swipe","device_text")){
+        for(String tool:List.of("device_view","device_tap","device_swipe","device_text","device_key")){
             check(!external.has(tool)&&internal.has(tool)&&StudioActionSchema.device(tool),"device visibility");
             check(StudioActionSchema.builtIn().stream().noneMatch(t->tool.equals(t.name())),"default device grant");
             check(StudioActionSchema.builtIn(true).stream().anyMatch(t->tool.equals(t.name())),"missing device tool");
@@ -95,7 +100,10 @@ public final class StudioContractChecks {
                 obj("action","ui_input","target","t","text","🚀".repeat(4000)),
                 obj("action","sdk_read","path","🚀".repeat(256))))
             check(StudioActionSchema.parse(sample.toString()).similar(sample),"Unicode length mismatch");
-        for(var bad:List.of(obj("action","device_view","package","example.test"),
+        check(!StudioActionSchema.guide(false).contains("device_view(")&&StudioActionSchema.guide(false,true).contains("device_key("),"live tool help");
+        check(StudioActionSchema.publicInput("Studio test 42")&&!StudioActionSchema.publicInput("123456"),"device public text");
+        for(var bad:List.of(obj("action","device_key","deviceFrame","01234567","target","home"),
+                obj("action","device_view","target","other"),obj("action","device_view","package","example.test"),
                 obj("action","device_text","deviceFrame","01234567","text","a;b"),
                 obj("action","device_tap","deviceFrame","00000000","x",500,"y",500,"display",0),
                 obj("action","device_tap","deviceFrame","0000000X","x",500,"y",500),

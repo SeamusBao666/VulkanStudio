@@ -189,7 +189,7 @@ final class PreviewChecks {
         test.runOnMainSync(()->check(a.current().source().contains("changed since submit"),"overwrote local edit"));
         report("PASS · cross-project prompt isolation, preview follow-up preserves the original revision and confirmation");
     }
-    void run(boolean slow)throws Exception{
+    void run(boolean slow,boolean foregroundOnly)throws Exception{
         check(!ctx.getSystemService(KeyguardManager.class).isDeviceSecure()&&
             "x86_64".equals(Build.SUPPORTED_ABIS[0])&&history.list().isEmpty()&&!history.hasReply()&&
             !new ChatGptAuth(ctx).signedIn(),"needs unsigned empty offline test AVD");
@@ -220,7 +220,18 @@ final class PreviewChecks {
                 a.ai();
             });
             click("modePicker");
-            test.press("对话");
+            test.press(a.getString(R.string.ui_chat_mode));
+            if(foregroundOnly){
+                var before=a.current().copy();
+                var reply=send("qa-preview");
+                check(!new JSONObject(reply.data.toString("UTF-8")).has("tools")&&!a.operator.active(),"Chat exposed tools");
+                reply.gate.countDown();
+                await("manual preview",()->field("draft")!=null&&field("send")==null);
+                test.runOnMainSync(()->check(a.current().sameContents(before)&&
+                    ((Project)field("draft")).source().equals("int main(){return 0;}"),"draft was applied without confirmation"));
+                report("PASS · Chat foreground preview, synthetic SSE, no tools, editor unchanged");
+                return;
+            }
             check((boolean)field("previewOnly")&&((TextView)field("approval")).isShown(),"chat keeps global approval");
             screen("compose");
             click("speaker");
@@ -448,8 +459,10 @@ final class PreviewChecks {
             workspaceChecks();
         }finally{
             network.set(null,real);
-            shell("input keyevent KEYCODE_WAKEUP");
-            shell("wm dismiss-keyguard");
+            if(!foregroundOnly){
+                shell("input keyevent KEYCODE_WAKEUP");
+                shell("wm dismiss-keyguard");
+            }
             test.runOnMainSync(AiRequestService::cancel);
             AiRequestService.DISK.submit(()->{history.clear();return true;}).get();
             if(new ChatGptAuth(ctx).signedIn())new ChatGptAuth(ctx).deleteAccount();

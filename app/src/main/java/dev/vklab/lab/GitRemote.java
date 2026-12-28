@@ -96,7 +96,7 @@ final class GitRemote implements ProgressMonitor,HttpConnectionFactory {
         // Do not echo server messages, authentication headers or stack traces.
         return new IOException(context.getString(message)+(status>=300?" · HTTP "+status:""));
     }
-    private void remember(GitStore store)throws IOException{
+    void remember(GitStore store)throws IOException{
         StoredConfig config=store.db.getConfig();
         config.setString("remote","origin","url",url);
         config.save();
@@ -111,7 +111,6 @@ final class GitRemote implements ProgressMonitor,HttpConnectionFactory {
             id=result.getAdvertisedRef(source).getObjectId();
             if(!store.db.getObjectDatabase().has(id))throw new IOException();
         }catch(Exception e){throw failure();}
-        remember(store);
         return id;
     }
     RemoteRefUpdate.Status push(GitStore store,GitStore.Head head,String user,String token)throws IOException{

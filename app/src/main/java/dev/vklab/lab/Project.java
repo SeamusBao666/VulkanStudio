@@ -435,6 +435,12 @@ final class Project implements RunFiles.Scope {
     void save(Context c)throws IOException{
         store(c,"work.json",key());
     }
+    void prepareStorage()throws IOException{
+        for(var entry:files.entrySet()){
+            if(Thread.currentThread().isInterrupted())throw new java.io.InterruptedIOException();
+            ProjectStorage.put(entry.getValue(),binaryFile(entry.getKey()));
+        }
+    }
     void store(Context c,String... filesToWrite)throws IOException{
         check();
         var objects=new LinkedHashMap<String,String>();

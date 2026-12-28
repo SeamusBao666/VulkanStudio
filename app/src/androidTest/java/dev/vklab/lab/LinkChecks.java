@@ -19,7 +19,8 @@ final class LinkChecks {
         this.test=test;
         Context ctx=test.getTargetContext();
         boolean target=java.util.Set.of("dev.vklab.lab","dev.vklab.lab.spatial").contains(ctx.getPackageName())||
-            test.gitBoundaries&&"dev.vklab.lab.atoms.preview".equals(ctx.getPackageName());
+            test.gitBoundaries&&"dev.vklab.lab.atoms.preview".equals(ctx.getPackageName())||
+            "dev.vklab.lab.review.dec28".equals(ctx.getPackageName())&&Build.MODEL.startsWith("sdk_gphone");
         check(target&&"x86_64".equals(Build.SUPPORTED_ABIS[0])&&
             (Build.FINGERPRINT.contains("generic")||Build.MODEL.contains("sdk_gphone")||Build.PRODUCT.equals("gms_sdk_xr64_x86_64")),"AVD only");
         check(!new ChatGptAuth(ctx).signedIn(),"requires signed out");

@@ -779,7 +779,11 @@ final class CodexPanel {
             }
         });
     }
+    // Memory only. Never restore across workspaces/accounts or attach a photo on retry.
+    private record Retry(Object workspace,String account,String prompt,boolean images){}
+    private Retry retry;
     void started(String prompt,List<AiImage> images){
+        retry=new Retry(workspace,accountId(),prompt,!images.isEmpty());
         external=previewOnly=false;
         if(send==null)compose(false,false);
         progress.setVisibility(View.GONE);
@@ -809,6 +813,14 @@ final class CodexPanel {
         controls();
         feed.finish(summary,ok,replyText);
         feed.receipt(stats,quota,interrupted&&history.enabled(),changes);
+        var failed=retry;
+        retry=null;
+        if(!ok&&!interrupted&&failed!=null&&workspace==failed.workspace&&failed.account.equals(accountId())
+            &&input!=null&&input.length()==0&&!external&&!previewOnly){
+            input.setText(failed.prompt);
+            input.setSelection(input.length());
+            feed.step(a.getString(failed.images?R.string.agent_retry_images:R.string.agent_retry_text));
+        }
     }
 
     private void attachmentsChanged(){
@@ -1335,8 +1347,8 @@ final class CodexPanel {
         if(!a.operator.canSee()){a.hint(a.getString(R.string.ai_images_no_vision));return;}
         // The task was authorized without personal images. Allow this expansion
         // only for this session, never silently change the saved approval scope.
-        var dialog=new AlertDialog.Builder(a).setMessage(a.getString(R.string.ai_images_more,images.size(),builtin.name()))
-            .setNegativeButton(R.string.ui_cancel,null).setPositiveButton(R.string.ui_send,(d,i)->add.run()).create();
+        var dialog=StudioUi.privateDialog(new AlertDialog.Builder(a).setMessage(a.getString(R.string.ai_images_more,images.size(),builtin.name()))
+            .setNegativeButton(R.string.ui_cancel,null).setPositiveButton(R.string.ui_send,(d,i)->add.run()));
         popup=dialog;
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);

@@ -126,10 +126,9 @@ final class GitPanel {
         show();
     }
     private void initialize()throws IOException{
-        a.saveForGit(draft.copy());
         File dir=pending=GitStore.temporary(a);
         work(false,()->{try(var repo=GitStore.create(a,dir,"main")){return repo.head();}},
-            head->{publish(draft);completed(s(R.string.cli_initialized));});
+            head->{a.publishGit(draft,()->publish(draft));completed(s(R.string.cli_initialized));});
     }
     void show(){
         if(!a.foreground())return;
@@ -293,6 +292,7 @@ final class GitPanel {
         display(dialog);
     }
     private void restoreDraft(Project p){
+        GitActions.imported(a,p);
         a.operator.interrupt(s(R.string.git_changed));
         a.open(p);
     }
@@ -342,8 +342,16 @@ final class GitPanel {
             GitStore.checkIdentity(a,subject,name,address);
             Status expected=state;
             Project snapshot=draft.copy();
-            a.saveForGit(snapshot);
-            query(repo->repo.commit(snapshot,expected,selected,subject,name,address),id->{
+            query(repo->{
+                ObjectId id=repo.prepareCommit(snapshot,expected,selected,subject,name,address);
+                snapshot.prepareStorage();
+                return id;
+            },id->{
+                try(var repo=GitStore.open(a,snapshot.key())){
+                    repo.require(expected.head());
+                    repo.identity(name,address);
+                    a.publishGit(snapshot,()->repo.advance(expected.head(),id));
+                }
                 completed(s(R.string.git_committed,shortId(id)));
             });
         },true);
@@ -393,7 +401,8 @@ final class GitPanel {
         confirm(s(R.string.git_switch),s(R.string.git_switch_prompt,target.branch()),R.string.git_switch,()->
             query(repo->repo.checkout(local,expected,target.id()),project->apply(head,project,target)));
     }
-    private void apply(Head from,Project p,Head target)throws Exception{
+    private void apply(Head from,Project p,Head target)throws Exception{apply(from,p,target,null);}
+    private void apply(Head from,Project p,Head target,String address)throws Exception{
         if(!clean())return;
         a.applyGit(p,()->{
             try(var repo=GitStore.open(a,p.key())){
@@ -401,6 +410,10 @@ final class GitPanel {
                 else repo.switchTo(from,target,false);
             }
         });
+        if(address!=null){
+            try(var repo=GitStore.open(a,p.key())){new GitRemote(a,address,false).remember(repo);}
+            catch(IOException warning){a.hint("已应用，未能记住远端地址");}
+        }
     }
     private void history(){
         if(!committed())return;
@@ -590,7 +603,7 @@ final class GitPanel {
                 },incoming->{
                     if(incoming==null){completed(s(R.string.git_unchanged));return;}
                     review(s(R.string.git_preview)+" · "+shortId(incoming.id),incoming.changes,R.string.git_apply,
-                        ()->apply(head,incoming.project,new Head(head.branch(),incoming.id)));
+                        ()->apply(head,incoming.project,new Head(head.branch(),incoming.id),address));
                 });
             }
         },true);
@@ -600,7 +613,9 @@ final class GitPanel {
         File dir=pending=GitStore.temporary(a);
         work(true,()->{
             try(var repo=GitStore.create(a,dir,branch)){
-                ObjectId id=new GitRemote(a,url,false).fetch(repo,branch,user,token);
+                GitRemote remote=new GitRemote(a,url,false);
+                ObjectId id=remote.fetch(repo,branch,user,token);
+                remote.remember(repo); // Only the disposable clone sees this until publication.
                 Snapshot snapshot=repo.read(label,id);
                 repo.advance(repo.head(),id);
                 return snapshot;

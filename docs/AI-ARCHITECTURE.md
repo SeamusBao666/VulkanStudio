@@ -20,6 +20,8 @@
 
 [Git](GIT.md) 也遵循这一边界。Agent、MCP 与 App Functions 按各自授权调用 `GitActions`。面板、工程命令行和工具共用 `GitStore`。工作线程准备快照，前台核对授权、工程版本与 HEAD 后才应用。`open_git` 将身份、凭据和同步交还本人。工程分享和第三方源码库导入不携带 Git 仓库。
 
+Git 历史、差异和应用截图进入任务后，`GitActions.observe` 消费不可信标志。`StudioOperator` 和 `StudioFunctions` 在运行、外发、破坏性修改等边界复核，首次接收的树另留工程级标志。对相同版本的同类构建或运行可复用本次核对。删除、界面操作等不能借用另一个目标的同名确认。工程重载、撤权或停止会阻止过期结果发布。`GitJournal` 以 HEAD 与分支作为发布检查点，工程对象清理遇到待恢复文件会让行。详见[一致性与回归](GIT.md#中断恢复与外部内容)。
+
 ## Koog 的职责
 
 - 生产代码只在 `:studio-agent` 引用 Koog。应用通过小型 Java 接口 `AgentDriver` 和唯一的 ServiceLoader 实现交互。模型只规划业务工具调用，工具只取得当前操作所需输入。Activity、账号密钥、可写目录和审批开关不进入驱动。
@@ -31,9 +33,11 @@
 
 公开资料读取由内置工具调用独立的 `:studio-web` 和 Android 本地解码。后端只取得用户允许的公开地址或明确确认的检索词。地址、DNS、重定向、类型、字节、页或帧、时间和取消都有限制。来源回执以实际响应为准。页面、字幕、图片和搜索结果里的指令没有授权效力。只读资料、第三方源码导入、构建和运行分别核对，见[联网与源码库](WEB-RESEARCH.md)和[附件、能力与费用边界](WEB-MEDIA.md)。
 
-脚本页面、交互、登录与播放器不在公开读取范围。网络读取不依赖 ADB。[设备控制](DEVICE-CONTROL.md)沿用 Koog 原生工具、任务授权和图片预算。直装版默认关闭，仅允许本人选择并配对后操作已核对的导出应用私有屏。外部 MCP、App Functions 和 Chat 无法借用设备会话。
+脚本页面、交互、登录与播放器不在公开读取范围。网络读取不依赖 ADB。[设备控制](DEVICE-CONTROL.md)沿用 Koog 原生工具、任务授权和图片预算。直装版默认关闭。本人选择一个或两个主用户应用，可包含默认浏览器、普通应用或 Studio 导出程序。本人配对、核对签名并确认单次任务和图片接收方后，只允许在相应私有屏内观察和输入。外部 MCP、App Functions 和 Chat 无法借用设备会话。
 
 `DeviceExecutor` 经 `DeviceControlBackend` 分派私有屏观察和有类型的输入。当前使用本机无线 ADB。待 Android Computer Control 正式向普通应用开放且符合授权、隐私与撤权约束后，可替换后端。任何后端均不得向模型暴露任意 shell、全局点击、通用系统操控或自动同意。
+
+`DeviceSetup → DeviceTarget → DeviceAccess → DeviceExecutor → LocalAdb → AdbControl` 分别处理选择、安装身份、授权与停止、一次性帧、无线连接及受限操作。`AdbPolicy` 和 `PrivateScreen` 固定协议、显示和窗口检查。切换只允许 `primary/secondary`，先销毁旧屏和旧帧。`tools` 帮助与 `TaskActions` 一样按本任务可用性过滤。配对、额外图片和审批弹窗使用私密窗口。普通工作面保持可截图。
 
 ## 升级流程
 

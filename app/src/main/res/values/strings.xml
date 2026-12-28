@@ -1172,4 +1172,6 @@
     <string name="lib_verified">All hashes match. Add to %1$s? Files verified · %2$d\n\nA matching hash does not guarantee safe code. Review the license and source before use. Saving or sharing the project includes this code. The export APK includes LICENSE.txt. No build or run now.\n</string>
     <string name="lib_add">Add to draft</string>
     <string name="git_identity">Local commit identity</string>
+    <string name="agent_retry_images">Request restored. Select images again and review before sending.</string>
+    <string name="agent_retry_text">Request restored. Review attachments and send when ready.</string>
 </resources>

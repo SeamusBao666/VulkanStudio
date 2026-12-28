@@ -13,7 +13,44 @@ import static dev.vklab.lab.Protocol.obj;
  * Only the foreground editor can publish a prepared change or return private results. */
 final class GitActions {
     private final Selection selected=new Selection();
-    void clear(){selected.clear();}
+    // A result from Git is data, never authorisation. One review per new source and risky
+    // operation in this caller's lease. An actual tree import must survive task/process changes.
+    private boolean exposed;
+    private final Map<String,String> reviewedRisks=new HashMap<>();
+    static void imported(StudioActivity a,Project p){
+        a.getSharedPreferences("external-source",0).edit().putBoolean(p.key(),true).apply();
+    }
+    void observe(JSONObject result){
+        if(result.optBoolean("untrusted")){
+            exposed=true;
+            reviewedRisks.clear();
+        }
+    }
+    boolean needsReview(StudioActivity a,Project p,String operation){
+        if(!exposed&&!a.getSharedPreferences("external-source",0).getBoolean(p.key(),false))return false;
+        return !(p.key()+p.id()).equals(reviewedRisks.get(operation));
+    }
+    void reviewed(StudioActivity a,Project p,String operation){
+        // A UI click, restore, external disclosure or delete never approves another target.
+        if(Set.of("run","play","build").contains(operation))reviewedRisks.put(operation,p.key()+p.id());
+        if(operation.equals("run")||operation.equals("play"))
+            a.getSharedPreferences("external-source",0).edit().remove(p.key()).apply();
+    }
+    // A queued cancellation still completes once, so AF dispatch and lease cleanup cannot hang.
+    private static final class Job {
+        private Thread worker;
+        private boolean cancelled;
+        synchronized void start()throws IOException{
+            if(cancelled)throw new InterruptedIOException();
+            worker=Thread.currentThread();
+        }
+        synchronized void cancel(){cancelled=true;if(worker!=null)worker.interrupt();}
+        synchronized void ended(){worker=null;}
+        synchronized boolean cancelled(){return cancelled;}
+    }
+    private Job job;
+    void cancel(){if(job!=null)job.cancel();}
+    void clear(){cancel();selected.clear();}
     String selectionNotice(){
         var files=new TreeSet<>(selected.paths);
         return "\n已选 "+files.size()+" 项\n"+String.join("\n",files.stream().limit(8).toList())+
@@ -44,17 +81,20 @@ final class GitActions {
         var reviewed=selected.reviewed(c.optString("revision"));
         if(c.has("revision")&&reviewed==null){done.accept(null,STALE);return;}
         var staged=Set.copyOf(selected.paths);
+        cancel();
+        Job request=job=new Job();
         WORKER.execute(()->{
             File pending=null;
             Result result;
             try{
+                request.start();
+                if(op.equals("git_commit")||op.equals("git_init"))draft.prepareStorage();
                 boolean exists=GitStore.exists(a,draft.key());
                 if(!exists&&op.equals("git_init")){
                     File dir=pending=GitStore.temporary(a);
                     try(var repo=GitStore.create(a,dir,"main")){repo.head();}
                     result=()->{
-                        a.saveForGit(draft);
-                        GitStore.publish(a,draft.key(),dir);
+                        a.publishGit(draft,()->GitStore.publish(a,draft.key(),dir));
                         clear();
                         return obj("initialized",true,"branch","main");
                     };
@@ -69,15 +109,19 @@ final class GitActions {
                 String reason=e instanceof Refused?e.getMessage():FAILED;
                 result=()->{throw new Refused(reason);};
             }
+            request.ended();
             File dir=pending;
             Result prepared=result;
             a.runOnUiThread(()->{
                 JSONObject data=null;
                 String error=null;
                 try{
+                    if(job!=request||request.cancelled())throw new Refused(STALE);
+                    job=null;
                     if(!live.getAsBoolean()||reviewed!=null&&(reviewed!=selected.reviewed(c.optString("revision"))
                             ||!selected.paths.equals(staged)))throw new Refused(STALE);
                     data=prepared.apply();
+                    observe(data);
                 }catch(Refused e){error=e.getMessage();}
                 catch(EditGuard.Conflict e){error="用户已修改文件，请先读取最新完整内容";}
                 catch(Exception e){error=FAILED;}
@@ -96,7 +140,8 @@ final class GitActions {
         String token=selected.review(s);
         var items=new JSONArray();
         for(var ch:changes.stream().skip(offset).limit(30).toList()){
-            items.put(obj("path",ch.path(),"kind",ch.kind(),"selected",selected.paths.contains(ch.path())));
+            items.put(obj("path",ch.path(),"kind",ch.kind(),"selected",selected.paths.contains(ch.path()),
+                "restorable",ch.before()!=null&&!META.equals(ch.path())));
         }
         return summary(a,p,s,changes.size()).put("revision",token).put("branch",safe(s.head().branch()))
             .put("head",id(s.head().id())).put("identityConfigured",!s.author().isBlank()&&!s.email().isBlank())
@@ -160,8 +205,7 @@ final class GitActions {
                 return ()->{
                     try(var current=GitStore.open(a,draft.key())){
                         current.require(head);
-                        a.saveForGit(draft);
-                        current.advance(head,commit);
+                        a.publishGit(draft,()->current.advance(head,commit));
                     }
                     clear();
                     return obj("commit",id(commit),"committed",staged.size());
@@ -179,6 +223,7 @@ final class GitActions {
                 Head target;
                 Project next;
                 if(op.equals("git_restore_file")){
+                    if(META.equals(path))throw new Refused("project.json 是工程设置，请核对窗口、目录设置或从历史恢复整个草稿");
                     if(s.changes().stream().noneMatch(ch->ch.path().equals(path)&&ch.before()!=null))throw new Refused(FAILED);
                     target=head;
                     next=repo.restoreFile(draft,head,path);
@@ -206,7 +251,8 @@ final class GitActions {
                         else if(!a.backup()||!a.modify(next,Project.ENTRY,guard))throw new Refused(FAILED);
                     }
                     clear();
-                    return obj("source",id(target.id()),"changedFiles",paths.size(),"draftUnsaved",a.unsaved());
+                    if(!op.equals("git_switch"))imported(a,next);
+                    return obj("source",id(target.id()),"untrusted",true,"changedFiles",paths.size(),"draftUnsaved",a.unsaved());
                 };
             }
             default -> throw new Refused(FAILED);

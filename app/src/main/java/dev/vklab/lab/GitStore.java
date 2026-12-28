@@ -69,10 +69,14 @@ final class GitStore implements AutoCloseable {
     private static boolean swept;
     static void cleanup(Context c){
         if(swept)return;
+        try{GitJournal.recover(c);}catch(IOException failure){
+            android.widget.Toast.makeText(c,"Git 恢复未完成，已保留恢复文件，请先核对存档",android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
         swept=true;
         File root=new File(c.getNoBackupFilesDir(),"git");
         if(!root.isDirectory())return;
-        File[] abandoned=root.listFiles(f->f.getName().startsWith("pending-")||f.getName().startsWith("removed-"));
+        File[] abandoned=root.listFiles(f->f.getName().startsWith("pending-"));
         if(abandoned!=null&&abandoned.length>0)WORKER.execute(()->{
             for(File file:abandoned)remove(file);
         });
@@ -232,12 +236,27 @@ final class GitStore implements AutoCloseable {
         return next.check();
     }
     private static String value(Project p,String path){return path.equals(META)?metadata(p):p.files.get(path);}
+    // Content-addressed binary objects are immutable. Never cache paths or skip validation on writes.
+    private static final Map<String,ObjectId> binaryIds=Collections.synchronizedMap(new WeakHashMap<>());
+    private static InputStream cancellable(InputStream stream){
+        return new FilterInputStream(stream){
+            @Override public int read()throws IOException{checkCancel();return super.read();}
+            @Override public int read(byte[] b,int off,int len)throws IOException{
+                checkCancel();return super.read(b,off,Math.min(len,65536));
+            }
+        };
+    }
     private static ObjectId blob(ObjectInserter out,String path,String value,boolean write)throws IOException{
         if(value==null)return null;
         if(Project.binaryFile(path)){
+            checkCancel();
+            ObjectId cached=write?null:binaryIds.get(value);
+            if(cached!=null)return cached;
             long size=ProjectStorage.size(value);
-            try(InputStream in=ProjectStorage.open(value)){
-                return write?out.insert(OBJ_BLOB,size,in):out.idFor(OBJ_BLOB,size,in);
+            try(InputStream in=cancellable(ProjectStorage.open(value))){
+                ObjectId id=write?out.insert(OBJ_BLOB,size,in):out.idFor(OBJ_BLOB,size,in);
+                binaryIds.put(value,id);
+                return id;
             }
         }
         byte[] data=value.getBytes(UTF_8);

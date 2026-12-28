@@ -40,7 +40,7 @@ final class DeviceInputChecks implements DeviceControlBackend,ProviderChecks.Rep
     static String run(StudioAiChecks test)throws Exception{
         Context ctx=test.getTargetContext();
         check("x86_64".equals(Build.SUPPORTED_ABIS[0])&&Build.MODEL.startsWith("sdk_gphone")
-            &&ctx.getPackageName().equals("dev.vklab.lab"),"dedicated phone AVD required");
+            &&java.util.Set.of("dev.vklab.lab","dev.vklab.lab.review.dec28").contains(ctx.getPackageName()),"dedicated phone AVD required");
         var a=(StudioActivity)test.startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         test.awaitUi(()->a.foreground()&&a.hasWindowFocus(),"editor");
         check(!a.operator.devices.open()&&!a.operator.active()&&a.approvalMode()==Approval.MANUAL,"active session");

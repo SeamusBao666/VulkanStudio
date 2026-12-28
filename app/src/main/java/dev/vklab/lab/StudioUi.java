@@ -18,9 +18,12 @@ final class StudioUi {
     // The editor, Agent feed and render surfaces never inherit a dialog's window flags.
     static AlertDialog privateDialog(AlertDialog.Builder builder){
         AlertDialog dialog=builder.create();
+        protectWindow(dialog);
+        return dialog;
+    }
+    static void protectWindow(android.app.Dialog dialog){
         dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         dialog.getWindow().getDecorView().setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
-        return dialog;
     }
     static final int BG=0xff0d111a,PANEL=0xff181f2c,INK=0xffedf3ff,MUTED=0xffa3b1c6,
         LINE=0xff2a3344,MINT=0xff70e5ca,LILAC=0xffadbdff,RED=0xffff9696;

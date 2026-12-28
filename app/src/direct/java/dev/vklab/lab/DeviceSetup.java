@@ -4,7 +4,6 @@ import android.app.AlertDialog;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.view.View;
-import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.widget.*;
 import java.util.Arrays;
@@ -15,7 +14,8 @@ final class DeviceSetup {
     private final DeviceAccess access;
     private final LinearLayout form;
     private final AlertDialog dialog;
-    private final EditText name;
+    private final EditText name,second,url;
+    private final Button browser;
     private final TextView status;
     private final Button next;
     private LocalAdb backend;
@@ -33,8 +33,16 @@ final class DeviceSetup {
         status.setText(R.string.device_pair_note);
         form.addView(status);
         name=field(R.string.device_pair_package,127,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
-        dialog=new AlertDialog.Builder(a).setTitle(R.string.device_pair_title)
-            .setView(scroll).setNegativeButton(R.string.ui_cancel,null).setPositiveButton(R.string.device_pair_check,null).create();
+        browser=new Button(a);
+        browser.setText(R.string.device_browser);
+        browser.setFilterTouchesWhenObscured(true);
+        browser.setOnClickListener(v->browser());
+        form.addView(browser);
+        url=field(R.string.device_url,600,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
+        second=field(R.string.device_secondary,127,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        a.controls.protect(form);
+        dialog=StudioUi.privateDialog(new AlertDialog.Builder(a).setTitle(R.string.device_pair_title)
+            .setView(scroll).setNegativeButton(R.string.ui_cancel,null).setPositiveButton(R.string.device_pair_check,null));
         dialog.setOnDismissListener(d->{
             if(backend!=null&&access.owns(backend))access.stop();
             for(int i=0;i<form.getChildCount();i++)if(form.getChildAt(i) instanceof EditText e)e.getText().clear();
@@ -63,28 +71,45 @@ final class DeviceSetup {
     private boolean present(){
         return dialog.isShowing()&&a.foreground()&&!a.controls.clicking()&&!a.operator.active();
     }
+    private void browser(){
+        if(!present())return;
+        var query=new android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse("https://example.org/"))
+            .addCategory(android.content.Intent.CATEGORY_BROWSABLE);
+        var resolved=query.resolveActivity(a.getPackageManager());
+        if(resolved==null||"android".equals(resolved.getPackageName())){a.hint(a.getString(R.string.device_pair_invalid));return;}
+        name.setText(resolved.getPackageName());
+    }
     private void select(){
         if(!present())return;
         String pkg=name.getText().toString().strip();
-        name.setEnabled(false);
+        String other=second.getText().toString().strip(),page=url.getText().toString().strip();
+        url.setEnabled(false);
+        name.setEnabled(false);second.setEnabled(false);browser.setEnabled(false);
         next.setEnabled(false);
         new Thread(()->{
             try{
-                var target=DeviceTarget.select(a,pkg);
-                a.runOnUiThread(()->{if(present())credentials(target);});
+                var primary=DeviceTarget.choose(a,pkg).startPage(a,page);
+                if(other.equals(pkg))throw new IllegalArgumentException();
+                DeviceTarget[] selected=other.isEmpty()?new DeviceTarget[]{primary}:
+                    new DeviceTarget[]{primary,DeviceTarget.choose(a,other)};
+                a.runOnUiThread(()->{if(present())credentials(selected);});
             }catch(Exception|LinkageError invalid){
                 a.runOnUiThread(()->{
                     if(!present())return;
                     status.setText(R.string.device_pair_invalid);
-                    name.setEnabled(true);
+                    name.setEnabled(true);url.setEnabled(true);second.setEnabled(true);browser.setEnabled(true);
                     next.setEnabled(true);
                 });
             }
-        },"Studio-check-export").start();
+        },"Studio-check-target").start();
     }
-    private void credentials(DeviceTarget target){
-        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        status.setText(a.getString(R.string.device_pair_identity,target.name(),target.version(),target.signer()));
+    private void credentials(DeviceTarget[] targets){
+        var labels=new java.util.ArrayList<String>();
+        for(var target:targets)labels.add((labels.isEmpty()?"primary":"secondary")+" · "+target.name()+
+            " · "+a.getString(target.export()?R.string.device_export:R.string.device_launcher)+" · v"+target.version()+"\nSHA-256 "+target.signer()+(target.url().isEmpty()?"":"\n"+target.url()));
+        String scope=String.join("\n\n",labels);
+        status.setText(scope+"\n\n"+a.getString(R.string.device_pair_identity));
+        url.setVisibility(View.GONE);second.setVisibility(View.GONE);browser.setVisibility(View.GONE);
         name.setVisibility(View.GONE);
         EditText connect=field(R.string.device_pair_connect,5,InputType.TYPE_CLASS_NUMBER);
         EditText pairing=field(R.string.device_pair_port,5,InputType.TYPE_CLASS_NUMBER);
@@ -102,9 +127,9 @@ final class DeviceSetup {
             pairing.getText().clear();
             next.setEnabled(false);
             status.setText(R.string.device_pair_busy);
-            LocalAdb session=new LocalAdb(a,target);
+            LocalAdb session=new LocalAdb(a,targets);
             backend=session;
-            access.begin(session,target.name()+" · "+target.signer().substring(0,16));
+            access.begin(session,scope);
             new Thread(()->{
                 try{
                     session.pair(first,second,pin);

@@ -374,7 +374,10 @@ final class ChatGptResponses {
             int score = (turn.image && inputs != null ? 2 : 0) + (name.contains("codex") ? 1 : 0);
             String title=m.optString("display_name","").strip();
             if(title.isBlank()||title.length()>80||title.chars().anyMatch(Character::isISOControl))title=slug;
-            Model choice=new Model(slug,title,efforts(m),identifier(m.opt("default_reasoning_level")));
+            Boolean support=Boolean.FALSE.equals(m.opt("supports_tools"))||Boolean.FALSE.equals(m.opt("supports_function_calling"))
+                    ?Boolean.FALSE:Boolean.TRUE.equals(m.opt("supports_tools"))||Boolean.TRUE.equals(m.opt("supports_function_calling"))
+                    ?Boolean.TRUE:null;
+            Model choice=new Model(slug,ModelProvider.toolTitle(title,support),efforts(m),identifier(m.opt("default_reasoning_level")));
             turn.choices.add(choice);
             if (!turn.selection.slug().isEmpty() && !slug.equals(turn.selection.slug())) continue;
             if (score > best) {

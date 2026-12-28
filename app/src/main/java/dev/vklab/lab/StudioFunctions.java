@@ -145,6 +145,7 @@ public final class StudioFunctions extends AppFunctionService {
     private static StudioActivity visible;
     private static AlertDialog pending;
     private static boolean dispatchPending;
+    private static GitActions pendingGit;
     // The platform supplies caller. Never accept an identity or approval mode from parameters.
     private record Scope(String caller,String function){}
     static boolean matchesLaunch(Object caller,String op){
@@ -184,6 +185,7 @@ public final class StudioFunctions extends AppFunctionService {
         if(tasks.remove(caller,task))allowed.keySet().removeIf(scope->scope.caller.equals(caller));
     }
     static void revoke(){
+        if(pendingGit!=null)pendingGit.cancel();
         generation=new Object();allowed.clear();tasks.clear();
         if(visible!=null)visible.controls.clear();
         if(pending!=null)pending.cancel();
@@ -244,7 +246,10 @@ public final class StudioFunctions extends AppFunctionService {
             String warning=operation.startsWith("git_")?StudioActionSchema.gitWarning(call.action()):ui?a.controls.warning(call.action()):
                 "edit".equals(call.action().optString("action"))&&StudioActions.clearsFile(approved,call.action())?"清空文件？":null;
             var mode=a.approvalMode();
-            boolean once=mode==Approval.MANUAL&&(launch||warning!=null);
+            var current=prior==null?new Task(new TaskBudget(limits),new EditGuard(),new GitActions()):prior;
+            boolean externalSource=current.git.needsReview(a,approved,operation);
+            if(externalSource&&ui&&warning==null)warning=a.controls.webWarning(call.action());
+            boolean once=(mode==Approval.MANUAL||externalSource)&&(launch||warning!=null);
             var reads=new CheckBox(a);
             reads.setText("同时允许读取本工程状态、文件列表、源码和日志");
             reads.setFilterTouchesWhenObscured(true);
@@ -258,13 +263,13 @@ public final class StudioFunctions extends AppFunctionService {
                         ||launch&&(!approvedInput.equals(a.standardInput())||a.deviceActive())){
                     reply.onError(new AppFunctionException(ERROR_DENIED,"工程或权限已变化"));return;
                 }
-                var current=prior==null?new Task(new TaskBudget(limits),new EditGuard(),new GitActions()):prior;
                 var task=current.budget;
                 String blocked=task.beginStep();
                 if(blocked!=null){
                     end(caller,current);
                     reply.onError(new AppFunctionException(ERROR_DENIED,blocked+"，需要重新授权"));return;
                 }
+                if(once&&externalSource)current.git.reviewed(a,approved,operation);
                 boolean access=ui&&allowed.getOrDefault(scope,library.isChecked());
                 java.util.function.Consumer<JSONObject> complete=data->{
                     String reason=task.externalResult(call.action.optString("action"),call.action,data,a.deviceActive());
@@ -289,8 +294,12 @@ public final class StudioFunctions extends AppFunctionService {
                 };
                 if(operation.startsWith("git_")){
                     dispatchPending=true;
+                    pendingGit=current.git;
+                    cancel.setOnCancelListener(()->main.post(()->{if(pendingGit==current.git)current.git.cancel();}));
                     current.git.submit(a,current.edits,call.action(),()->!cancel.isCanceled()&&a==visible&&generation==epoch
                         &&a.acceptsFunction()&&mode==a.approvalMode()&&!task.expired()&&tasks.get(caller)==prior,(data,error)->{
+                        pendingGit=null;
+                        cancel.setOnCancelListener(null);
                         dispatchPending=false;
                         if(error==null)complete.accept(data);
                         else{
@@ -335,6 +344,7 @@ public final class StudioFunctions extends AppFunctionService {
             if(ui&&!operation.equals("ui_list"))detail+="\n"+operation+" · "+a.controls.describe(call.action())+
                 (call.action().has("text")?"\n"+call.action().optString("text"):"");
             if(launch&&!once)detail+="\n自动审批下，此前台授权包括本工程之后的新改动。";
+            if(once&&externalSource)detail+="\n请核对刚读取的 Git 内容或外部源码。";
             if(once&&warning!=null)detail+="\n\n"+warning;
             if(operation.equals("git_commit")&&prior!=null)detail+=prior.git.selectionNotice();
             if(once&&launch)detail+="\n仅执行本次已核对的版本。";

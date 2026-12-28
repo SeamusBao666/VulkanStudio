@@ -39,6 +39,14 @@ final class GitChecks {
         try{
             try(GitStore repo=GitStore.create(ctx,dir,"main")){
                 check(repo.status(p).changes().size()==4,"initial files");
+                // A cancelled worker must stop at a traversal boundary even for cached binaries.
+                GitStore.WORKER.submit(()->{
+                    Thread.currentThread().interrupt();
+                    try{repo.status(p);throw new AssertionError("ignored cancellation");}
+                    catch(InterruptedIOException expected){return true;}
+                    finally{Thread.interrupted();}
+                }).get(10,TimeUnit.SECONDS);
+                check(repo.status(p).changes().size()==4,"worker reusable after interrupt");
                 invalid("missing main",()->repo.commit(p,repo.status(p),Set.of("说明.md"),"partial","X","x@y"));
                 var id=commit(repo,p,"First",Set.of("main.cpp","模型/mesh.bin","project.json"));
                 first=repo.head();
@@ -104,6 +112,26 @@ final class GitChecks {
             find(dialog.getWindow().getDecorView(),type,found);
         return found;
     }
+    // A short landscape ListView only instantiates the first checkbox. Count rows in the
+    // adapter and actually scroll to each desired path before clicking it.
+    private static boolean threeChanges(Set<AlertDialog> dialogs){
+        return views(dialogs,ListView.class).stream().anyMatch(list->
+            list.getCount()-list.getHeaderViewsCount()==3&&!views(dialogs,CheckBox.class).isEmpty());
+    }
+    private static void chooseFile(StudioAiChecks test,Set<AlertDialog> dialogs,String path)throws Exception{
+        test.runOnMainSync(()->{
+            var list=views(dialogs,ListView.class).get(0);
+            for(int i=list.getHeaderViewsCount();i<list.getCount();i++){
+                if(list.getItemAtPosition(i) instanceof GitStore.Change c&&c.path().equals(path)){
+                    list.setSelection(i);return;
+                }
+            }
+            throw new AssertionError("missing change "+path);
+        });
+        test.awaitUi(()->views(dialogs,CheckBox.class).stream().anyMatch(b->path.contentEquals(b.getContentDescription())),path);
+        test.runOnMainSync(()->views(dialogs,CheckBox.class).stream()
+            .filter(b->path.contentEquals(b.getContentDescription())).findFirst().orElseThrow().performClick());
+    }
     @SuppressWarnings("unchecked")
     static void editor(StudioAiChecks test,Context ctx)throws Exception{
         check(android.os.Build.MODEL.contains("sdk_gphone"),"phone AVD only");
@@ -136,20 +164,20 @@ final class GitChecks {
                 throw new AssertionError("missing Git");
             });
             test.press(a.getString(R.string.git_init));
-            test.awaitUi(()->views(dialogs,CheckBox.class).size()==3,"commit list");
+            test.awaitUi(()->threeChanges(dialogs),"commit list");
             test.press(a.getString(R.string.git_identity));
             test.awaitUi(()->views(dialogs,EditText.class).size()==2,"local identity form");
             test.runOnMainSync(()->check(dialogs.stream().anyMatch(d->d.isShowing()&&d.getWindow().getDecorView().hasWindowFocus()&&
                 CaptureChecks.protectedWindow(d.getWindow()))&&!CaptureChecks.protectedWindow(a.getWindow()),"identity window only"));
             test.press(a.getString(R.string.ui_cancel));
-            test.awaitUi(()->views(dialogs,CheckBox.class).size()==3,"return to git");
+            test.awaitUi(()->threeChanges(dialogs),"return to git");
             test.runOnMainSync(()->{
                 check(a.controls.focusedWindow()==null,"private Git UI");
                 check(!a.acceptsFunction(),"no cross-app actions behind Git");
                 check(!a.deleteSaved(demo.key()),"no implicit Git deletion");
-                for(CheckBox box:views(dialogs,CheckBox.class))
-                    if(!"notes.md".contentEquals(box.getContentDescription()))box.performClick();
             });
+            chooseFile(test,dialogs,"lib/value.hpp");
+            chooseFile(test,dialogs,"main.cpp");
             test.uiScreen("git");
             test.press(a.getString(R.string.git_commit,2));
             test.awaitUi(()->views(dialogs,EditText.class).size()==3,"commit form");
@@ -211,6 +239,18 @@ final class GitChecks {
             var exit=result.poll(60,TimeUnit.SECONDS);
             check(exit!=null&&exit.optInt("exitCode",-1)==0,"run recovered code "+exit);
             test.awaitUi(()->ui.console.getText().toString().contains("git round trip"),"recovered stdout");
+            var token=new Object[2];
+            for(int i=0;i<2;i++){
+                int k=i;
+                test.runOnMainSync(()->{
+                    runner.start(saved,"",result::offer);
+                    token[k]=runner.runToken();
+                    check(runner.ownsReport(token[k])&&(k==0||!runner.ownsReport(token[0])),"running report token");
+                });
+                var completed=result.poll(60,TimeUnit.SECONDS);
+                check(completed!=null&&completed.optInt("exitCode",-1)==0,"second run");
+                test.runOnMainSync(()->check(runner.ownsReport(token[k])&&(k==0||!runner.ownsReport(token[0])),"finished report token"));
+            }
             test.runOnMainSync(runner::reset);
             atoms(test,a);
         }finally{
@@ -232,7 +272,7 @@ final class GitChecks {
         var git=actions.git;
         var edits=actions.edits;
         class Calls {
-            boolean revoke;
+            boolean revoke,cancel;
             org.json.JSONObject request(String op,Object... args)throws Exception{
                 var c=Protocol.obj(args).put("action","git_"+op);
                 var command=StudioActions.parse(c.toString());
@@ -247,6 +287,7 @@ final class GitChecks {
                     git.submit(a,edits,command,()->current[0],(reply,error)->
                         result.complete(error==null?reply:Protocol.obj("failure",error)));
                     if(revoke)current[0]=false;
+                    if(cancel)git.cancel();
                 });
                 var reply=result.get(10,TimeUnit.SECONDS);
                 for(String secret:List.of("notes.md","private fixture","studio@example.invalid","Local Author","YWJjZA=="))
@@ -273,6 +314,8 @@ final class GitChecks {
         try{
             test.runOnMainSync(()->a.loadDraft(sample));
             check(!calls.call("status").getBoolean("initialized"),"fresh project");
+            calls.cancel=true;calls.refused("init");calls.cancel=false;
+            check(!GitStore.exists(a,sample.key()),"cancelled before publication");
             calls.revoke=true;calls.refused("init");calls.revoke=false;
             check(!GitStore.exists(a,sample.key()),"revoked before publication");
             calls.call("init");calls.refused("init");
@@ -314,6 +357,19 @@ final class GitChecks {
             calls.call("restore","revision",calls.revision(),"commit",first);
             test.runOnMainSync(()->check(a.unsaved()&&a.current().sameContents(sample),"restored draft only"));
             check(Project.load(a,sample.key()).source().contains("return 7"),"saved contents untouched");
+            var changed=sample.copy();changed.window=new WindowSettings(1,2,true,false);
+            test.runOnMainSync(()->check(a.modify(changed,Project.ENTRY),"edit window"));
+            var status=calls.call("status");
+            var items=status.getJSONArray("changes");
+            boolean found=false;
+            for(int i=0;i<items.length();i++){
+                var entry=items.getJSONObject(i);
+                if(entry.getString("path").equals(GitStore.META))found=!entry.getBoolean("restorable");
+            }
+            check(found,"metadata restore flag");
+            check(calls.request("restore_file","revision",status.getString("revision"),"path",GitStore.META)
+                .getString("failure").contains("工程设置"),"metadata restore hint");
+            test.runOnMainSync(()->check(a.current().sameContents(changed),"rejected restore changed draft"));
         }finally{
             a.deleteFile(sample.key());
             GitStore.remove(GitStore.directory(a,sample.key()));
@@ -539,6 +595,7 @@ final class GitChecks {
             cli.show(false);
             test.runOnMainSync(()->check(ui.terminal.getScrollY()==85,"program scroll"));
             var automation=test.getUiAutomation();
+            int rotation=a.getDisplay().getRotation();
             try{
                 check(automation.setRotation(android.app.UiAutomation.ROTATION_FREEZE_90),"landscape");
                 test.awaitUi(()->ui.root.getWidth()>ui.root.getHeight(),"landscape console");
@@ -546,7 +603,10 @@ final class GitChecks {
                 test.uiScreen("cli-wide");
                 cli.show(false);
                 test.runOnMainSync(()->check(ui.stdin.isShown()&&"pwd".contentEquals(input.getText()),"landscape toggle"));
-            }finally{automation.setRotation(android.app.UiAutomation.ROTATION_UNFREEZE);}
+            }finally{
+                automation.setRotation(rotation);
+                automation.setRotation(android.app.UiAutomation.ROTATION_UNFREEZE);
+            }
         }finally{
             test.runOnMainSync(()->{
                 runner.reset();panel.close();
@@ -568,6 +628,8 @@ final class GitChecks {
             return snapshot;
         }finally{GitStore.remove(dir);}
     }
+    // VK_SUBOPTIMAL_KHR is a successful present with a surface mismatch. Record it separately.
+    private static final java.util.regex.Pattern PRESENT=java.util.regex.Pattern.compile("vkQueuePresentKHR=(0|1000001003)(?![0-9])");
     // Exercise only packaged examples in a disposable phone AVD. No account, permission or remote.
     static int catalog(StudioAiChecks test,Context ctx)throws Exception{
         check(android.os.Build.MODEL.contains("sdk_gphone"),"phone AVD only");
@@ -597,13 +659,15 @@ final class GitChecks {
                 do{
                     Thread.sleep(150);
                     test.runOnMainSync(()->log[0]=ui.console.getText().toString());
-                }while(result.isEmpty()&&!log[0].contains("vkQueuePresentKHR=0")&&android.os.SystemClock.uptimeMillis()<deadline);
+                }while(result.isEmpty()&&!PRESENT.matcher(log[0]).find()&&android.os.SystemClock.uptimeMillis()<deadline);
                 boolean built=log[0].contains("LLD exit=0")||log[0].contains(a.getString(R.string.build_reused));
-                boolean ran=restored.graphics()?log[0].contains("vkQueuePresentKHR=0"):
+                boolean ran=restored.graphics()?PRESENT.matcher(log[0]).find():
                     result.peek()!=null&&result.peek().optInt("exitCode",-1)==0;
                 if(id.equals("input"))ran&=log[0].contains("42");
                 var info=new android.os.Bundle();
-                info.putString("example",id+" · Git + ZIP · build="+built+" run="+ran);
+                var present=PRESENT.matcher(log[0]);
+                info.putString("example",id+" · Git + ZIP · build="+built+" run="+ran+
+                    (restored.graphics()&&present.find()?" present="+present.group(1):""));
                 test.sendStatus(1,info);
                 check(built&&ran,"run "+id);
                 test.runOnMainSync(runner::reset);
@@ -633,9 +697,16 @@ final class GitChecks {
             HttpsURLConnection.setDefaultSSLSocketFactory(tls.getSocketFactory());
             invalid("wrong credential",()->new GitRemote(ctx,url,true).push(repo,head,"test","wrong"));
             check(new GitRemote(ctx,url,true).push(repo,head,"test","synthetic")==RemoteRefUpdate.Status.OK,"push");
-            ObjectId id=new GitRemote(ctx,url,false).fetch(clone,"main","","");
+            String previous="https://example.invalid/earlier.git";
+            clone.db.getConfig().setString("remote","origin","url",previous);
+            clone.db.getConfig().save();
+            var pull=new GitRemote(ctx,url,false);
+            ObjectId id=pull.fetch(clone,"main","","");
+            check(previous.equals(clone.db.getConfig().getString("remote","origin","url")),"fetch before confirmation rewrote URL");
             check(id.equals(head.id()),"clone hash");
             clone.advance(clone.head(),id);
+            pull.remember(clone);
+            check(url.equals(clone.db.getConfig().getString("remote","origin","url")),"confirmed URL not remembered");
             check(clone.read("copy",id).project().sameContents(p),"clone data");
             Project next=p.copy();
             next.files.put("extra.hpp","// desktop edit\n");

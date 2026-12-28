@@ -25,14 +25,14 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 /** Run on a disposable emulator only. Never sign in or access an external provider during checks. */
 public final class StudioAiChecks extends Instrumentation {
-    private String runtime,agentTrial,deviceTrial;
+    private String runtime,agentTrial,deviceTrial,review;
     private boolean playOnly,gitOnly,gitCatalog,terminalOnly;
     boolean gitBoundaries;
     private boolean captureOnly;
     private String gitTestCert;
     private boolean skillsOnly,boundaries,loginOnly,webMedia;
     private String webCheck;
-    private boolean chat,preview,slowChat,speechOnly,editorOnly,capabilitiesOnly,confirmationOnly,operatorOnly;
+    private boolean chat,preview,foregroundPreview,slowChat,speechOnly,editorOnly,capabilitiesOnly,confirmationOnly,operatorOnly;
     private boolean settingsOnly,viewportOnly,exercise,glbOnly,largeOnly,treeOnly,windowOnly,framesOnly,layoutOnly,audioOnly;
     private int largeMiB,wifiPort;
     private boolean providers,functions,localMcp,idleMcp,taskMcp,scopeMcp,sdkMcp,koogMcp,nativeWifi,adbPair,autoAdb,phoneWifi,sdkHeaders,gltfSdk;
@@ -42,6 +42,7 @@ public final class StudioAiChecks extends Instrumentation {
     @Override public void onCreate(Bundle extras){
         super.onCreate(extras);
         String mode=extras==null?null:extras.getString("exercise");
+        if(mode!=null&&mode.startsWith("review-"))review=mode;
         if("device-tools".equals(mode)||"device-screen".equals(mode)||"device-live".equals(mode)||
             "device-input".equals(mode)||"device-display".equals(mode))deviceTrial=mode;
         if(extras!=null)xrDisplay=Integer.parseInt(extras.getString("xrDisplay","0"));
@@ -84,7 +85,8 @@ public final class StudioAiChecks extends Instrumentation {
         editorOnly="editor".equals(mode);
         slowChat="chat-long".equals(mode)||"preview-long".equals(mode);
         speechOnly="speech".equals(mode);
-        preview="preview".equals(mode)||"preview-long".equals(mode);
+        foregroundPreview="preview-foreground".equals(mode);
+        preview=foregroundPreview||"preview".equals(mode)||"preview-long".equals(mode);
         chat="chat-long".equals(mode)||"chat".equals(mode);
         glbOnly="glb".equals(mode);
         largeMiB="large512".equals(mode)?512:24;
@@ -300,6 +302,13 @@ public final class StudioAiChecks extends Instrumentation {
         Bundle status=new Bundle();
         try{
             Context ctx=getTargetContext();
+            if(review!=null){
+                check("dev.vklab.lab.review.dec28".equals(ctx.getPackageName())&&android.os.Build.MODEL.startsWith("sdk_gphone")&&
+                    android.os.Build.SUPPORTED_ABIS[0].equals("x86_64")&&!new ChatGptAuth(ctx).signedIn(),"review AVD only");
+                var kind=Class.forName("dev.vklab.lab.ReviewChecks");
+                status.putString(review,(String)kind.getDeclaredMethod("run",StudioAiChecks.class,String.class).invoke(null,this,review));
+                finish(Activity.RESULT_OK,status);return;
+            }
             if(captureOnly){
                 CaptureChecks.run(this,ctx);
                 status.putString("capture","PASS · editor, synthetic Agent events, protected grant, restored Agent");
@@ -356,7 +365,7 @@ public final class StudioAiChecks extends Instrumentation {
             }
             if(boundaries){
                 new LinkChecks(this).boundaries();
-                status.putString("boundaries","PASS · 9 AppFunctions bindings, import revalidation, edit parity, protected inputs and authority actions");
+                status.putString("boundaries","PASS · 25 AppFunctions bindings, import revalidation, edit parity, protected inputs and authority actions");
                 finish(Activity.RESULT_OK,status);return;
             }
             if(settingsOnly){
@@ -523,7 +532,7 @@ public final class StudioAiChecks extends Instrumentation {
                 return;
             }
             if(preview){
-                new PreviewChecks(this).run(slowChat);
+                new PreviewChecks(this).run(slowChat,foregroundPreview);
                 finish(Activity.RESULT_OK,status);
                 return;
             }
@@ -603,8 +612,9 @@ public final class StudioAiChecks extends Instrumentation {
                 status.putString("failure",e.getClass().getName());
                 status.putString("location",trace.toString());
             }else status.putString("failure",e.toString());
-            if(deviceTrial!=null&&e.getCause()!=null)e=e.getCause();
-            if(skillsOnly||deviceTrial!=null||webMedia||webCheck!=null||"runtime-web-libraries".equals(runtime))
+            if((deviceTrial!=null||review!=null)&&e.getCause()!=null)e=e.getCause();
+            if(review!=null)status.putString("failure",e.toString());
+            if(boundaries||preview||skillsOnly||deviceTrial!=null||review!=null||webMedia||webCheck!=null||"runtime-web-libraries".equals(runtime))
                 status.putString("location",Arrays.stream(e.getStackTrace()).limit(5).toList().toString());
             if(providers)status.putString("location",Arrays.stream(e.getStackTrace()).filter(f->f.getClassName().contains("ApiChecks")).limit(3).toList().toString());
             finish(Activity.RESULT_CANCELED,status);

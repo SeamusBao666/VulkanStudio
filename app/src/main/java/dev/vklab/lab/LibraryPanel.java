@@ -46,6 +46,7 @@ final class LibraryPanel implements AutoCloseable {
         if(!a.backup()||!a.modify(ready.candidate(),tab))return;
         a.projects();
         boolean added=ready.candidate().files.containsKey(ready.spec().receipt());
+        if(added)GitActions.imported(a,ready.candidate());
         a.hint(a.getString(added?R.string.lib_added:R.string.lib_removed,ready.spec().name()));
     }
     void choose(String name,BooleanSupplier current,BiConsumer<Ready,String> onResult){

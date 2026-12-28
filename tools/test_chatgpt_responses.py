@@ -107,7 +107,7 @@ class ResponsesTest {
         JSONObject sent=new JSONObject(first.body.toString("UTF-8"));
         check(sent.length()==5 && sent.getBoolean("stream") && !sent.getBoolean("store"));
         check("codex-example".equals(sent.getString("model")) && "规则".equals(sent.getString("instructions")));
-        check("Codex Example".equals(client.modelName()));
+        check("Codex Example · tools unknown".equals(client.modelName()));
         String catalog=LIST.replace("\"gpt-example\"","\"gpt-example\",\"supported_reasoning_levels\":[{\"effort\":\"high\"}]");
         Fake list=new Fake("models",200,catalog);
         var models=client.models(TOKEN,false);
@@ -159,7 +159,7 @@ class ResponsesTest {
         new Fake("models",200,"{\"models\":[{\"slug\":\"other-model\",\"visibility\":\"list\"}]}");
         Fake retry=new Fake("responses",200,PART+DONE);
         check("partial".equals(call()) && retry.body.toString("UTF-8").contains("other-model"));
-        check("other-model".equals(client.modelName()));
+        check("other-model · tools unknown".equals(client.modelName()));
         check(requests.isEmpty());
         System.out.println("PASS: catalog GET, selected model and reasoning, stale choice rejection, request, SSE, Unicode, final text, interrupted, incomplete, " +
             "failed, quota, HTTP, redirect, malformed body, cancellation and reuse. No live network.");
