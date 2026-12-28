@@ -27,6 +27,37 @@ final class LinkChecks {
     }
 
     void boundaries()throws Exception{new BoundaryChecks(test,a).run();}
+    // No pairing or grants. Verify the actual editor gate and cancel both platform requests.
+    void gitBoundaries()throws Exception{
+        try(var driver=AgentDriver.open()){
+            check(a.approvalMode()==Approval.MANUAL&&!assistant.connected(),"requires fresh, signed-out AVD");
+            test.awaitUi(a::hasWindowFocus,"editor");
+            for(String op:java.util.List.of("git_status","open_git")){
+                var reply=new LocalBridge.Pending(new Handler(Looper.getMainLooper()),this,()->true);
+                try{
+                    var command=Protocol.obj("command",Protocol.obj("action",op).toString());
+                    check(reply.post(assistant::control,"operate",command),"MCP command");
+                    var result=reply.resolve(reply.value.get(5,TimeUnit.SECONDS),false);
+                    check(result.code==422&&!a.gitVisible(),"unpaired MCP must not read or open Git");
+                }finally{reply.finish();}
+            }
+            var manager=a.getSystemService(AppFunctionManager.class);
+            for(String name:java.util.List.of("gitStatus","openGit")){
+                var request=new ExecuteAppFunctionRequest.Builder(a.getPackageName(),StudioFunctions.PREFIX+name).build();
+                var signal=new CancellationSignal();
+                var result=new CompletableFuture<Integer>();
+                manager.executeAppFunction(request,Runnable::run,signal,new OutcomeReceiver<>(){
+                    public void onResult(ExecuteAppFunctionResponse r){result.complete(0);}
+                    public void onError(AppFunctionException e){result.complete(e.getErrorCode());}
+                });
+                test.awaitUi(()->!a.hasWindowFocus()||result.isDone(),"function confirmation");
+                check(!result.isDone()&&!a.gitVisible(),"Git function before consent");
+                signal.cancel();
+                test.awaitUi(a::hasWindowFocus,"function dismissed on cancel");
+                check(!a.gitVisible()&&a.approvalMode()==Approval.MANUAL&&result.getNow(-1)!=0,"canceled Git function");
+            }
+        }finally{test.runOnMainSync(a::finish);}
+    }
     void functions()throws Exception{
         check(a.approvalMode()==Approval.MANUAL,"AppFunctions default approval");
         check(StudioFunctions.guide(a.getPackageName()).startsWith(SharePrompt.INTRO),"AppFunctions guide");

@@ -48,4 +48,12 @@
         <function_id>dev.vklab.lab.StudioFunctions#status</function_id>
         <enabled_by_default>true</enabled_by_default>
     </appfunction>
+    <appfunction>
+        <function_id>dev.vklab.lab.StudioFunctions#gitStatus</function_id>
+        <enabled_by_default>true</enabled_by_default>
+    </appfunction>
+    <appfunction>
+        <function_id>dev.vklab.lab.StudioFunctions#openGit</function_id>
+        <enabled_by_default>true</enabled_by_default>
+    </appfunction>
 </appfunctions>

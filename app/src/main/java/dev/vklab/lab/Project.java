@@ -367,7 +367,7 @@ final class Project implements RunFiles.Scope {
         checkFolders();
         return this;
     }
-    private static LinkedHashSet<String> directories(JSONObject data)throws IOException{
+    static LinkedHashSet<String> directories(JSONObject data)throws IOException{
         var dirs=new LinkedHashSet<String>();
         if(!data.has("folders"))return dirs;
         JSONArray paths=data.optJSONArray("folders");
@@ -625,7 +625,7 @@ final class Project implements RunFiles.Scope {
         reader.endObject();
         return data;
     }
-    private static JSONObject readMetadata(String text,boolean zip)throws IOException{
+    static JSONObject readMetadata(String text,boolean zip)throws IOException{
         JSONObject data;
         try(JsonReader reader=new JsonReader(new StringReader(text))){
             data=readFields(reader,zip,false);

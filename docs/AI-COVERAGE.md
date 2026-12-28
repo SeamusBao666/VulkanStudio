@@ -1,6 +1,6 @@
 # 四入口业务覆盖和本人操作边界
 
-从 [Studio 动作明细](AI-ACTIONS.md) 可核对字段、枚举和入口。当前内置 Agent 有 65 项，外部 MCP 有 56 项，55 项同名共用。另有 10 项仅内置，`vr` 仅外部。外部的 `screenshot` 与内置 `frame` 提供相近的视口体验。Android 16 静态索引的 12 个函数映射到 16 种动作。调用方权限仍逐项生效。
+从 [Studio 动作明细](AI-ACTIONS.md) 可核对字段、枚举和入口。当前内置 Agent 有 67 项，外部 MCP 有 58 项，57 项同名共用。另有 10 项仅内置，`vr` 仅外部。外部的 `screenshot` 与内置 `frame` 提供相近的视口体验。Android 16 静态索引的 14 个函数映射到 18 种动作。调用方权限仍逐项生效。
 
 内置入口同时提供两种模式。Agent 可执行操作，Chat 和手动分享同属非执行式协作。表中“对话 / 分享”列描述可交付内容。Chat 由 Studio 向所选模型发送，手动分享由用户指定接收方。它们都不能替用户操作编辑器。
 
@@ -8,6 +8,7 @@
 
 | 手动流程与源码入口 | 内置 Agent | 外部 MCP | Android App Functions | 对话 / 分享 | 验收和仍需补齐 |
 |---|---|---|---|---|---|
+| 右上角 ⋮ → Git（GitPanel、GitStore） | `git_status open_git` | 同名动作 | `gitStatus openGit` | 工程文件不含 Git 仓库 | [GitChecks](GIT.md) 核对本机状态与交接。用户亲自确认提交、恢复、远程操作和删除历史。 |
 | 工程页新建、示例、打开存档、另存（ProjectPanel、Examples） | `new samples sample projects open save` | 同名动作 | 已授权的 Studio 控件 | 用户选择完整工程、确认载入 | 切换前保留草稿，存档列表和打开其他工程需要独立存档权限。校验另存名称冲突。 |
 | 更新同名存档、恢复、丢弃、删除（ProjectPanel、StudioActivity） | `overwrite restore discard delete_saved` | 部分控件，未开放同组直达动作 | 授权控件，按范围分别批准 | 载入前对比与备份，不能指定覆盖存档 | 区分当前草稿和命名存档。破坏性动作需审查存档范围、界面确认和撤销能力后再扩大直达范围。 |
 | 标签、过滤、排序、固定快捷方式（Tags、LibraryOrder、ProjectShortcuts） | `tag`、`projects(text)`，排序用控件 | 独立存档授权后可用 `tag` 查询、增减单项关联并用 `projects(text)` 筛选 | 默认不授予存档权限 | 不传标签或授权 | `projects` 按当前存档顺序分段检索，未命中也要检查 `next`。不会修改本人的界面筛选。排序仍靠界面。全局删除和重命名标签未加入外部工具。系统桌面固定步骤本人确认。 |

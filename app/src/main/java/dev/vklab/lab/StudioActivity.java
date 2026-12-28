@@ -21,6 +21,7 @@ public final class StudioActivity extends Activity {
     private static final List<Integer> RATES=StudioActionSchema.RATES;
     private int rate;
     private StudioUi ui;
+    private GitPanel git;
     StudioControls controls;
     final RunFilePanel runFiles=new RunFilePanel(this);
     final ApkExportPanel apkExport=new ApkExportPanel(this);
@@ -71,6 +72,7 @@ public final class StudioActivity extends Activity {
         getWindow().setDecorFitsSystemWindows(false);
         english=getResources().getBoolean(R.bool.english_ui);
         ui=new StudioUi(this);
+        git=new GitPanel(this,ui);
         controls=new StudioControls(this,ui);
         controls.protect(ui.runtimeFiles);
         controls.saveButton(ui.save);
@@ -151,6 +153,7 @@ public final class StudioActivity extends Activity {
         // Even a reload with identical bytes starts a different workspace.
         ++readId;
         if(importDialog!=null){importDialog.dismiss();importDialog=null;}
+        git.close();
         apkExport.cancel();
         if(project!=null)assistant.workspaceChanging(p);
         operator.beforeProjectLoad();
@@ -339,9 +342,18 @@ public final class StudioActivity extends Activity {
         hint(saved!=null?getString(R.string.ui_saved_version_restored):getString(R.string.ui_draft_discarded));
         return true;
     }
-    boolean deleteSaved(String key){
+    boolean deleteSaved(String key){return deleteSaved(key,false);}
+    boolean deleteSaved(String key,boolean confirmedGit){
         // Only named saves may be removed. The editor and previous workspace are separate.
-        if(!key.matches("saved-[a-f0-9]{64}\\.json")||!deleteFile(key))return false;
+        if(!key.matches("saved-[a-f0-9]{64}\\.json"))return false;
+        File repo=GitStore.directory(this,key);
+        if(repo.exists()){
+            if(!confirmedGit||controls.clicking())return false;
+            File detached=new File(repo.getParentFile(),"removed-"+UUID.randomUUID());
+            if(!repo.renameTo(detached))return false;
+            if(!deleteFile(key)){detached.renameTo(repo);return false;}
+            GitStore.WORKER.execute(()->GitStore.remove(detached));
+        }else if(!deleteFile(key))return false;
         Tags.forgetProject(this,key);
         ProjectShortcuts.forget(this,key);
         if(project.key().equals(key)){
@@ -357,6 +369,43 @@ public final class StudioActivity extends Activity {
         compareWith(snapshot);
         if(ui.diff.active())ui.setConsolePage(false);
     }
+    boolean gitVisible(){return git!=null&&git.active();}
+    void git(){
+        if(gitVisible())return;
+        controls.clear();
+        git.show();
+    }
+    private void saveChecked(Project snapshot)throws IOException{
+        snapshot.checkSaveTarget(this,savedRevision);
+        saveProject(snapshot);
+        if(ui.onPage(Page.PROJECTS))projects();
+    }
+    void saveForGit(Project snapshot)throws IOException{
+        if(!unchanged(snapshot))throw new IOException(getString(R.string.git_changed));
+        saveChecked(snapshot);
+    }
+    interface GitUpdate { void publish()throws Exception; }
+    // Incoming trees have already passed Project.check on the worker. Only
+    // publish the branch change after both local manifests can be written.
+    void applyGit(Project next,GitUpdate update)throws Exception{
+        Project old=current().copy();
+        boolean replacing=next.name.equals(old.name);
+        if(replacing){
+            if(dirty)throw new IOException(getString(R.string.git_dirty));
+            next.checkSaveTarget(this,savedRevision);
+        }else if(getFileStreamPath(next.key()).exists())throw new IOException(getString(R.string.ui_project_name_already_in_use));
+        if(!backup())return;
+        try{
+            next.save(this);
+            update.publish();
+        }catch(Exception e){
+            if(replacing)old.save(this);
+            else{deleteFile(next.key());old.store(this,"work.json");}
+            throw e;
+        }
+        operator.interrupt(getString(R.string.git_changed));
+        load(next);
+    }
     boolean save(){
         try{
             saveProject(current());
@@ -367,12 +416,10 @@ public final class StudioActivity extends Activity {
     void saveForBuild(Project snapshot)throws IOException{
         if(!unchanged(snapshot))throw new IOException(getString(R.string.ui_project_changed_run_again));
         try{
-            snapshot.checkSaveTarget(this,savedRevision);
-            saveProject(snapshot);
+            saveChecked(snapshot);
         }catch(IOException e){
             throw new IOException(getString(R.string.build_save_failed,e.getMessage()),e);
         }
-        if(ui.onPage(Page.PROJECTS))projects();
     }
     void menu(String title,List<String> items,Consumer<Integer> action){
         new AlertDialog.Builder(this).setTitle(title).setItems(items.toArray(new String[0]),(d,i)->action.accept(i)).show();
@@ -586,7 +633,7 @@ public final class StudioActivity extends Activity {
         return true;
     }
     void options(){
-        controlMenu("Vulkan Studio",List.of(getString(R.string.ui_run_confirmation),getString(R.string.ui_vulkan_support),getString(R.string.ui_openxr_support),getString(R.string.language),getString(R.string.ui_about_vulkan_studio),getString(R.string.build_force_run)),StudioControls.NORMAL,i->{
+        controlMenu("Vulkan Studio",List.of(getString(R.string.ui_run_confirmation),getString(R.string.ui_vulkan_support),getString(R.string.ui_openxr_support),getString(R.string.language),getString(R.string.ui_about_vulkan_studio),getString(R.string.build_force_run),getString(R.string.git_title)),StudioControls.NORMAL,i->{
             switch(i){
                 case 0 -> configureRunConfirmation();
                 case 1 -> capabilities(false);
@@ -594,6 +641,7 @@ public final class StudioActivity extends Activity {
                 case 3 -> chooseLanguage();
                 case 4 -> about();
                 case 5 -> runCurrent(true);
+                case 6 -> git();
             }
         });
     }
@@ -1042,7 +1090,7 @@ public final class StudioActivity extends Activity {
         deviceRunner.gesture(owner,action,valid,done);
     }
     boolean acceptsFunction(){
-        return foreground&&!operator.active()&&!assistant.connected()&&!assistant.busy()&&!deviceRunner.inXr();
+        return foreground&&!gitVisible()&&!operator.active()&&!assistant.connected()&&!assistant.busy()&&!deviceRunner.inXr();
     }
     JSONObject functionCall(JSONObject action,Project approved,Object caller,boolean library,EditGuard edits,TaskBudget budget)throws Exception{
         if(!acceptsFunction()||!unchanged(approved))throw new IOException(getString(R.string.ui_workspace_changed_or_busy));
@@ -1081,6 +1129,7 @@ public final class StudioActivity extends Activity {
         assistant.resumePage();
     }
     @Override protected void onPause(){
+        git.close();
         skills.revoke(ProjectSkills.Use.EXTERNAL);
         foreground=false;resetRunConfirmation();foregroundEpoch++;
         deviceRunner.refreshViewport();
@@ -1098,6 +1147,7 @@ public final class StudioActivity extends Activity {
         super.onStop();
     }
     @Override protected void onDestroy(){
+        git.close();
         apkExport.cancel();
         runFiles.cancel();
         ui.diff.close();

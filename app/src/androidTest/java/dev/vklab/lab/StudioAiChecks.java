@@ -26,7 +26,8 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 /** Run on a disposable emulator only. Never sign in or access an external provider during checks. */
 public final class StudioAiChecks extends Instrumentation {
     private String runtime,agentTrial;
-    private boolean playOnly;
+    private boolean playOnly,gitOnly,gitCatalog,gitBoundaries;
+    private String gitTestCert;
     private boolean skillsOnly,boundaries,loginOnly;
     private boolean chat,preview,slowChat,speechOnly,editorOnly,capabilitiesOnly,confirmationOnly,operatorOnly;
     private boolean settingsOnly,viewportOnly,exercise,glbOnly,largeOnly,treeOnly,windowOnly,framesOnly,layoutOnly,audioOnly;
@@ -41,6 +42,10 @@ public final class StudioAiChecks extends Instrumentation {
         if(extras!=null)xrDisplay=Integer.parseInt(extras.getString("xrDisplay","0"));
         if("apk".equals(mode)||"apk-permissions".equals(mode)||"apk-window".equals(mode)||"apk-xr".equals(mode))apkCheck=mode;
         playOnly="play".equals(mode);
+        gitCatalog="git-catalog".equals(mode);
+        gitBoundaries="git-boundaries".equals(mode);
+        gitOnly="git".equals(mode)||gitCatalog||gitBoundaries;
+        if(gitOnly)gitTestCert=extras.getString("localCert");
         if(mode!=null&&mode.startsWith("runtime-"))runtime=mode;
         skillsOnly="skills".equals(mode);
         boundaries="boundaries".equals(mode);
@@ -286,6 +291,21 @@ public final class StudioAiChecks extends Instrumentation {
         Bundle status=new Bundle();
         try{
             Context ctx=getTargetContext();
+            if(gitOnly){
+                if(gitBoundaries){
+                    new LinkChecks(this).gitBoundaries();
+                    status.putString("gitBoundaries","PASS · driver, denied MCP operations, App Functions cancellation");
+                    finish(Activity.RESULT_OK,status);return;
+                }
+                if(gitCatalog){
+                    status.putString("gitCatalog","PASS · "+GitChecks.catalog(this,ctx)+" Git → ZIP → C++ projects");
+                    finish(Activity.RESULT_OK,status);return;
+                }
+                GitChecks.run(ctx,gitTestCert);
+                GitChecks.editor(this,ctx);
+                status.putString("git","PASS · UI, C++17, offline"+(gitTestCert==null?"":" + local smart HTTPS"));
+                finish(Activity.RESULT_OK,status);return;
+            }
             if(apkCheck!=null){
                 if(apkCheck.equals("apk-window"))WindowChecks.run(this,ctx);
                 else if(apkCheck.equals("apk-permissions"))status.putString("permissions",ApkChecks.permissions(ctx));
@@ -524,7 +544,7 @@ public final class StudioAiChecks extends Instrumentation {
             if(exercise)exerciseCatalog(ctx,treeOnly?new String[0]:rows,tree);
             finish(Activity.RESULT_OK,status);
         }catch(Throwable e){
-            if(agentTrial!=null||koogMcp||loginOnly){
+            if(gitOnly||agentTrial!=null||koogMcp||loginOnly){
                 // Class and line numbers only, including failures inside Android transport adapters.
                 StringBuilder trace=new StringBuilder();
                 for(Throwable t=e;t!=null&&trace.length()<1500;t=t.getCause()){

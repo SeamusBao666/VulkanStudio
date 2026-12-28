@@ -35,6 +35,7 @@ object McpProbe {
                     check(!session.isNullOrEmpty() && transport.protocolVersion == "2025-11-25")
                     val tools = client.listTools().tools.associateBy { it.name }
                     check("sdk_read" in tools && "sdk_search" in tools && "undo" !in tools)
+                    check("git_status" in tools && "open_git" in tools && "git_push" !in tools)
 
                     suspend fun query(name: String, args: Map<String, Any?>): JsonObject {
                         val result = client.callTool(name, args)
@@ -60,8 +61,14 @@ object McpProbe {
                     if (grantInFixture != null) {
                         check(client.callTool("operate", state).isError == true)
                         check(client.callTool("state", emptyMap()).isError == true)
+                        check(client.callTool("git_status", emptyMap()).isError == true)
                         grantInFixture.run()
                     }
+                    val git = query("git_status", emptyMap())
+                    for (field in listOf("initialized", "hasCommits", "saved", "draftUnsaved")) {
+                        check(git.getValue(field).jsonPrimitive.booleanOrNull != null)
+                    }
+                    check(client.callTool("open_git", mapOf("target" to "push")).isError == true)
                     val hit = query("sdk_search", mapOf("path" to "openxr/", "text" to "xrCreateInstance("))
                         .getValue("matches").jsonArray.first().jsonObject
                     val page = query("sdk_read", mapOf("path" to hit.getValue("path").jsonPrimitive.content,

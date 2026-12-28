@@ -175,6 +175,8 @@ final class SkillChecks {
         };
         check(mcp.handle(request,stub).has("result")&&calls[0]==1,"MCP read");
         request.getJSONObject("params").getJSONObject("arguments").put("action","run");
-        check(mcp.handle(request,stub).has("error")&&calls[0]==1,"MCP confused deputy");
+        // Invalid tool arguments are an MCP tool failure, not a JSON-RPC transport error.
+        var failure=mcp.handle(request,stub).getJSONObject("result");
+        check(failure.getBoolean("isError")&&calls[0]==1,"MCP confused deputy");
     }
 }

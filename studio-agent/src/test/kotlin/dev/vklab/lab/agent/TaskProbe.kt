@@ -23,6 +23,9 @@ object TaskProbe {
                 StudioTool(tool)
             }
             check(!actions.call("state", "{}").error())
+            check("git_status" in tools && "open_git" in tools)
+            check(!actions.call("git_status", "{}").error())
+            check(actions.call("open_git", """{"target":"push"}""").error())
             check(actions.call("read", """{"action":"write"}""").error())
             val report = AgentProbe.verify(tools, schemas)
             mixed(tools, schemas)
@@ -47,6 +50,7 @@ object TaskProbe {
                 put("path", "main.cpp"); put("old", "return 0"); put("text", "return 17")
             }),
             FixtureApi.call("v", "read", buildJsonObject { put("path", "main.cpp") }),
+            FixtureApi.call("g", "git_status", buildJsonObject {}),
         )
         val result = FixtureApi.withProvider(model, schemas, events, respondTo = { request ->
             check(request.getValue("tools").jsonArray.size == tools.size)
@@ -56,9 +60,10 @@ object TaskProbe {
                     val messages = request.getValue("messages").jsonArray.map { it.jsonObject }
                     check(messages.single { "tool_calls" in it }.getValue("reasoning_content").jsonPrimitive.content == marker)
                     val replies = messages.filter { "tool_call_id" in it }
-                    check(replies.map { it.getValue("tool_call_id").jsonPrimitive.content } == listOf("r", "e", "v"))
+                    check(replies.map { it.getValue("tool_call_id").jsonPrimitive.content } == listOf("r", "e", "v", "g"))
                     check("studio_input.hpp" in replies[0].toString() && "changed" in replies[1].toString())
                     check("return 17" in replies[2].toString() && "return 0" !in replies[2].toString())
+                    check("initialized" in replies[3].toString())
                     FixtureApi.reply(model.id, emptyList(), 2, null, "Verified draft.")
                 }
                 else -> error("Unexpected replay")
@@ -68,6 +73,6 @@ object TaskProbe {
                 "Inspect the input header, change the exit code to 17, and read back the draft.", events)
         }
         check(result == "Verified draft." && turns == 2)
-        check(order == listOf("sdk_read", "edit", "read").flatMap { listOf("started/$it", "completed/$it") })
+        check(order == listOf("sdk_read", "edit", "read", "git_status").flatMap { listOf("started/$it", "completed/$it") })
     }
 }

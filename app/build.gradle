@@ -41,6 +41,7 @@ dependencies {
     // the same implementation. Test probes never enter the main APK.
     runtimeOnly project(':studio-agent')
     androidTestRuntimeOnly project(path: ':studio-agent', configuration: 'androidProbes')
+    implementation 'org.eclipse.jgit:org.eclipse.jgit:7.8.1.202611041320-r'
     implementation 'com.android.tools.build:apksig:8.13.0'
     implementation 'org.yaml:snakeyaml:2.7'
     implementation xrLoader
@@ -118,6 +119,7 @@ android {
     sourceSets.main.jniLibs.srcDir(rootProject.file('native/Experiment/toolchain/jniLibs'))
     if (spatialEnabled) sourceSets.main.jniLibs.srcDir(layout.buildDirectory.dir('generated/spatial'))
     packagingOptions {
+        resources.merges += ['META-INF/LICENSE.txt', 'META-INF/NOTICE.txt', 'META-INF/LICENSE', 'META-INF/NOTICE']
         jniLibs {
             useLegacyPackaging true
             keepDebugSymbols += ['**/libclang*.so', '**/liblld-tool.so', '**/libt*.so', '**/libspatial_pack_loader.so']

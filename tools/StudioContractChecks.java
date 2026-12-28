@@ -50,6 +50,13 @@ public final class StudioContractChecks {
                 check(StudioActionSchema.parallel(name)==Set.of("sdk_read","sdk_search").contains(name),name);
             }
             output.put(remote?"externalTools":"internalTools",tools);
+            for(String name:List.of("git_status","open_git")){
+                var tool=tools.getJSONObject(name);
+                var schema=tool.getJSONObject("inputSchema");
+                check(schema.getJSONObject("properties").keySet().equals(Set.of("message")),name+" fields");
+                check(schema.getJSONArray("required").length()==0,name+" unexpected argument");
+                check(tool.getJSONObject("annotations").getBoolean("readOnlyHint")==name.equals("git_status"),name);
+            }
         }
         check(external.has("vr")&&!internal.has("vr"),"VR is external-only. Built-in uses handoff.");
         check(external.has("diff")&&external.has("tree"),"missing task inspection");
@@ -90,7 +97,9 @@ public final class StudioContractChecks {
                 obj("action","run","rebuild",2),obj("action","tap","x",1,"y",1,"x2",3),
                 obj("action","run","waitMs",1),obj("action","run","capture",0.5),
                 obj("action","log","offset",2147483648L),obj("action","read","path","x","line","1"),
-                obj("action","state","approval","auto"),obj("action","setPermissions"))){
+                obj("action","git_status","path","private.md"),obj("action","open_git","target","push"),
+                obj("action","open_git","token","example"),obj("action","handoff","target","git"),
+                obj("action","git_push"),obj("action","state","approval","auto"),obj("action","setPermissions"))){
             try{StudioActionSchema.parse(bad.toString());throw new AssertionError("accepted "+bad);}
             catch(IOException expected){}
         }
@@ -116,6 +125,8 @@ public final class StudioContractChecks {
                             reads.start(command,reply,c->SdkHeaders.query(assets,c),reply::json);
                         }else if(action.equals("state")&&!reads.busy()){
                             reply.json(obj("status","ok","source","fixture"));
+                        }else if(action.equals("git_status")&&!reads.busy()){
+                            reply.json(obj("initialized",false,"hasCommits",false,"saved",true,"draftUnsaved",false));
                         }else reply.error("read-only fixture");
                     }
                     default -> reply.error("unsupported");

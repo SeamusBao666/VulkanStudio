@@ -67,7 +67,10 @@ final class LargeProjectChecks {
             check(p.needsZip()&&ProjectStorage.reference(large)&&ProjectStorage.size(large)==model.length+extra+8,"local large file");
             check(p.files.size()==126&&p.sourceBudget("main.cpp")<Project.SOURCE_LIMIT-1024*1024,"large sources");
             String context=SharePrompt.chat(new AiPackage("",p,"",java.util.List.of()));
-            check(!context.contains(large)&&context.contains("assets/large.glb")&&context.contains("lib/part119.hpp")&&context.contains("lib/part0.hpp")&&context.length()>450000,"complete source snapshot");
+            // Android's JSON writer can escape slashes in paths. Compare serialized strings.
+            check(!context.contains(large)&&context.contains(JSONObject.quote("assets/large.glb"))&&
+                context.contains(JSONObject.quote("lib/part119.hpp"))&&context.contains(JSONObject.quote("lib/part0.hpp"))
+                &&context.length()>450000,"complete source snapshot");
             var change=Protocol.obj("path","lib/part119.hpp","old","// 119","new","// changed");
             var response=Project.chatReply(Protocol.obj("action","edit","edits",new JSONArray().put(change)).toString(),p);
             var patched=response.project();

@@ -1,5 +1,5 @@
 Vulkan Studio Privacy Policy
-Updated December 24, 2026
+Updated December 25, 2026
 
 This policy covers Vulkan Studio by SeamusBao666. Please keep passwords, API keys and full projects out of email.
 Privacy, reports and deletion requests
@@ -10,6 +10,9 @@ You can edit, compile and run projects without an account. The app includes the 
 
 Permissions and execution
 Ordinary console programs run in an isolated process. Graphics, VR and spatial programs share the app identity and can access app files, the network and permissions already granted to the app, including camera and microphone access. Review code before running it. You control system permission prompts and can revoke access in device settings. On supported devices, projects can also process head, hand and spatial input. System dictation and read-aloud services may use the network and retain data under their own policies.
+
+Optional Git sync
+Git history, commit authors and repository addresses are stored locally. When you clone, pull or push, the app sends connection and version negotiation data and any credentials you enter for that operation to the HTTPS repository you specify. The app does not save access tokens. A push uploads the selected branch and its reachable history. This may include code, assets, documents, previously deleted files, author names and email addresses. Deleting a local save also removes its local repository. The repository service manages remote copies.
 
 Optional online AI
 Your browser and OpenAI handle ChatGPT authentication. The app receives account, session and usage information. Staying signed in protects the local session with a device key. API keys you supply are used in process memory and sent to the selected provider for authentication. Requests go directly over HTTPS to the selected service, which may be ChatGPT, OpenAI API, Anthropic, Google Gemini or DeepSeek. The provider can receive your network address, model settings, messages, relevant chat history, development context, selected attachments and skill documents. An authorized Agent can also read and send project files, source code, diagnostics, run logs and viewport images as needed. Chat previews cannot run tools. Avoid sending confidential data. Provider retention, processing and charges depend on the service and your account settings.

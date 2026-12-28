@@ -73,6 +73,8 @@ final class StudioActionSchema {
         Map.entry("stat",new Spec("path","查看文件信息","查看工程文件的类型、大小和资源符号。",Scope.BOTH,Effect.QUERY)),
         Map.entry("move",new Spec("path to","移动","移动或重命名工程文件或目录。",Scope.BOTH,Effect.EXCLUSIVE)),
         Map.entry("apk_status",new Spec("","核对 APK 配置","校验当前工程 apk-manifest.json，返回声明的权限及导出构建是否进行中。不读取签名或账号。",Scope.BOTH,Effect.QUERY)),
+        Map.entry("git_status",new Spec("","查看 Git 状态","当前工程是否初始化 Git、有无提交和本机存档、草稿是否已保存。离线查询，不返回分支、路径、历史、账号或远端。",Scope.BOTH,Effect.QUERY)),
+        Map.entry("open_git",new Spec("","打开 Git","打开当前工程的版本管理面板并交还本人。不会初始化、提交、恢复、连接远端或更改授权。",Scope.BOTH,Effect.EXCLUSIVE)),
         Map.entry("output_list",new Spec("runId ?path ?offset","列出本次输出","仅对本任务最近一次成功执行的 run。用 execution_status 的 id，本人授权后按相对目录分页，不含输入或历史运行。",Scope.BOTH,Effect.EXCLUSIVE)),
         Map.entry("output_image",new Spec("runId path","查看本次输出图片","预览 output_list 中的 PNG 或 JPEG，路径相对于本次输出目录。runId 来自 execution_status。",Scope.BOTH,Effect.EXCLUSIVE)),
         Map.entry("build",new Spec("?rebuild","仅编译","保存并编译当前版本，不启动程序。rebuild 为 1 时强制重编。",Scope.BOTH,Effect.EXCLUSIVE)),

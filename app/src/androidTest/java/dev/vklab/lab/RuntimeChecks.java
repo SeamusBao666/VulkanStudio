@@ -56,7 +56,7 @@ final class RuntimeChecks {
             if(mode.equals("runtime-archive")){
                 Project fixture=treeChecks(Project.sample(context,"ondevice/cube","Cube"));
                 Project archive=LargeProjectChecks.run(context,fixture,24);
-                checkExecution(archive,false,0);
+                checkExecution(GitChecks.roundTrip(context,archive),false,0);
                 check(ui.console.getText().toString().contains("TREE answer=42 GLB=glTF bytes=48 sum=3067"),"archive output");
                 return;
             }

@@ -734,6 +734,8 @@ final class StudioOperator {
         }
         void decline(){if(current==this)finish("你取消了操作，保留此前的进度",false);}
         void execute(JSONObject c){
+            // The user can also open Git from the overflow menu while a command is pending.
+            if(a.gitVisible()){finish("已交还 Git 面板，未执行后续操作。",false,false);return;}
             String op=c.optString("action"),path=c.optString("path");
             try{
                 if(c.has("then")&&(modelTask==null||!hasRuns()))throw new IOException("无法同时试跑");
@@ -777,6 +779,11 @@ final class StudioOperator {
                         if(message.isEmpty())throw new IOException("请总结结果");
                         String answer=message;
                         finish(answer,true,true,answer);
+                    }
+                    case "open_git" -> {
+                        actions.execute(c);
+                        finish("已打开 Git，请本人在应用中继续。",true,false);
+                        panel.hide();
                     }
                     case "handoff" -> {
                         Runnable open=actions.handoff(c);

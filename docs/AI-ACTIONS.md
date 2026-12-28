@@ -2,7 +2,7 @@
 
 由 `tools/test_agent.py` 从内置原生工具、外部 MCP 的统一描述和 Android 静态索引生成。业务流程、手动分享导入、本人确认与测试范围见 [四入口验收](AI-COVERAGE.md)。
 
-内置 65 项，外部 56 项。平台 12 个函数映射到 16 种动作。手动导入仅交换文件或文本，不接受在线动作。
+内置 67 项，外部 58 项。平台 14 个函数映射到 18 种动作。手动导入仅交换文件或文本，不接受在线动作。
 
 参数名带 `?` 表示可选，省略通用的可选 `message`。“无参数”表示不需要额外字段，“—”表示该入口未声明此语义操作。若外部与内置同名但枚举不同，外部以 `inspect(schema)` 为准。外部可直接调用每项动作，也兼容 `operate`。直接 `stop_run` 对应业务动作 `stop`，独立的 `stop` 同时可中断任务。App Functions 的 `ui` 按该行的动作名填写 `action`。实际可用性仍须检查授权、工作区、设备、请求状态和参数。
 
@@ -23,6 +23,7 @@
 | `find` | 查找 | `text ?offset ?path` | `text ?offset ?path` | — | 只读串行 |
 | `fps` | 调整帧率 | `value` | `value` | — | 独占 |
 | `frame` | 查看视口 | 无参数 | — | — | 只读串行 |
+| `git_status` | 查看 Git 状态 | 无参数 | 无参数 | `gitStatus` 无参数 | 只读串行 |
 | `handoff` | 打开操作界面 | `target ?format ?path` | `target ?path` | — | 独占 |
 | `help` | 查看开发规范 | 无参数 | 无参数 | — | 只读串行 |
 | `image` | 查看图片 | `path` | `path` | — | 只读串行 |
@@ -33,6 +34,7 @@
 | `move` | 移动 | `path to` | `path to` | — | 独占 |
 | `new` | 新建 | `name` | `name` | — | 独占 |
 | `open` | 打开存档 | `name` | `name` | — | 独占 |
+| `open_git` | 打开 Git | 无参数 | 无参数 | `openGit` 无参数 | 独占 |
 | `output_image` | 查看本次输出图片 | `path runId` | `path runId` | — | 独占 |
 | `output_list` | 列出本次输出 | `runId ?offset ?path` | `runId ?offset ?path` | — | 独占 |
 | `overwrite` | 更新存档 | 无参数 | — | — | 独占 |

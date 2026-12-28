@@ -839,8 +839,10 @@ class JVMTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 return json.loads(result.stdout)
             functions = probe("FunctionContractChecks", *ids)
-            self.assertEqual(len(ids), 12)
-            self.assertEqual(len(functions), 16)
+            self.assertEqual(len(ids), 14)
+            self.assertEqual(len(functions), 18)
+            self.assertEqual(functions["git_status"], {"function":"gitStatus","fields":[]})
+            self.assertEqual(functions["open_git"], {"function":"openGit","fields":[]})
             self.assertEqual({item["function"] for item in functions.values()}, {name.split("#")[1] for name in ids})
             contract = probe("StudioContractChecks")
             self.assertLessEqual(set(functions), set(contract["external"]))
@@ -1022,7 +1024,9 @@ class JVMTests(unittest.TestCase):
                 self.assertFalse(tools["read"].annotations.readOnlyHint)
                 self.assertFalse(tools["edit"].annotations.readOnlyHint)
                 self.assertEqual(tools["edit"].inputSchema["required"],["path","old","text"])
-                for name,args in (("state",{}),("read",{"path":"main.cpp"}),("stop_run",{})):
+                self.assertTrue(tools["git_status"].annotations.readOnlyHint)
+                self.assertFalse(tools["open_git"].annotations.readOnlyHint)
+                for name,args in (("state",{}),("git_status",{}),("open_git",{}),("read",{"path":"main.cpp"}),("stop_run",{})):
                     received = await client.call_tool(name,args)
                     self.assertFalse(received.isError)
                     self.assertEqual(json.loads(received.structuredContent["body"]["command"]),

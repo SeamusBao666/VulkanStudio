@@ -343,12 +343,15 @@ final class ProjectPanel {
             boolean current=a.current().key().equals(item.key);
             String effect=a.getString(R.string.ui_permanently_delete_the_local_save_and);
             if(current)effect+=a.getString(R.string.ui_draft_retained);
-            AlertDialog dialog=StudioControls.dialog(a,StudioControls.RISK|StudioControls.LIBRARY).setTitle(a.getString(R.string.ui_delete_saved_project))
+            boolean git=GitStore.exists(a,item.key);
+            if(git)effect+="\n\n"+a.getString(R.string.git_delete);
+            AlertDialog.Builder confirm=git?new AlertDialog.Builder(a):StudioControls.dialog(a,StudioControls.RISK|StudioControls.LIBRARY);
+            AlertDialog dialog=confirm.setTitle(a.getString(R.string.ui_delete_saved_project))
                 .setMessage("「"+item.name+"」\n\n"+effect)
                 .setNegativeButton(a.getString(R.string.ui_cancel),null)
                 .setPositiveButton(a.getString(R.string.ui_delete),(d,i)->{
                     if(!rows.isAttachedToWindow())return;
-                    if(a.deleteSaved(item.key)){
+                    if(a.deleteSaved(item.key,git)){
                         items.remove(item.key);
                         display();
                         a.hint(current?a.getString(R.string.ui_save_deleted_draft_kept):a.getString(R.string.ui_deleted)+item.name);

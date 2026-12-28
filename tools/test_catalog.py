@@ -112,7 +112,7 @@ def check(apk, results=None):
             notices = [root/'LICENSE', root/'NOTICE', root/'licenses/NATIVE-COMPONENTS.md']
             notices.extend(root/'licenses'/name for name in (
                 'LLVM.txt', 'libcxx.txt', 'libcxxabi.txt', 'compiler-rt.txt', 'shaderc-ndk.txt',
-                'OpenXR.txt', 'TinyGLTF.txt', 'SnakeYAML.txt', 'libffi.txt', 'libxml2.txt',
+                'OpenXR.txt', 'TinyGLTF.txt', 'SnakeYAML.txt', 'JGit.txt', 'libffi.txt', 'libxml2.txt',
                 'libiconv-COPYING.LIB.txt', 'libiconv-COPYING.txt', 'zlib.txt', 'zstd-LICENSE.txt'))
             for notice in notices:
                 assert z.read('assets/licenses/' + notice.name) == notice.read_bytes(), notice.name

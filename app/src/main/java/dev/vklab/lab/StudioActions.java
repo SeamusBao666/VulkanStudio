@@ -44,6 +44,7 @@ final class StudioActions {
     JSONObject state(boolean includeSamples){
         Project p=a.current();
         return obj("name",p.name,"active",Project.document(a.activePath())?"":a.activePath(),"files",p.files.keySet().stream().filter(k->!Project.document(k)).count(),"dirty",a.unsaved(),"projectLimits",Project.capacity(),
+            "git",GitStore.exists(a,p.key()),
             "page",ui.currentPage().name(),"console",ui.consolePage,"fullscreen",ui.full,"collapsed",ui.collapsed,
             "windowDefaults",p.window.json(),"viewport",runner.viewport(),"hasLog",a.hasLog(),"graphics",ui.graphics,"saved",a.getFileStreamPath(p.key()).exists(),
             "fps",a.ratePreference(),"vrAvailable",ui.xrAvailable,"spatialAvailable",ui.spatialAvailable,"vr",runner.inXr(),"running",runner.running(),
@@ -263,6 +264,11 @@ final class StudioActions {
             case "ui_list","ui_click","ui_long","ui_input","ui_scroll":return a.controls.perform(c,uiOwner,library);
             case "state":return state();
             case "execution_status":return a.executionStatus();
+            case "git_status":return GitStore.summary(a,p.key(),a.unsaved());
+            case "open_git":{
+                a.git();
+                return obj("userRequired",true,"panel","git");
+            }
             case "apk_status":{
                 var manifest=ApkManifest.from(p);
                 return obj("file",ApkManifest.FILE,"configured",p.files.containsKey(ApkManifest.FILE),
@@ -367,7 +373,9 @@ final class StudioActions {
                 changed=true;break;
             }
             case "delete_saved":{
-                if(!library||!a.deleteSaved(Project.key(c.getString("name"))))throw new IOException("删除存档失败");
+                String key=Project.key(c.getString("name"));
+                if(library&&GitStore.exists(a,key))throw new IOException("含 Git 历史的存档只能由用户在工程列表中删除");
+                if(!library||!a.deleteSaved(key))throw new IOException("删除存档失败");
                 break;
             }
             case "tag":{

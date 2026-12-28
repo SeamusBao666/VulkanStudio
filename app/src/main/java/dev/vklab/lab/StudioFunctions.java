@@ -20,6 +20,7 @@ public final class StudioFunctions extends AppFunctionService {
     static String guide(String packageName){
         return SharePrompt.INTRO+"Android AppFunctions · "+packageName+"\n标识前缀 "+PREFIX+
             "\nstate() · listFiles([offset]) · readFile(path,[offset]) · listSkills([offset]) · readSkill(name,[path],[offset]) 仅用户开放的文档或 Skill · diagnostics([offset]) · edit(path,old,text)"+
+            "\ngitStatus() 只读当前工程的 Git 初始化、是否有提交和本机保存状态。openGit() 仅打开版本管理，后续由本人操作。"+
             "\nbuild([rebuild]) 保存并仅编译 · run([rebuild]) 保存并编译运行，rebuild 是 Long 0 或 1。二者分别授权，异步返回 id，不能自动重发。status() 读取同一 id 的阶段、用时和退出码，日志另查 diagnostics。"+
             "\n参数为字符串，offset 为从 0 开始的 Long。edit 仅替换唯一匹配，每段最多 1200 字符。文件被他人修改后先重新 readFile。"+
             "\nui(action,[target],[text],[value]) 先 ui_list，再按返回的 action 和 target 单次 ui_click、ui_long、ui_input(text)、ui_scroll(value 为 Long 1 或 -1)。"+
@@ -61,6 +62,14 @@ public final class StudioFunctions extends AppFunctionService {
         switch(name){
             case "state" -> {
                 command=obj("action","state");title="允许读取工程状态？";detail="工程名、文件名、运行和视口状态，不含源码。";
+            }
+            case "gitStatus" -> {
+                command=obj("action","git_status");title="允许查看当前工程的 Git 状态？";
+                detail="仅查询是否初始化、有无提交和本地保存状态。不提供历史、路径、身份、远端或凭据。";
+            }
+            case "openGit" -> {
+                command=obj("action","open_git");title="允许打开 Git 面板？";
+                detail="由你继续操作，不会自动提交或联网。";
             }
             case "status" -> {
                 command=obj("action","execution_status");title="允许查看编译和运行结果？";

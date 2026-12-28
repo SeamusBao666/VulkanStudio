@@ -1,5 +1,7 @@
 # 用文字或语音指挥 Vulkan Studio
 
+在已有授权下，`state.git` 表示当前工程是否已初始化 Git。内置 Agent 和手机、桌面 MCP 可调用 `git_status` 查询本机状态，或用 `open_git` 结束本轮操作并打开[版本管理](GIT.md)。Android 16 的 App Functions 分别为 `gitStatus()` 和 `openGit()`，按调用方和函数单独授权。面板由用户操作，控件枚举不返回历史、远端、身份或凭据。含仓库的存档只能由用户确认删除。普通保存、AI 试跑和工程分享都不提交或同步 Git。
+
 「工程 → APK」用于[离线导出独立应用](APK-EXPORT.md)。Agent、对话、手机及桌面 MCP、AppFunctions 和分享导入可按各自权限帮助准备工程。密钥选择、签名、新建、覆盖、直接安装及清理选项由用户手动操作。操作接口不提供密钥、签名或安装控件。试跑成功不能证明导出的 APK 已安装或已在目标设备运行。
 
 Vulkan Studio 0.18.0-preview 使用常规版包名 `dev.vklab.lab`，可从同签名的 0.12.0 至 0.17.7 常规版直接升级。保留原应用和数据，安装时选择更新。独立实验版 `dev.vklab.lab.operator` 的工程可用 ZIP 分享到常规版再另存。登录和对话不会跨包迁移。
@@ -246,7 +248,7 @@ args = ["-B", "C:/path/to/VulkanStudio-MCP.pyz", "--adb-pair", "mcp"]
 | 手机批准读取且在前台 | inspect 查询 status、request、project、diagnostics，另选范围后可查 skills 和 skill，screenshot 取图 |
 | 手机批准执行且在前台 | 可发现的业务工具、`operate` 和 `stop`。存档管理、私有 Skill 和当次运行输出各自检查授权。 |
 
-默认 `tools/list` 包含由 [Studio 动作目录](AI-ACTIONS.md) 生成的 56 个外部动作和 `pairing`、`inspect`、`operate`、`screenshot`、`stop`。业务动作 `stop` 的直达名称为 `stop_run`，只停程序或构建，独立的 `stop` 还可中断任务。`done` 结束本轮控制权。新版桌面 stdio 适配器转发手机的工具定义和调用，另支持等待新需求。桌面 1.0 仍收到原有 8 项和 `oneOf`。旧名 `status`、`request`、`project`、`diagnostics` 继续兼容。
+默认 `tools/list` 包含由 [Studio 动作目录](AI-ACTIONS.md) 生成的 58 个外部动作和 `pairing`、`inspect`、`operate`、`screenshot`、`stop`。业务动作 `stop` 的直达名称为 `stop_run`，只停程序或构建，独立的 `stop` 还可中断任务。`done` 结束本轮控制权。新版桌面 stdio 适配器转发手机的工具定义和调用，另支持等待新需求。桌面 1.0 仍收到原有 8 项和 `oneOf`。旧名 `status`、`request`、`project`、`diagnostics` 继续兼容。
 
 两个 SDK 工具只读取随包的头文件，可以并发，但仍需前台执行授权并计步。直接调用 `sdk_search` 时传 `{"path":"openxr/","text":"xrCreateInstance("}`。兼容写法为 `operate` 加 `{"command":{"action":"sdk_search","path":"openxr/","text":"xrCreateInstance("}}`。直达工具拒绝另传 `action`。两者共用同一解析器、执行器、授权和取消路径。`inspect` 中读取 Skill 会登记使用，不能将整个工具当成无副作用的并发查询。
 
