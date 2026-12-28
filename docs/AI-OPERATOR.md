@@ -419,6 +419,8 @@ adb -s emulator-5566 shell am instrument -w -e exercise functions dev.vklab.lab.
 # 平台函数映射、受保护输入、存档筛选及人工导入版次和确认。
 adb -s emulator-5566 shell am instrument -w -e exercise boundaries dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
 # 使用无账号、无私人工程的测试 AVD。koog-mcp 仅测试外部 Kotlin 客户端。
+# agent-flow、koog-mcp 和 mcp-sdk 按中文标签查找控件。使用 Studio 中文界面，
+# 确认模拟器已启动完成且没有系统对话框挡住编辑器。mcp-sdk 包含实际 120 秒超时。
 adb -s emulator-5566 shell am instrument -w -e exercise koog-mcp dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
 adb -s emulator-5566 shell am instrument -w -e exercise agent-permissions dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
 adb -s emulator-5566 shell am instrument -w -e exercise agent-flow dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks

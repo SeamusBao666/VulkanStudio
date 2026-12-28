@@ -38,9 +38,12 @@
 ~~~sh
 adb -s "$SERIAL" shell am instrument -w -e exercise device-tools dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
 adb -s "$SERIAL" shell am instrument -w -e exercise device-screen dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
+adb -s "$SERIAL" shell am instrument -w -e exercise device-input dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
 ~~~
 
 `device-tools` 用真实 Koog 和合成回复验证图片、一次点击、旧帧拒绝和撤销，使用内存后端。`device-screen` 在 x86_64 AVD 核对导出包身份、未授权跨 UID 启动拒绝、私有屏、输入范围及敏感窗口保护。两者均不进行配对。
+
+`device-input` 只在专用 x86_64 手机 AVD 运行。测试 APK 在自己的私有屏创建滚动列表和空文本框，使用合成模型回复驱动 Koog 工具。Android 仪器测试替代无线传输，按产品后端同一格式发送固定滑动和 `Hi42`。同时核对实际滚动距离、文本内容和三次取图。它不验证无线调试配对、跨应用焦点或真机输入法。
 
 `device-live` 只供本人在独立并装包 `dev.vklab.lab.device.trial` 中手动验收。使用测试 APK 中的离线模型响应和正常 Studio 任务执行器，测试程序不会填写配对码、选择审批模式或确认操作。仅这个已明确提示用户的测试会在并装包私有目录保存通过像素检查的前后两张计数器图。用它验证同设备无线 ADB 的真实效果，不能据此认定在线模型已经验证。
 

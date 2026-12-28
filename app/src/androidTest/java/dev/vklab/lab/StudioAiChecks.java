@@ -41,7 +41,7 @@ public final class StudioAiChecks extends Instrumentation {
     @Override public void onCreate(Bundle extras){
         super.onCreate(extras);
         String mode=extras==null?null:extras.getString("exercise");
-        if("device-tools".equals(mode)||"device-screen".equals(mode)||"device-live".equals(mode))deviceTrial=mode;
+        if("device-tools".equals(mode)||"device-screen".equals(mode)||"device-live".equals(mode)||"device-input".equals(mode))deviceTrial=mode;
         if(extras!=null)xrDisplay=Integer.parseInt(extras.getString("xrDisplay","0"));
         if("apk".equals(mode)||"apk-permissions".equals(mode)||"apk-window".equals(mode)||"apk-xr".equals(mode))apkCheck=mode;
         playOnly="play".equals(mode);
@@ -395,6 +395,12 @@ public final class StudioAiChecks extends Instrumentation {
                 finish(Activity.RESULT_OK,status);return;
             }
             if(deviceTrial!=null){
+                if("device-input".equals(deviceTrial)){
+                    String result=(String)Class.forName("dev.vklab.lab.DeviceInputChecks")
+                        .getDeclaredMethod("run",StudioAiChecks.class).invoke(null,this);
+                    status.putString(deviceTrial,result);
+                    finish(Activity.RESULT_OK,status);return;
+                }
                 if("device-live".equals(deviceTrial)){
                     String result=(String)Class.forName("dev.vklab.lab.LiveDeviceChecks")
                         .getDeclaredMethod("run",StudioAiChecks.class).invoke(null,this);

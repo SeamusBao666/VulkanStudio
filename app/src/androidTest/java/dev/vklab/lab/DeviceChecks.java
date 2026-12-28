@@ -9,7 +9,7 @@ import org.json.JSONObject;
 import static dev.vklab.lab.Protocol.obj;
 import static dev.vklab.lab.StudioAiChecks.*;
 
-/** Real Koog tools, synthetic model and in-memory display. Cannot pair or deliver Android input. */
+/** Shared Koog fixture with synthetic replies. The default test uses a memory-only display. */
 final class DeviceChecks {
     private static final class Memory implements DeviceControlBackend {
         int count;
@@ -35,7 +35,6 @@ final class DeviceChecks {
         check(!StudioActionSchema.available("device_view",true),"external tool");
         var memory=new Memory();
         var executor=new DeviceExecutor(memory);
-        var studio=new StudioActions(a,(StudioUi)field(a,"ui"),(DeviceRunner)field(a,"deviceRunner"),false);
         class Script implements ProviderChecks.Reply {
             int turn;
             String id;
@@ -61,18 +60,41 @@ final class DeviceChecks {
             }
         }
         var script=new Script();
+        try{
+            exercise(a,executor,script,(task,answer)->{
+                check(script.turn==4&&memory.count==1&&answer.contains("离线完成"),"vision round trip");
+                String stale=obj("deviceFrame",script.id,"x",500,"y",500).toString();
+                check(task.call("device_tap",stale).error()&&memory.count==1,"replay");
+                executor.close();
+                check(task.call("device_view","{}").error()&&memory.closed,"revocation");
+                check(task.definitions().stream().noneMatch(t->StudioActionSchema.device(t.name())),"retained grant");
+            });
+        }finally{test.runOnMainSync(a::finish);}
+    }
+
+    interface Verify {void check(TaskActions actions,String answer)throws Exception;}
+
+    /** The APK under test owns the Koog driver and tool schemas. Only test inputs and transport vary. */
+    static void exercise(StudioActivity a,DeviceExecutor executor,ProviderChecks.Reply script,Verify verify)throws Exception{
+        var studio=new StudioActions(a,(StudioUi)field(a,"ui"),(DeviceRunner)field(a,"deviceRunner"),false);
         var main=new Handler(Looper.getMainLooper());
+        var failure=new java.util.concurrent.atomic.AtomicReference<Throwable>();
         try(var driver=AgentDriver.open();var provider=new ProviderChecks(script,new ModelProvider.Observer(){});
-            var task=new TaskActions(main,(cmd,pending)->{
+            var task=new TaskActions(main,(cmd,pending)->new Thread(()->{
                 try{
                     var out=studio.device(executor,cmd);
                     if(out.image()!=null)pending.preview(out.details(),out.image());
                     else pending.json(out.details());
-                }catch(Exception e){pending.error("declined");}
-            },(metadata,png)->executor.shared(metadata.optString("deviceFrame")),executor::active)){
+                }catch(Exception|AssertionError e){
+                    failure.set(e);
+                    pending.error("declined");
+                }
+            },"Device-fixture").start(),(metadata,png)->executor.shared(metadata.optString("deviceFrame")),executor::active)){
             var host=new AgentDriver.Host(){
                 public AgentDriver.Actions actions(){return task;}
                 public void post(String json,Consumer<String> event)throws Exception{
+                    var error=failure.getAndSet(null);
+                    if(error!=null)throw new AssertionError(error);
                     provider.stream(ModelProvider.Selection.AUTO,json,event,(characters,image)->{});
                 }
                 public void text(String delta){}
@@ -81,12 +103,7 @@ final class DeviceChecks {
             };
             var answer=driver.run(host,provider.agentSpec(ModelProvider.Selection.AUTO,true),StudioActions.TOOL_GUIDE,
                 "Offline fixture",List.of());
-            check(script.turn==4&&memory.count==1&&answer.contains("离线完成"),"vision round trip");
-            String stale=obj("deviceFrame",script.id,"x",500,"y",500).toString();
-            check(task.call("device_tap",stale).error()&&memory.count==1,"replay");
-            executor.close();
-            check(task.call("device_view","{}").error()&&memory.closed,"revocation");
-            check(task.definitions().stream().noneMatch(t->StudioActionSchema.device(t.name())),"retained grant");
-        }finally{test.runOnMainSync(a::finish);}
+            verify.check(task,answer);
+        }finally{executor.close();}
     }
 }
