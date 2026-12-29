@@ -25,7 +25,7 @@ final class BrowserIntent {
         return new Site(Pattern.compile(regex,Pattern.CASE_INSENSITIVE),"https://"+host+"/");
     }
     private static final List<Site> SITES=List.of(
-        site("(?<![a-z0-9_])b\\s*站|哔哩哔哩|嗶哩嗶哩|(?<![a-z0-9_])bilibili(?![a-z0-9_])","www.bilibili.com"),
+        site("(?<![a-z0-9_])b\\s*站|哔哩哔哩|嗶哩嗶哩|(?<![a-z0-9_])bilibili(?![a-z0-9_])","m.bilibili.com"),
         site("百度|\\bbaidu\\b","www.baidu.com"),
         site("知乎","www.zhihu.com"),site("微博","weibo.com"),
         site("维基百科|維基百科|\\bwikipedia\\b","www.wikipedia.org"),
@@ -35,13 +35,23 @@ final class BrowserIntent {
     static boolean hasAddress(String message){
         return ControlRequest.URL.matcher(message).find()||DOMAIN.matcher(message).find();
     }
+    static boolean current(String message){
+        return !OTHER.matcher(message).find()&&!hasAddress(message)&&message.matches(
+            "(?is).*(?:(?:当前|这个|本|刚才的|我打开的|现在的)(?:浏览器的?)?(?:标签页?|网页|页面)|(?:当前|这个)浏览器|(?:current|this|active) (?:tab|web ?page|browser page)).*");
+    }
     static boolean explicit(String message){
+        if(current(message))return true;
         return requested(message)&&(DEMO.matcher(message).find()||
             message.matches("(?is).*(?:内置(?:的)?(?:浏览器|网页)|內[建置](?:的)?(?:瀏覽器|網頁)|built[- ]in browser).*"));
     }
+    static boolean demo(String message){
+        // Reserve the isolated menu for the explicit local exercise, not a mention
+        // of its name in a search, a quoted passage or a mixed task.
+        return DEMO.matcher(message.strip().replaceFirst("[。.!！]+$","")).matches();
+    }
     static boolean requested(String message){
         if(OTHER.matcher(message).find())return false;
-        if(DEMO.matcher(message).find())return true;
+        if(current(message)||DEMO.matcher(message).find())return true;
         boolean open=OPEN.matcher(message).find();
         if(WINDOW.matcher(message).find()&&(open||message.strip().length()<=12||message.contains("截图")||
                 message.contains("首页")||message.contains("看看")||message.contains("用内置")))return true;
@@ -50,17 +60,24 @@ final class BrowserIntent {
         for(var site:SITES)if(site.name.matcher(message).find())return true;
         return message.matches("(?s).*(?:打开|访问|浏览|进入).{0,24}(?:网站|官网|主页|首页|网页).*");
     }
-    static String destination(String message){
+    static String layout(String message){
+        String text=ControlRequest.URL.matcher(message).replaceAll(" ");
+        boolean pc=text.matches("(?is).*(?:电脑(?:端|版|网页|网站|模式)|桌面(?:端|版|网页|网站|模式)|(?<![a-z])(?:pc|desktop)(?![a-z])).*");
+        boolean phone=text.matches("(?is).*(?:手机(?:端|版|网页|网站|模式)|移动(?:端|版|网页|网站|模式)|(?<![a-z])mobile(?![a-z])).*");
+        return pc==phone?"":pc?"desktop":"mobile";
+    }
+    static String destination(String message){return destination(message,"desktop".equals(layout(message)));}
+    static String destination(String message,boolean desktop){
         var links=ControlRequest.URL.matcher(message);
         if(links.find()){
             String link=links.group();
-            return links.find()||DOMAIN.matcher(message.replace(link," ")).find()?null:normalize(link);
+            return links.find()||DOMAIN.matcher(message.replace(link," ")).find()?null:normalize(link,desktop);
         }
         if(message.contains("://")||message.contains("@"))return null;
         var domains=DOMAIN.matcher(message);
         if(domains.find()){
             String domain=domains.group();
-            return domains.find()?null:normalize("https://"+domain);
+            return domains.find()?null:normalize("https://"+domain,desktop);
         }
         if(DEMO.matcher(message).find())return BrowserWindow.DEMO;
         if(!requested(message))return null;
@@ -69,15 +86,17 @@ final class BrowserIntent {
             if(result!=null)return null;
             result=site.url;
         }
-        return result;
+        return result==null?null:normalize(result,desktop);
     }
-    static String normalize(String link){
+    static String normalize(String link){return normalize(link,false);}
+    static String normalize(String link,boolean desktop){
         if(!link.regionMatches(true,0,"https://",0,8))return null;
         String page=PublicAddress.normalize(link.replaceFirst("[.,;!]+$",""));
         if(page==null||AdbPolicy.sensitive(page))return null;
         // Known home aliases only. The final address, not a redirect, is reviewed before any request.
         return switch(page){
-            case "https://bilibili.com/","https://m.bilibili.com/" -> "https://www.bilibili.com/";
+            case "https://bilibili.com/","https://www.bilibili.com/","https://m.bilibili.com/" ->
+                desktop?"https://www.bilibili.com/":"https://m.bilibili.com/";
             case "https://baidu.com/" -> "https://www.baidu.com/";
             default -> page;
         };

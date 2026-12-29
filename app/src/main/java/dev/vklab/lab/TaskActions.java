@@ -15,12 +15,17 @@ final class TaskActions implements AgentDriver.Actions,AutoCloseable {
     private final Set<LocalBridge.Pending> pending=ConcurrentHashMap.newKeySet();
     interface Preview { boolean attach(JSONObject details,byte[] png)throws IOException; }
     private final Preview preview;
-    private final java.util.function.BooleanSupplier device;
+    private final java.util.function.BooleanSupplier hasViewport;
     private final List<String> slots;
     private volatile boolean closed;
     private ToolMenu menu;
     private boolean lab,onlyPages,pages,withDevice;
+    private volatile java.util.function.BooleanSupplier canResume=()->false;
     synchronized void lab(boolean onlyPages,boolean pages){
+        lab(onlyPages,pages,()->false);
+    }
+    synchronized void lab(boolean onlyPages,boolean pages,java.util.function.BooleanSupplier canResume){
+        this.canResume=canResume;
         this.lab=true;
         this.onlyPages=onlyPages;
         this.pages=pages;
@@ -28,7 +33,7 @@ final class TaskActions implements AgentDriver.Actions,AutoCloseable {
     }
     synchronized ToolMenu menu(){
         // A browser session can become active during a task. That never grants ADB tools.
-        boolean current=!pages&&device.getAsBoolean();
+        boolean current=!pages&&hasViewport.getAsBoolean();
         if(menu==null||withDevice!=current){
             menu=new ToolMenu(lab?StudioActionSchema.labTools(onlyPages,pages,current,slots):
                 StudioActionSchema.builtIn(current,slots));
@@ -44,13 +49,13 @@ final class TaskActions implements AgentDriver.Actions,AutoCloseable {
         this(main,dispatch,preview,()->false);
     }
     TaskActions(Handler main,BiConsumer<JSONObject,LocalBridge.Reply> dispatch,Preview preview,
-                java.util.function.BooleanSupplier device){
-        this(main,dispatch,preview,device,null);
+                java.util.function.BooleanSupplier hasViewport){
+        this(main,dispatch,preview,hasViewport,null);
     }
     TaskActions(Handler main,BiConsumer<JSONObject,LocalBridge.Reply> dispatch,Preview preview,
-                java.util.function.BooleanSupplier device,List<String> slots){
+                java.util.function.BooleanSupplier hasViewport,List<String> slots){
         this.slots=slots==null?null:List.copyOf(slots);
-        this.device=device;
+        this.hasViewport=hasViewport;
         this.preview=preview;
         this.main=main;
         this.dispatch=dispatch;
@@ -68,9 +73,13 @@ final class TaskActions implements AgentDriver.Actions,AutoCloseable {
             String action=menu().resolve(name,args);
             String op=StudioActionSchema.canonical(action);
             boolean page=StudioActionSchema.browsing(action);
-            if(StudioActionSchema.device(op)&&!device.getAsBoolean())
+            // An initial browser_view asks Studio for the selected tab. Validate the
+            // original input before mapping it to the same admission as target=current.
+            boolean resume=page&&action.equals("browser_view")&&!hasViewport.getAsBoolean()&&canResume.getAsBoolean();
+            if(!resume&&StudioActionSchema.device(op)&&!hasViewport.getAsBoolean())
                 throw new IOException(page?"请先使用 browser_open 打开一个公开网页":"设备授权已失效");
-            command=StudioActionSchema.validate(args.put("action",op),page?StudioActionSchema.WEB_SLOT:slots);
+            var valid=StudioActionSchema.validate(args.put("action",op),page?StudioActionSchema.WEB_SLOT:slots);
+            command=resume?Protocol.obj("action","browser_open","target","current"):valid;
         }catch(Exception invalid){
             String reason=invalid.getClass()==IOException.class?invalid.getMessage():"无效工具参数";
             return new AgentDriver.Result(reason,true);

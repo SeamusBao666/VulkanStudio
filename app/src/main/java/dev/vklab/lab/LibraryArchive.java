@@ -9,15 +9,19 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.zip.ZipInputStream.*;
 import static dev.vklab.lab.Protocol.obj;
 
-/** Only in-memory UTF-8 files. Never unpack paths to disk, follow links or open a manifest URL. */
+/** Bounded source, license and Android ELF input. Never unpack paths to disk, follow links or open a manifest URL. */
 record LibraryArchive(Map<String,byte[]> entries,SourceLibrary declared) {
-    static final int PACKED_LIMIT=3*1024*1024;
+    static final int PACKED_LIMIT=3*1024*1024+SharedLibraries.TOTAL;
     private static final int DIRECTORY_LIMIT=64,ENTRY_LIMIT=SourceLibrary.FILES+1+DIRECTORY_LIMIT;
     private static final String RECEIPT="library.json";
 
     static LibraryArchive read(InputStream input)throws IOException{
         byte[] packed=input.readNBytes(PACKED_LIMIT+1);
         if(packed.length>PACKED_LIMIT)throw new IOException("library_too_large");
+        if(packed.length>=4&&ByteBuffer.wrap(packed).getInt()==0x7f454c46){
+            var elf=SharedLibraries.inspect(packed);
+            return new LibraryArchive(Map.of(elf.destination(),packed),null);
+        }
         var raw=files(packed);
         String first=raw.keySet().iterator().next();
         String prefix=first.substring(0,first.indexOf('/')+1);
@@ -38,6 +42,16 @@ record LibraryArchive(Map<String,byte[]> entries,SourceLibrary declared) {
         return new LibraryArchive(Collections.unmodifiableMap(entries),spec);
     }
 
+    boolean singleBinary(){
+        return declared==null&&entries.size()==1&&entries.keySet().iterator().next().endsWith(".so");
+    }
+    LibraryArchive withNotice(String notice)throws IOException{
+        if(!singleBinary())return this;
+        if(notice.isBlank())throw new IOException("need_source_and_license");
+        var copy=new LinkedHashMap<>(entries);
+        copy.put("LICENSE.txt",notice.getBytes(UTF_8));
+        return new LibraryArchive(copy,null);
+    }
     // Ordinary local ZIPs need only source files and the license. Record the user's
     // attribution and the computed hashes. No remote base URL or invented provenance.
     SourceLibrary describe(String name,String version,String license)throws IOException{
@@ -46,9 +60,12 @@ record LibraryArchive(Map<String,byte[]> entries,SourceLibrary declared) {
         for(var entry:entries.entrySet()){
             String path=entry.getKey(),to=path;
             if(SourceLibrary.notice(path))to="LICENSE.txt";
-            else if(!path.startsWith("include/")&&!path.startsWith("src/"))
+            else if(path.endsWith(".so")){
+                to=SharedLibraries.inspect(entry.getValue()).destination();
+                if(path.startsWith("lib/")&&!to.equals(path))throw new IOException("elf_target · "+to);
+            }else if(!path.startsWith("include/")&&!path.startsWith("src/"))
                 to=(Project.translationUnit(path)?"src/":"include/")+path;
-            String digest=Protocol.hash(UTF_8.newDecoder().decode(ByteBuffer.wrap(entry.getValue())).toString());
+            String digest=SharedLibraries.hash(entry.getValue());
             list.put(obj("from",path,"to",to,"sha256",digest));
         }
         return SourceLibrary.receipt(obj("name",name,"version",version,"license",license,
@@ -62,7 +79,7 @@ record LibraryArchive(Map<String,byte[]> entries,SourceLibrary declared) {
         if(central<0||central>end||data.getInt(end+ENDSIZ)!=end-central||
                 count<1||count>ENTRY_LIMIT||data.getInt(end+4)!=0||u16(data,end+ENDSUB)!=count)
             throw new IOException("invalid_zip");
-        int left=SourceLibrary.TOTAL_LIMIT+SourceLibrary.MANIFEST_LIMIT,directories=0;
+        int left=SourceLibrary.TOTAL_LIMIT+SourceLibrary.MANIFEST_LIMIT,nativeLeft=SharedLibraries.TOTAL,directories=0;
         var files=new LinkedHashMap<String,byte[]>();
         var seen=new TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
         try(var zip=new ZipInputStream(new ByteArrayInputStream(packed))){
@@ -75,10 +92,11 @@ record LibraryArchive(Map<String,byte[]> entries,SourceLibrary declared) {
                     throw new IOException("unsafe_path");
                 if(!seen.add(name))throw new IOException("path_collision");
                 if(entry.isDirectory()&&++directories>DIRECTORY_LIMIT)throw new IOException("too_many_files");
-                int cap=entry.isDirectory()?0:Math.min(left,SourceLibrary.FILE_LIMIT);
+                boolean binary=path.endsWith(".so");
+                int cap=entry.isDirectory()?0:binary?Math.min(nativeLeft,SharedLibraries.LIMIT):Math.min(left,SourceLibrary.FILE_LIMIT);
                 byte[] bytes=zip.readNBytes(cap+1);
                 if(bytes.length>cap)throw new IOException("library_too_large");
-                left-=bytes.length;
+                if(binary)nativeLeft-=bytes.length;else left-=bytes.length;
                 central=verifyDirectoryEntry(data,central,end,entry);
                 if(!entry.isDirectory()){
                     if(files.size()>SourceLibrary.FILES)throw new IOException("too_many_files");

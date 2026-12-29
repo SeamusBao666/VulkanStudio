@@ -86,7 +86,8 @@ public final class FunctionContractChecks {
                 case "tap" -> probe(id,"x",5,"y",10,"x2",95,"y2",85,"endX",20,"endY",35,
                     "endX2",90,"endY2",50,"durationMs",500);
                 case "ui" -> {
-                    probe(id,"action","ui_list");
+                    parse(id,fields("action","ui_list"));
+                    probe(id,"action","ui_list","offset",80);
                     for(String click:List.of("ui_click","ui_long"))probe(id,"action",click,"target","t");
                     probe(id,"action","ui_input","target","t","text","sample");
                     probe(id,"action","ui_scroll","target","t","value",-1);

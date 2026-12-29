@@ -162,6 +162,7 @@ final class ApkExport {
                 runtime.include(entries,needed);
                 String lib="lib/"+abi+"/";
                 add(zip,lib+"libstudio_user.so",user);
+                for(File dependency:clang.linked(user,abi))add(zip,lib+dependency.getName(),dependency);
                 add(zip,lib+"libnative_runner.so",new File(installed,"libnative_runner.so"));
                 for(String loader:LOADERS)
                     if(needed.contains(loader))add(zip,lib+loader,new File(installed,loader));

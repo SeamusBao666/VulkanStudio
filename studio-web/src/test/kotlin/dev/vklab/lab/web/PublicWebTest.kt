@@ -32,6 +32,21 @@ class PublicWebTest {
         return failure
     }
 
+    @Test fun sharedLibraryOnlyForPinnedImporter() {
+        val file = "https://example.org/libdemo.so"
+        offline { response(it, "\u007fELF", type = "application/octet-stream", attachment = true) }.use {
+            assertEquals("\u007fELF", it.sharedLibrary(file).decodeToString())
+            fails("unsupported_type") { it.fetch(file) }
+            fails("unsupported_type") { it.sourceFile(file) }
+            fails("unsafe_url") { it.sharedLibrary("$file?q=.so") }
+            fails("unsafe_url") { it.sharedLibrary("http://example.org/libdemo.so") }
+        }
+        offline { response(it, "", 302, location = "/new.so") }.use {
+            fails("unsafe_redirect") { it.sharedLibrary(file) }
+        }
+        offline { response(it, "html") }.use { fails("unsupported_type") { it.sharedLibrary(file) } }
+    }
+
     @Test fun strictPublicUrlsAndPlaintextUpgrade() {
         assertEquals(url, PublicAddress.normalize("http://docs.vulkan.org:80/guide/latest/index.html"))
         assertEquals("$url#vkQueueSubmit", PublicAddress.normalize("$url#vkQueueSubmit"))
@@ -48,10 +63,13 @@ class PublicWebTest {
         assertTrue(PublicAddress.publicQuery("Vulkan 1.3 synchronization2 C++"))
         assertTrue(PublicAddress.publicQuery("C++ polygon triangulation library"))
         assertTrue(PublicAddress.publicQuery("多边形三角剖分 C++"))
-        for (bad in listOf("PrivateProjectIdentifier", "DemoAccount883", "a\u202eb", "#include example", "account some-name", "username alice", "账号 abc", "api key abc", "127.0.0.1 demo",
+        for (term in listOf("C", "猫", "vkCreateComputePipelines", "VK_KHR_get_physical_device_properties2", "Vulkan 计算着色器，怎么用？",
+            "site:github.com Vulkan “compute shader” MIT", "Vulkan ".repeat(30).trim()))
+            assertTrue(term,PublicAddress.publicQuery(term))
+        for (bad in listOf( "a\u202eb", "#include example", "account some-name", "username alice", "账号 abc", "api key abc", "127.0.0.1 demo",
             "demo 192.168.2.10", "localhost", "host.internal", "main.cpp", "foo/abc", "123456789",
             "x@y.com", "int main(){}", "ghp_abcdef", "Bearer a123", "secret=foo",
-            "file:///private/file", "a\nb", "b".repeat(121))) assertFalse(PublicAddress.publicQuery(bad))
+            "file:///private/file", "a\nb", "access_key=abc")) assertFalse(PublicAddress.publicQuery(bad))
         val transport = PublicWeb.transport().build()
         assertEquals(Proxy.NO_PROXY, transport.proxy)
         assertTrue(transport.dns is PublicDns)

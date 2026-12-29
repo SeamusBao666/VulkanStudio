@@ -10,8 +10,8 @@ import androidx.webkit.*;
 import dev.vklab.lab.web.PublicAddress;
 import static dev.vklab.lab.StudioUi.*;
 
-/** User-only tab in the shared window. Never returned to any action, screenshot or JS bridge. */
-final class PersonalWindow {
+/** One Studio browser tab. Only an explicitly selected tab may move to a task display. */
+final class PersonalWindow implements BrowserWindow.Page {
     private static final String PROFILE="StudioPersonal";
     private final StudioActivity a;
     private final WebDock dock;
@@ -20,13 +20,83 @@ final class PersonalWindow {
     String address="";
     String title="";
     int progress;
-    private boolean closing;
+    private boolean closing,loaned,homePage;
+    private boolean sound,selected;
+    private Boolean appliedMute;
+    private static int liveTabs;
+    static boolean supportsSound(){return WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO);}
+    boolean sound(){return sound;}
+    void sound(boolean enable){sound=enable;audioSelected(selected);}
+    void audioSelected(boolean foregroundTab){
+        selected=foregroundTab;
+        boolean mute=!foregroundTab||!sound;
+        if(!closing&&(appliedMute==null||appliedMute!=mute)&&supportsSound()){
+            WebViewCompat.setAudioMuted(view,mute);appliedMute=mute;
+        }
+    }
+    private long document;
+    long document(){return document;}
+    String shareable(){
+        if(closing||loaned||sensitive||exitMovie!=null||view.getProgress()!=100)return null;
+        String url=view.getUrl();
+        if(BrowserWindow.DEMO.equals(url)||"https://studio.invalid/next".equals(url))return BrowserWindow.DEMO;
+        if(url==null||AdbPolicy.sensitive(url)||PublicAddress.normalize(url)==null&&!dev.vklab.lab.web.BrowserTransport.publicResult(url))return null;
+        return origin(url);
+    }
+    @Override public boolean desktop(){
+        return dev.vklab.lab.web.BrowserTransport.DESKTOP_AGENT.equals(view.getSettings().getUserAgentString());
+    }
+    @Override public WebView borrow(boolean continuing)throws java.io.IOException{
+        if(closing||loaned||continuing&&shareable()==null)throw new java.io.IOException("标签未就绪或包含敏感页面");
+        if(view.getParent() instanceof ViewGroup parent)parent.removeView(view);
+        loaned=true;homePage=false;
+        view.onResume();
+        return view;
+    }
+    @Override public void returned(boolean rendererGone){
+        if(!loaned||closing)return;
+        loaned=false;
+        if(rendererGone){dock.crashed(this);return;}
+        if(view.getSettings().getBlockNetworkLoads()&&view.getProgress()<100)view.stopLoading();
+        view.evaluateJavascript("document.querySelector('style#studio-frame-style')?.remove()",null);
+        setup();
+        String url=view.getUrl();
+        String site=origin(url);
+        address=site!=null?site:BrowserWindow.DEMO.equals(url)?url:"";
+        title=address.isEmpty()?tr("标签页","Tab"):address;
+        progress=view.getProgress();document++;
+        visible(false);
+    }
+    @Override public void discard(){dock.discard(this);}
+
+    boolean sensitive;
+    private boolean pendingSensitive;
+    static boolean password(int type){
+        int field=type&(android.text.InputType.TYPE_MASK_CLASS|android.text.InputType.TYPE_MASK_VARIATION);
+        return switch(field){
+            case android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD,
+                 android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+                 android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
+                 android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD -> true;
+            default -> false;
+        };
+    }
     private WebChromeClient.CustomViewCallback exitMovie;
     private String tr(String zh,String en){return dock.tr(zh,en);}
     PersonalWindow(StudioActivity activity,WebDock dock){
         a=activity;this.dock=dock;
-        view=new WebView(a);
-        try{profile=separate(view,PROFILE);setup();}
+        view=new WebView(a){
+            @Override public android.view.inputmethod.InputConnection onCreateInputConnection(android.view.inputmethod.EditorInfo info){
+                var connection=super.onCreateInputConnection(info);
+                // Only inspect the editor type. No JavaScript, form values or page text.
+                if(!closing&&connection!=null&&password(info.inputType)){
+                    pendingSensitive=sensitive=true;
+                    dock.changed(PersonalWindow.this);
+                }
+                return connection;
+            }
+        };
+        try{profile=separate(view,PROFILE);audioSelected(false);setup();liveTabs++;}
         catch(RuntimeException|LinkageError e){view.destroy();throw e;}
     }
     static Profile separate(WebView view,String name){
@@ -52,17 +122,16 @@ final class PersonalWindow {
     void home(String start){home(start,true);}
     void home(String start,boolean remember){
         if(BrowserWindow.DEMO.equals(start)){demo(false);return;}
-        boolean task=origin(start)!=null;
+        homePage=true;
         String recent=remember?prefs().getString("home",""):"";
-        address=task?start:origin(recent)!=null?recent:"";
+        address=origin(recent)!=null?recent:"";
         title=tr("新标签页","New tab");
-        String message=task?tr("点击「前往」在个人空间重新打开任务的起始链接。","Tap Go to open the original link in your own profile."):
-            tr("输入网址，或点「前往」回到上次的站点。","Enter a URL or tap Go to return to the previous site.");
+        String message=tr("输入网址，或点「前往」回到上次的站点。","Enter a URL or tap Go to return to the previous site.");
         String content="<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"+
             "<style>body{margin:0;background:#101724;color:#edf3ff;font:16px/1.65 sans-serif}main{max-width:600px;padding:7vw 8vw;margin:auto}b{color:#70e5ca;font-size:13px;letter-spacing:2px}h1{font-size:26px}p{color:#a3b1c6}</style>"+
-            "<main><b>VULKAN STUDIO</b><h1>"+tr("个人浏览器","Personal browser")+"</h1>"+message+
-            "<p>"+tr("Agent 无法查看或操作个人标签页。网站允许时保留登录状态。点顶部的标签数量切换网页。长按链接，可在新标签页打开。",
-                "Only you can use personal tabs. Sites can keep you signed in. Tap the tab count to switch pages. Long press a link to open a new tab.")+"</p></main>";
+            "<main><b>VULKAN STUDIO</b><h1>"+tr("浏览器","Browser")+"</h1>"+message+
+            "<p>"+tr("标签和登录状态由浏览器保留。在对话中说「看看当前网页」，确认后 AI 就能接着操作。登录和验证请自己完成。",
+                "Ask the Agent to look at the current tab. After confirmation it can continue on this page. Complete sign-in and verification yourself.")+"</p></main>";
         view.loadDataWithBaseURL("https://studio.invalid/home",content,"text/html","UTF-8",null);
     }
     private void demo(boolean next){
@@ -70,10 +139,25 @@ final class PersonalWindow {
         view.loadDataWithBaseURL(BrowserWindow.DEMO,next?BrowserWindow.SECOND:BrowserWindow.PAGE,
             "text/html","UTF-8",null);
     }
+    boolean blankTab(){return homePage&&!closing&&!loaned&&!sensitive;}
+    boolean canSwitchLayout(){
+        return shareable()!=null&&!view.getUrl().startsWith("https://studio.invalid/");
+    }
+    void switchLayout(){
+        if(!canSwitchLayout())return;
+        String url=view.getUrl();
+        boolean pc=!desktop();
+        String home=BrowserIntent.normalize(url,pc);
+        if(home==null)return;
+        view.getSettings().setUserAgentString(pc?dev.vklab.lab.web.BrowserTransport.DESKTOP_AGENT:null);
+        if(!home.equals(url)&&url.matches("https://(?:(?:www|m)\\.)?bilibili\\.com/?"))go(home);
+        else view.reload();
+    }
     boolean go(String raw){
         if(!raw.contains("://"))raw="https://"+raw;
         String site=origin(raw);
         if(site==null)return false;
+        homePage=false;
         address=site;
         prefs().edit().putString("home",site).apply();
         view.requestFocus();view.loadUrl(raw);return true;
@@ -81,6 +165,9 @@ final class PersonalWindow {
     @android.annotation.SuppressLint("SetJavaScriptEnabled")
     private void setup(){
         WebSettings s=view.getSettings();
+        s.setSupportMultipleWindows(false);
+        s.setCacheMode(WebSettings.LOAD_DEFAULT);
+        view.setHorizontalScrollBarEnabled(true);view.setVerticalScrollBarEnabled(true);
         s.setAllowFileAccess(false);s.setAllowContentAccess(false);
         s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);
         s.setGeolocationEnabled(false);s.setJavaScriptCanOpenWindowsAutomatically(false);
@@ -100,6 +187,13 @@ final class PersonalWindow {
         });
         view.setDownloadListener((url,ua,cd,mime,size)->a.hint(tr("此窗口不下载文件","Downloads unavailable")));
         view.setWebViewClient(new WebViewClient(){
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest req){
+                String url=req.getUrl().toString();
+                if(!req.isForMainFrame()||!(BrowserWindow.DEMO.equals(url)||"https://studio.invalid/next".equals(url)))return null;
+                String html=BrowserWindow.DEMO.equals(url)?BrowserWindow.PAGE:BrowserWindow.SECOND;
+                return new WebResourceResponse("text/html","UTF-8",
+                    new java.io.ByteArrayInputStream(html.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            }
             @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest req){
                 if(!req.isForMainFrame())return !"https".equals(req.getUrl().getScheme());
                 String next=req.getUrl().toString();
@@ -108,9 +202,19 @@ final class PersonalWindow {
             }
             @Override public void onPageStarted(WebView v,String url,Bitmap icon){
                 if(closing)return;
+                document++;
                 String site=origin(url);
+                pendingSensitive=site!=null&&(AdbPolicy.sensitive(url)||
+                    url.matches("(?i).*(?:api[-_]?key|access[-_]?token|secret|oauth|passport[.]).*"));
+                sensitive|=pendingSensitive;
                 if(site!=null){address=site;title=site;}
                 else if(url.startsWith("data:")){address="";title=tr("新标签页","New tab");}
+                dock.changed(PersonalWindow.this);
+            }
+            @Override public void onPageCommitVisible(WebView v,String url){
+                if(closing||url==null||!url.equals(v.getUrl()))return;
+                // Don't clear the flag until the previous document has left the window.
+                sensitive=pendingSensitive;
                 dock.changed(PersonalWindow.this);
             }
             @Override public void onPageFinished(WebView v,String url){
@@ -142,39 +246,53 @@ final class PersonalWindow {
             }
             @Override public void onHideCustomView(){exitVideo();}
         });
+        // Restore normal navigation only after installing the interactive clients.
+        s.setBlockNetworkLoads(false);
     }
     void exitVideo(){
         var callback=exitMovie;exitMovie=null;
         if(callback!=null){dock.endVideo(this);callback.onCustomViewHidden();}
     }
     void visible(boolean show){
-        if(closing)return;
+        if(closing||loaned)return;
         if(!show){exitVideo();view.onPause();flush(profile);}
-        if(WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO))
-            WebViewCompat.setAudioMuted(view,!show);
+        audioSelected(show);
         if(show)view.onResume();
     }
-    void clear(){
-        if(WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)){
-            prefs().edit().clear().apply();
-            if(WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA))
-                WebStorageCompat.deleteBrowsingData(profile.getWebStorage(),()->flush(profile));
-            else{
-                profile.getWebStorage().deleteAllData();
-                profile.getCookieManager().removeAllCookies(ignored->flush(profile));
-            }
+    void clear(){clear(()->{});}
+    void clear(Runnable done){
+        if(!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
+            throw new IllegalStateException("WebView does not support isolated profiles");
+        prefs().edit().clear().apply();
+        if(WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA))
+            WebStorageCompat.deleteBrowsingData(profile.getWebStorage(),()->{flush(profile);done.run();});
+        else{
+            profile.getWebStorage().deleteAllData();
+            profile.getCookieManager().removeAllCookies(ignored->{flush(profile);done.run();});
         }
     }
+    // Flush the shared profile once per burst of tab changes, without retaining an Activity.
+    private static final android.os.Handler main=new android.os.Handler(android.os.Looper.getMainLooper());
+    private static Runnable pending;
     private static void flush(Profile p){
-        if(WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)){
-            var store=p.getCookieManager();
-            new Thread(store::flush,"Personal-cookie-flush").start();
-        }
+        if(!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))return;
+        if(pending!=null)main.removeCallbacks(pending);
+        var cookies=p.getCookieManager();
+        pending=()->{
+            pending=null;
+            new Thread(cookies::flush,"Personal-cookie-flush").start();
+        };
+        main.postDelayed(pending,liveTabs==0?0:300);
     }
     void close(){
         if(closing)return;
-        closing=true;exitVideo();
+        audioSelected(false);closing=true;exitVideo();
         if(view.getParent() instanceof ViewGroup parent)parent.removeView(view);
+        view.stopLoading();view.onPause();
+        view.setWebChromeClient(null);view.setWebViewClient(null);
+        view.setDownloadListener(null);view.setOnLongClickListener(null);
+        // Only drop the resource cache when the final tab is gone. Keep cookies and site storage.
+        if(--liveTabs==0)view.clearCache(true);
         view.destroy();flush(profile);
     }
 }

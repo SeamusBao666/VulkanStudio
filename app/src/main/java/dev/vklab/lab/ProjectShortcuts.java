@@ -72,6 +72,14 @@ final class ProjectShortcuts {
         }
         return null;
     }
+    static void rename(StudioActivity a,String old,Project target)throws java.io.IOException{
+        String id=ids(a).getString(old,null);
+        if(id==null)return;
+        if(!ids(a).edit().remove(old).putString(target.key(),id).commit())
+            throw new java.io.IOException(a.getString(R.string.rename_recovery));
+        try{a.getSystemService(ShortcutManager.class).updateShortcuts(List.of(build(a,target)));}
+        catch(RuntimeException ignored){/* Local id resolution survives a launcher refresh failure. */}
+    }
     static void forget(StudioActivity a,String key){
         String id=ids(a).getString(key,null);
         if(id==null)return;

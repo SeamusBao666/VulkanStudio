@@ -126,8 +126,12 @@ final class ProjectPanel {
         current.addView(meta,ui.params(ui.match,34));
         var nameRow=ui.box(false,0);
         nameRow.addView(saved.editingName,ui.weight(true,1));
+        var rename=button(a.getString(R.string.ui_rename),"",MINT,()->a.renameDialog(active.name));
+        rename.setTextSize(12);rename.setContentDescription(a.getString(R.string.rename_project));
+        a.controls.library(rename);
+        nameRow.addView(rename,ui.params(72,ui.match));
         nameRow.addView(ui.label(describe(active.onDevice(),active.files.size()),12,MUTED,false),ui.params(ui.wrap,22));
-        current.addView(nameRow,ui.params(ui.match,27));
+        current.addView(nameRow,ui.params(ui.match,42));
         LinearLayout actions=ui.box(false,0);
         var save=button(a.getString(R.string.ui_save),"save",INK,()->{a.save();saved.refresh();});
         a.controls.saveButton(save);
@@ -324,9 +328,10 @@ final class ProjectPanel {
         }
         void options(Saved item){
             a.controlMenu(item.name,List.of(a.getString(R.string.ui_share_project),a.getString(R.string.pin_project),
-                a.getString(R.string.ui_delete_project)),StudioControls.LIBRARY,i->{
+                a.getString(R.string.rename_project),a.getString(R.string.ui_delete_project)),StudioControls.LIBRARY,i->{
                 if(i==0)use(item,true);
                 else if(i==1)ProjectShortcuts.pin(a,item.key);
+                else if(i==2)a.renameDialog(item.name);
                 else confirmDelete(item);
             });
         }
@@ -346,12 +351,13 @@ final class ProjectPanel {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(RED);
         }
         void confirmDelete(Saved item){
+            if(a.controls.clicking()){a.controls.reject("删除存档请用 delete_saved 并核对存档名");return;}
             boolean current=a.current().key().equals(item.key);
             String effect=a.getString(R.string.ui_permanently_delete_the_local_save_and);
             if(current)effect+=a.getString(R.string.ui_draft_retained);
             boolean git=GitStore.exists(a,item.key);
             if(git)effect+="\n\n"+a.getString(R.string.git_delete);
-            AlertDialog.Builder confirm=git?new AlertDialog.Builder(a):StudioControls.dialog(a,StudioControls.RISK|StudioControls.LIBRARY);
+            AlertDialog.Builder confirm=new AlertDialog.Builder(a);
             AlertDialog dialog=confirm.setTitle(a.getString(R.string.ui_delete_saved_project))
                 .setMessage("「"+item.name+"」\n\n"+effect)
                 .setNegativeButton(a.getString(R.string.ui_cancel),null)

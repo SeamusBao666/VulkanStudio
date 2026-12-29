@@ -28,6 +28,7 @@ final class RunFilePanel {
         pending=null;
         if(transfer!=null)transfer.cancelled=true;
     }
+    boolean transferring(){return transfer!=null||pending!=null;}
     private boolean idle(){
         if(a.controls.clicking()||!a.foreground())return false;
         if(a.deviceActive()||transfer!=null||pending!=null){

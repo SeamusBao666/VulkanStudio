@@ -104,7 +104,7 @@ public class NativeRunService extends Service {
     private long fileRequest(int op,byte[] path,int flags,byte[] page){
         return RunFiles.request(files,op,path,flags,page);
     }
-    private native int runLibrary(int elf, int assets, Surface surface, int out, int err, byte[] input, boolean eventsOnly, Class<?> spatialActivity);
+    private native int runLibrary(int elf, int[] libraries, int assets, Surface surface, int out, int err, byte[] input, boolean eventsOnly, Class<?> spatialActivity);
     private static native void stopSpatial();
     // Only the current bound graphics service can supply Activity callbacks.
     private static volatile String loadedRun;
@@ -270,7 +270,9 @@ public class NativeRunService extends Service {
                 monitoring=data.getBoolean("monitor");
                 updateMonitoring();
             } else started();
-            new Thread(() -> execute(elf,assets,surface,input), "Native-entry").start();
+            var libraries=data.getParcelableArrayList("libraries",ParcelFileDescriptor.class);
+            if(libraries!=null&&libraries.size()>32)throw new IllegalArgumentException();
+            new Thread(() -> execute(elf,libraries,assets,surface,input), "Native-entry").start();
         } catch (RemoteException e) {
             terminate();
         } catch (RuntimeException | LinkageError e) {
@@ -279,7 +281,7 @@ public class NativeRunService extends Service {
         return true;
     }
 
-    private void execute(ParcelFileDescriptor elf, ParcelFileDescriptor assets, Surface surface, byte[] input) {
+    private void execute(ParcelFileDescriptor elf, java.util.List<ParcelFileDescriptor> libraries, ParcelFileDescriptor assets, Surface surface, byte[] input) {
         int status = 126;
         String error = null;
         Thread stdout = null, stderr = null;
@@ -292,7 +294,8 @@ public class NativeRunService extends Service {
                 try (ParcelFileDescriptor errWriter = err[1]) {
                     stderr = pump(err[0], 2);
                     Class<?> activity=spatial?SpatialContainerActivity.class:null;
-                    status = runLibrary(program.getFd(), assets==null?-1:assets.getFd(), surface, outWriter.getFd(), errWriter.getFd(), input, eventsOnly, activity);
+                    int[] inputs=libraries==null?new int[0]:libraries.stream().mapToInt(ParcelFileDescriptor::getFd).toArray();
+                    status = runLibrary(program.getFd(), inputs, assets==null?-1:assets.getFd(), surface, outWriter.getFd(), errWriter.getFd(), input, eventsOnly, activity);
                 }
             }
         } catch (IllegalArgumentException e) {
@@ -302,6 +305,7 @@ public class NativeRunService extends Service {
         } catch (LinkageError | RuntimeException e) {
             error = "无法初始化原生运行器，请检查 ABI 和安装包\n" + e;
         } finally {
+            if(libraries!=null)for(var library:libraries)try{library.close();}catch(IOException ignored){}
             if (spatial) main.post(() -> {
                 SpatialContainerActivity.endRun();
                 if (stoppingSpatial) terminate();

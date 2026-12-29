@@ -26,7 +26,16 @@ final class ReplySpeech {
         this.a=a;this.ui=ui;
         voice=(text,finished)->new Reading(a,text,finished)::close;
     }
-    private boolean automatic(){return a.getPreferences(0).getBoolean(AUTO,false);}
+    private java.lang.ref.WeakReference<TextView> currentToggle=new java.lang.ref.WeakReference<>(null);
+    boolean speaking(){return playing!=null;}
+    void automatic(boolean enabled){
+        a.getPreferences(0).edit().putBoolean(AUTO,enabled).apply();
+        if(!enabled)stop();
+        var button=currentToggle.get();
+        if(button!=null)toggleIcon(button,enabled);
+        a.hint(enabled?a.getString(R.string.autoplay_enabled):a.getString(R.string.autoplay_disabled));
+    }
+    boolean automatic(){return a.getPreferences(0).getBoolean(AUTO,false);}
     private void icon(TextView button,String name,int color,String label){
         var glyph=new StudioGlyph(name,color);
         glyph.setBounds(0,0,ui.dp(20),ui.dp(20));
@@ -41,12 +50,9 @@ final class ReplySpeech {
     }
     TextView toggle(){
         var button=ui.action("",MUTED,"",v->{
-            boolean enabled=!automatic();
-            a.getPreferences(0).edit().putBoolean(AUTO,enabled).apply();
-            if(!enabled)stop();
-            toggleIcon((TextView)v,enabled);
-            a.hint(enabled?a.getString(R.string.autoplay_enabled):a.getString(R.string.autoplay_disabled));
+            if(!a.controls.clicking())automatic(!automatic());
         });
+        currentToggle=new java.lang.ref.WeakReference<>(button);
         toggleIcon(button,automatic());
         button.setFilterTouchesWhenObscured(true);
         a.controls.protect(button);

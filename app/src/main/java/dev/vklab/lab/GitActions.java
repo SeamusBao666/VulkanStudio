@@ -26,8 +26,11 @@ final class GitActions {
             reviewedRisks.clear();
         }
     }
+    static boolean incoming(StudioActivity a,Project p){
+        return a.getSharedPreferences("external-source",0).getBoolean(p.key(),false);
+    }
     boolean needsReview(StudioActivity a,Project p,String operation){
-        if(!exposed&&!a.getSharedPreferences("external-source",0).getBoolean(p.key(),false))return false;
+        if(!exposed&&!incoming(a,p))return false;
         return !(p.key()+p.id()).equals(reviewedRisks.get(operation));
     }
     void reviewed(StudioActivity a,Project p,String operation){

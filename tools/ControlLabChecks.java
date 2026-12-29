@@ -35,12 +35,49 @@ public final class ControlLabChecks {
         System.out.println("PASS "+mode+" "+catalog.size()+" -> "+count+" definitions, "+full+" -> "+compact+" bytes");
     }
     public static void main(String[] args)throws Exception{
+        check(BrowserIntent.demo("网页自测。")&&!BrowserIntent.demo("网页自测，然后新建工程"),"mixed workspace");
+        var intent=new TaskRequest("删除存档「Foo Bar」，移除源码库 earcut。");
+        check(intent.namedRemoval("delete_saved","Foo Bar")&&!intent.namedRemoval("delete_saved","Foo")&&
+            intent.namedRemoval("library_remove","earcut"),"exact targets");
+        for(String s:List.of("不要删除存档 Foo","删除存档 Foo Bar","删除存档 Foo.txt","如何删除存档 Foo","打开 Foo，再删除存档 Bar")){
+            intent.replace(s);check(!intent.namedRemoval("delete_saved","Foo"),"ambiguous "+s);
+        }
+        intent.replace("删除书签 #13，开启自动朗读，运行次数为 30 次");
+        check(intent.browser("browser_bookmarks","remove",13,0)&&!intent.browser("browser_bookmarks","remove",1,0)&&
+            intent.speech("autoplay_on")&&!intent.speech("autoplay_off")&&intent.limit("runs",30)&&!intent.limit("runs",3)&&
+            !intent.build("run"),"bounded request");
+        for(String text:List.of("查看已保存的工程","查看未保存修改","不要保存","怎么保存","编译运行，保留草稿"))
+            check(!new TaskRequest(text).save(),"draft stays pending "+text);
+        check(new TaskRequest("新建并保存工程，不要删除存档 A").save(),"explicit save");
+        intent.replace("浏览器打开 example.org，加入书签，开启声音再静音");
+        check(intent.bookmarks()&&intent.unmute(),"domain is not an instruction");
+        intent.replace("");
+        check(!intent.browser("browser_bookmarks","remove",13,0)&&!intent.limit("runs",30),"switch");
+        for(String query:List.of("C","Vulkan ".repeat(90)+"compute"))StudioActionSchema.parse(Protocol.obj("query",query).toString(),"web_search");
+        for(String name:List.of("task_limit","conversation","library_remove","export_check","order","approval","authorize"))
+            check(!StudioActionSchema.available(name,true),"no remote authority "+name);
+        for(String name:List.of("settings","output_stat","library_list","select_range","apk_status"))
+            check(StudioActionSchema.available(name,true),"remote action "+name);
         verifyMenu("normal",StudioActionSchema.builtIn(),19);
         verifyMenu("pages",StudioActionSchema.labTools(false,true,false,null),20);
-        verifyMenu("focused",StudioActionSchema.labTools(true,true,false,null),10);
+        verifyMenu("focused",StudioActionSchema.labTools(true,true,false,null),12);
         verifyMenu("adb",StudioActionSchema.labTools(false,false,true,List.of("one","two")),20);
         var pages=new ToolMenu(StudioActionSchema.labTools(false,true,false,null));
         check(pages.group("browser")&&!pages.group("device"),"browser scope");
+        var manifest=Protocol.obj("manifest","{}");
+        check(StudioActionSchema.parse(manifest.toString(),"library_import").getString("manifest").equals("{}")
+            &&!StudioActionSchema.available("library_import",true),"library manifest is a built-in input");
+        StudioActionSchema.parse(Protocol.obj("name","earcut").toString(),"library_import");
+        reject(()->StudioActionSchema.parse(Protocol.obj("manifest"," ").toString(),"library_import"));
+        reject(()->StudioActionSchema.parse(Protocol.obj("name","earcut","manifest","{}").toString(),"library_import"));
+        reject(()->StudioActionSchema.parse(Protocol.obj("manifest","x".repeat(32769)).toString(),"library_import"));
+        reject(()->StudioActionSchema.parse(Protocol.obj("name","earcut","auto",true).toString(),"library_import"));
+        var network=pages.describe("network").getJSONObject("actions");
+        check(network.getJSONObject("browser").length()==11&&network.has("web_search")&&network.has("web_fetch")&&
+            network.getJSONObject("workspace").has("library_import")&&!network.has("terminal")&&
+            !pages.advertised("network")&&!pages.advertised("exa"),"one scoped network index");
+        check(!new ToolMenu(StudioActionSchema.builtIn()).describe("network").getJSONObject("actions").has("browser"),
+            "network index respects vision");
         reject(()->pages.resolve("browser",Protocol.obj("op","device_view")));
         check(pages.describe("device_view").has("error"),"device discovery");
         var adb=new ToolMenu(StudioActionSchema.labTools(false,false,true,List.of("one","two")));
@@ -65,7 +102,7 @@ public final class ControlLabChecks {
         var pageGuide=StudioActionSchema.guide(StudioActionSchema.labTools(true,true,false,null));
         check(pageGuide.contains("browser_open(")&&pageGuide.contains("browser_click(")&&
             !pageGuide.contains("device_tap(")&&!pageGuide.contains("git_add("),"runtime guide");
-        check(pageOnly.size()==10&&pageOnly.containsAll(List.of("browser_open","browser_navigate","browser_view","browser_click",
+        check(pageOnly.size()==12&&pageOnly.containsAll(List.of("browser_bookmarks","browser_reload","browser_open","browser_navigate","browser_view","browser_click",
             "browser_type","browser_scroll","browser_key","browser_window","browser_tabs","ask_user")),"page atoms");
         check(all.containsAll(pageOnly)&&all.containsAll(List.of("terminal_command","terminal_ls","terminal_pwd","terminal_cd",
             "terminal_save","git_changes","git_commit","run"))&&!all.contains("device_view"),"ordinary Agent registry");
@@ -74,6 +111,33 @@ public final class ControlLabChecks {
         check(StudioActionSchema.names(true).containsAll(List.of("terminal_command","terminal_ls","terminal_pwd","terminal_cd",
             "terminal_save","git_changes")),"MCP project tools");
         check(!StudioActionSchema.inScope("browser_open",true,null),"no implicit entry");
+        for(String target:List.of("status","small","show","strip","hide","fullscreen","back","forward","desktop","mobile","clear","close","mute","unmute"))
+            StudioActionSchema.parse("{\"target\":\""+target+"\"}","browser_window");
+        StudioActionSchema.parse("{\"target\":\"new\"}","browser_tabs");
+        StudioActionSchema.parse("{\"target\":\"move\",\"x\":12,\"y\":640}","browser_window");
+        reject(()->StudioActionSchema.parse("{\"target\":\"move\"}","browser_window"));
+        reject(()->StudioActionSchema.parse("{\"target\":\"approve\"}","browser_window"));
+        reject(()->StudioActionSchema.parse("{\"target\":\"new\",\"tab\":1}","browser_tabs"));
+        String right="{\"deviceFrame\":\"1234abcd\",\"x\":100,\"y\":100,\"target\":\"right\"}";
+        StudioActionSchema.parse(right,"device_tap",StudioActionSchema.WEB_SLOT);
+        String control="{\"deviceFrame\":\"1234abcd\",\"ref\":1}";
+        StudioActionSchema.parse(control,"device_tap",StudioActionSchema.WEB_SLOT);
+        StudioActionSchema.parse(control.replace("}",",\"text\":\"猫咪\"}"),"device_text",StudioActionSchema.WEB_SLOT);
+        reject(()->StudioActionSchema.parse(control,"device_tap",List.of("one")));
+        reject(()->StudioActionSchema.parse(control.replace("}",",\"x\":1,\"y\":1}"),"device_tap",StudioActionSchema.WEB_SLOT));
+        StudioActionSchema.parse("{\"target\":\"close_all\"}","browser_tabs");
+        StudioActionSchema.parse("{\"target\":\"add\"}","browser_bookmarks");
+        StudioActionSchema.parse("{\"target\":\"open\",\"bookmark\":2}","browser_bookmarks");
+        reject(()->StudioActionSchema.parse("{\"target\":\"remove\"}","browser_bookmarks"));
+        reject(()->StudioActionSchema.parse("{\"target\":\"add\",\"bookmark\":1}","browser_bookmarks"));
+        reject(()->StudioActionSchema.parse(right,"device_tap",List.of("primary")));
+        StudioActionSchema.parse("{}","browser_reload");
+        reject(()->StudioActionSchema.parse("{\"url\":\"https://example.org/\"}","browser_reload"));
+        StudioActionSchema.parse("{\"target\":\"current\"}","browser_open");
+        StudioActionSchema.parse("{\"url\":\"https://www.bilibili.com/\",\"layout\":\"desktop\"}","browser_open");
+        reject(()->StudioActionSchema.parse("{\"target\":\"current\",\"layout\":\"desktop\"}","browser_open"));
+        reject(()->StudioActionSchema.parse("{\"url\":\"https://example.org/\",\"layout\":\"other\"}","browser_open"));
+        reject(()->StudioActionSchema.parse("{\"target\":\"current\",\"url\":\"https://example.org/\"}","browser_open"));
         reject(()->StudioActionSchema.parse("{\"target\":\"switch\"}","browser_tabs"));
         reject(()->StudioActionSchema.parse("{\"target\":\"close\",\"tab\":0}","browser_tabs"));
         reject(()->StudioActionSchema.parse("{\"text\":\"pwd\",\"action\":\"run\"}","terminal_command"));
@@ -87,6 +151,9 @@ public final class ControlLabChecks {
         check(StudioActionSchema.builtIn(false).stream().anyMatch(i->i.name().equals("web_search")),"normal search unaffected");
         String chinese="{\"deviceFrame\":\"abc12345\",\"text\":\"你好 World\"}";
         StudioActionSchema.parse(chinese,"device_text",web);
+        var longInput=chinese.replace("你好 World","“やあ” Vulkan ".repeat(20));
+        StudioActionSchema.parse(longInput,"device_text",web);
+        reject(()->StudioActionSchema.parse(longInput,"device_text",List.of("primary")));
         reject(()->StudioActionSchema.parse(chinese,"device_text",List.of("primary")));
         reject(()->StudioActionSchema.parse(chinese.replace("你好 World","密码"),"device_text",web));
         reject(()->StudioActionSchema.parse("{\"target\":\"primary\"}","device_view",web));

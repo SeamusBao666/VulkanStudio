@@ -5,7 +5,7 @@ import java.util.EnumMap;
 
 /** Local preferences, snapshotted per task or external caller. Zero means no limit. */
 final class AgentLimits {
-    static final String GUIDE="任务预算不授予权限。taskBudget 上限为 0 表示未设上限。仅按用户明确要求可在「AI → 通用设置」调整运行次数和时长，保存后对下次任务或新授权生效。不能修改审批或授权。";
+    static final String GUIDE="任务预算不授予权限。taskBudget 上限为 0 表示未设上限。仅按用户明确要求可在任务上限设置中调整运行次数和时长，保存后对下次任务或新授权生效。不能修改审批或授权。";
     enum Option {
         RUNS(R.string.ui_build_and_run,R.string.ui_times,3,5,8,10,20),
         MINUTES(R.string.ui_task_duration,R.string.ui_min,5,15,20,30,60),

@@ -34,6 +34,17 @@ final class LocalClang {
     private final Context context;
     private final Path work, sources, headers;
     private int commandIndex;
+    private final Map<String,List<SharedLibraries.Input>> dependencies=new LinkedHashMap<>();
+    List<File> linked(File program,String abi)throws IOException{
+        return SharedLibraries.used(program,dependencies.getOrDefault(abi,List.of()));
+    }
+    private boolean librariesMatch(String abi)throws Exception{
+        for(var lib:dependencies.get(abi)){
+            Path staged=sourcePath(lib.path());
+            if(!Files.isRegularFile(staged,LinkOption.NOFOLLOW_LINKS)||!lib.sha().equals(sha256(staged)))return false;
+        }
+        return true;
+    }
     private volatile boolean cancelled;
     private volatile Process active;
     private boolean force;
@@ -99,7 +110,10 @@ final class LocalClang {
             compiledUnits=reusedUnits=0;
             String environment=BuildCache.environment(context);
             var caches=new LinkedHashMap<String,BuildCache>();
+            dependencies.clear();
             for(String abi:runtimes.keySet()){
+                dependencies.put(abi,SharedLibraries.resolve(project,abi));
+                for(var item:dependencies.get(abi))log.accept(abi+" · "+item.elf().name()+" · SHA-256 "+item.sha()+"\n");
                 if(!abi.equals("arm64-v8a")&&!abi.equals("x86_64"))throw new IOException("ABI: "+abi);
                 caches.put(abi,new BuildCache(context,environment,project.name,abi,force,this::check));
             }
@@ -109,7 +123,7 @@ final class LocalClang {
             Path pack=work.resolve(NativeAssets.PACK);
             if(localAbi!=null){
                 var cache=caches.get(localAbi);
-                if(cache.localHit(work,revision)){
+                if(cache.localHit(work,revision)&&librariesMatch(localAbi)){
                     check();
                     Path elf=work.resolve("libstudio_user.so");
                     reused=true;
@@ -138,6 +152,13 @@ final class LocalClang {
                 hashes.put(file,ProjectStorage.textHash(entry.getValue()));
                 Files.write(sourcePath(file), entry.getValue().getBytes(UTF_8), StandardOpenOption.CREATE_NEW);
                 if (Project.translationUnit(file)) units.add(file);
+            }
+            for(String abi:runtimes.keySet())for(var input:dependencies.get(abi)){
+                check();
+                try(var stream=ProjectStorage.open(project.files.get(input.path()))){
+                    Files.copy(stream,sourcePath(input.path()));
+                }
+                if(!input.sha().equals(sha256(sourcePath(input.path()))))throw new IOException("hash_mismatch · "+input.path());
             }
             if (units.isEmpty()) throw new IOException("工程需要 C++ 源文件");
             for(String header:List.of("studio_input.hpp","studio_window.hpp","studio_mapped.hpp")){
@@ -250,6 +271,7 @@ final class LocalClang {
             link.add("--wrap=" + name);
         // Add each optional dependency only when the project uses its API.
         Collections.addAll(link, "-L" + runtime.getAbsolutePath(), "--as-needed");
+        for(var input:dependencies.get(abi))link.add(sourcePath(input.path()).toString());
         if (Files.isRegularFile(sdk.resolve("include/SpatialPackLoader.h"))) link.add("-lspatial_pack_loader");
         Collections.addAll(link, "-ltinygltf", "-lopenxr_loader", "-laaudio", "-lcamera2ndk", "-ljnigraphics", "-lmediandk", "--no-as-needed");
         Collections.addAll(link, "-lvulkan", "-landroid", "-llog", "-lnativewindow",

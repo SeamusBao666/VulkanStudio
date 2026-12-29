@@ -454,7 +454,9 @@ final class ConversationChecks {
             send("quota after edit");
             await("waiting for quota response",()->posts.size()==15&&posts.get(14).hold);
             test.runOnMainSync(()->{
-                check(((TextView)field("usage")).isShown()&&((TextView)field("usage")).isEnabled(),"usage while running");
+                var labels=new ArrayList<android.view.View>();
+                ((android.view.View)field("entry")).findViewsWithText(labels,a.getString(R.string.ui_usage),android.view.View.FIND_VIEWS_WITH_TEXT);
+                check(labels.isEmpty(),"usage hidden while running");
                 check(a.operator.add("补充说明"),"quota supplement");
             });
             posts.get(14).gate.countDown();

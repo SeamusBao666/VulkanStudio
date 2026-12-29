@@ -498,7 +498,7 @@ Java_dev_vklab_lab_XrRunActivity_visit(JNIEnv* env, jobject activity) {
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_dev_vklab_lab_NativeRunService_runLibrary(JNIEnv* env, jobject service, jint fd, jint assets, jobject surface,
+Java_dev_vklab_lab_NativeRunService_runLibrary(JNIEnv* env, jobject service, jint fd, jintArray libraries, jint assets, jobject surface,
                                                jint outPipe, jint errPipe, jbyteArray input, jboolean eventsOnly,
                                                jclass spatialActivity) {
     // The service is single use. Provide EOF immediately after the supplied input.
@@ -535,6 +535,24 @@ Java_dev_vklab_lab_NativeRunService_runLibrary(JNIEnv* env, jobject service, jin
     info.flags = ANDROID_DLEXT_USE_LIBRARY_FD;
     info.library_fd = program.fd;
     try {
+        // Dependencies arrive in topological order. Bionic matches their DT_SONAME
+        // when the program loads. No search path, shell or editor-process dlopen.
+        const jsize count = libraries ? env->GetArrayLength(libraries) : 0;
+        if (count > 32) return fail(env, "Too many shared libraries");
+        for (jsize i = 0; i < count; ++i) {
+            jint source;
+            env->GetIntArrayRegion(libraries, i, 1, &source);
+            if (env->ExceptionCheck()) return 126;
+            Program module;
+            if (const char* issue = module.snapshot(source)) return fail(env, issue);
+            if (const char* issue = validate(module.fd)) return fail(env, issue);
+            android_dlextinfo dep{};
+            dep.flags = ANDROID_DLEXT_USE_LIBRARY_FD;
+            dep.library_fd = module.fd;
+            char name[48];
+            snprintf(name, sizeof name, "libstudio_dependency_%d.so", i);
+            if (!android_dlopen_ext(name, RTLD_NOW | RTLD_LOCAL, &dep)) return fail(env, dlerror());
+        }
         // The name identifies this module. No path is supplied by the user.
         void* handle = android_dlopen_ext("libstudio_user.so", RTLD_NOW | RTLD_LOCAL, &info);
         if (!handle) return fail(env, dlerror());

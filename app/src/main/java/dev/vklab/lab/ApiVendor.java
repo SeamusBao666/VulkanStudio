@@ -22,6 +22,14 @@ enum ApiVendor {
     ApiVendor(String title,String host,String... ids){
         this.title=title;this.host=host;this.ids=List.of(ids);
     }
+    String keyPage(){
+        return switch(this){
+            case OPENAI -> "https://platform.openai.com/api-keys";
+            case CLAUDE -> "https://platform.claude.com/settings/keys";
+            case GEMINI -> "https://aistudio.google.com/apikey";
+            case DEEPSEEK -> "https://platform.deepseek.com/api_keys";
+        };
+    }
     boolean ready(){return key!=null;}
     String profile(){return profile;}
     String credential()throws IOException{
@@ -31,12 +39,15 @@ enum ApiVendor {
     }
     synchronized void configure(String value)throws IOException{
         if(value==null){key=null;profile="";catalog=null;return;}
-        if(!value.matches("[!-~]{12,512}"))throw new IOException("请输入完整的 API Key，不含空格或换行");
-        try{ChatGptAuth.protectProcess();}
-        catch(LinkageError|IOException e){throw new IOException("本机无法保护密钥，未启用");}
+        validate(value);
         if(!value.equals(key))catalog=null;
         profile=Protocol.hash(name()+"\n"+value);
         key=value;
+    }
+    static void validate(String value)throws IOException{
+        if(!value.matches("[!-~]{12,512}"))throw new IOException("请输入完整的 API Key，不含空格或换行");
+        try{ChatGptAuth.protectProcess();}
+        catch(LinkageError|IOException e){throw new IOException("本机无法保护密钥，未启用");}
     }
     synchronized void install(String owner,ApiCatalog next)throws IOException{
         if(!ready()||!profile.equals(owner))throw new IOException("账号已切换，请重新查询模型");

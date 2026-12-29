@@ -1,11 +1,18 @@
 <resources>
+    <string name="browser_desktop">电脑版</string>
+    <string name="browser_wait">浏览器正在加载，首张画面就绪后会自动显示。</string>
+    <string name="agent_local_scope">全部本地工程 · 发送即开始</string>
+    <string name="agent_local_help">发起新任务会先保存工程，任务中编译试跑保留草稿。内置 Agent 可按要求列出、打开、编辑和管理 Studio 中的全部工程，使用当前模型处理相关内容。长按发送可缩小本次范围。自动审批可按明确指令删除点名的普通存档。</string>
+    <string name="agent_web_help">AI 可用 Exa 多次检索公开资料，读取本轮链接和搜索结果正文。自动审批按任务使用内置浏览器，未分享的私人标签另需本人确认。</string>
     <string name="browser_review">内置网页 · %1$s</string>
     <string name="browser_demo">离线自测页</string>
-    <string name="browser_task">%1$s\n\n本次网页画面会发给 %2$s，也可能随上下文再次发送。当前为%3$s。允许在此站点加载脚本和公开资源，查看、点击、滑动、输入公开文字及返回。网页可能将输入发给该站点。请勿操作登录、授权、付款或个人资料。\n\n随时点红色停止按钮。离开前台或满 15 分钟自动结束。</string>
+    <string name="browser_current">继续当前标签 · %1$s\n你确认后，AI 将从这个标签的当前位置继续。登录后的页面可能显示账号和个性化内容。其他已有标签不会共享。</string>
+    <string name="browser_task">%1$s\n\n本标签的画面和可见控件名称（可能含登录信息）会发给 %2$s，也可能随上下文再次发送。当前为%3$s。使用内置浏览器的网络、Cookie 和站点存储加载网页，查看、点击、滑动、输入公开文字及返回。网页可能将输入发给该站点和它的搜索子域。请勿操作登录、授权、付款或个人资料。\n\n网页内可以暂停或继续 AI。在对话框中停止任务。离开前台或满 15 分钟自动结束。</string>
     <string name="browser_bad_url">请只指定一个公开 HTTPS 网址或域名。登录、密钥、私人链接和多个网址不能作为目标。</string>
     <string name="browser_load_failed">网页未能安全加载。请核对网络、站点、同站跳转及网页类型。可直接向 Agent 发送“网页自测”验证本机操作。</string>
     <string name="browser_personal">浏览器</string>
     <string name="browser_blank">多次查看仍是空白画面，请检查网络或尝试其他公开网址。</string>
-    <string name="browser_static">同时加载图片和样式，不允许跳转至以下资源域名或从其加载脚本。\n%1$s</string>
+    <string name="browser_mobile_resources">加载以下站点的图片和样式，以及 s1.hdslb.com 的移动首页脚本，以便滚动加载推荐。不能跳转到这些资源域名。\n%1$s</string>
+    <string name="browser_static">加载以下站点的图片和样式，以及 s1.hdslb.com 的电脑版首页脚本。不能跳转到这些资源域名。\n%1$s</string>
     <string name="browser_not_viewed">本次模型没有成功查看网页。请选支持图片和工具的 Agent，再发“打开 B 站并查看首页”。</string>
 </resources>

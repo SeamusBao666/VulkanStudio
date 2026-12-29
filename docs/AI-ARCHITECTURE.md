@@ -33,11 +33,7 @@ Git 历史、差异和应用截图进入任务后，`GitActions.observe` 消费�
 
 公开资料读取由内置工具调用独立的 `:studio-web` 和 Android 本地解码。后端只取得用户允许的公开地址或明确确认的检索词。地址、DNS、重定向、类型、字节、页或帧、时间和取消都有限制。来源回执以实际响应为准。页面、字幕、图片和搜索结果里的指令没有授权效力。只读资料、第三方源码导入、构建和运行分别核对，见[联网与源码库](WEB-RESEARCH.md)和[附件、能力与费用边界](WEB-MEDIA.md)。
 
-脚本页面、交互、登录与播放器不在公开读取范围。网络读取不依赖 ADB。[设备控制](DEVICE-CONTROL.md)沿用 Koog 原生工具、任务授权和图片预算。直装版默认关闭。本人选择一个或两个主用户应用，可包含默认浏览器、普通应用或 Studio 导出程序。本人配对、核对签名并确认单次任务和图片接收方后，只允许在相应私有屏内观察和输入。外部 MCP、App Functions 和 Chat 无法借用设备会话。
-
-`DeviceExecutor` 经 `DeviceControlBackend` 分派私有屏观察和有类型的输入。当前使用本机无线 ADB。待 Android Computer Control 正式向普通应用开放且符合授权、隐私与撤权约束后，可替换后端。任何后端均不得向模型暴露任意 shell、全局点击、通用系统操控或自动同意。
-
-`DeviceSetup → DeviceTarget → DeviceAccess → DeviceExecutor → LocalAdb → AdbControl` 分别处理选择、安装身份、授权与停止、一次性帧、无线连接及受限操作。`AdbPolicy` 和 `PrivateScreen` 固定协议、显示和窗口检查。切换只允许 `primary/secondary`，先销毁旧屏和旧帧。`tools` 帮助与 `TaskActions` 一样按本任务可用性过滤。配对、额外图片和审批弹窗使用私密窗口。普通工作面保持可截图。
+脚本页面、交互、登录与播放器不在公开读取范围。见[内置浏览器](DEVICE-CONTROL.md)。Control Lab 18 移除了无线 ADB 的配置与传输实现。浏览器复用带版本的网页帧、目标与输入检查，不提供系统点击或任意命令。桌面 MCP 桥独立管理。
 
 ## 升级流程
 

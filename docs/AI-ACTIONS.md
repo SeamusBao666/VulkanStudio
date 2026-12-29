@@ -2,7 +2,7 @@
 
 由 `tools/test_agent.py` 从内置原生工具、外部 MCP 的统一描述和 Android 静态索引生成。业务流程、手动分享导入、本人确认与测试范围见 [四入口验收](AI-COVERAGE.md)。
 
-内置 101 项，外部 84 项。平台 39 个函数映射到 43 种动作。手动导入仅交换文件或文本，不接受在线动作。
+内置常规任务 106 项，外部 88 项。另有 11 个按视觉任务提供的浏览器动作，见[内置网页](DEVICE-CONTROL.md)。已停用的无线 ADB 不计入。平台 39 个函数映射到 43 种动作。手动导入仅交换文件或文本，不接受在线动作。
 
 参数名带 `?` 表示可选，省略通用的可选 `message`。“无参数”表示不需要额外字段，“—”表示该入口未声明此语义操作。若外部与内置同名但枚举不同，外部以 `inspect(schema)` 为准。常用工具直调，分类入口用 `op` 指定下表的动作名。内置 `tools(name)` 和外部 `inspect(actions)` 可查入口。外部兼容 `operate` 和旧名，`runtime(op="stop")` 只停运行或构建，独立的 `stop` 可中断任务。App Functions 的 `ui` 按该行的动作名填写 `action`。实际可用性仍须检查授权、工作区、设备、请求状态和参数。
 
@@ -14,17 +14,14 @@
 | `build` | 仅编译 | `?rebuild` | `?rebuild` | `build` `?rebuild` | 独占 |
 | `capabilities` | 查询设备 | `?offset ?target` | `?offset ?target` | — | 独占 |
 | `clear` | 清空日志 | 无参数 | 无参数 | — | 独占 |
+| `conversation` | 当前会话与朗读 | `target` | — | — | 独占 |
 | `delete_saved` | 删除存档 | `name` | — | — | 独占 |
-| `device_key` | 应用内导航 | `deviceFrame target` | — | — | 独占 |
-| `device_swipe` | 滑动指定应用 | `deviceFrame durationMs endX endY x y` | — | — | 独占 |
-| `device_tap` | 点击指定应用 | `deviceFrame x y` | — | — | 独占 |
-| `device_text` | 输入指定应用 | `deviceFrame text` | — | — | 独占 |
-| `device_view` | 查看指定应用 | `?target` | — | — | 独占 |
 | `diff` | 检查修改 | `?offset ?path` | `?offset ?path` | — | 只读串行 |
 | `discard` | 丢弃草稿 | 无参数 | — | — | 独占 |
 | `done` | 提交结果 | `message` | `message` | — | 独占 |
 | `edit` | 替换 | `old path text ?capture ?then` | `old path text` | `edit` `old path text` | 独占 |
 | `execution_status` | 构建与运行结果 | 无参数 | 无参数 | `status` 无参数 | 只读串行 |
+| `export_check` | 验证导出工程 | `format` | — | — | 独占 |
 | `find` | 查找 | `text ?offset ?path` | `text ?offset ?path` | — | 只读串行 |
 | `fps` | 调整帧率 | `value` | `value` | — | 独占 |
 | `frame` | 查看视口 | 无参数 | — | — | 只读串行 |
@@ -45,7 +42,9 @@
 | `help` | 查看开发规范 | 无参数 | 无参数 | — | 只读串行 |
 | `image` | 查看图片 | `path` | `path` | — | 只读串行 |
 | `input` | 查看输入 | 无参数 | — | — | 只读串行 |
-| `library_import` | 导入源码库 | `?name` | — | — | 独占 |
+| `library_import` | 导入第三方库 | `?manifest ?name` | — | — | 独占 |
+| `library_list` | 检查第三方库 | `?offset` | `?offset` | — | 只读串行 |
+| `library_remove` | 移除第三方库 | `name` | — | — | 独占 |
 | `list` | 列出文件 | `?offset` | `?offset` | `listFiles` `?offset` | 只读串行 |
 | `log` | 查看输出 | `?limit ?offset` | `?limit ?offset` | `diagnostics` `?offset` | 只读串行 |
 | `mkdir` | 创建目录 | `path` | `path` | — | 独占 |
@@ -53,8 +52,10 @@
 | `new` | 新建 | `name` | `name` | — | 独占 |
 | `open` | 打开存档 | `name` | `name` | — | 独占 |
 | `open_git` | 打开 Git | 无参数 | 无参数 | `openGit` 无参数 | 独占 |
+| `order` | 查询或调整顺序 | `target ?name ?offset ?to` | — | — | 独占 |
 | `output_image` | 查看本次输出图片 | `path runId` | `path runId` | — | 独占 |
 | `output_list` | 列出本次输出 | `runId ?offset ?path` | `runId ?offset ?path` | — | 独占 |
+| `output_stat` | 验证本次输出文件 | `path runId` | `path runId` | — | 独占 |
 | `overwrite` | 更新存档 | 无参数 | — | — | 独占 |
 | `pause` | 暂停 | 无参数 | 无参数 | — | 独占 |
 | `play` | 启动 | `?rebuild` | `?rebuild` | — | 独占 |
@@ -63,6 +64,7 @@
 | `recall` | 查找历史 | `?offset ?text` | — | — | 只读串行 |
 | `redo` | 重做 | 无参数 | — | — | 独占 |
 | `remove` | 移除草稿文件 | `path` | `path` | — | 独占 |
+| `rename_project` | 重命名工程 | `name to` | — | — | 独占 |
 | `restore` | 恢复工程 | 无参数 | — | — | 独占 |
 | `resume` | 继续 | 无参数 | 无参数 | — | 独占 |
 | `run` | 编译试跑 | `?capture ?durationMs ?endX ?endX2 ?endY ?endY2 ?keep ?rebuild ?waitMs ?x ?x2 ?y ?y2` | `?rebuild` | `run` `?rebuild` | 独占 |
@@ -73,7 +75,9 @@
 | `sdk_read` | 读取 SDK 头文件 | `path ?limit ?line ?offset` | `path ?limit ?line ?offset` | — | 只读并发 ×2 |
 | `sdk_search` | 搜索 SDK 声明 | `text ?offset ?path` | `text ?offset ?path` | — | 只读并发 ×2 |
 | `select` | 定位 | `path ?line` | `path ?line` | — | 独占 |
+| `select_range` | 选中代码 | `end path start` | `end path start` | — | 独占 |
 | `selection` | 读取选区 | 无参数 | 无参数 | — | 只读串行 |
+| `settings` | 应用语言和任务设置 | `target` | `target` | — | 独占 |
 | `skill_list` | 查询 Skill | `?offset` | `?offset` | `listSkills` `?offset` | 独占 |
 | `skill_read` | 读取 Skill | `name ?offset ?path` | `name ?offset ?path` | `readSkill` `name ?offset ?path` | 独占 |
 | `stat` | 查看文件信息 | `path` | `path` | — | 只读串行 |
@@ -82,6 +86,7 @@
 | `stop` | 停止 | 无参数 | 无参数 | — | 独占 |
 | `tag` | 管理标签 | `target ?name ?sample ?text ?to` | `target ?name ?sample ?text` | — | 独占 |
 | `tap` | 预览交互 | `x y ?durationMs ?endX ?endX2 ?endY ?endY2 ?x2 ?y2` | `x y ?durationMs ?endX ?endX2 ?endY ?endY2 ?x2 ?y2` | `tap` `x y ?durationMs ?endX ?endX2 ?endY ?endY2 ?x2 ?y2` | 独占 |
+| `task_limit` | 设置后续任务预算 | `target value` | — | — | 独占 |
 | `terminal_cd` | 进入工程目录 | `?path` | `?path` | `terminalCd` `?path` | 独占 |
 | `terminal_command` | 执行工程命令 | `text ?offset ?revision` | `text ?offset ?revision` | — | 独占 |
 | `terminal_diff` | 比较两个工程文件 | `path to ?offset` | `path to ?offset` | `terminalDiff` `path to ?offset` | 只读串行 |
@@ -100,7 +105,7 @@
 | `tree` | 整理文件树 | `target` | `target` | — | 独占 |
 | `ui_click` | 点击 | `target` | `target` | `ui` `target` | 独占 |
 | `ui_input` | 填写 | `target text` | `target text` | `ui` `target text` | 独占 |
-| `ui_list` | 查看界面 | 无参数 | 无参数 | `ui` 无参数 | 独占 |
+| `ui_list` | 查看界面 | `?offset` | `?offset` | `ui` `?offset` | 独占 |
 | `ui_long` | 长按 | `target` | `target` | `ui` `target` | 独占 |
 | `ui_scroll` | 滚动 | `target value` | `target value` | `ui` `target value` | 独占 |
 | `undo` | 撤销 | 无参数 | — | — | 独占 |

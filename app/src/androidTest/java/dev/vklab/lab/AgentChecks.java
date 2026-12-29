@@ -177,7 +177,7 @@ final class AgentChecks {
         check(start<=firstPost&&firstPost<=lastPost&&lastPost-start<=idle,"unmatched provider clock");
         long payloadBytes=posts.stream().mapToLong(post->post.sent.size()).sum();
         draft(CHANGED);
-        check(Project.load(ctx,Project.key(project))==null,"draft was silently saved");
+        check(SOURCE.equals(Project.load(ctx,Project.key(project)).source()),"draft overwrote task start");
         var totals=modelTask.totals();
         int n=plan.size();
         check(totals.tools()==6&&totals.posts()==n&&totals.reports()==n,"accounting");
@@ -371,7 +371,7 @@ final class AgentChecks {
         check(result.has("compileMs")&&result.optInt("exitCode",-1)==17&&
             request(3).toString().contains("exitCode"),"missing actual build or run result");
         var saved=Project.load(ctx,Project.key(project));
-        check(saved!=null&&CHANGED.equals(saved.source()),"run did not save");
+        check(saved!=null&&SOURCE.equals(saved.source()),"run overwrote task start");
         test.uiScreen("koog-run");
         report("PASS · approved local C++ build and run, exit 17, compileMs="+result.getLong("compileMs"));
     }

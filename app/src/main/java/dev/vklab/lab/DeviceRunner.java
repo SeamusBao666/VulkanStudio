@@ -601,6 +601,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                     ui.note(text, text.contains("error:") ? RED : MUTED,"C");
                 }));
                 var entries=ElfEntry.read(elf);
+                dependencies=compiler.linked(elf,LocalClang.targetAbi());
                 main.post(() -> {
                     if (current != this) return;
                     if(compileOnly){
@@ -683,6 +684,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                 finish(126,host.getString(R.string.ui_cannot_start_process)+"\n"+e);
             }
         }
+        private java.util.List<File> dependencies=java.util.List.of();
         @Override public void onServiceConnected(ComponentName name, IBinder binder) {
             if (current != this || sent) return;
             sent = true;
@@ -711,7 +713,14 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                     m.getData().putIntArray("viewport",viewport.packet(generation));
                     m.getData().putParcelable("surface",buffer);
                 }
-                runner.send(m);
+                var libraries=new java.util.ArrayList<ParcelFileDescriptor>();
+                try{
+                    for(var file:dependencies)libraries.add(ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY));
+                    if(!libraries.isEmpty())m.getData().putParcelableArrayList("libraries",libraries);
+                    runner.send(m);
+                }finally{
+                    for(var fd:libraries)try{fd.close();}catch(java.io.IOException ignored){}
+                }
             } catch (Exception e) { finish(126, e.toString()); }
         }
         void notifyVrWindow(){

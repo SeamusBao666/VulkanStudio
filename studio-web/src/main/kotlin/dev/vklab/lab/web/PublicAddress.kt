@@ -14,9 +14,9 @@ object PublicAddress {
     private val reserved = setOf("local", "localdomain", "localhost", "internal", "intranet",
         "home", "lan", "corp", "arpa", "onion", "test", "invalid", "example", "alt")
     private val unsafe = Regex("""[\p{Cc}\p{Cf}\s\\]|%(?:0[0-9a-f]|1[0-9a-f]|7f|5c)""", RegexOption.IGNORE_CASE)
-    private val secret = Regex("""(?i)(?:api[_.-]?key|access[_.-]?key|password|passwd|secret|credential|signature|token|session|bearer|authorization|auth=|gh[pousr]_|github_pat_|sk-[a-z0-9_-]{12}|AKIA[A-Z0-9]{16}|[\w+/-]{12,}\.[\w+/-]{12,}\.[\w+/-]{12,})""")
+    private val secret = Regex("""(?i)(?:api[_.-]?key|access[_.-]?key|password|passwd|secret|credential|signature|token|session|bearer|authorization|auth=|gh[pousr]_|github_pat_|sk-[a-z0-9_-]{12}|AKIA[A-Z0-9]{16}|(?<![\w+/-])[\w+/-]{12,}\.[\w+/-]{12,}\.[\w+/-]{12,})""")
     private val pathKey = Regex("""(?i)(?:^|[;?&])(token|access[_-]?token|api[_-]?key|access[_-]?key|secret|key|sig|signature|j?session(?:id)?|password|auth)=""")
-    private val keyMaterial = Regex("""(?i)(?:gh[pousr]_|github_pat_|sk-[a-z0-9_-]{12}|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[\w-]{35}|[\w+-]{12,}\.[\w+-]{12,}\.[\w+-]{12,})""")
+    private val keyMaterial = Regex("""(?i)(?:gh[pousr]_|github_pat_|sk-[a-z0-9_-]{12}|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[\w-]{35}|(?<![\w+-])[\w+-]{12,}\.[\w+-]{12,}\.[\w+-]{12,})""")
     private val hidden = Regex("""[\p{Cc}\p{Cf}\\@]""")
     // Permit simple public document filters. Signed, redirected and arbitrary query strings
     // are deliberately unsupported even if the caller has granted access to a hostname.
@@ -46,14 +46,20 @@ object PublicAddress {
         return url.newBuilder().scheme("https").port(443).build()
     }
 
-    // Reject addresses, account labels and opaque identifiers both before
-    // suggesting terms and before transmitting a user-reviewed search.
+    // Referral metadata is validated independently of public search terms.
     private val searchText = Regex("""[\p{L}0-9 ._+#-]+""")
     private val address = Regex("""(?i)(?:\.\.|\.(?=\p{L})|\d+\s*\.\s*\d+\s*\.\s*\d+\s*\.|\d{7}|0x[\da-f]{6})""")
     private val identifier = Regex("""(?:[a-zA-Z0-9_-]{32}|[a-zA-Z0-9_-]{16,}\d[a-zA-Z0-9_-]{4,}|[a-z]+[A-Z][a-z]+[A-Z][a-z]+|[a-zA-Z]{7,}\d{3,})""")
     private val privateQuery = Regex("""(?i)(?:#(?:include|define)|(?:api|access)[ -]+key|account|username|private|(?:^| )(?:user|email|login|localhost|passphrase|cookie|ssh|sk|key)(?:[ ._-]|$)|账号|帐号|用户名|密码|口令|密钥|令牌|私钥|凭据|验证码|内网|私有|邮箱|手机号)""")
+    // Search is not a browser form submission. Do not impose WebView input
+    // limits, dictate vocabulary or reject SDK symbol names and quoted phrases.
+    private val sensitiveSearch = Regex("""(?i)(?:[\p{Cc}\p{Cf}@\\]|://|\b(?:javascript|intent|file|content|data):|(?:^|\s)(?:/|[a-z]:[/\\])|(?:\.\.|(?<![\w-])[\w-]+)/[\w.-]+|\b[\w-]+\.(?:internal|local|lan|corp|cpp|cxx|cc|hpp|h|kt|java|json|zip|apk|log|ini|pem|key|env)\b|\b\d+(?:\.\d+){3}\b|#\s*(include|define)|[{}]|(?:^|\s)(?:localhost|user(?:name)?|account|email|login|cookie|passphrase)\b|账号|帐号|用户名|密码|口令|密钥|令牌|私钥|凭据|验证码|内网|邮箱|手机号|(?:api|access)[ -]+key|\b\d{7,}\b|\b(?!(?:vk|xr|gl|std)[a-z_])(?=[a-z0-9_-]*\d)[a-z0-9_-]{32,})""")
     @JvmStatic fun publicQuery(input: String): Boolean =
-        input.length in 2..120 && input == input.trim() &&
+        input.isNotBlank() && !sensitiveSearch.containsMatchIn(input) &&
+            !secret.containsMatchIn(input) && !keyMaterial.containsMatchIn(input)
+
+    internal fun publicMetadata(input: String): Boolean =
+        input == input.trim() &&
             input.matches(searchText) && input.any { it.isLetter() } &&
             !address.containsMatchIn(input) && !identifier.containsMatchIn(input) &&
             !privateQuery.containsMatchIn(input) &&

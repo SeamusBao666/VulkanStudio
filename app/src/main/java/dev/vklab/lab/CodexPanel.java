@@ -92,17 +92,51 @@ final class CodexPanel {
         compose(false,false);input.setText(text);input.setSelection(input.length());
         AiRequestService.restore(a);refreshRequest();
     }
+    private final ApiKeyStorage apiKeys;
+    private boolean lockedKey(ApiVendor vendor){
+        return vendor!=null&&!vendor.ready()&&ApiKeyStorage.saved(a,vendor);
+    }
+    private void unlockKey(ApiVendor vendor){
+        if(a.controls.clicking()||!a.foreground()||busy()||vendor!=ApiVendor.selected||!lockedKey(vendor))return;
+        if(!readyForRequest(a.getString(R.string.api_unlock,vendor.title),()->unlockKey(vendor)))return;
+        String prompt=input==null?"":input.getText().toString();
+        apiKeys.update(vendor,null,true,()->a.foreground()&&!a.isDestroyed()&&!a.controls.clicking()&&
+                ApiVendor.selected==vendor&&!a.operator.active()&&!assistant.connected()&&!a.deviceActive()&&!AiRequestService.busy(),error->{
+            if(error!=null){a.hint(error);return;}
+            bind(vendor);resetAccount(prompt,true);
+            message(a.getString(R.string.ui_unlocked),MINT);
+        });
+    }
     private void apiSettings(){
         var vendor=ApiVendor.selected;
         if(vendor==null||a.controls.clicking()||!a.foreground()||busy()||a.operator.active()||AiRequestService.available())return;
         if(!readyForRequest(a.getString(R.string.ui_set_api_key),this::apiSettings))return;
         if(android.os.Build.VERSION.SDK_INT>=36)StudioFunctions.revoke();
         var box=ui.box(true,0);ui.pad(box,22,8,22,6);
-        var info=ui.label(vendor.host+" · "+(vendor.ready()?a.getString(R.string.ui_configured_for_this_process):a.getString(R.string.ui_not_configured))+
+        boolean saved=ApiKeyStorage.saved(a,vendor),locked=lockedKey(vendor);
+        var info=ui.label(vendor.host+" · "+a.getString(locked?R.string.api_locked:saved?R.string.api_saved:
+                vendor.ready()?R.string.ui_configured_for_this_process:R.string.ui_not_configured)+
             (vendor==ApiVendor.OPENAI?a.getString(R.string.ui_nopenai_api_usage_is_billed_separately):"")+
             a.getString(R.string.ui_personal_key_notice)+
             a.getString(R.string.ui_history_encryption_notice),14,MUTED,false);
         info.setSingleLine(false);info.setEllipsize(null);box.addView(info);
+        var quota=ui.action(a.getString(R.string.ui_usage)+"  ▾",MINT,"",v->{
+            if(a.controls.clicking()||!a.foreground()||vendor!=ApiVendor.selected)return;
+            manageUsage();
+        });
+        quota.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);quota.setFilterTouchesWhenObscured(true);
+        box.addView(quota,ui.params(-1,44));
+        var keyLink=ui.action(a.getString(R.string.api_key_link)+"  ↗",LILAC,"",v->{
+            if(a.controls.clicking()||!a.foreground()||a.operator.active()||assistant.connected()||
+                    busy()||vendor!=ApiVendor.selected||!v.isShown())return;
+            try{a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(vendor.keyPage()))
+                .addCategory(Intent.CATEGORY_BROWSABLE));}
+            catch(RuntimeException unavailable){a.hint(vendor.keyPage());}
+        });
+        a.controls.protect(keyLink);
+        keyLink.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+        keyLink.setFilterTouchesWhenObscured(true);
+        box.addView(keyLink,ui.params(-1,48));
         EditText secret=new EditText(a);
         secret.setHint(vendor.ready()?a.getString(R.string.ui_leave_blank_to_keep_current_key):"API Key");secret.setSingleLine();
         secret.setContentDescription(vendor.title+" API Key");
@@ -113,11 +147,18 @@ final class CodexPanel {
         secret.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         secret.setFilters(new InputFilter[]{new InputFilter.LengthFilter(513)});
         box.addView(secret,ui.params(-1,56));
+        var keep=new CheckBox(a);keep.setText(R.string.api_keep);
+        keep.setChecked(saved);keep.setFilterTouchesWhenObscured(true);keep.setSaveEnabled(false);
+        a.controls.protect(keep);box.addView(keep);
         var remember=new CheckBox(a);remember.setText(a.getString(R.string.ui_remember_chats));remember.setChecked(history.enabled());box.addView(remember);
+        if(locked){
+            secret.setVisibility(View.GONE);keep.setVisibility(View.GONE);remember.setVisibility(View.GONE);
+        }
         var scrollBox=new ScrollView(a);scrollBox.addView(box);
         var builder=new AlertDialog.Builder(a).setTitle(builtin.name()+a.getString(R.string.ui_settings)).setView(scrollBox)
             .setNegativeButton(a.getString(R.string.ui_cancel),null).setPositiveButton(a.getString(R.string.ui_done),null);
-        if(vendor.ready())builder.setNeutralButton(a.getString(R.string.ui_remove_key),null);
+        if(locked)builder.setPositiveButton(R.string.ui_unlock,null);
+        if(vendor.ready()||saved)builder.setNeutralButton(a.getString(R.string.ui_remove_key),null);
         var dialog=StudioUi.privateDialog(builder);popup=dialog;
         if(vendor==ApiVendor.OPENAI){
             var chat=ui.action(a.getString(R.string.ai_use_chatgpt),LILAC,"",v->{
@@ -136,14 +177,29 @@ final class CodexPanel {
                 button.setOnClickListener(v->{
                     if(a.controls.clicking()||!a.foreground()||a.deviceActive()||busy()||a.operator.active()||assistant.connected()
                             ||AiRequestService.available()||vendor!=ApiVendor.selected||!dialog.isShowing())return;
+                    boolean remove=id==AlertDialog.BUTTON_NEUTRAL;
+                    if(locked&&!remove){dialog.dismiss();unlockKey(vendor);return;}
                     String value=secret.getText().toString().strip();
+                    if(!remove&&value.isEmpty()&&vendor.ready()){
+                        try{value=vendor.credential();}catch(IOException unavailable){return;}
+                    }
+                    if(!remove&&!value.matches("[!-~]{12,512}")){secret.setError(a.getString(R.string.api_invalid));return;}
                     String before=vendor.profile();
-                    try{
-                        if(id==AlertDialog.BUTTON_NEUTRAL)vendor.configure(null);
-                        else if(!value.isEmpty()||!vendor.ready())vendor.configure(value);
-                    }catch(IOException e){secret.setError(e.getMessage());return;}
+                    boolean persist=!remove&&keep.isChecked();
+                    apiKeys.update(vendor,remove?null:value,persist,()->!a.controls.clicking()&&a.foreground()&&
+                            !a.deviceActive()&&!a.operator.active()&&!assistant.connected()&&!AiRequestService.available()&&
+                            vendor==ApiVendor.selected&&dialog.isShowing()&&!a.isDestroyed(),error->{
+                    if(error!=null){if(locked)a.hint(error);else secret.setError(error);return;}
+                    if(locked&&remove){
+                        dialog.dismiss();bind(vendor);if(send!=null)controls();
+                        a.hint(a.getString(R.string.ui_key_removed_from_memory));return;
+                    }
                     dialog.dismiss();
-                    if(before.equals(vendor.profile())){history.enabled(remember.isChecked());if(send!=null)controls();return;}
+                    if(before.equals(vendor.profile())){
+                        history.enabled(remember.isChecked());if(send!=null)controls();
+                        if(saved!=persist)a.hint(a.getString(persist?R.string.api_saved:R.string.ui_configured_for_this_process));
+                        return;
+                    }
                     String prompt=before.isEmpty()&&send!=null?input.getText().toString():"";
                     String oldId=vendor.name()+before;
                     promptsByAccount.remove(oldId);
@@ -159,7 +215,8 @@ final class CodexPanel {
                     // An unchecked preference for this key survives process death and key removal.
                     if(vendor.ready()&&!remember.isChecked())history.enabled(false);
                     resetAccount(prompt,before.isEmpty()&&vendor.ready());
-                    message(vendor.ready()?a.getString(R.string.ui_key_stored_in_memory_not_yet):a.getString(R.string.ui_key_removed_from_memory),MUTED);
+                    message(vendor.ready()?a.getString(persist?R.string.api_saved:R.string.ui_key_stored_in_memory_not_yet):a.getString(R.string.ui_key_removed_from_memory),MUTED);
+                    });
                 });
             }
         });
@@ -221,7 +278,9 @@ final class CodexPanel {
     private AiScreenshot screenshot;
     private boolean external,previewOnly;
     private AiExchangeDialog sharing;
-    private TextView account,usage,progress,send,cancel;
+    private TextView account,progress,send,cancel;
+    private final java.util.Map<String,String> latestUsage=new java.util.HashMap<>();
+    void recordUsage(String value){latestUsage.put(accountId(),value);}
     private LinearLayout body,footer,options;
     private ScrollView scroll;
     private EditText input;
@@ -250,10 +309,11 @@ final class CodexPanel {
         speech=new ReplySpeech(a,ui);
         auth=new ChatGptAuth(a);
         menus=new AiMenus(a,ui);
+        apiKeys=new ApiKeyStorage(a);
         bind(ApiVendor.selected);
     }
 
-    boolean busy(){return signingIn||pending!=null||historyBusy||AiRequestService.busy()||ChatGptAuth.authorizing();}
+    boolean busy(){return apiKeys.busy()||signingIn||pending!=null||historyBusy||AiRequestService.busy()||ChatGptAuth.authorizing();}
     boolean externalMode(){return external;}
     void continueProject(){
         if(busy()||AiRequestService.available()){a.hint(a.getString(R.string.ui_finish_the_built_in_ai_request));return;}
@@ -295,7 +355,10 @@ final class CodexPanel {
             approval=ui.action("",INK,"",v->chooseApproval());
             a.controls.protect(approval);
             approval.setFilterTouchesWhenObscured(true);
-            var general=ui.action(a.getString(R.string.ai_general),LILAC,"",v->menus.editLimits());
+            var general=ui.action(a.getString(R.string.ai_general),LILAC,"",v->{
+                if(BuildConfig.CONTROL_LAB)a.hint(a.getString(R.string.agent_general_placeholder));
+                else menus.editLimits();
+            });
             general.setFilterTouchesWhenObscured(true);
             routes.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
                 boolean compact=r-l<ui.dp(340);
@@ -311,18 +374,9 @@ final class CodexPanel {
             speaker=speech.toggle();
             routes.addView(speaker,ui.params(42,ui.match));
             panel.addView(routes,ui.params(ui.match,40));
-            if(BuildConfig.CONTROL_LAB){
-                var webLink=ui.action("",MINT,"",v->{});
-                panel.addView(webLink,ui.params(ui.match,42));
-                a.controls.protect(webLink);
-                a.operator.devices.pages.attach(webLink);
-            }
             access=new ScrollView(a);
             access.setVisibility(View.GONE);
             panel.addView(access,ui.weight(false,1));
-            usage=ui.action(a.getString(R.string.ui_usage),LILAC,"",v->manageUsage());
-            usage.setContentDescription(a.getString(R.string.ui_manage_usage));
-            usage.setVisibility(View.GONE);
             scroll=new ScrollView(a);
             // One listener per scroller, including after new conversations and preview replies.
             scroll.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
@@ -485,7 +539,6 @@ final class CodexPanel {
         var general=(TextView)routes.getChildAt(3);
         general.setText(routes.getWidth()<ui.dp(340)?R.string.ai_general_short:R.string.ai_general);
         general.setContentDescription(general.getText());
-        usage.setText(R.string.ui_usage);usage.setContentDescription(a.getString(R.string.ui_manage_usage));
         if(feed!=null)feed.languageChanged();
         updateTabs();
         if(send!=null)controls();
@@ -692,8 +745,6 @@ final class CodexPanel {
         status.setAutoSizeTextTypeUniformWithConfiguration(11,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         ui.pad(status,6,0,0,0);
         activity.addView(status,ui.weight(true,1));
-        if(usage.getParent() instanceof ViewGroup old)old.removeView(usage);
-        activity.addView(usage,ui.params(42,42));
         options=ui.box(false,PANEL);
         boolean logs=draft==null&&a.hasLog();
         code=option(options,draft==null?a.getString(R.string.ui_current_code):a.getString(R.string.ui_preview_code),includeCode);
@@ -740,7 +791,7 @@ final class CodexPanel {
         a.controls.protect(send);
         send.setFilterTouchesWhenObscured(true);
         send.setOnLongClickListener(v->{
-            if(v!=send||send.getTag()!=Action.SEND||primary()!=Action.SEND||previewOnly||manualApproval())return false;
+            if(v!=send||send.getTag()!=Action.SEND||primary()!=Action.SEND||previewOnly||!BuildConfig.CONTROL_LAB&&manualApproval())return false;
             submit(true);
             return true;
         });
@@ -751,10 +802,8 @@ final class CodexPanel {
         a.controls.protect(attach);
         a.controls.protect(cancel);
         a.controls.protect(picture);
-        attachmentSummary=ui.action("",MINT,"",v->attachments());
+        attachmentSummary=ui.label("",12,MINT,false);
         attachmentSummary.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
-        attachmentSummary.setTextSize(12);
-        attachmentSummary.setEllipsize(android.text.TextUtils.TruncateAt.END);
         footer.addView(attachmentSummary,1,ui.weight(true,1));
         footer.addView(activity,footer.indexOfChild(voice),ui.weight(true,1));
         conversationControls();
@@ -862,8 +911,10 @@ final class CodexPanel {
         symbol(attach,"plus",selected.isEmpty()?INK:MINT);
         attach.setContentDescription(selected.isEmpty()?a.getString(R.string.ui_add_attachment):a.getString(R.string.ui_attachments_title)+summary);
         attach.setTooltipText(attach.getContentDescription());
-        attachmentSummary.setText(summary);
-        boolean show=!external&&!progressActive()&&!selected.isEmpty();
+        boolean directAgent=BuildConfig.CONTROL_LAB&&!previewOnly&&!external;
+        String access=directAgent?a.getString(R.string.agent_local_scope):"";
+        attachmentSummary.setText(summary.isEmpty()?access:directAgent?summary+" · "+access:summary);
+        boolean show=!external&&!progressActive()&&(directAgent||!selected.isEmpty());
         attachmentSummary.setVisibility(show?View.VISIBLE:View.GONE);
         if(show)activity.setVisibility(View.GONE);
         else if(!external&&!progressActive())activity.setVisibility(View.INVISIBLE);
@@ -906,7 +957,7 @@ final class CodexPanel {
             case STOP -> a.getString(R.string.ui_stop);
             case FOLLOW_UP -> a.getString(R.string.ui_add_request);
             case SHARE -> a.getString(R.string.ui_share_with_ai);
-            case ACCOUNT -> ApiVendor.selected!=null?a.getString(R.string.ui_set_up)+builtin.name():auth.locked()?a.getString(R.string.ui_unlock_chatgpt):auth.signedIn()?a.getString(R.string.ui_reauthorize):a.getString(R.string.ui_sign_in_to_chatgpt);
+            case ACCOUNT -> lockedKey(ApiVendor.selected)?a.getString(R.string.api_unlock,ApiVendor.selected.title):ApiVendor.selected!=null?a.getString(R.string.ui_set_up)+builtin.name():auth.locked()?a.getString(R.string.ui_unlock_chatgpt):auth.signedIn()?a.getString(R.string.ui_reauthorize):a.getString(R.string.ui_sign_in_to_chatgpt);
             case SEND -> a.getString(R.string.ui_send);
         };
         send.setEnabled(enabled);send.setAlpha(enabled?1:.4f);
@@ -930,7 +981,8 @@ final class CodexPanel {
             case STOP -> a.operator.interrupt(a.getString(R.string.ui_task_stopped));
             case FOLLOW_UP, SHARE, SEND -> submit();
             case ACCOUNT -> {
-                if(ApiVendor.selected!=null)apiSettings();else if(auth.locked())verifyLogin();else signIn();
+                if(lockedKey(ApiVendor.selected))unlockKey(ApiVendor.selected);
+                else if(ApiVendor.selected!=null)apiSettings();else if(auth.locked())verifyLogin();else signIn();
             }
             case CANCEL_LOGIN -> {
                 cancelLogin();controls();message(a.getString(R.string.ui_sign_in_canceled_no_longer_waiting),MUTED);
@@ -990,13 +1042,12 @@ final class CodexPanel {
         if(signingIn)loginStatus();
         updateConversationControls();
         cancel.setVisibility(external||!busy&&!working&&draft!=null?View.VISIBLE:View.GONE);
-        usage.setVisibility(working&&allowed?View.VISIBLE:View.GONE);
         fitComposer();
         externalTab.setEnabled(!busy&&!working);
         exchangeTab.setEnabled(!busy&&!working&&!assistant.preparing());
         input.setEnabled(!busy);
         input.setHint(external?a.getString(R.string.ui_add_details_optional):a.operator.waiting()?a.getString(R.string.ui_reply_or_choose_an_option_above):
-            working?a.getString(R.string.ui_ask_a_follow_up_or_add):!allowed?(ApiVendor.selected!=null?a.getString(R.string.ui_tap_send_to_set_up)+ApiVendor.selected.title+" API Key…":auth.locked()?a.getString(R.string.ui_tap_the_arrow_to_unlock_chatgpt):a.getString(R.string.ui_enter_a_request_and_tap_send)):previewOnly?a.getString(R.string.ui_ask_a_question_or_describe_a):a.getString(R.string.ui_describe_a_task_or_ask_a));
+            working?a.getString(R.string.ui_ask_a_follow_up_or_add):!allowed?(lockedKey(ApiVendor.selected)?a.getString(R.string.api_unlock,ApiVendor.selected.title):ApiVendor.selected!=null?a.getString(R.string.ui_tap_send_to_set_up)+ApiVendor.selected.title+" API Key…":auth.locked()?a.getString(R.string.ui_tap_the_arrow_to_unlock_chatgpt):a.getString(R.string.ui_enter_a_request_and_tap_send)):previewOnly?a.getString(R.string.ui_ask_a_question_or_describe_a):a.getString(R.string.ui_describe_a_task_or_ask_a));
         code.setEnabled(!busy);screenshot.enabled(!busy);
         logChanged();
         cancel.setText(working?a.getString(R.string.ui_stop):external?a.getString(R.string.ui_import_reply):a.getString(R.string.ui_back_to_preview));
@@ -1101,7 +1152,14 @@ final class CodexPanel {
                 .setPositiveButton(R.string.ui_close,null).show();
             return;
         }
-        if(ApiVendor.selected!=null){a.hint(a.getString(R.string.ui_only_returned_token_usage_is_shown)+builtin.name()+a.getString(R.string.ui_console_suffix));return;}
+        if(ApiVendor.selected!=null){
+            String usage=latestUsage.getOrDefault(accountId(),a.getString(R.string.ai_usage_missing));
+            StudioUi.privateDialog(new AlertDialog.Builder(a).setTitle(builtin.name()+" · "+a.getString(R.string.ui_usage))
+                .setMessage(a.getString(R.string.agent_last_usage)+"\n"+usage+"\n\n"+
+                    a.getString(R.string.ui_only_returned_token_usage_is_shown)+builtin.name()+a.getString(R.string.ui_console_suffix))
+                .setPositiveButton(R.string.ui_close,null)).show();
+            return;
+        }
         try{a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(USAGE)));}
         catch(RuntimeException e){a.hint(a.getString(R.string.ui_cannot_open_browser_check_usage_in));}
     }
@@ -1639,7 +1697,7 @@ final class CodexPanel {
         files.addView(file,ui.params(ui.match,38));
         TextView content=ui.label("",12,INK,false);
         if(Project.binaryFile(name)){
-            content.setText(a.getString(R.string.ui_binary_asset_studio)+Project.assetSymbol(name));
+            content.setText(Project.sharedLibrary(name)?"Android .so · "+name.split("/")[3]:a.getString(R.string.ui_binary_asset_studio)+Project.assetSymbol(name));
             ui.pad(content,10,0,10,4);files.addView(content,ui.params(ui.match,34));
             if(Project.imageFile(name))files.addView(ui.action(a.getString(R.string.ai_picture_local),LILAC,"",
                 v->inspectFile(v,name,source)),ui.params(ui.match,44));
@@ -1738,7 +1796,7 @@ final class CodexPanel {
         lastSummary=lastModel="";
         showWelcome=false;
         panel=null;feed=null;
-        cancelLogin();auth.cancelUnlock();stopRequest();
+        apiKeys.cancel();cancelLogin();auth.cancelUnlock();stopRequest();
         if(popup!=null){popup.dismiss();popup=null;}
         send=null;
         if(screenshot!=null){screenshot.clear();screenshot=null;}
@@ -1748,7 +1806,7 @@ final class CodexPanel {
         access=null;routes=null;builtinTab=speaker=null;
         policy=modePicker=approval=externalTab=exchangeTab=quickCopy=voice=attach=attachmentSummary=skillShare=null;
         historyButton=newButton=null;
-        account=usage=progress=send=cancel=null;
+        account=progress=send=cancel=null;
         body=head=dock=entry=activity=footer=options=null;
         input=null;
         modelPicker=null;

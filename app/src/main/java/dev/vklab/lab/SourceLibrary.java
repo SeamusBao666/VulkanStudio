@@ -10,7 +10,7 @@ import java.nio.ByteBuffer;
 import java.util.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
-/** A pinned list of plain source files, not a build description. All paths are relative.
+/** A pinned list of source and Android library files, not a build description. All paths are relative.
  * After import the ordinary project is self-contained. Builds do not consult the network. */
 record SourceLibrary(String name,String version,String license,String baseUrl,Map<String,String> requires,
                      List<SourceLibrary.Item> files,String manifest) {
@@ -20,6 +20,11 @@ record SourceLibrary(String name,String version,String license,String baseUrl,Ma
     static final String PART="[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}";
     private static final String HEADER=".*[.](h|hpp|hh|hxx|inc|inl|tpp)";
     record Item(String from,String to,String sha256){
+        boolean binary(){return to.matches(SharedLibraries.DEST);}
+        boolean matches(String value){
+            try{return value!=null&&ProjectStorage.objectId(value,binary()).equals("@"+sha256);}
+            catch(IOException invalid){return false;}
+        }
         String path(String name){
             return to.startsWith("include/")?"include/"+name+"/"+to.substring(8):"third_party/"+name+"/"+to;
         }
@@ -113,12 +118,18 @@ record SourceLibrary(String name,String version,String license,String baseUrl,Ma
                 parents.add(parent);
             }
             if(to.equals("LICENSE.txt")&&notice(from))notice=true;
+            else if(item.binary()&&from.endsWith(".so"))code=true;
             else if((to.startsWith("include/")&&to.matches(HEADER)||
                     to.startsWith("src/")&&(to.matches(HEADER)||Project.translationUnit(to)))&&
                     from.endsWith(to.substring(to.lastIndexOf('.'))))code=true;
             else throw new IOException("unsupported_file");
         }
         if(!notice||!code)throw new IOException("need_source_and_license");
+    }
+    List<String> abis(){
+        var result=new TreeSet<String>();
+        for(var f:files)if(f.binary())result.add(f.to().split("/")[1]);
+        return List.copyOf(result);
     }
     String root(){return "third_party/"+name+"/";}
     String receipt(){return root()+"library.json";}
@@ -138,10 +149,25 @@ record SourceLibrary(String name,String version,String license,String baseUrl,Ma
                 throw new IOException("requires · "+dep.getKey()+" "+dep.getValue());
             for(var item:other.files){
                 String value=project.files.get(item.path(other.name));
-                if(value==null||!item.sha256.equals(ProjectStorage.textHash(value)))
+                if(!item.matches(value))
                     throw new IOException("dependency_modified · "+dep.getKey());
             }
         }
+    }
+
+    boolean intact(Project project){
+        if(!manifest.equals(project.files.get(receipt())))return false;
+        for(Item item:files){
+            String value=project.files.get(item.path(name));
+            if(!item.matches(value))return false;
+        }
+        return true;
+    }
+    static SourceLibrary installed(Project project,String name)throws IOException{
+        if(!installed(project).contains(name))throw new IOException("library_not_found");
+        var spec=receipt(project.files.get("third_party/"+name+"/library.json"));
+        if(!name.equals(spec.name))throw new IOException("invalid_identity");
+        return spec;
     }
 
     static List<String> installed(Project project){
@@ -163,7 +189,7 @@ record SourceLibrary(String name,String version,String license,String baseUrl,Ma
         var copy=base.copy();
         for(Item item:files){
             String path=item.path(name),value=copy.files.remove(path);
-            if(value==null||!item.sha256.equals(ProjectStorage.textHash(value)))
+            if(!item.matches(value))
                 throw new IOException("dependency_modified · "+path);
         }
         copy.files.remove(receipt());
@@ -185,7 +211,7 @@ record SourceLibrary(String name,String version,String license,String baseUrl,Ma
     /** Only after user review. The worker builds a private candidate and never mutates the live project. */
     Project download(Project snapshot,PublicWeb web)throws WebFailure{
         if(baseUrl.isEmpty())throw new WebFailure("unsafe_base_url",0);
-        try{return assemble(snapshot,item->web.sourceFile(baseUrl+item.from));}
+        try{return assemble(snapshot,item->item.binary()?web.sharedLibrary(baseUrl+item.from):web.sourceFile(baseUrl+item.from));}
         catch(WebFailure transport){throw transport;}
         catch(IOException invalid){throw new WebFailure(invalid.getMessage(),0);}
     }
@@ -193,9 +219,20 @@ record SourceLibrary(String name,String version,String license,String baseUrl,Ma
     Project assemble(Project snapshot,Input source)throws IOException{
         checkTarget(snapshot);
         var candidate=snapshot.copy();
-        int total=0;
+        int total=0,nativeBytes=0;
         for(Item item:files){
             byte[] data=source.read(item);
+            if(item.binary()){
+                if(data==null||data.length>SharedLibraries.LIMIT||(nativeBytes+=data.length)>SharedLibraries.TOTAL)
+                    throw new IOException("library_too_large");
+                if(!SharedLibraries.hash(data).equals(item.sha256))throw new IOException("hash_mismatch · "+item.to);
+                SharedLibraries.validate(item.to,data);
+                for(String existing:candidate.files.keySet())if(Project.sharedLibrary(existing)&&
+                        (existing.endsWith("/"+item.to)||!existing.startsWith(root())&&existing.endsWith(item.to.substring(item.to.lastIndexOf('/')))))
+                    throw new IOException("already_exists · "+existing);
+                candidate.files.put(item.path(name),ProjectStorage.read(new ByteArrayInputStream(data),data.length,null));
+                continue;
+            }
             if(data==null||data.length>FILE_LIMIT)throw new IOException("invalid_file · "+item.to);
             if((total+=data.length)>TOTAL_LIMIT)throw new IOException("library_too_large");
             String value;

@@ -153,10 +153,7 @@ final class LinkChecks {
         check(rejectedClick(stale),"stale form target executed");
         functionUi(target(functionUi(null,false),"更多选项"),false);
         check(rejectedClick(stale),"target replay");
-        functionUi(target(functionUi(null,false),"运行前确认"),false);
-        check(functionUi(null,false).optBoolean("userRequired"),"run settings exposed through AppFunctions");
-        test.press("取消");
-        functionUi(target(functionUi(null,false),"更多选项"),false);
+        check(!functionUi(null,false).toString().contains("运行前确认"),"obsolete run policy");
         functionUi(target(functionUi(null,false),"关于 Vulkan Studio"),false);
         functionUi(target(functionUi(null,false),"关闭"),false);
         for(String label:java.util.List.of("AI","通用设置","编译运行","5 次","保存限制"))

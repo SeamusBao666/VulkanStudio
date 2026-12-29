@@ -34,7 +34,7 @@ record AiPackage(String prompt,Project project,String log,List<AiImage> images,S
         long models=0,images=0,text=0;
         for(var entry:p.files.entrySet()){
             String key=entry.getKey(),value=entry.getValue();
-            if(Project.audioFile(key))return false; // These projects cannot predate audio support.
+            if(Project.sharedLibrary(key)||Project.audioFile(key))return false; // These projects cannot predate audio support.
             if(Project.modelFile(key))models+=ProjectStorage.size(value);
             else if(Project.imageFile(key))images+=ProjectStorage.size(value);
             else text+=ProjectStorage.sourceBytes(value);

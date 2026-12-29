@@ -96,7 +96,10 @@ final class Project implements RunFiles.Scope {
             default -> false;
         };
     }
-    static boolean binaryFile(String path){return imageFile(path)||modelFile(path)||audioFile(path);}
+    static boolean sharedLibrary(String path){
+        return path.endsWith(".so")&&path.matches("third_party/"+LIBRARY_NAME+"/lib/(arm64-v8a|x86_64)/lib[A-Za-z0-9_.-]+[.]so");
+    }
+    static boolean binaryFile(String path){return imageFile(path)||modelFile(path)||audioFile(path)||sharedLibrary(path);}
 
     // Slash-delimited relative paths only. Directories and model names allow Chinese characters.
     private static boolean segment(String s){
@@ -193,7 +196,7 @@ final class Project implements RunFiles.Scope {
             if(!path.startsWith(SKILLS)||path.indexOf('/',SKILLS.length())<0)return false;
             if(file.matches(".*[.](txt|yaml|yml|json)"))return true;
         }
-        if(libraryNotice(path)||path.matches("third_party/"+LIBRARY_NAME+"/library[.]json"))return true;
+        if(sharedLibrary(path)||libraryNotice(path)||path.matches("third_party/"+LIBRARY_NAME+"/library[.]json"))return true;
         return file.toLowerCase(Locale.ROOT).endsWith(".md")||(modelFile(file)||audioFile(file)||
             file.matches("[A-Za-z0-9_][A-Za-z0-9_.-]*[.](c|cpp|cc|cxx|h|hh|hpp|hxx|inc|inl|tpp|vert|frag|comp|(?i:png|jpg|jpeg))"));
     }
@@ -347,7 +350,7 @@ final class Project implements RunFiles.Scope {
             if(n==null||s==null)throw new IOException("文件名或内容无效");
             if(onDevice()){
                 if(!deviceFileName(n))throw new IOException("不支持的文件名或保留名 · "+n);
-                if(!document(n)&&(binaryFile(n)||n.matches(".*[.](vert|frag|comp)"))){
+                if(!document(n)&&!sharedLibrary(n)&&(binaryFile(n)||n.matches(".*[.](vert|frag|comp)"))){
                     if(!symbols.add(assetSymbol(n)))throw new IOException("资源名重复 · "+n);
                 }
                 if(binaryFile(n)){

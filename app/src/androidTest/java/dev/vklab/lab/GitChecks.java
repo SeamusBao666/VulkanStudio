@@ -419,6 +419,12 @@ final class GitChecks {
             }
             void show(boolean command)throws Exception{
                 ready();
+                if(!ui.consolePage){
+                    tap(ui.consoleTab);
+                    test.awaitUi(()->a.hasWindowFocus()&&ui.consolePage,"one tap restores console");
+                    test.waitForUiFrame();
+                    if(ui.commandsVisible()==command)return;
+                }
                 tap(ui.consoleTab);
                 test.awaitUi(()->!a.hasWindowFocus(),"console menu");
                 test.waitForUiFrame();

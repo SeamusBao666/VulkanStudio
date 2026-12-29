@@ -28,19 +28,16 @@ sealed interface Reading
 }
 
 /** One owner per foreground operation. No cookies, account, model transport, browser or disk cache. */
-class PublicWeb internal constructor(private val client: OkHttpClient) : Closeable {
+class PublicWeb internal constructor(base: OkHttpClient) : Closeable {
     constructor() : this(transport().build())
 
-    @Volatile private var closed = false
+    private val connections = WebConnections(base)
+    private val client get() = connections.client
 
-    override fun close() {
-        closed = true
-        client.dispatcher.cancelAll()
-        client.connectionPool.evictAll()
-    }
+    override fun close() = connections.close()
 
     private fun checkActive() {
-        if (closed || Thread.currentThread().isInterrupted) throw WebFailure("cancelled")
+        if (connections.closed || Thread.currentThread().isInterrupted) throw WebFailure("cancelled")
     }
 
     @Throws(WebFailure::class)
@@ -73,6 +70,15 @@ class PublicWeb internal constructor(private val client: OkHttpClient) : Closeab
         get(url, Purpose.SOURCE).bytes.also { checkActive() }
     }
 
+    // Available only to the manifest importer. No navigable page gets binary access.
+    @Throws(WebFailure::class)
+    fun sharedLibrary(input: String): ByteArray = checked {
+        val url = PublicAddress.parse(input) ?: throw WebFailure("unsafe_url")
+        if (!input.startsWith("https://") || !input.endsWith(".so") || url.query != null || url.fragment != null)
+            throw WebFailure("unsafe_url")
+        get(url, Purpose.LIBRARY).bytes.also { checkActive() }
+    }
+
     private inline fun <T> checked(block: () -> T): T {
         checkActive()
         try {
@@ -95,11 +101,13 @@ class PublicWeb internal constructor(private val client: OkHttpClient) : Closeab
         }
     }
 
-    private enum class Purpose { SOURCE, TEXT, PREVIEW }
+    private enum class Purpose { SOURCE, LIBRARY, TEXT, PREVIEW }
 
     private fun get(start: HttpUrl, purpose: Purpose, remaining: Int = MEDIA_LIMIT): Download {
-        val source = purpose == Purpose.SOURCE
+        val binary = purpose == Purpose.LIBRARY
+        val source = purpose == Purpose.SOURCE || binary
         val types = when (purpose) {
+            Purpose.LIBRARY -> setOf("application/octet-stream", "application/x-sharedlib", "application/x-elf")
             Purpose.SOURCE -> sourceTypes
             Purpose.TEXT -> pageTypes
             Purpose.PREVIEW -> pageTypes + mediaTypes
@@ -111,7 +119,7 @@ class PublicWeb internal constructor(private val client: OkHttpClient) : Closeab
             checkActive()
             if (!visited.add(url.toString())) throw WebFailure("redirect_loop")
             val request = Request.Builder().url(url).get()
-                .header("Accept", if (source) "text/plain" else types.joinToString(", "))
+                .header("Accept", if (purpose == Purpose.SOURCE) "text/plain" else types.joinToString(", "))
                 .header("User-Agent", "VulkanStudio/0.18 (public documentation)").build()
             val call = client.newCall(request)
             val timeLeft = deadline - System.nanoTime()
@@ -138,12 +146,13 @@ class PublicWeb internal constructor(private val client: OkHttpClient) : Closeab
                     val type = body.contentType() ?: throw WebFailure("unsupported_type", status)
                     val mime = type.type + "/" + type.subtype
                     if (mime !in types || response.headers("Content-Type").size > 1 ||
-                        response.headers("Content-Disposition").any { !it.substringBefore(';').trim().equals("inline", true) } ||
+                        !binary && response.headers("Content-Disposition").any { !it.substringBefore(';').trim().equals("inline", true) } ||
                         response.headers("Content-Encoding").any { it != "identity" })
                         throw WebFailure("unsupported_type", status)
                     val media = mime in mediaTypes
                     val limit = when {
                         media -> remaining
+                        binary -> 8 * 1024 * 1024
                         source -> SOURCE_LIMIT
                         else -> PAGE_LIMIT
                     }
@@ -153,7 +162,9 @@ class PublicWeb internal constructor(private val client: OkHttpClient) : Closeab
                     val bytes = body.byteStream().readNBytes(limit + 1)
                     if (bytes.size > limit) throw WebFailure(tooLarge, status)
                     if (bytes.isEmpty()) throw WebFailure("empty", status)
-                    if (media) {
+                    if (binary) {
+                        if (bytes.take(4) != listOf<Byte>(127, 69, 76, 70)) throw WebFailure("invalid_elf", status)
+                    } else if (media) {
                         if (!magic(mime, bytes)) throw WebFailure("invalid_media", status)
                     } else if (bytes.any { it == 0.toByte() } || bytes.take(4) == listOf<Byte>(80, 75, 3, 4) ||
                         bytes.take(4) == listOf<Byte>(127, 69, 76, 70) ||

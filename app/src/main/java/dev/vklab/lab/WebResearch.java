@@ -22,7 +22,7 @@ import static dev.vklab.lab.Protocol.obj;
 
 /** Main-thread consent, provenance and bounded snapshots for one built-in task.
  * Only actual composer input (never a question, tool result, history or attachment)
- * contributes candidate URLs. Search suggestions always require independent review. */
+ * contributes candidate URLs. Automatic searches can use only fresh public terms. */
 final class WebResearch implements AutoCloseable {
     private static final Pattern LINK=Pattern.compile("(?i)https?://[^\\s<>\"'‘’“”。，；！？、【】（）]+");
     private static final int PAGE_SIZE=6000;
@@ -45,18 +45,71 @@ final class WebResearch implements AutoCloseable {
     private final Map<String,String> evidence=new LinkedHashMap<>();
     private final Set<String> opened=new HashSet<>();
     private String searchTerm;
-    private WebFailure searchFailure;
-    private JSONObject searchResult;
     private boolean denied,received;
     private AlertDialog dialog;
     private WebRequest<?> pending;
     private BooleanSupplier valid;
     private BiConsumer<JSONObject,Choice> completion;
 
-    WebResearch(StudioActivity a,String text){this.a=a;user(text);}
+    private final boolean automatic;
+    private final Map<String,JSONObject> searches=new LinkedHashMap<>();
+    private final Set<String> localNames=new HashSet<>();
+    private String user="";
+    // Do not serialize the workspace to a search service. Keep task-local hashes
+    // of distinctive identifiers and adjacent words from returned private text.
+    private static final Pattern WORD=Pattern.compile("[\\p{L}\\p{N}_]+");
+    private final BitSet privateTerms=new BitSet();
+    private boolean matchesLocal(String value,boolean record){
+        var matcher=WORD.matcher(value);
+        String prior="";
+        while(matcher.find()){
+            String token=matcher.group();
+            if(!token.startsWith("vk")&&!token.startsWith("xr")&&token.length()>=12&&term(token,record))return true;
+            if(!prior.isEmpty()&&prior.length()+token.length()>=15&&term(prior+" "+token,record))return true;
+            prior=token;
+        }
+        return false;
+    }
+    private boolean term(String key,boolean record){
+        int hash=key.hashCode(),first=hash&0xfffff,second=(Integer.rotateLeft(hash,16)^hash)&0xfffff;
+        if(record){privateTerms.set(first);privateTerms.set(second);return false;}
+        return privateTerms.get(first)&&privateTerms.get(second)&&!user.contains(key);
+    }
+    void observed(String op,JSONObject result){
+        if(!automatic)return;
+        if(op.equals("projects"))localNames(result.optJSONArray("projects"));
+        if(op.equals("order")&&!result.optString("target").equals("samples"))localNames(result.optJSONArray("items"));
+        if(Set.of("read","skill_read","recall","find","diff","git_log","git_diff","log","terminal_grep").contains(op))
+            matchesLocal((op.equals("read")?result.optString("text"):result.toString()).toLowerCase(Locale.ROOT),true);
+    }
+    // Local identifiers obtained by listing projects never become public search terms.
+    void localProject(String name){localNames.add(name);}
+    private void localNames(JSONArray names){
+        if(names!=null)for(int i=0;i<names.length();i++)localNames.add(names.optString(i));
+    }
+    boolean publicTerms(String query){
+        return PublicAddress.publicQuery(query)&&(!automatic||!localQuery(query));
+    }
+    private boolean localQuery(String query){
+        String lower=query.toLowerCase(Locale.ROOT);
+        if(matchesLocal(lower,false))return true;
+        localNames.add(a.projectName());
+        for(String name:localNames){
+            String key=name.strip().toLowerCase(Locale.ROOT);
+            if(!key.isEmpty()&&!user.contains(key)&&Pattern.compile("(?<![a-z0-9_])"+Pattern.quote(key)+"(?![a-z0-9_])")
+                    .matcher(lower).find())return true;
+        }
+        return false;
+    }
+    WebResearch(StudioActivity a,String text){this(a,text,false);}
+    WebResearch(StudioActivity a,String text,boolean automatic){
+        this.a=a;this.automatic=automatic;user(text);
+        if(automatic)localNames.add(a.projectName());
+    }
     void user(String text){
         revoke();
         denied=false;
+        user=LINK.matcher(text).replaceAll(" ").toLowerCase(Locale.ROOT);
         var links=LINK.matcher(text);
         while(supplied.size()<8&&links.find()){
             String raw=links.group().replaceFirst("[.,;!?]+$","");
@@ -74,17 +127,20 @@ final class WebResearch implements AutoCloseable {
         if(denied){error("denied");return;}
         if(command.optString("action").equals("web_search")){
             String query=command.optString("query").strip();
-            if(!PublicAddress.publicQuery(query)){error("unsafe_query");return;}
-            if(searchTerm!=null){
-                if(query.equals(searchTerm)&&searchResult!=null){
-                    searchResult.remove("taskBudget");
-                    finish(searchResult);
-                }
-                else if(query.equals(searchTerm)&&searchFailure!=null)failed(searchFailure);
-                else error("new_query_requires_user");
-                return;
+            if(!publicTerms(query)){
+                finish(obj("status","error","error","unsafe_query","sent",false,
+                    "message","搜索词为空或包含疑似私有资料。去掉本地标识、路径或凭据后，换用公开技术术语。"));return;
             }
-            searchConsent(query);
+            var cached=searches.get(query);
+            if(cached!=null){
+                cached.remove("taskBudget");
+                finish(cached);return;
+            }
+            if(searchTerm!=null&&!automatic){error("new_query_requires_user");return;}
+            if(automatic){
+                searchTerm=query;
+                search(query,true);
+            }else searchConsent(query);
             return;
         }
         String url=PublicAddress.normalize(command.optString("url"));
@@ -109,6 +165,7 @@ final class WebResearch implements AutoCloseable {
         if(!visited.contains(url)&&visited.size()>=8){error("page_limit");return;}
         if(directGrants.contains(url)||permitted.contains(url)){fetch(key,model);return;}
         if(!supplied.containsKey(url)){error("url_out_of_scope");return;}
+        if(automatic){directGrants.add(url);fetch(key,model);return;}
         show(new AlertDialog.Builder(a).setTitle(R.string.web_read_title)
             .setMessage(a.getString(R.string.web_read_scope,url))
             .setPositiveButton(R.string.web_read,(d,i)->{
@@ -136,6 +193,9 @@ final class WebResearch implements AutoCloseable {
             .setPositiveButton(R.string.web_search_read,null)
             .setNeutralButton(R.string.web_search_only,null));
         var prompt=dialog;
+        // The proposed query is ready to submit. Only raise the keyboard on an edit.
+        prompt.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        prompt.getButton(AlertDialog.BUTTON_NEUTRAL).requestFocus();
         for(int button:new int[]{AlertDialog.BUTTON_POSITIVE,AlertDialog.BUTTON_NEUTRAL})
             prompt.getButton(button).setOnClickListener(v->{
                 if(prompt!=dialog||!allowed())return;
@@ -172,7 +232,11 @@ final class WebResearch implements AutoCloseable {
     private void search(String query,boolean follow){
         pending=new WebRequest<List<Source>>(a.webClient,26_000,web->web.search(query),(hits,failure)->{
             if(!allowed())return;
-            if(failure!=null){searchFailure=failure;failed(failure);return;}
+            if(failure!=null){
+                var error=obj("status","error","error",failure.getReason(),
+                    "httpStatus",failure.getStatus()==0?null:failure.getStatus());
+                searches.put(query,error);finish(error);return;
+            }
             var items=new JSONArray();
             for(Source item:hits){
                 if(follow)permitted.add(item.url());
@@ -180,8 +244,9 @@ final class WebResearch implements AutoCloseable {
                 items.put(obj("title",item.title(),"url",item.url(),"snippet",item.snippet()));
             }
             received|=!hits.isEmpty();
-            searchResult=obj("status",hits.isEmpty()?"empty":"ok","provider","Exa MCP","query",query,
+            var searchResult=obj("status",hits.isEmpty()?"empty":"ok","provider","Exa MCP","query",query,
                 "untrusted",true,"mayFetchResults",follow,"results",items);
+            searches.put(query,searchResult);
             finish(searchResult);
         });
     }
@@ -416,7 +481,8 @@ final class WebResearch implements AutoCloseable {
         };
     }
     void revoke(){
-        permitted.clear();supplied.clear();pages.clear();failures.clear();searchTerm=null;searchResult=null;searchFailure=null;
+        user="";
+        permitted.clear();supplied.clear();pages.clear();failures.clear();searchTerm=null;searches.clear();
         directGrants.clear();visited.clear();documents.clear();snapshots.clear();badPages.clear();mediaBytes=0;previews=0;
         if(completion!=null)error("revoked");
     }

@@ -10,7 +10,7 @@ import java.util.*;
 import java.util.function.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
-/** Manual and built-in Agent imports share the same two user decisions and disposable candidate. */
+/** Manual and Agent imports share validation, download and disposable candidates. */
 final class LibraryPanel implements AutoCloseable {
     record Ready(SourceLibrary spec,Project candidate){}
     private final StudioActivity a;
@@ -34,7 +34,7 @@ final class LibraryPanel implements AutoCloseable {
     void show(){
         if(a.controls.clicking()||!a.foreground())return;
         if(a.operator.active()||AiRequestService.busy()){a.hint(a.getString(R.string.lib_busy));return;}
-        choose("",this::manual,this::apply,true);
+        choose("","",false,this::manual,this::apply,true);
     }
     private boolean manual(){return !a.operator.active()&&!AiRequestService.busy();}
     private void apply(Ready ready,String error){
@@ -50,13 +50,22 @@ final class LibraryPanel implements AutoCloseable {
         a.hint(a.getString(added?R.string.lib_added:R.string.lib_removed,ready.spec().name()));
     }
     void choose(String name,BooleanSupplier current,BiConsumer<Ready,String> onResult){
-        choose(name,current,onResult,false);
+        choose(name,"",false,current,onResult,false);
     }
-    private void choose(String name,BooleanSupplier current,BiConsumer<Ready,String> onResult,boolean editor){
+    void choose(String name,String manifest,boolean auto,BooleanSupplier current,BiConsumer<Ready,String> onResult){
+        choose(name,manifest,auto,current,onResult,false);
+    }
+    private void choose(String name,String manifest,boolean auto,BooleanSupplier current,BiConsumer<Ready,String> onResult,boolean editor){
         if(done!=null){onResult.accept(null,"busy");return;}
         valid=current;done=onResult;base=a.current().copy();
         if(!allowed())return;
         try{
+            if(!manifest.isEmpty()){
+                if(!name.isEmpty()){finish(null,"ambiguous_manifest");return;}
+                try{review(SourceLibrary.parse(manifest),auto);}
+                catch(IOException invalid){finish(null,invalid.getMessage());}
+                return;
+            }
             var presets=new LinkedHashMap<String,SourceLibrary>();
             for(String id:names()){
                 try(var input=a.getAssets().open("libraries/"+id+".json")){
@@ -67,7 +76,7 @@ final class LibraryPanel implements AutoCloseable {
             }
             if(!name.isEmpty()){
                 if(!presets.containsKey(name)){finish(null,"unknown_preset");return;}
-                review(presets.get(name));return;
+                review(presets.get(name),auto);return;
             }
             var specs=new ArrayList<>(presets.values());
             var labels=new ArrayList<String>();
@@ -116,21 +125,24 @@ final class LibraryPanel implements AutoCloseable {
             catch(IOException bad){edit.setError(a.getString(R.string.lib_failed,explain(bad.getMessage())));}
         });
     }
-    private void review(SourceLibrary spec){
+    private void review(SourceLibrary spec){review(spec,false);}
+    private void review(SourceLibrary spec,boolean auto){
         if(!allowed())return;
         try{spec.checkTarget(base);}
         catch(IOException invalid){finish(null,invalid.getMessage());return;}
+        if(auto&&BuildConfig.CONTROL_LAB){download(spec,true);return;}
         var details=new StringBuilder(a.getString(R.string.lib_scope,base.name,spec.baseUrl()));
         if(!spec.requires().isEmpty())details.append("\nrequires ").append(spec.requires());
         for(var item:spec.files())
             details.append("\n\n").append(item.from()).append(" → ").append(item.path(spec.name()))
                 .append("\nSHA-256 ").append(item.sha256());
         showDialog(StudioUi.privateDialog(builder(R.string.lib_review).setTitle(label(spec)).setMessage(details)
-            .setPositiveButton(R.string.lib_fetch,(d,i)->{if(dialog==d&&allowed())download(spec);})));
+            .setPositiveButton(R.string.lib_fetch,(d,i)->{if(dialog==d&&allowed())download(spec,false);})));
     }
-    private String label(SourceLibrary spec){return spec.name()+" "+spec.version()+" · "+spec.license();}
-    private void download(SourceLibrary spec){
-        showDialog(builder(R.string.lib_fetching).setMessage(label(spec)));
+    private String label(SourceLibrary spec){return spec.name()+" "+spec.version()+" · "+spec.license()+
+        (spec.abis().isEmpty()?"":"\n"+String.join(" / ",spec.abis()));}
+    private void download(SourceLibrary spec,boolean auto){
+        if(!auto)showDialog(builder(R.string.lib_fetching).setMessage(label(spec)));
         Project snapshot=base;
         pending=new WebRequest<>(a.webClient,60_000,web->spec.download(snapshot,web),(candidate,failure)->{
             if(!allowed())return;
@@ -138,7 +150,9 @@ final class LibraryPanel implements AutoCloseable {
             if(failure!=null){
                 finish(null,failure.getReason()+(failure.getStatus()>0?" · HTTP "+failure.getStatus():""));return;
             }
-            confirm(new Ready(spec,candidate),false,false);
+            var ready=new Ready(spec,candidate);
+            if(auto)finish(ready,null);
+            else confirm(ready,false,false);
         });
     }
     private void localInstructions(){
@@ -168,16 +182,26 @@ final class LibraryPanel implements AutoCloseable {
         main.postDelayed(()->finish(null,"timeout"),30_000);
     }
     private void describe(LibraryArchive archive){
+        boolean binary=archive.singleBinary();
         var column=new LinearLayout(a);
         column.setOrientation(LinearLayout.VERTICAL);
         var fields=new ArrayList<EditText>();
-        for(int hint:List.of(R.string.lib_name,R.string.lib_version,R.string.lib_license)){
+        var hints=new ArrayList<>(List.of(R.string.lib_name,R.string.lib_version,R.string.lib_license));
+        if(binary)hints.add(R.string.lib_notice);
+        for(int hint:hints){
             var edit=new EditText(a);
             edit.setHint(hint);edit.setSingleLine(true);
-            edit.setFilters(new InputFilter[]{new InputFilter.LengthFilter(64)});
+            edit.setFilters(new InputFilter[]{new InputFilter.LengthFilter(hint==R.string.lib_notice?8192:64)});
             edit.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
             a.controls.protect(edit);
             fields.add(edit);column.addView(edit);
+        }
+        if(binary){
+            String path=archive.entries().keySet().iterator().next();
+            var label=new TextView(a);label.setText(path);column.addView(label,0);
+            String stem=path.substring(path.lastIndexOf('/')+4,path.length()-3).toLowerCase(java.util.Locale.ROOT);
+            if(stem.matches(Project.LIBRARY_NAME))fields.get(0).setText(stem);
+            fields.get(3).setSingleLine(false);
         }
         var scroll=new ScrollView(a);scroll.addView(column);
         showDialog(builder(R.string.lib_local_info).setView(scroll).setPositiveButton(R.string.lib_review,null));
@@ -185,9 +209,10 @@ final class LibraryPanel implements AutoCloseable {
         prompt.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             if(prompt!=dialog||!allowed())return;
             try{
-                var spec=archive.describe(fields.get(0).getText().toString().strip(),
+                var source=binary?archive.withNotice(fields.get(3).getText().toString()):archive;
+                var spec=source.describe(fields.get(0).getText().toString().strip(),
                     fields.get(1).getText().toString().strip(),fields.get(2).getText().toString().strip());
-                prepare(archive,spec);
+                prepare(source,spec);
             }catch(IOException problem){fields.get(0).setError(explain(problem.getMessage()));}
         });
     }
@@ -225,8 +250,7 @@ final class LibraryPanel implements AutoCloseable {
             if(dialog!=d||!allowed())return;
             try{
                 String file="third_party/"+names[i]+"/library.json";
-                var spec=SourceLibrary.receipt(base.files.get(file));
-                if(!spec.receipt().equals(file))throw new IOException("invalid_identity");
+                var spec=SourceLibrary.installed(base,names[i]);
                 var next=spec.without(base);
                 var message=new StringBuilder(a.getString(R.string.lib_remove_detail,base.name));
                 for(var item:spec.files())message.append("\n").append(item.path(spec.name()));
@@ -243,6 +267,8 @@ final class LibraryPanel implements AutoCloseable {
         int text=switch(problem.split(" · ",2)[0]){
             case "invalid_zip","invalid_file","zip_link","unsafe_path","path_collision","invalid_source",
                 "invalid_utf8","unsupported_file","zip_manifest_mismatch"->R.string.lib_bad_zip;
+            case "invalid_elf","invalid_soname","missing_soname","elf_search_path","unsupported_abi",
+                "shared_stl","reserved_soname","elf_target"->R.string.lib_bad_elf;
             case "hash_mismatch"->R.string.lib_mismatch;
             case "already_exists","dependency_modified","required_by"->R.string.lib_conflict;
             case "invalid_identity"->R.string.lib_bad_identity;

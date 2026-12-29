@@ -31,21 +31,7 @@ public final class StudioActivity extends Activity {
     final ApkExportPanel apkExport=new ApkExportPanel(this);
     private DeviceRunner deviceRunner;
     private String confirmedRevision="";
-    enum RunConfirmation {
-        DEFAULT(R.string.ui_first_run_or_after_changes_default),
-        ALWAYS(R.string.ui_every_run),
-        SKIP_PROJECT(R.string.ui_skip_for_this_project_temporarily);
-        final int title;
-        RunConfirmation(int title){this.title=title;}
-        boolean prompt(boolean unchanged){
-            return this==ALWAYS||this==DEFAULT&&!unchanged;
-        }
-    }
-    private RunConfirmation confirmation=RunConfirmation.DEFAULT;
-    private void resetRunConfirmation(){
-        confirmedRevision="";
-        if(confirmation==RunConfirmation.SKIP_PROJECT)confirmation=RunConfirmation.DEFAULT;
-    }
+    private void resetRunConfirmation(){confirmedRevision="";}
     private int foregroundEpoch,gitEpoch;
     private Assistant assistant;
     StudioOperator operator;
@@ -109,11 +95,13 @@ public final class StudioActivity extends Activity {
             if(!document)ui.report(getString(R.string.ui_editing)+tab,getString(R.string.ui_the_next_run_rebuilds_the_project),LILAC);
             main.removeCallbacks(autosave);main.postDelayed(autosave,900);
         };
+        try{ProjectRename.recover(this);}
+        catch(IOException failed){hint(getString(R.string.rename_recovery));}
         Project draft=Project.load(this,"work.json");
         if(draft==null){load(examples.firstCopy());compareWith(null);}
         else loadDraft(draft);
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT,()->{
-            if(operator.devices.pages.back())return;
+            if(operator.browser.pages.back())return;
             if(deviceRunner.inXr())deviceRunner.exitXr();
             else if(ui.full)full(false);
             else if(!ui.onPage(Page.CODE))codePage();
@@ -196,6 +184,7 @@ public final class StudioActivity extends Activity {
             ui.device.setText(getString(R.string.ui_legacy));
             ui.report(getString(R.string.ui_legacy_source),getString(R.string.ui_view_save_export_or_migrate_with),LILAC);
         }
+        operator.afterProjectLoad();
     }
     void loadDraft(Project draft){
         load(draft);
@@ -304,6 +293,7 @@ public final class StudioActivity extends Activity {
         showFile(name);
     }
     boolean unsaved(){return dirty;}
+    boolean changedFile(String path){return changedPaths.contains(path);}
     private static boolean emptyDraft(Project p){
         return p.onDevice()&&p.window.equals(WindowSettings.DEFAULT)&&p.name.matches("(?:未命名|Untitled)(?: [0-9]+)?")&&p.folders.isEmpty()
             &&p.files.size()==1&&"".equals(p.source());
@@ -368,7 +358,7 @@ public final class StudioActivity extends Activity {
         }
         return true;
     }
-    // Both Save buttons, Run and APK export write one full project revision.
+    // A named save advances the comparison base. Persisting work.json alone never does.
     private void saveProject(Project snapshot)throws IOException{
         snapshot.save(this);
         main.removeCallbacks(autosave);
@@ -434,9 +424,25 @@ public final class StudioActivity extends Activity {
             load(next);
         }
     }
-    boolean save(){
+    // One checkpoint per accepted built-in task, before the first model request.
+    // Do not turn an in-task supplement, tool callback or build into a new checkpoint.
+    boolean checkpointForAgent(){
         try{
-            saveProject(current());
+            saveChecked(current().copy());
+            return true;
+        }catch(IOException failure){
+            hint(getString(R.string.agent_checkpoint_failed,failure.getMessage()));
+            return false;
+        }
+    }
+    boolean save(){
+        if(controls.clicking()&&operator.chatting()){
+            controls.reject("请使用工程保存动作。默认保留草稿，只有用户明确要求保存时才更新存档。");
+            return false;
+        }
+        try{
+            if(operator.chatting())saveChecked(current().copy());
+            else saveProject(current());
             hint(getString(R.string.ui_saved)+project.name);
             return true;
         }catch(IOException e){hint(e.getMessage());return false;}
@@ -468,6 +474,37 @@ public final class StudioActivity extends Activity {
             reply.accept(input.getText().toString().trim());
         }));
         ui.showEditor(dialog);
+    }
+    void renameDialog(String name){
+        if(controls.clicking()){controls.reject("请使用 workspace(op=rename_project,name=原名,to=新名)");return;}
+        ask(getString(R.string.rename_project),name,next->{
+            if(!foreground()||name.equals(next))return;
+            try{renameProject(name,next,false);}
+            catch(IOException ex){hint(ex.getMessage());}
+        });
+    }
+    boolean renameProject(String name,String next,boolean agent)throws IOException{
+        if(!foreground()||controls.clicking()||gitVisible()||deviceActive()||runFiles.transferring()||apkExport.building()
+                ||(!agent&&operator.active()))throw new IOException(getString(R.string.ui_workspace_changed_or_busy));
+        boolean active=projectName().equals(name);
+        Project draft=active?current().copy():null;
+        if(active)draft.checkSaveTarget(this,savedRevision);
+        Project baseline=ProjectRename.rename(this,name,next,draft);
+        if(active){
+            main.removeCallbacks(autosave);
+            ++readId;gitEpoch++;controls.clear();resetRunConfirmation();
+            Project renamed=draft.renamed(next);
+            assistant.workspaceChanging(renamed);
+            if(Build.VERSION.SDK_INT>=36)StudioFunctions.revoke();
+            operator.revokeWeb();skills.clear();RunDirectory.clear(this);deviceRunner.reset();recent=null;
+            project=renamed;
+            ui.explorer.bind(renamed);
+            if(baseline==null)openedFiles=renamed.copy().files;
+            compareWith(baseline);
+            assistant.codex.refreshSkills(renamed);
+        }
+        if(ui.onPage(Page.PROJECTS))projects();
+        return active;
     }
     void named(String stem){
         ask(stem==null?getString(R.string.ui_save_as):getString(R.string.ui_new_project),stem==null?project.name+getString(R.string.ui_copy):getString(R.string.ui_my_projects),name->{
@@ -661,39 +698,47 @@ public final class StudioActivity extends Activity {
         return true;
     }
     void options(){
-        var items=new java.util.ArrayList<>(List.of(getString(R.string.ui_run_confirmation),getString(R.string.ui_vulkan_support),getString(R.string.ui_openxr_support),getString(R.string.language),getString(R.string.ui_about_vulkan_studio),getString(R.string.build_force_run),getString(R.string.git_title)));
+        var items=new java.util.ArrayList<>(List.of(getString(R.string.ui_vulkan_support),getString(R.string.ui_openxr_support),getString(R.string.language),getString(R.string.ui_about_vulkan_studio),getString(R.string.build_force_run),getString(R.string.git_title)));
         if(BuildConfig.CONTROL_LAB)items.add(getString(R.string.browser_personal));
         controlMenu("Vulkan Studio",items,StudioControls.NORMAL,i->{
             switch(i){
-                case 0 -> configureRunConfirmation();
-                case 1 -> capabilities(false);
-                case 2 -> capabilities(true);
-                case 3 -> chooseLanguage();
-                case 4 -> about();
-                case 5 -> runCurrent(true);
-                case 6 -> git();
-                case 7 -> {
-                    if(controls.clicking())controls.reject("个人标签仅本人可用。打开网页请使用 browser_open。");
-                    else if(BuildConfig.CONTROL_LAB)operator.devices.pages.openPersonal();
+                case 0 -> capabilities(false);
+                case 1 -> capabilities(true);
+                case 2 -> chooseLanguage();
+                case 3 -> about();
+                case 4 -> runCurrent(true);
+                case 5 -> {
+                    if(controls.clicking())controls.reject("本地 Git 请用 git_status 等工具。本人管理身份和远端用 open_git");
+                    else git();
+                }
+                case 6 -> {
+                    if(controls.clicking())controls.reject("请用 browser_open 请求使用浏览器，当前标签需本人确认。");
+                    else if(BuildConfig.CONTROL_LAB)operator.browser.pages.openPersonal();
                 }
             }
         });
     }
     private boolean english;
+    String language(){
+        var selected=getSystemService(android.app.LocaleManager.class).getApplicationLocales();
+        return selected.isEmpty()?"system":selected.get(0).getLanguage().equals("zh")?"zh":"en";
+    }
+    void language(String target){
+        if(!target.equals(language()))getSystemService(android.app.LocaleManager.class)
+            .setApplicationLocales(android.os.LocaleList.forLanguageTags(switch(target){
+                case "zh" -> "zh-Hans";
+                case "en" -> "en";
+                case "system" -> "";
+                default -> throw new IllegalArgumentException();
+            }));
+    }
     private void chooseLanguage(){
-        var manager=getSystemService(android.app.LocaleManager.class);
-        var selected=manager.getApplicationLocales();
-        int current=selected.isEmpty()?0:selected.get(0).getLanguage().equals("zh")?1:2;
+        int current=List.of("system","zh","en").indexOf(language());
         var names=new String[]{getString(R.string.follow_system),"简体中文","English"};
         StudioControls.dialog(this,StudioControls.NORMAL).setTitle(R.string.language)
             .setSingleChoiceItems(names,current,(dialog,i)->{
                 dialog.dismiss();
-                if(i==current)return;
-                manager.setApplicationLocales(android.os.LocaleList.forLanguageTags(switch(i){
-                    case 1 -> "zh-Hans";
-                    case 2 -> "en";
-                    default -> "";
-                }));
+                language(List.of("system","zh","en").get(i));
             }).setNegativeButton(R.string.ui_cancel,null).show();
     }
     void openUsage(){assistant.codex.manageUsage();}
@@ -1161,6 +1206,7 @@ public final class StudioActivity extends Activity {
     @Override protected void onResume(){
         super.onResume();
         foreground=true;
+        operator.browser.pages.foreground();
         deviceRunner.refreshViewport();
         deviceRunner.resumeAfterDocument();
         if(Build.VERSION.SDK_INT>=36)StudioFunctions.enter(this);
@@ -1188,7 +1234,7 @@ public final class StudioActivity extends Activity {
         super.onStop();
     }
     @Override protected void onDestroy(){
-        operator.devices.pages.destroy();
+        operator.browser.pages.destroy();
         git.close();
         ui.endConsoleSession();
         apkExport.cancel();
@@ -1227,57 +1273,6 @@ public final class StudioActivity extends Activity {
     }
     boolean deviceActive(){return deviceRunner.active();}
     boolean building(){return deviceRunner.active()&&!deviceRunner.running();}
-    private void configureRunConfirmation(){
-        int epoch=foregroundEpoch;
-        Project target=project;
-        var group=new RadioGroup(this);
-        group.setOrientation(RadioGroup.VERTICAL);
-        ui.pad(group,18,8,18,4);
-        var intro=ui.label(getString(R.string.ui_applies_to_manual_runs_ai_actions),13,MUTED,false);
-        intro.setSingleLine(false);
-        intro.setEllipsize(null);
-        ui.pad(intro,6,0,6,10);
-        group.addView(intro);
-        for(var mode:RunConfirmation.values()){
-            var choice=new RadioButton(this);
-            choice.setId(View.generateViewId());
-            choice.setTag(mode);
-            choice.setTextColor(INK);
-            choice.setTextSize(16);
-            choice.setMinHeight(ui.dp(50));
-            ui.pad(choice,8,7,4,7);
-            String detail=switch(mode){
-                case DEFAULT -> getString(R.string.ui_also_ask_when_returning_to_the);
-                case ALWAYS -> getString(R.string.ui_ask_even_if_the_project_is);
-                case SKIP_PROJECT -> getString(R.string.ui_includes_future_edits_resets_when_switching);
-            };
-            var text=new android.text.SpannableString(getString(mode.title)+"\n"+detail);
-            int start=getString(mode.title).length()+1;
-            text.setSpan(new android.text.style.ForegroundColorSpan(MUTED),start,text.length(),0);
-            text.setSpan(new android.text.style.RelativeSizeSpan(.8f),start,text.length(),0);
-            choice.setText(text);
-            group.addView(choice,new RadioGroup.LayoutParams(ui.match,ui.wrap));
-            if(mode==confirmation)group.check(choice.getId());
-        }
-        var caution=ui.label(getString(R.string.ui_graphics_code_can_access_app_files),13,0xffffbc93,false);
-        caution.setSingleLine(false);
-        caution.setEllipsize(null);
-        ui.pad(caution,6,8,6,4);
-        group.addView(caution);
-        var scroll=new ScrollView(this);
-        scroll.addView(group);
-        // The manual run policy and trust prompts always require the person at the device.
-        new AlertDialog.Builder(this).setTitle(getString(R.string.ui_run_confirmation)).setView(scroll)
-            .setPositiveButton(getString(R.string.ui_ok),(d,i)->{
-                if(controls.clicking()||!foreground||epoch!=foregroundEpoch||target!=project){
-                    hint(getString(R.string.ui_project_or_foreground_state_changed_try));return;
-                }
-                View selected=group.findViewById(group.getCheckedRadioButtonId());
-                var mode=(RunConfirmation)selected.getTag();
-                if(mode!=confirmation){confirmation=mode;confirmedRevision="";}
-            }).setNegativeButton(getString(R.string.ui_cancel),null).show();
-    }
-
     void vrUnavailable(){
         if(!foreground||!hasWindowFocus())return;
         StudioControls.dialog(this,StudioControls.NORMAL).setTitle(getString(R.string.ui_experience_vr_on_a_headset))
@@ -1323,13 +1318,16 @@ public final class StudioActivity extends Activity {
             String why=operator.runLimitMessage(requester);
             controls.reject(why);hint(why);return;
         }
-        if(consent==null&&(temporaryLogin||controls.clicking()&&approvalMode()==Approval.MANUAL||confirmation.prompt(key.equals(confirmedRevision)))){
+        // Explicit human Run is sufficient for ordinary local code. Synthetic UI
+        // input, private sessions and unreviewed incoming revisions are distinct.
+        boolean review=requester!=null||GitActions.incoming(this,snapshot)&&!key.equals(confirmedRevision);
+        if(consent==null&&(temporaryLogin||review)){
             int epoch=foregroundEpoch;
             String note=temporaryLogin?getString(R.string.ui_sign_in_now_lasts_for_this):
-                confirmation==RunConfirmation.ALWAYS?getString(R.string.ui_confirmation_is_required_every_time):getString(R.string.ui_changes_or_leaving_the_app_will);
+                getString(R.string.ui_changes_or_leaving_the_app_will);
             new AlertDialog.Builder(this).setTitle(snapshot.spatial()?getString(R.string.ui_run_pico_spatial_project):snapshot.vr()?getString(R.string.ui_run_project_with_vr_callbacks):snapshot.graphics()?getString(R.string.ui_run_native_vulkan_project):getString(R.string.ui_build_native_c_project))
                 .setMessage(snapshot.name+" · "+snapshot.files.size()+getString(R.string.ui_files_n_n)+
-                    getString(R.string.build_save_notice)+"\n"+
+                    getString(requester!=null&&operator.chatting()?R.string.agent_draft_build:R.string.build_save_notice)+"\n"+
                     (snapshot.spatial()?getString(R.string.ui_spatial_apps_can_open_multiple_containers):
                     snapshot.vr()?getString(R.string.ui_graphics_apps_can_access_app_files):
                     snapshot.graphics()?getString(R.string.ui_graphics_code_runs_in_a_separate):
@@ -1370,7 +1368,13 @@ public final class StudioActivity extends Activity {
     }
     private void startSnapshot(Project snapshot,String revision,ChatGptAuth auth,boolean keepChat,boolean authorized,boolean manual,boolean force,boolean compileOnly)throws IOException{
         if(apkExport.building())throw new IOException(getString(R.string.apk_busy));
-        saveForBuild(snapshot);
+        // Includes toolbar/terminal invocations from the same task. A physical
+        // user run, even while a provider is replying, retains its normal save.
+        if(!manual&&operator.chatting()){
+            if(!unchanged(snapshot))throw new IOException(getString(R.string.ui_project_changed_run_again));
+            snapshot.store(this,"work.json");
+            main.removeCallbacks(autosave);
+        }else saveForBuild(snapshot);
         if(!auth.prepareForExecution())throw new IOException(getString(R.string.ui_cannot_protect_local_accounts_run_canceled));
         if(!ui.graphics&&!keepChat){
             if(!ui.onPage(Page.CODE))codePage();

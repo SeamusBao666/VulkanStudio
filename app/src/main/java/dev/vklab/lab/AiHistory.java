@@ -39,8 +39,20 @@ final class AiHistory {
 
     boolean enabled(){return prefs.getBoolean("remember",true);}
     void enabled(boolean on){prefs.edit().putBoolean("remember",on).apply();}
-    String selected(String scope){return prefs.getString(scope,"");}
-    void select(String scope,String id){prefs.edit().putString(scope,id).apply();}
+    // Control Lab has one selected conversation per account. Migrate only the
+    // selected thread of the first workspace, never combine project histories.
+    private String selectionKey(String scope){
+        if(!BuildConfig.CONTROL_LAB)return scope;
+        try{return "active-conversation/"+owner();}
+        catch(IOException unavailable){return scope;}
+    }
+    String selected(String scope){
+        String key=selectionKey(scope);
+        if(!key.equals(scope)&&!prefs.contains(key))
+            prefs.edit().putString(key,prefs.getString(scope,"")).apply();
+        return prefs.getString(key,"");
+    }
+    void select(String scope,String id){prefs.edit().putString(selectionKey(scope),id).apply();}
     String begin(String scope){
         if(!enabled())return "";
         String id=selected(scope);

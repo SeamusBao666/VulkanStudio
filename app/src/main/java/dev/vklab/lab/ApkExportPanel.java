@@ -16,6 +16,15 @@ final class ApkExportPanel {
     static final int SAVE=0x3121, REPLACE=0x3122, SOURCES=0x3123, KEEP=0x3124, KEEP_REPLACE=0x3125;
     private boolean busy,building;
     boolean building(){return building;}
+    String stage(){
+        if(cancelled&&busy)return "cancelling";
+        if(building)return "building";
+        if(awaiting!=0)return "system";
+        if(busy)return "processing";
+        if(signing!=null)return "signing";
+        if(pending!=null)return "ready";
+        return progress!=null?"review":"idle";
+    }
     private int awaiting;
     private String packageName;
     private boolean compatible,cleanInstall,replaceOnInstall;

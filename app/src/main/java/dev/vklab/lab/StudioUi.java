@@ -54,14 +54,6 @@ final class StudioUi {
     boolean consolePage,collapsed;
     private boolean error;
     private String activeFile=Project.ENTRY;
-    private final TextView changes;
-    void showChanges(TaskChanges preview){
-        String label=preview.label(activeFile);
-        changes.setVisibility(label.isEmpty()||diff.active()?View.GONE:View.VISIBLE);
-        changes.setText(pageColumn.getWidth()>=dp(440)?"AI "+label:"AI");
-        changes.setContentDescription(a.getString(R.string.ui_review_ai_edits)+activeFile+" "+label);
-        changes.setTooltipText(a.getString(R.string.ui_ai_snapshot)+label);
-    }
     private final Runnable translateToolbar;
     private TextView splashTitle;
     boolean hasGraphics(){return graphics;}
@@ -211,15 +203,9 @@ final class StudioUi {
         LinearLayout.LayoutParams activeSize=weight(true,1);
         activeSize.height=dp(32);
         tabBar.addView(activeTab,activeSize);
-        changes=action("",MINT,"",v->a.operator.preview().show(a,this,activeFile));
-        changes.setTextSize(11);changes.setMinWidth(dp(32));changes.setMaxWidth(dp(92));
-        changes.setVisibility(View.GONE);changes.setBackground(touch(0xff203c40,7));
-        pad(changes,5,0,5,0);
-        var changesSize=params(wrap,32);
-        changesSize.leftMargin=dp(4);
-        tabBar.addView(changes,changesSize);
         TextView search=toolbar(a.getString(R.string.ui_search_file_or_project),"search",LILAC,v->a.findText());
-        consoleTab=toolbar(a.getString(R.string.ui_console),"terminal",MUTED,v->consoleChoices());
+        consoleTab=toolbar(a.getString(R.string.ui_console),"terminal",MUTED,v->openConsoleTab());
+        consoleTab.setOnLongClickListener(v->{consoleChoices();return true;});
         consoleTab.setText("▾");consoleTab.setTextSize(11);
         undo=toolbar(a.getString(R.string.ui_undo),"undo",MUTED,v->editHistory(false));
         redo=toolbar(a.getString(R.string.ui_redo),"redo",MUTED,v->editHistory(true));
@@ -227,7 +213,6 @@ final class StudioUi {
         for(TextView item:List.of(search,consoleTab,undo,redo,save))tabBar.addView(item,params(40,40));
         right.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
             if(r-l==or-ol)return;
-            if(a.operator!=null)showChanges(a.operator.preview());
             boolean compact=r-l<dp(325);
             runtimeFiles.setText(compact?a.getString(R.string.ui_file_io_compact):a.getString(R.string.ui_file_i_o));
             runtimeFiles.setLayoutParams(params(compact?60:86,match));
@@ -719,12 +704,43 @@ final class StudioUi {
         setConsolePage(false);
     }
     private void cycleFileMode(){
-        if(consolePage||diff.active()&&diff.split){setConsolePage(false);return;}
+        if(consolePage){
+            setConsolePage(false);
+            if(!a.changedFile(activeFile))return;
+        }
+        if(diff.active()&&diff.split){setConsolePage(false);return;}
         if(diff.active()){diff.stack();updateFileMode();return;}
         a.hideKeyboard();
         a.showFileDiff(false);
     }
     boolean commandsVisible(){return commands!=null&&commands.root.getVisibility()==View.VISIBLE;}
+    private boolean taskTerminal;
+    boolean taskTerminal(){return taskTerminal&&commandsVisible();}
+    void showTaskTerminal(){
+        if(!a.foreground()||a.gitVisible()||commandsVisible()&&!taskTerminal)return;
+        a.codePage();explorer.close();a.hideKeyboard();
+        preferCommands=true;
+        taskTerminal=true;
+        displayConsole(true,true);
+    }
+    void endTaskTerminal(){taskTerminal=false;}
+    private void openConsoleTab(){
+        if(a.controls.clicking()){
+            if(preferCommands&&a.operator.chatting())showTaskTerminal();else a.openConsole();
+            return;
+        }
+        if(!a.foreground()||a.gitVisible()||consoleMenu!=null)return;
+        if(consolePage)consoleChoices();
+        else selectConsole(preferCommands&&!a.operator.active());
+    }
+    private void selectConsole(boolean commandMode){
+        if(commandMode&&a.operator.active()){a.hint(a.getString(R.string.ui_workspace_changed_or_busy));return;}
+        if(consolePage&&commandMode==commandsVisible())return;
+        a.hideKeyboard();
+        explorer.close();
+        if(commandMode){a.operator.revokeWeb();a.controls.clear();}
+        displayConsole(true,commandMode);
+    }
     private void consoleChoices(){
         if(a.controls.clicking()){a.openConsole();return;}
         if(!a.foreground()||a.gitVisible()||consoleMenu!=null)return;
@@ -734,17 +750,12 @@ final class StudioUi {
         choices.add(1,1,0,R.string.cli_output);
         choices.add(1,2,1,R.string.cli_title);
         choices.setGroupCheckable(1,true,true);
-        choices.findItem(preferCommands?2:1).setChecked(true);
+        choices.findItem((consolePage?commandsVisible():preferCommands)?2:1).setChecked(true);
         menu.setOnMenuItemClickListener(item->{
             if(consoleMenu!=menu||!a.foreground()||a.gitVisible()||a.controls.clicking())return true;
             boolean commands=item.getItemId()==2;
-            if(commands&&a.operator.active()){a.hint(a.getString(R.string.ui_workspace_changed_or_busy));return true;}
-            preferCommands=commands;
-            if(consolePage&&commands==commandsVisible())return true;
-            a.hideKeyboard();
-            explorer.close();
-            if(commands){a.operator.revokeWeb();a.controls.clear();}
-            displayConsole(true,commands);
+            selectConsole(commands);
+            if(consolePage&&commandsVisible()==commands)preferCommands=commands;
             return true;
         });
         menu.setOnDismissListener(m->{if(consoleMenu==m)consoleMenu=null;});
@@ -758,6 +769,7 @@ final class StudioUi {
     }
     void setConsolePage(boolean show){if(show)preferCommands=false;displayConsole(show,false);}
     private void displayConsole(boolean show,boolean commandMode){
+        if(!commandMode)taskTerminal=false;
         if(commandsVisible()&&!commandMode)commands.hide();
         if(diff.active())diff.close();
         consolePage=show;
@@ -776,9 +788,8 @@ final class StudioUi {
             item.setEnabled(editing);
             item.setAlpha(editing?1:.35f);
         }
-        if(a.operator!=null)showChanges(a.operator.preview());
         int tint=consolePage?MUTED:compare?MINT:LILAC;
-        String action=editing?a.getString(R.string.ui_show_unsaved_changes_inline):compare&&!diff.split?a.getString(R.string.ui_stacked_diff):a.getString(R.string.ui_back_to_editor);
+        String action=(editing||consolePage&&a.changedFile(activeFile))?a.getString(R.string.ui_show_unsaved_changes_inline):compare&&!diff.split?a.getString(R.string.ui_stacked_diff):a.getString(R.string.ui_back_to_editor);
         activeTab.setSelected(!consolePage);
         activeTab.setTextColor(tint);
         activeTab.setBackground(touch(consolePage?Color.TRANSPARENT:compare?0xff193839:0xff202b40,6));
@@ -791,7 +802,7 @@ final class StudioUi {
     private void updateConsoleTab(){
         consoleTab.setSelected(consolePage);
         String label=a.getString(R.string.ui_console);
-        if(consolePage)label+=" · "+a.getString(commandsVisible()?R.string.cli_title:R.string.cli_output);
+        label+=" · "+a.getString((consolePage?commandsVisible():preferCommands)?R.string.cli_title:R.string.cli_output);
         consoleTab.setContentDescription(label);consoleTab.setTooltipText(label);
         int tint=error?RED:consolePage?MINT:MUTED;
         StudioGlyph terminalIcon=(StudioGlyph)consoleTab.getCompoundDrawables()[0];

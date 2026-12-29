@@ -55,6 +55,13 @@ final class ProviderChecks implements AgentProvider {
             }
         }
         check(advertised.size()==menu.definitions.size()&&advertised.stream().allMatch(menu::advertised),"schema coverage");
+        if(BuildConfig.CONTROL_LAB&&advertised.contains("browser")&&
+                messages.length()<=3&&messages.getJSONObject(0).optString("role").equals("system")){
+            String guide=messages.getJSONObject(0).optString("content");
+            check(advertised.containsAll(java.util.Set.of("web_search","web_fetch"))&&
+                guide.contains("web_search")&&guide.contains("web_fetch")&&guide.contains("target=current")&&
+                guide.contains("用户点名"),"web choice and user precedence in system instructions");
+        }
         var last=messages.getJSONObject(messages.length()-1);
         Bitmap frame=null;
         JSONArray content=last.optJSONArray("content");

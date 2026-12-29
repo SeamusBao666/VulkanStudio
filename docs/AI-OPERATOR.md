@@ -1,5 +1,11 @@
 # 用文字或语音指挥 Vulkan Studio
 
+Control Lab 18 的内置 Agent 点发送即开始，可按本轮要求管理本机 Studio 工程。长按发送可单独核对或缩小范围。底部的工程范围和附件说明仅显示状态，点「＋」选择附件。手动和自动审批仍由本人选择，自动审批时直接打开公开网页和续看刚共享的标签。自动审批时，明确点名的普通存档可删除，含 Git 历史、目标不明确或未选定的私人标签仍需本人核对。纯对话无执行权限，外部连接不继承发送按钮的作用范围。联网工具由 Agent 按[任务目标](WEB-RESEARCH.md)选择。
+
+Control Lab 18 在同一账号下保持当前对话，第一次升级仅沿用当前工程选中的对话，不合并其他工程的历史。授予所有本地工程范围后，Agent 可以在同一任务中新建、打开、保存和切换工程，每次切换返回当前工程状态，旧编辑、画面和终端上下文随之失效。模型等待回复时，若用户切换工程，Studio 会丢弃旧指令并要求模型先核对新状态。切换时撤销待审请求、旧 Skill 范围及终端状态。正在执行原生操作或持有设备授权时可能中断。
+
+在自动审批下可直接说「新建工程，导入 earcut，用它剖分一个正方形，编译运行并报告三角形数量」。Studio 按固定版本校验源码和许可证，加入草稿后检查文件是否仍与本次下载一致。导入本身不会启动程序。要求编译运行时，可在同一任务中继续并核对输出。未指定预设时，Agent 可提交带完整文件哈希的清单，格式见[源码库指南](WEB-RESEARCH.md)。校验失败不会把未通过的文件加入工程。
+
 在「代码 → 控制台 → 终端」浏览工程、运行只读管道、构建和使用 [Git 命令](GIT.md#用命令行操作)。Agent 和 MCP 使用[工程工具](GIT.md#终端与工程工具)，每个任务有独立目录。个人终端、历史和 Android sh 只由本人操作。程序标准输入、编译和运行日志保持独立。
 
 编辑器、渲染预览和 Agent 工作界面不主动禁止系统录屏。API 密钥、配对与连接详情、任务授权、联网与媒体发送确认、源码库自定义清单与下载和导入确认、APK 签名以及 Git 身份、远程表单和推送确认在独立的受保护窗口显示。关闭后无需切换录屏设置。录屏前请检查画面里的源码、对话和程序输出，避免手动显示秘密。系统或设备策略仍可能限制截图。Studio 的画面工具仅取程序视口或程序输出，不读取系统录屏。
@@ -12,7 +18,7 @@ Vulkan Studio 0.18.0-preview 使用常规版包名 `dev.vklab.lab`，可从同�
 
 本分支的并排试用包叫 **Vulkan Studio Web 62**，包名 `dev.vklab.lab.web.media`，与正式版、Agent 5、Web 61 的工作区、历史、账号和 MCP 邀请分开。手动导入及本机编译无需 AI 登录。内置 Agent 要单独登录或选择已配置的供应商。
 
-[阅读网页、联网搜索与导入源码库](WEB-RESEARCH.md)均需本人确认。直接链接不经过搜索服务。图片、PDF 和短视频请先核对[本机预览和发送范围](WEB-MEDIA.md)。页面里的图片、字幕和其他引用不会自动加载。Exa 会预填经过校验的公开检索建议，允许本人修改或拒绝。免密钥试用有限额，可选仅搜索或允许继续读取结果。回执中的实际来源可点开。读到外部内容后，运行和高风险操作即使在自动模式也要复核。对话模式没有联网工具，外部 MCP 和 App Functions 也无法让 Studio 代为访问网页。
+常规版的[阅读网页、联网搜索与导入源码库](WEB-RESEARCH.md)均需本人确认。直接链接不经过搜索服务。图片、PDF 和短视频请先核对[本机预览和发送范围](WEB-MEDIA.md)。页面里的图片、字幕和其他引用不会自动加载。Exa 会预填经过校验的公开检索建议，允许本人修改或拒绝。免密钥试用有限额，可选仅搜索或允许继续读取结果。回执中的实际来源可点开。读到外部内容后，运行和高风险操作即使在自动模式也要复核。对话模式没有联网工具，外部 MCP 和 App Functions 也无法让 Studio 代为访问网页。
 
 「内置 AI」提供 Agent 和对话两种模式。同一栏的「分享导入」可直接手动交换文件与文字。「外置 AI」下的「MCP」让本机、电脑或另一部手机上的 Agent 连接 Studio。「AppFunctions」显示系统调用能力和参数。详见[使用说明](../README.md#ai-和工程交换)。
 
@@ -28,13 +34,13 @@ Vulkan Studio 0.18.0-preview 使用常规版包名 `dev.vklab.lab`，可从同�
 
 已授权的 `state` 和 MCP 的 `inspect(status)` 返回 `viewport`。其中 `width/height` 是目标像素，`left/top/viewWidth/viewHeight` 是实际显示矩形，`windowWidth/windowHeight` 是应用窗口。还可查 `rotation`（度）、`densityDpi`、`safeInsets`、`imeInsets`、`fullscreen`、`ime`、`visible`、`focused` 和 `generation`。代次仅在本次运行内比较，0 表示没有运行中的图形视口。切换布局后重新查状态，同时检查运行结果和应用帧。状态不含用户触摸轨迹或键盘文字。
 
-手动运行、授权后的 AI 试跑和导出 APK 都会在编译前保存整个当前工程。首次保存创建存档，之后会更新同名存档。保存失败时停止编译，编译失败仍保留改动。需要保留旧版本时先另存为。审批和运行授权仍按各渠道执行，未应用的对话预览不会写入工程。开始打包时会在保存成功后停止当前预览。
+内置 Agent 每次开始新任务先保存当前工程。任务内编译、试跑与补充要求都不自动更新同名存档，草稿仍可恢复。手动运行、外部 MCP 和 App Functions 构建及导出 APK 沿用编译前保存。首次保存创建存档，之后会更新同名存档。保存失败时停止编译，编译失败仍保留改动。需要保留旧版本时先另存为。审批和运行授权仍按各渠道执行，未应用的对话预览不会写入工程。开始打包时会在保存成功后停止当前预览。
 
 `run` 默认按需编译，传 `rebuild=1` 强制本次全量重编。内置 Agent 的 `play` 也支持该参数。重开 Studio 后仍可复用经校验的构建。完整复用时结果包含 `buildReused=true` 和 `compileMs=0`。`compiledUnits` 和 `reusedUnits` 分别表示这次编译和复用的 C++ 源文件数，直接运行时均为 0。每次重新执行程序，授权和输入仍按本次运行处理。
 
 用 `state` 或 MCP 的 `inspect(status)` 的 `projectLimits` 查询本机文件数、目录数、UTF-8 文本字节数、运行文件项数和目录深度。大工程用 `list` 分页、`find` 定位、`read` 分段查阅。单次请求和附件的大小限制仍然有效。
 
-「工程 → 窗口」通过已有的 `ui_list`、`ui_click` 和 `ui_scroll` 操作。每次交互后重新枚举控件，遵守本渠道授权。通过 `state` 或 MCP 的 `inspect(status)` 的 `windowDefaults` 查询下次启动设置。平面工程运行时，`viewport.windowRequest` 是当前请求，`statusBarVisible`、`navigationBarVisible` 和尺寸反映实际状态。用 `sdk_search`、`sdk_read` 查看 `studio_window.hpp` 的能力和异步结果。窗口设置无需签名权限。常用勾选项和自定义声明共用根目录的 [apk-manifest.json](APK-EXPORT.md#工程清单)。`spatialActivity` 指向唯一的 Spatial 容器类，VR 和 Spatial 的组件配置仅在相应组件被打包时生效。可按原有工程读写权限修改和核对，用户在签名后选择「预览清单」可查最终结果。只声明用户需要的权限，签名、安装确认和系统授权均由用户操作。独立 APK 的 VR 交互由工程负责。独立应用不继承 Studio 的授权。`studio_permissions.hpp` 可查询相机、麦克风、Android XR 和 PICO 手部追踪权限。缺少声明或系统不支持相应手部权限时返回 `ENOTSUP`。
+「工程 → 窗口」可用 window 对比旧值后更新，也可通过已有的 `ui_list`、`ui_click` 和 `ui_scroll` 操作。每次交互后重新枚举控件，遵守本渠道授权。通过 `state` 或 MCP 的 `inspect(status)` 的 `windowDefaults` 查询下次启动设置。平面工程运行时，`viewport.windowRequest` 是当前请求，`statusBarVisible`、`navigationBarVisible` 和尺寸反映实际状态。用 `sdk_search`、`sdk_read` 查看 `studio_window.hpp` 的能力和异步结果。窗口设置无需签名权限。常用勾选项和自定义声明共用根目录的 [apk-manifest.json](APK-EXPORT.md#工程清单)。`spatialActivity` 指向唯一的 Spatial 容器类，VR 和 Spatial 的组件配置仅在相应组件被打包时生效。可按原有工程读写权限修改和核对，用户在签名后选择「预览清单」可查最终结果。只声明用户需要的权限，签名、安装确认和系统授权均由用户操作。独立 APK 的 VR 交互由工程负责。独立应用不继承 Studio 的授权。`studio_permissions.hpp` 可查询相机、麦克风、Android XR 和 PICO 手部追踪权限。缺少声明或系统不支持相应手部权限时返回 `ENOTSUP`。
 
 从空白工程适配屏幕时，可用 `sdk_search` 在 `studio_input.hpp` 查 `window_info(` 和 `poll_motion(`，再用 `sdk_read` 读取附近声明。参见[窗口与多指输入](../README.md#窗口与多指输入)。现有 AI 点击和拖动仍按视口 0 到 1000 定位，C++ 事件使用渲染区像素。输入监听只在当前运行的视口内生效。
 
@@ -66,9 +72,9 @@ Agent 和对话共用同一账号下选中的历史。点「历史 → 继续对
 OpenAI、Claude、Gemini 和 DeepSeek 均支持内置 Agent 与对话预览。本版为实验性 API 接入，已用合成响应验证，未验证真实密钥、套餐、模型开放范围及计费。没有这些账号仍可照常使用 ChatGPT 和外置 AI。
 
 1. 未配置密钥时可先从预设中选模型。配置后打开模型列表会查询当前账号的目录，也可手动点「刷新」。选定模型后，若接口提供可用档位，还可以选择思考强度。未选择强度时由服务决定。
-2. 点齿轮，在安全输入框中填入自己的 API Key。点「完成」只在内存中配置，尚未验证密钥。回到输入框再发送。请勿把密钥写进工程、普通对话或分享邀请。API 可能按量计费，请在对应控制台核对限额。
+2. 在对应供应商的设置中点「官方 API Key 获取入口」。只有手动点击会启动系统浏览器，目标是[DeepSeek](https://platform.deepseek.com/api_keys)、[OpenAI](https://platform.openai.com/api-keys)、[Claude](https://platform.claude.com/settings/keys) 或 [Gemini](https://aistudio.google.com/apikey)。不要把密钥写进工程、普通对话或分享邀请。回到设置输入个人 API Key，点完成。用量在提供方设置中查看，返回的 token 统计无法代替服务方的实际账单。
 3. Agent 使用当前审批模式和授权。对话由本人应用。切到后台后工具在动作边界暂停，返回后核对状态再继续。切换服务不会带入另一家的问答、预览或附件。
-4. 密钥不写入配置或历史。切换服务、离开前台不主动注销，进程结束后需重新输入。对话按提供方和密钥的本地摘要划分，使用独立 Android Keystore 密钥加密。移除 API Key 后原记录保留，需用相同密钥找回。要删除记录，请先清空该账号的对话历史，再移除密钥。
+4. 默认仅在当前进程使用密钥。「仅在本机的 Vulkan Studio 中保存 API Key」按供应商单独选择。启用需要设备安全锁屏和 Android 系统验证，密文位于当前安装实例的 noBackup 私有目录。进程重启后选择相应供应商，在设置或发送按钮解锁，首次使用核对消息再发送。取消验证不发送。关闭后点完成清除留存，本进程仍可使用。点移除清除本进程和留存，分别管理原有加密历史。重装、清数据或安全锁失效后可能需重新配置。AI 没有密钥、开关、授权或解锁动作。
 5. 这是个人设备直接访问官方 API 的模式。不要把共享密钥打包进分发版。图形程序和 Studio 共享应用权限，请只执行可信代码。密钥输入框禁止自动保存、内容捕获和窗口截图，仍需使用可信输入法和设备。OpenAI 建议将密钥放在后端，手机直连仍有暴露风险。请使用个人专用的受限密钥，避免在不可信设备上使用。参阅 [OpenAI 的密钥安全建议](https://help.openai.com/en/articles/5112595-best-practices-for-api-key-safety)和 [Google 的密钥使用说明](https://ai.google.dev/gemini-api/docs/api-key)。
 
 目录来自 [OpenAI](https://developers.openai.com/api/reference/resources/models/methods/list/)、[Claude](https://platform.claude.com/docs/en/api/models/list)、[Gemini](https://ai.google.dev/api/models) 和 [DeepSeek](https://api-docs.deepseek.com/api/list-models/)。仅向选定厂商查询模型，不发送工程、对话或附件。目录只在当前进程中缓存，移除或更换密钥会清除该厂商目录。刷新失败时列表标注「上次查询」或「预设」，不代表这些模型仍可用。ChatGPT 登录沿用独立的账号目录。
@@ -142,9 +148,9 @@ Agent 统一由 Koog 调用 Studio 原生工具。连接只使用已选择的账
 
 ### 查看单轮 AI 修改与还原草稿
 
-- 在对话结果下点「查看修改」，选择文件。代码页文件名旁的「AI」也能打开最近一次 AI 修改快照。保存工程后，聊天中的快照仍然保留。
+- 在对话结果下点「查看修改」，或在代码页点顶部文件名查看与已保存版本的差异。点文件树中本轮修改且尚未保存的文本文件也会直接打开差异。原有保存按钮保存整份工程，工程页可丢弃草稿。代码区没有第二个 AI 快照按钮。
 - 「还原草稿」只针对最近一轮可还原的任务，恢复任务开始前的工程草稿、打开的文件、标准输入和帧率。执行中同步了手动编辑时，恢复到最近一次同步手改后的版本。任务结束后又改了工程、标准输入或帧率，应用会阻止还原。已保存的工程和聊天历史会保留。
-- 显示的是 AI 修改时的快照。你与 AI 交替编辑同一文件时，记录会标记手动编辑，之后只对比最近一段 AI 改动。跨工程打开其他草稿会重置本轮比较。代码页展示当前工作区最近一次修改，对话历史可查看保存过的预览。
+- 显示的是 AI 修改时的快照。你与 AI 交替编辑同一文件时，记录会标记手动编辑，之后只对比最近一段 AI 改动。跨工程打开其他草稿会重置本轮比较。下一轮发送会保存这轮的最终草稿，代码页和 diff 从新基准开始。历史预览只供查看。明确要求保存、执行需要保存的 Git 操作或本人手动编译会更新存档，普通 Agent 试跑不会。
 - 预览按行近似对齐，较大的重写会合并显示。每行最长展示 500 个字符，单文件超过 512,000 个字符或二进制资源只标操作类型。历史每轮最多保存 64 个文件条目和约 12,000 个字符的差异片段，不能当作工程备份。
 
 ### 用量和上下文
@@ -262,7 +268,7 @@ args = ["-B", "C:/path/to/VulkanStudio-MCP.pyz", "--adb-pair", "--adb-package", 
 
 用 `inspect(topic="actions")` 查签名和入口映射，`inspect(topic="schema", action="terminal_grep")` 查单项原始约束。使用分类入口时，将原始的 `action` 改为 `op`。旧脚本仍可直调原动作名（停止运行用 `stop_run`）或通过 `operate` 执行。新版桌面 stdio 转发手机的定义和调用，另支持等待新需求。桌面 1.0 保留原有 8 项和 `oneOf`。旧名 `status`、`request`、`project`、`diagnostics` 继续兼容。
 
-内置 Koog 普通任务共 19 项。与外部共用 10 个常用工具和 5 个分类，另有 `web_fetch`、`web_search`、`ask_user`、`tools`。`tools()` 返回当前任务索引，`tools(name="git")` 返回该类签名，`tools(name="git_commit")` 返回该动作的调用方式与参数。Control Lab 的普通视觉任务另有 `browser`，获设备授权的任务使用 `device`。网页专项任务只展示 9 个浏览器动作与 `ask_user`。每次调用仍由当前会话按原子动作检查参数、前台、授权和任务预算。
+内置 Koog 普通任务共 19 项。与外部共用 10 个常用工具和 5 个分类，另有 `web_fetch`、`web_search`、`ask_user`、`tools`。`tools()` 返回当前任务索引，`tools(name="git")` 返回该类签名，`tools(name="git_commit")` 返回该动作的调用方式与参数。Control Lab 的普通视觉任务另有 `browser`，获设备授权的任务使用 `device`。`tools(name="network")` 汇总本次可用的 Web Search（`web_search`，采用 Exa）、`web_fetch`、内置浏览器和源码导入操作，不新增模型工具。只有独立网页自测使用 11 个浏览器动作与 `ask_user` 的专用菜单。每次调用仍由当前会话按原子动作检查参数、前台、授权和任务预算。
 
 两个 SDK 工具只读取随包的头文件，可以并发，但仍需前台执行授权并计步。直接调用 `sdk_search` 时传 `{"path":"openxr/","text":"xrCreateInstance("}`。兼容写法为 `operate` 加 `{"command":{"action":"sdk_search","path":"openxr/","text":"xrCreateInstance("}}`。直达工具拒绝另传 `action`。两者共用同一解析器、执行器、授权和取消路径。`inspect` 中读取 Skill 会登记使用，不能将整个工具当成无副作用的并发查询。
 
@@ -270,9 +276,9 @@ args = ["-B", "C:/path/to/VulkanStudio-MCP.pyz", "--adb-pair", "--adb-package", 
 2. 查有哪些动作时用 `inspect`，传 `{"topic":"actions"}`。问号表示可选参数。
 3. 需要精确类型时用 `inspect`，传 `{"topic":"schema","action":"edit"}`。只返回这一项的参数要求。手机执行前仍会校验全部字段、前台状态和授权。
 
-## 已授权应用的 Computer Use
+## 内置浏览器
 
-直装版可在「AI → 通用设置 → Computer Use」中选择已安装的浏览器、普通启动器应用或 Studio 导出程序，最多两个。本人配对本机无线调试。每个任务单独确认目标和图片接收方。只对支持视觉的内置 Agent 任务开放，退到后台即断开。见[操作说明和限制](DEVICE-CONTROL.md)。模型名称旁的 `tools unknown` 表示目录未说明是否支持工具，`chat only` 表示明确不支持。首轮失败时，同工程同账号下空输入框可恢复原文字。请重新核对图片，点击发送才重试。
+本版不再配对无线 ADB，不能控制其他应用。浏览器继续支持 Studio 内网页任务，详见[网页授权与回读](DEVICE-CONTROL.md)。
 
 ## 视口试玩
 

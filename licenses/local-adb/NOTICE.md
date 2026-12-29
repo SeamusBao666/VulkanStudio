@@ -1,4 +1,6 @@
-# Direct builds of Studio with the local ADB backend
+# Legacy direct builds of Studio with the local ADB backend
+
+These notices apply to earlier versions. Current builds exclude the wireless ADB backend.
 
 The repository license is unchanged. Nothing restricts modification, relinking or
 reverse engineering for debugging changes to LGPL components.

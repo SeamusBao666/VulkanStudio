@@ -100,6 +100,7 @@ final class AiMenus {
         option(box,"Agent",a.getString(R.string.ui_edit_and_run),"ai",selected==Mode.AGENT,()->choose.accept(Mode.AGENT));
         option(box,a.getString(R.string.ui_chat_mode),a.getString(R.string.ui_apply_manually),"",selected==Mode.CHAT,
             ()->choose.accept(Mode.CHAT));
+        if(BuildConfig.CONTROL_LAB)option(box,a.getString(R.string.agent_budget),null,"",false,this::editLimits);
         display(anchor,box,true,true);
     }
     private LinearLayout sheet(String title){
@@ -180,17 +181,8 @@ final class AiMenus {
         var scroll=new ScrollView(a);
         var box=ui.box(true,0);
         ui.pad(box,20,8,16,0);scroll.addView(box);
-        if(!BuildConfig.PLAY&&!a.operator.devices.webActive()){
-            var devices=a.operator.devices;
-            var button=ui.action(a.getString(devices.open()?R.string.device_pair_stop:R.string.device_pair_entry),MINT,"",v->{
-                if(a.controls.clicking()||!a.foreground())return;
-                if(limitsDialog!=null)limitsDialog.dismiss();
-                devices.show();
-            });
-            a.controls.protect(button);
-            button.setFilterTouchesWhenObscured(true);
-            box.addView(button,ui.params(-1,48));
-        }
+        if(BuildConfig.CONTROL_LAB)
+            box.addView(info(a.getString(R.string.agent_local_help)+"\n"+a.getString(R.string.agent_web_help)));
         box.addView(info(a.getString(R.string.ai_limits_note)));
         Runnable refresh=()->{
             rows.forEach((option,row)->{
@@ -230,10 +222,13 @@ final class AiMenus {
             refresh.run();
         }),ui.params(-1,46));
         refresh.run();
-        var dialog=StudioControls.dialog(a,StudioControls.NORMAL).setTitle(a.getString(R.string.ai_general_title)).setView(scroll)
+        var dialog=StudioControls.dialog(a,StudioControls.NORMAL).setTitle(a.getString(BuildConfig.CONTROL_LAB?R.string.agent_budget:R.string.ai_general_title)).setView(scroll)
             .setNegativeButton(a.getString(R.string.ui_cancel),null)
             .setPositiveButton(a.getString(R.string.ai_limits_save),(d,i)->{
                 if(!a.foreground()||limitsDialog!=d)return;
+                if(a.controls.clicking()&&a.operator.chatting()){
+                    a.controls.reject("请用 task_limit 按用户指定的次数或时长修改");return;
+                }
                 if(ApiVendor.selected!=vendor)return;
                 current.save(a,channel,choices);
                 a.hint(a.getString(R.string.ai_limits_saved));

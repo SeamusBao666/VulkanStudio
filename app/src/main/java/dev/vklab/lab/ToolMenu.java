@@ -12,10 +12,10 @@ final class ToolMenu {
     private static final Map<String,String> GROUPS=Map.of(
         "git","本地 Git。先 git_status 核对 revision，再查看差异、选文件或提交",
         "terminal","工程终端。terminal_command 用 text 传工程命令，terminal_grep 用 text 搜索。无系统 shell",
-        "workspace","工程、文件、示例、资源、技能和 SDK 列表",
-        "editor","编辑器界面、选区、修改记录、撤销和窗口",
+        "workspace","工程、排序、文件、示例、资源、Skill、源码库、SDK 和导出核验",
+        "editor","编辑器、选区、撤销、语言、任务限额和窗口。ui_list 查可操作控件，ui_click 点击、ui_long 长按、ui_input 输入、ui_scroll 滚动",
         "runtime","运行状态、程序输入、画面、产物和停止运行",
-        "browser","内置浏览器。browser_open 可带 url，点击或滑动前用 browser_view 查看画面",
+        "browser","内置浏览器。browser_open 用 url 新建，layout=desktop 看电脑版、mobile 看手机版，browser_reload 刷新当前网页，browser_view 只查看已打开的标签，browser_window 管工具栏、全屏小窗、收起移动、历史、声音、清数据，browser_tabs 管标签，browser_bookmarks 管书签。优先按 controls 的 ref 点击或填写输入框",
         "device","已授权应用的私有屏。先 device_view 查看，操作后重新查看");
     private final Map<String,AgentDriver.Definition> actions=new TreeMap<>();
     private final Map<String,String> routes=new TreeMap<>();
@@ -30,8 +30,8 @@ final class ToolMenu {
         if(name.startsWith("ui_"))return "editor";
         return switch(name){
             case "frame","stop","pause","resume","vr","input","capabilities","audio","image","stdin","fps",
-                "apk_status","output_list","output_image","execution_status","tap","play" -> "runtime";
-            case "clear","overwrite","restore","discard","selection","undo","redo","diff","tree","recall",
+                "apk_status","output_list","output_image","output_stat","execution_status","tap","play" -> "runtime";
+            case "settings","conversation","task_limit","select_range","clear","overwrite","restore","discard","selection","undo","redo","diff","tree","recall",
                 "select","view","handoff","window","help" -> "editor";
             default -> "workspace";
         };
@@ -106,6 +106,12 @@ final class ToolMenu {
             throw new IOException("请从 "+tool+" 的 op 枚举中选择操作");
         return op;
     }
+    // A discovery topic, never a new tool or permission. Derive all routes from
+    // the current task's actual menu, including grouped operations.
+    private static boolean online(String atom){
+        return atom.equals("web_search")||atom.equals("web_fetch")||atom.equals("library_import")||atom.equals("library_list")
+            ||StudioActionSchema.browsing(atom);
+    }
     JSONObject describe(String name)throws JSONException{
         var action=actions.get(name);
         if(action!=null){
@@ -113,14 +119,20 @@ final class ToolMenu {
             return obj("tool",tool,"op",tool.equals(name)?null:name,"description",action.description(),
                 "inputSchema",new JSONObject(action.inputSchema()));
         }
-        if(!name.isEmpty()&&!group(name))return obj("error","本任务没有该工具或操作，请用 tools() 查索引");
+        boolean network=name.equals("network")&&actions.containsKey("tools")&&actions.containsKey("web_search");
+        if(!network&&!name.isEmpty()&&!group(name))return obj("error","本任务没有该工具或操作，请用 tools() 查索引");
         var index=new JSONObject();
         for(var item:actions.values()){
             String tool=route(item.name());
-            if(!name.isEmpty()&&!tool.equals(name))continue;
+            if(network ? !online(item.name()) : !name.isEmpty()&&!tool.equals(name))continue;
             if(!index.has(tool))index.put(tool,new JSONObject());
             index.getJSONObject(tool).put(item.name(),StudioActionSchema.signature(new JSONObject(item.inputSchema())));
         }
-        return obj("usage","工具名和操作名相同则直调，否则 op 填操作名。? 表示可选。用 tools(name=操作名) 查详情。","actions",index);
+        String usage="工具名和操作名相同则直调，否则 op 填操作名。? 表示可选。用 tools(name=操作名) 查详情。";
+        if(network)usage+=" Web Search 即 web_search，由 Exa 搜索。web_fetch 读取获准正文或预览资料。"
+            +(index.has("browser")?"用 browser 操作真实标签。":"本任务无内置浏览器工具。")
+            +(actions.containsKey("library_import")?"源码库用 library_import，传预设名或固定来源清单。":"");
+        else if(name.isEmpty()&&actions.containsKey("web_search"))usage+=" 联网能力见 tools(name=network)。";
+        return obj("usage",usage,"actions",index);
     }
 }

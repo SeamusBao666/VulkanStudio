@@ -21,7 +21,7 @@ final class PersonalChecks {
     private static void click(android.view.View v){check(v!=null&&v.isShown()&&v.performClick(),"button did not respond");}
     private static android.view.View control(WebDock dock,int i)throws Exception{
         android.view.View handle=field(dock,"handle");
-        return ((android.view.ViewGroup)handle.getParent()).getChildAt(i);
+        return ((android.view.ViewGroup)handle.getParent()).getChildAt(i>=3?i+1:i);
     }
     private static void menu(StudioAiChecks test,StudioActivity a)throws Exception{
         step(test,()->a.deviceUi().bridge.performClick());
@@ -84,7 +84,6 @@ final class PersonalChecks {
         test.awaitUi(()->"Example Domain".equals(target[0].view.getTitle()),"public example.org");
         step(test,()->{
             check("https://example.org/".equals(target[0].view.getUrl()),"URL");
-            click(control(dock,5));
             out.putString("longPress","PASS real WebView long press to third tab, example.org URL and title");
         });
         Thread.sleep(240);
@@ -94,7 +93,7 @@ final class PersonalChecks {
             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
         try{
             test.awaitUi(()->a.foreground()&&a.hasWindowFocus(),"editor");
-            WebDock dock=(WebDock)a.operator.devices.pages;
+            WebDock dock=(WebDock)a.operator.browser.pages;
             menu(test,a);
             final int[] rect=new int[4];
             final PersonalWindow[] first=new PersonalWindow[1];
@@ -104,9 +103,9 @@ final class PersonalChecks {
                 var decor=shell.getWindow().getDecorView();
                 rect[0]=decor.getWidth();rect[1]=decor.getHeight();
                 check(rect[0]>a.deviceUi().root.getWidth()*.85,"fullscreen");
-                check((shell.getWindow().getAttributes().flags&android.view.WindowManager.LayoutParams.FLAG_SECURE)!=0,"privacy");
+                check((shell.getWindow().getAttributes().flags&android.view.WindowManager.LayoutParams.FLAG_SECURE)==0,"ordinary tab allows user screenshots");
                 first[0]=field(dock,"active");first[0].home(BrowserWindow.DEMO);
-                out.putString("menu","PASS overflow, protected full window "+rect[0]+"x"+rect[1]);
+                out.putString("menu","PASS overflow, full window "+rect[0]+"x"+rect[1]);
                 click(control(dock,3));
             });
             Thread.sleep(450);
@@ -154,9 +153,7 @@ final class PersonalChecks {
             step(test,()->{
                 android.app.AlertDialog list=field(dock,"sheet");
                 check(list.isShowing(),"tabs menu");
-                var rows=(android.view.ViewGroup)list.findViewById(android.R.id.custom);
-                android.view.View v=rows;
-                while(!(v instanceof android.widget.ScrollView)&&v instanceof android.view.ViewGroup group&&group.getChildCount()>0)v=group.getChildAt(0);
+                android.view.View v=list.findViewById(R.id.browser_tab_list);
                 var firstRow=(android.view.ViewGroup)((android.view.ViewGroup)((android.widget.ScrollView)v).getChildAt(0)).getChildAt(0);
                 click(firstRow.getChildAt(0));
             });
@@ -168,27 +165,29 @@ final class PersonalChecks {
                 click(control(dock,4));
             });
             Thread.sleep(300);
-            step(test,()->check((boolean)field(dock,"hidden"),"hidden"));
+            step(test,()->check((boolean)field(dock,"strip")&&!(boolean)field(dock,"hidden"),"folded"));
             menu(test,a);
             demoState(test,first[0],false);
-            out.putString("state","PASS typed Demo and counter 01 survive switch + hide + restore");
+            out.putString("state","PASS typed Demo and counter 01 survive switch + fold + restore");
             step(test,()->{
                 check(first[0]==field(dock,"active")&&first[0].view.isShown(),"reopen");
-                out.putString("restore","PASS hide, menu restore, selected tab retained");
+                out.putString("restore","PASS fold, menu restore, selected tab retained");
             });
             holdLink(test,dock,first[0],out);
+            step(test,()->click(control(dock,1)));
+            Thread.sleep(350);
             step(test,()->{
-                click(control(dock,5));
-            });
-            Thread.sleep(200);
-            step(test,()->{
+                android.app.AlertDialog list=field(dock,"sheet");
+                android.view.View v=list.findViewById(R.id.browser_tab_list);
+                var rows=(android.view.ViewGroup)((android.widget.ScrollView)v).getChildAt(0);
+                click(((android.view.ViewGroup)rows.getChildAt(2)).getChildAt(1));
                 java.util.List<PersonalWindow> tabs=field(dock,"tabs");
-                check(tabs.size()==1&&tabs.get(0)==field(dock,"active"),"close first");
+                check(tabs.size()==2,"close just one tab");
                 click(control(dock,5));
                 check(tabs.isEmpty()&&(boolean)field(dock,"hidden"),"close all");
-                out.putString("close","PASS close selected then last tab");
+                out.putString("close","PASS close one tab from menu, then close browser");
             });
-        }finally{test.runOnMainSync(()->{a.operator.devices.pages.destroy();a.finish();});}
+        }finally{test.runOnMainSync(()->{a.operator.browser.pages.destroy();a.finish();});}
     }
     static void run(StudioAiChecks test,String mode,Bundle out)throws Exception{
         if("browser-launch".equals(mode)){BrowserLaunchChecks.run(test,out);return;}

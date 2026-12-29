@@ -114,12 +114,16 @@ def check(apk, results=None):
                 'LLVM.txt', 'libcxx.txt', 'libcxxabi.txt', 'compiler-rt.txt', 'shaderc-ndk.txt',
                 'OpenXR.txt', 'TinyGLTF.txt', 'SnakeYAML.txt', 'JGit.txt', 'libffi.txt', 'libxml2.txt',
                 'libiconv-COPYING.LIB.txt', 'libiconv-COPYING.txt', 'zlib.txt', 'zstd-LICENSE.txt'))
-            for abi in ("arm64-v8a", "x86_64"):
-                for lib in ("libconscrypt_jni.so", "libspake2.so"):
-                    assert (f"lib/{abi}/{lib}" in z.namelist()) == (not play)
-            if not play:
-                for notice in (root/"licenses/local-adb").iterdir():
-                    assert z.read("assets/licenses/local-adb/" + notice.name) == notice.read_bytes()
+            # Wireless ADB has been retired in all variants. Keep the desktop
+            # MCP connection and in-app browser separate from that transport.
+            assert not any(n.endswith(("/libconscrypt_jni.so", "/libspake2.so"))
+                           or n.startswith("assets/licenses/local-adb/") for n in files)
+            drivers = (b"Ldev/vklab/lab/AdbClient;", b"Ldev/vklab/lab/LocalAdb;",
+                       b"Ldev/vklab/lab/DeviceSetup;", b"Lio/github/muntashirakon/adb/")
+            for name in files:
+                if name.endswith(".dex"):
+                    code = z.read(name)
+                    assert not any(driver in code for driver in drivers), name
             for notice in notices:
                 assert z.read('assets/licenses/' + notice.name) == notice.read_bytes(), notice.name
             assert 'include/aaudio/AAudio.h' in sdk.namelist()

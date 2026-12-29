@@ -17,6 +17,13 @@ final class AudioPreview implements AutoCloseable {
     private int duration;
     private boolean pendingPlay;
     private int pendingSeek=-1;
+    org.json.JSONObject status(){
+        try{
+            if(player!=null)return Protocol.obj("state",!ready?"loading":player.isPlaying()?"playing":"paused",
+                "durationMs",ready?duration:null,"positionMs",ready?player.getCurrentPosition():null);
+        }catch(IllegalStateException ignored){}
+        return Protocol.obj("state","failed");
+    }
     void control(String target,int ms)throws IOException{
         if(player==null)throw new IOException(a.getString(R.string.ui_audio_not_loaded));
         switch(target){

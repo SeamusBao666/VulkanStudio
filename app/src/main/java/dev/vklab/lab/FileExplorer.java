@@ -51,6 +51,9 @@ final class FileExplorer {
     final AssetImport importer;
     private AudioPreview audio;
     private AlertDialog audioDialog;
+    org.json.JSONObject audioStatus(){
+        return audio==null?Protocol.obj("state","closed"):audio.status();
+    }
     void audio(String target,String path,int ms)throws IOException{
         if(target.equals("close")){closeAudio();return;}
         if(!path.isEmpty()){
@@ -250,7 +253,11 @@ final class FileExplorer {
                     render();
                 }else{
                     a.hideKeyboard();a.select(path);
-                    if(!Project.binaryFile(path))close();
+                    if(!Project.binaryFile(path)){
+                        close();
+                        if(!a.controls.clicking()&&!a.operator.active()&&a.changedFile(path)&&
+                                a.operator.preview().has(path)&&path.equals(a.activePath()))a.showFileDiff(false);
+                    }
                 }
             });
             setOnLongClickListener(v->{manage();return true;});
@@ -436,7 +443,13 @@ final class FileExplorer {
                 extra="   ·   "+bounds.outWidth+" × "+bounds.outHeight;
             }else extra=a.getString(R.string.ui_preview_unavailable);
         }else if(binary)extra=a.getString(R.string.ui_stored_as_raw_bytes);
-        boolean runtimeAsset=binary&&!Project.document(name);
+        boolean library=Project.sharedLibrary(name);
+        if(library){
+            extra=" · Android "+name.split("/")[3];
+            try{extra+="\nSHA-256 "+ProjectStorage.objectId(source,true).substring(1);}
+            catch(IOException invalid){extra+=" · "+a.getString(R.string.ui_cannot_read_file);}
+        }
+        boolean runtimeAsset=binary&&!Project.document(name)&&!library;
         String symbol="studio::"+Project.assetSymbol(name);
         String info=type+"   ·   "+String.format(Locale.ROOT,"%,d",size)+" B"+extra+"\n"+name+
             (runtimeAsset?a.getString(R.string.ui_cpp_asset_name)+symbol:"");
@@ -446,7 +459,7 @@ final class FileExplorer {
         ScrollView container=new ScrollView(a);container.addView(box);
         var d=privatePath(name)?new AlertDialog.Builder(a):StudioControls.dialog(a,StudioControls.NORMAL);
         d.setTitle(a.fileLabel(name,false)).setView(container).setNegativeButton(a.getString(R.string.ui_close),null);
-        if(binary)d.setPositiveButton(a.getString(R.string.ui_replace_file),(dialog,i)->importer.pick(parent(name),name));
+        if(binary&&!library)d.setPositiveButton(a.getString(R.string.ui_replace_file),(dialog,i)->importer.pick(parent(name),name));
         if(runtimeAsset)d.setNeutralButton(a.getString(R.string.ui_copy_asset_name),(dialog,i)->a.getSystemService(ClipboardManager.class)
                 .setPrimaryClip(ClipData.newPlainText("C++",symbol)));
         AudioPreview clip=audio;

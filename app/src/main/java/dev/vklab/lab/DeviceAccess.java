@@ -10,13 +10,6 @@ final class DeviceAccess {
     private final StudioActivity activity;
     private final Handler main=new Handler(Looper.getMainLooper());
     private DeviceControlBackend connection;
-    // A paired, unclaimed ADB connection has no model grant. Keep its original idle
-    // deadline while an explicitly requested built-in page owns the task.
-    private DeviceControlBackend idleAdb;
-    private void dropIdle(){
-        if(idleAdb!=null){idleAdb.close();idleAdb=null;}
-    }
-    boolean canAttachPage(){return claimed==null&&idleAdb==null&&(!open()||valid()&&!webActive());}
     private String target;
     private AlertDialog dialog;
     private DeviceExecutor claimed;
@@ -24,45 +17,42 @@ final class DeviceAccess {
     private boolean resolving;
     private int proposing;
     private android.widget.Button stopButton;
+    private android.widget.LinearLayout badge;
     private void indicator(){
         var ui=activity.deviceUi();
-        stopButton=new android.widget.Button(activity);
-        stopButton.setAllCaps(false);
-        stopButton.setTextSize(12);
-        stopButton.setTextColor(0xffffffff);
-        stopButton.setBackground(ui.round(0xff982d38,16));
-        stopButton.setFilterTouchesWhenObscured(true);
-        stopButton.setOnClickListener(v->{if(!activity.controls.clicking())stop();});
-        activity.controls.protect(stopButton);
-        var box=new android.widget.FrameLayout.LayoutParams(ui.dp(156),ui.dp(42),
+        badge=ui.box(false,0);
+        activity.controls.protect(badge);
+        stopButton=badgeButton(0xff982d38);
+        stopButton.setOnClickListener(v->{if(stopButton==v&&!activity.controls.clicking())stop();});
+        badge.addView(stopButton,ui.params(156,44));
+        var box=new android.widget.FrameLayout.LayoutParams(-2,ui.dp(44),
             android.view.Gravity.END|android.view.Gravity.CENTER_VERTICAL);
         box.setMarginEnd(ui.dp(8));
-        ui.root.addView(stopButton,box);
+        ui.root.addView(badge,box);
+        badgeLabel();
+    }
+    private android.widget.Button badgeButton(int color){
+        var ui=activity.deviceUi();
+        var button=new android.widget.Button(activity);
+        button.setAllCaps(false);
+        button.setTextSize(12);
+        button.setTextColor(0xffffffff);
+        button.setBackground(ui.round(color,16));
+        button.setPadding(ui.dp(4),0,ui.dp(4),0);
+        button.setFilterTouchesWhenObscured(true);
+        activity.controls.protect(button);
+        return button;
+    }
+    private void badgeLabel(){
+        if(stopButton==null)return;
+        stopButton.setText(activity.getString(R.string.device_active,connection.target()));
     }
     private int epoch;
 
-    final WebPanel pages;
-    DeviceAccess(StudioActivity activity){
-        this.activity=activity;
-        pages=new WebDock(activity,this);
-    }
-    void preview(DeviceExecutor task,android.graphics.Bitmap frame){
-        if(granted(task)&&StudioActionSchema.browser(task.slots())&&frame!=null)
-            pages.observed(task,frame);
-    }
+    DeviceAccess(StudioActivity activity){this.activity=activity;}
     boolean open(){return connection!=null;}
-    boolean webActive(){return open()&&"web".equals(connection.target());}
     boolean granted(DeviceExecutor device){return paired&&device!=null&&device==claimed&&valid();}
     boolean owns(DeviceControlBackend value){return connection==value;}
-    void stopBadge(boolean visible){
-        if(stopButton!=null)stopButton.setVisibility(visible?android.view.View.VISIBLE:android.view.View.GONE);
-    }
-    void show(){
-        if(!activity.foreground()||activity.controls.clicking()||resolving||dialog!=null&&dialog.isShowing())return;
-        if(open()){stop();activity.hint(activity.getString(R.string.device_pair_stopped));return;}
-        if(activity.operator.active()){activity.hint(activity.getString(R.string.device_pair_before));return;}
-        DeviceSetup.open(activity,this);
-    }
     void monitor(AlertDialog window){dialog=window;}
     void unmonitor(AlertDialog window){if(dialog==window)dialog=null;}
     void begin(DeviceControlBackend value,String name){
@@ -82,41 +72,29 @@ final class DeviceAccess {
     }
     private void watch(DeviceControlBackend value){
         if(!owns(value))return;
-        if(idleAdb!=null&&!idleAdb.alive())dropIdle();
         if(!valid()){
             stop();
             activity.hint(activity.getString(R.string.device_pair_expired));
             return;
         }
-        if(stopButton!=null)stopButton.setText(activity.getString(R.string.device_active,value.target()));
+        badgeLabel();
         main.postDelayed(()->watch(value),this,500);
     }
     boolean valid(){
         return paired&&open()&&activity.foreground()&&epoch==activity.operator.grantEpoch()&&connection.alive();
     }
     private void hideIndicator(){
-        if(stopButton!=null){activity.deviceUi().root.removeView(stopButton);stopButton=null;}
+        if(badge!=null)activity.deviceUi().root.removeView(badge);
+        badge=null;stopButton=null;
     }
     boolean release(DeviceExecutor task){
         if(!granted(task)||!task.release())return false;
         claimed=null;
-        pages.finished();
         hideIndicator();
-        if("web".equals(connection.target())){
-            var finished=connection;
-            paired=false;connection=null;target=null;
-            main.removeCallbacksAndMessages(this);
-            finished.close();
-            if(idleAdb!=null&&idleAdb.alive()){
-                connection=idleAdb;idleAdb=null;target=connection.target();
-                ready(connection);
-            }else dropIdle();
-        }else activity.hint(activity.getString(R.string.device_pair_idle));
+        activity.hint(activity.getString(R.string.device_pair_idle));
         return true;
     }
     void stop(){
-        dropIdle();
-        pages.reset();
         hideIndicator();
         resolving=false;
         proposing++;
@@ -135,12 +113,11 @@ final class DeviceAccess {
         if(task!=null)activity.operator.interrupt("设备控制已停止");
     }
     void authorize(String prompt,String recipient,Consumer<DeviceExecutor> run){
-        pages.beforeTask();
         if(dialog!=null&&!dialog.isShowing())dialog=null;
         if(resolving||dialog!=null)return;
         if(open()&&!valid()){stop();activity.hint(activity.getString(R.string.device_pair_expired));return;}
         if(claimed!=null){stop();return;}
-        if(!open()||BuildConfig.CONTROL_LAB&&pages.explicit(prompt)){run.accept(null);return;}
+        if(!open()){run.accept(null);return;}
         if(!BuildConfig.CONTROL_LAB){confirm(recipient,run,null,connection);return;}
         var value=connection;
         int token=++proposing;
@@ -171,20 +148,6 @@ final class DeviceAccess {
         resolving=false;
         return activity.foreground()&&!activity.operator.active()&&claimed==null&&dialog==null&&owns(value)&&valid();
     }
-    // Only called from the confirmed public-page action of the current built-in Agent.
-    DeviceExecutor attachPage(DeviceControlBackend value)throws java.io.IOException{
-        if(!BuildConfig.CONTROL_LAB||!activity.foreground()||!canAttachPage()||activity.controls.clicking()||
-           !activity.operator.active()||!"web".equals(value.target())||!value.alive())throw new java.io.IOException("网页授权已失效");
-        idleAdb=connection;
-        begin(value,"web");
-        ready(value);
-        value.granted();
-        if(!valid()){stop();throw new java.io.IOException("网页授权已失效");}
-        claimed=new DeviceExecutor(value,StudioActionSchema.WEB_SLOT);
-        indicator();
-        stopButton.setText(activity.getString(R.string.device_active,"web"));
-        return claimed;
-    }
     private void confirm(String recipient,Consumer<DeviceExecutor> run,DeviceControlBackend.Proposal proposal,
                          DeviceControlBackend value){
         var window=StudioUi.privateDialog(new AlertDialog.Builder(activity).setTitle(R.string.device_task_title)
@@ -201,7 +164,6 @@ final class DeviceAccess {
                 value.granted();
                 claimed=proposal==null?new DeviceExecutor(value):new DeviceExecutor(value,proposal.slots());
                 indicator();
-                stopButton.setText(activity.getString(R.string.device_active,value.target()));
                 run.accept(claimed);
                 if(!activity.operator.active())stop();
             }));

@@ -21,6 +21,7 @@ final class BrowserChecks {
         win=new BrowserWindow(ctx,url,live::get);
         executor=new DeviceExecutor(new DeviceControlBackend(){
             public String target(){return "web";}
+            public PrivateViewport viewport(){return BrowserWindow.viewport(url);}
             public Bitmap view()throws Exception{return win.view();}
             public void send(Input i,Bitmap expected)throws Exception{win.send(i,expected);}
             public boolean alive(){return live.get();}
@@ -37,7 +38,8 @@ final class BrowserChecks {
         DeviceExecutor.Result r=executor.execute(StudioActionSchema.parse("{}","device_view",WEB));
         Bitmap image=r.image();
         frame=r.details().getString("deviceFrame");
-        check(executor.shared(frame)&&image.getWidth()==720&&image.getHeight()==480,"owned frame");
+        check(executor.shared(frame)&&image.getWidth()==r.details().getInt("width")&&
+            image.getHeight()==r.details().getInt("height"),"owned frame");
         return image;
     }
     private void act(String action,JSONObject data)throws Exception{
@@ -52,16 +54,36 @@ final class BrowserChecks {
         Bitmap start=see("demo open");
         check("\"Studio Web Lab\"".equals(js("document.title")),"demo title");
         results.putString("open","PASS WebView 720x480");
+        js("(()=>{let f=document.createElement('iframe');f.id='guard';f.style.display='none';document.body.appendChild(f)})()");
+        see("non-rendered frame");
+        js("document.getElementById('guard').style.cssText='position:absolute;left:0;top:0;width:30px;height:30px;opacity:0'");
+        try{win.view();throw new AssertionError("transparent frame admitted");}
+        catch(DeviceControlBackend.Refusal expected){check(expected.reason==R.string.device_protected,"frame guard");}
+        js("document.getElementById('guard').remove();document.getElementById('q').type='password'");
+        try{win.view();throw new AssertionError("password admitted");}
+        catch(DeviceControlBackend.Refusal expected){check(expected.reason==R.string.device_protected,"input guard");}
+        js("document.getElementById('q').type='text'");
+        see("guard removed");
+        results.putString("guards","PASS display:none frame, blocked transparent frame and password");
+        js("window.contextCount=0;window.beginTouch=0;window.holdMs=0;"+
+            "document.addEventListener('touchstart',e=>{window.beginTouch=e.timeStamp});"+
+            "document.addEventListener('touchend',e=>{window.holdMs=e.timeStamp-window.beginTouch});"+
+            "document.addEventListener('contextmenu',e=>{e.preventDefault();window.contextCount++});true");
+        act("device_tap",Protocol.obj("x",420,"y",760,"target","right"));
+        see("secondary button");
+        results.putString("right","Android long press ms="+js("Math.round(window.holdMs)")+" contextmenu="+js("window.contextCount"));
+        check("true".equals(js("window.holdMs>=700&&document.title==='Studio Web Lab'")),"long press avoids primary link");
         act("device_tap",Protocol.obj("x",265,"y",373));
         see("editor focus");
         check("\"q\"".equals(js("document.activeElement.id")),"field focus");
-        act("device_text",Protocol.obj("text","Hello 你好"));
+        String words="Hello 你好 "+"Vulkan ".repeat(20)+"“シェーダー”";
+        act("device_text",Protocol.obj("text",words));
         see("verify input");
-        check("\"Hello 你好\"".equals(js("document.getElementById('q').value")),"text");
-        results.putString("type","PASS Latin and Chinese");
+        check(org.json.JSONObject.quote(words).equals(js("document.getElementById('q').value")),"text");
+        results.putString("type","PASS extended search input, Latin, Chinese, Japanese and quotes, DOM readback");
         act("device_tap",Protocol.obj("x",786,"y",380));
         Bitmap changed=see("verify count");
-        check(!start.sameAs(changed)&&"\"01  Hello 你好\"".equals(js("document.getElementById('result').textContent")),"count");
+        check(!start.sameAs(changed)&&org.json.JSONObject.quote("01  "+words).equals(js("document.getElementById('result').textContent")),"count");
         results.putString("tap","PASS 00 to 01, DOM and pixels");
         // Only the bundled, network-free fixture can emit an image. No system screenshot.
         var image=new java.io.ByteArrayOutputStream();
@@ -93,7 +115,8 @@ final class BrowserChecks {
         check("true".equals(title)&&"true".equals(body),"public title");
         results.putString("stage","blank public page");
         int color=image.getPixel(0,0),diff=0;
-        for(int x=0;x<720;x+=3)for(int y=0;y<480;y+=3)if(image.getPixel(x,y)!=color)diff++;
+        check(image.getWidth()==480&&image.getHeight()==864,"portrait");
+        for(int x=0;x<image.getWidth();x+=3)for(int y=0;y<image.getHeight();y+=3)if(image.getPixel(x,y)!=color)diff++;
         results.putInt("nonuniform",diff);
         check(diff>120,"blank public page");
         results.putString("public","PASS https://example.org/ title, text and nonblank pixels");
@@ -105,11 +128,14 @@ final class BrowserChecks {
             check(pending.propose("网页自测，输入你好").slots().equals(WEB),"demo scope");
             for(String prompt:List.of("打开 B 站","打开哔哩哔哩","打开 www.bilibili.com","访问 https://m.bilibili.com/","Open Bilibili")){
                 var scope=pending.propose(prompt);
-                check(BrowserIntent.requested(prompt)&&scope.summary().contains("https://www.bilibili.com/")&&
+                check(BrowserIntent.requested(prompt)&&scope.summary().contains("https://m.bilibili.com/")&&
                     scope.summary().contains("i0.hdslb.com")&&scope.slots().equals(WEB),"Bilibili address review");
             }
             check(BrowserIntent.requested("打开内置浏览器")&&BrowserIntent.destination("打开内置浏览器")==null,
                 "address entry");
+            check("https://www.bilibili.com/".equals(BrowserIntent.destination("用 PC 网页打开 B 站"))&&
+                "https://www.bilibili.com/".equals(BrowserIntent.destination("用电脑版打开哔哩哔哩"))&&
+                "https://m.bilibili.com/".equals(BrowserIntent.destination("用手机版打开 B 站")),"layout selection");
             check("https://www.baidu.com/".equals(BrowserIntent.destination("帮我打开百度")),"Baidu");
             check("https://example.org/".equals(BrowserIntent.destination("打开 example.org")),"bare host");
             for(String p:List.of("打开 main.cpp","搜索 B站 新闻","开发一个能打开 B 站的网页","不要打开百度","读一下 https://example.org/ 的文档"))

@@ -45,6 +45,7 @@ dependencies {
     // the same implementation. Test probes never enter the main APK.
     runtimeOnly project(':studio-agent')
     implementation project(':studio-web')
+    if (project.hasProperty('controlLab')) androidTestImplementation "com.squareup.okhttp3:okhttp:$okhttpVersion"
     if (controlLab) {
         implementation 'androidx.webkit:webkit:1.14.0'
     }
@@ -88,7 +89,7 @@ android {
         minSdk 34
         targetSdk 36
         testInstrumentationRunner "dev.vklab.lab.StudioAiChecks"
-        versionCode 56
+        versionCode controlLab ? 65 : 56
         versionName '0.18.0-preview'
         if (play) {
             versionCode 57
@@ -109,8 +110,8 @@ android {
     }
     if (controlLab) {
         buildTypes.debug {
-            applicationIdSuffix '.review.dec28'
-            versionNameSuffix '-control.7'
+            applicationIdSuffix project.hasProperty('controlProbe') ? '.atomtrial18' : '.review.dec28'
+            versionNameSuffix '-control.18'
             manifestPlaceholders.studioLabel = 'Vulkan Studio Review · Control Lab'
             buildConfigField 'boolean', 'CONTROL_LAB', 'true'
             debuggable false
@@ -119,6 +120,10 @@ android {
         sourceSets.debug.res.srcDir('src/controlLab/res')
         sourceSets.main.java.srcDir('src/controlLab/java')
         sourceSets.androidTest.java.srcDir('src/controlLabTest/java')
+        if (project.hasProperty('controlProbe')) {
+            defaultConfig.testInstrumentationRunner 'dev.vklab.lab.ControlProbe'
+            sourceSets.androidTest.assets.srcDir(layout.buildDirectory.dir('generated/controlProbe'))
+        }
     } else sourceSets.main.java.srcDir('src/noControlLab/java')
     if (agentPreview || webPreview) {
         buildTypes.debug {
@@ -189,27 +194,12 @@ if (spatialEnabled) {
 
 // Allow using a python3 command on Unix while keeping Windows' python launcher.
 def python = findProperty('python') ?: (System.getProperty('os.name').toLowerCase().contains('windows') ? 'python' : 'python3')
-// Direct Studio builds only. Neither Play nor the exported runtime includes this transport.
+// The in-process browser has no wireless debugging dependency. The retired
+// pairing client, its setup UI, native libraries and upstream transport stay out.
 if (!play) {
-    def dest = layout.buildDirectory.dir('generated/local-adb').get().asFile
-    def cache = new File(gradle.gradleUserHomeDir, 'caches/studio-local-adb/3.1.1')
-    def prepareAdb = tasks.register('prepareLocalAdb', Exec) {
-        inputs.files(rootProject.fileTree('tools/local_adb') { include '*.py' })
-        outputs.dir dest
-        commandLine python, '-B', rootProject.file('tools/local_adb/prepare.py'), dest, cache,
-            gradle.startParameter.offline ? 'offline' : 'online'
-    }
     android.sourceSets.androidTest.java.srcDir('src/directTest/java')
-    android.sourceSets.main.java.srcDirs('src/direct/java', new File(dest,'upstream'))
-    android.sourceSets.main.jniLibs.srcDir(new File(dest,'jni'))
-    dependencies {
-        implementation files(['bc','bcutil','bcpkix','conscrypt','spake'].collect {
-            new File(dest, it+'.jar')
-        }).builtBy(prepareAdb)
-        // The transport is Java only. Koog supplies its own Kotlin runtime.
-        compileOnly 'androidx.annotation:annotation:1.1.0'
-    }
-    tasks.named('preBuild').configure { dependsOn prepareAdb }
+    android.sourceSets.main.java.srcDir('src/direct/java')
+    android.sourceSets.main.java.exclude('**/AdbClient.java', '**/LocalAdb.java', '**/DeviceSetup.java')
 } else android.sourceSets.main.java.srcDir('src/play/java')
 
 def pythonScript = { String script, String... args ->
@@ -268,7 +258,6 @@ def copyLessons = tasks.register('copyLessons', Sync) {
         into 'play'
     }
     from(rootProject.file('licenses')) { include '*.txt', 'NATIVE-COMPONENTS.md'; into 'licenses' }
-    if (!play) from(rootProject.file('licenses/local-adb')) { into 'licenses/local-adb' }
     from(rootProject.files('LICENSE', 'NOTICE')) { into 'licenses' }
     into layout.buildDirectory.dir('generated/lessons')
 }
@@ -322,4 +311,23 @@ def shaderc = tasks.register('buildShaderc', Exec) {
 }
 tasks.configureEach {
     if (name.startsWith('buildCMake') || name.startsWith('configureCMake') || name=='preBuild') dependsOn shaderc, xrHeaders
+}
+
+// Test assets only. The application and Review APK never bundle the test libraries.
+if (project.hasProperty('controlProbe') && project.hasProperty('controlLab')) {
+    def source = file('src/controlLabTest/probe.c')
+    def windows = System.getProperty('os.name').startsWith('Windows')
+    def tag = windows ? 'windows-x86_64' : System.getProperty('os.name').startsWith('Mac') ? 'darwin-x86_64' : 'linux-x86_64'
+    def clang = new File(android.ndkDirectory, "toolchains/llvm/prebuilt/$tag/bin/" + (windows ? 'clang.exe' : 'clang'))
+    ['x86_64','aarch64'].each { arch ->
+        def fixture = layout.buildDirectory.file("generated/controlProbe/${arch}.bin").get().asFile
+        def generate = tasks.register("controlProbe_$arch", Exec) {
+            inputs.files(source,clang)
+            outputs.file(fixture)
+            doFirst { fixture.parentFile.mkdirs() }
+            commandLine clang, "--target=${arch}-linux-android34", '-shared', '-fPIC', '-nostdlib',
+                    '-Wl,-soname,libcontrolmath.so,-z,max-page-size=16384', '-o', fixture, source
+        }
+        tasks.matching { it.name == 'mergeDebugAndroidTestAssets' }.configureEach { dependsOn(generate) }
+    }
 }

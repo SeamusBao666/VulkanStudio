@@ -32,6 +32,14 @@ final class TaskChanges {
     void record(Project before,Project after){
         if(!before.window.equals(after.window))
             record(WINDOW,before.window.json().toString(),after.window.json().toString(),false);
+        if(!before.folders.equals(after.folders)){
+            var dirs=new LinkedHashSet<>(before.folders);dirs.addAll(after.folders);
+            dirs.removeAll(before.documentFolders());dirs.removeAll(after.documentFolders());
+            for(String dir:dirs){
+                boolean was=before.folders.contains(dir),now=after.folders.contains(dir);
+                if(was!=now)record(dir+"/",was?"目录":null,now?"目录":null,false);
+            }
+        }
         var paths=new LinkedHashSet<>(before.files.keySet());paths.addAll(after.files.keySet());
         for(String path:paths){
             if(Project.document(path))continue;

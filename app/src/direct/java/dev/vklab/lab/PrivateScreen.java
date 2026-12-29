@@ -14,11 +14,17 @@ import static dev.vklab.lab.DeviceControlBackend.*;
 
 /** Non-secure and own-content-only. No MediaProjection, system screenshot or screen recording. */
 final class PrivateScreen implements AutoCloseable {
+    private final int width,height,dpi;
+    PrivateScreen(){this(PrivateViewport.STANDARD);}
+    PrivateScreen(PrivateViewport viewport){
+        width=viewport.width;height=viewport.height;dpi=viewport.dpi;
+    }
     private final String name="Studio-"+UUID.randomUUID();
     private VirtualDisplay display;
     private ImageReader reader;
     private final HandlerThread thread=new HandlerThread("Studio-private-screen");
     private Bitmap pending;
+    private Handler images;
     private boolean closed;
     private Image latest;
     private int id=-1;
@@ -26,11 +32,11 @@ final class PrivateScreen implements AutoCloseable {
     synchronized void open(Context context,Runnable lost) throws IOException {
         if(closed||display!=null)throw new IOException();
         thread.start();
-        var handler=new Handler(thread.getLooper());
-        reader=ImageReader.newInstance(WIDTH,HEIGHT,PixelFormat.RGBA_8888,3);
+        var handler=images=new Handler(thread.getLooper());
+        reader=ImageReader.newInstance(width,height,PixelFormat.RGBA_8888,3);
         reader.setOnImageAvailableListener(this::image,handler);
         display=context.getSystemService(DisplayManager.class).createVirtualDisplay(
-            name,WIDTH,HEIGHT,160,reader.getSurface(),DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY|
+            name,width,height,dpi,reader.getSurface(),DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY|
             DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION,new VirtualDisplay.Callback(){
                 @Override public void onStopped(){lost.run();}
                 @Override public void onPaused(){lost.run();}
@@ -44,7 +50,7 @@ final class PrivateScreen implements AutoCloseable {
         Display d=display.getDisplay();
         return d!=null&&d.isValid()&&d.getDisplayId()==id&&name.equals(d.getName())&&
             (d.getFlags()&(Display.FLAG_PRIVATE|Display.FLAG_SECURE))==Display.FLAG_PRIVATE&&
-            d.getMode().getPhysicalWidth()==WIDTH&&d.getMode().getPhysicalHeight()==HEIGHT?id:-1;
+            d.getMode().getPhysicalWidth()==width&&d.getMode().getPhysicalHeight()==height?id:-1;
     }
     private synchronized void image(ImageReader source){
         if(closed||reader!=source)return;
@@ -68,28 +74,46 @@ final class PrivateScreen implements AutoCloseable {
             latest=null;
             var plane=image.getPlanes()[0];
             int stride=plane.getRowStride();
-            if(plane.getPixelStride()!=4||stride<WIDTH*4||image.getWidth()!=WIDTH||image.getHeight()!=HEIGHT)
+            if(plane.getPixelStride()!=4||stride<width*4||image.getWidth()!=width||image.getHeight()!=height)
                 throw new IllegalStateException();
             ByteBuffer data=plane.getBuffer();
-            if(stride!=WIDTH*4){
-                var packed=ByteBuffer.allocate(WIDTH*HEIGHT*4);
+            if(stride!=width*4){
+                var packed=ByteBuffer.allocate(width*height*4);
                 int start=data.position();
-                for(int y=0;y<HEIGHT;y++){
+                for(int y=0;y<height;y++){
                     int offset=start+y*stride;
                     ByteBuffer row=data.duplicate();
                     row.position(offset);
-                    row.limit(offset+WIDTH*4);
+                    row.limit(offset+width*4);
                     packed.put(row);
                 }
                 packed.flip();
                 data=packed;
             }
-            var frame=Bitmap.createBitmap(WIDTH,HEIGHT,Bitmap.Config.ARGB_8888);
+            var frame=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
             frame.copyPixelsFromBuffer(data);
             pending=frame;
         }catch(RuntimeException invalid){pending=null;}
         if(pending==null)throw new IOException();
         return pending;
+    }
+    // A local viewer may sample the very same display between tool calls. Never
+    // wait for a frame on the UI thread or hand this sample to the Agent.
+    synchronized boolean preview(java.util.function.Consumer<Bitmap> done){
+        if(closed||images==null)return false;
+        return images.post(()->{
+            Bitmap frame=null;
+            synchronized(PrivateScreen.this){
+                if(!closed&&(latest!=null||pending!=null))try{frame=next(0);}
+                catch(Exception ignored){/* The regular verified capture handles target loss. */}
+            }
+            done.accept(frame);
+        });
+    }
+    // A public website can animate indefinitely. A snapshot alone never authorizes
+    // input. BrowserWindow independently checks the document and input target.
+    Bitmap webFrame()throws Exception{
+        return next(SystemClock.elapsedRealtime()+2500);
     }
     Bitmap stable()throws Exception{
         long end=SystemClock.elapsedRealtime()+2500;

@@ -36,6 +36,11 @@ final class StudioControls {
         if(!Set.of("ui_click","ui_long","ui_input").contains(op))return null;
         Target chosen=targets.get(c.optString("target"));
         if(chosen==null)return null; // perform rejects stale targets
+        // Only fixed navigation controls. Recycled list rows, forms, save/run and
+        // destructive commands retain their business review even with identical labels.
+        View v=chosen.view();
+        if(root==ui.root&&(v.getParent()==ui.tools||v==ui.activeTab||v==ui.consoleTab||
+                v==ui.expand||v==ui.collapse||v==ui.exit))return null;
         return "已读取外部资料。允许 "+StudioActionSchema.label(op)+"「"+clip(chosen.label(),120)+"」？"+
             (op.equals("ui_input")?"\n"+c.optString("text"):"");
     }
@@ -126,7 +131,7 @@ final class StudioControls {
         }.run();
     }
     private Surface surface(boolean library){
-        if(!a.foreground()||a.isFinishing()||a.isDestroyed()||a.gitVisible()||ui.commandsVisible())return null;
+        if(!a.foreground()||a.isFinishing()||a.isDestroyed()||a.gitVisible()||ui.commandsVisible()&&!ui.taskTerminal())return null;
         for(PopupWindow menu:menus){
             View content=menu.getContentView();
             if(menu.isShowing()&&content!=null&&content.hasWindowFocus())return new Surface(content,NORMAL,"菜单");
@@ -195,10 +200,13 @@ final class StudioControls {
     }
     private static boolean checked(View v){return v instanceof Checkable c&&c.isChecked();}
     private void add(View v,String op,String name){
+        if(skip>0){skip--;return;}
+        if(targets.size()>=80){remaining++;return;}
         targets.put(generation+"-"+targets.size(),new Target(v,op,name,position(v),checked(v),v instanceof EditText edit?edit.getText().toString():null));
     }
+    private int skip,remaining;
     private void collect(View v,boolean library){
-        if(!shown(v)||targets.size()>=80||blocked(v,library))return;
+        if(!shown(v)||blocked(v,library))return;
         if(v instanceof EditText edit){
             form.put(v,edit.getText().toString());
             add(v,"ui_input",label(v,library));
@@ -234,11 +242,14 @@ final class StudioControls {
             owner=caller;root=screen.view();origin=a.current();snapshot=origin.copy();generation=UUID.randomUUID().toString();
             tab=a.activePath();input=a.standardInput();fps=a.ratePreference();
             saved=a.getFileStreamPath(origin.key()).exists();
+            skip=command.optInt("offset");remaining=0;
             collect(root,library);
             var items=new JSONArray();
             targets.forEach((id,t)->items.put(obj("target",id,"action",t.action(),"label",t.label(),
                 "checked",t.view() instanceof Checkable?t.checked():null)));
-            return obj("dialog",root!=ui.root,"title",screen.title(),"risk",(screen.flags()&RISK)!=0,"controls",items);
+            int offset=command.optInt("offset");
+            return obj("dialog",root!=ui.root,"title",screen.title(),"risk",(screen.flags()&RISK)!=0,"controls",items,
+                "offset",offset,"remaining",remaining,"next",remaining==0?null:offset+items.length());
         }
         Target item=targets.get(command.optString("target"));
         boolean valid=caller.equals(owner)&&item!=null&&item.action().equals(op)&&available&&screen.view()==root
@@ -257,7 +268,9 @@ final class StudioControls {
         try{dispatch(op,item,command,v);}
         finally{clickOwner=null;}
         if(rejected!=null)throw new IOException(rejected);
-        return obj("performed",op,"label",item.label());
+        return obj("performed",op,"label",item.label(),"dispatched",true,"next","ui_list",
+            "checked",v instanceof Checkable?checked(v):null,
+            "inputApplied",v instanceof EditText field?command.optString("text").contentEquals(field.getText()):null);
     }
     private void dispatch(String op,Target item,JSONObject command,View v)throws IOException{
         switch(op){

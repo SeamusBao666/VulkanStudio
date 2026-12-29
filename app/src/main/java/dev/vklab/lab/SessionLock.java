@@ -39,13 +39,16 @@ final class SessionLock {
         return ks;
     }
     static void forget(){
-        try{store().deleteEntry(ALIAS);}catch(Exception ignored){}
+        forget(ALIAS);
     }
-    private static Cipher operation(byte[] record)throws Exception{
+    static void forget(String alias){
+        try{store().deleteEntry(alias);}catch(Exception ignored){}
+    }
+    private static Cipher operation(String alias,byte[] record)throws Exception{
         Cipher op=Cipher.getInstance(GCM);
         if(record==null){
             var keys=KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore");
-            keys.init(new KeyGenParameterSpec.Builder(ALIAS,KeyProperties.PURPOSE_ENCRYPT|KeyProperties.PURPOSE_DECRYPT)
+            keys.init(new KeyGenParameterSpec.Builder(alias,KeyProperties.PURPOSE_ENCRYPT|KeyProperties.PURPOSE_DECRYPT)
                 .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                 .setUserAuthenticationRequired(true)
@@ -54,20 +57,23 @@ final class SessionLock {
             op.init(Cipher.ENCRYPT_MODE,keys.generateKey());
         }else{
             if(record.length<2+WRAPPED+28||record[0]!=2)throw new IOException();
-            op.init(Cipher.DECRYPT_MODE,store().getKey(ALIAS,null),new GCMParameterSpec(128,record,2,12));
+            op.init(Cipher.DECRYPT_MODE,store().getKey(alias,null),new GCMParameterSpec(128,record,2,12));
         }
         return op;
     }
 
     static void authenticate(Activity a,byte[] record,CancellationSignal cancel,Consumer<SessionLock> done){
+        authenticate(a,record,cancel,ALIAS,record==null?"保持 ChatGPT 登录":"解锁 ChatGPT",done);
+    }
+    static void authenticate(Activity a,byte[] record,CancellationSignal cancel,String alias,String title,Consumer<SessionLock> done){
         try{
             if(!a.getSystemService(KeyguardManager.class).isDeviceSecure()||
                 a.getSystemService(BiometricManager.class).canAuthenticate(AUTH)!=BiometricManager.BIOMETRIC_SUCCESS){
                 done.accept(null);return;
             }
-            Cipher op=operation(record);
+            Cipher op=operation(alias,record);
             var prompt=new BiometricPrompt.Builder(a).setAllowedAuthenticators(AUTH)
-                .setTitle(record==null?"保持 ChatGPT 登录":"解锁 ChatGPT")
+                .setTitle(title)
                 .setSubtitle("Vulkan Studio · 只在本机验证").build();
             prompt.authenticate(new BiometricPrompt.CryptoObject(op),cancel,a.getMainExecutor(),
                 new BiometricPrompt.AuthenticationCallback(){
@@ -111,6 +117,15 @@ final class SessionLock {
     }
     SecretKey key(){return session;}
 
+    byte[] seal(byte[] plain,int bits)throws Exception{
+        var cipher=Cipher.getInstance(GCM);
+        cipher.init(Cipher.ENCRYPT_MODE,session);
+        byte[] header=header(bits),iv=cipher.getIV();
+        if(iv.length!=12)throw new IOException();
+        cipher.updateAAD(header);
+        byte[] encrypted=cipher.doFinal(plain);
+        return java.nio.ByteBuffer.allocate(header.length+12+encrypted.length).put(header).put(iv).put(encrypted).array();
+    }
     byte[] open(byte[] record)throws Exception{
         int offset=2+WRAPPED;
         var cipher=Cipher.getInstance(GCM);

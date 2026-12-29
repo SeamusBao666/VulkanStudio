@@ -708,7 +708,9 @@ public class Fixture {
 
 def action_matrix(contract, functions):
     """Render the two schema projections and the real Android property adapter."""
-    inside = contract["internalTools"]
+    # The synthetic contract includes historical private-display frame actions for
+    # compatibility tests. No Android build can open that transport in Control Lab 18.
+    inside = {k: v for k, v in contract["internalTools"].items() if not k.startswith("device_")}
     outside = contract["externalTools"]
     lines = [
         "# Studio 动作目录",
@@ -716,7 +718,8 @@ def action_matrix(contract, functions):
         "由 `tools/test_agent.py` 从内置原生工具、外部 MCP 的统一描述和 Android 静态索引生成。"
         "业务流程、手动分享导入、本人确认与测试范围见 [四入口验收](AI-COVERAGE.md)。",
         "",
-        f"内置 {len(inside)} 项，外部 {len(outside)} 项。"
+        f"内置常规任务 {len(inside)} 项，外部 {len(outside)} 项。"
+        "另有 11 个按视觉任务提供的浏览器动作，见[内置网页](DEVICE-CONTROL.md)。已停用的无线 ADB 不计入。"
         f"平台 {len(set(item['function'] for item in functions.values()))} 个函数映射到 {len(functions)} 种动作。"
         "手动导入仅交换文件或文本，不接受在线动作。",
         "",

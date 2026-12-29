@@ -77,7 +77,7 @@ final class Tags {
         edit.apply();
     }
     private Set<String> values(String key){return store.getStringSet(key,Collections.emptySet());}
-    private List<String> labels(){return labels(store,order);}
+    List<String> labels(){return labels(store,order);}
     private static List<String> labels(SharedPreferences store,LibraryOrder order){
         var names=new ArrayList<>(store.getStringSet("catalog",Set.of()));
         names.sort(String.CASE_INSENSITIVE_ORDER);
@@ -87,12 +87,22 @@ final class Tags {
         }));
         return order.arrange(names);
     }
+    static void renameProject(StudioActivity host,String old,String next)throws java.io.IOException{
+        var store=host.getSharedPreferences(STORE,0);
+        if(store.contains("item:"+old)&&!store.edit().putStringSet("item:"+next,
+                new HashSet<>(store.getStringSet("item:"+old,Set.of()))).remove("item:"+old).commit())
+            throw new java.io.IOException(host.getString(R.string.rename_recovery));
+        var order=new LibraryOrder(host,LibraryOrder.PROJECTS);
+        var keys=new ArrayList<>(LibraryOrder.projectFiles(host));
+        keys.replaceAll(key->key.equals(next)?old:key);
+        order.rename(order.arrange(keys),old,next);
+    }
     static void forgetProject(StudioActivity host,String key){
         new LibraryOrder(host,LibraryOrder.PROJECTS).forget(key);
         host.getSharedPreferences(STORE,0).edit().remove("item:"+key).apply();
     }
     boolean matches(String key){return values("item:"+key).containsAll(selected);}
-    private String title(String name){return title(host,values("catalog"),name);}
+    String title(String name){return title(host,values("catalog"),name);}
     private static String title(Context host,Collection<String> catalog,String name){
         String label=switch(name){
             case GAMES -> host.getString(R.string.tag_games);

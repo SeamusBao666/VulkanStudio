@@ -531,7 +531,7 @@ public final class StudioAiChecks extends Instrumentation {
             }
             if(confirmationOnly){
                 verifyConfirmation(ctx);
-                status.putString("confirmation","PASS · toolbar and projects, three choices, cancel, first run, repeat, edit, always, skip current, switch, Home, unsaved cancel, stale confirmation, save and restore");
+                status.putString("confirmation","PASS · no run policy menu, unsaved cancel, stale confirmation, save and restore");
                 finish(Activity.RESULT_OK,status);
                 return;
             }
@@ -681,11 +681,6 @@ public final class StudioAiChecks extends Instrumentation {
     }
 
     private void checkSavedProjects(StudioActivity a){
-        check(StudioActivity.RunConfirmation.values().length==3
-            &&StudioActivity.RunConfirmation.DEFAULT.prompt(false)&&!StudioActivity.RunConfirmation.DEFAULT.prompt(true)
-            &&StudioActivity.RunConfirmation.ALWAYS.prompt(true)&&StudioActivity.RunConfirmation.ALWAYS.prompt(false)
-            &&!StudioActivity.RunConfirmation.SKIP_PROJECT.prompt(false)&&!StudioActivity.RunConfirmation.SKIP_PROJECT.prompt(true),
-            "run confirmation choices");
         String name="QA-"+java.util.UUID.randomUUID();
         Project sample=Project.sample(a,"ondevice/hello",name);
         String key=sample.key();
@@ -2913,77 +2908,12 @@ public final class StudioAiChecks extends Instrumentation {
             check(a.current().id().equals(hello.id()),"only test the bundled sample");
             a.projects();
         });
-        uiScreen("run-setup");
+        runOnMainSync(ui.bridge::performClick);
+        waitForIdleSync();
         check(getUiAutomation().getRootInActiveWindow().findAccessibilityNodeInfosByText("运行前确认").isEmpty(),
-            "confirmation must only be in overflow");
-        runOnMainSync(ui.bridge::performClick);
-        press("运行前确认");
-        uiScreen("run-options");
-        press("当前工程暂不确认");
-        press("取消");
-        runOnMainSync(a::runCurrent);
-        press("信任并运行");
-        awaitHello(a,ui);
-        runOnMainSync(()->{
-            a.runCurrent();
-            check(a.deviceActive(),"repeat without edits");
-        });
-        awaitHello(a,ui);
-        runOnMainSync(()->{
-            ui.editor.getText().append("\n// changed");
-            a.runCurrent();
-        });
-        press("取消");
-        runOnMainSync(()->{
-            check(!a.deviceActive(),"cancel after edit");
-            a.codePage();
-            ui.bridge.performClick();
-        });
-        press("运行前确认");
-        press("每次都确认");
-        press("确定");
-        runOnMainSync(a::runCurrent);
-        press("信任并运行");
-        awaitHello(a,ui);
-        runOnMainSync(a::runCurrent);
-        press("取消");
-        runOnMainSync(a::projects);
-        runOnMainSync(ui.bridge::performClick);
-        press("运行前确认");
-        uiScreen("run-always");
-        check(getUiAutomation().getRootInActiveWindow().findAccessibilityNodeInfosByText("每次都确认")
-            .stream().anyMatch(node->node.isChecked()),"toolbar confirmation persists across pages");
-        press("当前工程暂不确认");
-        press("确定");
-        runOnMainSync(()->{
-            check(!a.deviceActive(),"settings must not run code");
-            a.codePage();
-            ui.editor.getText().append("\n// changed again");
-            a.runCurrent();
-            check(a.deviceActive(),"skip only after explicit choice");
-        });
-        awaitHello(a,ui);
-        runOnMainSync(()->{
-            a.example("ondevice/hello","QA next","");
-            a.runCurrent();
-        });
-        press("取消");
-        runOnMainSync(a::projects);
-        runOnMainSync(ui.bridge::performClick);
-        press("运行前确认");
-        uiScreen("run-reset");
-        check(getUiAutomation().getRootInActiveWindow().findAccessibilityNodeInfosByText("首次或改动后确认")
-            .stream().anyMatch(node->node.isChecked()),"switch resets skip confirmation");
-        press("当前工程暂不确认");
-        press("确定");
-        try(var in=new android.os.ParcelFileDescriptor.AutoCloseInputStream(
-                getUiAutomation().executeShellCommand("input keyevent KEYCODE_HOME"))){in.readAllBytes();}
-        awaitForeground(a,false);
-        runOnMainSync(()->a.startActivity(new Intent(a,StudioActivity.class)));
-        awaitForeground(a,true);
-        runOnMainSync(a::runCurrent);
-        press("取消");
-        runOnMainSync(()->check(!a.deviceActive(),"return requires confirmation"));
+            "removed confirmation setting");
+        sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+        waitForIdleSync();
         String name="QA-"+java.util.UUID.randomUUID();
         Project first=Project.sample(ctx,"ondevice/hello",name);
         runOnMainSync(()->{
