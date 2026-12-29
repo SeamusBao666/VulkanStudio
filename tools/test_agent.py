@@ -723,7 +723,7 @@ def action_matrix(contract, functions):
         "参数名带 `?` 表示可选，省略通用的可选 `message`。"
         "“无参数”表示不需要额外字段，“—”表示该入口未声明此语义操作。"
         "若外部与内置同名但枚举不同，外部以 `inspect(schema)` 为准。"
-        "外部可直接调用每项动作，也兼容 `operate`。直接 `stop_run` 对应业务动作 `stop`，独立的 `stop` 同时可中断任务。"
+        "常用工具直调，分类入口用 `op` 指定下表的动作名。内置 `tools(name)` 和外部 `inspect(actions)` 可查入口。外部兼容 `operate` 和旧名，`runtime(op=\"stop\")` 只停运行或构建，独立的 `stop` 可中断任务。"
         "App Functions 的 `ui` 按该行的动作名填写 `action`。"
         "实际可用性仍须检查授权、工作区、设备、请求状态和参数。",
         "",
@@ -777,7 +777,7 @@ class JVMTests(unittest.TestCase):
         subprocess.run([str(cls.java/"javac"), "-encoding", "UTF-8", "-classpath", deps, "-d", output.name,
                         *(str(f) for f in Path(output.name).glob("*.java")),
                         str(src/"LocalBridge.java"), str(src/"McpServer.java"), str(src/"Protocol.java"),
-                        str(src/"StudioActionSchema.java"), str(src/"SdkReads.java"), str(src/"ApiReply.java"),
+                        str(src/"StudioActionSchema.java"), str(src/"ToolMenu.java"), str(src/"SdkReads.java"), str(src/"ApiReply.java"),
                         str(TOOLS/"StudioContractChecks.java"), str(TOOLS/"TaskActionChecks.java"), str(src/"TaskActions.java"),
                         str(src/"AgentDriver.java"), str(src/"Approval.java"),
                         str(TOOLS/"SdkReadChecks.java")], check=True)
@@ -843,8 +843,10 @@ class JVMTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 return json.loads(result.stdout)
             functions = probe("FunctionContractChecks", *ids)
-            self.assertEqual(len(ids), 25)
-            self.assertEqual(len(functions), 29)
+            self.assertEqual(len(ids), 39)
+            self.assertEqual(len(functions), 43)
+            self.assertEqual(functions["terminal_ls"]["function"], "terminalLs")
+            self.assertNotIn("terminal_command", functions)
             self.assertEqual(functions["git_status"], {"function":"gitStatus","fields":["offset"]})
             self.assertEqual(functions["open_git"], {"function":"openGit","fields":[]})
             self.assertEqual({item["function"] for item in functions.values()}, {name.split("#")[1] for name in ids})
@@ -929,6 +931,16 @@ class JVMTests(unittest.TestCase):
         self.assertEqual(size,actions+5)
         self.assertGreater(byte_count, 0)
 
+    @unittest.skipUnless(os.environ.get("STUDIO_CONTROL_LAB") == "1", "Requires a -PcontrolLab build")
+    def test_control_lab(self):
+        root = TOOLS.parent
+        sdk = Path(os.environ["ANDROID_HOME"]) / "platforms/android-36/android.jar"
+        with tempfile.TemporaryDirectory() as out:
+            cp = os.pathsep.join((out, self.cp, str(sdk)))
+            subprocess.run([str(self.java/"javac"), "-encoding", "UTF-8", "-classpath", cp,
+                            "-d", out, str(TOOLS/"ControlLabChecks.java")], check=True, timeout=40)
+            subprocess.run([str(self.java/"java"), "-cp", cp, "dev.vklab.lab.ControlLabChecks"], check=True, timeout=30)
+
     def test_task_actions(self):
         subprocess.run([str(self.java/"java"), "-cp", self.cp, "dev.vklab.lab.TaskActionChecks"],
                        cwd=TOOLS.parent / "app/build/generated", check=True, timeout=30)
@@ -1003,7 +1015,7 @@ class JVMTests(unittest.TestCase):
                 count = re.search(r"(\d+) tools · (\d+) actions · OpenXR", reply.stdout)
                 self.assertIsNotNone(count)
                 self.assertGreaterEqual(int(count[2]),48)
-                self.assertEqual(int(count[1]),int(count[2])+5)
+                self.assertEqual(int(count[1]),20)
                 self.assertIn("Koog · GPT API 2 simulated model turns · 2 tool calls", reply.stdout)
                 self.assertIn("DeepSeek 3 simulated model turns · 3 tool calls", reply.stdout)
                 self.assertIn("SSE + disconnect + cancellation + compression", reply.stdout)
@@ -1027,14 +1039,29 @@ class JVMTests(unittest.TestCase):
                 tools = {t.name: t for t in (await client.list_tools()).tools}
                 self.assertIn("inspect", tools)
                 self.assertNotIn("oneOf", tools["operate"].inputSchema["properties"]["command"])
-                self.assertTrue({"run","edit","read","sdk_read","sdk_search","stop_run","stop"} <= tools.keys())
+                self.assertTrue({"run","edit","read","sdk_read","sdk_search","runtime","stop"} <= tools.keys())
                 self.assertFalse({"ask_user","recall","undo","overwrite","delete_saved","web_fetch","web_search","library_import"} & tools.keys())
                 self.assertFalse(tools["read"].annotations.readOnlyHint)
                 self.assertFalse(tools["edit"].annotations.readOnlyHint)
                 self.assertEqual(tools["edit"].inputSchema["required"],["path","old","text"])
-                self.assertTrue(tools["git_status"].annotations.readOnlyHint)
-                self.assertFalse(tools["open_git"].annotations.readOnlyHint)
-                for name,args in (("state",{}),("git_status",{}),("open_git",{}),("read",{"path":"main.cpp"}),("stop_run",{})):
+                self.assertFalse(tools["git"].annotations.readOnlyHint)
+                self.assertFalse(tools["terminal"].annotations.readOnlyHint)
+                self.assertEqual(len(tools),20)
+                routes = {op:name for name,t in tools.items()
+                          for op in t.inputSchema["properties"].get("op",{}).get("enum",[])}
+                self.assertEqual(routes["open_git"],"git")
+                self.assertEqual(routes["terminal_pipe"],"terminal")
+                self.assertNotIn("sh", tools)
+                for name,args in (("state",{}),("git_status",{}),("open_git",{}),("read",{"path":"main.cpp"}),("stop_run",{}),
+                                  ("terminal_pwd",{}),("terminal_cd",{"path":"src"}),("terminal_ls",{}),
+                                  ("terminal_command",{"text":"git status"}),("terminal_tree",{}),
+                                  ("terminal_grep",{"text":"main"}),("terminal_diff",{"path":"a.cpp","to":"b.cpp"}),
+                                  ("terminal_pipe",{"text":"cat main.cpp | grep return | head -n 3"}),
+                                  ("git_changes",{"target":"staged"})):
+                    if name in routes:
+                        grouped = await client.call_tool(routes[name],{"op":name,**args})
+                        self.assertFalse(grouped.isError)
+                        self.assertEqual(json.loads(grouped.structuredContent["body"]["command"]),{"action":name,**args})
                     received = await client.call_tool(name,args)
                     self.assertFalse(received.isError)
                     self.assertEqual(json.loads(received.structuredContent["body"]["command"]),
@@ -1050,7 +1077,9 @@ class JVMTests(unittest.TestCase):
                 actions = await client.call_tool("inspect", {"topic": "actions"})
                 catalog = json.loads(actions.content[0].text)["actions"]
                 self.assertIn("state",catalog)
-                self.assertEqual(set(tools),set(catalog) | {"pairing","inspect","operate","screenshot","stop_run"})
+                self.assertEqual(set(catalog),set(routes) | (set(tools) - {"pairing","inspect","operate","screenshot","stop",
+                                                                          "workspace","editor","runtime","git","terminal"}))
+                self.assertEqual(json.loads(actions.content[0].text)["tools"]["terminal_ls"],"terminal")
                 single = await client.call_tool("inspect", {"topic": "schema", "action": "state"})
                 self.assertIn("action", json.loads(single.content[0].text)["properties"])
                 self.assertFalse((await client.call_tool("inspect", {"topic": "status"})).isError)
@@ -1239,16 +1268,21 @@ class JVMTests(unittest.TestCase):
         post({"jsonrpc": "2.0", "method": "notifications/initialized"}, 202)
         message["id"] = 4
         tools = {t["name"]:t for t in post(message, 200)[1]["result"]["tools"]}
-        self.assertTrue({"pairing","inspect","operate","screenshot","stop","stop_run","state","sdk_search","sdk_read"} <= tools.keys())
+        self.assertEqual(set(tools),{"pairing","inspect","operate","screenshot","stop","state","sdk_search","sdk_read",
+                                     "read","edit","find","write","build","run","log","git","terminal","editor","workspace","runtime"})
+        for bad in ({},{"op":"state"},{"op":"device_view"},{"op":"git_init"},{"op":"terminal_pipe","action":"state"},
+                    {"op":"terminal_ls","then":"run"},{"op":3}):
+            invalid={"jsonrpc":"2.0","method":"tools/call","id":12,"params":{"name":"terminal","arguments":bad}}
+            self.assertTrue(post(invalid,200)[1]["result"]["isError"])
         self.assertFalse({"frame","ask_user","recall","undo","overwrite","delete_saved","web_fetch","web_search","library_import"} & tools.keys())
         self.assertEqual(set(tools["run"]["inputSchema"]["properties"]),{"message","rebuild"})
         self.assertFalse(tools["read"]["annotations"]["readOnlyHint"])
-        self.assertFalse(tools["ui_list"]["annotations"]["readOnlyHint"])
+        self.assertFalse(tools["editor"]["annotations"]["readOnlyHint"])
         self.assertEqual(tools["read"]["_meta"]["dev.vklab.lab/maxParallel"],1)
         self.assertFalse(tools["inspect"]["annotations"]["readOnlyHint"])
         self.assertEqual(tools["sdk_read"]["inputSchema"]["required"], ["path"])
         self.assertEqual(tools["sdk_search"]["inputSchema"]["required"], ["text"])
-        for name in ("sdk_read","sdk_search","read","edit","run","stop_run","ui_click"):
+        for name in ("sdk_read","sdk_search","read","edit","run","runtime","editor"):
             self.assertNotIn("action", tools[name]["inputSchema"]["properties"])
             self.assertEqual(tools[name]["annotations"]["readOnlyHint"], name.startswith("sdk_"))
             override = {"jsonrpc":"2.0", "method":"tools/call", "id":name,
@@ -1297,13 +1331,37 @@ class JVMTests(unittest.TestCase):
                 self.assertFalse({"ask_user","web_fetch","web_search","library_import"} & external.keys())
                 self.assertNotIn("capture",external["run"]["properties"])
             else:
-                self.assertEqual(set(tools),set(external) | {"pairing","inspect","operate","screenshot","stop_run"})
+                self.assertEqual(len(tools),20)
+                self.assertLess(len(agent.encode(result)),20000)
+                routes = {}
+                for group in ("git","terminal","editor","workspace","runtime"):
+                    item = tools[group]
+                    self.assertEqual(item["inputSchema"]["required"],["op"])
+                    self.assertFalse(item["annotations"]["readOnlyHint"])
+                    for action in item["inputSchema"]["properties"]["op"]["enum"]:
+                        self.assertNotIn(action,routes)
+                        routes[action]=group
+                self.assertEqual(set(routes) | (set(tools) - {"pairing","inspect","operate","screenshot","stop",
+                                                             "workspace","editor","runtime","git","terminal"}),set(external))
+                self.assertEqual(routes["stop"],"runtime")
+                self.assertEqual(routes["git_changes"],"git")
+                self.assertEqual(routes["terminal_command"],"terminal")
+                self.assertEqual(set(op["properties"]["action"]["enum"]),set(external))
                 for name, spec in external.items():
-                    tool = tools["stop_run" if name=="stop" else name]
+                    tool = tools[routes.get(name,name)]
                     schema = {k:v for k,v in spec.items() if k!="description"}
                     schema["properties"]={k:v for k,v in schema["properties"].items() if k!="action"}
                     schema["required"]=schema["required"][1:]
-                    self.assertEqual(tool["inputSchema"],schema,name)
+                    if name in routes:
+                        for key,field in schema["properties"].items():
+                            self.assertEqual(tool["inputSchema"]["properties"][key]["type"],field["type"])
+                        # One live inspection per group keeps the test within the bridge's request budget.
+                        if name in ("stat","ui_click","execution_status","terminal_grep","git_commit"):
+                            call={"jsonrpc":"2.0","id":name,"method":"tools/call",
+                                  "params":{"name":"inspect","arguments":{"topic":"schema","action":name}}}
+                            self.assertEqual(post(call,200)[1]["result"]["structuredContent"],spec)
+                    else:
+                        self.assertEqual(tool["inputSchema"],schema,name)
                     self.assertEqual(tool["_meta"]["dev.vklab.lab/maxParallel"],2 if name in ("sdk_read","sdk_search") else 1)
                     self.assertTrue(tool["description"].strip())
                 self.assertFalse(tools["stop"]["annotations"]["readOnlyHint"])

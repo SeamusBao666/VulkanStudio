@@ -53,6 +53,62 @@
         <enabled_by_default>true</enabled_by_default>
     </appfunction>
     <appfunction>
+        <function_id>dev.vklab.lab.StudioFunctions#terminalPwd</function_id>
+        <enabled_by_default>true</enabled_by_default>
+    </appfunction>
+    <appfunction>
+        <function_id>dev.vklab.lab.StudioFunctions#terminalTree</function_id>
+        <enabled_by_default>true</enabled_by_default>
+    </appfunction>
+    <appfunction>
+        <function_id>dev.vklab.lab.StudioFunctions#terminalGrep</function_id>
+        <enabled_by_default>true</enabled_by_default>
+    </appfunction>
+    <appfunction>
+        <function_id>dev.vklab.lab.StudioFunctions#terminalHead</function_id>
+        <enabled_by_default>true</enabled_by_default>
+    </appfunction>
+    <appfunction>
+        <function_id>dev.vklab.lab.StudioFunctions#terminalTail</function_id>
+        <enabled_by_default>true</enabled_by_default>
+    </appfunction>
+    <appfunction>
+        <function_id>dev.vklab.lab.StudioFunctions#terminalWc</function_id>
+        <enabled_by_default>true</enabled_by_default>
+    </appfunction>
+    <appfunction>
+        <function_id>dev.vklab.lab.StudioFunctions#terminalDiff</function_id>
+        <enabled_by_default>true</enabled_by_default>
+    </appfunction>
+    <appfunction>
+        <function_id>dev.vklab.lab.StudioFunctions#terminalSort</function_id>
+        <enabled_by_default>true</enabled_by_default>
+    </appfunction>
+    <appfunction>
+        <function_id>dev.vklab.lab.StudioFunctions#terminalUniq</function_id>
+        <enabled_by_default>true</enabled_by_default>
+    </appfunction>
+    <appfunction>
+        <function_id>dev.vklab.lab.StudioFunctions#terminalPipe</function_id>
+        <enabled_by_default>true</enabled_by_default>
+    </appfunction>
+    <appfunction>
+        <function_id>dev.vklab.lab.StudioFunctions#terminalCd</function_id>
+        <enabled_by_default>true</enabled_by_default>
+    </appfunction>
+    <appfunction>
+        <function_id>dev.vklab.lab.StudioFunctions#terminalLs</function_id>
+        <enabled_by_default>true</enabled_by_default>
+    </appfunction>
+    <appfunction>
+        <function_id>dev.vklab.lab.StudioFunctions#terminalSave</function_id>
+        <enabled_by_default>true</enabled_by_default>
+    </appfunction>
+    <appfunction>
+        <function_id>dev.vklab.lab.StudioFunctions#gitChanges</function_id>
+        <enabled_by_default>true</enabled_by_default>
+    </appfunction>
+    <appfunction>
         <function_id>dev.vklab.lab.StudioFunctions#openGit</function_id>
         <enabled_by_default>true</enabled_by_default>
     </appfunction>

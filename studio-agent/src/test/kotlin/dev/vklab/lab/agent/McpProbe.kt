@@ -35,7 +35,7 @@ object McpProbe {
                     check(!session.isNullOrEmpty() && transport.protocolVersion == "2025-11-25")
                     val tools = client.listTools().tools.associateBy { it.name }
                     check("sdk_read" in tools && "sdk_search" in tools && "undo" !in tools)
-                    check("git_status" in tools && "open_git" in tools && "git_push" !in tools)
+                    check("git" in tools && "git_status" !in tools && "terminal" in tools)
 
                     suspend fun query(name: String, args: Map<String, Any?>): JsonObject {
                         val result = client.callTool(name, args)
@@ -47,9 +47,13 @@ object McpProbe {
                         return data
                     }
 
-                    val actions = query("inspect", mapOf("topic" to "actions")).getValue("actions").jsonObject
+                    val index = query("inspect", mapOf("topic" to "actions"))
+                    val actions = index.getValue("actions").jsonObject
                     if (expected != null) check(actions.keys == expected)
-                    check(tools.keys == actions.keys + setOf("pairing", "inspect", "operate", "screenshot", "stop_run"))
+                    val routes = index.getValue("tools").jsonObject.mapValues { it.value.jsonPrimitive.content }
+                    check(routes.keys == actions.keys && "git_push" !in routes)
+                    check(tools.keys == routes.values.toSet() + setOf("pairing", "inspect", "operate", "screenshot", "stop"))
+                    check(routes["stop"] == "runtime" && routes["terminal_grep"] == "terminal")
                     check(tools.getValue("edit").inputSchema.required == listOf("path", "old", "text"))
                     check("action" !in tools.getValue("read").inputSchema.properties.orEmpty())
                     check("frame" !in actions && "edit" in actions && "read" in actions)
@@ -61,13 +65,13 @@ object McpProbe {
                     if (grantInFixture != null) {
                         check(client.callTool("operate", state).isError == true)
                         check(client.callTool("state", emptyMap()).isError == true)
-                        check(client.callTool("git_status", emptyMap()).isError == true)
+                        check(client.callTool("git", mapOf("op" to "git_status")).isError == true)
                         grantInFixture.run()
                     }
-                    check(setOf("git_init", "git_diff", "git_add", "git_commit", "git_restore").all { it in tools })
+                    check(setOf("git_init", "git_diff", "git_add", "git_commit", "git_restore", "open_git").all { routes[it] == "git" })
                     check(client.callTool("git_restore_file", mapOf("path" to "main.cpp")).isError == true)
                     check(client.callTool("git_init", mapOf("author" to "fixture")).isError == true)
-                    val git = query("git_status", emptyMap())
+                    val git = query("git", mapOf("op" to "git_status"))
                     for (field in listOf("initialized", "hasCommits", "saved", "draftUnsaved")) {
                         check(git.getValue(field).jsonPrimitive.booleanOrNull != null)
                     }

@@ -10,17 +10,18 @@ import java.io.IOException;
 import java.util.*;
 import static dev.vklab.lab.StudioUi.*;
 
-/** Private, foreground-only project commands. Never pass input to a shell, program or log. */
+/** Private inline terminal. The human may explicitly enter sh. Project commands never fall through to it. */
 final class StudioTerminal {
     final LinearLayout root;
     final EditText input;
     final TextView submit;
-    private final TextView transcript,location,clear,previous,next;
+    private final TextView transcript,location,clear,previous,next,prompt,mode;
+    private AndroidShell shell;
     private final ScrollView scroll;
     private final StudioActivity a;
     private final StudioUi ui;
     private final List<String> history=new ArrayList<>();
-    private int cursor;
+    private int cursor,retainedScroll;
     private boolean started;
     private String cwd="",pending="";
     private final GitStore.Selection staged=new GitStore.Selection();
@@ -36,7 +37,9 @@ final class StudioTerminal {
         location.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         ui.pad(location,12,0,4,0);
         top.addView(location,ui.weight(true,1));
-        top.addView(ui.action("help",LILAC,"",v->help()),ui.params(54,ui.match));
+        mode=ui.action("sh",MINT,"",v->{if(allowed()){if(shell==null)openShell();else shell.interrupt();}});
+        if(BuildConfig.CONTROL_LAB)top.addView(mode,ui.params(54,ui.match));
+        top.addView(ui.action("help",LILAC,"",v->help()),ui.params(48,ui.match));
         clear=ui.action("",LILAC,"",v->transcript.setText(""));
         top.addView(clear,ui.params(60,ui.match));
         root.addView(top,ui.params(ui.match,36));
@@ -46,20 +49,36 @@ final class StudioTerminal {
         transcript.setTextIsSelectable(true);
         transcript.setLineSpacing(ui.dp(3),1);
         transcript.setTypeface(Typeface.MONOSPACE);
-        ui.pad(transcript,12,9,12,9);
-        scroll.addView(transcript,new ScrollView.LayoutParams(ui.match,ui.wrap));
+        transcript.setIncludeFontPadding(false);
+        transcript.setMinHeight(0);transcript.setMinimumHeight(0);
+        ui.pad(transcript,12,8,12,0);
+        var sheet=ui.box(true,0xff0b1019);
+        sheet.addView(transcript,ui.params(ui.match,ui.wrap));
+        scroll.setFillViewport(true);
+        sheet.setGravity(Gravity.TOP|Gravity.START);
+        scroll.addView(sheet,new ScrollView.LayoutParams(ui.match,ui.wrap));
         root.addView(scroll,ui.weight(false,1));
-        var row=ui.box(false,PANEL);
-        ui.pad(row,5,4,4,4);
-        var prompt=ui.label("❯",16,MINT,true);
+        var row=ui.box(false,0xff0b1019);
+        ui.pad(row,8,0,4,0);
+        prompt=ui.label("❯",16,MINT,true);
         prompt.setGravity(Gravity.CENTER);
         row.addView(prompt,ui.params(24,ui.match));
         input=ui.librarySearch(R.string.cli_hint);
         input.setTypeface(Typeface.MONOSPACE);
+        input.setBackground(null);
+        input.setHintTextColor(0xff8595ae);
+        input.setTextSize(13);
+        input.setMinHeight(0);input.setMinimumHeight(0);
+        ui.pad(input,0,2,0,2);
+        input.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+        input.setSingleLine(false);
+        input.setMinLines(1);
         input.setSaveEnabled(false);
         input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(4097)});
         input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        input.setHorizontallyScrolling(false);
+        input.setMaxLines(8);
         input.setImeOptions(EditorInfo.IME_ACTION_GO|EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING|
             EditorInfo.IME_FLAG_NO_EXTRACT_UI|EditorInfo.IME_FLAG_NO_FULLSCREEN);
         input.setOnEditorActionListener((v,id,event)->{
@@ -67,6 +86,12 @@ final class StudioTerminal {
             return true;
         });
         input.setOnKeyListener((v,key,e)->{
+            if(shell!=null&&e.isCtrlPressed()&&(key==KeyEvent.KEYCODE_C||key==KeyEvent.KEYCODE_D)){
+                if(e.getAction()==KeyEvent.ACTION_DOWN&&allowed()){
+                    if(key==KeyEvent.KEYCODE_C)shell.interrupt();else stopShell(true);
+                }
+                return true;
+            }
             if(key==KeyEvent.KEYCODE_ENTER||key==KeyEvent.KEYCODE_NUMPAD_ENTER){
                 if(e.getAction()==KeyEvent.ACTION_UP&&!e.isCanceled())execute();
                 return true;
@@ -75,69 +100,136 @@ final class StudioTerminal {
             if(e.getAction()==KeyEvent.ACTION_DOWN)recall(key==KeyEvent.KEYCODE_DPAD_UP?-1:1);
             return true;
         });
-        row.addView(input,ui.weight(true,1));
+        var textBounds=new LinearLayout.LayoutParams(0,ui.wrap,1f);
+        textBounds.gravity=Gravity.CENTER_VERTICAL;
+        row.addView(input,textBounds);
         previous=ui.action("↑",LILAC,"",v->recall(-1));
         next=ui.action("↓",LILAC,"",v->recall(1));
         for(var item:List.of(previous,next)){
             item.setTextSize(19);
-            row.addView(item,ui.params(36,ui.match));
+            top.addView(item,ui.params(32,ui.match));
         }
         submit=ui.action("",MINT,"",v->execute());
-        submit.setBackground(ui.touch(0xff153332,8));
-        row.addView(submit,ui.params(52,ui.match));
-        root.addView(row,ui.params(ui.match,52));
+        top.addView(submit,ui.params(46,ui.match));
+        row.setMinimumHeight(ui.dp(34));
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        sheet.addView(row,ui.params(ui.match,ui.wrap));
+        sheet.setOnClickListener(v->focusLine());
+        prompt.setOnClickListener(v->focusLine());
+        input.setOnClickListener(v->bottom());
+        scroll.addOnLayoutChangeListener((v,l,y,r,b,ol,oy,or,ob)->{
+            if(input.isFocused()&&b-y!=ob-oy&&retainedScroll<0)bottom();
+        });
         languageChanged();
+    }
+    private void bottom(){
+        scroll.post(()->scroll.scrollTo(0,scroll.getChildAt(0).getHeight()));
+    }
+    private void focusLine(){
+        retainedScroll=-1;
+        input.requestFocus();
+        input.post(()->{
+            var controller=input.getWindowInsetsController();
+            if(controller!=null&&input.isShown()&&input.hasFocus())controller.show(WindowInsets.Type.ime());
+            bottom();
+        });
     }
     void languageChanged(){
         clear.setText(R.string.ui_clear);clear.setContentDescription(clear.getText());
         submit.setText(R.string.cli_go);submit.setContentDescription(submit.getText());
-        input.setHint(R.string.cli_hint);
+        input.setHint(shell==null?R.string.cli_hint:R.string.sh_hint);
         previous.setContentDescription(a.getString(R.string.cli_prev));
         next.setContentDescription(a.getString(R.string.cli_next));
     }
     void enter(){
         root.setVisibility(View.VISIBLE);
         updateLocation();
-        if(!started)print(a.getString(R.string.cli_intro),MUTED);
+        if(!started)print(a.getString(R.string.cli_intro)+(BuildConfig.CONTROL_LAB?"\n"+a.getString(R.string.sh_intro):""),MUTED);
+        if(started&&retainedScroll>=0){
+            int saved=retainedScroll;
+            scroll.post(()->scroll.scrollTo(0,saved));
+        }else focusLine();
         started=true;
-        input.requestFocus();
-        input.post(()->{
-            var controller=input.getWindowInsetsController();
-            if(controller!=null&&input.isShown()&&input.hasFocus())controller.show(WindowInsets.Type.ime());
-        });
     }
     void hide(){
+        stopShell(true);
+        retainedScroll=scroll.getScrollY();
         a.hideKeyboard();
         root.setVisibility(View.GONE);
         input.clearFocus();
     }
     void reset(){
+        stopShell(false);
         started=false;
         input.setText("");transcript.setText("");location.setText("");
         pending=cwd="";cursor=0;history.clear();staged.clear();
     }
     private void recall(int delta){
+        if(shell!=null)return;
         if(cursor==history.size())pending=input.getText().toString();
         cursor=Math.max(0,Math.min(history.size(),cursor+delta));
         input.setText(cursor==history.size()?pending:history.get(cursor));
         input.setSelection(input.length());input.requestFocus();
     }
-    private void updateLocation(){location.setText(a.getString(R.string.cli_location,a.projectName(),cwd));}
+    private void updateLocation(){
+        location.setText(shell==null?a.getString(R.string.cli_location,a.projectName(),cwd):a.getString(R.string.sh_title));
+        mode.setText(shell==null?"sh":"Ctrl+C");
+        mode.setContentDescription(mode.getText());
+        prompt.setText(shell==null?"❯":"$");
+        input.setHint(shell==null?R.string.cli_hint:R.string.sh_hint);
+        previous.setVisibility(shell==null?View.VISIBLE:View.GONE);
+        next.setVisibility(shell==null?View.VISIBLE:View.GONE);
+    }
     private void print(String value,int color){
         if(!ui.commandsVisible())return;
         String text=StudioActions.clip(value,32000);
         var lines=new SpannableStringBuilder(transcript.getText());
+        if(lines.length()>0&&lines.charAt(lines.length()-1)!='\n')lines.append('\n');
         int start=lines.length();
         lines.append(text);
-        if(!text.endsWith("\n"))lines.append("\n");
+        if(shell!=null&&!text.endsWith("\n"))lines.append("\n");
         lines.setSpan(new ForegroundColorSpan(color),start,lines.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         if(lines.length()>64000)lines.delete(0,lines.length()-48000);
         transcript.setText(lines);
-        scroll.post(()->scroll.scrollTo(0,transcript.getHeight()));
+        bottom();
     }
     void write(String text){print(text,INK);}
     void fail(int resource){print(a.getString(resource),RED);}
-    private void help(){write(a.getString(R.string.cli_help));}
+    private void help(){
+        if(shell!=null){write(a.getString(R.string.sh_help));return;}
+        write(a.getString(R.string.cli_help)+(BuildConfig.CONTROL_LAB?"\n"+a.getString(R.string.sh_intro):""));
+    }
+    private boolean allowed(){
+        return a.foreground()&&a.hasWindowFocus()&&ui.commandsVisible()&&!a.gitVisible()&&
+            !a.controls.clicking()&&!a.operator.active();
+    }
+    private void openShell(){
+        if(!BuildConfig.CONTROL_LAB||!allowed()||shell!=null)return;
+        input.setText("");
+        print(a.getString(R.string.sh_help),MUTED);
+        transcript.append("\n");
+        shell=new AndroidShell(data->{
+            String text=data.replaceAll("\\x1b\\[[0-?]*[ -/]*[@-~]","")
+                .replaceAll("[\\x00-\\x08\\x0b-\\x1f\\x7f]","");
+            if(!text.isEmpty()){
+                if(transcript.length()>64000)transcript.setText(transcript.getText().subSequence(transcript.length()-48000,transcript.length()));
+                transcript.append(text);
+                bottom();
+            }
+        },ok->{
+            stopShell(false);
+            if(ok)print(a.getString(R.string.sh_closed),MUTED);else fail(R.string.sh_failed);
+        });
+        updateLocation();focusLine();
+        shell.open(a,Math.max(20,(int)(scroll.getWidth()/input.getPaint().measureText("M"))),
+            Math.max(3,scroll.getHeight()/input.getLineHeight()));
+    }
+    private void stopShell(boolean notice){
+        if(shell==null)return;
+        shell.close();shell=null;
+        input.setText("");updateLocation();
+        if(notice)print(a.getString(R.string.sh_closed),MUTED);
+    }
     // Quotes group words. No variable expansion, redirection, chaining or shell execution.
     static List<String> words(String line){
         if(line.length()>4096)throw new IllegalArgumentException();
@@ -161,7 +253,8 @@ final class StudioTerminal {
         if(token)args.add(word.toString());
         return List.copyOf(args);
     }
-    String path(String arg){
+    String path(String arg){return path(cwd,arg);}
+    static String path(String cwd,String arg){
         if(arg.isEmpty()||arg.contains("\\"))throw new IllegalArgumentException();
         var parts=new ArrayList<String>();
         if(!arg.startsWith("/")&&!cwd.isEmpty())parts.addAll(List.of(cwd.split("/")));
@@ -182,16 +275,36 @@ final class StudioTerminal {
         write(names.isEmpty()?"∅":String.join("\n",names));
     }
     private void execute(){
-        if(!a.foreground()||!a.hasWindowFocus()||!ui.commandsVisible()||a.gitVisible()||
-            a.controls.clicking()||a.operator.active())return;
+        if(!allowed())return;
+        retainedScroll=-1;
         String line=input.getText().toString();
+        if(shell!=null){
+            if(line.strip().equals("clear")){transcript.setText("");input.setText("");return;}
+            if(!shell.line(line)){fail(R.string.sh_line);return;}
+            input.setText("");
+            print("$ "+line,MINT);
+            return;
+        }
+        if(BuildConfig.CONTROL_LAB&&line.strip().equals("sh")){openShell();return;}
         if(line.isBlank())return;
         input.setText("");
         try{
-            var args=words(line);
+            var parts=ProjectFilters.split(line);
+            var args=parts.get(0);
             String cmd=args.get(0);
+            if(parts.size()>1||ProjectFilters.accepts(cmd)){
+                try{
+                    var query=ProjectFilters.command(parts,line,0);
+                    var result=new ProjectFilters(a.current(),cwd).execute(query);
+                    print("❯ "+line,MINT);
+                    String text=result.getString("text").stripTrailing();
+                    write((text.isEmpty()?"∅":text)+(result.has("next")?"\n…":""));
+                }catch(Exception invalid){fail(R.string.cli_invalid);}
+                return;
+            }
             boolean git=cmd.equals("git");
-            if(!git&&!(Set.of("ls","cd","cat","open").contains(cmd)?args.size()<=2:
+            if(!git&&!(cmd.equals("stat")?args.size()==2:
+                Set.of("ls","cd","cat","open").contains(cmd)?args.size()<=2:
                 Set.of("help","clear","exit","pwd","status","save","build","run","stop").contains(cmd)&&args.size()==1))
                 throw new IllegalArgumentException();
             // Do not echo arbitrary Git arguments, credentials or message text into scrollback.
@@ -223,6 +336,7 @@ final class StudioTerminal {
                     if(!next.isEmpty()&&!p.folders.contains(next)){fail(R.string.cli_path);return;}
                     cwd=next;updateLocation();write("/"+cwd);
                 }
+                case "stat" -> write(StudioActions.stat(p,path(arg)).toString());
                 case "cat","open" -> {
                     String name=path(arg);
                     if(!p.files.containsKey(name)){fail(R.string.cli_path);return;}

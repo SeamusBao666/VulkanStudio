@@ -51,7 +51,16 @@ public final class FunctionContractChecks {
         for(String id:ids){
             if(!id.startsWith(prefix))throw new AssertionError("foreign function");
             switch(id.substring(prefix.length())){
-                case "state","status" -> probe(id);
+                case "state","status","terminalPwd","terminalSave" -> probe(id);
+                case "terminalCd" -> {probe(id,"path","src");parse(id,fields());}
+                case "terminalHead","terminalTail" -> probe(id,"path","main.cpp","limit",8,"offset",0);
+                case "terminalGrep" -> probe(id,"path","main.cpp","text","return","offset",0);
+                case "terminalPipe" -> probe(id,"text","cat main.cpp | wc -l","offset",0);
+                case "terminalWc" -> probe(id,"path","main.cpp","target","lines","offset",0);
+                case "terminalDiff" -> probe(id,"path","main.cpp","to","a.cpp","offset",0);
+                case "terminalSort","terminalUniq","terminalTree" -> probe(id,"path","src","offset",0);
+                case "terminalLs" -> {probe(id,"path","src","offset",0);parse(id,fields());}
+                case "gitChanges" -> {probe(id,"target","staged","path","main.cpp","offset",0);reject(id,fields("target","all"));}
                 case "gitAdd","gitUnstage","gitRestoreFile" -> probe(id,"revision","fixture","path","main.cpp");
                 case "gitCommit" -> probe(id,"revision","fixture","subject","test");
                 case "gitRestore" -> probe(id,"revision","fixture","commit","a".repeat(40));

@@ -107,11 +107,11 @@ final class BridgeFlow {
             var tools=end(post("tools/list",obj(),++seq)).getJSONArray("tools");
             var names=new HashSet<String>();
             for(int i=0;i<tools.length();i++)assertTrue(names.add(tools.getJSONObject(i).getString("name")));
-            assertTrue(names.containsAll(List.of("selection","image","audio","apk_status","output_list","output_image","build","operate","inspect")));
+            assertTrue(names.containsAll(List.of("editor","runtime","git","workspace","terminal","build","operate","inspect")));
             for(String key:List.of("approval","authorize","ask_user","recall","overwrite","delete_saved",
                     "web_fetch","web_search","library_import"))assertFalse(names.contains(key));
             concurrentReads();
-            var image=call("image",obj("path","tile.png"),false);
+            var image=call("runtime",obj("op","image","path","tile.png"),false);
             assertEquals("tile.png",image.getJSONObject("structuredContent").getString("path"));
             var payload=image.getJSONArray("content").getJSONObject(1);
             assertEquals("image/png",payload.getString("mimeType"));

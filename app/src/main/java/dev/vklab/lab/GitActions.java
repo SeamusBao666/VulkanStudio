@@ -78,7 +78,8 @@ final class GitActions {
         BooleanSupplier live=()->valid.getAsBoolean()&&a.gitEpoch()==epoch&&a.canUseProjectTools()&&
             (!writes||!a.deviceActive())&&dirty==a.unsaved()&&a.unchanged(draft);
         if(!live.getAsBoolean()){done.accept(null,STALE);return;}
-        var reviewed=selected.reviewed(c.optString("revision"));
+        boolean aggregate=op.equals("git_changes");
+        var reviewed=aggregate?selected.snapshot():selected.reviewed(c.optString("revision"));
         if(c.has("revision")&&reviewed==null){done.accept(null,STALE);return;}
         var staged=Set.copyOf(selected.paths);
         cancel();
@@ -118,8 +119,11 @@ final class GitActions {
                 try{
                     if(job!=request||request.cancelled())throw new Refused(STALE);
                     job=null;
-                    if(!live.getAsBoolean()||reviewed!=null&&(reviewed!=selected.reviewed(c.optString("revision"))
-                            ||!selected.paths.equals(staged)))throw new Refused(STALE);
+                    // Aggregate diffs carry no caller revision. Compare the task's own selection
+                    // before publishing, including transitions from an empty selection.
+                    var active=aggregate?selected.snapshot():selected.reviewed(c.optString("revision"));
+                    if(!live.getAsBoolean()||(aggregate||reviewed!=null)&&
+                            (reviewed!=active||!selected.paths.equals(staged)))throw new Refused(STALE);
                     data=prepared.apply();
                     observe(data);
                 }catch(Refused e){error=e.getMessage();}
@@ -171,6 +175,27 @@ final class GitActions {
         if(op.equals("git_status"))return ()->status(a,draft,s,offset);
         if(!s.head().equals(head))throw new Refused(STALE);
         if(!visible(path)||!safe(name).equals(name))throw new Refused(FAILED);
+        if(op.equals("git_changes")){
+            if(!staged.isEmpty()&&!s.equals(reviewed))throw new Refused(STALE);
+            boolean chosen=c.getString("target").equals("staged");
+            var matching=s.changes().stream().filter(ch->visible(ch.path())&&
+                (path.isEmpty()||path.equals(".")||path.equals(ch.path())||ch.path().startsWith(path+"/"))&&
+                (chosen?staged.contains(ch.path()):!staged.contains(ch.path())&&ch.before()!=null)).toList();
+            var files=new JSONArray();
+            int remaining=5000;
+            for(var change:matching.stream().skip(offset).limit(10).toList()){
+                if(remaining<=0)break;
+                var delta=repo.diff(change,draft);
+                String text=delta.text()==null||META.equals(change.path())?"":safe(delta.text());
+                int end=Math.min(remaining,text.length());
+                if(end<text.length()&&Character.isLowSurrogate(text.charAt(end)))end--;
+                files.put(obj("path",change.path(),"kind",change.kind(),"oldBytes",delta.oldBytes(),"newBytes",delta.newBytes(),
+                    "text",text.substring(0,end),"more",end<text.length()));
+                remaining-=end;
+            }
+            return ()->obj("staged",chosen,"untrusted",true,"files",files,"total",matching.size(),
+                "next",offset+files.length()<matching.size()?offset+files.length():null,"revision",selected.review(s));
+        }
         if(op.equals("git_diff")){
             var change=s.changes().stream().filter(ch->ch.path().equals(path)).findFirst().orElseThrow();
             var diff=repo.diff(change,draft);

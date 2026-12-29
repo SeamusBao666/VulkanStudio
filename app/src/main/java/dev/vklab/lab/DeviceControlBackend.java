@@ -11,6 +11,15 @@ interface DeviceControlBackend extends AutoCloseable {
     record Swipe(int x,int y,int endX,int endY,int durationMs) implements Input {}
     record Text(String value) implements Input {}
     record Key(String value) implements Input {}
+    /** A local proposal. No control or model upload until the user accepts this exact scope. */
+    record Proposal(String summary, java.util.List<String> slots, Runnable bind){}
+    default Proposal propose(String prompt)throws Exception{throw new IOException();}
+    default String publicStart(){return "";}
+    default boolean releaseTask(){return false;}
+    final class Refusal extends IOException {
+        final int reason;
+        Refusal(int reason){this.reason=reason;}
+    }
     default void select(int index)throws Exception{if(index!=0)throw new IOException();}
     default String target(){return "primary";}
     /** An immutable, current image, after checking the identity of the visible target. */

@@ -38,10 +38,14 @@ public final class StudioAiChecks extends Instrumentation {
     private boolean providers,functions,localMcp,idleMcp,taskMcp,scopeMcp,sdkMcp,koogMcp,nativeWifi,adbPair,autoAdb,phoneWifi,sdkHeaders,gltfSdk;
     private String xrExercise,spatialExercise,upgrade;
     private String apkCheck;
+    private boolean browserLab;
+    private String browserMode;
     private int xrDisplay;
     @Override public void onCreate(Bundle extras){
         super.onCreate(extras);
         String mode=extras==null?null:extras.getString("exercise");
+        browserMode=mode;
+        browserLab="browser-lab".equals(mode)||"browser-profile".equals(mode)||"browser-restore".equals(mode)||"browser-panel".equals(mode)||"browser-launch".equals(mode);
         if(mode!=null&&mode.startsWith("review-"))review=mode;
         if("device-tools".equals(mode)||"device-screen".equals(mode)||"device-live".equals(mode)||
             "device-input".equals(mode)||"device-display".equals(mode))deviceTrial=mode;
@@ -302,6 +306,17 @@ public final class StudioAiChecks extends Instrumentation {
         Bundle status=new Bundle();
         try{
             Context ctx=getTargetContext();
+            if(browserLab){
+                check(BuildConfig.CONTROL_LAB&&"dev.vklab.lab.review.dec28".equals(ctx.getPackageName()),"Control Lab only");
+                if(!"browser-lab".equals(browserMode)){
+                    Class.forName("dev.vklab.lab.PersonalChecks").getDeclaredMethod("run",StudioAiChecks.class,String.class,Bundle.class)
+                        .invoke(null,this,browserMode,status);
+                    finish(Activity.RESULT_OK,status);return;
+                }
+                Class.forName("dev.vklab.lab.BrowserChecks").getDeclaredMethod("run",android.content.Context.class,Bundle.class)
+                    .invoke(null,ctx,status);
+                finish(Activity.RESULT_OK,status);return;
+            }
             if(review!=null){
                 check("dev.vklab.lab.review.dec28".equals(ctx.getPackageName())&&android.os.Build.MODEL.startsWith("sdk_gphone")&&
                     android.os.Build.SUPPORTED_ABIS[0].equals("x86_64")&&!new ChatGptAuth(ctx).signedIn(),"review AVD only");
@@ -600,7 +615,7 @@ public final class StudioAiChecks extends Instrumentation {
             if(exercise)exerciseCatalog(ctx,treeOnly?new String[0]:rows,tree);
             finish(Activity.RESULT_OK,status);
         }catch(Throwable e){
-            if(gitOnly||terminalOnly||captureOnly||agentTrial!=null||koogMcp||loginOnly){
+            if(browserLab||gitOnly||terminalOnly||captureOnly||agentTrial!=null||koogMcp||loginOnly){
                 // Class and line numbers only, including failures inside Android transport adapters.
                 StringBuilder trace=new StringBuilder();
                 for(Throwable t=e;t!=null&&trace.length()<1500;t=t.getCause()){

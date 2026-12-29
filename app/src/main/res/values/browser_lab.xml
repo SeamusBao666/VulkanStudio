@@ -1,0 +1,11 @@
+<resources>
+    <string name="browser_review">Built-in web · %1$s</string>
+    <string name="browser_demo">Offline demo page</string>
+    <string name="browser_task">%1$s\n\nPage images go to %2$s and may be sent again in context. Mode · %3$s. Allow scripts and public resources on this site, viewing, tapping, swiping, public text and navigation. The site may receive what you type. Avoid sign-in, confirmations, payments and private data.\n\nTap the red stop button to end. Backgrounding or 15 minutes ends control.</string>
+    <string name="browser_bad_url">Choose a single public HTTPS address or domain. Avoid private, sign-in and signed links.</string>
+    <string name="browser_load_failed">Page unavailable. Check the network, site, redirects and content type. Ask the Agent for “Browser demo” to test the local controls.</string>
+    <string name="browser_personal">Browser</string>
+    <string name="browser_blank">The web page stayed blank. Check that the site is reachable or try another public URL.</string>
+    <string name="browser_static">Also load images and styles only from these resource hosts. No scripts or navigation to them.\n%1$s</string>
+    <string name="browser_not_viewed">The model did not view the page. Choose an Agent with images and tools and try “Open Bilibili and inspect the homepage.”</string>
+</resources>

@@ -180,7 +180,7 @@ final class AiMenus {
         var scroll=new ScrollView(a);
         var box=ui.box(true,0);
         ui.pad(box,20,8,16,0);scroll.addView(box);
-        if(!BuildConfig.PLAY){
+        if(!BuildConfig.PLAY&&!a.operator.devices.webActive()){
             var devices=a.operator.devices;
             var button=ui.action(a.getString(devices.open()?R.string.device_pair_stop:R.string.device_pair_entry),MINT,"",v->{
                 if(a.controls.clicking()||!a.foreground())return;

@@ -63,11 +63,11 @@ final class DeviceChecks {
         try{
             exercise(a,executor,script,(task,answer)->{
                 check(script.turn==4&&memory.count==1&&answer.contains("离线完成"),"vision round trip");
-                String stale=obj("deviceFrame",script.id,"x",500,"y",500).toString();
-                check(task.call("device_tap",stale).error()&&memory.count==1,"replay");
+                String stale=obj("op","device_tap","deviceFrame",script.id,"x",500,"y",500).toString();
+                check(task.call("device",stale).error()&&memory.count==1,"replay");
                 executor.close();
-                check(task.call("device_view","{}").error()&&memory.closed,"revocation");
-                check(task.definitions().stream().noneMatch(t->StudioActionSchema.device(t.name())),"retained grant");
+                check(task.call("device",obj("op","device_view").toString()).error()&&memory.closed,"revocation");
+                check(task.definitions().stream().noneMatch(t->t.name().equals("device")||StudioActionSchema.device(t.name())),"retained grant");
             });
         }finally{test.runOnMainSync(a::finish);}
     }

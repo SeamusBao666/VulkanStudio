@@ -35,9 +35,14 @@ final class AgentChecks {
     private volatile long firstPost,lastPost;
     AgentChecks(StudioAiChecks test){this.test=test;ui=new ApiChecks(test);}
 
+    private static final ToolMenu MENU=new ToolMenu(StudioActionSchema.builtIn());
     private static JSONObject command(String action,Object... fields){
         JSONObject args=obj(fields);
-        try{return args.put("action",action);}catch(JSONException e){throw new AssertionError();}
+        try{
+            String route=MENU.route(action);
+            if(route!=null&&!route.equals(action))return args.put("action",route).put("op",action);
+            return args.put("action",action);
+        }catch(JSONException e){throw new AssertionError();}
     }
     private static String batch(JSONObject... actions){
         return new JSONArray(List.of(actions)).toString();
@@ -131,7 +136,7 @@ final class AgentChecks {
         var payload=new JSONObject(posts.get(index).sent.toString("UTF-8"));
         check(model.equals(payload.getString("model"))&&effort.equals(payload.getString("reasoning_effort")),"selection");
         var tools=payload.getJSONArray("tools");
-        check(tools.length()==StudioActionSchema.builtIn().size(),"unexpected tool contract");
+        check(tools.length()==MENU.definitions.size()+(BuildConfig.CONTROL_LAB&&tools.toString().contains("browser_open")?1:0),"unexpected tool contract");
         if(model.startsWith("deepseek")){
             JSONArray messages=payload.getJSONArray("messages");
             for(int i=0;i<messages.length();i++){

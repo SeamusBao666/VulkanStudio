@@ -11,7 +11,7 @@
 
 ## 用命令行操作
 
-在「代码」页点控制台图标旁的下拉箭头，选「命令行」。选择「程序输出」可切回日志，命令草稿、当前目录、选择和两边的滚动位置保留。每次只输入一行。下面的例子适用于只有 `main.cpp` 的新工程。初始化和提交会打开确认窗口。
+在「代码」页点控制台图标旁的下拉箭头，选「终端」。选择「程序输出」可切回日志，命令草稿、当前目录、选择和两边的滚动位置保留。每次只输入一行。下面的例子适用于只有 `main.cpp` 的新工程。初始化和提交会打开确认窗口。
 
 ~~~text
 git init
@@ -26,7 +26,7 @@ git log --oneline
 - `git add 路径` 可选多个文件或目录。`git add .` 会勾选当前目录下的所有更改，包括文档、二进制文件和删除项。请先检查列表。`git restore --staged 路径` 仅取消勾选，保留草稿。两者都只改变本次会话的选择。执行 `exit`、离开代码页、切换工程、退到后台或发现草稿、分支、提交已变化时，需重新勾选。
 - `git commit` 可带 `-m "说明"` 预填表单，确认后才会提交。`git log` 最多列出最近 100 条提交的简短摘要。`git branch` 列出本地分支。`git switch -c demo` 新建分支，`git switch main` 切回主分支。
 - `git clone`、`git pull`、`git push` 只打开对应的远程表单。请在表单中输入地址和凭据，命令行不接受这些参数。没有强制推送。更多操作可使用右上角 Git 面板。
-- 命令行仅供用户在前台操作。命令记录与程序日志分开，不通过 AI 工具读取或执行。不要将令牌粘贴到命令行。
+- 本人前台使用的命令行和历史记录与 Agent、程序日志分开。不要将令牌粘贴到命令行。
 
 ## 分支和恢复
 
@@ -67,6 +67,31 @@ git log --oneline
 | 交还用户 | `open_git` | 打开面板。仅本人配置身份、输入地址和凭据、克隆、拉取或推送。 |
 
 切换已有分支、恢复整个版本要求草稿已保存且无已跟踪改动，路径冲突时停止。选择只属于当前任务或调用方。工作区、身份或 HEAD 变化后，重新查询状态和选择文件。手动模式下修改 Git 前需确认。自动模式按本次授权执行，读到外部网页或导入源码库后的复核仍生效。工具不返回作者配置、远端地址或令牌。Android 16 的 [App Functions](AI-ACTIONS.md) 按调用方与函数授权，切换工程或退到后台失效。Chat 和手动分享导入没有工具执行权。
+
+### 终端与工程工具
+
+默认在工程提示符 ❯ 后输入命令。命令直接操作当前草稿和本机仓库，未保存的编辑也可见。控制台里的「程序输出」单独显示编译和运行日志。终端不向程序发送标准输入。
+
+| 想做的事 | 在终端输入 | 内置 Agent 或 MCP |
+| --- | --- | --- |
+| 进入目录、核对位置与文件 | `cd src`、`pwd`、`ls` | `terminal_cd`、`terminal_pwd`、`terminal_ls` |
+| 列出子树 | `tree` | `terminal_tree` |
+| 按原文搜行 | `grep return` 或 `grep return main.cpp` | `terminal_grep` |
+| 查看首尾、统计换行、单词和字节 | `head -n 5 main.cpp`、`tail main.cpp`、`wc main.cpp` | `terminal_head`、`terminal_tail`、`terminal_wc` |
+| 排序和去掉相邻重复行 | `sort a.hpp`、`uniq a.hpp` | `terminal_sort`、`terminal_uniq` |
+| 预览两个文件的差异 | `diff old.cpp new.cpp` | `terminal_diff` |
+| 串联只读操作 | `cat main.cpp \| grep return \| head -n 3` | `terminal_pipe` |
+| 保存、构建与运行 | `save`、`build`、`run` | `terminal_save`、`build`、`run` |
+
+管道符为竖线 `|`。第一段可读取文件或目录树，后续最多七段可用 grep、head、tail、sort、uniq、wc。grep 按字面匹配。wc -l 统计换行。结果按每页 6000 字符返回，工具用 next 续读。大文件或行数过多时请缩小范围，或改用 read、find 分页。比较使用编辑器的差异预览，较长内容会截短。查询结果无法给外部内容授予执行权限。
+
+Control Lab 另支持本人在终端输入 `sh` 或点右上方的 `sh`。提示符变成 $ 后，本机 `/system/bin/sh` 使用 Studio 的应用权限和独立伪终端。可输入 `id -u`、`clang --version`、`clang -c main.cpp -o demo.o`，或者通过管道处理文本。这里只提供逐行输入和输出，未实现全屏终端程序的光标控制。Ctrl+C 可中断前台命令。`exit` 返回工程提示符。
+
+Android sh 的起点是源码临时副本，排除文档、Skill 和二进制资源。改动不会自动写回草稿。退出 sh、切到程序输出、离开终端或进入后台会结束该会话并清理副本。临时目录只用来隔开草稿，sh 仍可能访问 Studio 能访问的其他文件或网络。只运行本人理解的命令，勿输入密钥。它使用系统自带工具及 Studio 自带的 Clang、LLD。没有打包完整的 Termux 软件仓库。要使用本机 Git、项目 SDK、编译或运行完整工程，请退出 sh 使用工程命令。
+
+在 Agent 里说“进入 src，列文件，读取 a.cpp，再查看 Git 状态”。内置 Agent 与手机、桌面 MCP 共用上述动作。通过 `terminal(op="terminal_ls")` 列目录，`git(op="git_status")` 查状态。用内置 `tools(name="terminal_grep")` 或外部 `inspect(topic="schema",action="terminal_grep")` 查参数。`terminal_command` 也能解析单条工程命令，用 help 查询语法。Android App Functions 为查询和保存提供单独函数，不能以任意命令请求其他函数的权限。个人终端、输入历史和 sh 不向 AI 开放。
+
+Git 选择由本次 Agent 任务独立持有。git_changes 可查看 staged 或 unstaged 差异，对应 git diff --staged 或 git diff。未跟踪且未选择的文件由 git_status 列出。写入时先读取 git_status 的 revision。身份、远端和凭据继续由本人在 Git 面板处理。AI 工程工具不提供系统 Shell 或 ADB。
 
 ## 中断恢复与外部内容
 

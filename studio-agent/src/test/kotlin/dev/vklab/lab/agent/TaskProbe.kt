@@ -13,7 +13,9 @@ object TaskProbe {
             val schemas = tools.mapValues { it.value.schema }
             check(tools.keys == expected)
             check("vr" !in tools && "pairing" !in tools && "operate" !in tools)
-            check("ask_user" in tools && "undo" in tools && "frame" in tools && "diff" in tools)
+            fun members(group: String) = schemas.getValue(group).getValue("properties").jsonObject
+                .getValue("op").jsonObject.getValue("enum").jsonArray.map { it.jsonPrimitive.content }
+            check("ask_user" in tools && "undo" in members("editor") && "frame" in members("runtime") && "diff" in members("editor"))
             check("dependentRequired" in schemas.getValue("edit"))
             check("not" in schemas.getValue("read"))
             check("waitMs" in schemas.getValue("run").getValue("properties").jsonObject)
@@ -23,12 +25,12 @@ object TaskProbe {
                 StudioTool(tool)
             }
             check(!actions.call("state", "{}").error())
-            check(setOf("git_init", "git_status", "git_log", "git_add", "git_commit", "git_switch", "open_git").all { it in tools })
-            check("git_push" !in tools && "git_pull" !in tools)
-            check(actions.call("git_init", """{"url":"https://example.invalid"}""").error())
-            check(actions.call("git_add", """{"path":"main.cpp"}""").error())
-            check(!actions.call("git_status", "{}").error())
-            check(actions.call("open_git", """{"target":"push"}""").error())
+            check(setOf("git_init", "git_status", "git_log", "git_add", "git_commit", "git_switch", "open_git").all { it in members("git") })
+            check("git_push" !in members("git") && "git_pull" !in members("git"))
+            check(actions.call("git", """{"op":"git_init","url":"https://example.invalid"}""").error())
+            check(actions.call("git", """{"op":"git_add","path":"main.cpp"}""").error())
+            check(!actions.call("git", """{"op":"git_status"}""").error())
+            check(actions.call("git", """{"op":"open_git","target":"push"}""").error())
             check(actions.call("read", """{"action":"write"}""").error())
             val report = AgentProbe.verify(tools, schemas)
             mixed(tools, schemas)
@@ -53,8 +55,8 @@ object TaskProbe {
                 put("path", "main.cpp"); put("old", "return 0"); put("text", "return 17")
             }),
             FixtureApi.call("v", "read", buildJsonObject { put("path", "main.cpp") }),
-            FixtureApi.call("g", "git_status", buildJsonObject {}),
-            FixtureApi.call("i", "git_init", buildJsonObject {}),
+            FixtureApi.call("g", "git", buildJsonObject { put("op", "git_status") }),
+            FixtureApi.call("i", "git", buildJsonObject { put("op", "git_init") }),
         )
         val result = FixtureApi.withProvider(model, schemas, events, respondTo = { request ->
             check(request.getValue("tools").jsonArray.size == tools.size)
@@ -77,6 +79,6 @@ object TaskProbe {
                 "Inspect the input header, change the exit code to 17, read back the draft, check Git status and initialize the repository.", events)
         }
         check(result == "Verified draft." && turns == 2)
-        check(order == listOf("sdk_read", "edit", "read", "git_status", "git_init").flatMap { listOf("started/$it", "completed/$it") })
+        check(order == listOf("sdk_read", "edit", "read", "git", "git").flatMap { listOf("started/$it", "completed/$it") })
     }
 }

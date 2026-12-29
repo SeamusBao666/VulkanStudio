@@ -95,11 +95,14 @@ final class LiveDeviceChecks implements ProviderChecks.Reply {
                 }
                 if(!devices.valid())return;
                 boolean selected=false;
-                try{selected=target.equals(field(field(devices,"connection"),"target"));}
+                try{
+                    var chosen=(DeviceTarget[])field(field(devices,"connection"),"targets");
+                    selected=chosen.length==1&&target.equals(chosen[0]);
+                }
                 catch(Exception ignored){}
                 if(!selected||a.approvalMode()!=Approval.MANUAL||!target.current(a)){devices.stop();done.set(true);return;}
                 started.set(true);
-                devices.authorize("本机离线合成模型（仅测试计数器 00 → 01，留存两张回执，无网络请求）",device->{
+                devices.authorize(target.name(),"本机离线合成模型（仅测试计数器 00 → 01，留存两张回执，无网络请求）",device->{
                     if(device==null||!target.current(a)||a.approvalMode()!=Approval.MANUAL)return;
                     var task=a.operator.new ProviderTask(observer->new ProviderChecks(script,observer),
                         ModelProvider.Selection.AUTO,AgentDriver.open());

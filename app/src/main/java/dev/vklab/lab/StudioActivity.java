@@ -113,6 +113,7 @@ public final class StudioActivity extends Activity {
         if(draft==null){load(examples.firstCopy());compareWith(null);}
         else loadDraft(draft);
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT,()->{
+            if(operator.devices.pages.back())return;
             if(deviceRunner.inXr())deviceRunner.exitXr();
             else if(ui.full)full(false);
             else if(!ui.onPage(Page.CODE))codePage();
@@ -660,7 +661,9 @@ public final class StudioActivity extends Activity {
         return true;
     }
     void options(){
-        controlMenu("Vulkan Studio",List.of(getString(R.string.ui_run_confirmation),getString(R.string.ui_vulkan_support),getString(R.string.ui_openxr_support),getString(R.string.language),getString(R.string.ui_about_vulkan_studio),getString(R.string.build_force_run),getString(R.string.git_title)),StudioControls.NORMAL,i->{
+        var items=new java.util.ArrayList<>(List.of(getString(R.string.ui_run_confirmation),getString(R.string.ui_vulkan_support),getString(R.string.ui_openxr_support),getString(R.string.language),getString(R.string.ui_about_vulkan_studio),getString(R.string.build_force_run),getString(R.string.git_title)));
+        if(BuildConfig.CONTROL_LAB)items.add(getString(R.string.browser_personal));
+        controlMenu("Vulkan Studio",items,StudioControls.NORMAL,i->{
             switch(i){
                 case 0 -> configureRunConfirmation();
                 case 1 -> capabilities(false);
@@ -669,6 +672,10 @@ public final class StudioActivity extends Activity {
                 case 4 -> about();
                 case 5 -> runCurrent(true);
                 case 6 -> git();
+                case 7 -> {
+                    if(controls.clicking())controls.reject("个人标签仅本人可用。打开网页请使用 browser_open。");
+                    else if(BuildConfig.CONTROL_LAB)operator.devices.pages.openPersonal();
+                }
             }
         });
     }
@@ -1165,7 +1172,7 @@ public final class StudioActivity extends Activity {
         ui.endConsoleSession();
         skills.revoke(ProjectSkills.Use.EXTERNAL);
         foreground=false;resetRunConfirmation();foregroundEpoch++;gitEpoch++;
-        operator.devices.stop();
+        operator.leaveForeground();
         deviceRunner.refreshViewport();
         controls.clear();
         if(Build.VERSION.SDK_INT>=36)StudioFunctions.leave(this);
@@ -1181,6 +1188,7 @@ public final class StudioActivity extends Activity {
         super.onStop();
     }
     @Override protected void onDestroy(){
+        operator.devices.pages.destroy();
         git.close();
         ui.endConsoleSession();
         apkExport.cancel();

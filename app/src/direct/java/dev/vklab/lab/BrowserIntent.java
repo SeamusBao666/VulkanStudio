@@ -1,0 +1,85 @@
+package dev.vklab.lab;
+
+import dev.vklab.lab.web.PublicAddress;
+import java.util.List;
+import java.util.regex.Pattern;
+
+/** Interpret only the user's fresh Agent message. This produces a suggestion, never a grant. */
+final class BrowserIntent {
+    private BrowserIntent(){}
+    private static final Pattern OPEN=Pattern.compile(
+        "(?i)(?:打开|打開|访问|訪問|浏览(?!器)|瀏覽(?!器)|进入|進入|逛逛|看看|看一下|去|查看|加载|載入|上网|翻到|滑到|\\b(?:open|browse|visit|navigate to|go to)\\b)");
+    private static final Pattern WINDOW=Pattern.compile(
+        "(?i)(?:内置(?:的)?(?:网页|浏览器)|內建(?:的)?(?:網頁|瀏覽器)|內置瀏覽器|(?:用|通过|使用|打开|开个|啟動|启动|呼出|调出)(?:一下)?(?:这个|那个)?浏览器|built[- ]in browser)");
+    private static final Pattern DEMO=Pattern.compile("(?i)网页自测|網頁自測|\\bbrowser demo\\b");
+    private static final Pattern OTHER=Pattern.compile(
+        "(?i)(?:不要|无需|不用|禁止|别)\\s*(?:再|帮我)?\\s*(?:打开|访问|用.{0,4}浏览器)|"+
+        "(?:编写|实现|开发|设计|写个|写一个|创建|做一个|帮我写).{0,22}(?:浏览器|网页|打开|网站)|"+
+        "do not (?:open|browse)|don't (?:open|browse)");
+    private static final Pattern DOMAIN=Pattern.compile(
+        "(?i)(?<![a-z0-9_./:@%-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+"+
+        "(?:com|cn|net|org|io|dev|edu|gov|app|me|tv|cc|co|ai|info|xyz|top|tech|us|uk|jp|de|fr|hk|tw|site|online|cloud|shop|wiki|gg|video|live|moe)"+
+        "(?![a-z0-9_@:-]|\\.[a-z0-9])(?:[/?#][^\\s\\u3400-\\u9fff，。；！？、）)\\]】”》\"'<>]*)?");
+    private record Site(Pattern name,String url){}
+    private static Site site(String regex,String host){
+        return new Site(Pattern.compile(regex,Pattern.CASE_INSENSITIVE),"https://"+host+"/");
+    }
+    private static final List<Site> SITES=List.of(
+        site("(?<![a-z0-9_])b\\s*站|哔哩哔哩|嗶哩嗶哩|(?<![a-z0-9_])bilibili(?![a-z0-9_])","www.bilibili.com"),
+        site("百度|\\bbaidu\\b","www.baidu.com"),
+        site("知乎","www.zhihu.com"),site("微博","weibo.com"),
+        site("维基百科|維基百科|\\bwikipedia\\b","www.wikipedia.org"),
+        site("必应|必應|\\bbing\\b","www.bing.com"),
+        site("谷歌|\\bgoogle\\b","www.google.com"),
+        site("油管|\\byoutube\\b","www.youtube.com"));
+    static boolean hasAddress(String message){
+        return ControlRequest.URL.matcher(message).find()||DOMAIN.matcher(message).find();
+    }
+    static boolean explicit(String message){
+        return requested(message)&&(DEMO.matcher(message).find()||
+            message.matches("(?is).*(?:内置(?:的)?(?:浏览器|网页)|內[建置](?:的)?(?:瀏覽器|網頁)|built[- ]in browser).*"));
+    }
+    static boolean requested(String message){
+        if(OTHER.matcher(message).find())return false;
+        if(DEMO.matcher(message).find())return true;
+        boolean open=OPEN.matcher(message).find();
+        if(WINDOW.matcher(message).find()&&(open||message.strip().length()<=12||message.contains("截图")||
+                message.contains("首页")||message.contains("看看")||message.contains("用内置")))return true;
+        if(!open)return false;
+        if(hasAddress(message))return true;
+        for(var site:SITES)if(site.name.matcher(message).find())return true;
+        return message.matches("(?s).*(?:打开|访问|浏览|进入).{0,24}(?:网站|官网|主页|首页|网页).*");
+    }
+    static String destination(String message){
+        var links=ControlRequest.URL.matcher(message);
+        if(links.find()){
+            String link=links.group();
+            return links.find()||DOMAIN.matcher(message.replace(link," ")).find()?null:normalize(link);
+        }
+        if(message.contains("://")||message.contains("@"))return null;
+        var domains=DOMAIN.matcher(message);
+        if(domains.find()){
+            String domain=domains.group();
+            return domains.find()?null:normalize("https://"+domain);
+        }
+        if(DEMO.matcher(message).find())return BrowserWindow.DEMO;
+        if(!requested(message))return null;
+        String result=null;
+        for(var site:SITES)if(site.name.matcher(message).find()){
+            if(result!=null)return null;
+            result=site.url;
+        }
+        return result;
+    }
+    static String normalize(String link){
+        if(!link.regionMatches(true,0,"https://",0,8))return null;
+        String page=PublicAddress.normalize(link.replaceFirst("[.,;!]+$",""));
+        if(page==null||AdbPolicy.sensitive(page))return null;
+        // Known home aliases only. The final address, not a redirect, is reviewed before any request.
+        return switch(page){
+            case "https://bilibili.com/","https://m.bilibili.com/" -> "https://www.bilibili.com/";
+            case "https://baidu.com/" -> "https://www.baidu.com/";
+            default -> page;
+        };
+    }
+}

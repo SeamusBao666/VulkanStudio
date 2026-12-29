@@ -8,13 +8,21 @@ final class AdbPolicy {
     static final String LABEL = "Studio-Device";
     static final String STATE = "shell:/system/bin/getprop ro.build.version.sdk";
     static final int READY_MS=180000,TASK_MS=900000;
+    static final int ADB_READY_MS=BuildConfig.CONTROL_LAB?600000:READY_MS;
     static final String ACTIVITY="dev.vklab.lab.ProgramActivity";
     private final String pkg,component;
     private final int uid;
     private final boolean ordinary;
     private final String page;
+    private final DeviceTarget.BrowserRoute browser;
     static boolean publicPage(String url){
-        return url.matches("https://[A-Za-z0-9.-]+/[A-Za-z0-9_./-]{0,512}")&&!sensitive(url);
+        if(sensitive(url))return false;
+        if(url.matches("https://[A-Za-z0-9.-]+/[A-Za-z0-9_./-]{0,512}"))return true;
+        // Normalized first by PublicAddress. Limit the command alphabet independently.
+        return BuildConfig.CONTROL_LAB&&url.length()<=1024&&url.matches(
+            "https://[A-Za-z0-9.-]+/[A-Za-z0-9_./~-]{0,512}"+
+            "(?:\\?[A-Za-z0-9_.-]{1,16}=[A-Za-z0-9_.-]{1,48}(?:&[A-Za-z0-9_.-]{1,16}=[A-Za-z0-9_.-]{1,48}){0,4})?"+
+            "(?:#[A-Za-z0-9_.-]{1,120})?");
     }
     static boolean sensitive(String name){
         return name.matches("(?i).*(?:permissioncontroller|credential|packageinstaller|password|passkey|keyguard|lockscreen|systemui|authenticator|authenticat|accounts?|payment|wallet|biometric|securitycenter|sign.?in|login|firstrun|incognito|autofill|consent|verification|banking|setupwizard|checkout|grantpermissions|android[.]settings).*");
@@ -27,14 +35,16 @@ final class AdbPolicy {
         return name!=null && name.length()<=127 && name.matches("[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+");
     }
 
-    AdbPolicy(String name,int uid){this(name,uid,ACTIVITY,false,"");}
-    AdbPolicy(DeviceTarget target){this(target.name(),target.uid(),target.launcher(),!target.export(),target.url());}
-    private AdbPolicy(String name,int uid,String launcher,boolean ordinary,String page){
+    AdbPolicy(String name,int uid){this(name,uid,ACTIVITY,false,"",null);}
+    AdbPolicy(DeviceTarget target){this(target.name(),target.uid(),target.launcher(),!target.export(),target.url(),target.browser());}
+    private AdbPolicy(String name,int uid,String launcher,boolean ordinary,String page,DeviceTarget.BrowserRoute browser){
         if(!packageId(name)||uid<10000||uid>19999)throw new IllegalArgumentException();
         this.pkg=name;
         this.uid=uid;
         if(!safeActivity(launcher)||sensitive(name))throw new IllegalArgumentException();
         if(!page.isEmpty()&&(!ordinary||!publicPage(page)))throw new IllegalArgumentException();
+        if(browser!=null&&(!BuildConfig.CONTROL_LAB||page.isEmpty()))throw new IllegalArgumentException();
+        this.browser=browser;
         this.page=page;
         this.ordinary=ordinary;
         component=pkg+"/"+launcher;
@@ -116,14 +126,22 @@ final class AdbPolicy {
         if(action instanceof DeviceControlBackend.Tap t)return input(id)+"tap "+point(t.x(),t.y());
         if(action instanceof DeviceControlBackend.Swipe s && s.durationMs()>=40 && s.durationMs()<=1000)
             return input(id)+"swipe "+point(s.x(),s.y())+" "+point(s.endX(),s.endY())+" "+s.durationMs();
-        if(action instanceof DeviceControlBackend.Text t && StudioActionSchema.publicInput(t.value()))
+        if(action instanceof DeviceControlBackend.Text t && (BuildConfig.CONTROL_LAB?
+            StudioActionSchema.adbLabInput(t.value()):StudioActionSchema.publicInput(t.value())))
             return input(id)+"text "+t.value().replace(" ","%s");
-        if(action instanceof DeviceControlBackend.Key k)return input(id)+"keyevent "+switch(k.value()){
+        if(action instanceof DeviceControlBackend.Key k)return input(id)+"keyevent "+keyCode(k.value());
+        throw new IllegalArgumentException();
+    }
+    static int keyCode(String value){
+        return switch(value){
             case "back"->4;case "enter"->66;case "tab"->61;case "delete"->67;
             case "page_up"->92;case "page_down"->93;
+            case "up"->19;case "down"->20;case "left"->21;case "right"->22;
+            case "line_start"->122;case "line_end"->123;case "forward"->125;
+            case "select"->23;case "escape"->111;case "delete_forward"->112;
+            case "space"->62;case "zoom_in"->168;case "zoom_out"->169;
             default -> throw new IllegalArgumentException();
         };
-        throw new IllegalArgumentException();
     }
 
     String window(){
@@ -157,10 +175,23 @@ final class AdbPolicy {
             &&variation!=0x21&&variation!=0xd1&&variation!=0x3;
     }
     boolean ordinary(){return ordinary;}
+    boolean platformBrowser(){return browser!=null;}
+    String publicEditor(){
+        return "exec:/system/bin/dumpsys input_method | /system/bin/awk '"
+            +"/curEditorInfo:|mCurAttribute=/{if(active)exit;active=1}"
+            +"active && /^ +inputType=/{type=$1}"
+            +"active && /^ +packageName=/{if($1==\"packageName="+pkg+"\")print type;exit}'";
+    }
+    static boolean textEditor(String result){
+        if(!safeEditor(result))return false;
+        int type=(int)Long.parseLong(result.trim().substring(12),16);
+        return switch(type&0xfff){case 1,0x11,0x41,0x51,0xa1->true;default->false;};
+    }
     private boolean own(String route){
         if(!route.startsWith(pkg+"/"))return false;
         String activity=route.substring(pkg.length()+1);
-        return safeActivity(activity.startsWith(".")?pkg+activity:activity);
+        if(activity.startsWith("."))activity=pkg+activity;
+        return safeActivity(activity)&&(browser==null||browser.allows(activity));
     }
     private boolean launchReceipt(String text){
         boolean started=false,done=false,ok=false;
@@ -231,7 +262,8 @@ final class AdbPolicy {
     String launch(int id) {
         if (id<=0) throw new IllegalArgumentException();
         if(!page.isEmpty())return "exec:/system/bin/am start -W --user 0 --display "+id
-            +" -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d "+page+" -p "+pkg;
+            +" -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d "+
+            ((page.contains("?")||page.contains("#"))?"'"+page+"'":page)+" -p "+pkg;
         return "exec:/system/bin/am start -W --user 0 --display "+id
                 +" -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "+component;
     }

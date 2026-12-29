@@ -57,6 +57,7 @@ final class GitStore implements AutoCloseable {
             }
             return revision;
         }
+        Status snapshot(){return reviewed;}
         Status reviewed(String token){return token.equals(revision)?reviewed:null;}
     }
     static Set<String> paths(Status status,String path){

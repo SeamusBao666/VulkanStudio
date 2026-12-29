@@ -6,6 +6,7 @@ import java.io.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiConsumer;
 import org.json.*;
 import static dev.vklab.lab.Protocol.obj;
 import static java.util.concurrent.TimeUnit.SECONDS;
@@ -41,6 +42,36 @@ public final class TaskActionChecks {
         var replaced=new Approval.Scope(workspace,"demo","api-two",0,false,false,none,none);
         check(!Approval.AUTO.direct(api,replaced,false)&&!api.toString().contains("api-one"));
     }
+    private static void scopeChanges()throws Exception{
+        var active=new java.util.concurrent.atomic.AtomicBoolean(true);
+        var calls=new AtomicInteger();
+        BiConsumer<JSONObject,LocalBridge.Reply> dispatch=(command,pending)->{
+            calls.incrementAndGet();
+            pending.json(command);
+        };
+        try(var task=new TaskActions(new Handler(),dispatch,(details,png)->true,active::get,List.of("one","two"))){
+            task.lab(false,false);
+            check(task.menu().group("device")&&!task.menu().group("browser"));
+            check(task.call("device",obj("op","device_view","target","other").toString()).error());
+            String args=obj("op","device_view","target","two").toString();
+            var receipt=new JSONObject(task.call("device",args).content());
+            check(receipt.getString("action").equals("device_view")&&!receipt.has("op"));
+            active.set(false);
+            check(task.call("device",args).error()&&!task.menu().group("device"));
+            check(task.menu().describe("device_view").has("error")&&calls.get()==1);
+        }
+        try(var task=new TaskActions(new Handler(),dispatch,(details,png)->true,active::get)){
+            task.lab(false,true);
+            String view=obj("op","browser_view").toString();
+            check(task.menu().group("browser")&&task.call("browser",view).error());
+            active.set(true);
+            check(!task.menu().group("device")&&task.call("device",obj("op","device_view").toString()).error());
+            check(task.call("browser",obj("op","browser_view","target","one").toString()).error());
+            check(new JSONObject(task.call("browser",view).content()).getString("action").equals("device_view"));
+            active.set(false);
+            check(task.call("browser",view).error()&&calls.get()==2);
+        }
+    }
     private static void lifecycle()throws Exception{
         var count=new AtomicInteger();
         var queue=new LinkedBlockingQueue<LocalBridge.Reply>();
@@ -56,8 +87,29 @@ public final class TaskActionChecks {
             var remaining=StudioActionSchema.names(false);
             remaining.removeIf(StudioActionSchema::device);
             check(task.call("device_view","{}").error());
+            check(task.definitions().size()==19);
             for(var definition:task.definitions()){
                 String name=definition.name();
+                if(task.menu().group(name)){
+                    var properties=new JSONObject(definition.inputSchema()).getJSONObject("properties");
+                    var ops=properties.getJSONObject("op").getJSONArray("enum");
+                    check(definition.maxParallel()==1&&ops.length()>0);
+                    for(int i=0;i<ops.length();i++){
+                        String op=ops.getString(i);
+                        check(remaining.remove(op));
+                        check(task.menu().resolve(name,obj("op",op)).equals(op));
+                        var details=task.menu().describe(op);
+                        check(name.equals(details.getString("tool"))&&op.equals(details.getString("op")));
+                        var schema=StudioActionSchema.tool(op,false).getJSONObject("inputSchema");
+                        check(details.getJSONObject("inputSchema").similar(schema));
+                        var keys=schema.getJSONObject("properties");
+                        for(var it=keys.keys();it.hasNext();){
+                            String key=it.next();
+                            check(properties.getJSONObject(key).get("type").equals(keys.getJSONObject(key).get("type")));
+                        }
+                    }
+                    continue;
+                }
                 check(remaining.remove(name));
                 var tool=StudioActionSchema.tool(name,false);
                 check(definition.description().equals(tool.getString("description")));
@@ -65,6 +117,25 @@ public final class TaskActionChecks {
                 check(definition.maxParallel()==(SdkReads.supports(name)?2:1));
             }
             check(remaining.isEmpty());
+            var external=ToolMenu.external();
+            var allowed=StudioActionSchema.names(true);
+            check(external.definitions.size()==15); // Plus the five MCP protocol tools.
+            for(String atom:allowed){
+                var details=external.describe(atom);
+                check(details.getJSONObject("inputSchema").similar(StudioActionSchema.tool(atom,true).getJSONObject("inputSchema")));
+                String tool=external.route(atom);
+                check(external.resolve(tool,external.group(tool)?obj("op",atom):obj()).equals(atom));
+            }
+            check(external.describe("web_fetch").has("error")&&!external.group("device")&&!external.group("browser"));
+            check(task.menu().describe("device_view").has("error"));
+            check(task.menu().describe("git").getJSONObject("actions").length()==1);
+            check(task.call("git_status","{}").error());
+            for(String invalid:List.of("{}","{\"op\":\"git_status\",\"op\":\"git_init\"}",
+                    "{\"op\":\"git_status\",\"action\":\"git_init\"}","{\"op\":\"terminal_pwd\"}",
+                    "{\"op\":\"git_status\",\"path\":\"x\"}","{\"op\":\"device_view\"}","{\"op\":{}}"))
+                check(task.call("git",invalid).error());
+            check(task.call("state","{\"op\":\"git_status\"}").error());
+            check(task.call("terminal","{\"op\":\"terminal_grep\"}").error());
             for(String name:List.of("pairing","inspect","operate","screenshot","vr","approve","login","approval"))
                 check(task.call(name,"{}").error());
             check(task.call("state",obj("action","write").toString()).error());
@@ -160,6 +231,7 @@ public final class TaskActionChecks {
     }
     private static void run(String[] args)throws Exception{
         approval();
+        scopeChanges();
         lifecycle();
         if(args.length==0)return;
         var main=new Handler();
@@ -197,8 +269,8 @@ public final class TaskActionChecks {
             }catch(Exception invalid){reply.error("invalid");}
         })){
             var verify=Class.forName("dev.vklab.lab.agent.TaskProbe").getMethod("verify",AgentDriver.Actions.class,Set.class);
-            var enabled=StudioActionSchema.names(false);
-            enabled.removeIf(StudioActionSchema::device);
+            var enabled=new java.util.TreeSet<String>();
+            task.definitions().forEach(d->enabled.add(d.name()));
             System.out.println(verify.invoke(null,task,enabled));
             check(draft.get().equals("int main(){return 17;}"));
         }

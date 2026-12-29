@@ -76,10 +76,10 @@ object DriverProbe {
                         buildList {
                             add(call("new", "read", buildJsonObject { put("path", "main.cpp") }))
                             if (vision) {
-                                add(call("picture", "frame", buildJsonObject {}))
-                                add(call("second", "frame", buildJsonObject {}))
+                                add(call("picture", "runtime", buildJsonObject { put("op", "frame") }))
+                                add(call("second", "runtime", buildJsonObject { put("op", "frame") }))
                             }
-                            add(call("missing", "stat", buildJsonObject { put("path", "absent.cpp") }))
+                            add(call("missing", "workspace", buildJsonObject { put("op", "stat"); put("path", "absent.cpp") }))
                         }
                     }
                     3 -> {
@@ -114,8 +114,8 @@ object DriverProbe {
         }
         check(posts == 3 && changes == 4 && visible.toString() == "Checked.")
         val expected = mutableListOf("new/read/STARTED", "new/read/COMPLETED")
-        if (vision) expected.addAll(listOf("picture/frame/STARTED", "picture/frame/COMPLETED", "second/frame/STARTED", "second/frame/COMPLETED"))
-        expected.addAll(listOf("missing/stat/STARTED", "missing/stat/FAILED"))
+        if (vision) expected.addAll(listOf("picture/runtime/STARTED", "picture/runtime/COMPLETED", "second/runtime/STARTED", "second/runtime/COMPLETED"))
+        expected.addAll(listOf("missing/workspace/STARTED", "missing/workspace/FAILED"))
         check(phases == expected)
     }
 }

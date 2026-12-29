@@ -634,15 +634,20 @@ final class LinkChecks {
         rpc("initialize",init,409);
         rpc("notifications/initialized",new JSONObject(),202);
         var tools=rpc("tools/list",new JSONObject(),200).getJSONArray("tools");
-        var expectedTools=new java.util.HashSet<>(StudioActionSchema.names(true));
-        expectedTools.addAll(java.util.List.of("pairing","inspect","operate","screenshot","stop_run"));
+        var menu=ToolMenu.external();
+        var expectedTools=new java.util.HashSet<>(java.util.List.of("pairing","inspect","operate","screenshot","stop"));
+        menu.definitions.forEach(d->expectedTools.add(d.name()));
         check(tools.length()==expectedTools.size()&&!tools.toString().contains("oneOf"),"atomic discovery");
         var names=new java.util.HashSet<String>();
         for(int i=0;i<tools.length();i++){
             var tool=tools.getJSONObject(i);
             String name=tool.getString("name");
             check(names.add(name),"duplicate tool");
-            String action=name.equals("stop_run")?"stop":name;
+            if(menu.group(name)){
+                var ops=tool.getJSONObject("inputSchema").getJSONObject("properties").getJSONObject("op").getJSONArray("enum");
+                for(int j=0;j<ops.length();j++)check(name.equals(menu.route(ops.getString(j))),"misrouted operation");
+            }
+            String action=name;
             if(!name.equals("stop")&&StudioActionSchema.available(action,true)){
                 var expected=StudioActionSchema.tool(action,true).put("name",name);
                 check(expected.toString().equals(tool.toString()),"stale tool projection "+name);
@@ -653,7 +658,7 @@ final class LinkChecks {
                     tool.getJSONObject("annotations").getBoolean("readOnlyHint"),"invalid SDK shortcut");
             }
         }
-        check(names.equals(expectedTools),"missing or unexpected direct tools");
+        check(names.equals(expectedTools),"missing or unexpected tools");
         if(inBackground){
             var compat=new McpServer("2025-11-25","000000",Protocol.obj("name","vulkan-studio-desktop","version","1.0"));
             McpServer.Calls fixture=(op,args)->new LocalBridge.Result(200,false,StudioActions.catalog(true).toString().getBytes(UTF_8));

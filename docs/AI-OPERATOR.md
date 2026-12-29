@@ -1,6 +1,6 @@
 # 用文字或语音指挥 Vulkan Studio
 
-在「代码 → 控制台 → 命令行」可以手动浏览工程、构建和使用 [Git 命令](GIT.md#用命令行操作)。此处直接调用编辑器操作。标准输入只交给程序。AI 工具不读取命令记录，也不通过命令行执行操作。
+在「代码 → 控制台 → 终端」浏览工程、运行只读管道、构建和使用 [Git 命令](GIT.md#用命令行操作)。Agent 和 MCP 使用[工程工具](GIT.md#终端与工程工具)，每个任务有独立目录。个人终端、历史和 Android sh 只由本人操作。程序标准输入、编译和运行日志保持独立。
 
 编辑器、渲染预览和 Agent 工作界面不主动禁止系统录屏。API 密钥、配对与连接详情、任务授权、联网与媒体发送确认、源码库自定义清单与下载和导入确认、APK 签名以及 Git 身份、远程表单和推送确认在独立的受保护窗口显示。关闭后无需切换录屏设置。录屏前请检查画面里的源码、对话和程序输出，避免手动显示秘密。系统或设备策略仍可能限制截图。Studio 的画面工具仅取程序视口或程序输出，不读取系统录屏。
 
@@ -254,7 +254,15 @@ args = ["-B", "C:/path/to/VulkanStudio-MCP.pyz", "--adb-pair", "--adb-package", 
 | 手机批准读取且在前台 | inspect 查询 status、request、project、diagnostics，另选范围后可查 skills 和 skill，screenshot 取图 |
 | 手机批准执行且在前台 | 可发现的业务工具、`operate` 和 `stop`。存档管理、私有 Skill 和当次运行输出各自检查授权。 |
 
-默认 `tools/list` 包含由 [Studio 动作目录](AI-ACTIONS.md) 生成的 69 个外部动作和 `pairing`、`inspect`、`operate`、`screenshot`、`stop`。业务动作 `stop` 的直达名称为 `stop_run`，只停程序或构建，独立的 `stop` 还可中断任务。`done` 结束本轮控制权。新版桌面 stdio 适配器转发手机的工具定义和调用，另支持等待新需求。桌面 1.0 仍收到原有 8 项和 `oneOf`。旧名 `status`、`request`、`project`、`diagnostics` 继续兼容。
+默认 `tools/list` 共 20 项，覆盖[动作目录](AI-ACTIONS.md)的 84 个外部动作。
+
+- 10 个常用工具直接调用。`state`、`read`、`find`、`edit`、`write`、`build`、`run`、`log`、`sdk_read`、`sdk_search`。
+- 5 个分类入口为 `workspace`、`editor`、`runtime`、`git`、`terminal`。`op` 指定动作名，其他参数同级。例如 `{"name":"terminal","arguments":{"op":"terminal_grep","text":"main"}}`。分类不能相互替换，也不能额外指定 `action`。
+- 5 个协议入口为 `pairing`、`inspect`、`operate`、`screenshot`、`stop`。`runtime(op="stop")` 只停程序或构建，`stop` 还可中断任务。`workspace(op="done")` 结束本轮控制权。
+
+用 `inspect(topic="actions")` 查签名和入口映射，`inspect(topic="schema", action="terminal_grep")` 查单项原始约束。使用分类入口时，将原始的 `action` 改为 `op`。旧脚本仍可直调原动作名（停止运行用 `stop_run`）或通过 `operate` 执行。新版桌面 stdio 转发手机的定义和调用，另支持等待新需求。桌面 1.0 保留原有 8 项和 `oneOf`。旧名 `status`、`request`、`project`、`diagnostics` 继续兼容。
+
+内置 Koog 普通任务共 19 项。与外部共用 10 个常用工具和 5 个分类，另有 `web_fetch`、`web_search`、`ask_user`、`tools`。`tools()` 返回当前任务索引，`tools(name="git")` 返回该类签名，`tools(name="git_commit")` 返回该动作的调用方式与参数。Control Lab 的普通视觉任务另有 `browser`，获设备授权的任务使用 `device`。网页专项任务只展示 9 个浏览器动作与 `ask_user`。每次调用仍由当前会话按原子动作检查参数、前台、授权和任务预算。
 
 两个 SDK 工具只读取随包的头文件，可以并发，但仍需前台执行授权并计步。直接调用 `sdk_search` 时传 `{"path":"openxr/","text":"xrCreateInstance("}`。兼容写法为 `operate` 加 `{"command":{"action":"sdk_search","path":"openxr/","text":"xrCreateInstance("}}`。直达工具拒绝另传 `action`。两者共用同一解析器、执行器、授权和取消路径。`inspect` 中读取 Skill 会登记使用，不能将整个工具当成无副作用的并发查询。
 
@@ -268,7 +276,7 @@ args = ["-B", "C:/path/to/VulkanStudio-MCP.pyz", "--adb-pair", "--adb-package", 
 
 ## 视口试玩
 
-内置 Agent 用 `run` 并设置 `keep=1` 可让游戏继续运行。外部 MCP 直接调用 `run` 后用 `execution_status` 核对同一运行 ID，再以 `inspect(status)` 检查平面视口是否可见、有焦点，之后发 `tap`。App Functions 的 `tap` 单独授权，纯对话与分享导入没有执行权。
+内置 Agent 用 `run` 并设置 `keep=1` 可让游戏继续运行。外部 MCP 调用 `run` 后用 `runtime(op="execution_status")` 核对同一运行 ID，再以 `inspect(status)` 检查平面视口是否可见、有焦点，之后通过 `runtime` 发 `tap`。App Functions 的 `tap` 单独授权，纯对话与分享导入没有执行权。
 
 下面三条分别是点击中心、按住 600 毫秒、左侧保持按下同时向右拖动第二指。每行是一条独立的指令。
 

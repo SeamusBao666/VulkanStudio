@@ -1,0 +1,16 @@
+<resources>
+    <string name="device_pair_timeout">Pairing timed out. Reopen the wireless pairing dialog.</string>
+    <string name="device_pair_idle">Control ended. Send a new task within 3 minutes while connected in the foreground.</string>
+    <string name="device_unresolved">Device task did not start</string>
+    <string name="device_no_match">Name the app in your task, e.g. “Open the browser” or “Open Calculator”. A full package name also works. No task was sent to the model.</string>
+    <string name="device_ambiguous">More than one app matches. Use its full package name in the task.</string>
+    <string name="device_bad_page">Could not verify the web entry. Use a public HTTPS address and a simple path without a query, port or fragment.</string>
+    <string name="device_platform_browser">Platform-signed default browser. It may have installation, file and task management privileges. Use only in a clean test environment.</string>
+    <string name="device_display_failed">Could not create a private display. Check multi-display support. Disconnected.</string>
+    <string name="device_launch_failed">No verified fresh launch. Check existing tasks, onboarding, the browser entry and private display support. Disconnected.</string>
+    <string name="device_target_failed">Could not verify a single target activity on the private display. Check redirects, task reuse and OS support. Disconnected.</string>
+    <string name="device_window_changed">App, task or window changed. Disconnected.</string>
+    <string name="device_protected">Protected, overlapping or unverified window. Disconnected.</string>
+    <string name="device_private_editor">Could not verify that the editor and its owner are safe. Disconnected.</string>
+    <string name="device_focus_failed">Target lacks focus. Tap and observe before typing or using navigation keys. Disconnected.</string>
+</resources>

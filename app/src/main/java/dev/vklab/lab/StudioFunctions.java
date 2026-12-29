@@ -20,6 +20,8 @@ public final class StudioFunctions extends AppFunctionService {
     static String guide(String packageName){
         return SharePrompt.INTRO+"Android AppFunctions · "+packageName+"\n标识前缀 "+PREFIX+
             "\nstate() · listFiles([offset]) · readFile(path,[offset]) · listSkills([offset]) · readSkill(name,[path],[offset]) 仅用户开放的文档或 Skill · diagnostics([offset]) · edit(path,old,text)"+
+            "\nterminalTree、terminalGrep、terminalHead、terminalTail、terminalWc、terminalSort、terminalUniq、terminalDiff 和 terminalPipe 只读工程文字，不执行系统命令。"+
+            "\nterminalPwd()、terminalCd([path])、terminalLs([path],[offset])、terminalSave()。仅本次前台调用方的工程目录。gitChanges(target,[path],[offset]) 查询 staged 或 unstaged。"+
             "\ngitStatus([offset]) 返回 revision，gitBranches([offset])、gitLog([offset])、gitDiff(path,[offset])。gitInit()、gitAdd(revision,path)、gitUnstage(revision,path)、gitCommit(revision,subject)、gitCreateBranch(revision,name)、gitSwitch(revision,name)、gitRestoreFile(revision,path)、gitRestore(revision,commit)。openGit() 交还本人配置身份、同步。"+
             "\nbuild([rebuild]) 保存并仅编译 · run([rebuild]) 保存并编译运行，rebuild 是 Long 0 或 1。二者分别授权，异步返回 id，不能自动重发。status() 读取同一 id 的阶段、用时和退出码，日志另查 diagnostics。"+
             "\n参数为字符串，offset 为从 0 开始的 Long。edit 仅替换唯一匹配，每段最多 1200 字符。文件被他人修改后先重新 readFile。"+
@@ -63,7 +65,10 @@ public final class StudioFunctions extends AppFunctionService {
             case "state" -> {
                 command=obj("action","state");title="允许读取工程状态？";detail="工程名、文件名、运行和视口状态，不含源码。";
             }
-            case "gitStatus","gitBranches","gitLog","gitDiff","gitInit","gitAdd",
+            case "terminalTree","terminalGrep","terminalHead","terminalTail","terminalWc",
+                 "terminalDiff","terminalSort","terminalUniq","terminalPipe",
+                 "terminalPwd","terminalCd","terminalLs","terminalSave","gitChanges",
+                 "gitStatus","gitBranches","gitLog","gitDiff","gitInit","gitAdd",
                  "gitUnstage","gitCommit","gitCreateBranch","gitSwitch","gitRestoreFile","gitRestore" -> {
                 String op=name.replaceAll("([A-Z])","_$1").toLowerCase(java.util.Locale.ROOT);
                 command=obj("action",op);
@@ -155,7 +160,7 @@ public final class StudioFunctions extends AppFunctionService {
     private static Object generation=new Object();
     // Permissions remain scoped per function. Limits span all functions of one
     // caller in this foreground/project, so changing functions cannot reset them.
-    private record Task(TaskBudget budget,EditGuard edits,GitActions git){}
+    private record Task(TaskBudget budget,EditGuard edits,GitActions git,TerminalActions terminal){}
     private static final java.util.Map<String,Task> tasks=new java.util.HashMap<>();
     private static Task uiTask(Object caller){
         return caller instanceof Scope scope&&allowed.containsKey(scope)&&scope.function.equals(PREFIX+"ui")
@@ -243,10 +248,11 @@ public final class StudioFunctions extends AppFunctionService {
                     (!allowed.containsKey(scope)||!a.controls.owns(call.action(),scope))){
                 reply.onError(new AppFunctionException(ERROR_DENIED,"请重新获取目标"));return;
             }
-            String warning=operation.startsWith("git_")?StudioActionSchema.gitWarning(call.action()):ui?a.controls.warning(call.action()):
+            String warning=operation.equals("terminal_save")?TerminalActions.saveWarning(a):
+                operation.startsWith("git_")?StudioActionSchema.gitWarning(call.action()):ui?a.controls.warning(call.action()):
                 "edit".equals(call.action().optString("action"))&&StudioActions.clearsFile(approved,call.action())?"清空文件？":null;
             var mode=a.approvalMode();
-            var current=prior==null?new Task(new TaskBudget(limits),new EditGuard(),new GitActions()):prior;
+            var current=prior==null?new Task(new TaskBudget(limits),new EditGuard(),new GitActions(),new TerminalActions()):prior;
             boolean externalSource=current.git.needsReview(a,approved,operation);
             if(externalSource&&ui&&warning==null)warning=a.controls.webWarning(call.action());
             boolean once=(mode==Approval.MANUAL||externalSource)&&(launch||warning!=null);
@@ -324,7 +330,8 @@ public final class StudioFunctions extends AppFunctionService {
                     return;
                 }
                 try{
-                    complete.accept(a.functionCall(call.action(),approved,scope,access,current.edits,task));
+                    if(operation.startsWith("terminal_"))complete.accept(current.terminal.execute(a,call.action()));
+                    else complete.accept(a.functionCall(call.action(),approved,scope,access,current.edits,task));
                 }catch(Exception denied){
                     String reason=task.failed();
                     if(reason!=null)end(caller,current);

@@ -1,0 +1,14 @@
+<resources>
+    <string name="device_pair_entry">Computer Use · 无线 ADB</string>
+    <string name="device_pair_stop">断开 Computer Use</string>
+    <string name="device_pair_title">Control Lab · 连接本机</string>
+    <string name="device_pair_identity">保持 Studio 在前台，分屏打开无线调试。先填主页端口，再填配对弹窗里的端口和六位配对码。\n\n连接后直接给视觉 Agent 发任务，例如“打开浏览器，查看页面标题并向下滚动”。Studio 会在本机匹配你提到的应用，由你在发图前核对。配对本身不会授权模型。</string>
+    <string name="device_pair_ready">已连接。请在 10 分钟内发送任务，例如“打开浏览器，向下滚动一次”。</string>
+    <string name="device_pair_invalid">无法核实应用、签名或启动入口。系统签名应用仅支持有独立 UID 和已验证网页入口的默认浏览器。请检查应用名和主用户。</string>
+    <string name="device_task_title">允许这次设备操作？</string>
+    <string name="device_task_note">%1$s\n\n本次画面接收方为 %2$s，图片可随上下文再次发送。当前为%3$s。只允许在上述应用私有屏查看、点按、长按、滑动、输入公开文字和导航。未聚焦的 Studio 导出程序会在 (60,72) 按下再取消，可能触发操作。\n\n请确保无登录、历史、敏感页面和未关闭的旧任务。独立显示仍会使用应用原有数据。请勿授权安装、付款或账号操作。红色停止按钮可立即撤销。离开前台或 15 分钟到期将断开。成功后清除本次授权，连接再保留 10 分钟。</string>
+    <string name="device_pair_idle">本次授权已结束。前台 ADB 连接可在 10 分钟内复用。</string>
+    <string name="device_pair_expired">会话已结束，请重新连接无线 ADB。</string>
+    <string name="device_pair_before">请在发送新任务前连接无线 ADB。</string>
+    <string name="device_bad_page">请使用公开 HTTPS 地址和简单路径。支持常见公开参数和页内定位，禁止私人链接。</string>
+</resources>

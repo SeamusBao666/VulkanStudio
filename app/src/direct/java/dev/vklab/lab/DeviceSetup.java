@@ -20,7 +20,9 @@ final class DeviceSetup {
     private final Button next;
     private LocalAdb backend;
 
-    static void open(StudioActivity a,DeviceAccess access){new DeviceSetup(a,access);}
+    static void open(StudioActivity a,DeviceAccess access){
+        new DeviceSetup(a,access);
+    }
     private DeviceSetup(StudioActivity a,DeviceAccess access){
         this.a=a;
         this.access=access;
@@ -51,7 +53,8 @@ final class DeviceSetup {
         dialog.show();
         next=dialog.getButton(AlertDialog.BUTTON_POSITIVE);
         next.setFilterTouchesWhenObscured(true);
-        next.setOnClickListener(v->select());
+        if(BuildConfig.CONTROL_LAB)credentials(new DeviceTarget[0]);
+        else next.setOnClickListener(v->select());
     }
     private EditText field(int label,int length,int type){
         EditText edit=new EditText(a);
@@ -108,7 +111,7 @@ final class DeviceSetup {
         for(var target:targets)labels.add((labels.isEmpty()?"primary":"secondary")+" · "+target.name()+
             " · "+a.getString(target.export()?R.string.device_export:R.string.device_launcher)+" · v"+target.version()+"\nSHA-256 "+target.signer()+(target.url().isEmpty()?"":"\n"+target.url()));
         String scope=String.join("\n\n",labels);
-        status.setText(scope+"\n\n"+a.getString(R.string.device_pair_identity));
+        status.setText((scope.isEmpty()?"":scope+"\n\n")+a.getString(R.string.device_pair_identity));
         url.setVisibility(View.GONE);second.setVisibility(View.GONE);browser.setVisibility(View.GONE);
         name.setVisibility(View.GONE);
         EditText connect=field(R.string.device_pair_connect,5,InputType.TYPE_CLASS_NUMBER);

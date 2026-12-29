@@ -1,0 +1,16 @@
+<resources>
+    <string name="device_pair_timeout">配对超时，已断开。请重新打开无线调试的配对弹窗。</string>
+    <string name="device_pair_idle">本次设备授权已结束。前台连接保留 3 分钟，可直接发新任务。</string>
+    <string name="device_unresolved">未启动设备任务</string>
+    <string name="device_no_match">请在任务里说出应用，例如“打开浏览器”或“打开计算器”。也可写完整包名。未向模型发送任务。</string>
+    <string name="device_ambiguous">存在同名应用，请在任务里使用完整包名。</string>
+    <string name="device_bad_page">无法核实网页入口。请使用公开 HTTPS 地址和简单路径，不带参数、端口或片段。</string>
+    <string name="device_platform_browser">系统签名的默认浏览器，可能有安装、文件及任务管理权限。仅在干净测试环境使用。</string>
+    <string name="device_display_failed">私有显示创建失败。请核对系统多显示支持，已断开。</string>
+    <string name="device_launch_failed">系统没有返回可核实的新启动结果。请检查旧任务、首次使用页、浏览器入口和私有屏限制。已断开。</string>
+    <string name="device_target_failed">未能在私有屏上核实唯一的目标活动。可能是应用跳转、复用旧任务或系统输出不兼容。已断开。</string>
+    <string name="device_window_changed">应用、任务或窗口发生变化，已断开。</string>
+    <string name="device_protected">窗口受保护、存在其他可见窗口或无法核对归属，已断开。</string>
+    <string name="device_private_editor">未能确认输入框类型或归属安全，已断开。</string>
+    <string name="device_focus_failed">目标没有焦点。输入文字或导航前请先点按目标并重新查看。已断开。</string>
+</resources>

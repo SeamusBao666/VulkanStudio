@@ -44,7 +44,14 @@ public class ComposerFlow {
     Deque<JSONObject> script=new ConcurrentLinkedDeque<>();
     private static final String BEFORE="int main(){return 17;}";
     private static final String AFTER="int main(){return 42;}";
+    private static final ToolMenu MENU=new ToolMenu(StudioActionSchema.builtIn());
     private static JSONObject turn(String name,String id,JSONObject args){
+        String route=MENU.route(name);
+        if(route!=null&&!name.equals(route)){
+            try{args=new JSONObject(args.toString()).put("op",name);}
+            catch(org.json.JSONException error){throw new AssertionError(error);}
+            name=route;
+        }
         JSONObject item=obj("type","function_call","namespace","studio","status","completed","name",name,
             "call_id",id,"id","fc_"+id,"arguments",args.toString());
         return obj("status","completed","output",new JSONArray().put(item));
@@ -174,7 +181,7 @@ public class ComposerFlow {
         enter("将返回值改成 42，再读回");click("send");
         waitFor("read/edit/read",()->!a.operator.active());
         assertEquals(4,requests.size());
-        assertEquals(StudioActionSchema.builtIn().size(),requests.get(0).getJSONArray("tools").getJSONObject(0).getJSONArray("tools").length());
+        assertEquals(MENU.definitions.size(),requests.get(0).getJSONArray("tools").getJSONObject(0).getJSONArray("tools").length());
         assertTrue(requests.get(3).getJSONArray("input").toString().contains("return 42;"));
         assertEquals(AFTER,a.current().source());
     }

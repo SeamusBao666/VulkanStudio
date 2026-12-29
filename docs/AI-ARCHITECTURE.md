@@ -10,8 +10,8 @@
 
 | 入口 | 适配与权限 |
 |---|---|
-| 内置 Agent | `StudioOperator.Session` 持有授权与预算。`TaskActions` 把同一声明交给 `AgentDriver`。Koog 直接调度原生 Tool，经当前会话执行。内部无需开启本机 MCP 服务。 |
-| 手机和桌面 MCP | 外部客户端拥有自己的 Agent。使用现有标准协议、会话鉴权和配对范围。桌面端转发手机发布的工具定义。不默认向客户端提供 Studio 的联网读取、搜索、密钥或任意代理。 |
+| 内置 Agent | `StudioOperator.Session` 持有授权与预算。`TaskActions` 通过 `ToolMenu` 将本任务允许的动作投影成常用工具和分类工具，再交给 `AgentDriver`。Koog 直接调度原生 Tool，经当前会话执行。内部无需开启本机 MCP 服务。 |
+| 手机和桌面 MCP | 外部客户端拥有自己的 Agent。使用现有标准协议、会话鉴权和配对范围。手机从外部动作生成 `ToolMenu`，桌面端转发工具定义。分类调用先核对 `op` 的归属，再进入原动作校验和执行路径。不默认向客户端提供 Studio 的联网读取、搜索、密钥或任意代理。 |
 | Android App Functions | `StudioFunctions` 独立处理平台发现、调用者权限、输入输出和撤权。按业务接口复用校验，不借用 Agent 或已配对 MCP 的授权。 |
 | 对话 | 只传用户选择的上下文和附件。`AgentDriver.chat` 只接收 Transport，没有 Actions。回复中的工程改动由用户预览、应用或丢弃。 |
 | 手动分享导入 | 按用户选择生成快照，经 `AiPackage` 和工程导入校验，本人确认后落地。无隐式模型请求、联网或执行。 |

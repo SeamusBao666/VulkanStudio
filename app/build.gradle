@@ -6,6 +6,9 @@ def storePlay = project.hasProperty('playStore')
 def play = previewPlay || storePlay
 def agentPreview = project.hasProperty('agentPreview')
 def webPreview = project.hasProperty('webPreview')
+def controlLab = project.hasProperty('controlLab')
+if (controlLab && (play || agentPreview || webPreview || project.hasProperty('spatialPreview')))
+    throw new GradleException('Build Control Lab alone')
 if ((agentPreview || webPreview) && (play || project.hasProperty('spatialPreview') || agentPreview && webPreview))
     throw new GradleException('Choose just one Studio preview variant')
 if (play && project.hasProperty('spatialPreview')) throw new GradleException('Play builds must use dev.vklab.lab')
@@ -42,6 +45,9 @@ dependencies {
     // the same implementation. Test probes never enter the main APK.
     runtimeOnly project(':studio-agent')
     implementation project(':studio-web')
+    if (controlLab) {
+        implementation 'androidx.webkit:webkit:1.14.0'
+    }
     androidTestRuntimeOnly project(path: ':studio-agent', configuration: 'androidProbes')
     implementation 'org.eclipse.jgit:org.eclipse.jgit:7.8.1.202611041320-r'
     implementation 'com.android.tools.build:apksig:8.13.0'
@@ -89,16 +95,31 @@ android {
             versionName previewPlay ? '0.18.0-play-preview' : '0.18.0'
         }
         buildConfigField 'boolean', 'PLAY', play.toString()
+        buildConfigField 'boolean', 'CONTROL_LAB', 'false'
         buildConfigField 'String', 'PLAY_ORIGIN', '"' + playOrigin + '"'
         buildConfigField 'String', 'PLAY_CONTACT', '"' + playContact + '"'
         ndk { abiFilters 'arm64-v8a', 'x86_64' }
         externalNativeBuild {
-            cmake { arguments '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', '-DANDROID_STL=c++_static' }
+            cmake { arguments '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', '-DANDROID_STL=c++_static',
+                "-DSTUDIO_TERMINAL=${controlLab ? 'ON' : 'OFF'}" }
         }
     }
     externalNativeBuild {
         cmake { path file('src/main/cpp/CMakeLists.txt'); version '3.22.1' }
     }
+    if (controlLab) {
+        buildTypes.debug {
+            applicationIdSuffix '.review.dec28'
+            versionNameSuffix '-control.7'
+            manifestPlaceholders.studioLabel = 'Vulkan Studio Review · Control Lab'
+            buildConfigField 'boolean', 'CONTROL_LAB', 'true'
+            debuggable false
+            jniDebuggable false
+        }
+        sourceSets.debug.res.srcDir('src/controlLab/res')
+        sourceSets.main.java.srcDir('src/controlLab/java')
+        sourceSets.androidTest.java.srcDir('src/controlLabTest/java')
+    } else sourceSets.main.java.srcDir('src/noControlLab/java')
     if (agentPreview || webPreview) {
         buildTypes.debug {
             applicationIdSuffix(webPreview ? '.web.media' : '.agent.preview')

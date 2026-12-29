@@ -20,9 +20,12 @@ final class AdbControl {
         display=0;
         byte[] reply=wire.query(policy.launch(id));
         try{
-            if(!policy.launched(reply))throw new IOException("launch");
+            if(!policy.launched(reply))throw declined("launch",R.string.device_launch_failed);
             display=id;
         }finally{Arrays.fill(reply,(byte)0);}
+    }
+    private IOException declined(String fallback,int reason){
+        return BuildConfig.CONTROL_LAB?new DeviceControlBackend.Refusal(reason):new IOException(fallback);
     }
     private String metadata(String service)throws Exception{
         byte[] reply=wire.query(service);
@@ -35,12 +38,12 @@ final class AdbControl {
         AdbPolicy.Window current;
         try{current=AdbPolicy.Window.parse(reply,display,policy);}
         finally{Arrays.fill(reply,(byte)0);}
-        if(current==null)throw new IOException("target");
+        if(current==null)throw declined("target",R.string.device_target_failed);
         if(observed!=null&&!(fresh&&policy.ordinary()?observed.sameTask(current):observed.same(current)))
-            throw new IOException("window");
-        if(!"ok".equals(metadata(policy.surface(display))))throw new IOException("protected");
+            throw declined("window",R.string.device_window_changed);
+        if(!"ok".equals(metadata(policy.surface(display))))throw declined("protected",R.string.device_protected);
         if(policy.ordinary()&&current.focused&&!AdbPolicy.safeEditor(metadata(AdbPolicy.editor())))
-            throw new IOException("private editor");
+            throw declined("private editor",R.string.device_private_editor);
         observed=current;
         return current;
     }
@@ -59,7 +62,7 @@ final class AdbControl {
         // consume the first DOWN on focus, so only those keep the disclosed focus prelude.
         boolean needsFocus=action instanceof DeviceControlBackend.Text||action instanceof DeviceControlBackend.Key;
         if(!verify(false).focused){
-            if(needsFocus)throw new IOException("focus");
+            if(needsFocus)throw declined("focus",R.string.device_focus_failed);
             if(!policy.ordinary()){
                 if(!expected.sameAs(screen.stable()))throw new DeviceControlBackend.Changed();
                 verify(false);
@@ -70,7 +73,9 @@ final class AdbControl {
             }
         }
         if(!expected.sameAs(screen.stable()))throw new DeviceControlBackend.Changed();
-        if((!verify(false).focused&&needsFocus)||screen.id()!=display)throw new IOException("focus");
+        if((!verify(false).focused&&needsFocus)||screen.id()!=display)throw declined("focus",R.string.device_focus_failed);
+        if(policy.platformBrowser()&&action instanceof DeviceControlBackend.Text&&
+                !AdbPolicy.textEditor(metadata(policy.publicEditor())))throw declined("private editor",R.string.device_private_editor);
         wire.perform(command);
     }
 }

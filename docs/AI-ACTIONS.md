@@ -2,9 +2,9 @@
 
 由 `tools/test_agent.py` 从内置原生工具、外部 MCP 的统一描述和 Android 静态索引生成。业务流程、手动分享导入、本人确认与测试范围见 [四入口验收](AI-COVERAGE.md)。
 
-内置 86 项，外部 69 项。平台 25 个函数映射到 29 种动作。手动导入仅交换文件或文本，不接受在线动作。
+内置 101 项，外部 84 项。平台 39 个函数映射到 43 种动作。手动导入仅交换文件或文本，不接受在线动作。
 
-参数名带 `?` 表示可选，省略通用的可选 `message`。“无参数”表示不需要额外字段，“—”表示该入口未声明此语义操作。若外部与内置同名但枚举不同，外部以 `inspect(schema)` 为准。外部可直接调用每项动作，也兼容 `operate`。直接 `stop_run` 对应业务动作 `stop`，独立的 `stop` 同时可中断任务。App Functions 的 `ui` 按该行的动作名填写 `action`。实际可用性仍须检查授权、工作区、设备、请求状态和参数。
+参数名带 `?` 表示可选，省略通用的可选 `message`。“无参数”表示不需要额外字段，“—”表示该入口未声明此语义操作。若外部与内置同名但枚举不同，外部以 `inspect(schema)` 为准。常用工具直调，分类入口用 `op` 指定下表的动作名。内置 `tools(name)` 和外部 `inspect(actions)` 可查入口。外部兼容 `operate` 和旧名，`runtime(op="stop")` 只停运行或构建，独立的 `stop` 可中断任务。App Functions 的 `ui` 按该行的动作名填写 `action`。实际可用性仍须检查授权、工作区、设备、请求状态和参数。
 
 | 动作 | 用途 | 内置参数 | 外部参数 | App Functions | 调度 |
 |---|---|---|---|---|---|
@@ -30,6 +30,7 @@
 | `frame` | 查看视口 | 无参数 | — | — | 只读串行 |
 | `git_add` | 选择 Git 文件 | `path revision` | `path revision` | `gitAdd` `path revision` | 独占 |
 | `git_branches` | 列出 Git 分支 | `?offset` | `?offset` | `gitBranches` `?offset` | 只读串行 |
+| `git_changes` | 查看所选 Git 差异 | `target ?offset ?path` | `target ?offset ?path` | `gitChanges` `target ?offset ?path` | 只读串行 |
 | `git_commit` | 本地 Git 提交 | `revision subject` | `revision subject` | `gitCommit` `revision subject` | 独占 |
 | `git_create_branch` | 新建 Git 分支 | `name revision` | `name revision` | `gitCreateBranch` `name revision` | 独占 |
 | `git_diff` | 查看 Git 差异 | `path ?offset` | `path ?offset` | `gitDiff` `path ?offset` | 只读串行 |
@@ -81,7 +82,21 @@
 | `stop` | 停止 | 无参数 | 无参数 | — | 独占 |
 | `tag` | 管理标签 | `target ?name ?sample ?text ?to` | `target ?name ?sample ?text` | — | 独占 |
 | `tap` | 预览交互 | `x y ?durationMs ?endX ?endX2 ?endY ?endY2 ?x2 ?y2` | `x y ?durationMs ?endX ?endX2 ?endY ?endY2 ?x2 ?y2` | `tap` `x y ?durationMs ?endX ?endX2 ?endY ?endY2 ?x2 ?y2` | 独占 |
-| `tools` | 查看操作 | 无参数 | 无参数 | — | 只读串行 |
+| `terminal_cd` | 进入工程目录 | `?path` | `?path` | `terminalCd` `?path` | 独占 |
+| `terminal_command` | 执行工程命令 | `text ?offset ?revision` | `text ?offset ?revision` | — | 独占 |
+| `terminal_diff` | 比较两个工程文件 | `path to ?offset` | `path to ?offset` | `terminalDiff` `path to ?offset` | 只读串行 |
+| `terminal_grep` | 按行搜索 | `text ?offset ?path` | `text ?offset ?path` | `terminalGrep` `text ?offset ?path` | 只读串行 |
+| `terminal_head` | 读取文件开头 | `path ?limit ?offset` | `path ?limit ?offset` | `terminalHead` `path ?limit ?offset` | 只读串行 |
+| `terminal_ls` | 列出工程目录 | `?offset ?path` | `?offset ?path` | `terminalLs` `?offset ?path` | 只读串行 |
+| `terminal_pipe` | 组合文本筛选 | `text ?offset` | `text ?offset` | `terminalPipe` `text ?offset` | 只读串行 |
+| `terminal_pwd` | 显示工作目录 | 无参数 | 无参数 | `terminalPwd` 无参数 | 只读串行 |
+| `terminal_save` | 保存当前工程 | 无参数 | 无参数 | `terminalSave` 无参数 | 独占 |
+| `terminal_sort` | 按行排序 | `path ?offset` | `path ?offset` | `terminalSort` `path ?offset` | 只读串行 |
+| `terminal_tail` | 读取文件结尾 | `path ?limit ?offset` | `path ?limit ?offset` | `terminalTail` `path ?limit ?offset` | 只读串行 |
+| `terminal_tree` | 查看目录树 | `?offset ?path` | `?offset ?path` | `terminalTree` `?offset ?path` | 只读串行 |
+| `terminal_uniq` | 相邻行去重 | `path ?offset` | `path ?offset` | `terminalUniq` `path ?offset` | 只读串行 |
+| `terminal_wc` | 统计工程文本 | `path ?offset ?target` | `path ?offset ?target` | `terminalWc` `path ?offset ?target` | 只读串行 |
+| `tools` | 查看操作 | `?name` | 无参数 | — | 只读串行 |
 | `tree` | 整理文件树 | `target` | `target` | — | 独占 |
 | `ui_click` | 点击 | `target` | `target` | `ui` `target` | 独占 |
 | `ui_input` | 填写 | `target text` | `target text` | `ui` `target text` | 独占 |

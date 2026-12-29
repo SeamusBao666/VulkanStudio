@@ -311,6 +311,12 @@ final class CodexPanel {
             speaker=speech.toggle();
             routes.addView(speaker,ui.params(42,ui.match));
             panel.addView(routes,ui.params(ui.match,40));
+            if(BuildConfig.CONTROL_LAB){
+                var webLink=ui.action("",MINT,"",v->{});
+                panel.addView(webLink,ui.params(ui.match,42));
+                a.controls.protect(webLink);
+                a.operator.devices.pages.attach(webLink);
+            }
             access=new ScrollView(a);
             access.setVisibility(View.GONE);
             panel.addView(access,ui.weight(false,1));

@@ -1,0 +1,14 @@
+<resources>
+    <string name="device_pair_entry">Computer Use · Wireless ADB</string>
+    <string name="device_pair_stop">Disconnect Computer Use</string>
+    <string name="device_pair_title">Control Lab · Connect this device</string>
+    <string name="device_pair_identity">Keep Studio in the foreground. In split screen, enter the port on Wireless debugging, then the port and six-digit code in its pairing dialog.\n\nSend a task to a vision Agent, e.g. “Open the browser and scroll down.” Studio matches the apps locally. Review the apps and image recipient for each task. Pairing alone grants no model access.</string>
+    <string name="device_pair_ready">Connected. Send a task within 10 minutes, e.g. “Open the browser and scroll down.”</string>
+    <string name="device_pair_invalid">Could not verify the app, signature or launch entry. Only the default browser with a separate UID and verified web entry can be platform signed. Check the name and primary profile.</string>
+    <string name="device_task_title">Allow this device task?</string>
+    <string name="device_task_note">%1$s\n\nPrivate display images go to %2$s and may be sent again in context. Mode · %3$s. Allow viewing, tapping, holding, swiping, public text and navigation in these apps. Unfocused Studio exports get an extra press and cancel at (60,72), which may trigger actions.\n\nUse clean apps with no accounts, history or existing tasks. Private displays share app data. No installation, payment or account actions. The red Stop button revokes control. Backgrounding or 15 minutes disconnects. Success ends authorization and keeps ADB idle for 10 minutes.</string>
+    <string name="device_pair_idle">Task access ended. Send another task within 10 minutes.</string>
+    <string name="device_pair_expired">Session ended. Reconnect wireless ADB.</string>
+    <string name="device_pair_before">Choose a mode before sending a task.</string>
+    <string name="device_bad_page">Use a public HTTPS link with a simple path, supported filters and anchor. Avoid private links.</string>
+</resources>

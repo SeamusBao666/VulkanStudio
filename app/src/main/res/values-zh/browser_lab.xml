@@ -1,0 +1,11 @@
+<resources>
+    <string name="browser_review">内置网页 · %1$s</string>
+    <string name="browser_demo">离线自测页</string>
+    <string name="browser_task">%1$s\n\n本次网页画面会发给 %2$s，也可能随上下文再次发送。当前为%3$s。允许在此站点加载脚本和公开资源，查看、点击、滑动、输入公开文字及返回。网页可能将输入发给该站点。请勿操作登录、授权、付款或个人资料。\n\n随时点红色停止按钮。离开前台或满 15 分钟自动结束。</string>
+    <string name="browser_bad_url">请只指定一个公开 HTTPS 网址或域名。登录、密钥、私人链接和多个网址不能作为目标。</string>
+    <string name="browser_load_failed">网页未能安全加载。请核对网络、站点、同站跳转及网页类型。可直接向 Agent 发送“网页自测”验证本机操作。</string>
+    <string name="browser_personal">浏览器</string>
+    <string name="browser_blank">多次查看仍是空白画面，请检查网络或尝试其他公开网址。</string>
+    <string name="browser_static">同时加载图片和样式，不允许跳转至以下资源域名或从其加载脚本。\n%1$s</string>
+    <string name="browser_not_viewed">本次模型没有成功查看网页。请选支持图片和工具的 Agent，再发“打开 B 站并查看首页”。</string>
+</resources>

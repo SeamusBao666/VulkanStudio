@@ -16,7 +16,26 @@ final class TaskActions implements AgentDriver.Actions,AutoCloseable {
     interface Preview { boolean attach(JSONObject details,byte[] png)throws IOException; }
     private final Preview preview;
     private final java.util.function.BooleanSupplier device;
+    private final List<String> slots;
     private volatile boolean closed;
+    private ToolMenu menu;
+    private boolean lab,onlyPages,pages,withDevice;
+    synchronized void lab(boolean onlyPages,boolean pages){
+        this.lab=true;
+        this.onlyPages=onlyPages;
+        this.pages=pages;
+        menu=null;
+    }
+    synchronized ToolMenu menu(){
+        // A browser session can become active during a task. That never grants ADB tools.
+        boolean current=!pages&&device.getAsBoolean();
+        if(menu==null||withDevice!=current){
+            menu=new ToolMenu(lab?StudioActionSchema.labTools(onlyPages,pages,current,slots):
+                StudioActionSchema.builtIn(current,slots));
+            withDevice=current;
+        }
+        return menu;
+    }
 
     TaskActions(Handler main,BiConsumer<JSONObject,LocalBridge.Reply> dispatch){
         this(main,dispatch,(details,png)->true);
@@ -26,13 +45,18 @@ final class TaskActions implements AgentDriver.Actions,AutoCloseable {
     }
     TaskActions(Handler main,BiConsumer<JSONObject,LocalBridge.Reply> dispatch,Preview preview,
                 java.util.function.BooleanSupplier device){
+        this(main,dispatch,preview,device,null);
+    }
+    TaskActions(Handler main,BiConsumer<JSONObject,LocalBridge.Reply> dispatch,Preview preview,
+                java.util.function.BooleanSupplier device,List<String> slots){
+        this.slots=slots==null?null:List.copyOf(slots);
         this.device=device;
         this.preview=preview;
         this.main=main;
         this.dispatch=dispatch;
     }
     @Override public List<AgentDriver.Definition> definitions(){
-        return StudioActionSchema.builtIn(device.getAsBoolean());
+        return menu().definitions;
     }
 
     @Override public AgentDriver.Result call(String name,String arguments)throws IOException{
@@ -40,8 +64,13 @@ final class TaskActions implements AgentDriver.Actions,AutoCloseable {
         final JSONObject command;
         try{
             if(name==null||arguments==null)throw new IOException("无效工具参数");
-            if(StudioActionSchema.device(name)&&!device.getAsBoolean())throw new IOException("设备工具未获得本次授权");
-            command=StudioActionSchema.parse(arguments,name);
+            var args=StudioActionSchema.arguments(arguments,name);
+            String action=menu().resolve(name,args);
+            String op=StudioActionSchema.canonical(action);
+            boolean page=StudioActionSchema.browsing(action);
+            if(StudioActionSchema.device(op)&&!device.getAsBoolean())
+                throw new IOException(page?"请先使用 browser_open 打开一个公开网页":"设备授权已失效");
+            command=StudioActionSchema.validate(args.put("action",op),page?StudioActionSchema.WEB_SLOT:slots);
         }catch(Exception invalid){
             String reason=invalid.getClass()==IOException.class?invalid.getMessage():"无效工具参数";
             return new AgentDriver.Result(reason,true);

@@ -280,7 +280,7 @@ final class GitChecks {
                 test.runOnMainSync(()->{
                     try{
                         String warning=actions.confirmation(command);
-                        check((warning==null)==Set.of("status","branches","log","diff").contains(op),"manual review");
+                        check((warning==null)==Set.of("status","branches","log","diff","changes").contains(op),"manual review");
                         if(op.equals("commit"))check(warning.contains(Project.ENTRY),"review selected paths");
                     }catch(IOException e){throw new AssertionError(e);}
                     boolean[] current={true};
@@ -326,6 +326,13 @@ final class GitChecks {
             check(calls.call("diff","path",Project.ENTRY).getString("text").contains("return 0"),"text diff");
             check(calls.call("add","revision",rev,"path",".").getInt("selectedCount")==2,"add");
             check(calls.call("unstage","revision",rev,"path","data").getInt("selectedCount")==1,"unstage");
+            if(BuildConfig.CONTROL_LAB){
+                var diff=calls.call("changes","target","staged");
+                check(diff.getInt("total")==1&&diff.getJSONArray("files").getJSONObject(0)
+                    .getString("text").contains("return 0"),"selected diff without revision");
+                check(calls.call("changes","target","staged","path","data").getInt("total")==0,"excluded paths");
+                calls.revoke=true;calls.refused("changes","target","staged");calls.revoke=false;
+            }
             check(calls.call("commit","revision",rev,"subject","First").getBoolean("userRequired"),"needs local author");
             try(var repo=GitStore.open(a,sample.key())){repo.identity("Local Author","studio@example.invalid");}
             calls.refused("commit","revision",rev,"subject","stale identity");
@@ -452,10 +459,13 @@ final class GitChecks {
         var cli=new Session();
         try{
             cli.ready();
-            test.runOnMainSync(()->{
-                old[0]=a.current().copy();
-                a.loadDraft(demo);a.setInput("test stdin");
-            });
+            test.runOnMainSync(()->old[0]=a.current().copy());
+            if(BuildConfig.CONTROL_LAB){
+                Class.forName("dev.vklab.lab.TerminalToolChecks").getDeclaredMethod("run",
+                    android.app.Instrumentation.class,StudioActivity.class,android.os.Bundle.class)
+                    .invoke(null,test,a,new android.os.Bundle());
+            }
+            test.runOnMainSync(()->{a.loadDraft(demo);a.setInput("test stdin");});
             cli.show(false);
             test.runOnMainSync(()->check(ui.consoleTab.isShown()&&ui.stdin.isShown(),"console"));
             test.uiScreen("cli-output");

@@ -10,10 +10,10 @@ import static dev.vklab.lab.Protocol.obj;
 /** Single source for command validation, model tools, MCP schemas and progress labels.
  * An effect is a scheduling property, never permission to perform the action. */
 final class StudioActionSchema {
-    private enum Scope { BOTH, BUILT_IN, EXTERNAL }
+    private enum Scope { BOTH, BUILT_IN, EXTERNAL, LAB }
     private enum Effect { EXCLUSIVE, QUERY, WEB, SDK } // Queries are serial too, except immutable APK lookups.
     private record Spec(String fields,String label,String description,Scope scope,Effect effect){
-        boolean visible(boolean external){return scope!=(external?Scope.BUILT_IN:Scope.EXTERNAL);}
+        boolean visible(boolean external){return scope==Scope.LAB?!external:scope!=(external?Scope.BUILT_IN:Scope.EXTERNAL);}
     }
     private static final Map<String,Spec> ACTIONS=Map.ofEntries(
         Map.entry("state",new Spec("","查看状态","当前工程、活动文件、视口、权限和编译运行状态。",Scope.BOTH,Effect.QUERY)),
@@ -35,7 +35,7 @@ final class StudioActionSchema {
         Map.entry("resume",new Spec("","继续","恢复暂停的程序。",Scope.BOTH,Effect.EXCLUSIVE)),
         Map.entry("vr",new Spec("","切换 VR","在已连接的 OpenXR 设备上请求进入 VR。",Scope.EXTERNAL,Effect.EXCLUSIVE)),
         Map.entry("samples",new Spec("","查看示例","列出可用示例及其标识。",Scope.BOTH,Effect.QUERY)),
-        Map.entry("tools",new Spec("","查看操作","查阅编辑、工程、资源、视口和交接操作说明。",Scope.BOTH,Effect.QUERY)),
+        Map.entry("tools",new Spec("?name","查看操作","查询可用操作。省略 name 列索引，指定分类列出参数，指定操作名查看完整参数和调用方式。",Scope.BOTH,Effect.QUERY)),
         Map.entry("overwrite",new Spec("","更新存档","更新当前工程的同名存档，可能覆盖原内容。",Scope.BUILT_IN,Effect.EXCLUSIVE)),
         Map.entry("restore",new Spec("","恢复工程","恢复备份中的上一个工程，需要存档权限。",Scope.BUILT_IN,Effect.EXCLUSIVE)),
         Map.entry("discard",new Spec("","丢弃草稿","丢弃当前草稿改动，需要存档权限。",Scope.BUILT_IN,Effect.EXCLUSIVE)),
@@ -102,6 +102,25 @@ final class StudioActionSchema {
         Map.entry("tap",new Spec("x y ?endX ?endY ?durationMs ?x2 ?y2 ?endX2 ?endY2","预览交互","只向运行中的平面视口发送点按或拖动，坐标为 0 到 1000，可传第二指，durationMs 为 40 至 5000 毫秒。看日志或画面核实结果。",Scope.BOTH,Effect.EXCLUSIVE)),
         Map.entry("play",new Spec("?message ?rebuild","启动","保存、编译并启动程序，rebuild 为 1 时全量重编。",Scope.BOTH,Effect.EXCLUSIVE)),
         Map.entry("done",new Spec("message","提交结果","用 message 如实总结结果并结束本次任务授权。",Scope.BOTH,Effect.EXCLUSIVE)),
+        Map.entry("browser_open",new Spec("?url","打开浏览器","打开新的公开网页并查看。可自行选一个符合用户要求的公开 HTTPS 网址，无需用户提供。仅要求打开空窗口时省略 url。",Scope.LAB,Effect.EXCLUSIVE)),
+        Map.entry("browser_navigate",new Spec("url","浏览器前往","在当前公开标签前往 HTTPS 网址，返回画面。没有公开标签就新建。新站点须本人核对。",Scope.LAB,Effect.EXCLUSIVE)),
+        Map.entry("browser_tabs",new Spec("target ?tab","管理公开标签","list 列出本任务公开标签。switch 或 close 使用返回的 tab 编号。browser_open 可新建。",Scope.LAB,Effect.EXCLUSIVE)),
+        Map.entry("browser_window",new Spec("target","调整网页窗口","在 Studio 中展示公开页，全屏、小窗或收起。无法控制个人标签。",Scope.LAB,Effect.EXCLUSIVE)),
+        Map.entry("terminal_tree",new Spec("?path ?offset","查看目录树","列出当前工程目录下所有公开文件与目录，可按返回的 next 续读。",Scope.BOTH,Effect.QUERY)),
+        Map.entry("terminal_grep",new Spec("text ?path ?offset","按行搜索","在指定文件或目录中按原文搜索并返回路径、行号、源码，默认当前目录。",Scope.BOTH,Effect.QUERY)),
+        Map.entry("terminal_head",new Spec("path ?limit ?offset","读取文件开头","读取工程文本前 limit 行，默认 10 行。",Scope.BOTH,Effect.QUERY)),
+        Map.entry("terminal_tail",new Spec("path ?limit ?offset","读取文件结尾","读取工程文本最后 limit 行，默认 10 行。",Scope.BOTH,Effect.QUERY)),
+        Map.entry("terminal_wc",new Spec("path ?target ?offset","统计工程文本","按顺序返回换行、单词、UTF-8 字节数。target=lines 只返回换行数。",Scope.BOTH,Effect.QUERY)),
+        Map.entry("terminal_diff",new Spec("path to ?offset","比较两个工程文件","按行预览两个工程文本的差异，可能截短。exitCode 为 0 表示相同，1 表示不同。",Scope.BOTH,Effect.QUERY)),
+        Map.entry("terminal_sort",new Spec("path ?offset","按行排序","返回按字符排序的工程文本，不更改文件。",Scope.BOTH,Effect.QUERY)),
+        Map.entry("terminal_uniq",new Spec("path ?offset","相邻行去重","合并相邻重复行，不更改文件。",Scope.BOTH,Effect.QUERY)),
+        Map.entry("terminal_pipe",new Spec("text ?offset","组合文本筛选","只读工程管道，示例 cat main.cpp | grep return | head -n 5。最多八段。可用 tree、cat、grep、head、tail、sort、uniq、wc、diff。无系统命令、变量展开或重定向。",Scope.BOTH,Effect.QUERY)),
+        Map.entry("terminal_command",new Spec("text ?offset ?revision","执行工程命令","执行一条 Studio 工程命令。help、pwd、ls、cd、cat、stat、tree、grep、head、tail、sort、uniq、wc、diff、open、status、save、build、run、stop、git。只读筛选可用管道。路径相对任务目录，Git 写入附 git_status 的 revision。没有系统 Shell 或私人终端历史。",Scope.BOTH,Effect.EXCLUSIVE)),
+        Map.entry("terminal_pwd",new Spec("","显示工作目录","返回本任务在当前工程内的目录。",Scope.BOTH,Effect.QUERY)),
+        Map.entry("terminal_cd",new Spec("?path","进入工程目录","更改本任务目录，支持相对路径、.. 和 /。省略回到根目录。",Scope.BOTH,Effect.EXCLUSIVE)),
+        Map.entry("terminal_ls",new Spec("?path ?offset","列出工程目录","列出指定目录的直接子项。省略路径使用本任务的当前目录。",Scope.BOTH,Effect.QUERY)),
+        Map.entry("terminal_save",new Spec("","保存当前工程","按工程命令行 save 的语义保存当前工程。",Scope.BOTH,Effect.EXCLUSIVE)),
+        Map.entry("git_changes",new Spec("target ?path ?offset","查看所选 Git 差异","按本任务选择查看 staged 或 unstaged 差异。可按路径筛选。more 表示请用 git_diff 续读文件。",Scope.BOTH,Effect.QUERY)),
         Map.entry("ask_user",new Spec("message ?option1 ?option2 ?option3","提问","用 message 向用户提问，等待回答后继续原任务，可附三个简短选项。",Scope.BUILT_IN,Effect.EXCLUSIVE)));
 
     static final List<Integer> RATES=List.of(30,60,90,120,0);
@@ -114,6 +133,7 @@ final class StudioActionSchema {
     }
     private static Range range(String key){
         return switch(key){
+            case "tab" -> new Range(1,Integer.MAX_VALUE);
             case "offset" -> new Range(0,Integer.MAX_VALUE);
             case "page" -> new Range(1,200);
             case "line" -> new Range(1,Integer.MAX_VALUE);
@@ -126,7 +146,14 @@ final class StudioActionSchema {
         };
     }
     static String label(String name){
-        Spec action=ACTIONS.get(name);
+        if(PAGE_ACTIONS.containsKey(name))return switch(name){
+            case "browser_view"->"查看网页";
+            case "browser_click"->"点击网页";
+            case "browser_type"->"输入网页文字";
+            case "browser_scroll"->"滚动网页";
+            default->"网页按键";
+        };
+        Spec action=ACTIONS.get(canonical(name));
         return action==null?name:action.label;
     }
     static final int SDK_CONCURRENCY=2;
@@ -149,12 +176,13 @@ final class StudioActionSchema {
     }
     static SortedSet<String> names(boolean external){
         var names=new TreeSet<String>();
-        ACTIONS.forEach((name,spec)->{if(spec.visible(external))names.add(name);});
+        ACTIONS.forEach((name,spec)->{if(spec.scope!=Scope.LAB&&spec.visible(external))names.add(name);});
         return names;
     }
     // The external runner starts an asynchronous build. It cannot sample a future viewport.
     private static boolean externalField(String name,String key){
         if(key.equals("action")||key.equals("message"))return true;
+        if(name.equals("tools"))return false;
         if(name.equals("run"))return key.equals("rebuild");
         if(name.equals("tag")&&key.equals("to"))return false;
         return !key.equals("then")&&!key.equals("format")&&!key.equals("capture");
@@ -165,6 +193,7 @@ final class StudioActionSchema {
         if(spec==null||!spec.visible(true))return true;
         for(var it=command.keys();it.hasNext();)if(!externalField(name,it.next()))return true;
         var targets=choices(name,"target",true);
+        if(name.equals("terminal_wc")&&!command.has("target"))return false;
         return targets!=null&&!targets.contains(command.optString("target"));
     }
     private static List<?> choices(String name,String key,boolean external){
@@ -180,6 +209,10 @@ final class StudioActionSchema {
         }
         if(!key.equals("target"))return null;
         return switch(name){
+            case "browser_window" -> List.of("fullscreen","small","hide","show");
+            case "terminal_wc" -> List.of("lines");
+            case "browser_tabs" -> List.of("list","switch","close");
+            case "git_changes" -> List.of("staged","unstaged");
             case "device_key" -> List.of("back","enter","tab","delete","page_up","page_down");
             case "device_view" -> List.of("primary","secondary");
             case "handoff" -> external?EXTERNAL_HANDOFF:List.of("asset","import","share","vr","details","usage","about","device","replace","export");
@@ -192,6 +225,7 @@ final class StudioActionSchema {
     }
     // Keep conditionally required parameters in the same projection and parser.
     private static List<String> requiredFor(String name,String target){
+        if(name.equals("browser_tabs")&&!target.equals("list"))return List.of("tab");
         if(name.equals("tag")){
             if(target.equals("rename"))return List.of("text","to");
             if(!target.equals("list"))return List.of("text");
@@ -201,6 +235,10 @@ final class StudioActionSchema {
         return List.of();
     }
     private static int maxLength(String name,String key){
+        if((name.equals("terminal_command")||name.equals("terminal_pipe"))&&key.equals("text"))return 4096;
+        if(name.equals("terminal_grep")&&key.equals("text"))return 512;
+        if(name.equals("terminal_diff")&&key.equals("to"))return 512;
+        if(name.startsWith("terminal_")&&key.equals("path"))return 512;
         if(name.startsWith("git_"))return switch(key){
             case "revision","commit" -> 40;
             case "path" -> 512;
@@ -230,7 +268,7 @@ final class StudioActionSchema {
             throw new IOException(key+" 最多 "+max+" 字符");
     }
     private static boolean nonempty(String name,String key){
-        return name.startsWith("git_")&&!key.equals("message")||key.equals("url")||key.equals("query")||key.equals("old")||key.equals("message")&&(name.equals("ask_user")||name.equals("done"))||
+        return name.startsWith("terminal_")&&Set.of("text","path","to").contains(key)||name.startsWith("git_")&&!key.equals("message")||key.equals("url")||key.equals("query")||key.equals("old")||key.equals("message")&&(name.equals("ask_user")||name.equals("done"))||
             key.equals("runId")||Set.of("sdk_read","image","output_image").contains(name)&&key.equals("path")||
             name.equals("tag")&&Set.of("text","to","sample","name").contains(key)||
             key.equals("text")&&(name.equals("sdk_search")||name.equals("find"));
@@ -332,23 +370,33 @@ final class StudioActionSchema {
         }
         return parameters.toString();
     }
+    static String guide(List<AgentDriver.Definition> registered)throws JSONException{
+        var text=new StringBuilder("参数在顶层，? 表示可选，offset 从 0 开始，line 从 1 开始。按授权范围执行。\n");
+        for(var tool:registered)appendGuide(text,tool.name(),new JSONObject(tool.inputSchema()),tool.description());
+        return text.toString();
+    }
     static String guide(boolean external)throws JSONException{return guide(external,false);}
     static String guide(boolean external,boolean devices)throws JSONException{
+        return guide(external,devices,null);
+    }
+    static String guide(boolean external,boolean devices,List<String> slots)throws JSONException{
         var text=new StringBuilder("参数在顶层，? 表示可选，offset 从 0 开始，line 从 1 开始。按授权范围执行。\n");
         for(String name:names(external)){
-            if(device(name)&&!devices)continue;
-            JSONObject spec=schema(name,external,false);
-            text.append(name).append('(').append(signature(spec)).append(") ").append(description(name,external));
-            var fields=spec.getJSONObject("properties");
-            for(var keys=fields.keys();keys.hasNext();){
-                String key=keys.next();
-                if(key.equals("action")||name.equals("window"))continue;
-                var values=fields.getJSONObject(key).optJSONArray("enum");
-                if(values!=null)text.append(' ').append(key).append('=').append(values);
-            }
-            text.append('\n');
+            if(!inScope(name,devices,slots))continue;
+            appendGuide(text,name,scopedSchema(name,external,false,slots),scopedDescription(name,external,slots));
         }
         return text.toString();
+    }
+    private static void appendGuide(StringBuilder text,String name,JSONObject spec,String help)throws JSONException{
+        text.append(name).append('(').append(signature(spec)).append(") ").append(help);
+        var fields=spec.getJSONObject("properties");
+        for(var keys=fields.keys();keys.hasNext();){
+            String key=keys.next();
+            if(key.equals("action")||name.equals("window"))continue;
+            var values=fields.getJSONObject(key).optJSONArray("enum");
+            if(values!=null)text.append(' ').append(key).append('=').append(values);
+        }
+        text.append('\n');
     }
     private static String description(String name,boolean external){
         if(name.equals("tag"))return ACTIONS.get(name).description+
@@ -371,13 +419,89 @@ final class StudioActionSchema {
             &&!value.matches("(?i).*(?:password|passwd|secret|token|credential|bearer |private key|api.key|javascript:|file:|intent:|content:).*")
             &&!value.matches("[0-9 .-]{4,}");
     }
+    static boolean adbLabInput(String value){
+        return !value.matches("[+0-9 =.-]{4,}")&&publicInput(value.replace('+','_').replace('=','_'));
+    }
+    // Koog sees browser-specific names. Inputs and execution use the existing frame-bound actions.
+    static final List<String> WEB_SLOT=List.of("web");
+    private static final Map<String,String> PAGE_ACTIONS=Map.of(
+        "browser_view","device_view","browser_click","device_tap","browser_type","device_text",
+        "browser_scroll","device_swipe","browser_key","device_key");
+    static boolean lab(String name){
+        var spec=ACTIONS.get(name);
+        return PAGE_ACTIONS.containsKey(name)||spec!=null&&spec.scope==Scope.LAB;
+    }
+    static boolean browsing(String name){return name.startsWith("browser_")&&lab(name);}
+    static String canonical(String name){return PAGE_ACTIONS.getOrDefault(name,name);}
+    static List<AgentDriver.Definition> labTools(boolean onlyPages,boolean pages,boolean adb,List<String> slots){
+        var result=new ArrayList<AgentDriver.Definition>();
+        if(!onlyPages)result.addAll(builtIn(adb,slots));
+        try{
+            var names=new TreeSet<String>();
+            ACTIONS.forEach((name,spec)->{if(spec.scope==Scope.LAB)names.add(name);});
+            names.addAll(PAGE_ACTIONS.keySet());
+            if(onlyPages)names.add("ask_user");
+            for(String name:names){
+                if(browsing(name)?!pages:onlyPages&&!name.equals("ask_user"))continue;
+                String op=canonical(name);
+                String help=scopedDescription(op,false,WEB_SLOT).replace("device_view","browser_view");
+                if(name.equals("browser_view"))help="重新查看当前公开网页。未打开时先 browser_open。返回图片和一次性 deviceFrame。";
+                result.add(new AgentDriver.Definition(name,help,scopedSchema(op,false,true,WEB_SLOT).toString(),1));
+            }
+        }catch(JSONException invalid){throw new IllegalStateException(invalid);}
+        return List.copyOf(result);
+    }
+    static boolean browser(List<String> slots){return slots!=null&&slots.equals(List.of("web"));}
+    static boolean webInput(String value){
+        return value.matches("[a-zA-Z0-9\\u3400-\\u9fff .,:/_+!?，。！？-]{1,120}")&&!value.isBlank()
+            &&!value.matches("(?i).*(?:密码|验证码|口令|密钥|password|passwd|secret|token|credential|bearer |private key|api.key|javascript:|file:|intent:|content:).*")
+            &&!value.matches("[0-9 .-]{4,}");
+    }
     static boolean device(String name){return name.startsWith("device_")&&ACTIONS.containsKey(name);}
     static List<AgentDriver.Definition> builtIn(){return builtIn(false);}
     static List<AgentDriver.Definition> builtIn(boolean deviceEnabled){
+        return builtIn(deviceEnabled,null);
+    }
+    private static List<?> scopedChoices(String name,String key,List<String> slots){
+        if(slots!=null&&key.equals("target")){
+            if(name.equals("device_view"))return slots;
+            if(name.equals("device_key"))return List.of("back","enter","tab","delete","page_up","page_down",
+                "left","right","up","down","line_start","line_end","forward","select","escape","delete_forward","space","zoom_in","zoom_out");
+        }
+        return choices(name,key,false);
+    }
+    private static String scopedDescription(String name,boolean external,List<String> slots){
+        if(!external&&browser(slots)){
+            if(name.equals("device_view"))return "首次打开本人确认的网页或查看当前页。使用 web 槽位，返回 720 × 480 图片及一次性 deviceFrame。遇到登录、支付或确认请停止。";
+            if(name.equals("device_text"))return "在当前聚焦的网页输入框输入公开中英文、数字和常用标点。禁止密码和验证码。";
+        }
+        if(!external&&slots!=null){
+            if(name.equals("device_view"))return "启动或查看本任务已授权应用的私有屏，返回图片和一次性 deviceFrame。按用户提及顺序选槽位，省略则查看当前应用。切换将释放旧屏。遇到敏感、登录、验证或授权页面立即停止。";
+            if(name.equals("device_text"))return "凭最新画面向已核对的聚焦输入框输入 1–120 位公开英文、数字、空格或 .,:/_+-=，不要输入密码或验证码。";
+            if(name.equals("device_swipe"))return description(name,false)+" 起终点相同且持续 800 毫秒可长按。";
+        }
+        return description(name,external);
+    }
+    private static JSONObject scopedSchema(String name,boolean external,boolean atomic,List<String> slots)throws JSONException{
+        var result=schema(name,external,atomic);
+        if(!external&&slots!=null&&!browser(slots)&&name.equals("device_text"))
+            result.getJSONObject("properties").getJSONObject("text").put("pattern","^[A-Za-z0-9 .,:/_+=-]{1,120}$");
+        if(!external&&browser(slots)&&name.equals("device_text"))
+            result.getJSONObject("properties").getJSONObject("text").put("pattern","^[a-zA-Z0-9\\u3400-\\u9fff .,:/_+!?，。！？-]{1,120}$");
+        if(!external&&slots!=null&&(name.equals("device_view")||name.equals("device_key")))
+            result.getJSONObject("properties").getJSONObject("target").put("enum",new JSONArray(scopedChoices(name,"target",slots)));
+        return result;
+    }
+    static boolean inScope(String name,boolean deviceEnabled,List<String> slots){
+        if(lab(name))return false;
+        if(browser(slots))return deviceEnabled&&(device(name)||name.equals("ask_user"));
+        return deviceEnabled||!device(name);
+    }
+    static List<AgentDriver.Definition> builtIn(boolean deviceEnabled,List<String> slots){
         var list=new ArrayList<AgentDriver.Definition>();
         try{
-            for(String name:names(false))if(deviceEnabled||!device(name))list.add(new AgentDriver.Definition(name,description(name,false),
-                schema(name,false,true).toString(),maxParallel(name)));
+            for(String name:names(false))if(inScope(name,deviceEnabled,slots))list.add(new AgentDriver.Definition(name,scopedDescription(name,false,slots),
+                scopedSchema(name,false,true,slots).toString(),maxParallel(name)));
         }catch(JSONException invalid){throw new IllegalStateException(invalid);}
         return List.copyOf(list);
     }
@@ -392,7 +516,13 @@ final class StudioActionSchema {
     // Reject duplicated fields, unknown parameters, arrays, accidental prose and type coercion.
     static JSONObject parse(String raw)throws Exception{return parse(raw,null);}
     static JSONObject parse(String raw,String boundAction)throws Exception{
+        return parse(raw,boundAction,null);
+    }
+    static JSONObject parse(String raw,String boundAction,List<String> slots)throws Exception{
         if(boundAction!=null&&!available(boundAction,false))throw new IOException("未知内置工具");
+        return validate(arguments(raw,boundAction),slots);
+    }
+    static JSONObject arguments(String raw,String boundAction)throws Exception{
         if(raw.length()>512000)throw new IOException("指令过长");
         String text=raw.strip();
         if((text.startsWith("\u0060\u0060\u0060json\n")||text.startsWith("\u0060\u0060\u0060\n"))&&text.endsWith("\u0060\u0060\u0060"))
@@ -423,6 +553,9 @@ final class StudioActionSchema {
             in.endObject();
             if(in.peek()!=JsonToken.END_DOCUMENT)throw new IOException("多余内容");
         }
+        return c;
+    }
+    static JSONObject validate(JSONObject c,List<String> slots)throws Exception{
         String name=c.getString("action");
         Spec action=ACTIONS.get(name);
         if(action==null)throw new IOException("未知操作");
@@ -438,7 +571,7 @@ final class StudioActionSchema {
             Range range=range(name,key);
             if(range!=null&&(c.getInt(key)<range.min||c.getInt(key)>range.max))
                 throw new IOException(key+" 范围 "+range.min+" 到 "+range.max);
-            List<?> choices=choices(name,key,false);
+            List<?> choices=scopedChoices(name,key,slots);
             if(choices!=null&&!choices.contains(c.get(key)))throw new IOException(key+" 仅支持 "+choices);
             if(c.get(key) instanceof String value){
                 if(name.startsWith("git_")&&!key.equals("message")&&(value.isBlank()||value.matches("(?s).*[\\p{Cc}\\p{Cf}].*")))
@@ -446,8 +579,8 @@ final class StudioActionSchema {
                 if(nonempty(name,key)&&value.isEmpty())throw new IOException(key+" 不能为空");
                 checkLength(name,key,value);
                 if(key.equals("deviceFrame")&&!value.matches("[0-9a-f]{8}"))throw new IOException("请先查看设备画面");
-                if(name.equals("device_text")&&key.equals("text")&&!publicInput(value))
-                    throw new IOException("仅支持 1–120 位公开英文、数字、空格或 .,:/_-");
+                if(name.equals("device_text")&&key.equals("text")&&!(browser(slots)?webInput(value):slots!=null?adbLabInput(value):publicInput(value)))
+                    throw new IOException(browser(slots)?"仅支持 1–120 位公开中英文、数字、空格和常用标点":"仅支持 1–120 位公开英文、数字、空格或 .,:/_-");
             }
         }
         if(c.has("x")!=c.has("y")||c.has("endX")!=c.has("endY")||c.has("endX")&&!c.has("x")
