@@ -1,22 +1,26 @@
-# Vulkan Studio
+# VicoFun
+
+**体验 Vibe Coding 的乐趣**
+
+VicoFun（原 Vulkan Studio）沿用原应用 ID 和工程格式。更新时请保留原安装和数据，已有工程名、桌面工程快捷方式和 MCP 配置无需改名。
 
 Google Play 的[构建、审核材料和发布待办](distribution/play/README.md)单独维护。商店版保留包名和离线工具链，提供 33 个示例。以下常规版说明和构建命令仍适用原有分发渠道。
 
 在 Android 14 及以上设备上编辑、编译和运行 C++17、Vulkan、OpenXR 与 AAudio 工程。预览版 **0.18.0** 默认提供 34 个示例，含 3 个使用[公开版 PICO Spatial Pack Native SDK](docs/PICO-SPATIAL.md) 的可编辑空间工程。首次运行会解压 SDK。安装完成后，编译和运行可以离线进行。
 
-Studio 提供编译器、SDK、Android 窗口和运行控制。开发者和 AI 都可以从空工程写原生代码，自行管理 Vulkan、OpenXR 和 PICO Spatial 的初始化、渲染循环、输入与资源回收。每个内置示例都提供可编辑的完整工程。
+VicoFun 提供编译器、SDK、Android 窗口和运行控制。开发者和 AI 都可以从空工程写原生代码，自行管理 Vulkan、OpenXR 和 PICO Spatial 的初始化、渲染循环、输入与资源回收。每个内置示例都提供可编辑的完整工程。
 
 [AI 架构与边界](docs/AI-ARCHITECTURE.md)记录业务能力、Koog 及不同授权入口的分工。[Web 62 资料与图形示例](docs/WEB-MEDIA.md)说明 PDF、图片、字幕和短片的本地预览、模型支持与离线 Vulkan 验收。
 
-实验分支的 [Vulkan Studio Web 试用指南](docs/WEB-RESEARCH.md) 介绍内置 Agent 读取公共网页、检索技术资料以及「工程 → 第三方库」。源码、清单和许可随普通工程 ZIP 保存，可离线编译。使用独立的 `-PwebPreview` 包并装测试。
+[VicoFun 联网与依赖指南](docs/WEB-RESEARCH.md) 介绍内置 Agent 读取公共网页、检索技术资料以及「工程 → 第三方库」。源码、清单和许可随普通工程 ZIP 保存，可离线编译。常规版和 Play 版均提供这些能力，也可用独立的 `-PwebPreview` 包并装测试。
 
 ## 界面语言和桌面快捷方式
 
 - 从右上角「⋮ → 语言 · Language」选择跟随系统、简体中文或 English。默认跟随系统，其他语言回退到英文。通过 [Android 应用语言](https://developer.android.com/guide/topics/resources/app-languages) 同步系统设置。语言切换保留当前代码、撤销历史和运行窗口。项目名、源码、自定义标签、已有对话和日志保留原文。部分 SDK 诊断、设备报告、AI 工具提示和示例内的文字仍使用原语言。
-- 在「工程 → 本地工程」点某个已保存工程右侧的「⋮ → 添加到桌面」，由你在系统桌面确认。每个工程有独立图标。仅支持[允许固定快捷方式的桌面](https://developer.android.com/develop/ui/views/launch/shortcuts/creating-shortcuts)。快捷方式在 Studio 中打开该工程，不会自动运行代码，也不会生成独立 APK。
+- 在「工程 → 本地工程」点某个已保存工程右侧的「⋮ → 添加到桌面」，由你在系统桌面确认。每个工程有独立图标。仅支持[允许固定快捷方式的桌面](https://developer.android.com/develop/ui/views/launch/shortcuts/creating-shortcuts)。快捷方式在 VicoFun 中打开该工程，不会自动运行代码，也不会生成独立 APK。
 - 「工程」和代码区的「保存」都会保存整个工程。手动编译运行和导出 APK 前也会执行同一操作。内置 Agent 在每轮任务开始时先保存，任务中编译运行只用草稿。点文件名查看未保存差异，满意后保存或继续发下一轮，不满意可丢弃或从对话还原。首次保存会创建工程存档，之后更新全部文件和工程设置。即使编译失败，改动也会保留。要保留原版本，请先「另存为」。
-- 默认按需编译。关闭 Studio 后再打开，工程输入、编译环境和已校验的本机产物都没变时可以直接运行。修改源文件或头文件后按依赖重编，再重新链接。增删或重命名文件可能触发全量编译。每次运行都启动新进程，使用当次输入和窗口设置。右上角「⋮ → 强制重新编译并运行」只对这一次生效。
-- 导出 APK 会先保存整个工程，成功后停止本地预览。默认按目标架构复用编译产物，也可勾选「本次导出强制重新编译」。每次都会按当前配置打包、签名和验签。缓存保存在 Studio 私有目录，不随工程交付。更新 Studio、系统清理缓存或校验失败后会按需重建。
+- 默认按需编译。关闭 VicoFun 后再打开，工程输入、编译环境和已校验的本机产物都没变时可以直接运行。修改源文件或头文件后按依赖重编，再重新链接。增删或重命名文件可能触发全量编译。每次运行都启动新进程，使用当次输入和窗口设置。右上角「⋮ → 强制重新编译并运行」只对这一次生效。
+- 导出 APK 会先保存整个工程，成功后停止本地预览。默认按目标架构复用编译产物，也可勾选「本次导出强制重新编译」。每次都会按当前配置打包、签名和验签。缓存保存在 VicoFun 私有目录，不随工程交付。更新 VicoFun、系统清理缓存或校验失败后会按需重建。
 - 「工程 → APK」里的常用权限勾选和自定义权限、元数据、调用限制共用 [apk-manifest.json](docs/APK-EXPORT.md#工程清单)。它只影响导出的独立 APK。签名后可点「预览清单」核对实际打包的组件、权限和元数据。未用到的 VR 或 Spatial 组件配置保留在工程中。独立应用中的 VR 按钮和交互由工程实现。
 - 实验功能「工程 → APK」可在本机离线编译、签名并保存当前工程的[独立安装包](docs/APK-EXPORT.md)。可新建或确认覆盖已有 APK。直装版还可直接安装，默认清理临时 APK，取消清理可选新建或覆盖。默认勾选本机架构，可单选 arm64-v8a 或 x86_64，也可两项都选生成一个通用包。升级时请保留原设备上的签名密钥。
 - 再次点击当前工程的图标会回到现有编辑器，保留未保存修改。点击另一个工程的图标时，如果当前草稿有未保存的修改，可选「保存并继续」「不保存，继续」或「取消」。取消保留当前草稿。继续切换只保留一份临时备份，重要版本请先保存。删除存档会使对应图标失效，即使之后创建同名工程也不会打开它。
@@ -43,7 +47,7 @@ Studio 提供编译器、SDK、Android 窗口和运行控制。开发者和 AI �
 
 ## 升级与 AI 对话
 
-**Vulkan Studio 0.18.0-preview**（版本码 56）沿用常规版包名 `dev.vklab.lab`。同签名的 0.12.0 至 0.17.7 常规版可直接覆盖安装，保留工作区、存档、资源、标签和本机对话。请勿先卸载或清除应用数据。若系统提示签名不一致，请保留原应用，先导出工程。
+**VicoFun 0.18.0-preview**（版本码 56）沿用常规版包名 `dev.vklab.lab`。同签名的 0.12.0 至 0.17.7 常规版可直接覆盖安装，保留工作区、存档、资源、标签和本机对话。请勿先卸载或清除应用数据。若系统提示签名不一致，请保留原应用，先导出工程。
 
 独立实验版 `dev.vklab.lab.operator` 仍可并排使用。要带回实验版工程，请在实验版「工程 → 分享」导出 ZIP，再用常规版打开，核对后另存。两个应用的登录和对话记录各自独立。
 
@@ -58,7 +62,7 @@ Studio 提供编译器、SDK、Android 窗口和运行控制。开发者和 AI �
 | 内置 AI | 用「Agent」编辑和运行工程，或用「对话」生成回复，审阅后手动应用。 |
 | 分享导入 | 自选文字、工程、日志或截图，分享给外部 AI 后手动导入回复。 |
 | MCP | 选「手机内其他 Agent」「局域网连电脑」「ADB 连接」或「局域网连另一部手机」。每次只配对一个客户端。连接状态、写下需求、清空当前需求、授权与关闭均在 MCP 页。 |
-| AppFunctions | 系统助手和获平台授权的第三方 Agent 可申请读取工程信息、局部修改和操作 Studio 界面。 |
+| AppFunctions | 系统助手和获平台授权的第三方 Agent 可申请读取工程信息、局部修改和操作 VicoFun 界面。 |
 
 完整的任务边界、模拟器验证和电脑 Codex 接入方式见[AI 对话指南](docs/AI-OPERATOR.md)。
 
@@ -82,7 +86,7 @@ Studio 提供编译器、SDK、Android 窗口和运行控制。开发者和 AI �
 
 文件导入、另存和目录选择继续使用 [Android 系统文件选择器](https://developer.android.com/training/data-storage/shared/documents-files)。无需读取整个存储空间。编辑器的语音输入调用系统识别界面，播放声音不需要录音权限。
 
-直接采集时可包含 [studio_permissions.hpp](app/src/main/assets/toolchain/studio_permissions.hpp)。手动运行的图形工程可在 Studio 位于前台时[按需申请权限](https://developer.android.com/training/permissions/requesting)。例如在用户点击工程中的录音按钮时调用一次下面的函数。
+直接采集时可包含 [studio_permissions.hpp](app/src/main/assets/toolchain/studio_permissions.hpp)。手动运行的图形工程可在 VicoFun 位于前台时[按需申请权限](https://developer.android.com/training/permissions/requesting)。例如在用户点击工程中的录音按钮时调用一次下面的函数。
 
 ~~~cpp
 #include <studio_permissions.hpp>
@@ -106,7 +110,7 @@ Android 授权由应用共享。已授予的相机、麦克风权限也可能被
 
 公开版示例前七项依次为曙光号、PICO Spatial 平面交互、漫画爆破、超级玛丽、生成热气球、第一个三角形和 Hello World。「#glTF」可以筛选热气球和曙光号。升级保留已编辑的示例副本。
 
-新建 C++ 工程，包含 `<tiny_gltf_v3.h>` 即可使用 [TinyGLTF 3.0.1](https://github.com/syoyo/tinygltf/tree/v3.0.1)。构建 Studio 时使用 NDK 将[上游源码](native/TinyGLTF)分别编译成 arm64-v8a 和 x86_64 的静态库，端侧按需链接。无需定义实现宏，无需图形窗口或 PICO 设备。许可见 [TinyGLTF.txt](licenses/TinyGLTF.txt)。
+新建 C++ 工程，包含 `<tiny_gltf_v3.h>` 即可使用 [TinyGLTF 3.0.1](https://github.com/syoyo/tinygltf/tree/v3.0.1)。构建 VicoFun 时使用 NDK 将[上游源码](native/TinyGLTF)分别编译成 arm64-v8a 和 x86_64 的静态库，端侧按需链接。无需定义实现宏，无需图形窗口或 PICO 设备。许可见 [TinyGLTF.txt](licenses/TinyGLTF.txt)。
 
 - [热气球](native/OnDevice/gltf/main.cpp) 在运行时用[几何代码](native/OnDevice/gltf/balloon.hpp)生成气囊、吊索和吊篮。[模型读写](native/OnDevice/gltf/model.hpp)用 TinyGLTF 写出 `Balloon.glb`、自包含的 `Balloon.gltf` 和引用 `scene/data/mesh.bin` 的 `scene/Balloon.gltf`，再逐份读回校验。Vulkan 只上传从磁盘 GLB 解析的顶点。示例没有预制网格。
 - 拖动热气球旋转，点视口下方的 GLB 或 glTF 按钮选择保存位置。取消仍保留输出。若只需要控制台，在空白工程里复制这两个头文件，包含 `"model.hpp"`，在 `int main()` 里调用 `balloon::build();` 即可。
@@ -133,7 +137,7 @@ Android 授权由应用共享。已授予的相机、麦克风权限也可能被
 
 打开「示例 → PICO Spatial」。控制台示例以普通 `int main()` 创建飞船 Volume，约 3 秒后动态打开带星球的 Stage。运行前在「输入」填 `volume` 可只看飞船，填 `two` 可同时打开两个独立 Volume。平面交互示例使用 Vulkan 2D 滑块控制飞船。混合渲染示例点「VR」后同时运行平面摇杆、OpenXR 双目场景和飞船 Volume。后两个示例均只使用 Volume。三个示例都监听系统返回的实际尺寸，按容器 ID 将模型的旋转中心放到对应 Volume 的半深处。Stage 仍使用独立坐标。
 
-开发者或 AI 可以从空工程调用 `studio::spatial_context()`，直接使用 Spatial Pack 的 C++ API。Studio 提供 [JNI 上下文](app/src/main/assets/toolchain/studio_spatial.hpp) 和 [透明 Activity](app/src/main/java/dev/vklab/lab/SpatialContainerActivity.java)。初始化、帧循环、实体和资源管理都在工程中。详见[使用说明与真机验证](docs/PICO-SPATIAL.md)。
+开发者或 AI 可以从空工程调用 `studio::spatial_context()`，直接使用 Spatial Pack 的 C++ API。VicoFun 提供 [JNI 上下文](app/src/main/assets/toolchain/studio_spatial.hpp) 和 [透明 Activity](app/src/main/java/dev/vklab/lab/SpatialContainerActivity.java)。初始化、帧循环、实体和资源管理都在工程中。详见[使用说明与真机验证](docs/PICO-SPATIAL.md)。
 
 ## 在头显上开发 OpenXR
 
@@ -169,7 +173,7 @@ extern "C" void studio_vr_exit(const StudioVrContext*)  { inVr.store(false); }
 
 - 保留 `mode="cpp"`。窗口主循环和回调在同一图形进程的不同线程运行，共享同一份全局状态。两个回调在同一工作线程依次执行，进入回调返回后仍可留在 VR。长循环要检查 `host->stop_requested()` 并及时返回，退出回调才能继续。调用 `host->request_exit()` 可主动关闭窗口。`host->activity` 只在本次访问期间有效，退出回调返回前应释放资源并结束引用它的线程。
 - `host->vm` 和 `host->activity` 可传给 `XrInstanceCreateInfoAndroidKHR`。`host->env` 只用于收到回调的线程。其他图形工程线程可通过 `studio::java_vm()` 获取 VM，附加线程后用 `studio::vr_activity(env)` 获取当前窗口的局部引用。检查空值，用完调用 `DeleteLocalRef`。不要把旧窗口的引用留到下一次访问。
-- 工程暂停时，Studio 在项目代码的检查点暂停执行。关闭窗口时允许 VR 回调完成清理。暂停期间开窗会等到继续运行才派发进入事件。终止会结束运行进程，若 VR 仍开着，Studio 尝试重建空窗口。重新运行时应获取新的 Activity 实例。
+- 工程暂停时，VicoFun 在项目代码的检查点暂停执行。关闭窗口时允许 VR 回调完成清理。暂停期间开窗会等到继续运行才派发进入事件。终止会结束运行进程，若 VR 仍开着，VicoFun 尝试重建空窗口。重新运行时应获取新的 Activity 实例。
 - 只有回调的工程也可点「运行」先加载。未使用空间上下文的普通控制台 `main()` 使用隔离进程。图形和空间进程与应用共享 UID，能访问文件和网络，只运行可信工程。未发现标准 OpenXR Broker 或服务时，双模式工程仍可平面运行。仅有 VR 回调的工程可以编译，运行时会提示需要头显。
 
 ### 星环立方体
@@ -178,13 +182,13 @@ extern "C" void studio_vr_exit(const StudioVrContext*)  { inVr.store(false); }
 
 - 在 2D 画面拖动橙色摇杆，沿头部朝向在水平面上平移，松手停止。可在 [settings.hpp](native/OnDevice/openxr/settings.hpp) 修改速度。窗口能否同时显示和接收触摸取决于头显系统。
 - [hands.hpp](native/OnDevice/openxr/hands.hpp) 按需启用标准 `XR_EXT_hand_tracking`，仅绘制有效关节。左手青绿，右手紫色，拇指和食指捏合会显示金色。追踪不可用时保留双目和摇杆。
-- Studio 同时声明 [Android XR](https://developer.android.com/develop/xr/permissions) 的 `android.permission.HAND_TRACKING` 和 [PICO](https://developer.picoxr.com/zh/document/spatial-sdk/hand-tracking/) 的 `com.picovr.permission.HAND_TRACKING`。声明本身不会授予权限。[导出 APK](docs/APK-EXPORT.md#vr-窗口和权限) 时可勾选手部追踪。独立应用单独授权。工程可用 `studio_permissions.hpp` 查询 `studio::permission::android_hand_tracking` 和 `studio::permission::pico_hand_tracking`，按需在平面前台由用户操作触发申请，也可通过 VR Activity 的 JNI 接口查询和申请。设备的 XR 运行时也可能在启用追踪时提示授权。系统是否提供手部数据取决于设备能力、授权和当前追踪状态。检查 `xrLocateHandJointsEXT` 的返回值及 `isActive`，再检查各关节的位置有效位。
+- VicoFun 同时声明 [Android XR](https://developer.android.com/develop/xr/permissions) 的 `android.permission.HAND_TRACKING` 和 [PICO](https://developer.picoxr.com/zh/document/spatial-sdk/hand-tracking/) 的 `com.picovr.permission.HAND_TRACKING`。声明本身不会授予权限。[导出 APK](docs/APK-EXPORT.md#vr-窗口和权限) 时可勾选手部追踪。独立应用单独授权。工程可用 `studio_permissions.hpp` 查询 `studio::permission::android_hand_tracking` 和 `studio::permission::pico_hand_tracking`，按需在平面前台由用户操作触发申请，也可通过 VR Activity 的 JNI 接口查询和申请。设备的 XR 运行时也可能在启用追踪时提示授权。系统是否提供手部数据取决于设备能力、授权和当前追踪状态。检查 `xrLocateHandJointsEXT` 的返回值及 `isActive`，再检查各关节的位置有效位。
 - [进入回调](native/OnDevice/openxr/main.cpp) 调用工程自己的 [xr_device.hpp](native/OnDevice/openxr/xr_device.hpp) 初始化 Khronos Loader。工程直接调用 `xrEndFrame`，可在 [exit_panel.hpp](native/OnDevice/openxr/exit_panel.hpp) 修改低头退出层。低头约 20° 对准按钮 1.5 秒可退出，移开取消。其他工程不会自动插入图层。旧工程若显式包含 `studio_xr.hpp` 仍可初始化 Loader，旧的面板参数不再改变帧提交，可使用 VR 按钮或返回键退出。
-- [示例](native/OnDevice/openxr/xr_device.hpp) 使用 `XR_KHR_android_create_instance` 和 `XR_KHR_vulkan_enable2` 创建实例、Vulkan 设备与会话。`XR_SESSION_STATE_STOPPING` 也可能来自短暂的焦点切换。示例调用 `xrEndSession` 后保留窗口并继续轮询，在 `READY` 恢复绘制。OpenXR 的 `xrRequestExitSession()` 请求结束会话，Studio 的 `host->request_exit()` 请求关闭本次 VR 窗口。
+- [示例](native/OnDevice/openxr/xr_device.hpp) 使用 `XR_KHR_android_create_instance` 和 `XR_KHR_vulkan_enable2` 创建实例、Vulkan 设备与会话。`XR_SESSION_STATE_STOPPING` 也可能来自短暂的焦点切换。示例调用 `xrEndSession` 后保留窗口并继续轮询，在 `READY` 恢复绘制。OpenXR 的 `xrRequestExitSession()` 请求结束会话，VicoFun 的 `host->request_exit()` 请求关闭本次 VR 窗口。
 
 ### 真机日志
 
-`adb -s <序列号> logcat -s VS` 可同时查看编辑器和运行进程。标签 `[C]` 表示编译，`[O]` 表示标准输出，`[E]` 表示标准错误流，`[S]` 表示运行状态，`[XR]` 表示 VR 窗口状态。输出流只能说明消息来源。排查时结合 API 返回值、帧计数与生命周期，分别验证工程源码、Studio 框架和系统运行时。不要向控制台写入密钥或令牌。
+`adb -s <序列号> logcat -s VS` 可同时查看编辑器和运行进程。标签 `[C]` 表示编译，`[O]` 表示标准输出，`[E]` 表示标准错误流，`[S]` 表示运行状态，`[XR]` 表示 VR 窗口状态。输出流只能说明消息来源。排查时结合 API 返回值、帧计数与生命周期，分别验证工程源码、VicoFun 框架和系统运行时。不要向控制台写入密钥或令牌。
 
 ### 构建与复核
 
@@ -277,14 +281,14 @@ Gradle 从 Maven Central 获取 Khronos `org.khronos.openxr:openxr_loader_for_an
 
 ### Agent
 
-- 点发送即可开始，默认可按本次要求管理本地工程。长按发送可缩小范围。执行中点红色停止键结束任务并保留已完成的修改。可继续发送文字和多张图片补充要求。
+- 点发送即可开始。内置 Agent、获准操作的手机与桌面 MCP、获准使用界面操作的 AppFunctions 均可管理本机全部 VicoFun 工程和标签。切换工程后要先核对新目标。仅读取的连接不能切换工程。执行中点红色停止键结束任务并保留已完成的修改。可继续发送文字和多张图片补充要求。
 - 单次授权允许多步操作，按当前账户计费或使用套餐额度。普通提问保留运行中的程序。改源码、重新编译或切换工程可能结束原来的运行。查看工程图片、视口和授权的本次运行图片时，聊天里会出现可放大的图片卡。模型不支持图片时会标明限制。运行输出的披露另行授权。
-- 可以新建、打开示例、查找和编辑源码，操作文件与目录、设置输入和帧率，试跑后根据编译诊断及截图继续修改。新任务发送时保存一次工程，Agent 的编译试跑保留草稿。请只授权可信任务，图形代码与 Studio 共享文件和网络权限。
+- 可以新建、打开示例、查找和编辑源码，操作文件与目录、设置输入和帧率，试跑后根据编译诊断及截图继续修改。新任务发送时保存一次工程，Agent 的编译试跑保留草稿。请只授权可信任务，图形代码与 VicoFun 共享文件和网络权限。
 - 获授权的内置 Agent、手机和桌面 MCP、AppFunctions 可在运行中的平面视口里用 `tap` 点按、长按或拖动，支持同步双指。可让 AI 尝试「运行游戏，左手按住方向、右手点跳跃，检查画面或日志」。手动触摸优先。详见[试玩示例](docs/AI-OPERATOR.md#视口试玩)。
-- 「AI → Agent ▾ → 任务上限」可选编译运行次数和任务时长。未设置时可能持续消耗额度。内置 Agent、MCP、App Functions 按任务或授权分别计数。升级会保留原先主动保存的正值，旧步数、重复、失败、累计文本和附图上限可查看和清除。下次任务或新授权生效。详见[预算与执行边界](docs/AI-LIMITS.md)。
+- 内置 Agent、MCP 和 AppFunctions 不设任务上限。旧版保存的步数、运行次数、时长等设置不再生效。持续使用在线模型可能产生费用，可查看用量、停止任务或撤销授权。详见[用量与执行边界](docs/AI-LIMITS.md)。
 - 内置 Agent 切到后台或手动打开另一工程后会等待回到原工作区。人和 AI 共用文件和运行窗口，修改可能冲突。手动改过的文件，AI 需要重读后才能再改。
 - 本机默认加密保存成功任务的文字需求、补充、答复、用量和差异预览，以及已有执行进度的中断记录，可在当前提供方设置的「记住对话」中关闭。AI 需要你做决定时会在对话里等候，点选项或输入自己的回答就能继续。「对话历史」按会话分组，可以回看、继续或删除记录。「新对话」会开始一组空白上下文。
-### 暂时离开 Studio
+### 暂时离开 VicoFun
 
 - 回桌面、锁屏或切换应用时，内置 Agent 暂停操作，已发送的模型请求可能完成传输。返回后程序先检查工程是否有变化，后续请求带上恢复提示。切后台不会自行登出 ChatGPT，也不会改变模型和审批选择。
 - MCP 连接保留，工程访问暂停，执行授权立即撤回。返回后已允许读取的客户端可继续读取，编辑和运行需要再次允许执行。客户端可通过原有的 `pairing` 工具查询状态。后台不会自动重放写入。
@@ -294,7 +298,7 @@ Gradle 从 Maven Central 获取 Khronos `org.khronos.openxr:openxr_loader_for_an
 
 - 「分享导入」由用户决定发送哪些内容，导入时确认改动。输入框填满「复制文本」下方的可用空间，选择截图后自动让出预览位置，取消选择后恢复。
 - MCP 连上后，顶部短暂显示当前工具。进入「外置 AI → MCP」查看最近四条请求、执行状态与耗时。请求内容和回复正文不会出现在记录里。
-- 无线 ADB Computer Use 已下架。[内置浏览器](docs/DEVICE-CONTROL.md) 保留。任务上限在 Agent 菜单，用量、官方 API Key 获取入口和可选加密留存在各供应商设置里。
+- 无线 ADB Computer Use 已下架。[内置浏览器](docs/DEVICE-CONTROL.md) 保留。用量、官方 API Key 获取入口和可选加密留存在各供应商设置里。
 - 「MCP」开启后可一键分享或复制完整邀请。已授权 ADB 的电脑可自动取得邀请，无需同一局域网。局域网客户端需验证当次 TLS 证书。核对六位码后点「允许读取并操作」即可开始。也可选「仅读取」。授权、需求、查看和关闭连接都在 MCP 页。停止 Vulkan 预览或移除独立的 OpenXR、Spatial 任务会保留编辑器的 MCP 连接。移除编辑器主任务会断开。编辑器退到后台时保留配对并撤回执行。四种邀请生成后 10 分钟内只能首次连接一次。复制、分享、切后台和重建页面不会延长有效期。过期后请重新开启。连上后不限总时长和空闲时间，多轮对话共用连接。断开后请重新开启，分享新邀请。详见[直连指南](docs/AI-OPERATOR.md#直接连接-studio-mcp)。
 - Android 16 的「AppFunctions」可复制函数标识和参数。读取、修改草稿、编译、运行、查询进度及界面控制等功能按调用方和操作范围检查。单独的编辑不会自动保存或试跑。切换工程或离开前台后需重新确认。跨应用调用受平台权限限制。
 
@@ -330,7 +334,7 @@ Gradle 从 Maven Central 获取 Khronos `org.khronos.openxr:openxr_loader_for_an
 2. 点「分享给 AI」检查将要发出的内容，按格式查看可接收的应用。只有一个候选时，面板会先显示名称，确认分享后系统可能直接打开它。实际可选对象由系统决定。应用没有注册所选格式时，可以换格式、复制文本或保存文件后上传。
 3. 分享含音频、模型或大贴图的工程，优先选 `.zip`。请对方解压并阅读 README 和交付说明。若对方只接收 JSON 附件，可选择 `.json`。接收应用无法获取引导语时，可以点「复制引导语」后粘贴到对话中。
 4. 「复制文本」不附图。选图文可发送多张参考图。接收应用可能忽略文字或只接收一张，请核对数量，必要时保存 ZIP 手动上传。参考图不会自动成为工程资源。文字超过 29 万字符时提示改用文件。分享内容不含内置对话历史。
-5. 将返回文件从外部应用分享到 Vulkan Studio，也可在「分享导入 → 导入回复」点「选择回复文件」或「粘贴回复」。文字回复带说明时可以识别单个完整代码块。若有多段，请只复制所需的完整代码块。核对修改预览，确认后手动运行。「工程 → 恢复上一个工程」可切回导入前的版本。载入不会覆盖已保存的同名存档。
+5. 将返回文件从外部应用分享到 VicoFun，也可在「分享导入 → 导入回复」点「选择回复文件」或「粘贴回复」。文字回复带说明时可以识别单个完整代码块。若有多段，请只复制所需的完整代码块。核对修改预览，确认后手动运行。「工程 → 恢复上一个工程」可切回导入前的版本。载入不会覆盖已保存的同名存档。
 
 发出的说明请 AI 按改动规模选一种交付方式。以下大小是建议，具体由外部 AI 决定。
 
@@ -360,7 +364,7 @@ Gradle 从 Maven Central 获取 Khronos `org.khronos.openxr:openxr_loader_for_an
 }
 ```
 
-所有工程共用 `mode: "cpp"`。文件路径相对工程根目录，用 / 分隔，最多 32 层目录，每段 64 字符，总路径 200 字符。可用 `folders` 数组保存空目录。工程必须包含 `main.cpp`。文件数、目录数和 UTF-8 文本总量按 Android 分配给 Studio 的堆上限计算。在「⋮ → 关于 Vulkan Studio」查看本机预算。例如堆上限 192 MiB 时可容纳 24,576 个文件、24,576 个目录和 24 MiB 文本。可用存储、编译和编辑所需的内存也会影响实际容量。大工程用 ZIP 导入导出，旧版 JSON 仍有 28 MiB 的传输限制。`.vert`、`.frag`、`.comp` 由 shaderc 编译。完整格式见 [SharePrompt.java](app/src/main/java/dev/vklab/lab/SharePrompt.java)。
+所有工程共用 `mode: "cpp"`。文件路径相对工程根目录，用 / 分隔，最多 32 层目录，每段 64 字符，总路径 200 字符。可用 `folders` 数组保存空目录。工程必须包含 `main.cpp`。文件数、目录数和 UTF-8 文本总量按 Android 分配给 VicoFun 的堆上限计算。在「⋮ → 关于 VicoFun」查看本机预算。例如堆上限 192 MiB 时可容纳 24,576 个文件、24,576 个目录和 24 MiB 文本。可用存储、编译和编辑所需的内存也会影响实际容量。大工程用 ZIP 导入导出，旧版 JSON 仍有 28 MiB 的传输限制。`.vert`、`.frag`、`.comp` 由 shaderc 编译。完整格式见 [SharePrompt.java](app/src/main/java/dev/vklab/lab/SharePrompt.java)。
 
 - ZIP 以原始字节保存 PNG、JPEG、GLB、glTF、BIN、KTX、KTX2 和音频文件。模型和图片取消固定文件大小及像素上限，ZIP 也取消原有 12 MiB 限制。导入时按可用空间动态计算预算，按 64 MiB 和可用空间的 10% 两者中的较大值预留余量。运行前还需为编译产物和解码后的 RGBA8 纹理留出空间。内存、图形驱动、GPU 和存储容量仍会限制实际规模。
 - 本机工作区、历史工作区和存档采用内容摘要索引。重复内容共享同一份文件，自动保存只写入新内容和索引。旧版内嵌 JSON 存档在下次保存时转换。间隔一天以上的未引用文件会在后续启动时回收，有未读的本地 AI 回复时暂缓回收。
@@ -369,7 +373,7 @@ Gradle 从 Maven Central 获取 Khronos `org.khronos.openxr:openxr_loader_for_an
 
 ## 窗口与多指输入
 
-在平面工程里包含 [`studio_input.hpp`](app/src/main/assets/toolchain/studio_input.hpp) 或生成的 `studio_assets.hpp`。可以完全忽略输入。键盘弹出时，Studio 将现有渲染面等比缩放、居中显示，留边不接收触摸。收起键盘后重新按可用空间布局。暂停期间的最后一帧也等比显示。旋转、全屏和分屏调整时，运行中的工程可以自行选择布局、镜头和手势。
+在平面工程里包含 [`studio_input.hpp`](app/src/main/assets/toolchain/studio_input.hpp) 或生成的 `studio_assets.hpp`。可以完全忽略输入。键盘弹出时，VicoFun 将现有渲染面等比缩放、居中显示，留边不接收触摸。收起键盘后重新按可用空间布局。暂停期间的最后一帧也等比显示。旋转、全屏和分屏调整时，运行中的工程可以自行选择布局、镜头和手势。
 
 ### 工程的启动窗口
 
@@ -399,7 +403,7 @@ if (state.can_orient) {
 | `window_width, window_height` | 整个应用窗口。判断视窗宽高比用目标尺寸，判断应用横竖排版用窗口尺寸。 |
 | `rotation, density_dpi` | Android 显示器相对自然方向的旋转角，取 0、90、180、270 度。每 dp 的像素数为 `density_dpi / 160.f`。 |
 | `safe_insets, ime_insets` | 相对应用窗口四边的可见系统栏与异形屏避让量、输入法遮挡量。两者分别提供 `left, top, right, bottom`。结合显示矩形判断实际遮挡，已避开的边距无需重复扣除。全屏浮动按钮属于编辑器。 |
-| `fullscreen, ime, visible, focused` | Studio 的展开预览或独立 APK 的沉浸全屏、输入法显示、视口可见、前台且有窗口焦点。系统栏可见性另查 `window_state()`。 |
+| `fullscreen, ime, visible, focused` | VicoFun 的展开预览或独立 APK 的沉浸全屏、输入法显示、视口可见、前台且有窗口焦点。系统栏可见性另查 `window_state()`。 |
 | `generation` | 本次运行内状态改变时递增。等尺寸翻转或焦点变化也可能递增。 |
 
 - 等待非零目标，按尺寸变化和 Vulkan 获取、呈现结果处理 `VK_ERROR_OUT_OF_DATE_KHR` 和 `VK_SUBOPTIMAL_KHR`。重建交换链时同步处理深度附件、帧缓冲、投影、视口和裁剪。仅显示比例、焦点等元数据变化时可复用交换链。呈现成功或次优时可调用一次 `studio::frame_presented()`。
@@ -480,7 +484,7 @@ python3 -B tools/test_catalog.py app/build/outputs/apk/debug/app-debug.apk
 
 `--generate` 等构建任务会按主机自动调用合适的 Python 可执行文件；如需显式指定，可传 `-Ppython=/path/to/python`。
 
-调试包位于 `app/build/outputs/apk/debug/app-debug.apk`。另可运行 `python -B tools/native_lessons.py --check` 检查教学源码和着色器。安装 Pillow 后可运行 `python -B tools/verify_studio.py apk app/build/outputs/apk/debug/app-debug.apk` 核对两套编译工具、SDK 和立方体资源。安装 Android SDK Sources 后，运行 `python -B tools/test_chatgpt_responses.py` 可离线测试模型列表、指定模型、思考强度、流式回复和错误处理。CI 在 Ubuntu 和 Windows 上执行同样的构建与打包检查，工作流见 `.github/workflows/ci.yml`。
+调试包位于 `app/build/outputs/apk/debug/app-debug.apk`。另可运行 `python -B tools/native_lessons.py --check` 检查教学源码和着色器。安装 Pillow 后可运行 `python -B tools/verify_studio.py apk app/build/outputs/apk/debug/app-debug.apk` 核对应用 ID、桌面与中英名称、两套编译工具、SDK、立方体资源及双 ABI 的 ELF 对齐。请设置 `ANDROID_HOME` 或确保可从 `PATH` 找到 Android SDK 的 AAPT2。安装 Android SDK Sources 后，运行 `python -B tools/test_chatgpt_responses.py` 可离线测试模型列表、指定模型、思考强度、流式回复和错误处理。CI 在 Ubuntu 和 Windows 上执行同样的构建与打包检查，工作流见 `.github/workflows/ci.yml`。
 
 在 JDK 17 或更新版本中可单独验证文件标签的行差异算法。
 
@@ -519,7 +523,7 @@ java -cp build/diff-checks dev.vklab.lab.LineDiffChecks
 
 AI 对话测试使用 Android 16 x86_64 专用模拟器。内置流程用预设指令和内存 HTTPS 模拟模型，调用设备上的真实编译器和运行器。外部操作通过 HTTP、WebSocket 和 MCP 验证。未使用真实 ChatGPT 账号。系统语音识别、朗读、真机和头显仍需单独验证。
 
-可使用 `-e exercise audio` 检查音频资源的 ZIP 和 JSON 往返、试听面板、WAV 采样和 AAudio 写入，以及关卡内与 Studio 的暂停恢复。专用模拟器关闭外放，检查通过音频流实际接受的非零 PCM 样本判断播放状态。
+可使用 `-e exercise audio` 检查音频资源的 ZIP 和 JSON 往返、试听面板、WAV 采样和 AAudio 写入，以及关卡内与 VicoFun 的暂停恢复。专用模拟器关闭外放，检查通过音频流实际接受的非零 PCM 样本判断播放状态。
 
 可使用 `-e exercise large` 检查含 24 MiB GLB 测试文件、2K 纹理、超过 1 MiB 源码和 126 个文件的工程保存、AI 局部修改、ZIP 往返与隔离进程读取。`-e exercise large512` 将测试数据块增至 512 MiB，用来验证文件传输和内存映射，不会增加模型的几何复杂度。`-e exercise glb` 检查飞船解析、运行、拖动旋转和无运行时的提示。
 

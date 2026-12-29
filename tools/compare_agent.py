@@ -21,6 +21,7 @@ def paired(lines):
     """A failed or incomplete instrumentation run has no valid comparison."""
     pairs = defaultdict(dict)
     project = None
+    timing_origin = None
     finished = False
     for line in lines:
         if line.startswith("INSTRUMENTATION_CODE:"):
@@ -43,6 +44,12 @@ def paired(lines):
         key = row["model"], row["effort"]
         if project != row["project"] or row["harness"] in pairs[key]:
             raise ValueError("different project or duplicate trial")
+        # Keep the original metric keys readable. Current trials start at Send,
+        # while logs predating timingOrigin started at the separate grant tap.
+        origin = row.get("timingOrigin", "grantTap")
+        if origin not in ("grantTap", "send") or timing_origin not in (None, origin):
+            raise ValueError("unknown or inconsistent trial start")
+        timing_origin = origin
         metrics = METRICS
         if any(k in row for k in SPLIT_METRICS):
             if (any(type(row.get(k)) is not int or row[k] < 0 for k in SPLIT_METRICS) or
@@ -52,6 +59,7 @@ def paired(lines):
                 raise ValueError("invalid timing breakdown")
             metrics += SPLIT_METRICS
         pairs[key][row["harness"]] = {k: row[k] for k in metrics}
+        pairs[key][row["harness"]]["timingOrigin"] = timing_origin
     if not finished or pairs.keys() != SELECTIONS or any(set(pair) != set(ARMS) for pair in pairs.values()):
         raise ValueError("expected two complete model/effort pairs per file")
     return pairs
@@ -61,17 +69,24 @@ def summarize(runs):
     # These counts measure completion of fixed fixtures. A missing run must not raise a success rate.
     trials = defaultdict(list)
     metrics = None
+    timing_origin = None
     for pairs in runs:
         for (model, effort), pair in pairs.items():
             for harness, record in pair.items():
+                origin = record["timingOrigin"]
+                if timing_origin not in (None, origin):
+                    raise ValueError("separate grant tap and send measurements")
+                timing_origin = origin
+                fields = tuple(key for key in record if key != "timingOrigin")
                 if metrics is None:
-                    metrics = tuple(record)
-                if tuple(record) != metrics:
+                    metrics = fields
+                if fields != metrics:
                     raise ValueError("separate old measurements from logs with a timing breakdown")
                 trials[model, effort, harness].append(record)
     if not trials:
         raise ValueError("no complete comparisons")
     return {"provider": "synthetic", "task": "openxr-draft-v1", "timing": "device-elapsed-realtime",
+            "timingOrigin": timing_origin,
             "results": [{"model": key[0], "effort": key[1], "harness": key[2],
                          "verifiedFixtures": len(rows),
                          "median": {k: median(r[k] for r in rows) for k in metrics}}

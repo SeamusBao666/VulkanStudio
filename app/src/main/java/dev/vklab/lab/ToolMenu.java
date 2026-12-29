@@ -31,7 +31,7 @@ final class ToolMenu {
         return switch(name){
             case "frame","stop","pause","resume","vr","input","capabilities","audio","image","stdin","fps",
                 "apk_status","output_list","output_image","output_stat","execution_status","tap","play" -> "runtime";
-            case "settings","conversation","task_limit","select_range","clear","overwrite","restore","discard","selection","undo","redo","diff","tree","recall",
+            case "settings","conversation","select_range","clear","overwrite","restore","discard","selection","undo","redo","diff","tree","recall",
                 "select","view","handoff","window","help" -> "editor";
             default -> "workspace";
         };

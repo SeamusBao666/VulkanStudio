@@ -13,10 +13,19 @@ final class TaskRequest {
     void replace(String prompt){user=prompt;}
     String text(){return user;}
     private static final String END="(?=\\s*(?:$|[，。、！,;；!\\n]|\\.(?:\\s|$)))";
+    // A destructive instruction must occupy its own clause. Text in a label,
+    // an example or a help request is not an instruction to change local data.
+    private static final String START="(?:^|[，。、！,;；!\\n]|\\.\\s)\\s*"+
+        "(?:(?:请|帮我|麻烦|先|随后|然后|再|最后|同时|并且?|核对后|please\\b|then\\b|and\\b|finally\\b)\\s*){0,4}";
     private static final Pattern NEGATIVE=Pattern.compile(
-        "(?i)怎么|如何|是否|假如|如果|演示|解释|例如|比如|```|\\b(?:how to|explain|for example|if)\\b|不要|不许|禁止|无需|不用|不必|不需|不想|不再|先不|不能|别|取消操作|仅查看|只读|只看|不执行|不运行|不删除|不清|\\b(no|not|never|without|avoid|don['’]t|only read)\\b");
+        "(?i)怎么|怎样|如何|是否|能否|请问|假如|如果|演示|解释|例如|比如|？|\\?(?=\\s|$)|```|\\b(?:how to|explain|for example|if)\\b|勿|不要|不许|禁止|无需|不用|不必|不需|不想|不再|先不|不能|别|取消操作|仅查看|只读|只看|不执行|不运行|不删除|不清|\\b(no|not|never|without|avoid|don['’]t|only read)\\b");
     private boolean matches(String pattern){
         return !NEGATIVE.matcher(user).find()&&Pattern.compile(pattern,Pattern.CASE_INSENSITIVE).matcher(user).find();
+    }
+    private boolean instruction(String pattern){return matches(START+"(?:"+pattern+")"+END);}
+    private static String exact(String name){
+        String key="(?-i:"+Pattern.quote(name)+")";
+        return "(?:"+key+"|「"+key+"」|“"+key+"”|‘"+key+"’|\""+key+"\"|'"+key+"')";
     }
     boolean nativeImport(){
         return matches("导入|集成|引入|接入|添加.{0,32}(库|SDK)|使用.{0,32}(库|SDK|[.]so)|\\b(import|integrate|link|add)\\b");
@@ -31,12 +40,6 @@ final class TaskRequest {
             return matches("开启(?:自动)?朗读|打开(?:自动)?朗读|启用(?:自动)?朗读|enable (?:auto[- ]?)?read");
         return matches("关闭(?:自动)?朗读|取消(?:自动)?朗读|停止朗读|(?:stop|disable) (?:auto[- ]?)?read");
     }
-    boolean limit(String target,int value){
-        String setting=target.equals("runs")?"(?:运行次数|编译运行次数|运行上限|run limit|runs)":
-            "(?:任务时长|时长上限|时间上限|time limit|minutes)";
-        String number=value==0?"(?:不限|无上限|无限制|0|unlimited)":Integer.toString(value);
-        return matches(setting+"[^，。；,;\\n\\d]{0,16}"+number+"(?!\\d)");
-    }
     boolean save(){
         // Separate "保存，再查看，不要运行" from "不要保存". A reference to
         // unsaved changes or an existing saved project is not a save instruction.
@@ -46,30 +49,41 @@ final class TaskRequest {
         return false;
     }
     boolean commit(){return matches("(?:本地|git)\\s*提交|提交(?:到本地|代码|改动|修改)|\\bcommit\\b");}
-    boolean bookmarks(){return matches("书签|收藏|書籤|bookmark|favou?rite");}
     boolean unmute(){return matches("打开声音|开启声音|取消静音|开声音?|放音|有声|unmute|sound on|enable audio");}
     boolean rename(String old,String next,boolean active){
-        return !old.isBlank()&&!next.isBlank()&&(user.contains(old)||active&&user.matches("(?is).*(?:当前|这个|current).*"))&&
-            matches("(?:重命名|改名|改为|改成|rename).*?(?-i:"+Pattern.quote(next)+")"+END);
+        if(old.isBlank()||next.isBlank())return false;
+        String kind="(?:工程|项目|存档|project\\b)";
+        String from="(?:"+kind+"\\s*)?"+exact(old);
+        if(active)from="(?:"+from+"|(?:当前|这个|current\\s+)"+kind+")";
+        return instruction("(?:(?:将|把)?\\s*"+from+"\\s*(?:重命名|改名|改)(?:为|成)|"+
+            "(?:重命名|改名|rename\\s+)\\s*(?:the\\s+)?"+from+"\\s*(?:为|成|to\\b))\\s*"+exact(next));
     }
     boolean namedRemoval(String op,String name){
         if(name.isBlank()||name.length()>120)return false;
         String kind=op.equals("delete_saved")?"(?:存档|已保存的工程|工程|项目|saved project|project)":
             "(?:第三方库|三方库|动态库|源码库|依赖库|库|library)";
-        String key="(?-i:"+Pattern.quote(name)+")";
-        String exact="(?:"+key+"|「"+key+"」|“"+key+"”|‘"+key+"’|\""+key+"\"|'"+key+"')"+END;
         // A substring of a different project or a name mentioned elsewhere is not a target.
-        return matches("(?:删除|移除|删掉|去掉|\\bdelete\\b|\\bremove\\b)\\s*(?:这个|the\\s+)?"+kind+"\\s*"+exact);
+        return instruction("(?:删除|移除|删掉|去掉|\\bdelete\\b|\\bremove\\b)\\s*(?:这个|the\\s+)?"+kind+"\\s*"+exact(name));
     }
     boolean browser(String op,String target,int id,int created){
         String close="(?:关闭|关掉|\\bclose\\b)\\s*";
+        String mark="(?:书签|書籤|收藏夹|bookmarks?\\b|favou?rites?\\b)";
+        String list="(?:查看|列出|显示|看看|打开|list\\b|show\\b)\\s*(?:我的|全部|浏览器|my\\s+|all\\s+)?"+mark;
+        String open="(?:在?新(?:建)?标签页?(?:中)?)?(?:打开|open\\b)\\s*";
         return switch(op+"."+target){
-            case "browser_bookmarks.remove" -> matches("(?:删除|移除|删掉|\\bremove\\b|\\bdelete\\b)\\s*(?:书签|bookmark)\\s*#?"+id+END)||
-                id==created&&matches("(?:移除|删除|删掉|remove|delete)\\s*(?:刚(?:刚)?(?:添加|保存|收藏)的|该|这个|the new |that )(?:书签|bookmark)"+END);
-            case "browser_tabs.close" -> matches(close+"(?:标签页?|tab)\\s*#?"+id+END);
-            case "browser_tabs.close_all" -> matches(close+"(?:(?:全部|所有)(?:网页)?标签|all tabs)(?:页)?"+END);
-            case "browser_window.close" -> matches(close+"(?:整个)?(?:内置)?(?:浏览器|browser\\b)"+END);
-            case "browser_window.clear" -> matches("(?:清除|清空|清理)(?:内置)?(?:浏览器|浏览|站点)(?:的)?(?:全部)?数据|\\bclear (?:all )?(?:browser|browsing|site) data\\b"+END);
+            // Naming bookmarks does not authorize reading the entire collection
+            // or opening a different entry. The caller reviews ambiguous requests.
+            case "browser_bookmarks.add" -> instruction("(?:把|将)?(?:当前网页|当前页|这个页面)?(?:加入|添加到|添加|保存为)"+mark+
+                "|收藏(?:当前网页|当前页|这个页面)|(?:bookmark|favou?rite) (?:this|the current) (?:page|tab)|add (?:a )?bookmark");
+            case "browser_bookmarks.list" -> instruction(list+"(?:并"+open+")?");
+            case "browser_bookmarks.open" -> instruction(open+mark+"\\s*#?"+id)||
+                id>0&&id==created&&instruction(list+"并"+open+"|"+open+"(?:刚(?:刚)?(?:添加|保存|收藏)的|该|这个|the new |that )"+mark);
+            case "browser_bookmarks.remove" -> instruction("(?:删除|移除|删掉|\\bremove\\b|\\bdelete\\b)\\s*(?:书签|bookmark)\\s*#?"+id)||
+                id==created&&instruction("(?:移除|删除|删掉|remove|delete)\\s*(?:刚(?:刚)?(?:添加|保存|收藏)的|该|这个|the new |that )(?:书签|bookmark)");
+            case "browser_tabs.close" -> instruction(close+"(?:标签页?|tab)\\s*#?"+id);
+            case "browser_tabs.close_all" -> instruction(close+"(?:(?:全部|所有)(?:网页)?标签|all tabs)(?:页)?");
+            case "browser_window.close" -> instruction(close+"(?:整个)?(?:内置)?(?:浏览器|browser\\b)");
+            case "browser_window.clear" -> instruction("(?:清除|清空|清理)(?:内置)?(?:浏览器|浏览|站点)(?:的)?(?:全部)?数据|\\bclear (?:all )?(?:browser|browsing|site) data\\b");
             default -> false;
         };
     }

@@ -103,14 +103,25 @@ def check_url(url, confirm=None):
                     raise AssertionError("Inconsistent result")
                 return value
 
-            actions = call("inspect", topic="actions")["actions"]
+            catalog = call("inspect", topic="actions")
+            actions, routes = catalog["actions"], catalog["tools"]
             schema = call("inspect", topic="schema", action="sdk_read")
             if ({"frame", "undo", "recall", "ask_user", "web_search", "web_fetch", "library_import"}.intersection(actions)
                     or "path" not in schema["required"]
                     or "undo" in tools):
                 raise AssertionError("Wrong scope")
-            if set(tools) != set(actions) | {"pairing", "inspect", "operate", "screenshot", "stop_run"}:
-                raise AssertionError("Missing or duplicate Studio tools")
+            protocol = {"pairing", "inspect", "operate", "screenshot", "stop"}
+            if set(routes) != set(actions) or set(tools) != set(routes.values()) | protocol:
+                raise AssertionError("VicoFun actions and advertised tools differ")
+            if routes["stop"] != "runtime" or routes["terminal_ls"] != "terminal":
+                raise AssertionError("Wrong runtime or project terminal route")
+            if any(routes.get(name) != "workspace" for name in ("projects", "open", "tag")):
+                raise AssertionError("Missing global project management routes")
+            for group in ("editor", "workspace", "runtime", "terminal", "git"):
+                members = tools[group]["inputSchema"]["properties"]["op"]["enum"]
+                expected = {name for name, route in routes.items() if route == group}
+                if len(members) != len(expected) or set(members) != expected:
+                    raise AssertionError("Missing or duplicate operations in " + group)
             for name in ("read", "edit", "run", "sdk_read", "sdk_search"):
                 atomic = tools[name]["inputSchema"]
                 full = call("inspect", topic="schema", action=name)
@@ -118,8 +129,8 @@ def check_url(url, confirm=None):
                         or {k:v for k,v in full["properties"].items() if k != "action"} != atomic["properties"]):
                     raise AssertionError("Changed atomic contract for " + name)
             tags = call("inspect", topic="schema", action="tag")["properties"]
-            if "to" in tags or set(tags["target"]["enum"]) != {"list", "add", "remove"}:
-                raise AssertionError("Wrong library scope")
+            if "name" not in tags or "to" in tags or set(tags["target"]["enum"]) != {"list", "add", "remove"}:
+                raise AssertionError("Wrong external tag operations")
             def pairing(state, read, execute):
                 lifecycle = call("pairing")
                 if (lifecycle["state"], lifecycle["canRead"], lifecycle["canExecute"]) != (state, read, execute):
@@ -128,6 +139,8 @@ def check_url(url, confirm=None):
             if confirm:
                 pairing("awaiting_consent", False, False)
                 call("operate", command={"action": "state"}, denied=True)
+                call("workspace", op="projects", denied=True)
+                call("workspace", op="tag", target="list", denied=True)
                 call("sdk_search", text="xrCreateInstance(", denied=True)
                 confirm(actions)
                 pairing("ready", True, True)
@@ -136,20 +149,28 @@ def check_url(url, confirm=None):
             if "XRAPI_CALL xrCreateInstance(" not in page["text"]:
                 raise AssertionError("Wrong OpenXR result")
             state = call("state")
+            git = call("git", op="git_status")
+            if not confirm and git.get("initialized") is not False:
+                raise AssertionError("Unexpected fixture Git status")
+            call("terminal", op="git_status", denied=True)
             call("read", action="edit", path="main.cpp", denied=True)
             call("run", approval="auto", denied=True)
             compat = call("operate", command={"action": "state"})
             if compat.get("name") != state.get("name"):
                 raise AssertionError("Changed project")
             if confirm:
-                if state["library"] or not state["runAllowed"] or not state["active"]:
-                    raise AssertionError("Wrong device project scope")
-                call("operate", command={"action": "projects"}, denied=True)
-                call("operate", command={"action": "tag", "target": "list"}, denied=True)
+                if not state["library"] or not state["runAllowed"] or not state["active"]:
+                    raise AssertionError("Expected global project management after execution consent")
+                if not isinstance(call("workspace", op="projects")["projects"], list):
+                    raise AssertionError("Missing project list")
+                if not isinstance(call("workspace", op="tag", target="list", sample="triangle")["tags"], str):
+                    raise AssertionError("Missing project tags")
                 call("operate", command={"action": "state", "approval": "auto"}, denied=True)
                 call("operate", command={"action": "done", "message": "完成"})
                 pairing("read_only", True, False)
                 call("operate", command={"action": "state"}, denied=True)
+                call("workspace", op="projects", denied=True)
+                call("workspace", op="tag", target="list", denied=True)
             elif state["source"] != "fixture":
                 raise AssertionError("Wrong state")
             size = len(json.dumps(tools, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))

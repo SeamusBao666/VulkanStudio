@@ -20,7 +20,7 @@
     <string name="device_pair_ready">已连接。请在 3 分钟内发送 Agent 任务，通用设置可随时停止。</string>
     <string name="device_pair_error">配对未完成 · %1$s</string>
     <string name="device_task_title">允许本次任务控制所选应用？</string>
-    <string name="device_task_note">%1$s\n\n仅允许上述目标。可启动、查看、切换、点击、滑动、输入公开文字和应用内导航。私有屏画面会发给 %2$s，可能随上下文重复发送。仅选无敏感信息的应用。禁止登录、付款或确认权限。仅 Studio 导出程序在未聚焦时，会先在 (60,72) 按下并取消，按下可能触发动作。\n\n当前为%3$s。自动模式范围内不逐步询问。点红色停止按钮、离开前台、任务结束或授权满 15 分钟即断开。</string>
+    <string name="device_task_note">%1$s\n\n仅允许上述目标。可启动、查看、切换、点击、滑动、输入公开文字和应用内导航。私有屏画面会发给 %2$s，可能随上下文重复发送。仅选无敏感信息的应用。禁止登录、付款或确认权限。仅 VicoFun 导出程序在未聚焦时，会先在 (60,72) 按下并取消，按下可能触发动作。\n\n当前为%3$s。自动模式范围内不逐步询问。点红色停止按钮、离开前台、任务结束或授权满 15 分钟即断开。</string>
     <string name="device_task_cancel">取消并断开</string>
     <string name="device_task_allow">仅允许本次</string>
     <string name="device_task_auto">自动选择模型</string>
@@ -28,6 +28,6 @@
     <string name="device_browser">填入默认浏览器</string>
     <string name="device_active">控制中 · %1$s · 停止</string>
     <string name="device_url">浏览器起始页（可选，公开 HTTPS 无参数）</string>
-    <string name="device_export">Studio 导出程序</string>
+    <string name="device_export">VicoFun 导出程序</string>
     <string name="device_launcher">普通应用</string>
 </resources>

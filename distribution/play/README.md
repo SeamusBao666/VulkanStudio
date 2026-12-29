@@ -1,4 +1,4 @@
-# Vulkan Studio · Google Play 手机发行
+# VicoFun · Google Play 手机发行
 
 [本人待办](TODO.md) · [审核说明及视频提纲](REVIEW.md) · [中文商店页](listing/zh-CN) · [英文商店页](listing/en-US)
 

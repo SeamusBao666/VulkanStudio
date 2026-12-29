@@ -267,7 +267,7 @@ int run(const StudioSpatialContext* host, Program& program) {
     auto* instance = SpatialInstance::createInstance();
     if (!instance) { fprintf(stderr, "createInstance failed\n"); return 2; }
     auto init = SpatialInstanceInitInfoBuilder::create();
-    init.setJavaEnv(host->env).setAndroidContext(host->application).setInstanceName("Vulkan Studio");
+    init.setJavaEnv(host->env).setAndroidContext(host->application).setInstanceName("VicoFun");
     auto result = instance->initInstanceWithInfo(init.build());
     Session* session = nullptr;
     if (result == SpatialResult::SUCCESS) {

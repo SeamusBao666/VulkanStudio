@@ -51,7 +51,7 @@ def main():
         install()
     failed = []
     for mode in args.scenarios or ["shell", "terminal", "settings", "sdk", "rename", "round", "managed", "switch", "pending", "manual", "local", "search", "browser",
-                                   "git", "flow", "files", "budget", "deny", "source"]:
+                                   "git", "flow", "files", "usage", "deny", "source"]:
         if not re.fullmatch("[a-z]+", mode):
             raise SystemExit("Invalid mode")
         check_device()

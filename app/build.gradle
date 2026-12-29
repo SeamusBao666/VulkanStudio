@@ -12,7 +12,7 @@ def controlProbe = project.hasProperty('controlProbe')
 if ((controlLab || controlProbe) && (play || agentPreview || webPreview || project.hasProperty('spatialPreview')))
     throw new GradleException('Build Control Lab alone')
 if ((agentPreview || webPreview) && (play || project.hasProperty('spatialPreview') || agentPreview && webPreview))
-    throw new GradleException('Choose just one Studio preview variant')
+    throw new GradleException('Choose just one VicoFun preview variant')
 if (play && project.hasProperty('spatialPreview')) throw new GradleException('Play builds must use dev.vklab.lab')
 if (play) layout.buildDirectory.set(file(storePlay ? 'build/store' : 'build/play'))
 def playOrigin = storePlay ? project.findProperty('playOrigin') : ''
@@ -56,6 +56,8 @@ dependencies {
     implementation xrLoader
     openxrSdk xrLoader
 }
+// Native probes must use this build's AAR, including on a clean Play-only build.
+def openxrHeadersDir = layout.buildDirectory.dir('generated/openxr')
 def xrHeaders = tasks.register('extractOpenXR', Sync) {
     from({ zipTree(configurations.openxrSdk.singleFile) }) {
         include 'prefab/modules/headers/include/openxr/*.h'
@@ -68,7 +70,7 @@ def xrHeaders = tasks.register('extractOpenXR', Sync) {
         if (sha != 'a298c326085b09181c85235fb04d37510939bd30938ed4322c093c09780e8643')
             throw new GradleException('Unexpected OpenXR loader AAR')
     }
-    into layout.buildDirectory.dir('generated/openxr')
+    into openxrHeadersDir
 }
 
 android {
@@ -84,7 +86,7 @@ android {
         if (project.hasProperty('spatialPreview')) {
             if (!spatialEnabled) throw new GradleException('spatialPreview requires the PICO Spatial SDK')
             applicationIdSuffix '.spatial'
-            manifestPlaceholders.studioLabel = 'Vulkan Studio Spatial'
+            manifestPlaceholders.studioLabel = 'VicoFun Spatial'
         } else manifestPlaceholders.studioLabel = '@string/app_name'
         minSdk 34
         targetSdk 36
@@ -101,7 +103,10 @@ android {
         buildConfigField 'String', 'PLAY_CONTACT', '"' + playContact + '"'
         ndk { abiFilters 'arm64-v8a', 'x86_64' }
         externalNativeBuild {
-            cmake { arguments '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', '-DANDROID_STL=c++_static' }
+            cmake {
+                arguments '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', '-DANDROID_STL=c++_static',
+                    "-DSTUDIO_OPENXR_HEADERS=${openxrHeadersDir.get().asFile.absolutePath.replace('\\', '/')}"
+            }
         }
     }
     externalNativeBuild {
@@ -112,7 +117,7 @@ android {
             applicationIdSuffix controlProbe ? '.atomtrial18' : '.review.dec28'
             if (controlLab) {
                 versionNameSuffix '-control.18'
-                manifestPlaceholders.studioLabel = 'Vulkan Studio Review · Control Lab'
+                manifestPlaceholders.studioLabel = 'VicoFun Review · Control Lab'
                 buildConfigField 'boolean', 'CONTROL_LAB', 'true'
             }
             debuggable false
@@ -128,7 +133,7 @@ android {
         buildTypes.debug {
             applicationIdSuffix(webPreview ? '.web.media' : '.agent.preview')
             versionNameSuffix(webPreview ? '-web.2' : '-agent.5')
-            manifestPlaceholders.studioLabel = webPreview ? 'Vulkan Studio Web 62' : 'Vulkan Studio Agent 5'
+            manifestPlaceholders.studioLabel = webPreview ? 'VicoFun Web 62' : 'VicoFun Agent 5'
             debuggable false
             jniDebuggable false
         }
@@ -270,7 +275,7 @@ def courses = tasks.register('courses', Exec) {
 }
 def deviceSdk = tasks.register('deviceSdk', Exec) {
     dependsOn xrHeaders
-    inputs.dir generatedRoot.get().dir('openxr')
+    inputs.dir openxrHeadersDir
     inputs.file file('src/main/assets/toolchain/studio_files.hpp')
     inputs.file file('src/main/assets/toolchain/studio_permissions.hpp')
     inputs.file file('src/main/cpp/project_files.cpp')

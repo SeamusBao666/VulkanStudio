@@ -41,6 +41,25 @@ final class RunFiles extends Binder {
     static Path base(Context c,Scope p){
         return directory(c.getNoBackupFilesDir()).resolve("runtime").resolve(p.key());
     }
+    // The UI process owns every run. Snapshot its abandoned scratch directories
+    // once, before any run starts. Activity recreation can overlap a live run.
+    private static boolean checkedCache;
+    static synchronized void recoverCache(Context c){
+        if(checkedCache)return;
+        checkedCache=true;
+        Path root=directory(c.getCacheDir()).resolve("runtime");
+        try{
+            safe(root);
+            File[] stale=root.toFile().listFiles(f->f.getName().matches(
+                "[0-9]{8}-[0-9]{6}-[0-9a-f]{8}(-selection|-empty)?"));
+            if(stale!=null&&stale.length>0)new Thread(()->{
+                for(File entry:stale)try{
+                    safe(root);
+                    erase(entry.toPath());
+                }catch(IOException ignored){} // Retry on the next cold start.
+            },"RunFiles-recovery").start();
+        }catch(IOException ignored){} // Never follow a substituted cache root.
+    }
     static boolean hasInput(Context c,Scope p){
         var list=base(c,p).resolve("input").toFile().list();
         return list!=null&&list.length>0;

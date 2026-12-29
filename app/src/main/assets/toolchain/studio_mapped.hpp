@@ -15,7 +15,7 @@ inline const unsigned char* map() {
         void* p = mmap(nullptr, st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
         if (p != MAP_FAILED) return static_cast<const unsigned char*>(p);
     }
-    std::fputs("Studio: cannot map project assets\n", stderr);
+    std::fputs("VicoFun: cannot map project assets\n", stderr);
     std::abort();
 }
 inline const unsigned char* base() {

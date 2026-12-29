@@ -1,4 +1,4 @@
-"""Generate editable, self-contained Vulkan Studio projects from native/Course/main.cpp.
+"""Generate editable, self-contained VicoFun projects from native/Course/main.cpp.
 
 Normal builds only copy and specialize source. --check runs optional host syntax
 checks in memory; no output from glslc or clang is packaged with the lessons.

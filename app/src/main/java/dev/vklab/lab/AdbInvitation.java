@@ -28,7 +28,7 @@ public final class AdbInvitation extends ContentProvider {
         new Handler(Looper.getMainLooper()).post(read);
         String value;
         try{value=read.get(3,TimeUnit.SECONDS);}
-        catch(Exception e){read.cancel(false);throw new FileNotFoundException("Studio busy");}
+        catch(Exception e){read.cancel(false);throw new FileNotFoundException("VicoFun busy");}
         if(value==null)throw new FileNotFoundException("Open an ADB invitation first");
         return openPipeHelper(uri,"application/json",null,value,(pipe,u,t,o,text)->{
             try(var stream=new ParcelFileDescriptor.AutoCloseOutputStream(pipe)){stream.write(text.getBytes(UTF_8));}

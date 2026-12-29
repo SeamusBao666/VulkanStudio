@@ -18,29 +18,28 @@ public final class TaskActionChecks {
         Object workspace=new Object();
         var none=List.<String>of();
         var request=new Approval.Scope(workspace,"demo","ChatGPT",4,false,false,none,none);
-        check(!Approval.MANUAL.direct(request,request,false));
-        check(!Approval.AUTO.direct(null,request,false));
-        check(!Approval.AUTO.direct(request,null,false));
-        check(!Approval.AUTO.direct(request,request,true));
-        check(Approval.AUTO.direct(request,request,false));
+        check(!Approval.MANUAL.covers(request,request));
+        check(!Approval.AUTO.covers(null,request));
+        check(!Approval.AUTO.covers(request,null));
+        check(Approval.AUTO.covers(request,request));
         for(var changed:List.of(
             new Approval.Scope(new Object(),"demo","ChatGPT",4,false,false,none,none),
             new Approval.Scope(workspace,"another","ChatGPT",4,false,false,none,none),
             new Approval.Scope(workspace,"demo","DeepSeek",4,false,false,none,none),
             new Approval.Scope(workspace,"demo","ChatGPT",5,false,false,none,none),
             new Approval.Scope(workspace,"demo","ChatGPT",-1,false,false,none,none)))
-            check(!Approval.AUTO.direct(request,changed,false)&&!Approval.AUTO.direct(changed,request,false));
+            check(!Approval.AUTO.covers(request,changed)&&!Approval.AUTO.covers(changed,request));
         for(var extra:List.of(
             new Approval.Scope(workspace,"demo","ChatGPT",4,true,false,none,none),
             new Approval.Scope(workspace,"demo","ChatGPT",4,false,true,none,none),
             new Approval.Scope(workspace,"demo","ChatGPT",4,false,false,List.of("notes"),none),
             new Approval.Scope(workspace,"demo","ChatGPT",4,false,false,none,List.of("read")))){
-            check(!Approval.AUTO.direct(request,extra,false));
-            check(Approval.AUTO.direct(extra,request,false));
+            check(!Approval.AUTO.covers(request,extra));
+            check(Approval.AUTO.covers(extra,request));
         }
         var api=new Approval.Scope(workspace,"demo","api-one",0,false,false,none,none);
         var replaced=new Approval.Scope(workspace,"demo","api-two",0,false,false,none,none);
-        check(!Approval.AUTO.direct(api,replaced,false)&&!api.toString().contains("api-one"));
+        check(!Approval.AUTO.covers(api,replaced)&&!api.toString().contains("api-one"));
     }
     private static void scopeChanges()throws Exception{
         var active=new java.util.concurrent.atomic.AtomicBoolean(true);

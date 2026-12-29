@@ -44,7 +44,7 @@ final class CaptureChecks {
                 feed.partial("This project has a single entry point.");
             });
             test.uiScreen("capture-reply");
-            test.runOnMainSync(()->panel.authorize(false,"Synthetic private prompt",Approval.MANUAL,null,
+            test.runOnMainSync(()->panel.authorize(Approval.MANUAL,
                 ignored->{throw new AssertionError("unexpected authorization");}));
             var dialog=(AlertDialog)field(panel,"dialog");
             test.awaitUi(()->dialog.isShowing()&&dialog.getWindow().getDecorView().hasWindowFocus(),"grant");

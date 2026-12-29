@@ -47,6 +47,17 @@ final class AndroidShell implements AutoCloseable {
         closed=true;
         queue.clear();
     }
+    // A process kill bypasses the worker's finally block. Never sweep a live PTY
+    // when the activity is recreated or another editor window opens.
+    private static boolean checkedCache;
+    static synchronized void recoverCache(StudioActivity a){
+        if(checkedCache)return;
+        checkedCache=true;
+        var stale=a.getCacheDir().listFiles(f->f.getName().matches("terminal-[0-9]+"));
+        if(stale!=null&&stale.length>0)new Thread(()->{
+            for(var dir:stale)try{remove(dir.toPath());}catch(IOException ignored){}
+        },"Terminal-recovery").start();
+    }
     private static void remove(Path root)throws IOException{
         // Do not follow symlinks created by commands.
         Files.walkFileTree(root,new SimpleFileVisitor<>(){

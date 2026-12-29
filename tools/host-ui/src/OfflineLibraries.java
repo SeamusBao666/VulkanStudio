@@ -226,7 +226,7 @@ public class OfflineLibraries {
         var log=new StringBuilder();
         var error=assertThrows(IOException.class,()->compiler.build(copy,log::append));
         assertTrue(log.toString(),error.getMessage().contains("LLD")&&log.toString().contains("undefined symbol: tinyxml2::"));
-        var summary=new StringBuilder("Fresh offline Studio sandbox · no model provider or account\n");
+        var summary=new StringBuilder("Fresh offline VicoFun sandbox · no model provider or account\n");
         summary.append("Negative control without tinyxml2.cpp · ").append(log.toString().lines()
             .filter(line->line.contains("undefined symbol: tinyxml2::")).findFirst().orElseThrow()).append('\n');
         // Move every cache entry aside for this disposable project, including any units from the failed link.

@@ -78,7 +78,7 @@ final class StudioUi {
         icon.setClipToOutline(true);
         icon.setBackground(round(PANEL,8));
         bar.addView(icon,params(30,30));
-        brand=label("Vulkan Studio",18,INK,true);
+        brand=label(a.getString(R.string.app_name),18,INK,true);
         pad(brand,7,0,0,0);
         brand.setHorizontallyScrolling(false);
         brand.setAutoSizeTextTypeUniformWithConfiguration(dp(11),dp(19),1,android.util.TypedValue.COMPLEX_UNIT_PX);

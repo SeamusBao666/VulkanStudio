@@ -40,7 +40,7 @@ internal class StudioResponsesClient(
                 addJsonObject {
                     put("type", "namespace")
                     put("name", "studio")
-                    put("description", "Vulkan Studio operations for the current authorized task")
+                    put("description", "VicoFun operations for the current authorized task")
                     putJsonArray("tools") {
                         tools.forEach { tool ->
                             addJsonObject {

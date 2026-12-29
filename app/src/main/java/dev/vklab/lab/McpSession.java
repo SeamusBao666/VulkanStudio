@@ -18,7 +18,8 @@ final class McpSession {
     WifiLink wifi;
     McpRoute route;
     String secret,copiedId,project,prompt="",requestId="";
-    // A transport is paired once. Its read grant belongs to the approved project only.
+    // A read-only grant stays on the approved project. Execution follows workspace
+    // switches while the owner invalidates stale actions and checks the new target.
     boolean restoring;
     private long generation;
 
@@ -56,7 +57,7 @@ final class McpSession {
         if(owner!=null)owner.paired();
     }
     String waitMessage(){
-        return "STUDIO_BACKGROUND · 连接仍有效，操作已暂停。等待用户回到 Studio 后用 pairing 确认状态，不要重连或自动重放写操作。";
+        return "STUDIO_BACKGROUND · 连接仍有效，操作已暂停。等待用户回到 VicoFun 后用 pairing 确认状态，不要重连或自动重放写操作。";
     }
     private void handle(String op,JSONObject body,LocalBridge.Reply reply){
         if(active!=this||!reply.active()){reply.error("会话已撤销");return;}
@@ -67,6 +68,7 @@ final class McpSession {
         if(op.equals("lifecycle")){
             reply.json(obj("state",!front?"background":!read?"awaiting_consent":execute?"ready":"read_only",
                 "connected",true,"canRead",read,"canExecute",execute,
+                "projectChanged",execute&&owner.needsState(),
                 "next",!front?"wait_for_foreground":!read?"confirm_read":execute?"continue":"request_execution_if_needed"));
         }else if(op.equals("catalog"))reply.json(StudioActions.catalog(true));
         else if(!front)reply.error(waitMessage());

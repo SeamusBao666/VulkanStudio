@@ -45,7 +45,7 @@ public final class RunDirectory extends DocumentsProvider {
         MatrixCursor cursor=new MatrixCursor(projection==null?ROOTS:projection);
         Scope s=scope;
         if(s!=null)cursor.newRow().add(Root.COLUMN_ROOT_ID,s.id).add(Root.COLUMN_DOCUMENT_ID,s.id)
-            .add(Root.COLUMN_TITLE,"Vulkan Studio").add(Root.COLUMN_SUMMARY,s.label)
+            .add(Root.COLUMN_TITLE,getContext().getString(R.string.app_name)).add(Root.COLUMN_SUMMARY,s.label)
             .add(Root.COLUMN_MIME_TYPES,"*/*").add(Root.COLUMN_ICON,R.drawable.ic_studio)
             .add(Root.COLUMN_FLAGS,Root.FLAG_LOCAL_ONLY|Root.FLAG_SUPPORTS_IS_CHILD);
         return cursor;

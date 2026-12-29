@@ -10,7 +10,7 @@ void tone() {
         uint16_t stride, bits; char data[4]; uint32_t size;
     } header{{'R','I','F','F'},36+rate*2,{'W','A','V','E'},{'f','m','t',' '},
         16,1,1,rate,rate*2,2,16,{'d','a','t','a'},rate*2};
-    static_assert(sizeof(header)==44); // Both Studio ABIs are little-endian.
+    static_assert(sizeof(header)==44); // Both VicoFun ABIs are little-endian.
     std::ofstream out;
     out.exceptions(std::ios::failbit | std::ios::badbit);
     out.open(files::output("tone.wav"), std::ios::binary);

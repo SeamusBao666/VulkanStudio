@@ -101,32 +101,23 @@ final class OperatorPanel {
         return a.getString(R.string.agent_local_help)+"\n"+sharing(a)+selected;
     }
     static final int WARNING=R.string.ui_only_authorize_trusted_tasks_graphics_and;
-    static CheckBox library(StudioActivity a,LinearLayout panel){
-        var library=new CheckBox(a);library.setText(a.getString(R.string.ui_allow_saved_projects_and_tag_management));library.setTextColor(INK);
-        library.setFilterTouchesWhenObscured(true);panel.addView(library);return library;
-    }
-    void authorize(boolean remote,String prompt,Approval mode,Approval.Scope disclosure,Consumer<StudioOperator.Grant> start){
+    void authorize(Approval mode,Consumer<StudioOperator.Grant> start){
         a.hideKeyboard();
         var panel=ui.box(true,0);ui.pad(panel,22,8,22,8);
         a.controls.protect(panel);
-        String data=remote?a.getString(R.string.ui_a_paired_client_can_issue_repeated):
-            mode==Approval.AUTO?automatic(a,disclosure):sharing(a);
-        if(remote)data+=a.getString(R.string.ui_task_limits_caption)+new AgentLimits(a).summary(remote)+"。";
-        var intro=ui.label((prompt.isBlank()?"":StudioActions.clip(prompt,160)+"\n\n")+data+
-            (!remote?a.getString(R.string.ui_agent_access_scope)+"\n"+a.getString(R.string.agent_web_help):"")+
-            "\n\n"+scope(a,mode)+
-            (remote?a.getString(R.string.ui_leaving_the_app_revokes_execution_but):a.getString(R.string.ui_edit_or_add_requests_at_any)),14,INK,false);
+        var intro=ui.label(a.getString(R.string.ui_a_paired_client_can_issue_repeated)+
+            "\n\n"+
+            scope(a,mode)+a.getString(R.string.ui_leaving_the_app_revokes_execution_but),14,INK,false);
         intro.setSingleLine(false);intro.setEllipsize(null);panel.addView(intro);
         var warning=ui.label(a.getString(WARNING)+"\n"+a.getString(R.string.permission_scope),13,0xffffbb94,false);
         warning.setSingleLine(false);warning.setEllipsize(null);
         ui.pad(warning,0,12,0,8);panel.addView(warning);
-        var library=library(a,panel);
         var scroll=new ScrollView(a);scroll.addView(panel);
-        dialog=StudioUi.privateDialog(new AlertDialog.Builder(a).setTitle(remote?a.getString(R.string.ui_external_control_confirmation):a.getString(R.string.ui_run_in)+a.current().name+a.getString(R.string.ui_run_suffix))
+        dialog=StudioUi.privateDialog(new AlertDialog.Builder(a).setTitle(R.string.ui_external_control_confirmation)
             .setView(scroll).setNegativeButton(a.getString(R.string.ui_cancel),null)
             .setPositiveButton(a.getString(R.string.ui_allow_execution),(d,i)->{
                 if(dialog==d&&!a.controls.clicking()&&a.foreground()&&a.approvalMode()==mode)
-                    start.accept(new StudioOperator.Grant(library.isChecked(),mode==Approval.MANUAL));
+                    start.accept(StudioOperator.sendGrant(mode));
             }));
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
@@ -135,7 +126,7 @@ final class OperatorPanel {
         destination=target;
         Intent intent=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_PROMPT,a.getString(R.string.ui_describe_a_task_for_vulkan_studio))
+            .putExtra(RecognizerIntent.EXTRA_PROMPT,a.getString(R.string.ui_describe_task))
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,1);
         try{a.startActivityForResult(intent,StudioOperator.SPEECH);}
         catch(RuntimeException e){destination=null;a.hint(a.getString(R.string.ui_no_speech_recognition_service_try_keyboard));}

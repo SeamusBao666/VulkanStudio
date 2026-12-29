@@ -10,13 +10,13 @@
 
 | 入口 | 适配与权限 |
 |---|---|
-| 内置 Agent | `StudioOperator.Session` 持有授权与预算。`TaskActions` 通过 `ToolMenu` 将本任务允许的动作投影成常用工具和分类工具，再交给 `AgentDriver`。Koog 直接调度原生 Tool，经当前会话执行。内部无需开启本机 MCP 服务。 |
-| 手机和桌面 MCP | 外部客户端拥有自己的 Agent。使用现有标准协议、会话鉴权和配对范围。手机从外部动作生成 `ToolMenu`，桌面端转发工具定义。分类调用先核对 `op` 的归属，再进入原动作校验和执行路径。不默认向客户端提供 Studio 的联网读取、搜索、密钥或任意代理。 |
+| 内置 Agent | `StudioOperator.Session` 管理授权与用量统计。`TaskActions` 通过 `ToolMenu` 将本任务允许的动作投影成常用工具和分类工具，再交给 `AgentDriver`。Koog 直接调度原生 Tool，经当前会话执行。内部无需开启本机 MCP 服务。 |
+| 手机和桌面 MCP | 外部客户端拥有自己的 Agent。使用现有标准协议、会话鉴权和配对范围。手机从外部动作生成 `ToolMenu`，桌面端转发工具定义。分类调用先核对 `op` 的归属，再进入原动作校验和执行路径。不默认向客户端提供 VicoFun 的联网读取、搜索、密钥或任意代理。 |
 | Android App Functions | `StudioFunctions` 独立处理平台发现、调用者权限、输入输出和撤权。按业务接口复用校验，不借用 Agent 或已配对 MCP 的授权。 |
 | 对话 | 只传用户选择的上下文和附件。`AgentDriver.chat` 只接收 Transport，没有 Actions。回复中的工程改动由用户预览、应用或丢弃。 |
 | 手动分享导入 | 按用户选择生成快照，经 `AiPackage` 和工程导入校验，本人确认后落地。无隐式模型请求、联网或执行。 |
 
-审批、批准模式、账号选择、系统确认均限本人操作。不得从工具参数、UI 点击、文件、提示词、网页、附件、模型输出或间接配置取得授权。任务预算和操作权限相互独立。任何渠道都不能通过组合低权限操作获得更高权限。
+审批、批准模式、账号选择、系统确认均限本人操作。不得从工具参数、UI 点击、文件、提示词、网页、附件、模型输出或间接配置取得授权。任务用量只做统计，不设任务上限，也不授予操作权限。任何渠道都不能通过组合低权限操作获得更高权限。
 
 [Git](GIT.md) 也遵循这一边界。Agent、MCP 与 App Functions 按各自授权调用 `GitActions`。面板、工程命令行和工具共用 `GitStore`。工作线程准备快照，前台核对授权、工程版本与 HEAD 后才应用。`open_git` 将身份、凭据和同步交还本人。工程分享和第三方源码库导入不携带 Git 仓库。
 
@@ -25,8 +25,8 @@ Git 历史、差异和应用截图进入任务后，`GitActions.observe` 消费�
 ## Koog 的职责
 
 - 生产代码只在 `:studio-agent` 引用 Koog。应用通过小型 Java 接口 `AgentDriver` 和唯一的 ServiceLoader 实现交互。模型只规划业务工具调用，工具只取得当前操作所需输入。Activity、账号密钥、可写目录和审批开关不进入驱动。
-- 优先使用上游供应商客户端、[参数](https://docs.koog.ai/llm-parameters/)、[能力](https://docs.koog.ai/model-capabilities/)、[标准附件](https://docs.koog.ai/prompts/prompt-creation/multimodal-content/)、工具注册、事件和会话节点。规划、工具循环、状态、历史压缩、并行调度交给 Koog。Studio 只声明可并行的只读操作、实施互斥、验证工具 ID、接收用户补充并在业务边界复核。
-- 实际账号、固定端点、可承受费用、模型目录、传输中断、用量、界面和 OS 资源归 Studio。模型支持一种输入不代表当前端点和认证也支持。未知能力按不可用处理，提供文本或本地预览并说明缺失。禁止静默切换账号、上传原件、重复搜索或改走付费接口。
+- 优先使用上游供应商客户端、[参数](https://docs.koog.ai/llm-parameters/)、[能力](https://docs.koog.ai/model-capabilities/)、[标准附件](https://docs.koog.ai/prompts/prompt-creation/multimodal-content/)、工具注册、事件和会话节点。规划、工具循环、状态、历史压缩、并行调度交给 Koog。VicoFun 只声明可并行的只读操作、实施互斥、验证工具 ID、接收用户补充并在业务边界复核。
+- 实际账号、固定端点、可承受费用、模型目录、传输中断、用量、界面和 OS 资源归 VicoFun。模型支持一种输入不代表当前端点和认证也支持。未知能力按不可用处理，提供文本或本地预览并说明缺失。禁止静默切换账号、上传原件、重复搜索或改走付费接口。
 - 上游有缺口时保留有针对性的协议转换。写下重现场景、测试和可移除条件。不 fork Koog、不维护第二套规划器、历史管理器、工具循环或通用 Harness。
 
 ## 网络读取和设备控制

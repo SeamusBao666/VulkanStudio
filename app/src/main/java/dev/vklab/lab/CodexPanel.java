@@ -79,6 +79,7 @@ final class CodexPanel {
     }
     private void clearAccountAccess(){
         automaticScope=null;
+        a.operator.browser.pages.forgetContinuation();
         a.skills.clear();
         if(android.os.Build.VERSION.SDK_INT>=36)StudioFunctions.revoke();
     }
@@ -247,11 +248,8 @@ final class CodexPanel {
             screenshot!=null&&!screenshot.selected().isEmpty(),a.skills.names(ProjectSkills.Use.ATTACH),
             a.skills.names(ProjectSkills.Use.AUTO));
     }
-    boolean direct(Approval.Scope scope,boolean review){
-        return policyMode.direct(automaticScope,scope,review);
-    }
     void confirmed(Approval.Scope scope){
-        if(policyMode==Approval.AUTO&&!direct(scope,false))automaticScope=scope;
+        if(policyMode==Approval.AUTO&&!policyMode.covers(automaticScope,scope))automaticScope=scope;
     }
     boolean manualApproval(){return policyMode==Approval.MANUAL;}
     Approval approvalMode(){return policyMode;}
@@ -268,6 +266,7 @@ final class CodexPanel {
             automaticScope=mode==Approval.AUTO?scope:null;
             if(mode==policyMode)return;
             policyMode=mode;
+            a.operator.browser.pages.forgetContinuation();
             a.controls.clear();
             if(android.os.Build.VERSION.SDK_INT>=36)StudioFunctions.revoke();
             a.operator.interrupt(a.getString(R.string.ui_approval_mode_changed_authorize_execution_again));
@@ -396,7 +395,6 @@ final class CodexPanel {
                     updateShortcuts();
                 });
             });
-            // A long press exposes only this provider's budget. Account and key UI stay protected.
             modelPicker=ui.action("",INK,"",v->models());
             modelPicker.setEllipsize(android.text.TextUtils.TruncateAt.END);
             for(TextView item:List.of(modePicker,modelPicker)){
@@ -584,8 +582,7 @@ final class CodexPanel {
         String agent="Agent";
         modePicker.setText(previewOnly?a.getString(R.string.ui_chat):agent+" ▾");
         modePicker.setContentDescription(previewOnly?a.getString(R.string.ui_chat_mode):agent);
-        // Mode changes remain locked during a task, but its limits shortcut remains available.
-        modePicker.setEnabled(!busy()||a.operator.chatting());
+        modePicker.setEnabled(!locked);
         modePicker.setAlpha(locked?.65f:1);
         account.setEnabled(!locked);account.setAlpha(locked?.65f:1);
         // The result viewer has no active request composer or cancellation control.
@@ -789,11 +786,6 @@ final class CodexPanel {
         send=button(a.getString(R.string.ui_send),true,this::primaryAction);
         a.controls.protect(send);
         send.setFilterTouchesWhenObscured(true);
-        send.setOnLongClickListener(v->{
-            if(v!=send||send.getTag()!=Action.SEND||primary()!=Action.SEND||previewOnly)return false;
-            submit(true);
-            return true;
-        });
         voice=icon(a.getString(R.string.ui_voice),"mic",INK,v->a.operator.dictate(input));
         footer.addView(voice,footer.indexOfChild(send),ui.params(42,44));
         attach=icon(a.getString(R.string.ui_add_attachment),"plus",INK,v->attachments());
@@ -1368,8 +1360,7 @@ final class CodexPanel {
             if(sharing==sheet)sharing=null;
         });
     }
-    private void submit(){submit(false);}
-    private void submit(boolean review){
+    private void submit(){
         if(a.controls.clicking()||!a.foreground())return;
         if(external){
             var selection=externalSelection();
@@ -1388,7 +1379,7 @@ final class CodexPanel {
         if(assistant.connected()){message(a.getString(R.string.ui_disconnect_external_ai_first),RED);return;}
         if(!a.skillPanel.mentionsReady(prompt,ProjectSkills.Use.ATTACH,this::attachmentsChanged))return;
         if(previewOnly){submitPreview(prompt);return;}
-        a.operator.request(prompt,provider(),selection,screenshot.selected(),code.isChecked(),log.isChecked(),review,()->{
+        a.operator.request(prompt,provider(),selection,screenshot.selected(),code.isChecked(),log.isChecked(),()->{
             input.setText("");code.setChecked(false);log.setChecked(false);screenshot.clear();
         });
     }
@@ -1406,7 +1397,7 @@ final class CodexPanel {
                 screenshot.clear();
             }
         };
-        if(images.isEmpty()||a.operator.selectedImagesAllowed()||direct(scope,false)){add.run();return;}
+        if(images.isEmpty()||a.operator.selectedImagesAllowed()||policyMode.covers(automaticScope,scope)){add.run();return;}
         if(!a.operator.canSee()){a.hint(a.getString(R.string.ai_images_no_vision));return;}
         // The task was authorized without personal images. Allow this expansion
         // only for this session, never silently change the saved approval scope.
@@ -1562,6 +1553,7 @@ final class CodexPanel {
             return;
         }
         a.operator.forgetPreview();
+        a.operator.browser.pages.forgetContinuation();
         history.select(a.current().key(),id);
         if(!id.isEmpty())history.enabled(true);
         draft=null;
@@ -1652,6 +1644,7 @@ final class CodexPanel {
         },ok->{
             if(reset){
                 a.operator.forgetPreview();
+                a.operator.browser.pages.forgetContinuation();
                 draft=null;
                 lastSummary=lastModel="";
                 compose(false,false);

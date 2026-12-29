@@ -1,6 +1,6 @@
 # Third-party notices
 
-Vulkan Studio's own code is covered by [LICENSE](LICENSE). This project also uses or redistributes third-party components under their own terms. The exact notices are kept in [licenses/](licenses); this file is a convenient index, not a replacement for those notices.
+VicoFun's own code is covered by [LICENSE](LICENSE). This project also uses or redistributes third-party components under their own terms. The exact notices are kept in [licenses/](licenses); this file is a convenient index, not a replacement for those notices.
 
 | Component | Usage | License / notice |
 | --- | --- | --- |

@@ -11,6 +11,7 @@ class WebPanel {
     boolean continuing(String receiver){return false;}
     boolean sameAddress(String url,String layout){return false;}
     void remember(String receiver){}
+    void forgetContinuation(){}
     boolean demo(String prompt){return false;}
     boolean requested(String prompt){return false;}
     boolean currentRequest(String prompt){return false;}

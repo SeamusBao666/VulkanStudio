@@ -1,4 +1,4 @@
-"""Exercise Studio through the API 36 emulator's UI and a separate file-sharing app."""
+"""Verify a VicoFun APK or exercise the API 36 emulator with a separate file-sharing app."""
 import base64
 import hashlib
 import io
@@ -11,9 +11,14 @@ import xml.etree.ElementTree as ET
 from zipfile import ZIP_STORED, ZipFile
 from PIL import Image
 
+if __package__:
+    from .verify_play import check_abis, check_branding, check_listing
+else:
+    from verify_play import check_abis, check_branding, check_listing
+
 root = Path(__file__).resolve().parents[1]
 version = re.search(r"versionName\s+'([\d.]+)-preview'", (root/'app/build.gradle').read_text(encoding='utf8'))
-dest = root / 'dist' / ('VulkanStudio-' + version.group(1) if version else 'VulkanStudio')
+dest = root / 'dist' / ('VicoFun-' + version.group(1) if version else 'VicoFun')
 qa = dest / 'qa'
 lab = 'dev.vklab.lab'
 helper = 'dev.vklab.sharetest'
@@ -129,7 +134,13 @@ def package_check(apk):
 if __name__ == '__main__':
     task = sys.argv[1]
     if task == 'apk':
-        package_check(Path(sys.argv[2]))
+        apk = Path(sys.argv[2])
+        # package_check is also used by verify_agent_preview with a separate package identity.
+        check_branding(apk)
+        with ZipFile(apk) as archive:
+            check_listing(archive)
+            check_abis(archive)
+        package_check(apk)
         sys.exit()
     verify()
     qa.mkdir(exist_ok=True, parents=True)

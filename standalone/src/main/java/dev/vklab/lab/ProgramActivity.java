@@ -46,6 +46,7 @@ public final class ProgramActivity extends Activity implements ServiceConnection
 
     @Override protected void onCreate(Bundle state){
         super.onCreate(state);
+        RunFiles.recoverCache(this);
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::back);
         root=new FrameLayout(this);

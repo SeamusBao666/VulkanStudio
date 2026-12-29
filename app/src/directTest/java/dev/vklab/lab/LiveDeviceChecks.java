@@ -107,7 +107,7 @@ final class LiveDeviceChecks implements ProviderChecks.Reply {
                     var task=a.operator.new ProviderTask(observer->new ProviderChecks(script,observer),
                         ModelProvider.Selection.AUTO,AgentDriver.open());
                     if(!a.operator.beginTask("本机合成模型测试 · 查看计数器 00，点击一次，核对 01。",
-                        new StudioOperator.Grant(false,true),task,List.of(),device))task.close();
+                        new StudioOperator.Grant(true),task,List.of(),device))task.close();
                 });
             });
         }

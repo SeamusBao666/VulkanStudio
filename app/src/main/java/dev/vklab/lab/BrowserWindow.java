@@ -19,7 +19,7 @@ final class BrowserWindow implements AutoCloseable {
     static final String DEMO="https://studio.invalid/demo";
     static final String PAGE="""
         <!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
-        <title>Studio Web Lab</title>
+        <title>VicoFun Web Lab</title>
         <style>*{box-sizing:border-box}body{background:#102037;color:white;margin:0;font:22px sans-serif}
         main{padding:32px}b{color:#62ebce;font-size:18px;letter-spacing:2px}h1{font-size:32px;margin:20px 0}
         input,button,a{font:24px sans-serif;position:absolute;left:32px;top:148px;height:64px;width:420px;
@@ -27,7 +27,7 @@ final class BrowserWindow implements AutoCloseable {
         button{left:468px;width:210px;background:#62ebce}output{position:absolute;left:32px;top:242px}
         a{top:334px;background:#28476b;color:white;text-decoration:none;width:646px}
         footer{margin-top:510px;background:#164b50;padding:40px;height:520px}</style>
-        <main><b>VULKAN STUDIO  /  WEB LAB</b><h1>网页自测 · Browser demo</h1>
+        <main><b>VicoFun  /  WEB LAB</b><h1>网页自测 · Browser demo</h1>
         <input autocomplete=off placeholder="输入公开文字 / Type here" id=q>
         <button id=go>计数 +1</button><output id=result>00</output>
         <a href="/next">打开第二页 · Next page →</a></main>

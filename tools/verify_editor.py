@@ -33,4 +33,4 @@ def check_editor(archive: ZipFile, prefix: str = ""):
             raise ValueError(f"Retired driver or probe in {name}")
         missing = {t for t in missing if descriptor(t) not in dex}
     if missing:
-        raise ValueError("Missing Studio components: " + ", ".join(sorted(missing)))
+        raise ValueError("Missing VicoFun components: " + ", ".join(sorted(missing)))

@@ -11,4 +11,4 @@ Review suggested changes in chat before applying them. An Agent you authorize ca
 
 Requires Android 14 or later. Graphics projects can access app files, the network and previously granted device permissions. Review imported and AI-generated code before running it.
 
-Vulkan is a registered trademark of The Khronos Group Inc. Vulkan Studio is an independent development tool.
+Vulkan is a registered trademark of The Khronos Group Inc. VicoFun is an independent development tool.

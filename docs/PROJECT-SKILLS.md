@@ -1,4 +1,4 @@
-# Vulkan Studio 工程 Skill
+# VicoFun 工程 Skill
 
 把一套可复用的工作步骤写进工程。只需一个 UTF-8 `SKILL.md`，顶部两条 `---` 之间是 YAML 元数据，下面是 Markdown 正文。没有单独的注册文件。保存、编辑、检查格式、个人库和本地编译均可离线使用。请求在线模型仍需网络和可用的账号。
 
@@ -12,7 +12,7 @@
 ```markdown
 ---
 name: check-build
-description: 当用户要求分析 Vulkan Studio 工程编译失败或核对修复结果时，查找首个有效诊断并给出最小修复建议。
+description: 当用户要求分析 VicoFun 工程编译失败或核对修复结果时，查找首个有效诊断并给出最小修复建议。
 ---
 
 # 核对编译结果
@@ -37,8 +37,8 @@ docs/notes.md                          （可选普通文档）
 
 - 文件树「＋」可新建 Markdown 文档、Skill 或导入文件。普通 `.md`、根目录 `AGENTS.md` 和放在其他位置的 `SKILL.md` 都作为可选文档，保留原文。只有规定位置、大小写准确且校验成功的入口可作为 Skill 选用。嵌套工程、上级目录和个人库不会自动参与匹配。
 - `name` 必须与所在目录名一致。使用 1 至 64 位小写英文字母、数字、连字符。连字符不能连写或放在开头和结尾。`description` 须非空，最多 1024 个 Unicode 码点，建议同时写明用途和使用条件。正文不能为空。
-- 参考 [Agent Skills 格式规范](https://agentskills.io/specification) 和 [Codex 技能目录](https://developers.openai.com/codex/skills/)。Studio 使用其中的文本子集。YAML 头须在前 8192 个 UTF-16 代码单元内结束，可有可选标量和一层 `metadata` 键值。拒绝重复键、标签、锚点、别名和序列。`allowed-tools` 等声明不改变权限。外部客户端能否自动发现、匹配和使用 `$` 取决于各自实现。
-- Skill 内的 `references/` 可放 `.md`、`.txt`、`.json`、`.yaml`、`.yml`。其他目录可放工程支持的图片、音频、模型及源码示例。整个 `.agents/` 和普通 Markdown 都不作为编译输入或运行资源。Studio 不提供 Skill 脚本执行器，不接收 `.sh`、`.py` 等脚本，不会按文档链接去读取手机路径、网址或安装依赖。
+- 参考 [Agent Skills 格式规范](https://agentskills.io/specification) 和 [Codex 技能目录](https://developers.openai.com/codex/skills/)。VicoFun 使用其中的文本子集。YAML 头须在前 8192 个 UTF-16 代码单元内结束，可有可选标量和一层 `metadata` 键值。拒绝重复键、标签、锚点、别名和序列。`allowed-tools` 等声明不改变权限。外部客户端能否自动发现、匹配和使用 `$` 取决于各自实现。
+- Skill 内的 `references/` 可放 `.md`、`.txt`、`.json`、`.yaml`、`.yml`。其他目录可放工程支持的图片、音频、模型及源码示例。整个 `.agents/` 和普通 Markdown 都不作为编译输入或运行资源。VicoFun 不提供 Skill 脚本执行器，不接收 `.sh`、`.py` 等脚本，不会按文档链接去读取手机路径、网址或安装依赖。
 
 ## 哪些内容会被发送
 
@@ -61,5 +61,5 @@ MCP 客户端使用 `inspect` 的 `skills`、`skill` 主题，AppFunctions 客�
 
 - 在「工程 → Skills」点某项，可编辑、复制、改名、删除、导出 ZIP 或保存个人库副本。改名同步更新 YAML。个人库只在应用私有目录保存副本，复制到另一个工程后各自编辑，互不自动更新。
 - 单文件导入按 `name` 归档。单个 Skill 的 ZIP 可直接放 `SKILL.md` 和资料，也可在最外层放一个同名目录。导入前核对新增、变化和将被移除的文件。同名时可取消、另存或明确替换整个目录。单个 Skill ZIP 导入压缩数据最多 20 MiB，解压合计最多 16 MiB。单独的 `SKILL.md` 导入上限 16 MiB。
-- 工程仍用 `vkstudio` 第 1 版格式。源码和文档共用 UTF-8 文本预算，文件和目录的数量预算也随设备调整。查看「关于 Vulkan Studio」或查询 `state.projectLimits`。单独导入 Skill 的大小限制保持不变。相对路径用 `/`，最长 200，每段最长 64，目录最多 32 层。拒绝绝对路径、连续两点和路径穿越。仅工程根下的 `.agents/skills/` 可用这个隐藏目录。大资源用工程 ZIP 交付。
+- 工程仍用 `vkstudio` 第 1 版格式。源码和文档共用 UTF-8 文本预算，文件和目录的数量预算也随设备调整。查看「关于 VicoFun」或查询 `state.projectLimits`。单独导入 Skill 的大小限制保持不变。相对路径用 `/`，最长 200，每段最长 64，目录最多 32 层。拒绝绝对路径、连续两点和路径穿越。仅工程根下的 `.agents/skills/` 可用这个隐藏目录。大资源用工程 ZIP 交付。
 - 完整工程 `.zip`、`.json`、`.vkstudio` 可导回原有文件。AI 创作包只适合交换已选择的内容。将 AI 回复导回原工程时，可在提示中选择「保留缺失文件」。收到独立工程时选「原样导入」，避免把本地文档混入新工程。修改片段仍按原工程版本核对，提交前检查文件差异。

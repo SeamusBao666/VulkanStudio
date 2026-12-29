@@ -5,6 +5,7 @@ import android.os.*;
 import android.view.*;
 import android.widget.EditText;
 import android.widget.TextView;
+import java.nio.file.Files;
 import java.util.*;
 import static dev.vklab.lab.StudioAiChecks.check;
 
@@ -212,6 +213,74 @@ final class LibraryChecks {
         }finally{
             test.runOnMainSync(()->a.loadDraft(old[0]));
         }
+    }
+    void renameRecovery()throws Exception{
+        var task=new java.util.concurrent.FutureTask<Void>(()->{
+            var current=a.current().copy();
+            var journal=a.getSharedPreferences("project-rename",0);
+            String suffix=UUID.randomUUID().toString().substring(0,12);
+            var old=new Project("Old"+suffix,"cpp",Map.of(Project.ENTRY,"int main(){}"));
+            var next=old.renamed("New"+suffix);
+            var draft=next.copy();
+            draft.files.put(Project.ENTRY,"int main(){return 42;}");
+            var git=GitStore.directory(a,next.key()).toPath();
+            var previousGit=GitStore.directory(a,old.key()).toPath();
+            var files=RunFiles.base(a,next);
+            var previousFiles=RunFiles.base(a,old);
+            var blocked=a.getFileStreamPath("rename-base.tmp").toPath();
+            check(journal.getAll().isEmpty(),"pending rename");
+            for(var path:List.of(git,previousGit,files,previousFiles,blocked,a.getFileStreamPath("rename-work.tmp").toPath(),
+                    a.getFileStreamPath(old.key()).toPath(),a.getFileStreamPath(next.key()).toPath()))
+                check(Files.notExists(path,java.nio.file.LinkOption.NOFOLLOW_LINKS),"rename fixture collision");
+            try{
+                // Model an interruption after work.json moved but before the old save retired.
+                old.store(a,old.key());
+                draft.store(a,next.key(),"work.json");
+                Files.createDirectories(git);
+                Files.createDirectories(files);
+                Files.write(files.resolve("result"),"42".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                check(journal.edit().putString("old",old.name).putString("new",next.name)
+                    .putBoolean("active",true).putBoolean("saved",true).commit(),"rename fixture");
+                StudioAiChecks.invalid("mismatched save",()->ProjectRename.recover(a));
+                check(Files.exists(git)&&Files.exists(files)&&Project.load(a,"work.json").name.equals(next.name),
+                    "conflicting manifest changed project data");
+                next.store(a,next.key());
+                Files.createDirectories(previousFiles);
+                StudioAiChecks.invalid("occupied runtime",()->ProjectRename.recover(a));
+                check(Files.exists(git)&&Files.exists(files)&&journal.contains("old"),"partial directory rollback");
+                Files.delete(previousFiles);
+                ProjectRename.recover(a);
+                var restored=Project.load(a,"work.json");
+                check(restored.name.equals(old.name)&&restored.sameContents(draft)&&Project.load(a,old.key()).sameContents(old)
+                    &&!a.getFileStreamPath(next.key()).exists()&&Files.exists(previousGit)
+                    &&new String(Files.readAllBytes(previousFiles.resolve("result")),java.nio.charset.StandardCharsets.UTF_8).equals("42"),"rename rollback");
+
+                // For an unsaved project the draft is the commit point. Force a
+                // post-commit cleanup failure, then persist and switch before retry.
+                check(a.deleteFile(old.key()),"remove test save");
+                a.loadDraft(restored);
+                Files.createDirectory(blocked);
+                Files.createFile(blocked.resolve("hold"));
+                check(a.renameProject(old.name,next.name,false)&&a.projectName().equals(next.name),"rebind after commit");
+                a.persist();
+                check(Project.load(a,"work.json").name.equals(next.name)&&journal.contains("old"),"stale autosave");
+                Files.delete(blocked.resolve("hold"));
+                a.loadDraft(current);a.persist();
+                ProjectRename.recover(a);
+                check(!journal.contains("old")&&Project.load(a,"work.json").name.equals(current.name)
+                    &&Files.exists(git)&&new String(Files.readAllBytes(files.resolve("result")),java.nio.charset.StandardCharsets.UTF_8).equals("42"),"committed retry");
+            }finally{
+                a.loadDraft(current);a.persist();
+                journal.edit().clear().commit();
+                a.deleteFile(old.key());a.deleteFile(next.key());
+                for(var path:List.of(blocked.resolve("hold"),blocked,files.resolve("result"),
+                        previousFiles.resolve("result"),files,previousFiles,git,previousGit))Files.deleteIfExists(path);
+            }
+            return null;
+        });
+        test.runOnMainSync(task);
+        task.get();
+        runtime.report("rename conflict, rollback, committed draft and deferred cleanup OK");
     }
     void run()throws Exception{
         var original=a.getSystemService(LocaleManager.class).getApplicationLocales();

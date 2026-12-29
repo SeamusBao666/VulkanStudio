@@ -196,7 +196,7 @@ final class ReviewChecks {
         test.runOnMainSync(()->{
             var task=a.operator.new ProviderTask(observer->new ProviderChecks(reply,observer),
                 ModelProvider.Selection.AUTO,AgentDriver.open());
-            check(a.operator.beginTask("compare two test colors",new StudioOperator.Grant(false,true),task,refs),"multi-image task");
+            check(a.operator.beginTask("compare two test colors",new StudioOperator.Grant(true),task,refs),"multi-image task");
         });
         test.awaitUi(()->!a.operator.active(),"image response");
         check(reply.count==1&&received.equals(colors),"missing, reordered or changed image");
@@ -239,7 +239,7 @@ final class ReviewChecks {
         var script=new Script();
         test.runOnMainSync(()->{
             a.loadDraft(draft);
-            ProviderChecks.begin(a,"初始化并仅提交 main.cpp",new StudioOperator.Grant(false,false),script,null);
+            ProviderChecks.begin(a,"初始化并仅提交 main.cpp",new StudioOperator.Grant(false),script,null);
         });
         test.awaitUi(()->!a.operator.active(),"Koog task");
         check(script.step==7,"Koog stopped before result "+script.step);
@@ -342,7 +342,7 @@ final class ReviewChecks {
         check(a.approvalMode()==Approval.MANUAL,"user policy unchanged");
         test.runOnMainSync(()->{
             a.loadDraft(next);
-            ProviderChecks.begin(a,"Review retry marker",new StudioOperator.Grant(false,false),
+            ProviderChecks.begin(a,"Review retry marker",new StudioOperator.Grant(false),
                 (packet,image)->{throw new IOException("fixture offline");},null);
         });
         test.awaitUi(()->!a.operator.active(),"initial failure");
@@ -358,7 +358,7 @@ final class ReviewChecks {
                 throw new AssertionError("no third request after cancel");
             }
         };
-        test.runOnMainSync(()->ProviderChecks.begin(a,"read history then run",new StudioOperator.Grant(false,false),script,null));
+        test.runOnMainSync(()->ProviderChecks.begin(a,"read history then run",new StudioOperator.Grant(false),script,null));
         test.awaitUi(()->!a.hasWindowFocus()||!a.operator.active(),"risk confirmation");
         var task=StudioAiChecks.field(a.operator,"current");
         var confirm=(android.app.AlertDialog)StudioAiChecks.field(task,"confirmation");

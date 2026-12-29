@@ -10,7 +10,6 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
-import static dev.vklab.lab.AgentLimits.Option.*;
 import static dev.vklab.lab.Protocol.obj;
 import static dev.vklab.lab.StudioActions.clip;
 
@@ -36,11 +35,35 @@ final class StudioOperator {
     TaskChanges preview(){return previewProject!=null&&previewProject.equals(a.projectName())?preview:emptyPreview;}
     void forgetPreview(){previewProject=null;preview=emptyPreview;}
     void manualEdit(String path){if(!preserveEditor())preview().manual(List.of(path));}
-    record Grant(boolean library,boolean manual){}
-    static Grant sendGrant(Approval approval,boolean review){
-        return !review?new Grant(true,approval==Approval.MANUAL):null;
-    }
+    // Project management is global for an authorized execution task. Read-only
+    // clients and Chat previews never acquire this grant.
+    record Grant(boolean manual){}
+    static Grant sendGrant(Approval approval){return new Grant(approval==Approval.MANUAL);}
+    static final String CHECK_PROJECT="工程已手动切换。旧指令已失效，请先调用 state 核对新工程，不要重放旧操作。";
     record Snapshot(Project project,String tab,String input,int fps){}
+    // One return point per execution task. The ordinary before.json recovery
+    // slot holds the project bytes. Editor context stays local to this task.
+    private record Visit(ProjectVisit point,Snapshot before,TaskChanges changes,
+                         boolean changed,boolean created,boolean incoming,List<SourceLibrary> sources){}
+    String returnProject(){
+        return current==null||current.visit==null?null:current.visit.point().saved().name;
+    }
+    boolean keepTaskBackup(){return current!=null&&current.visit!=null;}
+    boolean canVisit(String name){
+        return active()&&!name.isBlank()&&!name.equals(a.projectName())&&
+            (keepTaskBackup()?!a.atRisk():a.getFileStreamPath(a.current().key()).isFile()&&a.savedSnapshot()!=null);
+    }
+    Project taskDraft(Project saved)throws IOException{
+        var task=current;
+        if(task==null||!task.applying)return saved;
+        var next=ProjectVisit.prepare(a,saved,task.visit==null?null:task.visit.point(),task.actions.edits);
+        // Only commit the return point once load() actually starts. The normal
+        // backup and validation still run first and may fail.
+        if(task.visit==null&&next.suspended()!=null)
+            task.departure=new Visit(next.suspended(),task.before,task.changes,task.actions.changed,
+                task.createdProject,task.inheritedSource,List.copyOf(task.importedSources));
+        return next.next();
+    }
     StudioOperator(StudioActivity a,StudioUi ui,Assistant assistant,DeviceRunner runner){
         this.a=a;this.ui=ui;this.assistant=assistant;this.runner=runner;
         devices=new DeviceAccess(a);
@@ -73,24 +96,20 @@ final class StudioOperator {
     }
     boolean deviceTools(){return false;}
     List<String> deviceSlots(){return null;}
-    boolean owns(TaskBudget budget){return current!=null&&current.budget==budget&&current.valid();}
-    boolean canRun(){return active()&&a.foreground()&&current.budget.canRun();}
-    JSONObject taskBudget(){return current==null?null:current.budget.state();}
+    boolean owns(TaskUsage usage){return current!=null&&current.usage==usage&&current.valid();}
+    boolean canRun(){return active()&&a.foreground();}
+    JSONObject taskUsage(){return current==null?null:current.usage.state();}
     Object uiRunOwner(){
         if(current!=null)return current;
-        return android.os.Build.VERSION.SDK_INT>=36?StudioFunctions.budget(a.controls.clickOwner()):null;
+        return android.os.Build.VERSION.SDK_INT>=36?StudioFunctions.usage(a.controls.clickOwner()):null;
     }
     boolean allowUiRun(Object owner){
-        if(owner instanceof TaskBudget budget)return a.acceptsFunction()&&StudioFunctions.valid(budget)&&budget.canRun();
-        return current==owner&&current!=null&&current.valid()&&current.hasRuns();
-    }
-    String runLimitMessage(Object owner){
-        if(owner instanceof TaskBudget budget&&StudioFunctions.valid(budget))return budget.runDenial();
-        return current!=null&&current==owner?current.budget.runDenial():"任务已失效";
+        if(owner instanceof TaskUsage usage)return a.acceptsFunction()&&StudioFunctions.valid(usage);
+        return current==owner&&current!=null&&!current.needsState&&current.valid();
     }
     void startedUiRun(Object owner){
-        if(owner instanceof TaskBudget budget){budget.startedRun();return;}
-        current.budget.startedRun();current.ownRun=runner.runToken();current.progressed=true;
+        if(owner instanceof TaskUsage usage){usage.startedRun();return;}
+        current.usage.startedRun();current.ownRun=runner.runToken();current.progressed=true;
     }
     boolean prepareUiEdit(Project next){
         EditGuard edits=current!=null?current.actions.edits:android.os.Build.VERSION.SDK_INT>=36?
@@ -108,6 +127,22 @@ final class StudioOperator {
     }
     boolean remote(){return active()&&current.modelTask==null;}
     boolean applyingExternal(){return remote()&&current.applying;}
+    boolean needsExternalState(){return remote()&&current.needsState;}
+    void externalWorkspaceChanging(){
+        if(!remote()||current.applying)return;
+        var session=current;
+        session.cancelForReload();
+        if(current!=session)return;
+        if(session.reply!=null||session.worker!=null){
+            interrupt("工程已重新加载，旧操作已中止，请重新授权");return;
+        }
+        session.leaveVisit();
+        session.resetProjectState();
+        session.actions.backed=session.actions.changed=false;
+        session.needsState=true;
+        session.sent=++session.revision;
+        session.progress("工程已切换，等待外部 AI 核对状态");
+    }
     void dictate(EditText target){assistant.codex.speech.stop();panel.dictate(target);}
     void dictated(int code,Intent data){panel.dictated(code,data);}
     boolean chatting(){return active()&&!remote();}
@@ -124,11 +159,17 @@ final class StudioOperator {
         if(current!=null&&current.web!=null)current.web.revoke();
     }
     void beforeProjectLoad(){
+        undo=after=null;
+        if(current!=null&&current.applying&&current.departure!=null){
+            current.visit=current.departure;
+            current.departure=null;
+            current.changes=new TaskChanges();
+        }
         a.libraries.picker.clear();
         if(current!=null)current.actions.git.clear();
         // A workspace command is still the same user message. Keep its public
-        // URLs and search budget, but release all project-bound capabilities.
-        boolean global=chatting()&&current.grant.library();
+        // URLs and search usage, but release all project-bound capabilities.
+        boolean global=chatting();
         if(global&&!current.applying&&current.modelTask.device==null)current.cancelForReload();
         if(global&&current.applying)a.libraries.cancel();else revokeWeb();
         if(global&&browser.open()){
@@ -145,25 +186,28 @@ final class StudioOperator {
             // ends the external diff scope. Never create a diff across workspaces.
             current.changes.clear();
             current.loadedDuringCommand=current.applying;
+            return;
         }
         if(chatting()&&current.applying)current.loadedDuringCommand=true;
         // A name match cannot authorize a pending response against a reloaded workspace.
         if(!active()||current.applying)return;
-        if(global&&chatting()&&current.confirmation==null&&current.worker==null&&current.reply==null&&
+        if(global&&chatting()&&!current.host.pageTask&&current.confirmation==null&&current.worker==null&&current.reply==null&&
             current.question==null&&current.modelTask.device==null){
             current.rebindAfterLoad=true;
             return;
         }
         if(current.host!=null)interrupt("工程已重新加载，请重新开始任务");
-        else if(current.withSkills)interrupt("工程已重新加载，请重新选择 Skill");
     }
     void afterProjectLoad(){
+        if(needsExternalState())current.before=current.capture(a.current().copy());
         if(!chatting()||!current.rebindAfterLoad)return;
         var session=current;
         session.rebindAfterLoad=false;
+        session.leaveVisit();
         session.resetProjectState();
         session.request.replace(""); // The previous target was chosen before this manual switch.
-        session.actions.backed=false;
+        session.actions.backed=session.actions.changed=false;
+        session.needsState=true;
         session.before=session.capture(a.current().copy());
         session.modelTask.scope=session.expected.key();
         session.updates.add("用户手动切换了工程。旧工程指令已失效。先用 state 核对新工程，不要把旧工程的修改用于新工程。");
@@ -196,7 +240,6 @@ final class StudioOperator {
         current.declinedLibrary=false;
         a.libraries.cancel();
         if(current.modelTask.surface()!=null)current.modelTask.surface().invalidate();
-        current.budget.changed();
         current.question=null;
         assistant.codex.supplement(prompt,answer,images);
         current.web.user(prompt);
@@ -233,7 +276,7 @@ final class StudioOperator {
         run.accept(null);
     }
     void request(String prompt,ModelProvider.Factory provider,ModelProvider.Selection choice,List<AiImage> images,
-                 boolean includeCode,boolean includeLog,boolean review,Runnable accepted){
+                 boolean includeCode,boolean includeLog,Runnable accepted){
         if(a.controls.clicking()||!a.foreground()||active()||assistant.busy()||assistant.connected()||AiRequestService.available())return;
         Project base=a.current().copy();
         String tab=a.activePath(),log=includeLog?a.debugText():"";
@@ -244,7 +287,7 @@ final class StudioOperator {
         if(scope==null){a.hint(a.getString(R.string.ui_project_or_access_changed_verify_again));return;}
         var approval=a.approvalMode();
         String recipient=(vendor==null?"ChatGPT":vendor.title)+" · "+(choice.slug().isEmpty()?a.getString(R.string.device_task_auto):choice.slug());
-        Consumer<Grant> start=grant->routeTask(prompt,recipient,device->{
+        routeTask(prompt,recipient,device->{
             if(a.controls.clicking()||!a.foreground()||epoch!=assistant.grantEpoch()||!a.unchanged(base)||
                     approval!=a.approvalMode()||vendor!=ApiVendor.selected||!scope.equals(codex.sendScope())){
                 a.hint(a.getString(R.string.ui_project_or_access_changed_verify_again));return;
@@ -258,20 +301,15 @@ final class StudioOperator {
             // current pages through the checked workspace, never stale prefixes.
             modelTask.tab=includeCode?tab:null;
             modelTask.log=log;
-            if(beginTask(prompt,grant,modelTask,images,device)){
+            if(beginTask(prompt,sendGrant(approval),modelTask,images,device)){
                 codex.confirmed(scope);
                 accepted.run();
             }else modelTask.close();
         });
-        // The Send button scopes this built-in task only. Paired callers use their own
-        // authorization below. Long press still allows a narrower one-off scope.
-        var direct=sendGrant(approval,review);
-        if(direct!=null)start.accept(direct);
-        else panel.authorize(false,prompt,approval,scope,start);
     }
     void requestExternal(){
         int epoch=assistant.grantEpoch();
-        panel.authorize(true,"",a.approvalMode(),null,grant->{
+        panel.authorize(a.approvalMode(),grant->{
             if(epoch==assistant.grantEpoch())startExternal(grant);
         });
     }
@@ -280,7 +318,10 @@ final class StudioOperator {
     }
     void external(String command,LocalBridge.Reply reply){
         if(!remote()){reply.error("请在 MCP 页点「允许外部 AI 操作」");return;}
-        if(!a.projectName().equals(current.expected.name)){reply.error("请先返回原工程");return;}
+        if(!current.needsState&&!a.projectName().equals(current.expected.name)){
+            externalWorkspaceChanging();
+            reply.error(CHECK_PROJECT);return;
+        }
         current.command(command,reply);
     }
     void cancelSdkReads(String reason){
@@ -309,8 +350,6 @@ final class StudioOperator {
         Session session=new Session(prompt,grant,modelTask);
         a.skills.begin();
         current=session;
-        int minutes=session.limits.get(MINUTES);
-        if(minutes>0)main.postDelayed(()->session.finish("已到 "+minutes+" 分钟上限，已保留当前进度",false),session,minutes*60000L);
         if(modelTask==null){session.progress("外部 AI 已连接");assistant.codex.refreshAccess();}
         else{
             assistant.codex.started(prompt,images);
@@ -368,9 +407,8 @@ final class StudioOperator {
         final ModelProvider.Selection selection;
         private final String conversation,origin;
         private JSONArray rows;
-        private final AgentLimits limits=new AgentLimits(a);
         String tab,log="";
-        final TaskBudget budget=new TaskBudget(limits);
+        final TaskUsage counters=new TaskUsage();
         private String scope;
         volatile boolean closed;
         ProviderTask(ModelProvider.Factory factory,ModelProvider.Selection choice,AgentDriver driver){
@@ -423,7 +461,6 @@ final class StudioOperator {
         final String prompt;
         final TaskRequest request;
         final Grant grant;
-        final boolean withSkills;
         final ProviderTask modelTask;
         final DriverHost host;
         final WebResearch web;
@@ -448,15 +485,14 @@ final class StudioOperator {
             if(!automatic()||!a.unchanged(expected))return false;
             String op=c.optString("action");
             return switch(op){
-                case "new","open","sample" -> grant.library(); // load() makes a recovery snapshot
+                case "new","open","sample" -> true; // load() makes a recovery snapshot
                 case "run","build","play" -> requestedBuild(op);
                 case "order","git_add","git_unstage" -> true; // ordering and task-local selection do not publish or execute a tree
-                case "task_limit" -> request.limit(c.optString("target"),c.optInt("value"));
                 case "conversation" -> request.speech(c.optString("target"));
                 case "git_commit" -> currentTarget()&&request.commit();
                 case "terminal_save","overwrite" -> currentTarget()&&request.save();
-                case "rename_project" -> grant.library()&&request.rename(c.optString("name"),c.optString("to"),expected.name.equals(c.optString("name")));
-                case "delete_saved" -> grant.library()&&request.namedRemoval(op,c.optString("name"));
+                case "rename_project" -> request.rename(c.optString("name"),c.optString("to"),expected.name.equals(c.optString("name")));
+                case "delete_saved" -> request.namedRemoval(op,c.optString("name"));
                 case "library_remove" -> request.namedRemoval(op,c.optString("name"));
                 case "browser_window","browser_tabs","browser_bookmarks" -> request.browser(op,c.optString("target"),
                     c.optInt("bookmark",c.optInt("tab")),createdBookmark);
@@ -466,15 +502,13 @@ final class StudioOperator {
         final StudioActions actions;
         Snapshot before;
         int revision,sent,answered;
-        boolean applying,loadedDuringCommand,rebindAfterLoad;
+        boolean applying,loadedDuringCommand,rebindAfterLoad,needsState;
         final List<String> updates=new ArrayList<>();
         final JSONArray dialogue=new JSONArray();
         final long startTime=SystemClock.elapsedRealtime();
         String title="";
         String question;
-        final AgentLimits limits;
-        final TaskBudget budget;
-        boolean hasRuns(){return budget.canRun();}
+        final TaskUsage usage;
         android.app.AlertDialog confirmation;
         boolean quota;
         boolean progressed;
@@ -496,19 +530,26 @@ final class StudioOperator {
         int outputEpoch;
         Bitmap initialFrame;
         String initialFrameId="";
-        final TaskChanges changes=new TaskChanges();
+        TaskChanges changes=new TaskChanges();
+        Visit visit,departure;
+        private String leaveVisit(){
+            var old=visit==null?null:visit.point();
+            visit=departure=null;
+            if(old==null||!old.dirty()&&old.draft().input().isEmpty())return "";
+            String note="「"+old.saved().name+"」的工程内容保留在「工程 → 恢复上一个工程」。"+
+                (old.draft().input().isEmpty()?"":"标准输入仅在本次任务内保留。");
+            if(a.foreground())a.hint(note);
+            return note;
+        }
         JSONObject lastCommand;
         Session(String prompt,Grant grant,ProviderTask modelTask){
             this.prompt=prompt;request=new TaskRequest(prompt);this.grant=grant;this.modelTask=modelTask;
             // Public research is scoped by the user's task, including in manual mode.
             // Enforce the local-data filter in both modes. Sending media stays separate.
             web=modelTask==null?null:new WebResearch(a,prompt,true);
-            withSkills=modelTask==null?!a.skills.names(ProjectSkills.Use.EXTERNAL).isEmpty():
-                !a.skills.names(ProjectSkills.Use.ATTACH).isEmpty()||!a.skills.names(ProjectSkills.Use.AUTO).isEmpty();
-            limits=modelTask!=null?modelTask.limits:new AgentLimits(a);
-            budget=modelTask!=null?modelTask.budget:new TaskBudget(limits);
+            usage=modelTask!=null?modelTask.counters:new TaskUsage();
             dialogue.put(obj("user",prompt));
-            actions=new StudioActions(a,ui,runner,grant.library());
+            actions=new StudioActions(a,ui,runner,true);
             before=capture(a.current().copy());
             host=modelTask!=null?new DriverHost(modelTask):null;
         }
@@ -522,7 +563,6 @@ final class StudioOperator {
         }
         boolean valid(){
             if(current!=this)return false;
-            if(budget.expired()){finish("已到任务时长上限",false);return false;}
             if(modelTask!=null&&modelTask.page!=null&&!browser.granted(modelTask.page)){
                 finish("网页操作已失效",false);return false;
             }
@@ -558,7 +598,6 @@ final class StudioOperator {
             changes.manual(paths);
             if(!expectedInput.equals(a.standardInput()))paths.add("标准输入");
             if(expectedFps!=a.ratePreference())paths.add("帧率");
-            budget.changed();
             initialFrame=null;
             before=capture(latest);
             actions.backed=actions.changed=false;
@@ -576,7 +615,7 @@ final class StudioOperator {
             ModelProvider.Stage stage=modelTask!=null?modelTask.stage:null;
             if(stage!=null&&a.foreground()
                     &&a.projectName().equals(expected.name)){
-                phase=sent!=revision?"已收到补充，等待本次回复结束":"第 "+budget.steps()+" 步 · "+AiTransfer.label(stage);
+                phase=sent!=revision?"已收到补充，等待本次回复结束":"第 "+usage.steps()+" 步 · "+AiTransfer.label(stage);
             }
             if(host!=null&&browser.pages.paused())phase="网页操作已暂停 · 点「继续 AI」恢复";
             String status=phase+" · "+AiTransfer.duration(SystemClock.elapsedRealtime()-startTime);
@@ -592,6 +631,8 @@ final class StudioOperator {
         void finish(String message,boolean ok,boolean show){finish(message,ok,show,"");}
         void finish(String message,boolean ok,boolean show,String replyText){
             if(current!=this)return;
+            String notice=leaveVisit();
+            if(!notice.isEmpty())message+="\n"+notice;
             current=null;
             ui.endTaskTerminal();
             if(modelTask==null)assistant.codex.refreshAccess();
@@ -607,8 +648,7 @@ final class StudioOperator {
             String stats="";
             boolean interrupted=!ok&&progressed;
             if(modelTask!=null){
-                if(ok&&worker==null&&modelTask.page!=null&&browser.release(modelTask.page)){
-                    if(host!=null&&host.sawPage)browser.pages.remember(pageReceiver());
+                if(ok&&worker==null&&modelTask.page!=null&&browser.release(modelTask.page,pageReceiver())){
                     modelTask.page=null;
                 }
                 if(ok&&worker==null&&modelTask.device!=null&&devices.release(modelTask.device))
@@ -622,11 +662,11 @@ final class StudioOperator {
                 if(ok||interrupted)modelTask.save(instructions(),message,dialogue,interrupted,changes.archive(),receipt);
             }
             if(!ok&&ownRun!=null&&runner.runToken()==ownRun)a.stop();
-            if(reply!=null&&reply.active())reply.json(obj("status",ok?"ok":"error","message",message,"taskBudget",budget.state()));
+            if(reply!=null&&reply.active())reply.json(obj("status",ok?"ok":"error","message",message,"taskBudget",usage.state()));
             reply=null;
             if(actions.changed&&(!before.project().sameContents(expected)||!before.input().equals(expectedInput)||before.fps()!=expectedFps)){
                 undo=before;after=new Snapshot(expected,a.activePath(),expectedInput,expectedFps);
-            }else{undo=null;after=null;}
+            }else if(!canUndo()){undo=null;after=null;}
             changes.seal();
             if(modelTask!=null)assistant.codex.finished(message,ok,stats,quota,interrupted,changes,replyText);
             panel.result(ok,show&&modelTask!=null);
@@ -675,8 +715,8 @@ final class StudioOperator {
             void start(List<AiImage> images){
                 selectedImagesAllowed=!images.isEmpty();
                 if(!reserve(images)){finish(a.getString(R.string.ai_images_too_large),false);return;}
-                var packet=obj("task",prompt,"state",actions.state(),"taskBudget",budget.agentState(),
-                    "imageAttached",!images.isEmpty(),"referenceImages",AiImage.metadata(images),"library",grant.library());
+                var packet=obj("task",prompt,"state",actions.state(),"taskBudget",usage.agentState(),
+                    "imageAttached",!images.isEmpty(),"referenceImages",AiImage.metadata(images),"library",true);
                 if(!suggestedPage.isEmpty())try{packet.put("suggestedPage",suggestedPage);}
                 catch(JSONException invalid){finish("无法准备网页任务",false);return;}
                 try{attachSkills(packet);}catch(Exception invalid){finish(invalid.getMessage(),false);return;}
@@ -692,7 +732,7 @@ final class StudioOperator {
                         vision=model.vision();
                         agent.prepare(packet);
                         boolean pages=vision&&agent.device==null;
-                        boolean ready=pages&&(!grant.manual()&&foreground(()->browser.pages.continuing(pageReceiver()))||
+                        boolean ready=pages&&(!grant.manual()&&foreground(Session.this::continuingPage)||
                             browser.pages.currentRequest(prompt));
                         taskActions.configureBrowser(pageTask,pages,()->(ready||selectedLocalTab)&&agent.device==null);
                         if(ready)packet.put("browserReady",true);
@@ -744,23 +784,18 @@ final class StudioOperator {
             @Override public void post(String payload,Consumer<String> event)throws Exception{
                 try{
                     agent.provider.stream(agent.selection,payload,event,(characters,image)->{
-                        String denial=foreground(()->{
+                        foreground(()->{
                             observeChanges();
-                            String reason=budget.beginStep();
-                            if(reason==null&&image&&!budget.beginImage())reason="已达带图请求上限";
-                            if(reason==null)try{budget.chargeInput(characters);}
-                            catch(IOException limited){reason=limited.getMessage();}
-                            if(reason!=null)return reason;
+                            usage.request(characters,image);
                             imageBytes=Math.max(0,payload.length()-characters)*3L/4+AiImage.cost(queued);
                             callsThisTurn=0;
                             answeredQuestion=false;
                             visible.setLength(0);
                             lastPaint=0;
                             agent.stage=ModelProvider.Stage.PREPARING;
-                            progress("第 "+budget.steps()+" 步 · 正在思考");
+                            progress("第 "+usage.steps()+" 步 · 正在思考");
                             return null;
                         });
-                        if(denial!=null)throw new ModelProvider.Failure(denial,ModelProvider.Reason.OTHER);
                     });
                 }catch(ModelProvider.Failure failure){agent.failure=failure;throw failure;}
             }
@@ -873,6 +908,12 @@ final class StudioOperator {
                 incoming.error("用户已补充要求，本批余下的指令已失效");return;
             }
             if(c==null){incoming.error(problem);return;}
+            if(needsState){
+                if(!"state".equals(c.optString("action"))){incoming.error(CHECK_PROJECT);return;}
+                // Manual switches are reported before StudioActivity replaces the
+                // workspace. Capture the new snapshot only when state is read.
+                if(host==null)before=capture(a.current().copy());
+            }
             if(!sdkReads.accepts(c.optString("action"))){
                 incoming.error("上一条指令尚未完成");return;
             }
@@ -881,11 +922,7 @@ final class StudioOperator {
             incoming.onCancel(()->{
                 if(current==this&&reply==incoming)finish("工具请求已取消或超时，保留此前的进度",false);
             });
-            // Honor previously saved explicit limits across clients and batches.
-            if(host==null||host.callsThisTurn++>0){
-                String reason=budget.beginStep();
-                if(reason!=null){finish(reason,false);return;}
-            }
+            if(host==null||host.callsThisTurn++>0)usage.step();
             command(c);
         }
         private TerminalActions terminal=new TerminalActions();
@@ -905,7 +942,7 @@ final class StudioOperator {
         }
         private void resetProjectState(){
             actions.edits.clear();actions.git.clear();
-            budget.changed();changes.clear();initialFrame=null;initialFrameId="";
+            changes.clear();initialFrame=null;initialFrameId="";
             ownRun=null;approvedOutputs=null;outputEpoch=0;
             pagePlan=null;terminal=new TerminalActions();importedSources.clear();
             inheritedSource=createdProject=false;
@@ -923,7 +960,10 @@ final class StudioOperator {
             modelTask.page=null;
         }
         private String pageReceiver(){
-            return modelTask.origin+"\n"+host.selected.provider()+"\n"+host.selected.id();
+            return modelTask.scope+"\n"+modelTask.conversation+"\n"+host.selected.provider()+"\n"+host.selected.id();
+        }
+        private boolean continuingPage(){
+            return !BrowserIntent.declinesCurrent(request.text())&&browser.pages.continuing(pageReceiver());
         }
         void command(JSONObject raw){
             JSONObject c=raw;
@@ -956,8 +996,15 @@ final class StudioOperator {
                     if(responding&&!update.isEmpty())dialogue.put(obj("assistant",update));
                 }
             }
-            progress("第 "+budget.steps()+" 步 · "+label(op));
+            progress("第 "+usage.steps()+" 步 · "+label(op));
             try{
+                if(visit!=null){
+                    String name=visit.point().saved().name;
+                    if(op.equals("restore")||Set.of("rename_project","delete_saved").contains(op)&&name.equals(c.optString("name")))
+                        throw new IOException("请先用 open 返回暂存工程，核对草稿后再操作。");
+                    if(a.atRisk()&&Set.of("open","new","sample").contains(op))
+                        throw new IOException("已有暂存工程，请先保存当前草稿再切换。");
+                }
                 if(modelTask==null&&StudioActions.internalOnly(c))
                     throw new IOException(op.equals("run")?"外部 run 仅支持 rebuild，在 status 确认视口可见后用 tap 试玩":"该操作或参数仅限内置 Agent");
                 if(Set.of("output_list","output_stat","output_image").contains(op)){
@@ -971,8 +1018,6 @@ final class StudioOperator {
                 }
                 if(host!=null&&Set.of("save","overwrite","terminal_save").contains(op)&&!request.save())
                     throw new IOException("本轮保留草稿。编译和运行直接使用当前内容，无需保存。只有用户明确要求保存时才写入存档。");
-                if(op.equals("task_limit")&&!request.limit(c.getString("target"),c.getInt("value")))
-                    throw new IOException("仅按用户明确给出的次数或时长调整下次任务预算");
                 if(StudioActionSchema.browsing(op)&&host==null)throw new IOException("仅限内置 Agent");
                 pagePlan=null;viewOnly=false;
                 if(host!=null&&host.webReturned)throw new IOException("网页已由用户操作，请先重新查看");
@@ -987,18 +1032,20 @@ final class StudioOperator {
                     if(toolbar(c,"unmute")&&!request.unmute())
                         throw new IOException("仅收到用户的声音指令后才能打开网页声音");
                     boolean saved=op.equals("browser_bookmarks");
-                    boolean explicitMarks=request.bookmarks();
+                    boolean explicitMarks=saved&&automaticWorkspace(c)&&(!c.optString("target").equals("add")||
+                        browser.granted(modelTask.page)&&modelTask.page.hasSharedFrame()||
+                        modelTask.page==null&&!host.selectedLocalTab&&!host.detachedWeb&&browser.pages.currentRequest(instruction));
                     if(saved&&c.optString("target").equals("open")){
                         pagePlan=browser.pages.bookmarkPlan(c.getInt("bookmark"));
-                        if(grant.manual()||!explicitMarks){
+                        if(!explicitMarks){
                             confirm(c,a.getString(R.string.browser_task,pagePlan.review(),host.selected.provider()+" · "+host.selected.id(),
                                 a.getString(grant.manual()?R.string.ui_manual:R.string.ui_approval_auto_short)));return;
                         }
-                    }else if(saved&&(grant.manual()||!explicitMarks||c.optString("target").equals("remove")&&!automaticWorkspace(c))){
+                    }else if(saved&&!explicitMarks){
                         confirm(c,actions.confirmation(c));return;
                     }else if(layoutChange){
                         pagePlan=browser.pages.layoutPlan(c.getString("target"));
-                        boolean reviewTab=modelTask.page==null&&!browser.pages.continuing(pageReceiver())&&
+                        boolean reviewTab=modelTask.page==null&&!continuingPage()&&
                             (host.selectedLocalTab||!browser.pages.currentRequest(instruction));
                         if(!pagePlan.review().isEmpty()&&(grant.manual()||reviewTab)){
                             confirm(c,a.getString(R.string.browser_task,pagePlan.review(),host.selected.provider()+" · "+host.selected.id(),
@@ -1019,12 +1066,12 @@ final class StudioOperator {
                             String requested=browser.pages.layout(instruction);
                             String layout=c.optString("layout",requested);
                             if(!existing&&op.equals("browser_open")&&modelTask.page==null&&
-                                browser.pages.continuing(pageReceiver())&&browser.pages.sameAddress(link,layout)&&
+                                continuingPage()&&browser.pages.sameAddress(link,layout)&&
                                 !prompt.matches("(?is).*(?:新建|另开|新开|新标签|new tab).*"))existing=true;
                             pagePlan=existing?browser.pages.currentPlan():browser.pages.plan(link,op.equals("browser_open"),layout);
                             // Automatic approval covers public navigation and the selected
                             // tab when it was shared with this recipient or selected in chat.
-                            boolean needsSelection=existing&&!browser.pages.continuing(pageReceiver())&&
+                            boolean needsSelection=existing&&!continuingPage()&&
                                 (host.selectedLocalTab||!browser.pages.currentRequest(instruction));
                             if(!pagePlan.review().isEmpty()&&(grant.manual()||needsSelection)){
                                 String receiver=host.selected.provider()+" · "+host.selected.id();
@@ -1142,11 +1189,10 @@ final class StudioOperator {
                     deliver(op,terminal.execute(a,c),null);
                     return;
                 }
-                if(c.has("then")&&(modelTask==null||!hasRuns()))throw new IOException("无法同时试跑");
+                if(c.has("then")&&modelTask==null)throw new IOException("无法同时试跑");
                 switch(op){
                     case "ask_user" -> {
                         if(modelTask==null)throw new IOException("仅内置 Agent 可提问");
-                        if(limits.reached(STEPS,budget.steps()))throw new IOException("已到任务步数上限");
                         String text=clip(c.optString("message").strip(),2000);
                         if(text.isEmpty())throw new IOException("请提供问题");
                         var choices=new LinkedHashSet<String>();
@@ -1165,8 +1211,7 @@ final class StudioOperator {
                         else a.currentFrame(frame->advance(()->sendFrame(frame,"最近的视口画面")));
                     }
                     case "recall" -> {
-                        if(modelTask==null||!modelTask.scope.equals(modelTask.origin)&&!grant.library())
-                            throw new IOException("当前工程没有可查的本轮历史");
+                        if(modelTask==null)throw new IOException("仅内置任务可读取所选对话");
                         deliver(op,AiHistory.context(modelTask.rows,c.optInt("offset"),c.optString("text"),StudioActions.CHUNK),null);
                     }
                     case "conversation" -> {
@@ -1233,7 +1278,8 @@ final class StudioOperator {
                         var result=browser.pages.tabs(target,c.optInt("tab"));
                         if(local){
                             host.windowOpened=true;
-                            host.selectedLocalTab=target.equals("switch");
+                            // Closing a local tab may select a different private tab.
+                            host.selectedLocalTab=target.equals("switch")||target.equals("close");
                         }
                         if(!target.equals("list")&&!local&&modelTask.page!=null){
                             modelTask.page.invalidate();
@@ -1283,7 +1329,7 @@ final class StudioOperator {
                         JSONObject result;
                         loadedDuringCommand=false;
                         applying=true;
-                        try{result=actions.execute(c);}finally{applying=false;}
+                        try{result=actions.execute(c);}finally{applying=false;departure=null;}
                         if(op.startsWith("ui_")&&(!a.unchanged(expected)||!expectedInput.equals(a.standardInput())
                                 ||expectedFps!=a.ratePreference()))actions.changed=true;
                         recordResult(c,path,op,result);
@@ -1495,20 +1541,46 @@ final class StudioOperator {
             }else if(switched){
                 resetProjectState();
                 createdProject=op.equals("new")||op.equals("sample");
+                actions.changed=false;
+                if(visit!=null&&op.equals("open")&&next.name.equals(visit.point().saved().name)){
+                    var returning=visit;
+                    var point=returning.point();
+                    visit=null;
+                    a.setInput(point.draft().input());
+                    a.restoreTaskFile(point.draft().tab());
+                    changes=returning.changes();
+                    point.protectedPaths().forEach(actions.edits::modified);
+                    actions.changed=returning.changed();
+                    actions.backed=false;
+                    createdProject=returning.created();
+                    inheritedSource=returning.incoming();
+                    importedSources.addAll(returning.sources());
+                    before=returning.before();
+                    // Frame rate is global. A later explicit change while visiting
+                    // a reference must not be reverted by undoing the target edit.
+                    if(a.ratePreference()!=point.draft().fps())
+                        before=new Snapshot(before.project(),before.tab(),before.input(),a.ratePreference());
+                    result.put("draftRestored",true);
+                }
+                result.put("projectChanged",true);
+                if(web!=null)web.localProject(next.name);
                 if(modelTask!=null){
-                    result.put("projectChanged",true).put("state",actions.state(false));
+                    result.put("state",actions.state(false));
                     assistant.codex.step("当前工程 · "+next.name);
                 }
             }else if(!a.unchanged(expected)){
                 initialFrame=null;
                 changes.record(expected,next);
-                budget.changed();
             }
-            if(switched)before=capture(next);else capture(next);
+            if(switched&&!result.optBoolean("draftRestored"))before=capture(next);else capture(next);
             if(switched||!changes.empty()||changes==preview){
                 previewProject=next.name;preview=changes;
             }
             if(modelTask!=null)modelTask.scope=expected.key();
+            if(needsState&&op.equals("state")){
+                result.put("projectChanged",true);
+                needsState=false;
+            }
             if(c.has("then")){
                 progressed=true;
                 lastCommand=obj("action","run");
@@ -1522,16 +1594,14 @@ final class StudioOperator {
             deliver(op,result,null);
         }
         void startRun(JSONObject c)throws IOException{
-            if(!hasRuns())throw new IOException(budget.runDenial());
             if(assistant.busy())throw new IOException("账号或请求正忙");
             initialFrame=null;
-            var receipt=a.runForOperator(c,budget);ownRun=runner.runToken();progressed=true;
+            var receipt=a.runForOperator(c,usage);ownRun=runner.runToken();progressed=true;
             if(modelTask==null)deliver(c.optString("action"),receipt,null);
             else waitForRun(c,0);
         }
         void lookup(JSONObject c)throws IOException{
             String op=c.optString("action");
-            if(op.equals("projects")&&!grant.library())throw new IOException("本次任务没有其他存档访问权限");
             if(reply!=null&&SdkReads.supports(op)){
                 // Capture both the request and its observation key before accepting a sibling.
                 var pending=reply;
@@ -1620,7 +1690,7 @@ final class StudioOperator {
             else a.currentFrame(complete);
         }
         void gesture(JSONObject c,Consumer<Boolean> done){
-            runner.gesture(this,c,()->current==this&&!budget.expired()&&(reply==null||reply.active())
+            runner.gesture(this,c,()->current==this&&(reply==null||reply.active())
                     &&a.projectName().equals(expected.name),sent->advance(()->done.accept(sent)));
         }
         void failed(String op,String why){
@@ -1637,19 +1707,10 @@ final class StudioOperator {
         void toolResult(LocalBridge.Reply pending,String op,JSONObject command,JSONObject result,Bitmap image,byte[] png,
                         AgentDriver.Attachment file){
             if(pending==null||!pending.active())return;
-            String reason;
-            if(result.has("error")){
-                reason=budget.failed();
-                if(reason!=null)reason+=" · "+clip(result.optString("error"),160);
-            }else reason=budget.externalResult(op,command,result,a.deviceActive());
-            if(reason!=null){
-                pending.json(obj("status","error","message",reason,"taskBudget",budget.state()));
-                finish(reason,false);return;
-            }
             try{
-                if(host!=null&&Set.of("build","run","play").contains(op)&&!result.has("error"))
+                if(Set.of("build","run","play").contains(op)&&!result.has("error"))
                     result.put("autoSaved",false).put("dirty",a.unsaved());
-                result.put("taskBudget",host!=null?budget.agentState():budget.state());
+                result.put("taskBudget",host!=null?usage.agentState():usage.state());
             }
             catch(JSONException impossible){throw new IllegalStateException(impossible);}
             if(!result.has("error"))progressed=true;
@@ -1658,7 +1719,7 @@ final class StudioOperator {
             else if(png!=null)pending.previewPng(result,png);
             else if(image!=null&&host!=null)pending.preview(result,image);
             else pending.json(result);
-            progress((host!=null?"Agent":"外部 AI")+" · "+budget.steps()+" · "+label(op));
+            progress((host!=null?"Agent":"外部 AI")+" · "+usage.steps()+" · "+label(op));
         }
         void deliver(String op,JSONObject result,Bitmap image){
             if(!valid())return;

@@ -380,7 +380,7 @@ public final class StudioAiChecks extends Instrumentation {
             }
             if(boundaries){
                 new LinkChecks(this).boundaries();
-                status.putString("boundaries","PASS · 25 AppFunctions bindings, import revalidation, edit parity, protected inputs and authority actions");
+                status.putString("boundaries","PASS · 39 AppFunctions bindings, import revalidation, edit parity, protected inputs and authority actions");
                 finish(Activity.RESULT_OK,status);return;
             }
             if(settingsOnly){
@@ -456,7 +456,7 @@ public final class StudioAiChecks extends Instrumentation {
                 }
                 if(scopeMcp){
                     links.workspaceGrant();
-                    status.putString("links","PASS · authorized switch, manual replacement, project read and execution scope, same MCP connection");
+                    status.putString("links","PASS · global project management, manual switch recheck, same MCP session, read-only isolation");
                     finish(Activity.RESULT_OK,status);return;
                 }
                 if(sdkMcp){
@@ -639,8 +639,9 @@ public final class StudioAiChecks extends Instrumentation {
     private void verifyUpgrade(Context ctx,boolean seed)throws Exception{
         var pkg=ctx.getPackageManager().getPackageInfo(ctx.getPackageName(),0);
         check("dev.vklab.lab".equals(ctx.getPackageName())&&"x86_64".equals(android.os.Build.SUPPORTED_ABIS[0])
-            &&"Vulkan Studio".contentEquals(ctx.getApplicationInfo().loadLabel(ctx.getPackageManager()))
-            &&(seed?(pkg.getLongVersionCode()==30||pkg.getLongVersionCode()>=35&&pkg.getLongVersionCode()<=48):pkg.getLongVersionCode()>30),"unexpected upgrade target");
+            &&(seed?"Vulkan Studio":"VicoFun").contentEquals(ctx.getApplicationInfo().loadLabel(ctx.getPackageManager()))
+            &&(seed?(pkg.getLongVersionCode()==30||pkg.getLongVersionCode()>=35&&pkg.getLongVersionCode()<=48||
+                pkg.getLongVersionCode()==56||pkg.getLongVersionCode()==57):pkg.getLongVersionCode()>30),"unexpected upgrade target");
         var auth=new ChatGptAuth(ctx);
         var history=new AiHistory(ctx);
         Project draft=Project.load(ctx,"work.json");
@@ -963,12 +964,12 @@ public final class StudioAiChecks extends Instrumentation {
                 awaitUi(()->runner.running()||!runner.active(),"VR load");
                 check(runner.running(),ui.console.getText().toString());
                 runOnMainSync(runner::enterXr);
-            }else if(fallback&&!ctx.getPackageName().equals("dev.vklab.lab.spatial")){
+            }else if(fallback&&!headsetPreview(ctx)){
                 // The normal app must not replace the editor draft for this runtime probe.
                 var ring=new Project("Fallback","cpp",Map.of("main.cpp",source)).check();
                 runOnMainSync(()->runner.start(ring,"",results::offer));
             }else{
-                check(ctx.getPackageName().equals("dev.vklab.lab.spatial"),"preview only");
+                check(headsetPreview(ctx),"preview only");
                 Project hello=Project.sample(ctx,"ondevice/hello","Hello ECS");
                 runOnMainSync(()->{
                     original[0]=a.current().copy();
@@ -1056,6 +1057,10 @@ public final class StudioAiChecks extends Instrumentation {
                 }
             }else{
                 // A horizontal drag on the cyan track must reach the Vulkan program.
+                // Creating a Volume may temporarily move focus off the preview.
+                var screen=(android.view.View)field(runner,"screen");
+                awaitUi(()->a.foreground()&&screen!=null&&screen.isShown()&&screen.hasWindowFocus()
+                    &&screen.getWidth()>0&&screen.getHeight()>0&&runner.hasFrame(),"focused Spatial preview");
                 var drag=new ArrayBlockingQueue<Boolean>(1);
                 runOnMainSync(()->runner.gesture(this,Protocol.obj("x",500,"y",290,"endX",640,"endY",290,
                     "durationMs",200),()->true,drag::offer));
@@ -1200,7 +1205,7 @@ public final class StudioAiChecks extends Instrumentation {
             runOnMainSync(()->{
                 before[0]=a.current().copy();
                 a.loadDraft(new Project("HeaderCheck","cpp",Map.of("main.cpp","int main() { return 0; }\n")));
-                ProviderChecks.begin(a,"检查 SDK",new StudioOperator.Grant(false,false),script,null);
+                ProviderChecks.begin(a,"检查 SDK",new StudioOperator.Grant(false),script,null);
             });
             awaitUi(()->!a.operator.active(),"header agent");
             if(script.failure!=null)throw new AssertionError("SDK step "+script.step,script.failure);
@@ -1449,7 +1454,7 @@ public final class StudioAiChecks extends Instrumentation {
             awaitUi(a::foreground,"editor foreground");
             // On a fresh side-by-side preview also exercise the catalog copy/restore
             // path. Never replace an edited draft or a regular Studio workspace.
-            if(mode.equals("spatial")&&ctx.getPackageName().equals("dev.vklab.lab.spatial")){
+            if(mode.equals("spatial")&&headsetPreview(ctx)){
                 var examples=(Examples)field(a,"examples");
                 runOnMainSync(()->{
                     Project initial=examples.firstCopy();
@@ -1589,8 +1594,17 @@ public final class StudioAiChecks extends Instrumentation {
         }finally{runOnMainSync(()->{runner.stop();a.finish();});}
     }
 
+    static boolean headsetPreview(Context ctx){
+        return Set.of("dev.vklab.lab.spatial","dev.vklab.lab.xrtest").contains(ctx.getPackageName());
+    }
+    static boolean previewPresented(String log){
+        // The XR compositor can return VK_SUBOPTIMAL_KHR on the first successful
+        // presentation. The sample emits this line only after frame_presented().
+        return log.contains("vkQueuePresentKHR=0")||log.contains("vkQueuePresentKHR=1000001003 · preview");
+    }
     private void verifyXr(Context ctx,String mode)throws Exception{
-        check(ctx.getPackageName().equals("dev.vklab.lab")&&!new ChatGptAuth(ctx).signedIn(),"requires signed-out Studio test device");
+        check((ctx.getPackageName().equals("dev.vklab.lab")||headsetPreview(ctx))&&
+            !new ChatGptAuth(ctx).signedIn(),"requires signed-out Studio test device");
         if(mode.equals("xr-sdk")){
             var info=ctx.getPackageManager().getPackageInfo(ctx.getPackageName(),android.content.pm.PackageManager.GET_PERMISSIONS);
             var permissions=Arrays.asList(info.requestedPermissions);
@@ -1745,7 +1759,7 @@ public final class StudioAiChecks extends Instrumentation {
         String[] log={""};
         try{
             awaitUi(()->a.foreground()&&ui.root.isShown(),"foreground");
-            if("x86_64".equals(android.os.Build.SUPPORTED_ABIS[0]))check(!ui.xrAvailable&&ui.vr.isShown(),"VR entry on phone");
+            if(android.os.Build.MODEL.contains("sdk_gphone"))check(!ui.xrAvailable&&ui.vr.isShown(),"VR entry on phone");
             if(mode.equals("xr-flat")){
                 var examples=(Examples)field(a,"examples");
                 var copy=sample.copy();
@@ -1805,7 +1819,11 @@ public final class StudioAiChecks extends Instrumentation {
             }
             // Supply only this bundled in-memory fixture. Never replace the editor draft or backup.
             runOnMainSync(()->runner.start(prepared,"",r->{}));
-            awaitUi(()->ui.console.getText().toString().contains(only?"VR 回调已就绪":events&&!switching?"started once":"vkQueuePresentKHR=0")||!runner.active(),"program start");
+            awaitUi(()->{
+                String output=ui.console.getText().toString();
+                return !runner.active()||(only?output.contains("VR 回调已就绪"):
+                    events&&!switching?output.contains("started once"):previewPresented(output));
+            },"program start");
             check(runner.running(),"program stopped");
             if(panel){
                 int saved=a.ratePreference();
@@ -2389,10 +2407,10 @@ public final class StudioAiChecks extends Instrumentation {
             check(Math.abs(ui.viewport.getHeight()-Math.max(baseline,Math.min(target,baseline+saved)))<=1,
                 "portrait viewport budget");
             var wordmark=(TextView)field(ui,"brand");
-            check("Vulkan Studio".contentEquals(wordmark.getText())&&wordmark.isShown()&&
+            check("VicoFun".contentEquals(wordmark.getText())&&wordmark.isShown()&&
                 wordmark.getLayout().getEllipsisCount(0)==0&&wordmark.getLayout().getLineWidth(0)
                     <=wordmark.getWidth()-wordmark.getCompoundPaddingLeft()-wordmark.getCompoundPaddingRight()+1,
-                "full Vulkan Studio title");
+                "full VicoFun title");
             var chat=(android.view.View)field(panel,"panel");
             var previewBounds=new android.graphics.Rect();
             var chatBounds=new android.graphics.Rect();
@@ -2554,7 +2572,7 @@ public final class StudioAiChecks extends Instrumentation {
         StudioActivity a=(StudioActivity)startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         waitForIdleSync();
         StudioUi ui=(StudioUi)field(a,"ui");
-        var grant=new StudioOperator.Grant(false,false);
+        var grant=new StudioOperator.Grant(false);
         var failure=new java.util.concurrent.atomic.AtomicReference<Throwable>();
         String[] original=new String[1];
         class Script implements ProviderChecks.Reply{
@@ -2615,10 +2633,8 @@ public final class StudioAiChecks extends Instrumentation {
                     new java.util.ArrayList<>(List.of("验证编译修复和图形截图")));
                 a.operator.dictated(Activity.RESULT_OK,words);
                 check(input.getText().toString().equals("验证编译修复和图形截图"),"dictation");
-                panel.authorize(false,input.getText().toString(),Approval.AUTO,null,g->ProviderChecks.begin(a,"验收",g,script,null));
+                ProviderChecks.begin(a,input.getText().toString(),grant,script,null);
             });
-            uiScreen("operator-grant");
-            press("允许执行");
             uiScreen("operator-running");
             awaitUi(()->!a.operator.active(),"operator");
             if(failure.get()!=null)throw new AssertionError(failure.get().toString());
@@ -2845,7 +2861,7 @@ public final class StudioAiChecks extends Instrumentation {
             });
             waitForIdleSync();
             check(zip.getHits()==1&&replace.getHits()==1,"picker MIME");
-            runOnMainSync(()->ProviderChecks.begin(a,"覆盖测试存档",new StudioOperator.Grant(false,true),(packet,frame)->{
+            runOnMainSync(()->ProviderChecks.begin(a,"覆盖测试存档",new StudioOperator.Grant(true),(packet,frame)->{
                 return switch(script.getAndIncrement()){
                     case 0 -> Protocol.obj("action","edit","path","main.cpp","old","spin = -0.32f","text","spin = -0.8f").toString();
                     case 1 -> Protocol.obj("action","overwrite").toString();
@@ -3028,9 +3044,11 @@ public final class StudioAiChecks extends Instrumentation {
         waitForUiFrame();
         runOnMainSync(ui.bridge::performClick);
         uiScreen("more");
-        selectOption("关于 Vulkan Studio");
+        selectOption("关于 VicoFun");
         uiScreen("about");
         var about=getUiAutomation().getRootInActiveWindow();
+        check(!about.findAccessibilityNodeInfosByText("VicoFun").isEmpty()&&
+            !about.findAccessibilityNodeInfosByText("体验 Vibe Coding 的乐趣").isEmpty(),"about branding");
         check(about.findAccessibilityNodeInfosByText("OpenXR").isEmpty()&&
             !about.findAccessibilityNodeInfosByText("查看源码").isEmpty(),"about without duplicate capability link");
         press("关闭");

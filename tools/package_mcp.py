@@ -18,7 +18,7 @@ def build(target):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("output", type=Path, help="New .pyz path, e.g. VulkanStudio-MCP.pyz")
+    parser.add_argument("output", type=Path, help="New .pyz path, e.g. VicoFun-MCP.pyz")
     args = parser.parse_args()
     if args.output.suffix != ".pyz":
         parser.error("Use a new .pyz file")

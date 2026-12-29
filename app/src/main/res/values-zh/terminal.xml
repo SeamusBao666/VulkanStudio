@@ -5,7 +5,7 @@
     <string name="cli_go">执行</string>
     <string name="cli_prev">上一条命令</string>
     <string name="cli_next">下一条命令</string>
-    <string name="cli_intro">Studio · 工程终端\n输入 help 或 git help 查看用法。退出后清空历史和 Git 勾选。请勿在此输入令牌。</string>
+    <string name="cli_intro">VicoFun · 工程终端\n输入 help 或 git help 查看用法。退出后清空历史和 Git 勾选。请勿在此输入令牌。</string>
     <string name="cli_help">pwd · ls [目录] · cd [目录]\ncat 文件 · open 文件 · status\nsave · build · run · stop\ngit help · clear · exit\nstat 文件 · grep 文字 文件\n含空格的路径加引号。/ 表示工程根目录。编译、运行会保存工程。\ntree · head · tail · sort · uniq · wc · diff\ncat main.cpp | grep return | head -n 5</string>
     <string name="cli_git_help" tools:ignore="TypographyDashes">git init · git status · git branch\ngit add 路径… · git add .\ngit restore --staged 路径…\ngit diff [--staged] [路径]\ngit commit -m \"提交说明\"\ngit log [--oneline]\ngit switch [-c] 分支名\ngit clone · git pull · git push\n地址和凭据请在远程表单输入。勾选仅在本次命令行会话中有效。</string>
     <string name="cli_invalid">命令或参数不支持。输入 help 或 git help 查看用法。</string>
@@ -18,7 +18,7 @@
     <string name="sh_intro">输入 sh 进入 Android 命令环境，exit 返回工程。</string>
     <string name="sh_title">Android sh · 临时副本</string>
     <string name="sh_hint">输入命令，回车执行</string>
-    <string name="sh_help">Android sh · Studio 应用权限\n当前目录是源码临时副本，未复制文档和二进制资源。副本改动不会写回，退出或离开终端即清理。其他路径仍受应用权限控制，只运行可信命令。\n试试 ls、grep main main.cpp 或 clang --version。Ctrl+C 中断，exit 返回工程。</string>
+    <string name="sh_help">Android sh · VicoFun 应用权限\n当前目录是源码临时副本，未复制文档和二进制资源。副本改动不会写回，退出或离开终端即清理。其他路径仍受应用权限控制，只运行可信命令。\n试试 ls、grep main main.cpp 或 clang --version。Ctrl+C 中断，exit 返回工程。</string>
     <string name="sh_closed">已结束 sh，返回工程终端。</string>
     <string name="sh_failed">无法启动或完成 Android sh，请检查系统支持和可用空间。</string>
     <string name="sh_line">请一次输入一行，最多 4094 字节，等待上一批输入完成。</string>

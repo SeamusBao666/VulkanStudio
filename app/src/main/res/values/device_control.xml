@@ -5,7 +5,7 @@
     <string name="device_pair_before">Pair before starting a task</string>
     <string name="device_pair_expired">Device session ended. Pair again to continue.</string>
     <string name="device_pair_title">Computer Use · Local ADB</string>
-    <string name="device_pair_note">Choose trusted apps with no private content. Close old tasks. Use a clean, signed-out browser. Open Wireless debugging alongside Studio in split screen.</string>
+    <string name="device_pair_note">Choose trusted apps with no private content. Close old tasks. Use a clean, signed-out browser. Open Wireless debugging alongside VicoFun in split screen.</string>
     <string name="device_pair_package">Primary app package</string>
     <string name="device_pair_check">Check app</string>
     <string name="device_pair_invalid">Check the package, launcher and primary profile. Do not choose settings, accounts, payment or authentication apps.</string>
@@ -20,7 +20,7 @@
     <string name="device_pair_ready">Connected. Start an Agent task within 3 minutes. Stop at any time in General settings.</string>
     <string name="device_pair_error">Pairing failed · %1$s</string>
     <string name="device_task_title">Allow this task to control the selected apps?</string>
-    <string name="device_task_note">%1$s\n\nAllow launch, private display images, switching, gestures, public text and navigation in these apps only. Images go to %2$s and can be sent again in context. Use clean apps. No login, payment or permissions. Only unfocused Studio exports get an extra press and cancel at (60,72), which can have side effects.\n\nMode · %3$s. Auto approval skips repeat prompts. The red Stop button, backgrounding, task end or 15 minutes ends control.</string>
+    <string name="device_task_note">%1$s\n\nAllow launch, private display images, switching, gestures, public text and navigation in these apps only. Images go to %2$s and can be sent again in context. Use clean apps. No login, payment or permissions. Only unfocused VicoFun exports get an extra press and cancel at (60,72), which can have side effects.\n\nMode · %3$s. Auto approval skips repeat prompts. The red Stop button, backgrounding, task end or 15 minutes ends control.</string>
     <string name="device_task_cancel">Cancel and disconnect</string>
     <string name="device_task_allow">Allow this task</string>
     <string name="device_task_auto">Automatic model selection</string>
@@ -28,6 +28,6 @@
     <string name="device_browser">Use default browser</string>
     <string name="device_active">Live · %1$s · Stop</string>
     <string name="device_url">Browser start page (optional, public HTTPS without query)</string>
-    <string name="device_export">Studio export</string>
+    <string name="device_export">VicoFun export</string>
     <string name="device_launcher">Launcher app</string>
 </resources>

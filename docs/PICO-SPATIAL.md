@@ -1,6 +1,6 @@
-# 在 Vulkan Studio 里使用 PICO Spatial Pack Native
+# 在 VicoFun 里使用 PICO Spatial Pack Native
 
-在头显上打开 **Vulkan Studio → 示例 → PICO Spatial**，选一个工程后点「运行」。通用版包名为 `dev.vklab.lab`。示例按普通 C++ 工程复制到编辑器，修改后在设备上重新编译。PICO 系统决定 Volume 的初始位置，默认容器保持原样。
+在头显上打开 **VicoFun → 示例 → PICO Spatial**，选一个工程后点「运行」。通用版包名为 `dev.vklab.lab`。示例按普通 C++ 工程复制到编辑器，修改后在设备上重新编译。PICO 系统决定 Volume 的初始位置，默认容器保持原样。
 
 | 示例 | 操作 | 结果 |
 | --- | --- | --- |
@@ -8,11 +8,11 @@
 | 2 平面交互 | 左右拖动青色 YAW、橙色 PITCH 滑块 | Vulkan 绘制 2D 界面，同时控制 Volume 飞船的偏航和俯仰 |
 | 3 混合渲染 | 点运行后再点 VR，拖动平面摇杆 | Vulkan 平面窗口显示摇杆，OpenXR 提交双目星环画面，Volume 飞船保持运行。退出 VR 后平面预览和 Volume 继续运行 |
 
-只有示例 1 使用 Stage。它的 [main.cpp](../native/OnDevice/spatial/main.cpp) 还支持两种启动参数。在运行前通过「输入」填 `volume` 只开飞船，填 `two` 同时开飞船和星球两个独立 Volume。两个 Volume 初始位置可能重叠，关闭其中一个后另一个会继续运行。点 Studio 的停止按钮结束本次工程。
+只有示例 1 使用 Stage。它的 [main.cpp](../native/OnDevice/spatial/main.cpp) 还支持两种启动参数。在运行前通过「输入」填 `volume` 只开飞船，填 `two` 同时开飞船和星球两个独立 Volume。两个 Volume 初始位置可能重叠，关闭其中一个后另一个会继续运行。点 VicoFun 的停止按钮结束本次工程。
 
 ## 从普通 C++ 工程开始
 
-新建工程，在 `main.cpp` 中编写代码，也可以让 AI 通过 Studio 的 `write` 或 `edit` 操作写入。需要直接试跑时，将 [单文件 ECS 圆环](../samples/spatial/volume.cpp) 的内容放入 `main.cpp`。这份独立测试代码不在应用示例列表中，不用 GLB、Vulkan 或 OpenXR，调用 `MeshResource::createTorus` 和 `UnlitMaterial` 创建实体。只检查设备支持情况时可以写以下代码。
+新建工程，在 `main.cpp` 中编写代码，也可以让 AI 通过 VicoFun 的 `write` 或 `edit` 操作写入。需要直接试跑时，将 [单文件 ECS 圆环](../samples/spatial/volume.cpp) 的内容放入 `main.cpp`。这份独立测试代码不在应用示例列表中，不用 GLB、Vulkan 或 OpenXR，调用 `MeshResource::createTorus` 和 `UnlitMaterial` 创建实体。只检查设备支持情况时可以写以下代码。
 
 ```cpp
 #include <studio_spatial.hpp>
@@ -32,7 +32,7 @@ int main() {
 
 `studio::spatial_context()` 也可在 `studio_main(ANativeWindow*)` 和 `studio_vr_enter(const StudioVrContext*)` 内使用。无需切换工程模式。自建线程应先使用入口提供的 `JavaVM` 附加到 JVM，在线程内重新获取上下文，结束时分离线程。不要跨线程传递 `JNIEnv`。需要与 Vulkan 并行工作时可参照 [volume.cpp](../native/SpatialExamples/volume.cpp)。也可以单独导出 `extern "C" int studio_spatial_main(const StudioSpatialContext* host)`，它只在没有平面入口和 `main` 时作为主入口。
 
-Studio 负责端侧编译、按需链接 Loader、[JNI 上下文](../app/src/main/assets/toolchain/studio_spatial.hpp)、[透明容器 Activity](../app/src/main/java/dev/vklab/lab/SpatialContainerActivity.java) 和运行控制。头文件与 Loader 必须在构建 Studio 时提供。用户工程可自行编写任意受设备支持的 Spatial API 调用，无需重新打包 APK。SDK 初始化、ECS、模型加载、会话和帧循环都由工程控制。
+VicoFun 负责端侧编译、按需链接 Loader、[JNI 上下文](../app/src/main/assets/toolchain/studio_spatial.hpp)、[透明容器 Activity](../app/src/main/java/dev/vklab/lab/SpatialContainerActivity.java) 和运行控制。头文件与 Loader 必须在构建 VicoFun 时提供。用户工程可自行编写任意受设备支持的 Spatial API 调用，无需重新打包 APK。SDK 初始化、ECS、模型加载、会话和帧循环都由工程控制。
 
 - 普通控制台在隔离进程执行。只包含头文件不会切换进程。程序实际引用 Spatial 上下文且设备支持时，纯 C++ 和图形程序都在单次运行的 `:graphics` 进程使用 `SpatialContainerActivity`。该进程与应用共享 UID，可访问应用文件和网络，务必只运行可信代码。纯 Spatial 无需平面窗口、Vulkan 或 OpenXR。每个 AppForm 可以创建独立的 Activity 实例，同一工程可同时使用多个容器。编辑器和独立 APK 共用入口判断。
 - 未检测到可用的 `com.pico.spatial.runtime` 或缺少包内 Loader 时，`studio::spatial_context()` 返回空指针。示例 1 提示后正常结束，示例 2、3 保留平面绘制。独立的 `studio_spatial_main` 工程编译后跳过空间入口。设备检测是初筛，工程仍需检查 Loader、会话和每个 SDK 调用的结果。
@@ -111,7 +111,7 @@ adb -s $device shell am instrument -w -e exercise spatial dev.vklab.lab.spatial.
 | `spatial-mixed`、`spatial-vr` | 附加线程和 VR 事件线程分别取得本线程上下文，并创建圆环 |
 | `spatial-sdk`、`spatial-fallback` | 头文件与链接隔离、独立入口、模拟无运行时时跳过并返回 0 |
 
-上表为此前版本的测试记录，各项已在 PICO B3110、PICO OS 6.5.0、Android API 36、arm64-v8a 上验证。导出工程包含源码与资源，接收端需要带对应 SDK 的 Studio。
+上表为此前版本的测试记录，各项已在 PICO B3110、PICO OS 6.5.0、Android API 36、arm64-v8a 上验证。导出工程包含源码与资源，接收端需要带对应 SDK 的 VicoFun。
 
 以下测试分别运行在普通 Pixel 6 模拟器的独立预览安装中。系统为 Android 16 Google APIs、API 36、x86_64，没有 PICO Spatial 和 OpenXR 运行时。
 

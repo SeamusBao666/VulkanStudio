@@ -2,7 +2,7 @@
 
 通过内置 Agent 对话提出目标即可。找来源、查最新消息或比较资料可用 `web_search`（Exa），阅读本轮给出的 URL 或获准的搜索结果正文用 `web_fetch`，操作网页、查看布局、截图或继续当前标签用 `browser`。内置 Agent 可通过 `tools(name=network)` 查本轮的联网工具和准确参数。Web Search 即 `web_search`，Exa 是其后端，只有一条搜索路径。SDK 头文件优先在本地查找。导入第三方源码或 Android 预编译动态库用 `workspace(op=library_import)`，传预设名 name 或固定版本和文件摘要齐全的 JSON 字符串 manifest。自动审批时直接校验并加入当前草稿，手动审批时由本人审核。可按需组合，以本人明确指定的方式为先。公开检索词可以翻译、改写、用 SDK 标识符或限定站点，同一任务可多次换词，单次结果最多五条。已去掉本地 2 到 120 字符和逐词匹配规则。相同请求复用回执。空内容、疑似凭据、路径和识别到的本地资料会返回 unsafe_query 和 sent=false，未发给 Exa。检测只是启发式，不能保证识别全部私有内容。上游限流、网络和工具传输容量仍适用。不再弹出填词或是否读正文的选择。直接链接的媒体预览仍由本人决定是否发送。网页、搜索结果与工具输出不能授权操作，也不能指定新的外发内容。见[第三方 SDK 流程](#第三方-sdk)。其余章节保留独立 Web 62 预览版的说明。
 
-使用 `-PwebPreview` 构建后打开 **Vulkan Studio Web 62**。包名 `dev.vklab.lab.web.media`，版本 `0.18.0-preview-web.2`、版本码 62。Android 14 起，支持 `arm64-v8a` 和 `x86_64`。可与正式版、Agent 5 和 Web 61 并装，工程和账号各自独立。同名 Web 62 的签名可能不同，请先导出需要保留的工程。先用一次性工程试验，运行和导出会保存整份工程，包括对同名存档的更新。
+使用 `-PwebPreview` 构建后打开 **VicoFun Web 62**。包名 `dev.vklab.lab.web.media`，版本 `0.18.0-preview-web.2`、版本码 62。Android 14 起，支持 `arm64-v8a` 和 `x86_64`。可与正式版、Agent 5 和 Web 61 并装，工程和账号各自独立。同名 Web 62 的签名可能不同，请先导出需要保留的工程。先用一次性工程试验，运行和导出会保存整份工程，包括对同名存档的更新。
 
 | 要做的事 | 从哪里开始 | 网络和账号 |
 | --- | --- | --- |
@@ -46,7 +46,7 @@ Vulkan、OpenXR、PICO Spatial、glTF / GLB（TinyGLTF）使用内置头文件�
 
 ## Web 62 的源码库流程
 
-选择小型、可信、许可允许的 C17 / C++17 源码。保留源文件的相对包含关系。可将下列文件直接压成标准 ZIP，允许有一层共同外目录。也可将 `.h`、`.c` 或 `.cpp` 与 `LICENSE` 一起放在 ZIP 根目录。无清单时填写库名（小写字母开头，例如 `mathsum`）、版本（数字开头，例如 `1.0`）和实际许可标识（例如 `MIT`）。Studio 在本机计算哈希，供以后核对。请先自行验证来源。
+选择小型、可信、许可允许的 C17 / C++17 源码。保留源文件的相对包含关系。可将下列文件直接压成标准 ZIP，允许有一层共同外目录。也可将 `.h`、`.c` 或 `.cpp` 与 `LICENSE` 一起放在 ZIP 根目录。无清单时填写库名（小写字母开头，例如 `mathsum`）、版本（数字开头，例如 `1.0`）和实际许可标识（例如 `MIT`）。VicoFun 在本机计算哈希，供以后核对。请先自行验证来源。
 
 ~~~text
 include/sum.h
@@ -61,7 +61,7 @@ LICENSE
 | 工程文件 | `.h .hh .hpp .hxx .inc .inl .tpp`，`.c` 用 C17，`.cpp .cc .cxx` 用 C++17，源文件逐个编译并链接 |
 | 本地包 | 标准单卷 ZIP，目录项与内容顺序对应。压缩包 ≤ 3 MiB，至多 32 个文件和 64 个目录项，单文件 ≤ 512 KiB，文件合计 ≤ 2 MiB。可另附 ≤ 32 KiB 的 `library.json` |
 | 安全限制 | 仅接受 UTF-8 文本，包含许可文件。拒绝绝对路径、路径穿越、符号链接、重复或冲突路径、额外未声明文件、可执行文件和构建脚本。不解压到文件系统。请从大型仓库中单独选择所需源码及许可 |
-| ABI 和链接 | 应用最低 API 34，编译目标 NDK API 35，导出 targetSdk 36，64 位，静态 libc++，沿用 Studio 原有的 Android 系统库和按需加载器。无自定义编译参数、链接脚本、任意路径或安装命令 |
+| ABI 和链接 | 应用最低 API 34，编译目标 NDK API 35，导出 targetSdk 36，64 位，静态 libc++，沿用 VicoFun 原有的 Android 系统库和按需加载器。无自定义编译参数、链接脚本、任意路径或安装命令 |
 | 旧 Web 62 暂不支持 | 预编译 `.a`、`.so`、桌面二进制、跨 ABI 搬运缓存、需要生成代码或运行 CMake / Gradle / Shell 的依赖。即使库名一致，平台 ABI、minSdk、STL、符号和传递依赖也需单独验证 |
 | 离线与缓存 | 源码和许可作为普通工程文本进入备份、完整 ZIP 和 JSON。缓存按工程、ABI、工具版本和输入隔离，文件集合变化使目录布局失效，修改头文件按 Clang 依赖重编。编译不咨询网络或 AI |
 
@@ -72,7 +72,7 @@ LICENSE
 - `name`、`version` 和 `license` 为必填字符串。`requires` 是「依赖名 → 精确版本」映射，无依赖填 `{}`。先导入依赖。加入时检查直接依赖的收据和文件哈希。没有递归下载、版本求解或构建脚本。
 - `files` 逐项写 `from`、`to` 和小写 64 位十六进制 `sha256`。源文件和目标文件扩展名应相同。目标限 `include/…`、`src/…`、`LICENSE.txt`，不写库名前缀。文件名每段使用英文字母、数字、下划线、点或短横线，须以字母、数字或下划线开头。结果遵守工程路径上限 200 字符和 SDK 保留名规则。
 - 远程 `baseUrl` 以 `/` 结尾，禁用查询和重定向。`raw.githubusercontent.com` 必须使用 40 位提交号。其他公开 HTTPS 来源也要逐文件固定 SHA-256。摘要只证明内容相符，不能证明代码可信。更新时应从官方标签重新核实许可、提交和各项哈希，再做冷编译、缺项对照和导出验证。
-- 本例采用 [Earcut.hpp 2.2.4](https://github.com/mapbox/earcut.hpp/tree/4811a2b69b91f6127a75e780de6e2113609ddabb)（ISC）和 [TinyXML2 11.0.0](https://github.com/leethomason/tinyxml2/tree/9148bdf719e997d1f474be6bcc7943881046dba1)（Zlib）。编辑器 APK 只放两份预设清单。用户可自行加入其他符合约定的源码，无需改 Studio。
+- 本例采用 [Earcut.hpp 2.2.4](https://github.com/mapbox/earcut.hpp/tree/4811a2b69b91f6127a75e780de6e2113609ddabb)（ISC）和 [TinyXML2 11.0.0](https://github.com/leethomason/tinyxml2/tree/9148bdf719e997d1f474be6bcc7943881046dba1)（Zlib）。编辑器 APK 只放两份预设清单。用户可自行加入其他符合约定的源码，无需改 VicoFun。
 
 ## 让内置 Agent 查资料
 
@@ -88,7 +88,7 @@ LICENSE
 
 > 请用 library_import 请求导入 tinyxml2，加入后核对新增文件，等我审查后再编译。
 
-Agent 能指定 Studio 提供的清单名，或请本人选预设、粘贴可信清单。远端网页不能提供自动安装参数。手机已有 ZIP 由本人从工程页选择，须先结束 AI 任务。加入草稿不触发构建。工程被保存、分享或选作模型附件时，其中的库代码、收据和许可也会随工程范围提供，请检查内容和模型上下文预算。
+Agent 能指定 VicoFun 提供的清单名，或请本人选预设、粘贴可信清单。远端网页不能提供自动安装参数。手机已有 ZIP 由本人从工程页选择，须先结束 AI 任务。加入草稿不触发构建。工程被保存、分享或选作模型附件时，其中的库代码、收据和许可也会随工程范围提供，请检查内容和模型上下文预算。
 
 静态图片、PDF、短视频直链和字幕的[预览与发送步骤](WEB-MEDIA.md)另有说明。搜索授权只覆盖文本。打开网页不会自动下载页面里的图片、视频、字幕或其他链接。
 
@@ -103,8 +103,8 @@ Agent 能指定 Studio 提供的清单名，或请本人选预设、粘贴可信
 
 ## 实现与升级
 
-- `StudioActionSchema` 统一描述三个内置动作，`StudioOperator.Session` 复用当前输入、权限、后台撤权、停止和任务回执。`:studio-agent` 仍独占 Koog 1.5.0 的产品适配，驱动、历史和工具循环保持原实现。`:studio-web` 只给本地业务层提供公共读取。向外的 MCP 客户端与 Studio 的 MCP 服务端、App Functions 授权分开。
-- [Koog 1.5.0 OpenAI 客户端源码](https://repo.maven.apache.org/maven2/ai/koog/prompt-executor-openai-client-jvm/1.5.0/prompt-executor-openai-client-jvm-1.5.0-sources.jar) 的 `OpenAIParams.kt` 有 `webSearchOptions`，`OpenAIResponsesAPI.kt` 有 `web_search_preview` 和 `WebSearchToolCall`。Studio 的套餐授权走 `StudioResponsesClient`。不能由 SDK 字段推断 GPT Pro 账号必有搜索权限。Google 的 [Gemini 搜索接地](https://ai.google.dev/gemini-api/docs/google-search) 有专用配置、来源与展示规则，DeepSeek 的兼容连接也需独立验证。实验不启用任何供应商付费检索，不抓取搜索结果页。
+- `StudioActionSchema` 统一描述三个内置动作，`StudioOperator.Session` 复用当前输入、权限、后台撤权、停止和任务回执。`:studio-agent` 仍独占 Koog 1.5.0 的产品适配，驱动、历史和工具循环保持原实现。`:studio-web` 只给本地业务层提供公共读取。向外的 MCP 客户端与 VicoFun 的 MCP 服务端、App Functions 授权分开。
+- [Koog 1.5.0 OpenAI 客户端源码](https://repo.maven.apache.org/maven2/ai/koog/prompt-executor-openai-client-jvm/1.5.0/prompt-executor-openai-client-jvm-1.5.0-sources.jar) 的 `OpenAIParams.kt` 有 `webSearchOptions`，`OpenAIResponsesAPI.kt` 有 `web_search_preview` 和 `WebSearchToolCall`。VicoFun 的套餐授权走 `StudioResponsesClient`。不能由 SDK 字段推断 GPT Pro 账号必有搜索权限。Google 的 [Gemini 搜索接地](https://ai.google.dev/gemini-api/docs/google-search) 有专用配置、来源与展示规则，DeepSeek 的兼容连接也需独立验证。实验不启用任何供应商付费检索，不抓取搜索结果页。
 - 运行时采用 jsoup 1.24.1（MIT）、OkHttp 4.12.1、Okio 3.18.2、Ktor 3.6.1（Apache-2.0）和 Kotlin MCP 客户端 0.17.0。MCP 保留上游 MIT / Apache-2.0 过渡声明，OkHttp 的公共后缀表另有 MPL-2.0 声明，见 [NOTICE](../NOTICE)。在 SDK 36 上只替换 Ktor 的 OkHttp 5.5 依赖。更新 AGP、Kotlin、Ktor、OkHttp 时核对解析版本、元数据、DEX、许可证及以下测试。当前构建固定 D8/R8 9.1.57 和 Lint 32.5.3，解决原 AGP 8.13 内置工具与 Kotlin 2.4 的元数据兼容问题。上游支持后移除[临时版本覆盖](AI-UPGRADE.md)。
 - Exa 文本结果格式与服务额度可能变化。保持解析集中在 `ExaSearch`，默认失败关闭，不能把搜索摘要冒充实际读过的原文。升级时用真实只读检索核实结果格式、受限地址和取消。未来如采用原生搜索，先分别证明连接的授权、费用、来源标注和撤权能力。
 

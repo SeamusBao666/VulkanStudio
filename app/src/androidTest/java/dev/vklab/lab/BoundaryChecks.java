@@ -111,18 +111,26 @@ final class BoundaryChecks {
         var fixture=new java.util.HashMap<>(java.util.Map.of("state","state","listFiles","list","readFile","read","listSkills","skill_list",
             "readSkill","skill_read","diagnostics","log","edit","edit","ui","ui_scroll","tap","tap"));
         fixture.putAll(java.util.Map.of("build","build","run","run","status","execution_status","openGit","open_git"));
-        for(String op:java.util.List.of("gitStatus","gitBranches","gitLog","gitDiff","gitInit","gitAdd","gitUnstage",
+        for(String op:java.util.List.of("terminalPwd","terminalCd","terminalLs","terminalSave",
+                "terminalTree","terminalGrep","terminalHead","terminalTail","terminalWc","terminalDiff",
+                "terminalSort","terminalUniq","terminalPipe","gitChanges",
+                "gitStatus","gitBranches","gitLog","gitDiff","gitInit","gitAdd","gitUnstage",
                 "gitCommit","gitCreateBranch","gitSwitch","gitRestoreFile","gitRestore")){
             fixture.put(op,op.replaceAll("([A-Z])","_$1").toLowerCase(java.util.Locale.ROOT));
         }
-        check(fixture.size()==25,"platform binding count");
+        check(fixture.size()==39,"platform binding count");
         for(var item:fixture.entrySet()){
             String name=item.getKey(),id=StudioFunctions.PREFIX+name;
             check(ids.remove(id),"missing platform binding "+name);
             var args=new android.app.appsearch.GenericDocument.Builder<>("","","params");
             switch(name){
                 case "edit" -> args.setPropertyString("path",Project.ENTRY).setPropertyString("old","return 0").setPropertyString("text","return 7");
-                case "readFile","gitDiff" -> args.setPropertyString("path",Project.ENTRY);
+                case "readFile","gitDiff","terminalHead","terminalTail","terminalWc","terminalSort","terminalUniq" ->
+                    args.setPropertyString("path",Project.ENTRY);
+                case "terminalDiff" -> args.setPropertyString("path",Project.ENTRY).setPropertyString("to","lib.cpp");
+                case "terminalGrep" -> args.setPropertyString("text","main");
+                case "terminalPipe" -> args.setPropertyString("text","cat main.cpp | wc -l");
+                case "gitChanges" -> args.setPropertyString("target","staged");
                 case "gitAdd","gitUnstage","gitRestoreFile" -> args.setPropertyString("revision","1".repeat(40)).setPropertyString("path",Project.ENTRY);
                 case "gitCommit" -> args.setPropertyString("revision","1".repeat(40)).setPropertyString("subject","fixture");
                 case "gitSwitch","gitCreateBranch" -> args.setPropertyString("revision","1".repeat(40)).setPropertyString("name","topic");

@@ -244,7 +244,7 @@ static int renderStereo(const StudioVrContext* host) {
     }catch(int result){return result;}
 }
 
-// Studio 只派发窗口事件。这个示例选择在进入时启用 OpenXR 和低头退出层。
+// VicoFun 只派发窗口事件。这个示例选择在进入时启用 OpenXR 和低头退出层。
 // 两个回调在同一工作线程执行，与 preview.cpp 的 studio_main 共享数据。
 extern "C" void studio_vr_enter(const StudioVrContext* host){
     printf("VR enter t=%.2f\n",sceneSeconds.load());

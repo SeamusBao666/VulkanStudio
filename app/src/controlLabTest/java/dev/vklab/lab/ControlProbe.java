@@ -20,7 +20,7 @@ public final class ControlProbe extends Instrumentation {
             out.putString("variant",BuildConfig.CONTROL_LAB?"review":"standard");
             check(ctx.getPackageName().equals("dev.vklab.lab.atomtrial18")&&
                 Build.MODEL.startsWith("sdk_gphone")&&Build.VERSION.SDK_INT==36&&Build.SUPPORTED_ABIS[0].equals("x86_64"),"scope");
-            check(List.of("shell","terminal","settings","sdk","rename","round","managed","switch","manual","full","custom","bad","entry","core","projects","import","pending","local","search","flow","git","browser","deny","files","remove","source","budget").contains(mode),"unknown probe");
+            check(List.of("shell","terminal","settings","sdk","rename","round","managed","switch","manual","full","custom","bad","entry","core","projects","import","pending","local","search","flow","git","browser","deny","files","remove","source","usage").contains(mode),"unknown probe");
             if(mode.equals("entry"))BrowserLaunchChecks.run(this,out);
             else if(mode.equals("core")){BrowserChecks.run(ctx,out);out.remove("demoPng");}
             else{
@@ -36,7 +36,7 @@ public final class ControlProbe extends Instrumentation {
                     else if(mode.equals("switch"))switchTest();
                     else if(mode.equals("pending"))pendingSwitch();
                     else if(mode.equals("files"))files();
-                    else if(Set.of("local","search","flow","git","browser","deny","remove","source","budget").contains(mode))scenario();
+                    else if(Set.of("local","search","flow","git","browser","deny","remove","source","usage").contains(mode))scenario();
                     else projects();
                 }finally{runOnMainSync(()->{a.operator.interrupt("test");a.finish();});}
             }
@@ -182,9 +182,15 @@ public final class ControlProbe extends Instrumentation {
         var whole=new java.io.ByteArrayOutputStream();complete.writeZip(whole);
         var restored=Project.incoming(whole.toByteArray(),null).project();
         check(spec.intact(restored)&&spec.without(restored).sameContents(base),"ZIP transfer");
+        whole.reset();
+        new AiPackage("Review SDK",complete,"",List.of()).write(whole);
+        var shared=Project.read(whole.toByteArray());
+        check(spec.intact(shared)&&spec.without(shared).sameContents(base),"SDK in creation package");
+        for(String abi:List.of("x86_64","arm64-v8a"))
+            check(SharedLibraries.resolve(shared,abi).size()==1,"reimported SDK "+abi);
         try{spec.assemble(base,f->f.from().equals(xp)?arm:data.get(f.from()));throw new AssertionError("bad hash");}
         catch(java.io.IOException expected){check(expected.getMessage().startsWith("hash_mismatch"),"hash");}
-        out.putString("local","single .so, dual ABI SDK ZIP, project reimport, remove, wrong ABI, missing ABI, bad ELF and hash");
+        out.putString("local","single .so, dual ABI SDK ZIP, project and AI package reimport, remove, wrong ABI, missing ABI, bad ELF and hash");
         out.putString("x86_64",SharedLibraries.hash(x));out.putString("arm64",SharedLibraries.hash(arm));
         var hits=new java.util.concurrent.atomic.AtomicInteger();
         ui(()->{
@@ -234,7 +240,7 @@ public final class ControlProbe extends Instrumentation {
             }
         }
         var s=new Script();
-        ui(()->{ProviderChecks.begin(a,"导入 mathlab 动态库，编译运行两次，再移除库 mathlab，核对结果",new StudioOperator.Grant(true,false),s,null);return null;});
+        ui(()->{ProviderChecks.begin(a,"导入 mathlab 动态库，编译运行两次，再移除库 mathlab，核对结果",new StudioOperator.Grant(false),s,null);return null;});
         for(int i=0;i<600&&ui(a.operator::active);i++)Thread.sleep(100);
         out.putInt("simulatedRequests",hits.get());
         if(s.problem!=null)throw new AssertionError(s.problem);
@@ -282,7 +288,7 @@ public final class ControlProbe extends Instrumentation {
             }
         }
         var script=new Script();
-        ui(()->{ProviderChecks.begin(a,"初始化 Git，修改代码并把工程 "+old+" 重命名为 "+next+"，核对结果",new StudioOperator.Grant(true,false),script,null);return null;});
+        ui(()->{ProviderChecks.begin(a,"初始化 Git，修改代码并把工程 "+old+" 重命名为 "+next+"，核对结果",new StudioOperator.Grant(false),script,null);return null;});
         for(int i=0;i<300&&ui(a.operator::active);i++)Thread.sleep(100);
         if(script.problem!=null)throw new AssertionError(script.problem);
         check(script.step==7&&!ui(a.operator::active),"finished");
@@ -365,7 +371,7 @@ public final class ControlProbe extends Instrumentation {
         for(int i=0;i<4;i++){
             script.round=i;script.step=0;
             ui(()->{
-                ProviderChecks.begin(a,"修改并编译运行，保留草稿",new StudioOperator.Grant(true,false),script,null);
+                ProviderChecks.begin(a,"修改并编译运行，保留草稿",new StudioOperator.Grant(false),script,null);
                 check(!a.unsaved(),"checkpoint");
                 var footer=(android.view.View)get(((Assistant)get(a,"assistant")).codex,"entry");
                 check(labels(footer,a.getString(R.string.ui_usage)).isEmpty(),"running footer");
@@ -469,7 +475,7 @@ public final class ControlProbe extends Instrumentation {
             case "deny" -> "新建并保存工程，不要删除存档 "+name;
             case "source" -> "新建并保存工程，查看 Git 历史，不要运行";
             case "remove" -> "新建工程，导入 earcut，核对后移除源码库 earcut，保存";
-            case "budget" -> "设置下次任务运行次数为 3 次，查看语言，最后将运行次数恢复为不限";
+            case "usage" -> "查看当前语言";
             default -> throw new AssertionError(mode);
         };
         var hits=new java.util.concurrent.atomic.AtomicInteger();
@@ -626,11 +632,13 @@ public final class ControlProbe extends Instrumentation {
                         case 5 -> obj("action","library_list");
                         default -> {check(r.getJSONArray("installed").length()==0,"empty");yield null;}
                     };
-                    case "budget" -> switch(n){
-                        case 0 -> obj("action","task_limit","target","runs","value",3);
-                        case 1 -> {check(r.getInt("nextRuns")==3&&r.getJSONObject("taskBudget").getInt("runLimit")==0,"active budget");yield obj("action","settings","target","status");}
-                        case 2 -> {check(r.has("language"),"language");yield obj("action","task_limit","target","runs","value",0);}
-                        default -> {check(r.getInt("nextRuns")==0,"restored");yield null;}
+                    case "usage" -> switch(n){
+                        case 0 -> obj("action","settings","target","status");
+                        default -> {
+                            check(r.has("language")&&!r.has("nextRuns")&&!r.has("nextMinutes"),"only language settings");
+                            check(r.getJSONObject("taskBudget").getLong("stepsUsed")>0,"usage counters");
+                            yield null;
+                        }
                     };
                     default -> throw new AssertionError();
                 };
@@ -639,7 +647,7 @@ public final class ControlProbe extends Instrumentation {
         Script script=new Script();
         boolean deny=mode.equals("deny")||mode.equals("source");
         try{
-            ui(()->{ProviderChecks.begin(a,prompt,new StudioOperator.Grant(true,false),script,null);return null;});
+            ui(()->{ProviderChecks.begin(a,prompt,new StudioOperator.Grant(false),script,null);return null;});
             for(int i=0;i<900&&ui(a.operator::active);i++){
                 ui(()->{
                     Object session=get(a.operator,"current");
@@ -682,7 +690,7 @@ public final class ControlProbe extends Instrumentation {
         }
         var script=new Script();
         var session=ui(()->{
-            ProviderChecks.begin(a,"编译当前工程",new StudioOperator.Grant(true,true),script,null);
+            ProviderChecks.begin(a,"编译当前工程",new StudioOperator.Grant(true),script,null);
             return a.operator.conversation();
         });
         for(int i=0;i<140&&!ui(()->get(session,"confirmation")!=null);i++)Thread.sleep(100);
@@ -718,7 +726,7 @@ public final class ControlProbe extends Instrumentation {
             }
         }
         var script=new Script();
-        var start=ui(()->{ ProviderChecks.begin(a,"修改当前工程的 main.cpp，再核对状态",new StudioOperator.Grant(true,false),script,null);return a.operator.conversation();});
+        var start=ui(()->{ ProviderChecks.begin(a,"修改当前工程的 main.cpp，再核对状态",new StudioOperator.Grant(false),script,null);return a.operator.conversation();});
         try{
             check(ready.await(10,TimeUnit.SECONDS),"request");
             ui(()->{
@@ -786,7 +794,7 @@ public final class ControlProbe extends Instrumentation {
         }
         var script=new Script();
         ui(()->{
-            ProviderChecks.begin(a,(browser?"打开内置浏览器，再":"")+"帮我新建工程 "+one+(lib?"，导入 earcut 源码库，保存，编译并运行":"，写入并保存，再新建 "+two+" 并保存，最后打开第一个工程读取代码"),new StudioOperator.Grant(true,mode.equals("manual")),script,null);
+            ProviderChecks.begin(a,(browser?"打开内置浏览器，再":"")+"帮我新建工程 "+one+(lib?"，导入 earcut 源码库，保存，编译并运行":"，写入并保存，再新建 "+two+" 并保存，最后打开第一个工程读取代码"),new StudioOperator.Grant(mode.equals("manual")),script,null);
             return null;
         });
         for(int i=0;i<480&&ui(a.operator::active);i++){

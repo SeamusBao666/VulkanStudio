@@ -6,12 +6,12 @@
 
 ## 先确定修改位置
 
-内置 Agent 只有一个驱动。Studio 负责业务、权限和手机交互，Koog 负责会话、提示历史、策略运行、原生工具调用及事件。添加业务能力时先改 `StudioActionSchema` 和共用执行器，声明适用渠道、副作用、校验和并发。在 `ToolMenu` 核对分类与按需查询，保留完整动作参数和授权校验。随后运行 [入口对照测试](AI-COVERAGE.md#验证证据)。无须改 Koog、逐家写工具列表或为 MCP 写第二个业务函数。
+内置 Agent 只有一个驱动。VicoFun 负责业务、权限和手机交互，Koog 负责会话、提示历史、策略运行、原生工具调用及事件。添加业务能力时先改 `StudioActionSchema` 和共用执行器，声明适用渠道、副作用、校验和并发。在 `ToolMenu` 核对分类与按需查询，保留完整动作参数和授权校验。随后运行 [入口对照测试](AI-COVERAGE.md#验证证据)。无须改 Koog、逐家写工具列表或为 MCP 写第二个业务函数。
 
 | 位置 | 只处理这些职责 |
 |---|---|
 | `app/src/main/java/dev/vklab/lab/AgentDriver.java` | Java 接口。应用类加载器的 `ServiceLoader` 必须恰好找到一个实现。Agent 使用限本任务的 Host。Chat 只取得 Transport，没有 Actions。对外不可指定加载类或服务地址。 |
-| `StudioOperator.Session`、`TaskActions`、`StudioActions`、`EditGuard`、`TaskBudget` | 授权、范围、前台、取消、修改保护、显式预算和执行。工具调用直到落地仍复核。Java 业务层不依赖 Koog 类型。 |
+| `StudioOperator.Session`、`TaskActions`、`StudioActions`、`EditGuard`、`TaskUsage` | 授权、范围、前台、取消、修改保护、用量统计和执行。工具调用直到落地仍复核。Java 业务层不依赖 Koog 类型。 |
 | `studio-agent/src/main/kotlin/dev/vklab/lab/agent/` | 所有产品代码对 Koog API 的依赖。`KoogDriver.kt` 选择一个已授权连接和一个 executor。`StudioAgent.kt` 把同一份声明转为原生工具，组合会话节点和事件。其余三个文件处理消息格式差异。 |
 | `ApiProvider`、`ChatGptProvider`、`ChatGptResponses`、`StudioAi` | 模型目录和能力、原有认证及固定端点、传输生命周期、用量、Chat 的输入和回复。已授权的 ChatGPT 套餐连接与 OpenAI API 分离。没有密钥转交、自动改用付费 API 或旧 Agent 回退。 |
 | `McpServer`、`StudioFunctions`、`AiPackage` 和 `Project.incoming` | 外部由客户端管理自己的 Agent。App Functions 保留 Android 调用者权限。手工分享使用选定快照和本机审核，不发模型请求。修改 Koog 不应改变三条入口的权限。 |
@@ -20,7 +20,7 @@
 
 1. 在独立分支记录当前提交、已签 APK 的包名、版本和公开证书指纹。先用现有基线跑下面短测，可将结果与候选版本对照。
 2. 查 [上游发行说明](https://github.com/JetBrains/koog/releases)、[客户端接口](https://docs.koog.ai/llm-providers/) 和 [Maven Central 稳定产物](https://repo.maven.apache.org/maven2/ai/koog/agents-core/1.5.0/)。只在 `studio-agent/build.gradle` 调整 `koogVersion`，本轮为 1.5.0。五个模块同步升级。禁止静默跟随动态或预览版。
-3. `./gradlew :studio-agent:dependencies --configuration runtimeClasspath` 检查实际解析的版本，尤其是 Kotlin、序列化与 Ktor。基线 Gradle 8.13、AGP 8.13.0、JDK 17、Kotlin 2.4.21、Ktor BOM 3.6.1。AGP 内附的 D8 8.13.6 报 Kotlin 元数据改写错误，按 [Android 兼容表](https://developer.android.com/build/kotlin-support) 在 settings.gradle 单独指定 D8/R8 9.1.57（仅构建用，BSD-3-Clause / Apache-2.0）。AGP 自带兼容版本时移除。默认 Lint 也无法读取 Kotlin 2.4 元数据，暂以 `android.experimental.lint.version=9.5.3` 切换到 Lint 32.5.3。该开关属于 AGP 实验选项，升级后一起移除并重跑 `:app:lintDebug`。必要时单独提交兼容修改。Kotlin MCP SDK 0.17.0 在 `:studio-agent` 仍仅用于客户端测试。在独立的 `:studio-web` 中它只连接固定的 Exa 搜索工具，不能向 Koog 注册远端工具或影响 Studio MCP 服务端。
+3. `./gradlew :studio-agent:dependencies --configuration runtimeClasspath` 检查实际解析的版本，尤其是 Kotlin、序列化与 Ktor。基线 Gradle 8.13、AGP 8.13.0、JDK 17、Kotlin 2.4.21、Ktor BOM 3.6.1。AGP 内附的 D8 8.13.6 报 Kotlin 元数据改写错误，按 [Android 兼容表](https://developer.android.com/build/kotlin-support) 在 settings.gradle 单独指定 D8/R8 9.1.57（仅构建用，BSD-3-Clause / Apache-2.0）。AGP 自带兼容版本时移除。默认 Lint 也无法读取 Kotlin 2.4 元数据，暂以 `android.experimental.lint.version=9.5.3` 切换到 Lint 32.5.3。该开关属于 AGP 实验选项，升级后一起移除并重跑 `:app:lintDebug`。必要时单独提交兼容修改。Kotlin MCP SDK 0.17.0 在 `:studio-agent` 仍仅用于客户端测试。在独立的 `:studio-web` 中它只连接固定的 Exa 搜索工具，不能向 Koog 注册远端工具或影响 VicoFun MCP 服务端。
 4. 依次检查下表。升级时先尝试删除已经由上游覆盖的适配。每删一处先验证当年需要它的场景。不要复制 Koog 源码、另维护规划器或通过另一套工具表适配。
 5. 对照 DEX、ServiceLoader 和两个 ABI，执行设备验收。升级和无关业务改动分开提交。确认成功前保留原包和源码。
 
@@ -28,14 +28,14 @@
 
 | 接触点 | 原因 | 何时可删 |
 |---|---|---|
-| `StudioAgent.studioRun` | 使用 `AIAgent.createSession`、`strategy`、`ToolRegistry`、`nodeExecuteTools` 和 `EventHandler`。内置统一并行开关不能同时表达两项 SDK 查询并发和其余操作串行。补充消息到达后要丢弃尚未执行的旧批次，并拦截重复或缺失的工具 ID。 | 上游策略可根据工具声明选择并发、在落地前接收补充并保持工具调用与结果成对后，用预置策略通过并发、停止、追问和重放测试。Studio 执行器仍做最终互斥。 |
-| `nodeLLMCompressHistory` | 1.5.0 的历史压缩预设在压缩后可能丢掉最新一组结果。目前把上游压缩节点的输出送入下一轮，使用 `WholeHistory`，阈值来自所选模型窗口和 token 用量。节点上限显式设为 `Int.MAX_VALUE`，避免默认 50 个节点提前终止，费用风险见[任务边界](AI-LIMITS.md)。 | 预置策略压缩后工具 ID、结果和下一轮提示一致，且提供适合现有预算语义的开关。必须保留显式的用户预算。 |
+| `StudioAgent.studioRun` | 使用 `AIAgent.createSession`、`strategy`、`ToolRegistry`、`nodeExecuteTools` 和 `EventHandler`。内置统一并行开关不能同时表达两项 SDK 查询并发和其余操作串行。补充消息到达后要丢弃尚未执行的旧批次，并拦截重复或缺失的工具 ID。 | 上游策略可根据工具声明选择并发、在落地前接收补充并保持工具调用与结果成对后，用预置策略通过并发、停止、追问和重放测试。VicoFun 执行器仍做最终互斥。 |
+| `nodeLLMCompressHistory` | 1.5.0 的历史压缩预设在压缩后可能丢掉最新一组结果。目前把上游压缩节点的输出送入下一轮，使用 `WholeHistory`，阈值来自所选模型窗口和 token 用量。节点上限显式设为 `Int.MAX_VALUE`，避免默认 50 个节点提前终止，费用风险见[任务边界](AI-LIMITS.md)。 | 预置策略压缩后工具 ID、结果和下一轮提示一致，且长任务不会因默认节点数中断。保留停止和撤权检查。 |
 | `Tool.encodeResultToParts` | 结果保留请求 ID。图片按工具名和 ID 附在普通结果之后的 user 消息中，兼容只接受用户图片的连接。用户补充单独排序。 | 各客户端原生支持工具图并通过两张不同图片、逆序响应、非视觉模型、本机显示和取消用例后简化。 |
-| `StudioChatClient.kt`、`KoogDriver.kt` | OpenAI 兼容和 Anthropic 使用上游客户端。保留 Studio schema 条件约束、选中强度、输出上限与流终止检查。DeepSeek 连续工具的 `reasoning_content` 仅在任务内按协议回传，不交给界面、日志和持久历史。 | 上游直接保留完整约束、思考设置、流式多工具和中断语义，断流测试证明不会执行半条指令。应用始终控制实际账号和网络连接。 |
+| `StudioChatClient.kt`、`KoogDriver.kt` | OpenAI 兼容和 Anthropic 使用上游客户端。保留 VicoFun schema 条件约束、选中强度、输出上限与流终止检查。DeepSeek 连续工具的 `reasoning_content` 仅在任务内按协议回传，不交给界面、日志和持久历史。 | 上游直接保留完整约束、思考设置、流式多工具和中断语义，断流测试证明不会执行半条指令。应用始终控制实际账号和网络连接。 |
 | `GeminiClient.kt` | 该版本 Google 客户端仍为预览，流式调用未保留所需的 `thoughtSignature`。目前只处理 GenerateContent 消息和不带 ID 的工具调用，复用 Koog `LLMClient`。 | 稳定 Google 客户端在合成的有签名、无 ID、多工具、图片、用量和取消用例全部通过，并可沿用当前认证。 |
-| `AgentDriver.Model`、`StudioTool` 与 `GeminiClient` | Koog 1.5.0 的 `LLMCapability` 和 `AttachmentSource` 表达图片、PDF、视频。Studio 先核验所选模型与端点，用户核对附件，现有 Gemini 适配只把标准二进制部分投射为 `inlineData`。 | 优先切换到能保留签名、工具顺序、原生附件和撤权行为的上游实现。移除适配前核对 `ProviderContract`、`ComposerFlow.webMedia*`、[功能及费用边界](WEB-MEDIA.md)。禁止根据 SDK 字段自动开启托管搜索。 |
+| `AgentDriver.Model`、`StudioTool` 与 `GeminiClient` | Koog 1.5.0 的 `LLMCapability` 和 `AttachmentSource` 表达图片、PDF、视频。VicoFun 先核验所选模型与端点，用户核对附件，现有 Gemini 适配只把标准二进制部分投射为 `inlineData`。 | 优先切换到能保留签名、工具顺序、原生附件和撤权行为的上游实现。移除适配前核对 `ProviderContract`、`ComposerFlow.webMedia*`、[功能及费用边界](WEB-MEDIA.md)。禁止根据 SDK 字段自动开启托管搜索。 |
 | `:studio-web` 的 `PublicWeb`、`ExaSearch` | jsoup 1.24.1 提取正文。Ktor 3.6.1 的 OkHttp 引擎显式搭配 OkHttp 4.12.1，默认 5.5.x Android 组件要求 SDK 37。服务返回文本格式有变时安全失败。 | 先看 `:app:dependencies --configuration debugRuntimeClasspath`。升级 SDK / AGP 后重新评估默认传输和原生搜索授权，保留实际套接字地址检查、取消和结果来源。检查 APK 的 `simplelogger.properties`，确保 Koog、Ktor 和 MCP 不在默认日志中输出工具参数。用[分层验证](WEB-RESEARCH.md)检查服务协议，禁止在 CI 自动联网检索。 |
-| `StudioResponsesClient.kt` | 套餐登录沿用用户选择的 Studio 授权和 Responses 通道。保留 `studio` 命名空间、工具 ID、必要的不透明延续字段和完成事件。 | 官方支持的等价绑定满足现有登录范围，并通过 `ChatGptDriverChecks` 和本人登录的设备冒烟。不能用 API Key 机制替换订阅。 |
+| `StudioResponsesClient.kt` | 套餐登录沿用用户选择的 VicoFun 授权和 Responses 通道。保留 `studio` 命名空间、工具 ID、必要的不透明延续字段和完成事件。 | 官方支持的等价绑定满足现有登录范围，并通过 `ChatGptDriverChecks` 和本人登录的设备冒烟。不能用 API Key 机制替换订阅。 |
 
 ## 升级短测
 

@@ -46,8 +46,14 @@ final class BrowserAccess {
         if(!granted(viewport)){stop();return;}
         main.postDelayed(this::watch,this,500);
     }
-    boolean release(DeviceExecutor task){
-        if(!granted(task)||!task.release())return false;
+    boolean release(DeviceExecutor task){return release(task,null);}
+    boolean release(DeviceExecutor task,String receiver){
+        if(!granted(task))return false;
+        boolean remember=receiver!=null&&task.hasSharedFrame();
+        if(!task.release())return false;
+        // The shared WebView has been returned, but the dock hasn't selected a
+        // fallback personal tab yet. Only the last admitted frame may continue.
+        if(remember)pages.remember(receiver);
         disconnect(false);
         return true;
     }

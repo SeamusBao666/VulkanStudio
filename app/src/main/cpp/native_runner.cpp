@@ -566,9 +566,9 @@ Java_dev_vklab_lab_NativeRunService_runLibrary(JNIEnv* env, jobject service, jin
         bindFiles(fileRequest);
         using BindLifecycle = unsigned* (*)(void (*)());
         auto lifecycle = reinterpret_cast<BindLifecycle>(dlsym(handle, "studio_bind_lifecycle"));
-        if (!lifecycle) return fail(env, "Missing Studio lifecycle");
+        if (!lifecycle) return fail(env, "Missing VicoFun lifecycle");
         unsigned* gate = lifecycle(parkProjectThread);
-        if (!gate) return fail(env, "Missing Studio pause gate");
+        if (!gate) return fail(env, "Missing VicoFun pause gate");
         {
             std::lock_guard<std::mutex> lock(vrMutex);
             pauseState = gate;

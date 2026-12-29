@@ -27,7 +27,7 @@ allprojects { pr ->
                 if (pr.hasProperty("studioExportApk"))
                     systemProperty "studio.exportApk", pr.rootProject.file(pr.property("studioExportApk"))
                 if (pr.hasProperty('studioTestJavaHome'))
-                    executable = new File(pr.property('studioTestJavaHome'), 'bin/java')
+                    executable = new File(pr.property('studioTestJavaHome'), System.getProperty('os.name').startsWith('Windows') ? 'bin/java.exe' : 'bin/java')
                 if (pr.hasProperty('studioTestAndroid')) {
                     systemProperty "robolectric.offline", "true"
                     systemProperty "robolectric.dependency.dir", pr.property('studioTestAndroid')

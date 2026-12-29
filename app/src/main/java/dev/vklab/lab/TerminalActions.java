@@ -58,7 +58,7 @@ final class TerminalActions {
             case "git" -> git(rest,params);
             default -> throw new IllegalArgumentException();
         };
-        // Resolve before approvals, task budgets, edit guards and asynchronous execution.
+        // Resolve before approvals, edit guards and asynchronous execution.
         return StudioActionSchema.parse(params.toString(),action);
     }
     private String git(List<String> args,JSONObject params)throws Exception{

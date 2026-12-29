@@ -44,7 +44,7 @@ final class PersonalChecks {
         var checked=new CompletableFuture<String>();
         step(test,()->{
             // loadDataWithBaseURL has a synthetic base URI and a null history URL.
-            check("Studio Web Lab".equals(tab.view.getTitle()),"demo only");
+            check("VicoFun Web Lab".equals(tab.view.getTitle()),"demo only");
             String change=initialize?"document.getElementById('q').value='Demo';document.getElementById('go').click();":"";
             tab.view.evaluateJavascript("(()=>{if(document.baseURI!=='"+BrowserWindow.DEMO+"')return false;"+
                 change+"return document.getElementById('result').textContent.trim().replace(/ +/g,' ')==='01 Demo'&&document.getElementById('q').value==='Demo'})()",checked::complete);
@@ -54,7 +54,7 @@ final class PersonalChecks {
     private static void holdLink(StudioAiChecks test,WebDock dock,PersonalWindow tab,Bundle out)throws Exception{
         var ready=new CompletableFuture<String>();
         step(test,()->{
-            check("Studio Web Lab".equals(tab.view.getTitle()),"fixture link");
+            check("VicoFun Web Lab".equals(tab.view.getTitle()),"fixture link");
             tab.view.evaluateJavascript("(()=>{if(document.baseURI!=='"+BrowserWindow.DEMO+"')return false;"+
                 "let a=document.querySelector('a');a.href='https://example.org/';"+
                 "a.setAttribute('style','position:fixed;left:0;top:0;width:100%;height:80px;z-index:99');return true})()",ready::complete);
@@ -129,7 +129,7 @@ final class PersonalChecks {
                 check(p.x!=rect[2]||p.y!=rect[3],"drag");
                 out.putString("drag","PASS moved within Studio");
             });
-            test.awaitUi(()->"Studio Web Lab".equals(first[0].view.getTitle()),"self-test fixture");
+            test.awaitUi(()->"VicoFun Web Lab".equals(first[0].view.getTitle()),"self-test fixture");
             demoState(test,first[0],true);
             step(test,()->{
                 check(!dock.offerLink(first[0],"file:///blocked"),"blocked scheme");
@@ -160,7 +160,7 @@ final class PersonalChecks {
             Thread.sleep(450);
             step(test,()->{
                 check(field(dock,"active")==first[0]&&first[0].view.isShown(),"switch");
-                check("Studio Web Lab".equals(first[0].view.getTitle()),"previous tab restored");
+                check("VicoFun Web Lab".equals(first[0].view.getTitle()),"previous tab restored");
                 out.putString("tabs","PASS create, switch and restore previous document");
                 click(control(dock,4));
             });

@@ -101,14 +101,14 @@ def require_test_device(codex):
 def check_codex():
     import codex_mcp_check
     with paired_test(native=True, codex=True) as (url, step):
-        print("Studio ready for offline Codex", flush=True)
+        print("VicoFun ready for offline Codex", flush=True)
         def confirm(actions):
             # Compare the names discovered by Codex with the active device's external projection.
             step("actions:" + ",".join(sorted(actions)))
             step("combined")
 
         tools, actions, size = codex_mcp_check.check_url(url, confirm=confirm)
-        assert tools == 7
+        assert tools == 20 and actions > tools
         print(f"PASS Codex discovery {tools} tools, {actions} actions, {size} bytes, consent, SDK and state",
               flush=True)
     print("PASS Codex disconnect")
@@ -118,14 +118,18 @@ def check():
     with paired_test(native=True) as (mcp, step):
         step("watching")
         assert mcp.watch and mcp("status",{})["status"]=="ok" and len(mcp.tools)==8
-        assert "state" in mcp("catalog",{})
-        def action():
-            return client.dispatch(mcp,"operate",{"command":{"action":"state"}})
+        assert {"state", "projects", "open", "tag"} <= mcp("catalog",{}).keys()
+        def action(name="state", **params):
+            return client.dispatch(mcp,"operate",{"command":{"action":name, **params}})
         first = action()
-        assert first["runAllowed"] and not first["library"]
-        print("PASS one confirmation for read and execution, current project only", flush=True)
-        assert client.dispatch(mcp,"operate",{"command":{"action":"done","message":"完成"}})["status"]=="ok"
+        assert first["runAllowed"] and first["library"]
+        assert isinstance(action("projects")["projects"], list)
+        assert isinstance(action("tag", target="list", sample="triangle")["tags"], str)
+        print("PASS one consent for read and execution including global projects and tags", flush=True)
+        assert action("done", message="完成")["status"]=="ok"
         assert client.is_failure(action())
+        assert client.is_failure(action("projects"))
+        assert client.is_failure(action("tag", target="list"))
         if "--idle" in sys.argv:
             sid = mcp.sid
             print("Holding an authorized connection without RPCs for 190 seconds", flush=True)
@@ -150,12 +154,16 @@ def check():
             return client.dispatch(lambda op, data: call(op, data, ws), "operate", body)
 
         assert client.is_failure(operate("state")), "pairing alone must not allow control"
+        assert client.is_failure(operate("projects"))
+        assert client.is_failure(operate("tag", target="list"))
         step("grant")
         state = operate("state", ws=True)
-        assert state.get("runAllowed") and not state["library"], "missing foreground grant"
-        assert client.is_failure(operate("projects"))
+        assert state.get("runAllowed") and state["library"], "missing foreground grant"
+        assert isinstance(operate("projects")["projects"], list)
+        assert isinstance(operate("tag", ws=True, target="list", sample="triangle")["tags"], str)
         assert client.is_failure(operate("write", path="../test.cpp", text=""))
         assert operate("sample", sample="triangle")["ok"]
+        assert operate("state")["library"]
         assert operate("stat", path="main.frag")["bytes"] > 0
         assert operate("mkdir", path="src")["ok"]
         assert operate("write", path="src/temp.hpp", text="// test")["ok"]
@@ -191,6 +199,8 @@ def check():
         assert operate("stop", ws=True)["ok"]
         assert operate("done", message="三角形验证通过")["status"] == "ok"
         assert client.is_failure(operate("state")), "grant survived done"
+        assert client.is_failure(operate("projects"))
+        assert client.is_failure(operate("tag", target="list"))
         print("PASS: paired-only denial, grant, HTTP/WS, draft, Vulkan, gesture, screenshot, pause/resume, revocation")
 
 

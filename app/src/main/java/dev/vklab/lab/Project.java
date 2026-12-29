@@ -832,7 +832,10 @@ final class Project implements RunFiles.Scope {
                         if(root.contains("/")||!segment(root))throw new IOException("请将工程放在 ZIP 根目录");
                     }
                 }
-                if(binaryFile(n)){
+                // A ZIP may wrap the project in one directory, and project.json can
+                // follow its assets. Classify SDK libraries before decoding any text.
+                // The manifest and final project-relative path are still checked below.
+                if(binaryFile(n)||n.endsWith(".so")&&sharedLibrary(n.substring(n.indexOf('/')+1))){
                     String value=ProjectStorage.read(z,left,batch);
                     left-=ProjectStorage.size(value,batch);
                     entries.put(n,value);

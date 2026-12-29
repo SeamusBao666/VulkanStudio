@@ -33,7 +33,7 @@ def brief(path, second=False):
         pdfmetrics.registerFont(TTFont(name,"/usr/share/fonts/truetype/liberation/Liberation"+name+".ttf"))
     pdf=Canvas(str(path),pagesize=(612,792),invariant=1,initialFontName="Sans-Regular")
     pdf.setTitle("Aperture / Vulkan compute brief")
-    pdf.setAuthor("Vulkan Studio test fixture")
+    pdf.setAuthor("VicoFun test fixture")
     muted="43586e"
     def rect(x,y,w,h,color):
         pdf.setFillColor(HexColor("#"+color))
@@ -48,7 +48,7 @@ def brief(path, second=False):
         line(42,108,title,35,"Sans-Bold")
     def footer(n):
         rect(42,734,528,1,"c7d3db")
-        line(42,760,"VULKAN STUDIO     /     TECHNICAL REFERENCE",10,"Mono-Bold",muted)
+        line(42,760,"VicoFun     /     TECHNICAL REFERENCE",10,"Mono-Bold",muted)
         line(530,760,n,10,"Mono-Bold",muted)
         pdf.showPage()
     deck("APERTURE    01","A cutout in 16 triangles")

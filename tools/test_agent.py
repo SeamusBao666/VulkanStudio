@@ -79,6 +79,7 @@ class AgentTests(unittest.TestCase):
         second = compare_agent.paired(lines([{**r, "elapsedMsFromGrantTap": 40, "project": "AgentTrialfff"}
                                              for r in records[::-1]]))
         result = compare_agent.summarize([first, second])
+        self.assertEqual(result["timingOrigin"], "grantTap")
         self.assertEqual(len(result["results"]), 4)
         for trial in result["results"]:
             self.assertEqual(trial["verifiedFixtures"], 2)
@@ -90,10 +91,17 @@ class AgentTests(unittest.TestCase):
         run = compare_agent.paired(lines(detailed))
         sample = compare_agent.summarize([run])["results"][0]["median"]
         self.assertEqual((sample["idleMsFromGrantTap"], sample["validationMs"]), (28, 2))
+        sent = [{**r, "timingOrigin": "send"} for r in detailed]
+        from_send = compare_agent.paired(lines(sent))
+        self.assertEqual(compare_agent.summarize([from_send])["timingOrigin"], "send")
+        with self.assertRaises(ValueError):
+            compare_agent.summarize([run, from_send])
+        with self.assertRaises(ValueError):
+            compare_agent.paired(lines([sent[0], *detailed[1:]]))
         with self.assertRaises(ValueError):
             compare_agent.summarize([first, run])
         for invalid in ({"validationMs": 0}, {"idleMsFromGrantTap": None}, {"lastPostMsFromGrantTap": 31},
-                        {"firstPostMsFromGrantTap": 27}, {"requestBytes": False}):
+                        {"firstPostMsFromGrantTap": 27}, {"requestBytes": False}, {"timingOrigin": "unknown"}):
             with self.assertRaises(ValueError):
                 compare_agent.paired(lines([{**detailed[0], **invalid}, *detailed[1:]]))
         for invalid in ({"project":"AgentTrialdef"}, {"effort":"wrong"}, {"task":"unrelated"},
@@ -126,8 +134,18 @@ class AgentTests(unittest.TestCase):
         self.assertNotIn("do not relay", info)
         self.assertEqual(fake.pairing_state()[1], {"state":"background"})
         fake.rpc.return_value["structuredContent"].update(
-            {"connected":True, "canRead":"false", "canExecute":1, "next":"do not relay"})
+            {"connected":True, "canRead":"false", "canExecute":1, "projectChanged":"true", "next":"do not relay"})
         self.assertEqual(fake.pairing_state()[1], {"state":"background", "connected":True})
+        fake.rpc.return_value["structuredContent"].update({"state":"ready", "projectChanged":True})
+        display, data = fake.pairing_state()
+        self.assertEqual(data, {"state":"ready", "connected":True, "projectChanged":True})
+        self.assertIn("旧指令已失效", display)
+        self.assertIn("state", display)
+        self.assertNotIn("do not relay", display)
+        fake.rpc.return_value["structuredContent"]["projectChanged"] = False
+        display, data = fake.pairing_state()
+        self.assertIs(data["projectChanged"], False)
+        self.assertNotIn("旧指令已失效", display)
         fake.rpc.return_value["structuredContent"]["state"] = []
         self.assertEqual(fake.pairing_state(), ("123456", {}))
 
@@ -245,7 +263,7 @@ class AgentTests(unittest.TestCase):
     def test_desktop_archive(self):
         from zipfile import ZipFile
         with tempfile.TemporaryDirectory() as work:
-            archive = Path(work) / "VulkanStudio-MCP.pyz"
+            archive = Path(work) / "VicoFun-MCP.pyz"
             package_mcp.build(archive)
             with self.assertRaises(FileExistsError):
                 package_mcp.build(archive)
@@ -294,7 +312,8 @@ class AgentTests(unittest.TestCase):
         android = TOOLS.parent / "app/src/main/java/dev/vklab/lab/SharePrompt.java"
         self.assertIn(f'ENVIRONMENT="{agent.ENVIRONMENT}"', android.read_text(encoding="utf-8"))
         self.assertTrue(intro.startswith(agent.ENVIRONMENT))
-        for expected in ("Android", "Vulkan", "OpenXR", "PICO Spatial", "空白 C++", "SDK 头文件",
+        self.assertEqual(replies[0]["serverInfo"]["title"], "VicoFun")
+        for expected in ("VicoFun", "Android", "Vulkan", "OpenXR", "PICO Spatial", "空白 C++", "SDK 头文件",
                          "studio_input.hpp", "studio_window.hpp", "window_info()", "poll_motion()", "viewport",
                          "TinyGLTF", "<tiny_gltf_v3.h>", "glTF/GLB", "studio_files.hpp", "studio_permissions.hpp", "apk-manifest.json", "open_fd", "MediaMuxer", "手动授权", "文件输入输出", "pick_file", "save_file", "AI 运行 input 为空"):
             self.assertIn(expected, intro)
@@ -303,9 +322,13 @@ class AgentTests(unittest.TestCase):
         self.assertNotIn("main.cpp", intro)
         self.assertNotIn("轮询 state", intro)
         self.assertIn("可按需组合", intro)
+        self.assertIn("本人允许执行后全局管理工程与标签", intro)
+        self.assertIn("重查 state", intro)
         self.assertLess(len(intro), 440)
         tools = {item["name"]: item for item in replies[1]["tools"]}
         self.assertIn("inspect", tools)
+        for op in ("projects", "tag", "open"):
+            self.assertIn(op, tools["operate"]["description"])
         self.assertNotIn("oneOf", tools["operate"]["inputSchema"]["properties"]["command"])
         self.assertNotIn("run", tools)
         self.assertFalse(replies[2]["isError"])
@@ -453,6 +476,21 @@ class AgentTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 agent.dispatch(transport, "operate", args)
         self.assertFalse(agent.tool("operate")["annotations"]["readOnlyHint"])
+
+    def test_workspace_commands_preserve_targets_and_denials(self):
+        # A global management scope never authorizes a local grant or a retry on another project.
+        stale = {"status": "error", "message": "工程已切换"}
+        transport = Mock(return_value=stale)
+        for command in ({"action":"projects", "text":"review"},
+                        {"action":"tag", "target":"list", "name":"B"},
+                        {"action":"open", "name":"B"}):
+            transport.reset_mock()
+            self.assertEqual(agent.dispatch(transport, "operate", {"command":command}), stale)
+            transport.assert_called_once()
+            self.assertEqual(json.loads(transport.call_args.args[1]["command"]), command)
+        with self.assertRaises(ValueError):
+            agent.dispatch(transport, "operate", {"command": {"action":"projects"}, "library": True})
+        transport.assert_called_once()
 
     def test_stdio_cancellation_uses_own_phone_id(self):
         started, released = threading.Event(), threading.Event()
@@ -667,7 +705,7 @@ public class Fixture {
             if (!Thread.currentThread().getName().equals("fake-ui")) throw new IllegalStateException();
             if (nativeMode.get()&&op.equals("catalog")) reply.json(StudioActionSchema.catalog(true));
             else if (op.equals("lifecycle")) reply.json(Protocol.obj("state","awaiting_consent","connected",true,
-                "canExecute",false,"canRead",false,"next","confirm_read","ignored","do not relay"));
+                "canExecute",false,"canRead",false,"projectChanged",false,"next","confirm_read","ignored","do not relay"));
             else if (nativeMode.get() && op.equals("operate") && body.has("command")) {
                 var command = Protocol.decode(body.optString("command"));
                 String tag = command.optString("tag");
@@ -713,7 +751,7 @@ def action_matrix(contract, functions):
     inside = {k: v for k, v in contract["internalTools"].items() if not k.startswith("device_")}
     outside = contract["externalTools"]
     lines = [
-        "# Studio 动作目录",
+        "# VicoFun 动作目录",
         "",
         "由 `tools/test_agent.py` 从内置原生工具、外部 MCP 的统一描述和 Android 静态索引生成。"
         "业务流程、手动分享导入、本人确认与测试范围见 [四入口验收](AI-COVERAGE.md)。",
@@ -841,7 +879,7 @@ class JVMTests(unittest.TestCase):
             subprocess.run([str(self.java/"javac"), "-encoding", "UTF-8", "-classpath", cp, "-d", output,
                             str(TOOLS/"FunctionContractChecks.java")], check=True, timeout=40)
             def probe(name, *args):
-                result = subprocess.run([str(self.java/"java"), "-cp", cp, "dev.vklab.lab."+name, *args],
+                result = subprocess.run([str(self.java/"java"), "-Dfile.encoding=UTF-8", "-cp", cp, "dev.vklab.lab."+name, *args],
                                         capture_output=True, text=True, encoding="utf-8", timeout=30)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 return json.loads(result.stdout)
@@ -865,7 +903,7 @@ class JVMTests(unittest.TestCase):
             self.assertEqual(doc.read_text(encoding="utf-8"), rendered)
 
     def test_action_contract(self):
-        result = subprocess.run([str(self.java/"java"), "-cp", self.cp, "dev.vklab.lab.StudioContractChecks"],
+        result = subprocess.run([str(self.java/"java"), "-Dfile.encoding=UTF-8", "-cp", self.cp, "dev.vklab.lab.StudioContractChecks"],
                                 text=True, encoding="utf-8", capture_output=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
         contract = json.loads(result.stdout)
@@ -931,7 +969,8 @@ class JVMTests(unittest.TestCase):
             import codex_mcp_check
         size, actions, byte_count = codex_mcp_check.check(str(self.java/"java"), self.cp, TOOLS.parent / "app/build/generated")
         self.assertGreaterEqual(actions,48)
-        self.assertEqual(size,actions+5)
+        self.assertEqual(size, 20)
+        print(f"Codex MCP: {size} tools, {actions} actions, {byte_count} UTF-8 bytes")
         self.assertGreater(byte_count, 0)
 
     @unittest.skipUnless(os.environ.get("STUDIO_CONTROL_LAB") == "1", "Requires -PcontrolLab assembleDebug and assembleDebugAndroidTest")
@@ -983,8 +1022,8 @@ class JVMTests(unittest.TestCase):
             runtime = os.pathsep.join((td, cp, self.cp, str(android)))
             subprocess.run([str(self.java/"javac"), "-encoding", "UTF-8", "-cp", runtime, "-d", td,
                             str(fixture), str(TOOLS/"ChatGptDriverChecks.java")], check=True, timeout=30)
-            run = subprocess.run([str(self.java/"java"), "-cp", runtime, "dev.vklab.lab.ChatGptDriverChecks"],
-                                 text=True, stdout=subprocess.PIPE, timeout=60)
+            run = subprocess.run([str(self.java/"java"), "-Dfile.encoding=UTF-8", "-cp", runtime, "dev.vklab.lab.ChatGptDriverChecks"],
+                                 encoding="utf-8", stdout=subprocess.PIPE, timeout=60)
             self.assertEqual(run.returncode, 0)
             self.assertIn("PASS ChatGPT", run.stdout)
 
@@ -994,9 +1033,9 @@ class JVMTests(unittest.TestCase):
         # Include the real Project edit function, with Android classes only for linkage.
         android = Path(os.environ["ANDROID_HOME"]) / "platforms/android-36/android.jar"
         runtime = os.pathsep.join((cp, self.cp, str(android)))
-        run = subprocess.run([str(self.java/"java"), "-cp", runtime,
+        run = subprocess.run([str(self.java/"java"), "-Dfile.encoding=UTF-8", "-cp", runtime,
                               "dev.vklab.lab.TaskActionChecks", "koog"],
-                             cwd=TOOLS.parent / "app/build/generated", text=True,
+                             cwd=TOOLS.parent / "app/build/generated", encoding="utf-8",
                              capture_output=True, timeout=100)
         self.assertEqual(run.returncode, 0, "Embedded client failure")
         # TaskProbe compares exact identities with the live catalog. Keep no second tool count here.
@@ -1014,8 +1053,8 @@ class JVMTests(unittest.TestCase):
             try:
                 url = fixture.stdout.readline()
                 self.assertTrue(url.startswith("http://127.0.0.1:"))
-                reply = subprocess.run([str(self.java/"java"), "-cp", cp, "dev.vklab.lab.agent.McpProbe"],
-                                       input=url, text=True, capture_output=True, timeout=100)
+                reply = subprocess.run([str(self.java/"java"), "-Dfile.encoding=UTF-8", "-cp", cp, "dev.vklab.lab.agent.McpProbe"],
+                                       input=url, encoding="utf-8", capture_output=True, timeout=100)
                 self.assertEqual(reply.returncode, 0, "Kotlin MCP probe failed")
                 count = re.search(r"(\d+) tools · (\d+) actions · OpenXR", reply.stdout)
                 self.assertIsNotNone(count)
@@ -1040,7 +1079,8 @@ class JVMTests(unittest.TestCase):
             params = StdioServerParameters(command=sys.executable, args=["-B", str(archive), "mcp"],
                                            env={"STUDIO_LINK":json.dumps(invite)})
             async with stdio_client(params) as (rx,tx), ClientSession(rx,tx) as client:
-                await client.initialize()
+                hello = await client.initialize()
+                self.assertIn("本人允许执行后全局管理工程与标签", hello.instructions)
                 tools = {t.name: t for t in (await client.list_tools()).tools}
                 self.assertIn("inspect", tools)
                 self.assertNotIn("oneOf", tools["operate"].inputSchema["properties"]["command"])
@@ -1056,8 +1096,11 @@ class JVMTests(unittest.TestCase):
                           for op in t.inputSchema["properties"].get("op",{}).get("enum",[])}
                 self.assertEqual(routes["open_git"],"git")
                 self.assertEqual(routes["terminal_pipe"],"terminal")
+                for operation in ("projects", "tag", "open"):
+                    self.assertEqual(routes[operation], "workspace")
                 self.assertNotIn("sh", tools)
                 for name,args in (("state",{}),("git_status",{}),("open_git",{}),("read",{"path":"main.cpp"}),("stop_run",{}),
+                                  ("projects",{"text":"review"}),("tag",{"target":"list","name":"B"}),("open",{"name":"B"}),
                                   ("terminal_pwd",{}),("terminal_cd",{"path":"src"}),("terminal_ls",{}),
                                   ("terminal_command",{"text":"git status"}),("terminal_tree",{}),
                                   ("terminal_grep",{"text":"main"}),("terminal_diff",{"path":"a.cpp","to":"b.cpp"}),
@@ -1100,7 +1143,7 @@ class JVMTests(unittest.TestCase):
                 self.assertRegex(proof.content[0].text, r"核对码 [0-9]{6}")
                 self.assertEqual(proof.structuredContent, json.loads(proof.content[1].text))
                 self.assertEqual(proof.structuredContent, {"state":"awaiting_consent","connected":True,
-                    "canExecute":False,"canRead":False,"next":"confirm_read"})
+                    "canExecute":False,"canRead":False,"projectChanged":False,"next":"confirm_read"})
                 self.assertNotIn("do not relay", str(proof))
                 self.assertNotIn(self.token, str(proof))
                 # A current standards client uses only discovered tools. Desktop 1.0's

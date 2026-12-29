@@ -1,5 +1,5 @@
 #pragma once
-// Both projects supply RGBA frames. No Studio-specific encoder or capture API.
+// Both projects supply RGBA frames. No VicoFun-specific encoder or capture API.
 #include <studio_files.hpp>
 #include <media/NdkMediaCodec.h>
 #include <media/NdkMediaMuxer.h>

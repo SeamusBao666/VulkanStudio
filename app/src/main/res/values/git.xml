@@ -62,9 +62,9 @@
     <string name="git_rejected">Remote rejected the push</string>
     <string name="git_dirty">Save the project and commit any changes to tracked files and settings first.</string>
     <string name="git_restore_file">Restore file</string>
-    <string name="git_restore_one">Replace %1$s in the draft with the version from %2$s? Studio will back up the current workspace first.</string>
+    <string name="git_restore_one">Replace %1$s in the draft with the version from %2$s? VicoFun will back up the current workspace first.</string>
     <string name="git_conflict">An untracked file would be overwritten. Rename or move %1$s first.</string>
-    <string name="git_save_first">Studio will save %1$s before opening the new project.</string>
+    <string name="git_save_first">VicoFun will save %1$s before opening the new project.</string>
     <string name="git_error">Unable to complete the Git operation.</string>
     <string name="git_delete">This also permanently deletes all local Git branches and history. Only you can confirm this deletion.</string>
 </resources>

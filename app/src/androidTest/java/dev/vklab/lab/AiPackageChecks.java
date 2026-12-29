@@ -21,7 +21,7 @@ final class AiPackageChecks {
         }
         return items;
     }
-    private static byte[] reply(Map<String,byte[]> items,String prefix)throws Exception{
+    private static byte[] reply(Map<String,byte[]> items,String prefix)throws IOException{
         var out=new ByteArrayOutputStream();
         try(var zip=new ZipOutputStream(out)){
             for(var entry:items.entrySet())if(entry.getKey().startsWith("project/"))
@@ -29,14 +29,41 @@ final class AiPackageChecks {
         }
         return out.toByteArray();
     }
+    private static void libraryRoundTrip()throws Exception{
+        // Opaque transport only. The linker separately checks actual ELF and ABI.
+        byte[] mapped=new byte[ProjectStorage.INLINE+1];
+        new Random(41).nextBytes(mapped);
+        var data=Map.of("third_party/codec/lib/x86_64/libcodec.so",mapped,
+            "third_party/codec/lib/arm64-v8a/libcodec.so","YWJj".getBytes(UTF_8));
+        var source=new Project("Codec","cpp",Map.of("main.cpp","int main(){}"));
+        data.forEach((path,bytes)->source.files.put(path,Base64.getEncoder().encodeToString(bytes)));
+        source.check();
+        var request=new AiPackage("test",source,"",List.of());
+        var full=new ByteArrayOutputStream();
+        request.write(full);
+        var items=unzip(request);
+        // External tools can write project.json last.
+        items.put("project/project.json",items.remove("project/project.json"));
+        for(byte[] archive:List.of(full.toByteArray(),reply(items,""),reply(items,"结果/"))){
+            Project restored=Project.incoming(new ByteArrayInputStream(archive),null).project();
+            sameTree(source,restored,"SDK ZIP");
+            for(var file:data.entrySet())try(var in=ProjectStorage.open(restored.files.get(file.getKey()))){
+                check(Arrays.equals(file.getValue(),in.readAllBytes()),"raw SDK bytes "+file.getKey());
+            }
+        }
+        invalid("nested wrapper",()->Project.read(reply(items,"outer/inner/")));
+    }
     static void run(Project tree)throws Exception{
+        libraryRoundTrip();
         String prompt="  保持文件结构 🌙\n只改第二行。  ";
         AiPackage blank=new AiPackage(prompt,null,"",List.of());
         var bare=unzip(blank);
         var jsonBytes=new ByteArrayOutputStream();
         blank.writeJson(jsonBytes);
         var json=new org.json.JSONObject(jsonBytes.toString(UTF_8));
-        for(String expected:List.of("Android","C++17","Vulkan","OpenXR","PICO Spatial","空白 C++","SDK 头文件",
+        check(blank.filename(ShareFormat.ZIP).equals("VicoFun-AI.zip")&&
+            new String(bare.get("README.md"),UTF_8).startsWith("# VicoFun 创作包"),"blank creation package branding");
+        for(String expected:List.of("VicoFun","Android","C++17","Vulkan","OpenXR","PICO Spatial","空白 C++","SDK 头文件",
                 "TinyGLTF","<tiny_gltf_v3.h>","glTF/GLB","studio_permissions.hpp"))
             check(SharePrompt.ENVIRONMENT.contains(expected),"missing environment detail "+expected);
         for(String part:List.of(blank.copyText(),json.getString("开发规范"),new String(bare.get("开发规范.md"),UTF_8),
@@ -54,6 +81,9 @@ final class AiPackageChecks {
         large.check();
         var pixel=Bitmap.createBitmap(2,2,Bitmap.Config.ARGB_8888);
         var request=new AiPackage(prompt,large,"test log",List.of(AiImage.freeze("one",pixel)));
+        check(request.filename(ShareFormat.ZIP).equals(large.name+"-AI.zip"),"keep the author's project name");
+        check(DebugLog.format(large,null,"",null,"").startsWith("VicoFun "+BuildConfig.VERSION_NAME+"  ·  "+large.name),
+            "diagnostics identify this build and project");
         check(AiPackage.preferZip(large)&&request.copyText()==null,"oversize switches to file without truncation");
         var items=unzip(request);
         jsonBytes.reset();

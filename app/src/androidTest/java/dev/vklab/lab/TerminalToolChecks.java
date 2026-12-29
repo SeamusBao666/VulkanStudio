@@ -61,7 +61,7 @@ final class TerminalToolChecks {
         var script=new Script();
         ui(test,()->{
             a.loadDraft(p);
-            ProviderChecks.begin(a,"查看当前工程的目录、文本和 Git 状态",new StudioOperator.Grant(false,true),script,null);
+            ProviderChecks.begin(a,"查看当前工程的目录、文本和 Git 状态",new StudioOperator.Grant(true),script,null);
             return null;
         });
         for(int i=0;i<600&&ui(test,a.operator::active);i++)Thread.sleep(100);

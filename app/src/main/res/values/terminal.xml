@@ -6,7 +6,7 @@
     <string name="cli_go">Enter</string>
     <string name="cli_prev">Previous command</string>
     <string name="cli_next">Next command</string>
-    <string name="cli_intro">Studio · Project commands\nType help or git help. History and Git selections clear when you leave. Never enter a token here.</string>
+    <string name="cli_intro">VicoFun · Project commands\nType help or git help. History and Git selections clear when you leave. Never enter a token here.</string>
     <string name="cli_help">pwd · ls [dir] · cd [dir]\ncat file · open file · status\nsave · build · run · stop\ngit help · clear · exit\nstat file · grep text file\nUse quotes around paths with spaces. / is the project root. Build and run save the project. \ntree · head · tail · sort · uniq · wc · diff\ncat main.cpp | grep return | head -n 5</string>
     <string name="cli_git_help" tools:ignore="TypographyDashes">git init · git status · git branch\ngit add path… · git add .\ngit restore --staged path…\ngit diff [--staged] [path]\ngit commit -m \"message\"\ngit log [--oneline]\ngit switch [-c] branch\ngit clone · git pull · git push\nEnter the URL and credentials in the remote form. Selection applies to this session only.</string>
     <string name="cli_invalid">Unsupported command or argument. Try help or git help.</string>
@@ -19,7 +19,7 @@
     <string name="sh_intro">Enter sh for the Android shell or exit to return to the project.</string>
     <string name="sh_title">Android sh · Temporary copy</string>
     <string name="sh_hint">Type a command and press Enter</string>
-    <string name="sh_help">Android sh · Studio app permissions\nThis temporary source copy excludes documents and binary assets. Changes here are discarded on exit or leaving the terminal. Other paths remain subject to app permissions. Run only trusted commands.\nTry ls, grep main main.cpp or clang --version. Ctrl+C interrupts. Use exit to return to the project.</string>
+    <string name="sh_help">Android sh · VicoFun app permissions\nThis temporary source copy excludes documents and binary assets. Changes here are discarded on exit or leaving the terminal. Other paths remain subject to app permissions. Run only trusted commands.\nTry ls, grep main main.cpp or clang --version. Ctrl+C interrupts. Use exit to return to the project.</string>
     <string name="sh_closed">Shell ended. Back in the project terminal.</string>
     <string name="sh_failed">Could not start or finish Android sh. Check system support and storage.</string>
     <string name="sh_line">Enter one line of up to 4094 bytes. Wait for pending input to finish.</string>

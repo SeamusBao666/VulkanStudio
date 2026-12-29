@@ -17,10 +17,8 @@ final class AiMenus {
     private final StudioUi ui;
     private PopupWindow popup;
     private Dialog sheet;
-    private android.app.AlertDialog limitsDialog;
     AiMenus(StudioActivity a,StudioUi ui){this.a=a;this.ui=ui;}
     void dismiss(){
-        if(limitsDialog!=null){limitsDialog.dismiss();limitsDialog=null;}
         if(popup!=null){popup.dismiss();popup=null;}
         if(sheet!=null){sheet.dismiss();sheet=null;}
     }
@@ -100,7 +98,6 @@ final class AiMenus {
         option(box,"Agent",a.getString(R.string.ui_edit_and_run),"ai",selected==Mode.AGENT,()->choose.accept(Mode.AGENT));
         option(box,a.getString(R.string.ui_chat_mode),a.getString(R.string.ui_apply_manually),"",selected==Mode.CHAT,
             ()->choose.accept(Mode.CHAT));
-        option(box,a.getString(R.string.agent_budget),null,"",false,this::editLimits);
         display(anchor,box,true,true);
     }
     private LinearLayout sheet(String title){
@@ -167,75 +164,6 @@ final class AiMenus {
         group.check(group.getChildAt(mode.ordinal()).getId());
         box.addView(info(a.getString(R.string.ui_applies_to_the_built_in_agent)));
         done(box,()->choose.accept((Approval)group.findViewById(group.getCheckedRadioButtonId()).getTag()));
-    }
-
-    void editLimits(){
-        if(!a.foreground()||limitsDialog!=null)return;
-        a.hideKeyboard();
-        var current=new AgentLimits(a);
-        var vendor=ApiVendor.selected;
-        String channel=AgentLimits.manufacturer(vendor);
-        String provider=vendor==null?ApiVendor.OPENAI.title:vendor.title;
-        var choices=new java.util.EnumMap<AgentLimits.Option,Integer>(AgentLimits.Option.class);
-        var rows=new java.util.EnumMap<AgentLimits.Option,TextView>(AgentLimits.Option.class);
-        var scroll=new ScrollView(a);
-        var box=ui.box(true,0);
-        ui.pad(box,20,8,16,0);scroll.addView(box);
-        box.addView(info(a.getString(R.string.agent_local_help)+"\n"+a.getString(R.string.agent_web_help)));
-        box.addView(info(a.getString(R.string.ai_limits_note)));
-        Runnable refresh=()->{
-            rows.forEach((option,row)->{
-                String label=a.getString(option.label)+"　"+option.display(a,choices.get(option));
-                row.setText(a.getString(R.string.ai_limits_option,label));row.setContentDescription(label);
-            });
-            a.controls.clear();
-        };
-        boolean legacy=false;
-        for(var option:AgentLimits.Option.values()){
-            if(!option.offered()&&current.get(option)==0)continue;
-            if(!option.offered()&&!legacy){
-                box.addView(info(a.getString(R.string.ai_limits_existing,provider)));
-                legacy=true;
-            }
-            choices.put(option,current.get(option));
-            var row=ui.action(a.getString(option.label),INK,"",v->{
-                if(option.offered()){
-                    a.controlMenu(a.getString(option.label),List.of(option.labels(a)),index->{
-                        choices.put(option,option.value(index));
-                        refresh.run();
-                    });
-                }else{
-                    a.controlMenu(a.getString(option.label),List.of(option.display(a,current.get(option)),
-                        option.display(a,0)),index->{
-                        choices.put(option,index==0?current.get(option):0);
-                        refresh.run();
-                    });
-                }
-            });
-            row.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
-            row.setTextSize(15);
-            rows.put(option,row);box.addView(row,ui.params(-1,48));
-        }
-        box.addView(ui.action(a.getString(R.string.ai_limits_restore),MINT,"",v->{
-            choices.replaceAll((option,value)->0);
-            refresh.run();
-        }),ui.params(-1,46));
-        refresh.run();
-        var dialog=StudioControls.dialog(a,StudioControls.NORMAL).setTitle(a.getString(R.string.agent_budget)).setView(scroll)
-            .setNegativeButton(a.getString(R.string.ui_cancel),null)
-            .setPositiveButton(a.getString(R.string.ai_limits_save),(d,i)->{
-                if(!a.foreground()||limitsDialog!=d)return;
-                if(a.controls.clicking()&&a.operator.chatting()){
-                    a.controls.reject("请用 task_limit 按用户指定的次数或时长修改");return;
-                }
-                if(ApiVendor.selected!=vendor)return;
-                current.save(a,channel,choices);
-                a.hint(a.getString(R.string.ai_limits_saved));
-            }).create();
-        limitsDialog=dialog;
-        dialog.setOnDismissListener(d->{if(limitsDialog==d)limitsDialog=null;});
-        dialog.show();
-        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
     }
 
     // Provider-specific rows are supplied by the selected integration.

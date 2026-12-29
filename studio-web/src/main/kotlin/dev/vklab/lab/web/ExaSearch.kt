@@ -75,7 +75,7 @@ internal object ExaSearch {
                 }.use { http ->
                     val transport = StreamableHttpClientTransport(http, ENDPOINT,
                         ReconnectionOptions(maxRetries = 0), maxInlineSseEventSize = MAX)
-                    val client = Client(Implementation("VulkanStudio", "0.18"))
+                    val client = Client(Implementation("VicoFun", "0.18"))
                     try {
                         client.connect(transport)
                         val result = client.callTool("web_search_exa", mapOf(

@@ -129,7 +129,7 @@ final class PersonalWindow implements BrowserWindow.Page {
         String message=tr("输入网址，或点「前往」回到上次的站点。","Enter a URL or tap Go to return to the previous site.");
         String content="<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"+
             "<style>body{margin:0;background:#101724;color:#edf3ff;font:16px/1.65 sans-serif}main{max-width:600px;padding:7vw 8vw;margin:auto}b{color:#70e5ca;font-size:13px;letter-spacing:2px}h1{font-size:26px}p{color:#a3b1c6}</style>"+
-            "<main><b>VULKAN STUDIO</b><h1>"+tr("浏览器","Browser")+"</h1>"+message+
+            "<main><b>VicoFun</b><h1>"+tr("浏览器","Browser")+"</h1>"+message+
             "<p>"+tr("标签和登录状态由浏览器保留。在对话中说「看看当前网页」，确认后 AI 就能接着操作。登录和验证请自己完成。",
                 "Ask the Agent to look at the current tab. After confirmation it can continue on this page. Complete sign-in and verification yourself.")+"</p></main>";
         view.loadDataWithBaseURL("https://studio.invalid/home",content,"text/html","UTF-8",null);

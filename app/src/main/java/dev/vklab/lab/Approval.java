@@ -8,8 +8,8 @@ enum Approval {
     final String title;
     Approval(String title){this.title=title;}
 
-    // In memory only. The account is a profile identifier, never a credential.
-    // A reload starts a fresh workspace even if its name and content are unchanged.
+    // Disclosure of attachments and selected context, independent of project
+    // management. A reload starts a new workspace even with identical contents.
     record Scope(Object workspace,String project,String account,long session,boolean history,
                  boolean image,List<String> attached,List<String> automatic){
         Scope{
@@ -19,8 +19,8 @@ enum Approval {
         @Override public String toString(){return "Agent disclosure scope";}
     }
 
-    boolean direct(Scope grant,Scope request,boolean review){
-        return this==AUTO&&!review&&grant!=null&&request!=null&&request.session>=0&&
+    boolean covers(Scope grant,Scope request){
+        return this==AUTO&&grant!=null&&request!=null&&request.session>=0&&
             grant.workspace==request.workspace&&grant.project.equals(request.project)&&
             grant.account.equals(request.account)&&grant.session==request.session&&
             (!request.history||grant.history)&&(!request.image||grant.image)&&

@@ -1,7 +1,7 @@
-Vulkan Studio Privacy Policy
+VicoFun Privacy Policy
 Updated December 29, 2026
 
-This policy covers Vulkan Studio by SeamusBao666. Please keep passwords, API keys and full projects out of email.
+This policy covers VicoFun by SeamusBao666. Please keep passwords, API keys and full projects out of email.
 Privacy, reports and deletion requests
 {{CONTACT}}
 
@@ -22,10 +22,10 @@ Sites visited in the built-in browser can receive your network address, requests
 During an Agent task, the selected model provider may receive search results, sources, page text and metadata. You choose whether to include media previews or, for supported connections, a single-page PDF or a short silent video excerpt. Approved content may be sent again within the same task. Stopping a task cannot retract earlier requests.
 
 Optional online AI
-Your browser and OpenAI handle ChatGPT authentication. The app receives account, session and usage information. Staying signed in protects the local session with a device key. API keys authenticate requests to your chosen provider. By default they are held only in memory. You may enable encrypted storage for each provider in this installation on this device. System authentication unlocks saved keys. You can remove them in provider settings. Requests go directly over HTTPS to the selected service, which may be ChatGPT, OpenAI API, Anthropic, Google Gemini or DeepSeek. The provider can receive your network address, model settings, messages, relevant chat history, development context, selected attachments and skill documents. Sending an Agent task allows it to work across local Studio projects as requested. Long-press Send to narrow the scope. An authorized Agent can also read and send project files, source code, diagnostics, run logs and viewport images as needed. Chat previews cannot run tools. Avoid sending confidential data. Provider retention, processing and charges depend on the service and your account settings.
+Your browser and OpenAI handle ChatGPT authentication. The app receives account, session and usage information. Staying signed in protects the local session with a device key. API keys authenticate requests to your chosen provider. By default they are held only in memory. You may enable encrypted storage for each provider in this installation on this device. System authentication unlocks saved keys. You can remove them in provider settings. Requests go directly over HTTPS to the selected service, which may be ChatGPT, OpenAI API, Anthropic, Google Gemini or DeepSeek. The provider can receive your network address, model settings, messages, relevant chat history, development context, selected attachments and skill documents. Sending an Agent task allows it to work across local VicoFun projects as requested. Project and tag management covers all local VicoFun projects. An authorized Agent can also read and send project files, source code, diagnostics, run logs and viewport images as needed. Chat previews cannot run tools. Avoid sending confidential data. Provider retention, processing and charges depend on the service and your account settings.
 
 Other apps and devices
-Sharing, file pickers, MCP and AppFunctions can transfer projects, requests, logs or images to recipients you select or authorize. LAN connections use TLS. Same-device and ADB connections use local channels. Protect pairing invitations and use trusted clients. Closing a connection stops future access. Recipients control copies they have already received.
+Sharing, file pickers, MCP and AppFunctions can transfer projects, requests, logs or images to recipients you select or authorize. Granting MCP control or AppFunctions UI access lets that client manage all local VicoFun projects and tags. Read-only MCP access is limited to the project you confirmed. LAN connections use TLS. Same-device and ADB connections use local channels. Protect pairing invitations and use trusted clients. Closing a connection stops future access. Recipients control copies they have already received.
 
 Reporting a reply
 When you submit a report, the developer receives the reason and the text you reviewed over HTTPS to investigate harmful content, address abuse and improve safeguards. Reports do not automatically include a reply, project, account or conversation. The service generates a random receipt ID, limits request frequency and retains reports for 30 days. Network services process connection information such as IP addresses. Keep the receipt ID to request earlier deletion.

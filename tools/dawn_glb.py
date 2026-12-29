@@ -103,7 +103,7 @@ def build():
     vb = b''.join(struct.pack('<9f', *v) for v in vertices)
     ib = struct.pack(f'<{len(indices)}I', *indices)
     xyz = list(zip(*vertices))[:3]
-    doc = dict(asset=dict(version='2.0', generator='Vulkan Studio / Dawn'),
+    doc = dict(asset=dict(version='2.0', generator='VicoFun / Dawn'),
                scene=0, scenes=[dict(nodes=[0])], nodes=[dict(name='Dawn',mesh=0)],
                meshes=[dict(primitives=[dict(attributes=dict(POSITION=0,NORMAL=1,COLOR_0=2),indices=3,mode=4)])],
                buffers=[dict(byteLength=len(vb)+len(ib))],

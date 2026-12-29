@@ -57,6 +57,8 @@ public final class StudioActivity extends Activity {
     private JSONObject recent;
     @Override protected void onCreate(Bundle state){
         super.onCreate(state);
+        RunFiles.recoverCache(this);
+        AndroidShell.recoverCache(this);
         apkExport.cleanup();
         if(state!=null)packageToSave=state.getParcelable("ai-package",Uri.class);
         getWindow().setDecorFitsSystemWindows(false);
@@ -140,6 +142,14 @@ public final class StudioActivity extends Activity {
         catch(IOException e){hint(e.getMessage());return false;}
     }
     boolean backup(){
+        if(operator!=null&&operator.keepTaskBackup()||
+                Build.VERSION.SDK_INT>=36&&StudioFunctions.protectBackup(this)){
+            // A reference project cannot consume the pending task draft's only
+            // recovery slot. Do not silently replace a second dirty workspace.
+            if(atRisk()){hint("请先保存当前工程，再切换。上一个工程仍有任务草稿。");return false;}
+            main.removeCallbacks(autosave);
+            return true;
+        }
         if(!store(current(),"before.json"))return false;
         main.removeCallbacks(autosave);
         return true;
@@ -155,7 +165,7 @@ public final class StudioActivity extends Activity {
         operator.beforeProjectLoad();
         skills.clear();
         RunDirectory.clear(this);
-        if(android.os.Build.VERSION.SDK_INT>=36)StudioFunctions.revoke();
+        if(android.os.Build.VERSION.SDK_INT>=36)StudioFunctions.workspaceChanged();
         stop();deviceRunner.reset();resetRunConfirmation();dirty=false;recent=null;
         if(ui.full)full(false);
         clearLog();
@@ -232,6 +242,11 @@ public final class StudioActivity extends Activity {
         persist();
     }
     void openSaved(Project p){
+        if(controls.clicking()){
+            if(operator.active()||Build.VERSION.SDK_INT<36)controls.reject("请使用 workspace(op=open,name=工程名) 打开存档");
+            else StudioFunctions.openSaved(this,p);
+            return;
+        }
         beforeSwitch(getString(R.string.ui_open,p.name),false,true,()->{
             // Saving before reopening the same name changes the target.
             Project latest=Project.load(this,p.key());
@@ -293,6 +308,11 @@ public final class StudioActivity extends Activity {
         showFile(name);
     }
     boolean unsaved(){return dirty;}
+    Project savedSnapshot(){return savedRevision==null?null:savedRevision.copy();}
+    void restoreTaskFile(String path){
+        if(!tab.equals(path)&&project.files.containsKey(path)&&!Project.binaryFile(path)&&!Project.document(path))
+            showFile(path);
+    }
     boolean changedFile(String path){return changedPaths.contains(path);}
     private static boolean emptyDraft(Project p){
         return p.onDevice()&&p.window.equals(WindowSettings.DEFAULT)&&p.name.matches("(?:未命名|Untitled)(?: [0-9]+)?")&&p.folders.isEmpty()
@@ -495,7 +515,7 @@ public final class StudioActivity extends Activity {
             ++readId;gitEpoch++;controls.clear();resetRunConfirmation();
             Project renamed=draft.renamed(next);
             assistant.workspaceChanging(renamed);
-            if(Build.VERSION.SDK_INT>=36)StudioFunctions.revoke();
+            if(Build.VERSION.SDK_INT>=36)StudioFunctions.workspaceChanged();
             operator.revokeWeb();skills.clear();RunDirectory.clear(this);deviceRunner.reset();recent=null;
             project=renamed;
             ui.explorer.bind(renamed);
@@ -535,6 +555,10 @@ public final class StudioActivity extends Activity {
         named("ondevice/hello");
     }
     void restoreWorkspace(){
+        if(controls.clicking()&&(operator.keepTaskBackup()||
+                Build.VERSION.SDK_INT>=36&&StudioFunctions.keepTaskBackup(this))){
+            controls.reject("请通过工程列表或 open 返回暂存工程");return;
+        }
         Project previous=Project.load(this,"before.json");
         if(previous==null){hint(getString(R.string.ui_no_project_to_restore));return;}
         String label=previous.name.equals(project.name)?getString(R.string.restore_previous_version,previous.name):getString(R.string.ui_restore_previous_project,previous.name);
@@ -675,7 +699,7 @@ public final class StudioActivity extends Activity {
         if(!p.key().equals(project.key())){
             assistant.workspaceChanging(p);
             resetRunConfirmation();
-            if(android.os.Build.VERSION.SDK_INT>=36)StudioFunctions.revoke();
+            if(android.os.Build.VERSION.SDK_INT>=36)StudioFunctions.workspaceChanged();
         }else if(Build.VERSION.SDK_INT>=36)StudioFunctions.modified(project,p,author);
         boolean metadataOnly=project.sameCode(p);
         skills.recheck(p);
@@ -698,9 +722,9 @@ public final class StudioActivity extends Activity {
         return true;
     }
     void options(){
-        var items=new java.util.ArrayList<>(List.of(getString(R.string.ui_vulkan_support),getString(R.string.ui_openxr_support),getString(R.string.language),getString(R.string.ui_about_vulkan_studio),getString(R.string.build_force_run),getString(R.string.git_title)));
+        var items=new java.util.ArrayList<>(List.of(getString(R.string.ui_vulkan_support),getString(R.string.ui_openxr_support),getString(R.string.language),getString(R.string.ui_about_app),getString(R.string.build_force_run),getString(R.string.git_title)));
         items.add(getString(R.string.browser_personal));
-        controlMenu("Vulkan Studio",items,StudioControls.NORMAL,i->{
+        controlMenu(getString(R.string.app_name),items,StudioControls.NORMAL,i->{
             switch(i){
                 case 0 -> capabilities(false);
                 case 1 -> capabilities(true);
@@ -754,11 +778,11 @@ public final class StudioActivity extends Activity {
         row.addView(logo,ui.params(48,48));
         var names=ui.box(true,PANEL);
         ui.pad(names,12,0,0,0);
-        names.addView(ui.label("Vulkan Studio",20,INK,true),ui.params(ui.match,28));
+        names.addView(ui.label(getString(R.string.app_name),20,INK,true),ui.params(ui.match,28));
         names.addView(ui.label(version,13,MINT,false),ui.params(ui.match,22));
         row.addView(names,ui.weight(true,1));
         content.addView(row,ui.params(ui.match,54));
-        var intro=ui.label(getString(R.string.ui_write_c_17_and_vulkan_projects),14,MUTED,false);
+        var intro=ui.label(getString(R.string.ui_about_intro),14,MUTED,false);
         intro.setSingleLine(false);intro.setEllipsize(null);intro.setLineSpacing(ui.dp(3),1);
         ui.pad(intro,0,16,0,15);
         content.addView(intro,ui.params(ui.match,ui.wrap));
@@ -1175,15 +1199,19 @@ public final class StudioActivity extends Activity {
     boolean acceptsFunction(){
         return foreground&&!gitVisible()&&!ui.commandsVisible()&&!operator.active()&&!assistant.connected()&&!assistant.busy()&&!deviceRunner.inXr();
     }
-    JSONObject functionCall(JSONObject action,Project approved,Object caller,boolean library,EditGuard edits,TaskBudget budget)throws Exception{
+    JSONObject functionCall(JSONObject action,Project approved,Object caller,boolean library,EditGuard edits,TaskUsage usage)throws Exception{
         if(!acceptsFunction()||!unchanged(approved))throw new IOException(getString(R.string.ui_workspace_changed_or_busy));
         String op=action.getString("action");
         if(op.equals("run")||op.equals("build")){
             if(!StudioFunctions.matchesLaunch(caller,op))throw new IOException(getString(R.string.ui_run_access_was_not_granted));
             if(deviceActive())throw new IOException(getString(R.string.ai_execution_busy));
-            return startForAi(action,budget);
+            return startForAi(action,usage);
         }
-        return new StudioActions(this,ui,deviceRunner,library,edits).execute(action,caller);
+        var actions=new StudioActions(this,ui,deviceRunner,library,edits);
+        // Each platform edit creates a new executor. Keep the suspended project's
+        // recovery slot across successive edits of the visible reference draft.
+        if(op.equals("edit")&&Build.VERSION.SDK_INT>=36&&StudioFunctions.keepTaskBackup(this))actions.backed=true;
+        return actions.execute(action,caller);
     }
 
     @Override public void onWindowFocusChanged(boolean focused){
@@ -1292,7 +1320,11 @@ public final class StudioActivity extends Activity {
             hint(getString(R.string.ui_wait_for_sign_in_or_the));
             return;
         }
-        Project snapshot=current().copy();
+        // A global execution grant may outlive this workspace. A trust decision
+        // is for the displayed revision and input only, even on identical reloads.
+        int opened=readId;
+        Project origin=current(),snapshot=origin.copy();
+        String input=standardInput();
         try{snapshot.check();}catch(IOException e){hint(e.getMessage());return;}
         String revision=snapshot.id();
         ChatGptAuth auth=new ChatGptAuth(this);
@@ -1307,7 +1339,8 @@ public final class StudioActivity extends Activity {
                     (temporaryLogin?getString(R.string.ui_login_after_run):""))
                 .setNegativeButton(getString(R.string.ui_cancel),null)
                 .setPositiveButton(getString(R.string.ui_trust_and_read),(d,i)->{
-                    if(foreground&&epoch==foregroundEpoch&&current().id().equals(revision)&&current().key().equals(snapshot.key())){
+                    if(!controls.clicking()&&foreground&&epoch==foregroundEpoch&&opened==readId&&
+                            project==origin&&unchanged(snapshot)&&input.equals(standardInput())){
                         try{startSnapshot(snapshot,revision,auth,false,true,true,force);}catch(IOException e){hint(e.getMessage());}
                     }else hint(getString(R.string.ui_project_or_foreground_state_changed_run));
                 }).show();
@@ -1315,7 +1348,7 @@ public final class StudioActivity extends Activity {
         }
         // Check the task before showing a trust prompt, and again when the user returns to it.
         if((controls.clicking()||requester!=null)&&!operator.allowUiRun(requester)){
-            String why=operator.runLimitMessage(requester);
+            String why=getString(R.string.ui_run_access_was_not_granted);
             controls.reject(why);hint(why);return;
         }
         // Explicit human Run is sufficient for ordinary local code. Synthetic UI
@@ -1327,14 +1360,16 @@ public final class StudioActivity extends Activity {
                 getString(R.string.ui_changes_or_leaving_the_app_will);
             new AlertDialog.Builder(this).setTitle(snapshot.spatial()?getString(R.string.ui_run_pico_spatial_project):snapshot.vr()?getString(R.string.ui_run_project_with_vr_callbacks):snapshot.graphics()?getString(R.string.ui_run_native_vulkan_project):getString(R.string.ui_build_native_c_project))
                 .setMessage(snapshot.name+" · "+snapshot.files.size()+getString(R.string.ui_files_n_n)+
-                    getString(requester!=null&&operator.chatting()?R.string.agent_draft_build:R.string.build_save_notice)+"\n"+
+                    getString(requester!=null&&operator.active()?R.string.agent_draft_build:R.string.build_save_notice)+"\n"+
                     (snapshot.spatial()?getString(R.string.ui_spatial_apps_can_open_multiple_containers):
                     snapshot.vr()?getString(R.string.ui_graphics_apps_can_access_app_files):
                     snapshot.graphics()?getString(R.string.ui_graphics_code_runs_in_a_separate):
                     getString(R.string.ui_the_program_runs_in_an_isolated))+
                     (snapshot.graphics()||snapshot.spatial()||snapshot.vr()?"\n"+getString(R.string.permission_scope)+"\n":"")+getString(R.string.ui_only_run_code_you_have_reviewed)+note)
                 .setPositiveButton(getString(R.string.ui_trust_and_run),(d,i)->{
-                    if(!controls.clicking()&&foreground&&epoch==foregroundEpoch)runDevice(revision,requester,force);
+                    if(!controls.clicking()&&foreground&&epoch==foregroundEpoch&&opened==readId&&
+                            project==origin&&unchanged(snapshot)&&input.equals(standardInput()))runDevice(revision,requester,force);
+                    else hint(getString(R.string.ui_project_or_foreground_state_changed_run));
                 }).setNegativeButton(getString(R.string.ui_cancel),null).show();
             return;
         }
@@ -1344,13 +1379,13 @@ public final class StudioActivity extends Activity {
         if(requester!=null)operator.startedUiRun(requester);
         if(requester==null&&!controls.clicking())confirmedRevision=key;
     }
-    JSONObject runForOperator(JSONObject action,TaskBudget budget)throws IOException{
-        if(!operator.owns(budget))throw new IOException(getString(R.string.ui_run_access_was_not_granted));
-        return startForAi(action,budget);
+    JSONObject runForOperator(JSONObject action,TaskUsage usage)throws IOException{
+        if(!operator.owns(usage))throw new IOException(getString(R.string.ui_run_access_was_not_granted));
+        return startForAi(action,usage);
     }
     // Both callers reached this point through their own live scope and approval checks.
-    private JSONObject startForAi(JSONObject action,TaskBudget budget)throws IOException{
-        if(!foreground||assistant.busy()||!budget.canRun())throw new IOException(budget.runDenial());
+    private JSONObject startForAi(JSONObject action,TaskUsage usage)throws IOException{
+        if(!foreground||assistant.busy())throw new IOException(getString(R.string.ai_execution_busy));
         boolean compileOnly="build".equals(action.optString("action"));
         Project p=current().copy().check();
         if(!p.onDevice())throw new IOException(getString(R.string.ui_migrate_this_legacy_project_first));
@@ -1360,7 +1395,7 @@ public final class StudioActivity extends Activity {
         }
         if(ui.graphics)ui.setCollapsed(false);
         startSnapshot(p,p.id(),new ChatGptAuth(this),operator.chatting(),false,false,action.optInt("rebuild")==1,compileOnly);
-        budget.startedRun();
+        usage.startedRun();
         return obj("startedBuild",true,"operation",compileOnly?"build":"run","id",deviceRunner.previewRunId());
     }
     private void startSnapshot(Project snapshot,String revision,ChatGptAuth auth,boolean keepChat,boolean authorized,boolean manual,boolean force)throws IOException{
@@ -1368,9 +1403,9 @@ public final class StudioActivity extends Activity {
     }
     private void startSnapshot(Project snapshot,String revision,ChatGptAuth auth,boolean keepChat,boolean authorized,boolean manual,boolean force,boolean compileOnly)throws IOException{
         if(apkExport.building())throw new IOException(getString(R.string.apk_busy));
-        // Includes toolbar/terminal invocations from the same task. A physical
-        // user run, even while a provider is replying, retains its normal save.
-        if(!manual&&operator.chatting()){
+        // Agent and authorized MCP builds, including toolbar and terminal
+        // requests, must not update a reference project's named save.
+        if(!manual&&operator.active()){
             if(!unchanged(snapshot))throw new IOException(getString(R.string.ui_project_changed_run_again));
             snapshot.store(this,"work.json");
             main.removeCallbacks(autosave);
@@ -1448,6 +1483,6 @@ public final class StudioActivity extends Activity {
         return obj("status","ok","name",project.name,"active",Project.document(activePath())?"":activePath(),"mode",project.mode,"foreground",foreground,
             "backend","native","running",deviceRunner.running()&&!deviceRunner.paused(),"paused",deviceRunner.paused(),
             "building",building(),"vrAvailable",ui.xrAvailable,
-            "spatialAvailable",ui.spatialAvailable,"windowDefaults",project.window.json(),"projectLimits",Project.capacity(),"viewport",deviceRunner.viewport(),"taskBudget",operator.taskBudget(),"diagnostics",new JSONArray());
+            "spatialAvailable",ui.spatialAvailable,"windowDefaults",project.window.json(),"projectLimits",Project.capacity(),"viewport",deviceRunner.viewport(),"taskBudget",operator.taskUsage(),"diagnostics",new JSONArray());
     }
 }

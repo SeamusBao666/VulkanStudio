@@ -44,16 +44,17 @@ public final class ControlLabChecks {
         }
         intent.replace("删除书签 #13，开启自动朗读，运行次数为 30 次");
         check(intent.browser("browser_bookmarks","remove",13,0)&&!intent.browser("browser_bookmarks","remove",1,0)&&
-            intent.speech("autoplay_on")&&!intent.speech("autoplay_off")&&intent.limit("runs",30)&&!intent.limit("runs",3)&&
+            intent.speech("autoplay_on")&&!intent.speech("autoplay_off")&&
             !intent.build("run"),"bounded request");
         for(String text:List.of("查看已保存的工程","查看未保存修改","不要保存","怎么保存","编译运行，保留草稿"))
             check(!new TaskRequest(text).save(),"draft stays pending "+text);
         check(new TaskRequest("新建并保存工程，不要删除存档 A").save(),"explicit save");
         intent.replace("浏览器打开 example.org，加入书签，开启声音再静音");
-        check(intent.bookmarks()&&intent.unmute(),"domain is not an instruction");
+        check(intent.browser("browser_bookmarks","add",0,0)&&intent.unmute(),"domain is not an instruction");
         intent.replace("");
-        check(!intent.browser("browser_bookmarks","remove",13,0)&&!intent.limit("runs",30),"switch");
+        check(!intent.browser("browser_bookmarks","remove",13,0),"switch");
         for(String query:List.of("C","Vulkan ".repeat(90)+"compute"))StudioActionSchema.parse(Protocol.obj("query",query).toString(),"web_search");
+        check(!StudioActionSchema.available("task_limit",false),"removed budget tool");
         for(String name:List.of("task_limit","conversation","library_remove","export_check","order","approval","authorize"))
             check(!StudioActionSchema.available(name,true),"no remote authority "+name);
         for(String name:List.of("settings","output_stat","library_list","select_range","apk_status"))

@@ -1,6 +1,5 @@
 package dev.vklab.lab;
 
-import android.app.AlertDialog;
 import android.app.UiAutomation;
 import android.app.appfunctions.*;
 import android.app.appsearch.GenericDocument;
@@ -68,8 +67,6 @@ final class CommonSettingsChecks {
         var a=(StudioActivity)test.startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         var ui=(StudioUi)field(a,"ui");
         var panel=field(field(a,"assistant"),"codex");
-        var menus=field(panel,"menus");
-        var before=new AgentLimits(a).summary(false);
         var approval=a.approvalMode();
         var auto=test.getUiAutomation();
         try{
@@ -99,30 +96,15 @@ final class CommonSettingsChecks {
                             tab.getText() instanceof Spanned text&&text.getSpans(0,text.length(),ImageSpan.class).length==1,
                             "wrong navigation layout");
                     }
-                    tabs.getChildAt(3).performClick();
                 });
-                test.uiScreen("limits-"+turn);
-                var dialog=(AlertDialog)field(menus,"limitsDialog");
-                check(dialog!=null&&dialog.isShowing(),"missing settings");
-                if(turn==0){
-                    test.press("编译运行");test.press("8 次");
-                    test.runOnMainSync(()->{
-                        var labels=new java.util.ArrayList<android.view.View>();
-                        dialog.getWindow().getDecorView().findViewsWithText(labels,"编译运行　8 次",android.view.View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
-                        check(labels.size()==1,"individual run budget");
-                    });
-                    test.press(ctx.getString(R.string.ai_limits_restore));
-                    test.uiScreen("shared-defaults");
-                    test.runOnMainSync(()->{
-                        var labels=new java.util.ArrayList<android.view.View>();
-                        dialog.getWindow().getDecorView().findViewsWithText(labels,"不限",android.view.View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
-                        check(labels.stream().filter(v->v.getContentDescription().toString().contains("　不限")).count()
-                            ==2,"only time and run budgets by default");
-                    });
-                }
-                test.runOnMainSync(()->dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick());
-                test.waitForIdleSync();
-                check(before.equals(new AgentLimits(a).summary(false))&&approval==a.approvalMode(),"cancel changed settings");
+                var picker=(android.view.View)field(panel,"modePicker");
+                test.runOnMainSync(picker::performClick);
+                test.waitForUiFrame();
+                var modes=auto.getRootInActiveWindow();
+                check(modes!=null&&modes.findAccessibilityNodeInfosByText("任务上限").isEmpty()&&
+                    modes.findAccessibilityNodeInfosByText("Task limits").isEmpty(),"retired task setting");
+                test.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+                test.awaitUi(a::hasWindowFocus,"mode menu closed");
             }
             test.press("内置 AI");
             test.uiScreen("provider-list");
@@ -141,7 +123,7 @@ final class CommonSettingsChecks {
             check(ApiVendor.selected==null,"restore ChatGPT");
             var modePicker=(android.view.View)field(panel,"modePicker");
             check(!modePicker.isLongClickable(),"obsolete hidden menu");
-            check(before.equals(new AgentLimits(a).summary(false))&&approval==a.approvalMode(),"settings changed");
+            check(approval==a.approvalMode(),"settings changed");
             for(int i=0;i<4;i++){
                 int index=i;
                 test.runOnMainSync(()->ui.tools.getChildAt(index).performClick());

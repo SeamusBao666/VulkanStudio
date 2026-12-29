@@ -34,15 +34,22 @@ final class Assistant {
         session.project=null;
         session.requestId=session.prompt="";
     }
-    // A manual load is not permission to share a new project, even under the same
-    // name. An authorized command may switch its own workspace synchronously.
+    // Read-only inspection stays on the approved project. Execution includes the
+    // project library, but changing the target invalidates outstanding requests.
     void workspaceChanging(Project next){
         codex.workspaceChanging();
         if(session.owner!=this||session.restoring||local.peer()==null)return;
         epoch++;
         dismissLinkDialogs();
         if(verified()){
-            if(a.operator.applyingExternal()){session.project=next.key();return;}
+            if(a.operator.remote()){
+                if(!a.operator.applyingExternal()){
+                    session.requestId=session.prompt="";
+                    a.operator.externalWorkspaceChanging();
+                    codex.refreshAccess();
+                }
+                if(a.operator.remote()){session.project=next.key();return;}
+            }
             if(a.unchanged(next))return;
         }
         clearReadGrant();
@@ -158,14 +165,14 @@ final class Assistant {
         preparing=true;
         int id=++exportId;
         boolean onAi=ui.onPage(Page.AI);
-        String name=photo?"Vulkan-Studio.png":selection.filename(format);
+        String name=photo?"VicoFun.png":selection.filename(format);
         if(onAi)codex.preparing(true);
         new Thread(()->{
             try{
                 var uris=new ArrayList<android.net.Uri>();
                 if(photo){
                     for(var image:selection.images()){
-                        String file=selection.images().size()==1?name:"Vulkan-Studio-"+(uris.size()+1)+".png";
+                        String file=selection.images().size()==1?name:"VicoFun-"+(uris.size()+1)+".png";
                         uris.add(ShareProvider.create(a,file,image.png));
                     }
                 }else uris.add(ShareProvider.create(a,name,out->format.writePackage(selection,out)));
@@ -228,7 +235,7 @@ final class Assistant {
     // A random marker lets us remove only our own invitation. Never read the user's clipboard text.
     private static final String CLIP_ID="dev.vklab.lab.invitation";
     private ClipData sensitiveClip(String value,String marker){
-        var data=ClipData.newPlainText("Vulkan Studio",value);
+        var data=ClipData.newPlainText(a.getString(R.string.app_name),value);
         var extras=new PersistableBundle();
         extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE,true);
         if(marker!=null)extras.putString(CLIP_ID,marker);
@@ -263,7 +270,7 @@ final class Assistant {
     }
     boolean copy(String s,boolean sensitive){
         if(s==null||s.length()>AiPackage.COPY_LIMIT){a.hint(a.getString(R.string.ui_too_long_use_share_to_send));return false;}
-        ClipData clip=sensitive?sensitiveClip(s,null):ClipData.newPlainText("Vulkan Studio",s);
+        ClipData clip=sensitive?sensitiveClip(s,null):ClipData.newPlainText(a.getString(R.string.app_name),s);
         try{a.getSystemService(ClipboardManager.class).setPrimaryClip(clip);return true;}
         catch(RuntimeException e){a.hint(a.getString(R.string.ui_clipboard_unavailable_use_share_to_send));return false;}
     }
@@ -384,12 +391,11 @@ final class Assistant {
         var code=ui.label(peer,18,MINT,true);
         code.setSingleLine(false);code.setEllipsize(null);panel.addView(code);
         var detail=ui.label(a.getString(R.string.ui_verify_client_code)+project.name+a.getString(R.string.ui_source_requests_logs_and_screenshots)+
-            a.getString(R.string.ui_pairing_control_notice)+new AgentLimits(a).summary(true)+"。\n"+OperatorPanel.scope(a,mode)+
+            a.getString(R.string.ui_pairing_control_notice)+"\n"+OperatorPanel.scope(a,mode)+
             a.getString(R.string.ui_background_access_notice),14,INK,false);
         detail.setSingleLine(false);detail.setEllipsize(null);ui.pad(detail,0,10,0,8);panel.addView(detail);
         var warning=ui.label(a.getString(OperatorPanel.WARNING)+"\n"+a.getString(R.string.permission_scope),13,0xffffbb94,false);
         warning.setSingleLine(false);warning.setEllipsize(null);panel.addView(warning);
-        var library=OperatorPanel.library(a,panel);
         var scroll=new ScrollView(a);scroll.addView(panel);
         DialogInterface.OnClickListener accept=(d,button)->{
             if(a.controls.clicking()||pairing!=d||!pairing.isShowing()||!inForeground()||session.owner!=this||!connected()||
@@ -399,7 +405,7 @@ final class Assistant {
             }
             boolean execute=button==AlertDialog.BUTTON_POSITIVE;
             session.project=a.current().key();
-            if(execute&&!a.operator.startExternal(new StudioOperator.Grant(library.isChecked(),mode==Approval.MANUAL))){
+            if(execute&&!a.operator.startExternal(StudioOperator.sendGrant(mode))){
                 clearReadGrant();pair();return;
             }
             clearInvitation();ui.indicator.setText(R.string.mcp_status);
@@ -446,10 +452,14 @@ final class Assistant {
     }
     boolean inForeground(){return a.foreground()&&!a.isFinishing()&&!a.isDestroyed();}
     boolean executing(){return a.operator.remote();}
+    boolean needsState(){return a.operator.needsExternalState();}
     void control(String op,JSONObject body,LocalBridge.Reply reply){
         if(!reply.active()){reply.error(a.getString(R.string.ui_session_revoked));return;}
         if(!inForeground()){reply.error(session.waitMessage());return;}
         if(!canRead()){reply.error(a.getString(R.string.ui_verify_the_client_and_allow_reading));return;}
+        if(a.operator.needsExternalState()&&!op.equals("operate")&&!op.equals("status")&&!op.equals("request")){
+            reply.error(StudioOperator.CHECK_PROJECT);return;
+        }
         if(session.wifi!=null&&op.equals("import")){reply.error(a.getString(R.string.ui_authorize_control_and_edit_using_operate));return;}
         if(!a.operator.remote()&&op.equals("stop")){
             reply.error(a.getString(R.string.ui_read_only_connection_grant_control_first));return;

@@ -19,10 +19,14 @@ final class ProjectRename {
         return List.of(GitStore.directory(a,key).toPath(),RunFiles.base(a,()->key));
     }
     private static boolean exists(Path p){return Files.exists(p,NOFOLLOW_LINKS);}
-    private static void move(Path source,Path target)throws IOException{
+    private static void checkMove(Path source,Path target)throws IOException{
+        if(Files.isSymbolicLink(source.getParent()))throw new IOException("工程目录冲突");
         if(!exists(source))return;
         if(exists(target)||!Files.isDirectory(source,NOFOLLOW_LINKS))throw new IOException("工程目录冲突");
-        Files.move(source,target);
+    }
+    private static void move(Path source,Path target)throws IOException{
+        checkMove(source,target);
+        if(exists(source))Files.move(source,target);
     }
     static Project rename(StudioActivity a,String old,String name,Project draft)throws IOException{
         String key=Project.key(old),next=Project.key(name);
@@ -37,6 +41,7 @@ final class ProjectRename {
         var sources=dirs(a,key);var targets=dirs(a,next);
         if(exists(file(a,next))||targets.stream().anyMatch(ProjectRename::exists)||name.equals(a.projectName()))
             throw new IOException(a.getString(R.string.ui_project_name_already_in_use));
+        for(int i=0;i<sources.size();i++)checkMove(sources.get(i),targets.get(i));
         if(baseline!=null){
             baseline.store(a,BASE);
             var order=new LibraryOrder(a,LibraryOrder.PROJECTS);
@@ -46,7 +51,7 @@ final class ProjectRename {
             draft.store(a,"work.json");
             renamed.store(a,DRAFT);
         }
-        if(!journal.edit().putString("old",old).putString("new",name).putBoolean("active",draft!=null)
+        if(!journal.edit().clear().putString("old",old).putString("new",name).putBoolean("active",draft!=null)
                 .putBoolean("saved",saved!=null).commit())throw new IOException(a.getString(R.string.rename_recovery));
         try{
             if(baseline!=null)Files.move(file(a,BASE),file(a,next));
@@ -57,7 +62,10 @@ final class ProjectRename {
             recover(a);
             throw e;
         }
-        recover(a);
+        // The identity has committed. The caller must rebind the editor even if a
+        // catalog update fails, or the next autosave would restore the old name.
+        try{recover(a);}
+        catch(IOException pending){a.hint(a.getString(R.string.rename_pending));}
         return baseline;
     }
     static void recover(StudioActivity a)throws IOException{
@@ -67,22 +75,34 @@ final class ProjectRename {
         String key=Project.key(old),next=Project.key(name);
         boolean named=journal.getBoolean("saved",false),active=journal.getBoolean("active",false);
         Project work=active?Project.load(a,"work.json"):null;
-        boolean committed=named?!exists(file(a,key)):work!=null&&work.name.equals(name);
+        if(old.isBlank()||name.isBlank()||key.equals(next)||!named&&!active)
+            throw new IOException(a.getString(R.string.rename_recovery));
+        boolean finalized=journal.getBoolean("committed",false);
+        boolean committed=finalized||(named?!exists(file(a,key)):work!=null&&work.name.equals(name));
         if(!committed){
+            // Preflight the whole rollback before touching either directory or
+            // work.json. A conflicting save or unrelated draft belongs to its owner.
+            if(active&&(work==null||!work.name.equals(old)&&!work.name.equals(name)))
+                throw new IOException(a.getString(R.string.rename_recovery));
+            boolean published=exists(file(a,next));
+            var origin=named?Project.load(a,key):null;
+            var written=published?Project.load(a,next):null;
+            if(named&&(origin==null||!origin.name.equals(old))||published&&
+                    (!named||written==null||!written.name.equals(name)||!origin.sameContents(written)))
+                throw new IOException(a.getString(R.string.rename_recovery));
             var sources=dirs(a,key);var targets=dirs(a,next);
+            for(int i=0;i<sources.size();i++)checkMove(targets.get(i),sources.get(i));
             for(int i=0;i<sources.size();i++)move(targets.get(i),sources.get(i));
             if(work!=null&&work.name.equals(name))work.renamed(old).store(a,"work.json");
-            if(named&&exists(file(a,next))){
-                var origin=Project.load(a,key);var written=Project.load(a,next);
-                if(origin==null||written==null||!written.name.equals(name)||!origin.sameContents(written))
-                    throw new IOException(a.getString(R.string.rename_recovery));
-                Files.delete(file(a,next));
-            }
+            if(published)Files.delete(file(a,next));
         }else{
-            var target=named?Project.load(a,next):work;
-            if(target==null||!target.name.equals(name))throw new IOException(a.getString(R.string.rename_recovery));
+            var target=named?Project.load(a,next):null;
+            if(named&&(target==null||!target.name.equals(name)))throw new IOException(a.getString(R.string.rename_recovery));
             var risk=a.getSharedPreferences("external-source",0);
-            if(risk.getBoolean(key,false)&&!risk.edit().putBoolean(next,true).remove(key).commit())
+            if(!finalized&&risk.getBoolean(key,false)&&!risk.edit().putBoolean(next,true).remove(key).commit())
+                throw new IOException(a.getString(R.string.rename_recovery));
+            // The user may switch drafts or reuse the old name before a retry.
+            if(!finalized&&!journal.edit().putBoolean("committed",true).commit())
                 throw new IOException(a.getString(R.string.rename_recovery));
             if(named){
                 Tags.renameProject(a,key,next);

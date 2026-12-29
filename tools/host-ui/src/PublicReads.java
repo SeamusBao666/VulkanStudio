@@ -28,7 +28,7 @@ final class PublicReads {
             new InetSocketAddress(proxy.getHost(),proxy.getPort()))).build());
     }
     private static OkHttpClient.Builder builder(PublicWeb client){
-        OkHttpClient http=ReflectionHelpers.getField(client,"client");
+        OkHttpClient http=ReflectionHelpers.callInstanceMethod(client,"getClient");
         return http.newBuilder();
     }
     /** Only the fixed Khronos document and the pinned Earcut origin can reach the public network. */

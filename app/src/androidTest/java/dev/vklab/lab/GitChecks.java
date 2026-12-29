@@ -403,19 +403,66 @@ final class GitChecks {
             "lib/value.hpp","#define VALUE \"cli round trip\"\n","notes.md","local-only-note")).check();
         class Session {
             void ready()throws Exception{test.awaitUi(()->a.hasWindowFocus()&&!a.gitVisible(),"ready");}
-            void tap(View target)throws Exception{
+            void inputReady(boolean keyboard)throws Exception{
+                int[] stable={0,-1};
+                test.awaitUi(()->{
+                    var insets=input.getRootWindowInsets();
+                    boolean ready=input.isShown()&&input.hasFocus()&&input.hasWindowFocus()&&
+                        insets!=null&&insets.isVisible(WindowInsets.Type.ime())==keyboard&&ui.ime==keyboard&&
+                        (keyboard||!input.isInTouchMode());
+                    int height=ui.commands.root.getHeight();
+                    stable[0]=ready&&height>0&&stable[1]==height?stable[0]+1:0;
+                    stable[1]=height;
+                    return stable[0]>=3;
+                },keyboard?"soft keyboard ready":"hardware input");
+            }
+            android.graphics.Rect bounds(View target){
                 var bounds=new android.graphics.Rect();
                 test.runOnMainSync(()->{
                     var pos=new int[2];
                     target.getLocationOnScreen(pos);
                     bounds.set(pos[0],pos[1],pos[0]+target.getWidth(),pos[1]+target.getHeight());
                 });
+                return bounds;
+            }
+            void touch(long down,int action,int x,int y){
+                var event=MotionEvent.obtain(down,android.os.SystemClock.uptimeMillis(),action,x,y,0);
+                event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+                try{test.sendPointerSync(event);}finally{event.recycle();}
+            }
+            void tap(View target){
+                var bounds=bounds(target);
                 long now=android.os.SystemClock.uptimeMillis();
-                for(int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP}){
-                    var event=MotionEvent.obtain(now,android.os.SystemClock.uptimeMillis(),action,bounds.centerX(),bounds.centerY(),0);
-                    event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
-                    try{test.sendPointerSync(event);}finally{event.recycle();}
+                touch(now,MotionEvent.ACTION_DOWN,bounds.centerX(),bounds.centerY());
+                touch(now,MotionEvent.ACTION_UP,bounds.centerX(),bounds.centerY());
+            }
+            int drag(ScrollView scroll)throws Exception{
+                test.awaitUi(()->scroll.isShown()&&!scroll.isLayoutRequested()&&scroll.getHeight()>100,"touchable scrollback");
+                var bounds=bounds(scroll);
+                int x=bounds.centerX(),step=bounds.height()/16,y=bounds.centerY()+4*step;
+                long now=android.os.SystemClock.uptimeMillis();
+                touch(now,MotionEvent.ACTION_DOWN,x,y);
+                for(int i=1;i<=8;i++){
+                    Thread.sleep(24);
+                    touch(now,MotionEvent.ACTION_MOVE,x,y-i*step);
                 }
+                // VelocityTracker uses MOVE samples. Pausing before UP alone
+                // leaves the previous velocity active and flings to the end.
+                Thread.sleep(150);
+                touch(now,MotionEvent.ACTION_MOVE,x,y-8*step+1);
+                Thread.sleep(50);
+                touch(now,MotionEvent.ACTION_UP,x,y-8*step+1);
+                int[] last={-1,0};
+                test.awaitUi(()->{
+                    int current=scroll.getScrollY();
+                    if(last[0]<0)test.checkpoint("drag release y="+current+" height="+scroll.getHeight());
+                    last[1]=current==last[0]?last[1]+1:0;
+                    last[0]=current;
+                    return last[1]>=2;
+                },"dragged command scrollback");
+                test.checkpoint("drag stopped y="+last[0]);
+                test.runOnMainSync(()->check(last[0]>75&&scroll.canScrollVertically(1),"dragged within transcript"));
+                return last[0];
             }
             void show(boolean command)throws Exception{
                 ready();
@@ -486,11 +533,11 @@ final class GitChecks {
             test.uiScreen("cli-browse");
             boolean touch=input.isInTouchMode();
             try{
+                cli.inputReady(true);
                 test.runOnMainSync(()->input.getWindowInsetsController().hide(WindowInsets.Type.ime()));
                 test.setInTouchMode(false);
                 test.runOnMainSync(input::requestFocus);
-                test.awaitUi(()->!ui.ime&&input.hasFocus()&&input.hasWindowFocus(),"hardware input");
-                test.waitForUiFrame();
+                cli.inputReady(false);
                 test.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP);
                 test.awaitUi(()->"cat value.hpp".contentEquals(input.getText()),"history");
                 test.runOnMainSync(()->{
@@ -592,10 +639,30 @@ final class GitChecks {
                 input.setText("pwd");
             });
             var scroll=(ScrollView)field(ui.commands,"scroll");
+            class ScrollProbe {
+                void record(String step){
+                    test.runOnMainSync(()->{
+                        try{
+                            var state=new android.os.Bundle();
+                            state.putString("terminal",step+" draft="+("pwd".contentEquals(input.getText()))+
+                                " commandY="+scroll.getScrollY()+" savedY="+field(ui.commands,"retainedScroll")+
+                                " outputY="+ui.terminal.getScrollY()+" ime="+ui.ime);
+                            test.sendStatus(1,state);
+                        }catch(Exception e){throw new AssertionError(e);}
+                    });
+                }
+            }
+            var probe=new ScrollProbe();
+            cli.inputReady(true);
             test.runOnMainSync(()->ui.commands.write("scroll test\n".repeat(120)));
-            test.awaitUi(()->scroll.getScrollY()>100,"command scroll");
+            test.awaitUi(()->scroll.getScrollY()>100&&!scroll.canScrollVertically(1),"command output laid out");
+            probe.record("prompt");
             test.runOnMainSync(()->scroll.scrollTo(0,75));
+            test.awaitUi(()->ui.ime&&scroll.getScrollY()==75,"scrollback with keyboard");
+            probe.record("before");
             cli.show(false);
+            test.awaitUi(()->!ui.ime,"page chooser dismissed keyboard");
+            probe.record("hidden");
             test.runOnMainSync(()->{
                 check(ui.stdin.isShown()&&text.length()>0,"back to program output");
                 ui.note("output\n".repeat(120),StudioUi.INK);
@@ -603,9 +670,16 @@ final class GitChecks {
             test.awaitUi(()->ui.terminal.getScrollY()>100,"output scroll");
             test.runOnMainSync(()->ui.terminal.scrollTo(0,85));
             cli.show(true);
-            test.runOnMainSync(()->check("pwd".contentEquals(input.getText())&&scroll.getScrollY()==75,"command draft and scroll"));
+            test.awaitUi(()->"pwd".contentEquals(input.getText())&&scroll.getScrollY()==75,"command draft and scroll");
+            probe.record("restored");
+            int dragged=cli.drag(scroll);
+            probe.record("dragged");
             cli.show(false);
-            test.runOnMainSync(()->check(ui.terminal.getScrollY()==85,"program scroll"));
+            test.awaitUi(()->ui.terminal.getScrollY()==85,"program scroll");
+            cli.show(true);
+            test.awaitUi(()->scroll.getScrollY()==dragged&&"pwd".contentEquals(input.getText()),"dragged scroll restored");
+            probe.record("drag restored");
+            cli.show(false);
             var automation=test.getUiAutomation();
             int rotation=a.getDisplay().getRotation();
             try{

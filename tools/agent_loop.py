@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Legacy StudioLab console/game fixture and local Ollama adapter.
 
-Current Vulkan Studio projects use cpp and operate. See docs/AI-OPERATOR.md
+Current VicoFun projects use cpp and operate. See docs/AI-OPERATOR.md
 for the supported MCP and CLI clients.
 
 No cloud SDK, auto-discovery, model downloads, tools, project files or chat history.

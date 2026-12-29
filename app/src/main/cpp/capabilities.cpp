@@ -333,7 +333,7 @@ string report() {
         throw std::runtime_error("加载器 " + version(loader) + " 低于探测所需的 Vulkan 1.1");
     VkApplicationInfo app{};
     app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-    app.pApplicationName = "StudioLab";
+    app.pApplicationName = "VicoFun";
     app.apiVersion = std::min(VK_API_VERSION_1_3, VK_MAKE_API_VERSION(
         0, VK_API_VERSION_MAJOR(loader), VK_API_VERSION_MINOR(loader), 0));
     VkInstanceCreateInfo create{};
@@ -422,7 +422,7 @@ struct XrProbe {
         android.applicationActivity=activity;
         XrInstanceCreateInfo info{XR_TYPE_INSTANCE_CREATE_INFO};
         info.next=&android;
-        strcpy(info.applicationInfo.applicationName, "Vulkan Studio");
+        strcpy(info.applicationInfo.applicationName, "VicoFun");
         info.applicationInfo.apiVersion=XR_API_VERSION_1_0;
         info.enabledExtensionCount=hand?2:1;
         info.enabledExtensionNames=enabled;

@@ -63,7 +63,7 @@ final class SessionLock {
     }
 
     static void authenticate(Activity a,byte[] record,CancellationSignal cancel,Consumer<SessionLock> done){
-        authenticate(a,record,cancel,ALIAS,record==null?"保持 ChatGPT 登录":"解锁 ChatGPT",done);
+        authenticate(a,record,cancel,ALIAS,a.getString(record==null?R.string.session_keep_login:R.string.ui_unlock_chatgpt),done);
     }
     static void authenticate(Activity a,byte[] record,CancellationSignal cancel,String alias,String title,Consumer<SessionLock> done){
         try{
@@ -74,7 +74,7 @@ final class SessionLock {
             Cipher op=operation(alias,record);
             var prompt=new BiometricPrompt.Builder(a).setAllowedAuthenticators(AUTH)
                 .setTitle(title)
-                .setSubtitle("Vulkan Studio · 只在本机验证").build();
+                .setSubtitle(a.getString(R.string.session_verify_local)).build();
             prompt.authenticate(new BiometricPrompt.CryptoObject(op),cancel,a.getMainExecutor(),
                 new BiometricPrompt.AuthenticationCallback(){
                     @Override public void onAuthenticationError(int code,CharSequence message){done.accept(null);}

@@ -15,11 +15,11 @@ PREVIOUS_PACKAGES = {"dev.vklab.lab.koog": "Vulkan Studio Koog Test",
                      "dev.vklab.lab.koog.protest": "Vulkan Studio Koog 4"}
 WEB61 = "dev.vklab.lab.web.preview"
 WEB = "dev.vklab.lab.web.media"
-LABELS = {**PREVIOUS_PACKAGES, PACKAGE: "Vulkan Studio Agent 5", WEB61: "Vulkan Studio Web", WEB: "Vulkan Studio Web 62"}
+LABELS = {**PREVIOUS_PACKAGES, PACKAGE: "VicoFun Agent 5", WEB61: "Vulkan Studio Web", WEB: "VicoFun Web 62"}
 DRIVER = "dev.vklab.lab.agent.KoogDriver"
 
 
-def identity(tools, apk):
+def identity(tools, apk, *, previous=False):
     signer = ["java", "-jar", tools / "lib/apksigner.jar"] if os.name == "nt" else [tools / "apksigner"]
     report = subprocess.check_output([*signer, "verify", "--verbose", "--print-certs", apk], text=True)
     certificates = re.findall(r"^Signer #\d+ certificate SHA-256 digest: ([0-9a-f]{64})$", report, re.M)
@@ -30,7 +30,10 @@ def identity(tools, apk):
                 r"[\d.]+-preview-" + {PACKAGE: "agent", WEB61: "web", WEB: "web"}.get(match[1], "koog") + r"\.\d+", match[3]),
             "Incorrect application ID or preview version")
     package = match[1]
-    require(f"application-label:'{LABELS[package]}'" in badging and "application-debuggable" not in badging
+    labels = {LABELS[package]}
+    if previous:
+        labels.add(LABELS[package].replace("VicoFun", "Vulkan Studio"))
+    require(any(f"application-label:'{label}'" in badging for label in labels) and "application-debuggable" not in badging
             and "launchable-activity: name='dev.vklab.lab.StudioActivity'" in badging, "Wrong label, activity or flags")
     manifest = subprocess.check_output([tools / "aapt", "dump", "xmltree", apk, "AndroidManifest.xml"], text=True)
     require(re.search(r"android:allowBackup\([^)]*\)=\(type 0x12\)0x0\b", manifest) and
@@ -116,11 +119,11 @@ def check(tools, apk, previous, alongside=None, web=False):
     if web:
         require(version == 62, "Expected the Web 62 identity")
     if previous:
-        old, before, signer = identity(tools, previous)
+        old, before, signer = identity(tools, previous, previous=True)
         require(old == package and signer == cert and before < version,
                 "The update must keep the package and signer and increase versionCode")
     if alongside:
-        old, _, _ = identity(tools, alongside)
+        old, _, _ = identity(tools, alongside, previous=True)
         require((old in PREVIOUS_PACKAGES or web and old in (PACKAGE, WEB61)) and old != package, "Expected the original preview alongside Agent")
         if web and old == WEB61:
             def permissions(path):

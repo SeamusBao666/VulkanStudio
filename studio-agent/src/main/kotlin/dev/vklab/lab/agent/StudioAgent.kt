@@ -85,7 +85,7 @@ internal class StudioTool(private val action: StudioAction) :
                     "integer" -> ToolParameterType.Integer
                     "string" -> if (choices == null) ToolParameterType.String
                         else ToolParameterType.Enum(choices.map { it.jsonPrimitive.content }.toTypedArray())
-                    else -> error("Unsupported Studio field type")
+                    else -> error("Unsupported VicoFun field type")
                 }
                 ToolParameterDescriptor(key, field["description"]?.jsonPrimitive?.content ?: key, type)
             }
@@ -128,7 +128,7 @@ private fun studioRun(definitions: Collection<StudioAction>, config: HistoryComp
                     val illustrated = results.toolResults.filter { it.parts?.any { part -> part is MessagePart.Attachment } == true }
                     if (illustrated.isNotEmpty()) user {
                         for (result in illustrated) {
-                            text("Studio 工具结果 " + result.tool + " · " + result.id)
+                            text("VicoFun 工具结果 " + result.tool + " · " + result.id)
                             result.parts.orEmpty().filterIsInstance<MessagePart.Attachment>().forEach { attachment(it.source) }
                         }
                     }
@@ -198,8 +198,7 @@ internal suspend fun runStudioAgent(
     images: List<String> = emptyList(),
 ): String {
     // Koog 1.5 requires a node count (its default stops a normal task at about
-    // 17 responses). Node visits are not a billable unit. Let Studio enforce
-    // explicit budgets at admission, independent of strategy topology.
+    // 17 responses). Use its largest supported value and allow cancellation at any time.
     val agent = AIAgent(
         promptExecutor = executor,
         llmModel = model,

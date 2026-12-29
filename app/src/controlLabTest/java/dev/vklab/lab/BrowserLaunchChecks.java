@@ -46,9 +46,21 @@ final class BrowserLaunchChecks {
             return null;
         });
         Thread.sleep(180);
-        test.sendStringSync("mini");
+        // Match liveInput: commit to the focused editor via its actual IME connection.
+        // Synthetic hardware keystrokes may instead stay in the system keyboard's composition buffer.
         ui(test,()->{
-            check(input.getText().toString().contains("mini")&&!((boolean)field(dock,"hidden")),"AI input text "+kind);
+            check(input.hasWindowFocus()&&input.isFocused()&&a.getCurrentFocus()==input,"retained input focus "+kind);
+            var connection=input.onCreateInputConnection(new android.view.inputmethod.EditorInfo());
+            check(connection!=null&&connection.commitText("mini",1),"composer IME "+kind);
+            return null;
+        });
+        test.waitForIdleSync();
+        ui(test,()->{
+            boolean typed=input.getText().toString().contains("mini");
+            boolean visible=((Dialog)field(dock,"shell")).isShowing()&&(boolean)field(dock,"small")&&!(boolean)field(dock,"hidden");
+            out.putString("mini"+kind,"committed="+typed+" visible="+visible+" focused="+input.isFocused());
+            check(typed,"AI input text "+kind);
+            check(visible,"mini window visible "+kind);
             input.setText("");input.clearFocus();
             check(((TextView)field(dock,"resize")).performClick(),"restore");
             return null;
@@ -65,7 +77,7 @@ final class BrowserLaunchChecks {
         });
         check(copied.get(4,TimeUnit.SECONDS)==android.view.PixelCopy.SUCCESS&&!BrowserWindow.uniform(pixels),"page pixels "+kind);
         pixels.recycle();
-        out.putString("focus"+kind,"PASS typed into Agent with "+kind+" mini window visible, ordinary page capturable");
+        out.putString("focus"+kind,"PASS IME connection committed into Agent with "+kind+" mini window visible, ordinary page capturable");
     }
     private static void followUp(Instrumentation test,StudioActivity a,Bundle out)throws Exception{
         var dock=(WebDock)a.operator.browser.pages;
@@ -90,7 +102,7 @@ final class BrowserLaunchChecks {
         var script=new Script();
         ui(test,()->{
             dock.plan(BrowserWindow.DEMO,true).bind().run();
-            ProviderChecks.begin(a,"网页自测",new StudioOperator.Grant(false,false),script,null);
+            ProviderChecks.begin(a,"网页自测",new StudioOperator.Grant(false),script,null);
             return null;
         });
         boolean sent=false;
@@ -184,7 +196,7 @@ final class BrowserLaunchChecks {
         }
         var script=new Script();
         ui(test,()->{
-            ProviderChecks.begin(a,"操作内置浏览器，试试窗口、标签和前进后退",new StudioOperator.Grant(false,false),script,null);
+            ProviderChecks.begin(a,"操作内置浏览器，试试窗口、标签和前进后退",new StudioOperator.Grant(false),script,null);
             return null;
         });
         for(int i=0;i<420&&ui(test,a.operator::active);i++)Thread.sleep(100);
@@ -222,7 +234,7 @@ final class BrowserLaunchChecks {
         var script=new Script();
         try{
             ui(test,()->{
-                ProviderChecks.begin(a,"打开内置浏览器，按需重新打开网页",new StudioOperator.Grant(false,false),script,null);
+                ProviderChecks.begin(a,"打开内置浏览器，按需重新打开网页",new StudioOperator.Grant(false),script,null);
                 return null;
             });
             if(!loading)check(ready.await(18,TimeUnit.SECONDS),"waiting for provider");
@@ -291,7 +303,7 @@ final class BrowserLaunchChecks {
         }
         var script=new Script();
         ui(test,()->{
-            ProviderChecks.begin(a,"浏览器打开 example.org，加入书签，查看书签并新建标签打开，开启声音再静音",new StudioOperator.Grant(false,false),script,null);
+            ProviderChecks.begin(a,"浏览器打开 example.org，加入书签，查看书签并新建标签打开，开启声音再静音",new StudioOperator.Grant(false),script,null);
             return null;
         });
         for(int i=0;i<400&&ui(test,a.operator::active);i++)Thread.sleep(100);
@@ -307,7 +319,7 @@ final class BrowserLaunchChecks {
         });
         var removed=new AtomicInteger();
         ui(test,()->{
-            ProviderChecks.begin(a,"删除书签 #"+script.saved,new StudioOperator.Grant(false,false),new ProviderChecks.Reply(){
+            ProviderChecks.begin(a,"删除书签 #"+script.saved,new StudioOperator.Grant(false),new ProviderChecks.Reply(){
                 public boolean simulateDeepSeek(){return true;}
                 public String respond(org.json.JSONObject r,android.graphics.Bitmap image){
                     if(removed.getAndIncrement()==0)return obj("action","browser_bookmarks","target","remove","bookmark",script.saved).toString();
@@ -333,7 +345,7 @@ final class BrowserLaunchChecks {
         }
         var script=new Script();
         ui(test,()->{
-            ProviderChecks.begin(a,"清除内置浏览器数据",new StudioOperator.Grant(false,true),script,null);return null;
+            ProviderChecks.begin(a,"清除内置浏览器数据",new StudioOperator.Grant(true),script,null);return null;
         });
         AlertDialog approval=null;
         for(int i=0;i<120&&approval==null;i++){
@@ -378,7 +390,7 @@ final class BrowserLaunchChecks {
         }
         var script=new Script();
         ui(test,()->{
-            ProviderChecks.begin(a,"检查工程状态",new StudioOperator.Grant(false,false),script,null);
+            ProviderChecks.begin(a,"检查工程状态",new StudioOperator.Grant(false),script,null);
             return null;
         });
         for(int i=0;i<320&&ui(test,a.operator::active);i++)Thread.sleep(100);
@@ -516,7 +528,7 @@ final class BrowserLaunchChecks {
                 // There is no Internet transport, real provider or approval dialog for the fixture.
                 var demo=dock.plan(BrowserWindow.DEMO,true);
                 demo.bind().run();
-                ProviderChecks.begin(a,"网页自测",new StudioOperator.Grant(false,false),script,null);
+                ProviderChecks.begin(a,"网页自测",new StudioOperator.Grant(false),script,null);
                 return null;
             });
             for(int i=0;i<240&&!ready.await(100,TimeUnit.MILLISECONDS)&&ui(test,a.operator::active);i++){
@@ -627,7 +639,7 @@ final class BrowserLaunchChecks {
         ui(test,()->{
             check(((TextView)field(dock,"fold")).performClick()&&(boolean)field(dock,"strip"),"strip before next task");
             dock.beforeTask();
-            ProviderChecks.begin(a,"继续往下看",new StudioOperator.Grant(false,false),script,null);
+            ProviderChecks.begin(a,"继续往下看",new StudioOperator.Grant(false),script,null);
             return null;
         });
         for(int i=0;i<180&&ui(test,a.operator::active);i++)Thread.sleep(100);
@@ -636,6 +648,14 @@ final class BrowserLaunchChecks {
             check(!(boolean)field(dock,"hidden")&&(boolean)field(dock,"strip")&&
                 field(dock,"active")==tab&&tab.view==original&&((List<?>)field(dock,"tabs")).size()==2,"same folded tab");
             check(!dock.continuing("other recipient"),"different recipient");
+            var receiver=(String)field(dock,"lastReceiver");
+            check(receiver!=null&&dock.continuing(receiver),"same recipient and selected conversation");
+            dock.forgetContinuation();
+            check(!dock.continuing(receiver),"new account or conversation revokes continuation");
+            // The fallback after closing the last shared tab is an ordinary personal
+            // tab. An idle dock must never turn it into a shared page.
+            dock.remember(receiver);
+            check(!dock.continuing(receiver),"unshared fallback must not inherit the old grant");
             return null;
         });
         out.putString("continuity","PASS new task browser_view without new tab, kept strip and WebView, fresh frame");
@@ -653,7 +673,7 @@ final class BrowserLaunchChecks {
         var script=new Script();
         ui(test,()->{
             dock.beforeTask();
-            ProviderChecks.begin(a,"看看当前网页",new StudioOperator.Grant(false,true),script,null);
+            ProviderChecks.begin(a,"看看当前网页",new StudioOperator.Grant(true),script,null);
             return null;
         });
         for(int i=0;i<140&&ui(test,()->{
@@ -748,9 +768,8 @@ final class BrowserLaunchChecks {
         out.putString("editor","PASS inert status + attachment button, direct output and terminal restore, second tap switches");
     }
     private static void research(Instrumentation test,StudioActivity a,Bundle out)throws Exception{
-        var send=StudioOperator.sendGrant(Approval.MANUAL,false);
-        check(send!=null&&send.manual()&&send.library()&&StudioOperator.sendGrant(Approval.AUTO,true)==null,
-            "send scope and optional review");
+        var send=StudioOperator.sendGrant(Approval.MANUAL);
+        check(send.manual()&&!StudioOperator.sendGrant(Approval.AUTO).manual(),"send preserves approval mode");
         var client=a.webClient;
         var attempted=new AtomicInteger();
         String url="https://docs.vulkan.org/guide/latest/queues.html";
@@ -860,7 +879,7 @@ final class BrowserLaunchChecks {
             check(!idle.live,"idle disconnect");
             out.putString("routing","PASS ordinary browser, website and bookmark use internal tools, close during load and reopen preserve idle synthetic ADB");
             var empty=new Script(true);
-            ui(test,()->{ProviderChecks.begin(a,"打开浏览器",new StudioOperator.Grant(false,true),empty,null);return null;});
+            ui(test,()->{ProviderChecks.begin(a,"打开浏览器",new StudioOperator.Grant(true),empty,null);return null;});
             for(int i=0;i<300&&ui(test,a.operator::active);i++)Thread.sleep(100);
             ui(test,()->{
                 var dialog=(Dialog)field(a.operator.browser.pages,"shell");
@@ -876,7 +895,7 @@ final class BrowserLaunchChecks {
                     return super.respond(result,image);
                 }
             };
-            ui(test,()->{ProviderChecks.begin(a,"检查工程状态",new StudioOperator.Grant(false,true),mixed,null);return null;});
+            ui(test,()->{ProviderChecks.begin(a,"检查工程状态",new StudioOperator.Grant(true),mixed,null);return null;});
             for(int i=0;i<300&&ui(test,a.operator::active);i++)Thread.sleep(100);
             ui(test,()->{
                 var dialog=(Dialog)field(a.operator.browser.pages,"shell");
@@ -886,7 +905,7 @@ final class BrowserLaunchChecks {
             });
             out.putString("mixed","PASS general Koog task -> browser(op=browser_open) -> visible window");
             var video=new Script(false);
-            ui(test,()->{ProviderChecks.begin(a,"打开随便一个视频网站",new StudioOperator.Grant(false,true),video,null);return null;});
+            ui(test,()->{ProviderChecks.begin(a,"打开随便一个视频网站",new StudioOperator.Grant(true),video,null);return null;});
             AlertDialog question=null;
             for(int i=0;i<180&&question==null;i++){
                 question=ui(test,()->{
@@ -908,7 +927,7 @@ final class BrowserLaunchChecks {
             check(!access.open()&&!a.operator.active()&&video.step==1,"cancelled before page");
             out.putString("choice","PASS model-proposed Bilibili, verified receipt, cancel, no granted access");
             var next=new Script(false);
-            ui(test,()->{ProviderChecks.begin(a,"打开 B 站",new StudioOperator.Grant(false,true),next,null);return null;});
+            ui(test,()->{ProviderChecks.begin(a,"打开 B 站",new StudioOperator.Grant(true),next,null);return null;});
             for(int i=0;i<180&&!ui(test,()->{
                 var session=field(a.operator,"current");
                 return session!=null&&field(session,"confirmation")!=null;

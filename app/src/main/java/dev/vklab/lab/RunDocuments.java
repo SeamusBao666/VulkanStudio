@@ -139,7 +139,7 @@ final class RunDocuments {
     private void read(Uri uri,Path path,boolean dir,long expected,int depth)throws IOException{
         check();
         if(++entries>RunFiles.MAX_ENTRIES||depth>RunFiles.MAX_DEPTH||path.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length>=4096)
-            throw new IOException("输入超过 8192 项、32 层或路径过长");
+            throw new IOException("输入超过 "+RunFiles.MAX_ENTRIES+" 项、"+RunFiles.MAX_DEPTH+" 层或路径过长");
         if(!dir){
             if(expected>remaining)throw new IOException("存储空间不足");
             try(InputStream in=resolver.openInputStream(uri);
@@ -191,7 +191,6 @@ final class RunDocuments {
         if(actual>=0&&actual!=Files.size(file))throw new IOException("目标文件大小不符");
     }
     void saveTree(Path source,Uri tree,String name)throws IOException{
-        check();
         check();
         Uri parent=treeRoot(tree);
         try(var c=children(parent)){

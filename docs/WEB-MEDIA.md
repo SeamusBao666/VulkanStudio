@@ -1,6 +1,6 @@
 # Web 62 · 公开资料与 Vulkan 示例
 
-**Vulkan Studio Web 62** 使用独立包名 `dev.vklab.lab.web.media`。Android 14 起支持 `arm64-v8a`、`x86_64`。可保留正式版、Agent 5 和 Web 61，工程用 ZIP 转移。实验不发布、无新系统权限、不依赖 ADB。源码库、网络设置和操作限制另见[试用指南](WEB-RESEARCH.md)。
+**VicoFun Web 62** 使用独立包名 `dev.vklab.lab.web.media`。Android 14 起支持 `arm64-v8a`、`x86_64`。可保留正式版、Agent 5 和 Web 61，工程用 ZIP 转移。实验不发布、无新系统权限、不依赖 ADB。源码库、网络设置和操作限制另见[试用指南](WEB-RESEARCH.md)。
 
 ## 手机试用
 
@@ -41,17 +41,17 @@
 
 ## 模型连接与费用
 
-Studio 只调用当前用户选择的连接。上游 [Koog 参数](https://docs.koog.ai/llm-parameters/)、[模型能力](https://docs.koog.ai/model-capabilities/)和[附件类型](https://docs.koog.ai/prompts/prompt-creation/multimodal-content/)说明 SDK 能表达的内容。端点、目录、模型和用户授权还要逐一满足。
+VicoFun 只调用当前用户选择的连接。上游 [Koog 参数](https://docs.koog.ai/llm-parameters/)、[模型能力](https://docs.koog.ai/model-capabilities/)和[附件类型](https://docs.koog.ai/prompts/prompt-creation/multimodal-content/)说明 SDK 能表达的内容。端点、目录、模型和用户授权还要逐一满足。
 
 | 连接 | 视觉输入 | 搜索决策 |
 | --- | --- | --- |
-| ChatGPT 套餐的 Studio Responses 连接 | 登录后目录明确列出 `image` 才允许 PNG。没有原生 PDF 或 MP4 通路。 | 不推断 Pro 权益。现有请求只接受 Studio 工具，不能从 API 文档推断套餐可用托管检索。 |
+| ChatGPT 套餐的 VicoFun Responses 连接 | 登录后目录明确列出 `image` 才允许 PNG。没有原生 PDF 或 MP4 通路。 | 不推断 Pro 权益。现有请求只接受 VicoFun 工具，不能从 API 文档推断套餐可用托管检索。 |
 | OpenAI API | 使用已有 Chat Completions 通路和模型目录的图像能力，只发 PNG。 | [官方检索](https://platform.openai.com/docs/guides/tools-web-search)在 Responses 和 Chat Completions 的模型、调用形式和费用不同。Koog 1.5.0 有 `webSearchOptions` 和 Responses 工具类型，当前普通预设不自动切换搜索模型。 |
 | Claude API | 只在现有图像连接允许时发 PNG。 | 服务端检索涉及额外工具、计费和引用规则，未接入。 |
 | Gemini API | `generateContent` 端点支持 PNG，已核对的 `gemini-3.1-flash-lite` 和 `gemini-3.5-flash-lite` 预设还可选择[视频](https://ai.google.dev/gemini-api/docs/video-understanding)或 [PDF](https://ai.google.dev/gemini-api/docs/document-processing)。新目录须明确支持相应类型，目录收窄时跟随收窄。 | [Google 搜索接地](https://ai.google.dev/gemini-api/docs/google-search)有独立计费和展示约束。当前不配置 `googleSearch`。 |
 | DeepSeek API | 依据[官方视觉说明](https://api-docs.deepseek.com/guides/vision/)和当前目录，`deepseek-flash` 预设允许图片，`deepseek-v4-pro` 预设按纯文本处理。没有原生 PDF 或视频。 | 不从 OpenAI 兼容性推断托管搜索可用。 |
 
-未知能力优先返回文字。上述矩阵描述 Studio 已实现的连接，服务方可能按模型、权限、地区或配额拒绝请求，需本人真机确认。当前只有一条搜索路径 `web_search → ExaSearch → web_search_exa`，不会同时触发供应商检索。代理连接、Cookie、登录态、工程文件或 API 密钥不会传给 Exa。未配置模型连接也能离线导入和运行工程。
+未知能力优先返回文字。上述矩阵描述 VicoFun 已实现的连接，服务方可能按模型、权限、地区或配额拒绝请求，需本人真机确认。当前只有一条搜索路径 `web_search → ExaSearch → web_search_exa`，不会同时触发供应商检索。代理连接、Cookie、登录态、工程文件或 API 密钥不会传给 Exa。未配置模型连接也能离线导入和运行工程。
 
 `:studio-agent` 用 Koog 1.5.0 的 `LLMCapability.Vision.Image`、`Vision.Video` 和 `Document` 描述能力，用 `AttachmentSource.Image`、`Video`、`File` 表达已确认的二进制内容。工具结果先和工具 ID 配对，再按当前供应商规则附上内容。只有当前确认的 `web_fetch` 才能返回 PDF 或视频附件。现有 Gemini 适配映射为 `inlineData`，不构造文件托管 URL。序列化和发送前再次核对格式及模型。禁止用第二个工具循环、通用系统操控或隐式账号切换绕过这些边界。各入口职责见[架构](AI-ARCHITECTURE.md)，依赖与许可证见[升级清单](AI-UPGRADE.md)、[联网指南](WEB-RESEARCH.md)和 [NOTICE](../NOTICE)。
 

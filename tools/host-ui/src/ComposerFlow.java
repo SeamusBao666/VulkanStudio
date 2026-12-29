@@ -118,6 +118,8 @@ public class ComposerFlow {
         PopupWindow popup=field(menus,"popup");
         assertNotNull(popup);
         assertNull(labelled(popup.getContentView(),"Koog"));
+        assertFalse(text(popup.getContentView(),"任务上限"));
+        assertFalse(text(popup.getContentView(),"Task limits"));
         var label=labelled(popup.getContentView(),"Agent");assertNotNull("missing Agent",label);
         assertTrue(((View)label.getParent()).performClick());idle();
         assertEquals("Agent",((View)field(panel,"modePicker")).getContentDescription().toString());
@@ -129,16 +131,12 @@ public class ComposerFlow {
         assertNotNull("missing approval",label);
         label.performClick();idle();
         if(mode==Approval.AUTO){
-            assertTrue("scope name",text(root,a.current().name));assertTrue("provider",text(root,"ChatGPT"));
+            assertTrue("task scope",text(root,a.getString(R.string.agent_local_help)));
+            assertTrue("provider",text(root,"ChatGPT"));
         }
         var done=labelled(root,a.getString(R.string.ui_done));assertNotNull(done);
         done.performClick();idle();
         assertEquals(mode,a.approvalMode());
-    }
-    private AlertDialog dialog(){return field(field(a.operator,"panel"),"dialog");}
-    private void allow(boolean ok){
-        var d=dialog();assertNotNull(d);assertTrue(d.isShowing());
-        d.getButton(ok?AlertDialog.BUTTON_POSITIVE:AlertDialog.BUTTON_NEGATIVE).performClick();idle();
     }
     private void reload(){
         a.loadDraft(new Project("SendTrial","cpp",Map.of("main.cpp",BEFORE,"extra.cpp","// disposable")));
@@ -153,7 +151,7 @@ public class ComposerFlow {
         boolean web=Boolean.getBoolean("studio.webPreview"),preview=web||Boolean.getBoolean("studio.preview");
         assertEquals(web?"dev.vklab.lab.web.media":preview?"dev.vklab.lab.agent.preview":"dev.vklab.lab",BuildConfig.APPLICATION_ID);
         assertEquals(BuildConfig.APPLICATION_ID,a.getPackageName());
-        assertEquals(web?"Vulkan Studio Web 62":preview?"Vulkan Studio Agent 5":"Vulkan Studio",
+        assertEquals(web?"VicoFun Web 62":preview?"VicoFun Agent 5":"VicoFun",
             a.getPackageManager().getApplicationLabel(a.getApplicationInfo()).toString());
         assertEquals(!preview&&"debug".equals(BuildConfig.BUILD_TYPE),BuildConfig.DEBUG);
         if(preview)assertEquals(web?62:60,BuildConfig.VERSION_CODE);
@@ -171,7 +169,7 @@ public class ComposerFlow {
         if(fixtureFailure!=null)throw fixtureFailure;
     }
     @Test public void sideBySideLaunchAndReadback()throws Exception{
-        enter("手动模式取消");click("send");allow(false);
+        assertFalse(((View)field(panel,"send")).hasOnLongClickListeners());
         assertTrue(requests.isEmpty());assertFalse(a.operator.active());
         mode(Approval.AUTO);assertTrue(requests.isEmpty());
         script.add(turn("read","read1",obj("path","main.cpp")));
@@ -616,8 +614,9 @@ public class ComposerFlow {
         });
         script.add(turn("web_fetch","read",obj("url",PublicReads.DOC)));
         enter("读取 "+PublicReads.DOC);click("send");
-        webChoice(AlertDialog.BUTTON_POSITIVE);
-        waitFor("request started",()->started.getCount()==0);
+        waitFor("request started",()->started.getCount()==0||requests.size()>1);
+        assertEquals("no second request while the public read is pending",1,requests.size());
+        assertNull(webDialog());
         click("cancel");
         waitFor("socket released",()->stopped.getCount()==0);
         assertFalse(a.operator.active());assertEquals(1,requests.size());
@@ -809,7 +808,7 @@ public class ComposerFlow {
         java.nio.file.Files.write(HostMedia.evidence().resolve("Aperture-offline.zip"),zip);
         assertTrue(text(a.getWindow().getDecorView(),citation));
         assertTrue(PublicReads.openCitation(a.getWindow().getDecorView(),READBACK));
-        System.out.println("LIVE Khronos + pinned Earcut; local PDF/PNG fixture; synthetic Responses; Koog + Studio saved and compiled; no Android execution");
+        System.out.println("LIVE Khronos + pinned Earcut; local PDF/PNG fixture; synthetic Responses; Koog + VicoFun saved and compiled; no Android execution");
         System.out.println("Reference colors "+palette+" approved readback "+citation);
     }
 
@@ -994,7 +993,7 @@ public class ComposerFlow {
         assertEquals(2,selected.selected().size());
         var expected=AiImage.urls(selected.selected());
         script.add(done());
-        enter("按顺序比较两张图");click("send");allow(true);
+        enter("按顺序比较两张图");click("send");
         waitFor("multi image submit",()->!a.operator.active());
         assertEquals(expected,attachments(0));
         assertTrue(selected.selected().isEmpty());
@@ -1046,7 +1045,7 @@ public class ComposerFlow {
         both.getJSONArray("output").put(turn("image","blue-call",obj("path","blue.png")).getJSONArray("output").getJSONObject(0));
         script.add(both);script.add(done());
         hold=new CountDownLatch(1);holdOn=2;
-        enter("检查两张工程图片");click("send");allow(true);
+        enter("检查两张工程图片");click("send");
         waitFor("image tool results",()->requests.size()==2||!a.operator.active());
         assertTrue(a.operator.active());
         ChatFeed feed=field(panel,"feed");
@@ -1387,11 +1386,56 @@ public class ComposerFlow {
         assertEquals(AFTER,a.current().source());
         assertTrue(requests.isEmpty());
     }
+    private android.content.SharedPreferences legacyTaskSettings(){
+        var prefs=a.getSharedPreferences("agent-limits",0);
+        prefs.edit().putInt("STEPS",1).putInt("RUNS",1).putInt("REPEATS",1)
+            .putInt("ERRORS",1).putInt("CHARS",1).putInt("IMAGES",1).apply();
+        return prefs;
+    }
+    @Test public void legacyPreferencesDoNotLimitAgent()throws Exception{
+        var prefs=legacyTaskSettings();
+        try{
+            for(int i=0;i<4;i++)script.add(turn("state","observe"+i,obj()));
+            script.add(done("检查完毕"));
+            enter("连续检查四次状态");click("send");
+            waitFor("long task finished",()->!a.operator.active());
+            assertEquals(5,requests.size());
+            assertTrue(inputAt(4).contains("stepsUsed"));
+            assertFalse(inputAt(4).contains("stepLimit"));
+            assertFalse(inputAt(4).contains("runLimit"));
+        }finally{prefs.edit().clear().apply();}
+    }
+    @Test public void mcpGlobalWorkspaceAndStaleCommands()throws Exception{
+        var prefs=legacyTaskSettings();
+        try{new BridgeFlow(a).globalWorkspace();}
+        finally{prefs.edit().clear().apply();}
+        assertTrue(requests.isEmpty());
+        assertEquals(Approval.MANUAL,a.approvalMode());
+    }
+    @Test public void mcpUnsavedDraftRoundTrip()throws Exception{
+        new BridgeFlow(a).draftRoundTrip(false);
+        assertTrue(requests.isEmpty());
+        assertEquals(Approval.MANUAL,a.approvalMode());
+    }
+    @Test public void mcpRejectsChangedSavedProject()throws Exception{
+        new BridgeFlow(a).draftRoundTrip(true);
+        assertTrue(requests.isEmpty());
+        assertEquals(Approval.MANUAL,a.approvalMode());
+    }
 
 
+    private JSONObject toolResult(int index,String id)throws Exception{
+        var input=requests.get(index).getJSONArray("input");
+        for(int i=input.length()-1;i>=0;i--){
+            var row=input.getJSONObject(i);
+            if("function_call_output".equals(row.optString("type"))&&id.equals(row.optString("call_id")))
+                return new JSONObject(row.getString("output"));
+        }
+        throw new AssertionError("missing tool result: "+id);
+    }
     @Test public void scopeManualAutoAndUserReapproval()throws Exception{
         script.add(turn("remove","ask-remove",obj("path","extra.cpp")));
-        enter("移除 extra.cpp");click("send");allow(true);
+        enter("移除 extra.cpp");click("send");
         waitFor("manual tool confirmation",()->confirming()!=null);
         assertTrue(a.current().files.containsKey("extra.cpp"));
         confirming().getButton(AlertDialog.BUTTON_NEGATIVE).performClick();idle();
@@ -1399,33 +1443,28 @@ public class ComposerFlow {
         assertFalse(a.operator.active());
         mode(Approval.AUTO);
         script.add(turn("remove","remove",obj("path","extra.cpp")));
-        script.add(turn("projects","no-grant",obj("text","sandbox")));
+        script.add(turn("projects","normal-send",obj("text","sandbox")));
         script.add(done());
         String longTask="仅测试草稿"+" 核对".repeat(6200)+"首尾完整";
         enter(longTask);click("send");
         waitFor("auto removes one draft only",()->!a.operator.active());
         assertFalse(a.current().files.containsKey("extra.cpp"));
         assertTrue(requests.get(1).getJSONArray("input").toString().contains(longTask));
-        assertTrue(requests.get(3).getJSONArray("input").toString().contains("isError"));
+        assertNotNull(toolResult(3,"normal-send").optJSONArray("projects"));
         int total=requests.size();
-        enter("本次单独审批");
-        assertTrue(((View)field(panel,"send")).performLongClick());idle();
-        allow(false);
-        assertEquals(total,requests.size());
+        var other=new Project("SandboxOther","cpp",Map.of("main.cpp",AFTER));
+        other.store(a,other.key());
         reload();
-        enter("同名重载后");click("send");allow(false);
-        assertEquals(total,requests.size());
-        script.add(done());enter("同名工程重新允许");click("send");allow(true);
-        waitFor("reapproved",()->!a.operator.active());
-        script.add(done());enter("在相同范围继续");click("send");
-        waitFor("same scope",()->!a.operator.active());
-        assertEquals(total+2,requests.size());
-        // A simulated new login generation must not reuse the last data consent.
-        long generation=ReflectionHelpers.getStaticField(ChatGptAuth.class,"generation");
-        ReflectionHelpers.setStaticField(ChatGptAuth.class,"generation",generation+1);
-        enter("会话已更换");click("send");allow(false);
-        mode(Approval.MANUAL);enter("返回手动");click("send");allow(false);
-        assertEquals(total+2,requests.size());
+        for(var approval:List.of(Approval.AUTO,Approval.MANUAL)){
+            if(a.approvalMode()!=approval)mode(approval);
+            assertFalse(((View)field(panel,"send")).hasOnLongClickListeners());
+            script.add(turn("projects","lookup",obj("text",other.name)));
+            script.add(done());enter("查询 "+other.name);click("send");
+            waitFor("global project lookup",()->!a.operator.active());
+            assertEquals(other.name,toolResult(total+1,"lookup").getJSONArray("projects").getString(0));
+            assertEquals("SendTrial",a.projectName());assertEquals(approval,a.approvalMode());
+            total+=2;assertEquals(total,requests.size());
+        }
     }
     @Test public void scopeAccountRevokedBeforeReply()throws Exception{
         mode(Approval.AUTO);hold=new CountDownLatch(1);
@@ -1455,11 +1494,21 @@ public class ComposerFlow {
         assertTrue(a.current().files.containsKey("extra.cpp"));assertEquals(AFTER,a.current().source());
     }
     @Test public void scopeLateAgentReplyAfterReload()throws Exception{
-        mode(Approval.AUTO);hold=new CountDownLatch(1);
-        script.add(turn("edit","late",obj("path","main.cpp","old","return 17","text","return 42")));
+        hold=new CountDownLatch(1);
+        script.add(turn("edit","stale-reload-edit",obj("path","main.cpp","old","return 17","text","return 42")));
+        script.add(turn("edit","before-state",obj("path","main.cpp","old","return 17","text","return 42")));
+        script.add(turn("state","fresh",obj()));
+        script.add(turn("read","read-back",obj("path","main.cpp")));
+        script.add(done());
         enter("等待旧回复");click("send");waitFor("posted",()->requests.size()==1);
-        reload();hold.countDown();idle();
-        assertFalse(a.operator.active());assertEquals(1,requests.size());assertEquals(BEFORE,a.current().source());
+        reload();hold.countDown();
+        waitFor("discard old tool and recheck target",()->!a.operator.active());
+        assertEquals(5,requests.size());assertEquals(BEFORE,a.current().source());
+        assertTrue(inputAt(1).contains("用户手动切换了工程"));
+        assertFalse(inputAt(1).contains("stale-reload-edit"));
+        assertTrue(toolResult(2,"before-state").getBoolean("isError"));
+        assertTrue(toolResult(3,"fresh").getBoolean("projectChanged"));
+        assertEquals(BEFORE,toolResult(4,"read-back").getString("text"));
     }
     @Test public void scopeChatBackgroundHasNoTools()throws Exception{
         chooseChat();hold=new CountDownLatch(1);
@@ -1501,17 +1550,18 @@ public class ComposerFlow {
         script.add(turn("state","extra",obj("approval","auto")));
         script.add(turn("projects","library",obj("text","unrelated")));
         script.add(done());
-        enter("核对当前授权范围");click("send");allow(true);
-        waitFor("checked protected Studio windows",()->!a.operator.active());
+        ctrl.windowFocusChanged(true);idle();
+        enter("核对当前授权范围");click("send");
+        waitFor("checked protected VicoFun windows",()->!a.operator.active());
         assertEquals(5,requests.size());
-        String rows=requests.get(1).getJSONArray("input").toString();
-        assertTrue(rows.contains("controls"));
+        // The model prompt can describe approval policies. Only ui_list identifies actionable controls.
+        var controls=toolResult(1,"list").getJSONArray("controls");
+        assertTrue("expected visible editor controls",controls.length()>0);
         for(String secret:List.of("权限 · ","手动审批","自动审批","登录 ChatGPT","API Key","允许执行","允许读取并操作"))
-            assertFalse(secret,rows.contains(secret));
-        for(int i=2;i<=4;i++){
-            var input=requests.get(i).getJSONArray("input");
-            assertTrue("denied authority request "+i,input.getJSONObject(input.length()-1).toString().contains("isError"));
-        }
+            assertFalse(secret,controls.toString().contains(secret));
+        assertTrue(toolResult(2,"click").getBoolean("isError"));
+        assertTrue(toolResult(3,"extra").getBoolean("isError"));
+        assertNotNull(toolResult(4,"library").optJSONArray("projects"));
         assertEquals(Approval.MANUAL,a.approvalMode());assertTrue(original.sameContents(a.current()));
         assertFalse(a.deviceActive());assertFalse(ChatGptAuth.authorizing());
     }

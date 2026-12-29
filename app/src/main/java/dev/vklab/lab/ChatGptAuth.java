@@ -367,7 +367,7 @@ final class ChatGptAuth {
                 .appendQueryParameter("nonce", nonce).appendQueryParameter("state", state)
                 .appendQueryParameter("code_challenge_method", "S256")
                 .appendQueryParameter("code_challenge", challenge);
-            if (existing.isEmpty()) url.appendQueryParameter("agent_name_hint", "Vulkan Studio");
+            if (existing.isEmpty()) url.appendQueryParameter("agent_name_hint", app.getString(R.string.app_name));
             else {
                 if (previous.has("id")) url.appendQueryParameter("id_token_hint", previous.getString("id"));
                 if (previous.has("access") && !granted(previous)) url.appendQueryParameter("prompt", "consent");
@@ -564,7 +564,7 @@ final class ChatGptAuth {
     }
 
     // A mismatched state, favicon request or browser preconnect cannot consume the real attempt.
-    private static Map<String,String> callback(ServerSocket listener, String state, Attempt attempt) throws Exception {
+    private Map<String,String> callback(ServerSocket listener, String state, Attempt attempt) throws Exception {
         long end = SystemClock.elapsedRealtime() + Phase.BROWSER.seconds * 1000L;
         String authority = "127.0.0.1:" + listener.getLocalPort();
         listener.setSoTimeout(1200);
@@ -580,11 +580,12 @@ final class ChatGptAuth {
                 Map<String,String> result = parse(new BufferedInputStream(socket.getInputStream()), authority, state,
                     Math.min(end, SystemClock.elapsedRealtime() + 3000));
                 boolean valid = result != null;
+                String name = android.text.TextUtils.htmlEncode(app.getString(R.string.app_name));
+                int message = !valid ? R.string.auth_callback_invalid :
+                    result.containsKey("error") ? R.string.auth_callback_error : R.string.auth_callback_received;
                 String page = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
-                    + "<title>Vulkan Studio</title><h2>Vulkan Studio</h2>"
-                    + (!valid ? "此回调无效，请从应用重新登录。" :
-                         result.containsKey("error") ? "未完成授权，请返回应用重试。" :
-                         "已收到授权回调。请切回 Vulkan Studio 查看验证结果。");
+                    + "<title>" + name + "</title><h2>" + name + "</h2>"
+                    + android.text.TextUtils.htmlEncode(app.getString(message));
                 byte[] body = page.getBytes(UTF_8);
                 String header = "HTTP/1.1 " + (valid ? "200 OK" : "400 Bad Request")
                     + "\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\n"

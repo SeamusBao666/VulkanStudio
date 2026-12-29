@@ -35,9 +35,17 @@ final class BrowserIntent {
     static boolean hasAddress(String message){
         return BrowserPolicy.URL.matcher(message).find()||DOMAIN.matcher(message).find();
     }
+    private static final Pattern CURRENT=Pattern.compile(
+        "(?i)(?:当前|这个|本|刚才的|我打开的|现在的)(?:浏览器的?)?(?:标签页?|网页|页面)|(?:当前|这个)浏览器|\\b(?:current|this|active) (?:tab|web ?page|browser page)\\b");
+    private static final Pattern REFUSAL=Pattern.compile(
+        "(?i)勿|不要|不许|禁止|不允许|无需|不用|不必|不需|不能|别|不分享|不读取|不查看|\\b(?:no|not|never|without|avoid|don['’]t)\\b");
+    static boolean declinesCurrent(String message){
+        for(String part:message.split("[，。；,;\\n]"))
+            if(CURRENT.matcher(part).find()&&REFUSAL.matcher(part).find())return true;
+        return false;
+    }
     static boolean current(String message){
-        return !OTHER.matcher(message).find()&&!hasAddress(message)&&message.matches(
-            "(?is).*(?:(?:当前|这个|本|刚才的|我打开的|现在的)(?:浏览器的?)?(?:标签页?|网页|页面)|(?:当前|这个)浏览器|(?:current|this|active) (?:tab|web ?page|browser page)).*");
+        return CURRENT.matcher(message).find()&&!OTHER.matcher(message).find()&&!hasAddress(message)&&!declinesCurrent(message);
     }
     static boolean explicit(String message){
         if(current(message))return true;

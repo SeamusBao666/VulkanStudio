@@ -8,7 +8,7 @@
 | 覆盖已有 APK | 选择原 APK，核对新旧文件名后确认。替换前检查文件是否变化，写完逐字节读回。 |
 | 直接安装 | 直装版可用。默认勾选「安装后清理 APK」。取消勾选后，选择「新建保存」或「覆盖已有 APK」，先保存并读回核对，再交给系统安装。 |
 
-每次打包默认清理。Android 安装器收到完整副本后，Studio 清理自己的临时目录。取消或安装失败也会清理。自行保存的副本始终保留。取消文件选择或写入失败可重新选择去向。首次使用可能需要在 Android 设置里手动允许来自 Studio 的安装，系统安装确认由用户操作。Play 版不申请安装权限，保留两种文件保存方式。导出的 APK 不继承安装权限。
+每次打包默认清理。Android 安装器收到完整副本后，VicoFun 清理自己的临时目录。取消或安装失败也会清理。自行保存的副本始终保留。取消文件选择或写入失败可重新选择去向。首次使用可能需要在 Android 设置里手动允许来自 VicoFun 的安装，系统安装确认由用户操作。Play 版不申请安装权限，保留两种文件保存方式。导出的 APK 不继承安装权限。
 
 手动编译运行、打包与两个「保存」按钮共用工程保存逻辑。内置 Agent 仅在新任务开始时自动保存，任务中的试跑使用草稿。第一次创建工程存档，之后更新同名存档，包括所有文件、目录和窗口设置。保存失败或检测到同名存档被另行更改时停止编译。编译失败或取消安装时，已保存的工程仍会保留。
 
@@ -22,9 +22,9 @@
 | x86_64 模拟器 | x86_64 | `-x86_64.apk` |
 | 不确定接收方架构 | 两项都勾选 | `-universal.apk` |
 
-通用包包含两套原生库，资源包只有一份。两种架构的 C++ 分别编译和链接，耗时会增加。任一架构失败会停止导出。若当前安装渠道只提供本机架构的运行库，请改用双架构的 Studio 安装包。应用仍需满足目标设备的 Vulkan、OpenXR 或其他运行时要求。
+通用包包含两套原生库，资源包只有一份。两种架构的 C++ 分别编译和链接，耗时会增加。任一架构失败会停止导出。若当前安装渠道只提供本机架构的运行库，请改用双架构的 VicoFun 安装包。应用仍需满足目标设备的 Vulkan、OpenXR 或其他运行时要求。
 
-**请先用测试工程和测试密钥试用。** 同一应用升级需要相同包名、相同签名密钥和递增的版本号。本版使用 Android Keystore 的本机 RSA 密钥，不支持导入、导出或跨设备恢复。卸载 Studio、清除其数据或丢失设备都会影响后续升级。图形与空间工程在 Studio 内试跑时可与编辑器共享 UID，只运行可信工程。独立安装后，应用有自己的 UID 和数据目录。
+**请先用测试工程和测试密钥试用。** 同一应用升级需要相同包名、相同签名密钥和递增的版本号。本版使用 Android Keystore 的本机 RSA 密钥，不支持导入、导出或跨设备恢复。卸载 VicoFun、清除其数据或丢失设备都会影响后续升级。图形与空间工程在 VicoFun 内试跑时可与编辑器共享 UID，只运行可信工程。独立安装后，应用有自己的 UID 和数据目录。
 
 ## 启动窗口
 
@@ -46,13 +46,13 @@
 | 相机 | `android.permission.CAMERA`，摄像头和自动对焦可选 | `camera` |
 | 麦克风 | `android.permission.RECORD_AUDIO`，麦克风可选 | `microphone` |
 
-图形工程可以通过 `studio_permissions.hpp` 的 `check_permission` 查询。缺少声明、系统不认识该手部权限或使用隔离控制台时返回 `ENOTSUP`。需要时由工程在用户操作后、平面窗口位于前台时调用 `request_permission`。声明本身不会触发 Studio 申请权限。设备运行时在启用相关功能时也可能发起系统询问。由用户选择授权或拒绝，工程自行处理未授权和追踪数据不可用。
+图形工程可以通过 `studio_permissions.hpp` 的 `check_permission` 查询。缺少声明、系统不认识该手部权限或使用隔离控制台时返回 `ENOTSUP`。需要时由工程在用户操作后、平面窗口位于前台时调用 `request_permission`。声明本身不会触发 VicoFun 申请权限。设备运行时在启用相关功能时也可能发起系统询问。由用户选择授权或拒绝，工程自行处理未授权和追踪数据不可用。
 
 ## 工程清单
 
 | 来源 | 作用范围 |
 | --- | --- |
-| Studio 自用 | 编辑、预览和发布渠道的能力由 Studio 安装包自己的清单决定。工程无法在运行时给已安装的 Studio 添加声明。 |
+| VicoFun 自用 | 编辑、预览和发布渠道的能力由 VicoFun 安装包自己的清单决定。工程无法在运行时给已安装的 VicoFun 添加声明。 |
 | 常用勾选项 | 在「工程 → APK」分别选择 Android XR 手部追踪、PICO 手部追踪、相机和麦克风。 |
 | 自定义条目 | 在同页点「添加清单条目」选择请求权限、元数据或调用限制。点已有条目可以编辑或删除。 |
 
@@ -77,16 +77,16 @@
 
 ## 打包边界
 
-- 构建 Studio 时，Gradle 将 [standalone](../standalone/build.gradle) 编译为未签名的运行模板。模板只编译白名单内的运行服务、窗口、触摸和文件接口。普通控制台继续使用隔离服务。独立应用不依赖 Studio 的包、文件或服务。
-- 导出时，[LocalClang](../app/src/main/java/dev/vklab/lab/LocalClang.java) 只准备一次源文件、着色器和映射资源。打包器为每个目标 ABI 加入对应运行器和用户库，按各自 ELF 的 `DT_NEEDED` 选择 OpenXR 和公开版 Spatial Loader。交叉编译所需运行库只取自本机已安装的 Studio 主包和分包。小资源和编译后的着色器已链接进用户库。未附带源码、运行输入输出、编辑器、编译器、密钥或 AI 组件。
+- 构建 VicoFun 时，Gradle 将 [standalone](../standalone/build.gradle) 编译为未签名的运行模板。模板只编译白名单内的运行服务、窗口、触摸和文件接口。普通控制台继续使用隔离服务。独立应用不依赖 VicoFun 的包、文件或服务。
+- 导出时，[LocalClang](../app/src/main/java/dev/vklab/lab/LocalClang.java) 只准备一次源文件、着色器和映射资源。打包器为每个目标 ABI 加入对应运行器和用户库，按各自 ELF 的 `DT_NEEDED` 选择 OpenXR 和公开版 Spatial Loader。交叉编译所需运行库只取自本机已安装的 VicoFun 主包和分包。小资源和编译后的着色器已链接进用户库。未附带源码、运行输入输出、编辑器、编译器、密钥或 AI 组件。
 - [ApkTemplate](../app/src/main/java/dev/vklab/lab/ApkTemplate.java) 修改自带模板的二进制清单与资源表。未压缩的资源表按 4 字节对齐，原生库安装时解压。Android apksig 在本机签名并核对签名证书，随后 Android 包管理器核对包名、版本、组件元数据和调用限制。导出校验和预览都读取签名 APK 内的 `AndroidManifest.xml`，逐项核对 `uses-permission`。部分系统会在 `PackageInfo.requestedPermissions` 中补充隐式权限，导出时只比较 APK 实际声明的权限。设备无需另装 Gradle、AAPT2、PRoot 或使用云服务。
 - 保存前先解析系统提供的应用缓存目录别名，再创建本次打包目录。目录内的符号链接仍会被拒绝。目标文件通过系统选择器提供的 URI 写入。新建模式无法确认目标为空时停止保存。覆盖模式会先备份，再次确认目标内容未变才写入。文件提供方不保证原子替换，失败时尝试恢复并读回。恢复未完成时，下一次打开 APK 面板可另存备份。
-- 独立 APK 内置导出时的运行框架。升级 Studio 后，已有独立应用需要用原包名、原签名密钥和更高版本号重新导出安装，才能获得运行框架修复。
+- 独立 APK 内置导出时的运行框架。升级 VicoFun 后，已有独立应用需要用原包名、原签名密钥和更高版本号重新导出安装，才能获得运行框架修复。
 - Android 14 设备使用较新 NDK 符号时仍需自行检查兼容性。控制台 stdin 为 EOF。独立包保留手动文件选择和另存接口，运行前未导入 input。独立包默认不请求网络权限。按需在工程清单声明。工程需要自行处理可选运行时缺失。
 
 ## 复测
 
-用 `gradlew.bat --offline :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` 构建。首次构建需要预先准备仓库 SDK 和 Gradle 依赖。以下示例使用专门的、已核对名称的 x86_64 测试 AVD。只在构建机安装 Studio 和测试包。关闭构建机的 Wi-Fi 和移动网络后，执行 [ApkChecks](../app/src/androidTest/java/dev/vklab/lab/ApkChecks.java)。
+用 `gradlew.bat --offline :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` 构建。首次构建需要预先准备仓库 SDK 和 Gradle 依赖。以下示例使用专门的、已核对名称的 x86_64 测试 AVD。只在构建机安装 VicoFun 和测试包。关闭构建机的 Wi-Fi 和移动网络后，执行 [ApkChecks](../app/src/androidTest/java/dev/vklab/lab/ApkChecks.java)。
 
 ```powershell
 if ((adb -s emulator-5574 emu avd name | Select-Object -First 1).Trim() -ne 'ExportBuilder') { throw 'Unexpected AVD' }
@@ -111,7 +111,7 @@ foreach ($name in 'blank-1-x86_64','blank-2-x86_64','cube-1-arm64-v8a','cube-2-u
 }
 ```
 
-选用未安装 Studio 和同名测试应用的干净目标。普通 Android 安装 blank、cube、window 和 windowcube。OpenXR 的 orbit 和 dawn 在 Android XR 模拟器或支持的头显上运行。apk-xr 还会用普通工程验证自定义元数据和权限声明，并从签名 APK 读回权限声明，通过系统包管理器核对可选硬件和 Activity 元数据。核对两版 blank 签名证书相同、覆盖安装后首次安装时间保持不变。重新跑测试会产生不同签名，保留旧设备的数据，改用新的目标 AVD。
+选用未安装 VicoFun 和同名测试应用的干净目标。普通 Android 安装 blank、cube、window 和 windowcube。OpenXR 的 orbit 和 dawn 在 Android XR 模拟器或支持的头显上运行。apk-xr 还会用普通工程验证自定义元数据和权限声明，并从签名 APK 读回权限声明，通过系统包管理器核对可选硬件和 Activity 元数据。核对两版 blank 签名证书相同、覆盖安装后首次安装时间保持不变。重新跑测试会产生不同签名，保留旧设备的数据，改用新的目标 AVD。
 
 | 测试环境 | 实测结果 |
 | --- | --- |

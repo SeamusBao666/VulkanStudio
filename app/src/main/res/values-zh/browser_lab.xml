@@ -2,7 +2,7 @@
     <string name="browser_desktop">电脑版</string>
     <string name="browser_wait">浏览器正在加载，首张画面就绪后会自动显示。</string>
     <string name="agent_local_scope">全部本地工程 · 发送即开始</string>
-    <string name="agent_local_help">发起新任务会先保存工程，任务中编译试跑保留草稿。内置 Agent 可按要求列出、打开、编辑和管理 Studio 中的全部工程，使用当前模型处理相关内容。长按发送可缩小本次范围。自动审批可按明确指令删除点名的普通存档。</string>
+    <string name="agent_local_help">发起新任务会先保存工程，任务中编译试跑保留草稿。内置 Agent 可按要求列出、打开、编辑和管理 VicoFun 中的全部工程，使用当前模型处理相关内容。工程与标签统一管理，切换后会重新核对目标。自动审批可按明确指令删除点名的普通存档。</string>
     <string name="agent_web_help">AI 可用 Exa 多次检索公开资料，读取本轮链接和搜索结果正文。自动审批按任务使用内置浏览器，未分享的私人标签另需本人确认。</string>
     <string name="browser_review">内置网页 · %1$s</string>
     <string name="browser_demo">离线自测页</string>

@@ -1,4 +1,4 @@
-# Vulkan Studio 审核材料草稿
+# VicoFun 审核材料草稿
 
 以下按免费、无广告、无内购的手机工具准备。提交前由发布者逐项核对真实配置、运营实体、审核访问范围和接收方的处理条款。不得提交虚假账号或尚未验证的测试结果。
 
@@ -10,7 +10,7 @@
 >
 > Clang, LLD and the SDK ship in the app. The compiler builds the selected project locally. The app loads the resulting native program on the device. Ordinary console programs use an isolated process. Graphics and spatial programs run under the app identity and may use app files, network access and previously granted permissions. Review code before running it. The editor does not update its own binaries from a separate server.
 >
-> The optional AI tab supports chat previews and an Agent. Chat previews require a user decision to apply changes. A user can authorize an Agent to read, edit and run a project. Manual approval is the default. A user can also choose automatic approval for authorized operations. To report a generated answer, tap Report reply, choose a reason, optionally enter or edit an excerpt, and submit the report. The privacy policy is available under About Vulkan Studio.
+> The optional AI tab supports chat previews and an Agent. Chat previews require a user decision to apply changes. A user can authorize an Agent to read, edit and run a project. Manual approval is the default. A user can also choose automatic approval for authorized operations. To report a generated answer, tap Report reply, choose a reason, optionally enter or edit an excerpt, and submit the report. The privacy policy is available under About VicoFun.
 
 上文不含在线账号。另在 Play Console 的受限访问字段提供可复用、可跨地区使用、符合供应商条款的审核入口与英文说明。不能要求审核员自行付费或临时联系本人获取验证码。若没有合规测试方式，先解决该问题再送审。[登录要求](https://support.google.com/googleplay/android-developer/answer/15748846)
 
@@ -33,7 +33,7 @@
 | 本地编译 | 工程、附件、运行副本和输出在设备上处理。SDK 随包交付。检查无联网时首次安装、拒绝权限和退出流程 |
 | 用户发起的 Git 同步 | 自选 HTTPS 仓库收到版本协商数据和当次凭据，推送还包括提交历史、文件及作者信息。检查地址、认证失败、取消、远端留存与本地删除 |
 | 公共资料与源码库 | 核对 Exa 检索词、网站请求、模型收到的文字和媒体范围。确认取消后不再发送、直接读取不经过 Exa、本地 ZIP 可离线导入。按手动和自动两种模式核对下载、加入草稿、动态库 ABI、许可证和哈希。 |
-| 账号和模型 | 核对登录标识、邮箱、OAuth 端点、API 访问凭据和模型用量。核实是否实际提供 Studio 账号创建功能，并按实际情况确认账号删除要求 |
+| 账号和模型 | 核对登录标识、邮箱、OAuth 端点、API 访问凭据和模型用量。核实是否实际提供 VicoFun 账号创建功能，并按实际情况确认账号删除要求 |
 | 内置浏览器 | 分开核对本人浏览和启动视觉 Agent 时网站及模型接收的内容。验证私人标签授权、书签、清理和停止后的撤权。 |
 | AI 请求 | 消息、历史、代码、日志、技能文档、截图和图片。分别检查无附件、用户选中、Agent 按任务读取三种路径。核实各服务商的数据使用与保留条款 |
 | 文件和外部助手 | 区分用户指定的系统分享、同设备 AppFunctions、局域网 TLS、ADB 与回环连接。核实接收方权限和断开后的留存 |

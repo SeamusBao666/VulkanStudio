@@ -346,6 +346,7 @@ final class WebDock extends WebPanel {
         if(publicPages==null||!access.granted(task))return;
         var tab=(PersonalWindow)publicPages.selectedPage();
         if(tab==null||!tabs.contains(tab))return;
+        forgetContinuation();
         if(hidden){small=true;strip=false;}
         if(active!=null&&active!=tab)active.visible(false);
         active=null;shared=tab;owner=task;frame=null;
@@ -376,10 +377,12 @@ final class WebDock extends WebPanel {
     private long lastDocument;
     private int lastEpoch;
     private String lastReceiver;
+    @Override void forgetContinuation(){lastPage=null;lastReceiver=null;}
     @Override void remember(String receiver){
-        lastPage=active;
-        if(active==null)return;
-        lastDocument=active.document();
+        forgetContinuation();
+        if(owner==null||hold||shared==null||active!=null||frame==null)return;
+        lastPage=shared;
+        lastDocument=shared.document();
         lastReceiver=receiver;
         lastEpoch=a.operator.grantEpoch();
     }
@@ -689,7 +692,7 @@ final class WebDock extends WebPanel {
     private void releaseShell(){
         hide();
         restore=false;small=strip=false;
-        lastPage=null;lastReceiver=null;localIds.clear();
+        forgetContinuation();localIds.clear();
         x=.04f;y=.24f;
         ui.root.removeOnLayoutChangeListener(layout);
         if(preview!=null)preview.suspend();
@@ -845,7 +848,7 @@ final class WebDock extends WebPanel {
         }
     }
     @Override void reset(){
-        lastPage=null;dismissSheet();finished();
+        forgetContinuation();dismissSheet();finished();
         // Revocation also happens when a task ends in the foreground. Only pause
         // an ordinary tab on Activity backgrounding, keeping the selected tab.
         if(!a.foreground()&&!hidden){restore=active!=null;hide();}

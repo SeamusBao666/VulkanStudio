@@ -65,7 +65,7 @@ struct XrDevice {
         android.applicationActivity=activity;
         XrInstanceCreateInfo info{XR_TYPE_INSTANCE_CREATE_INFO};
         info.next=&android;
-        strcpy(info.applicationInfo.applicationName,"Vulkan Studio");
+        strcpy(info.applicationInfo.applicationName,"VicoFun");
         info.applicationInfo.apiVersion=XR_API_VERSION_1_0;
         info.enabledExtensionCount=uint32_t(extensions.size());
         info.enabledExtensionNames=extensions.data();
@@ -100,7 +100,7 @@ struct XrDevice {
         XrGraphicsRequirementsVulkan2KHR req{XR_TYPE_GRAPHICS_REQUIREMENTS_VULKAN2_KHR};
         XR(proc<PFN_xrGetVulkanGraphicsRequirements2KHR>("xrGetVulkanGraphicsRequirements2KHR")(xr,system,&req));
         VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
-        app.pApplicationName="Studio OpenXR";
+        app.pApplicationName="VicoFun OpenXR";
         app.apiVersion=VK_API_VERSION_1_1;
         if(req.minApiVersionSupported>XR_MAKE_VERSION(1,1,0))
             app.apiVersion=VK_MAKE_API_VERSION(0,XR_VERSION_MAJOR(req.minApiVersionSupported),XR_VERSION_MINOR(req.minApiVersionSupported),0);

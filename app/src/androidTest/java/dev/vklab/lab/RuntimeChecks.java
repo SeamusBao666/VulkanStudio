@@ -42,13 +42,18 @@ final class RuntimeChecks {
             """)).check();
     }
     void run(String mode)throws Exception{
-        check(android.os.Build.SUPPORTED_ABIS[0].equals("x86_64"),"use test emulator");
+        check(android.os.Build.SUPPORTED_ABIS[0].equals("x86_64")||
+            mode.equals("runtime-xr")&&headsetPreview(context)&&!new ChatGptAuth(context).signedIn(),
+            "use test emulator or isolated signed-out XR preview");
+        if(mode.equals("runtime-recovery")){recovery();return;}
         a=(StudioActivity)test.startActivitySync(new Intent(context,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         runner=(DeviceRunner)field(a,"deviceRunner");
         ui=(StudioUi)field(a,"ui");
         try{
             test.awaitUi(a::foreground,"foreground");
             report("XR "+ui.xrAvailable+" Spatial "+ui.spatialAvailable);
+            if(mode.equals("runtime-handoff")){handoff();return;}
+            if(mode.equals("runtime-journey")||mode.equals("runtime-external")){journey(mode.equals("runtime-external"));return;}
             if(mode.equals("runtime-incremental")||mode.equals("runtime-restart")){
                 incremental(mode.equals("runtime-restart"));return;
             }
@@ -61,6 +66,7 @@ final class RuntimeChecks {
                 return;
             }
             if(mode.equals("runtime-reuse")){reuse();return;}
+            if(mode.equals("runtime-rename")){new LibraryChecks(this).renameRecovery();return;}
             if(mode.equals("runtime-library")){new LibraryChecks(this).run();return;}
             if(mode.equals("runtime-web-libraries")){WebProjectChecks.offline(this);return;}
             if(mode.equals("runtime-permissions")){
@@ -548,6 +554,280 @@ final class RuntimeChecks {
         if(line==null)check("error".equals(result.getString("status"))&&log.contains("REUSE_BAD_BUILD")
             &&!log.contains("isolated uid="),log);
         else check(result.getInt("exitCode")==0&&log.contains("reuse-check "+line)&&log.contains("isolated uid="),log);
+    }
+    private void recovery()throws Exception{
+        Path cache=context.getCacheDir().toPath(),runtime=Files.createDirectories(cache.resolve("runtime"));
+        Path keep=Files.createTempDirectory(cache,"terminal-other-");
+        Path stale=Files.createDirectory(runtime.resolve("20010101-000000-"+UUID.randomUUID().toString().substring(0,8)+"-selection"));
+        Path shell=Files.createTempDirectory(cache,"terminal-");
+        try{
+            Files.write(keep.resolve("saved"),"keep".getBytes(UTF_8));
+            for(Path dir:List.of(stale,shell)){
+                Files.write(dir.resolve("private"),"scratch".getBytes(UTF_8));
+                Files.createSymbolicLink(dir.resolve("link"),keep);
+            }
+            a=(StudioActivity)test.startActivitySync(new Intent(context,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            test.awaitUi(()->a.foreground()&&!Files.exists(stale)&&!Files.exists(shell),"abandoned scratch cleanup");
+            Files.createDirectory(stale);Files.createDirectory(shell);
+            RunFiles.recoverCache(context);AndroidShell.recoverCache(a);
+            check(Files.isDirectory(stale)&&Files.isDirectory(shell)&&new String(Files.readAllBytes(keep.resolve("saved")),UTF_8).equals("keep"),
+                "recreation removed live data or followed symlink");
+            report("cold cleanup, symlink target kept, second activity skipped");
+        }finally{
+            if(a!=null)test.runOnMainSync(a::finish);
+            for(Path path:List.of(stale,shell,keep))RunFiles.erase(path);
+        }
+    }
+    // Synthetic provider, real workspace, compiler and viewport. No model credentials or user grants.
+    private void journey(boolean external)throws Exception{
+        String id=UUID.randomUUID().toString().substring(0,8),tag="飞船"+id;
+        String path="shaders/main.frag",paint="0.20,0.35,0.62",marker="// hand edit during task";
+        Project ship=Project.sample(context,"ondevice/glb","ShipA"+id).check();
+        Project target=Project.sample(context,"ondevice/cube","CubeB"+id).check();
+        var tags=new Tags(a,ui,"projects");
+        check(!tags.labels().contains(tag)&&!context.getFileStreamPath(target.key()).exists()
+            &&!context.getFileStreamPath(ship.key()).exists(),"fixture exists");
+        Project[] old=new Project[1],merged=new Project[1];
+        class Script implements ProviderChecks.Reply{
+            volatile Throwable failure;
+            volatile int step;
+            String goal,light,firstRun;
+            void capture(JSONObject result,Bitmap frame,String role)throws Exception{
+                String run=result.getString("run");
+                check((external||result.optBoolean("imageAttached")&&result.optBoolean("stoppedAfterSample"))&&
+                    frame!=null&&!run.isBlank()&&!run.equals(firstRun),"missing or stale frame "+role);
+                int diff=0;
+                for(int x=1;x<frame.getWidth();x+=8)for(int y=1;y<frame.getHeight();y+=8)
+                    if(frame.getPixel(x,y)!=frame.getPixel(0,0))diff++;
+                check(diff>100,"blank frame "+role);
+                if(firstRun==null)firstRun=run;
+                try(var out=new FileOutputStream(new File(context.getCacheDir(),(external?"external-":"journey-")+role+".png"))){
+                    check(frame.compress(Bitmap.CompressFormat.PNG,100,out),"write frame");
+                }
+                report(role+" run="+run+" "+frame.getWidth()+"x"+frame.getHeight()+" sampled pixels changed="+diff);
+            }
+            public String respond(JSONObject result,Bitmap frame)throws Exception{
+                try{
+                    if(result.has("error")||result.optBoolean("isError"))throw new IOException(result.toString());
+                    return switch(step++){
+                        case 0 -> Protocol.obj("action","state").toString();
+                        case 1 -> {
+                            goal=result.getString("name");
+                            check(goal.equals(target.name),"wrong starting project");
+                            test.runOnMainSync(()->ui.editor.getText().append("\n"+marker+"\n"));
+                            yield Protocol.obj("action","projects","text",tag).toString();
+                        }
+                        case 2 -> {
+                            var found=result.getJSONArray("projects");
+                            check(found.length()==1&&found.getString(0).equals(ship.name),"ambiguous tag");
+                            yield Protocol.obj("action","open","name",found.getString(0)).toString();
+                        }
+                        case 3 -> Protocol.obj("action","state").toString();
+                        case 4 -> {
+                            check(ship.name.equals(result.getString("name"))&&goal.equals(result.getString("returnProject")),"wrong reference");
+                            yield Protocol.obj("action","run","capture",1,"waitMs",1800).toString();
+                        }
+                        case 5 -> {
+                            capture(result,frame,"A");
+                            yield Protocol.obj("action","read","path","mesh.frag").toString();
+                        }
+                        case 6 -> {
+                            String src=result.getString("text");
+                            int start=src.indexOf("vec3 sun=");
+                            light=src.substring(start,src.indexOf(';',start)+1).replace("sun","light");
+                            yield Protocol.obj("action","open","name",goal).toString();
+                        }
+                        case 7 -> {
+                            check(result.optBoolean("draftRestored"),"no return receipt");
+                            yield Protocol.obj("action","read","path",path).toString();
+                        }
+                        case 8 -> {
+                            String src=result.getString("text");
+                            check(src.contains(paint)&&src.contains(marker),"hand edits lost");
+                            yield Protocol.obj("action","edit","path",path,"old","vec3 light = normalize(vec3(-0.45, 0.82, 0.55));","text",light).toString();
+                        }
+                        case 9 -> Protocol.obj("action","run","capture",1,"waitMs",1800).toString();
+                        case 10 -> {
+                            capture(result,frame,"B");
+                            yield Protocol.obj("action","done","message","已验证光照").toString();
+                        }
+                        case 11 -> Protocol.obj("action","read","path",path).toString();
+                        case 12 -> {
+                            check(result.getString("text").contains(light),"wrong follow-up project");
+                            yield Protocol.obj("action","edit","path",path,"old","diffuse * 0.85","text","diffuse * 0.60").toString();
+                        }
+                        case 13 -> Protocol.obj("action","done","message","已调暗").toString();
+                        default -> throw new AssertionError("unexpected step");
+                    };
+                }catch(Throwable error){failure=error;throw new IOException("journey "+step,error);}
+            }
+        }
+        var script=new Script();
+        try{
+            ship.store(context,ship.key());target.store(context,target.key());
+            tags.operate(ship.key(),"add",tag,"");
+            test.runOnMainSync(()->{
+                old[0]=a.current().copy();
+                a.loadDraft(target.copy());a.codePage();a.select(path);
+                int i=ui.editor.getText().toString().indexOf("0.08,0.25,0.52");
+                ui.editor.getText().replace(i,i+paint.length(),paint);
+                check(a.unsaved()&&Project.load(a,target.key()).sameContents(target),"expected unsaved B");
+                if(!external)ProviderChecks.begin(a,"看看标签为"+tag+"的工程，运行截图，参考里面的光照代码加到现在这个工程再运行截图。",
+                    new StudioOperator.Grant(false),script,null);
+            });
+            if(external)externalSteps(script);
+            test.awaitUi(()->!a.operator.active(),"reference trip");
+            if(script.failure!=null)throw new AssertionError(script.failure);
+            test.runOnMainSync(()->{
+                check(script.step==11&&target.name.equals(a.projectName()),"incomplete trip "+script.step);
+                merged[0]=a.current().copy();
+                String shader=merged[0].files.get(path);
+                check(shader.contains(paint)&&shader.contains(marker)&&shader.contains(script.light),"incomplete merge");
+                if(!external)ProviderChecks.begin(a,"光照再暗一点",new StudioOperator.Grant(false),script,null);
+            });
+            if(external)externalSteps(script);
+            test.awaitUi(()->!a.operator.active(),"follow-up");
+            if(script.failure!=null)throw new AssertionError(script.failure);
+            test.runOnMainSync(()->{
+                check(script.step==14&&target.name.equals(a.projectName())&&a.current().files.get(path).contains("diffuse * 0.60")
+                    &&a.operator.canUndo(),"follow-up lost");
+                a.operator.undo();
+                check(a.current().sameContents(merged[0])&&target.name.equals(a.projectName()),"undo lost B");
+            });
+            check(ship.sameContents(Project.load(context,ship.key())),"A changed");
+            if(external)check(target.sameContents(Project.load(context,target.key())),"external run overwrote saved B");
+            if(!external){
+                archiveFixture("reference-A.zip",ship);
+                archiveFixture("merged-B.zip",merged[0]);
+            }
+            report("B unsaved paint + mid-task edit, tag lookup → A light → B merge, follow-up undo OK, A unchanged");
+        }finally{
+            report("provider steps "+script.step);
+            test.runOnMainSync(()->{
+                a.operator.interrupt("fixture finished");
+                if(old[0]!=null){a.loadDraft(old[0]);a.persist();}
+            });
+            if(tags.labels().contains(tag))tags.operate(ship.key(),"delete",tag,"");
+            context.deleteFile(ship.key());context.deleteFile(target.key());
+        }
+    }
+    // Exercise the external command adapter independently of transport/pairing.
+    // A test observer checks the actual viewport separately from the build receipt.
+    private void externalSteps(ProviderChecks.Reply script)throws Exception{
+        test.runOnMainSync(()->check(a.operator.beginTask("fixture",new StudioOperator.Grant(false),null,List.of()),"external start"));
+        JSONObject result=new JSONObject();
+        Bitmap frame=null;
+        for(int n=0;n<15;n++){
+            var command=new JSONObject(script.respond(result,frame));
+            if(frame!=null){frame.recycle();frame=null;}
+            String action=command.getString("action");
+            if(action.equals("run"))command=Protocol.obj("action","run");
+            result=externalStep(command);
+            if(action.equals("done"))return;
+            if(action.equals("run")){
+                check(result.optBoolean("startedBuild")&&!result.getBoolean("autoSaved"),"build receipt "+result);
+                String run=result.getString("id");
+                test.awaitUi(()->runner.running()&&run.equals(runner.previewRunId()),"external launch");
+                Thread.sleep(1800);
+                var captured=new ArrayBlockingQueue<Optional<Bitmap>>(1);
+                test.runOnMainSync(()->{
+                    check(run.equals(runner.previewRunId()),"run replaced");
+                    a.capture(image->captured.offer(Optional.ofNullable(image)));
+                });
+                frame=Objects.requireNonNull(captured.poll(8,java.util.concurrent.TimeUnit.SECONDS)).orElseThrow();
+                test.runOnMainSync(()->check(run.equals(runner.previewRunId()),"late frame"));
+                externalStep(Protocol.obj("action","stop"));
+                result.put("run",run);
+            }
+        }
+        throw new AssertionError("missing external finish");
+    }
+    private JSONObject externalStep(JSONObject command)throws Exception{
+        var replies=new ArrayBlockingQueue<JSONObject>(1);
+        test.runOnMainSync(()->a.operator.external(command.toString(),new LocalBridge.Reply(){
+            public boolean active(){return true;}
+            public void json(JSONObject result){replies.offer(result);}
+            public void png(Bitmap bitmap){bitmap.recycle();error("unexpected attachment");}
+            public void error(String message){json(Protocol.obj("error",message));}
+        }));
+        var result=replies.poll(12,java.util.concurrent.TimeUnit.SECONDS);
+        check(result!=null&&!result.has("error"),"external "+command.optString("action")+" failed "+result);
+        return result;
+    }
+    private Project archiveFixture(String name,Project source)throws Exception{
+        Path file=context.getCacheDir().toPath().resolve(name);
+        Files.write(file,source.archive());
+        var restored=Project.read(Files.readAllBytes(file));
+        check(restored.name.equals(source.name)&&restored.sameContents(source),"round trip "+name);
+        report(name+" verified "+Files.size(file)+" bytes");
+        return restored;
+    }
+    private void adjust(String prompt,int before,int after)throws Exception{
+        var calls=new java.util.concurrent.atomic.AtomicInteger();
+        test.runOnMainSync(()->ProviderChecks.begin(a,prompt,new StudioOperator.Grant(false),(result,frame)->{
+            if(result.optBoolean("isError"))throw new IOException(result.toString());
+            return switch(calls.getAndIncrement()){
+                case 0 -> Protocol.obj("action","read","path",Project.ENTRY).toString();
+                case 1 -> {
+                    check(result.getString("text").contains("height="+before),"stale input");
+                    yield Protocol.obj("action","edit","path",Project.ENTRY,"old","height="+before,"text","height="+after).toString();
+                }
+                case 2 -> Protocol.obj("action","done","message","changed").toString();
+                default -> throw new IOException("unexpected extra request");
+            };
+        },null));
+        test.awaitUi(()->!a.operator.active(),"fixture completed");
+        test.runOnMainSync(()->check(calls.get()==3&&a.current().source().contains("height="+after),"fixture edit "+calls));
+    }
+    private void handoff()throws Exception{
+        var old=new Project[1];
+        var snapshot=new Project[1];
+        String source="""
+            #include <cstdio>
+            #include <studio_files.hpp>
+            int main(){
+                int height=17, speed=3, color=11;
+                char line[80];
+                snprintf(line,sizeof(line),"height=%d speed=%d color=%d",height,speed,color);
+                puts(line);
+                studio::files::write_text(studio::files::output("values.txt"),line);
+            }
+            """;
+        try{
+            test.runOnMainSync(()->{
+                old[0]=a.current().copy();
+                a.loadDraft(new Project("Handoff","cpp",Map.of(Project.ENTRY,"")));
+                ui.editor.getText().append(source);
+                check(a.current().source().equals(source),"blank editor");
+                snapshot[0]=a.current().copy();
+            });
+            checkExecution(snapshot[0],false,0);
+            check(ui.console.getText().toString().contains("height=17 speed=3 color=11"),"first run");
+            adjust("调高跳跃，保持速度",17,42);
+            test.runOnMainSync(()->{
+                a.codePage();a.select(Project.ENTRY);
+                int i=ui.editor.getText().toString().indexOf("11");
+                ui.editor.getText().replace(i,i+2,"23");
+                check(!a.operator.canUndo(),"undo would overwrite manual edit");
+                snapshot[0]=a.current().copy();
+            });
+            adjust("再低一点",42,36);
+            test.runOnMainSync(()->{
+                check(a.current().source().equals(source.replace("17","36").replace("11","23")),"lost manual edit");
+                check(a.operator.canUndo(),"missing rollback");
+                a.operator.undo();
+                check(a.current().sameContents(snapshot[0]),"rollback lost earlier work");
+            });
+            Project restored=archiveFixture("handoff.zip",snapshot[0]);
+            Path output=execute(restored,false,0);
+            check(new String(Files.readAllBytes(output.resolve("values.txt")),UTF_8).equals("height=42 speed=3 color=23"),"output mismatch");
+            report("fixture 17 → 42 → 36 → undo 42, speed 3, manual color 23, ZIP rebuilt, values.txt verified");
+        }finally{
+            test.runOnMainSync(()->{
+                a.operator.interrupt("fixture finished");
+                if(old[0]!=null){a.loadDraft(old[0]);a.persist();}
+            });
+        }
     }
     private void checkExecution(Project p,boolean grant,int exit)throws Exception{
         checkExecution(p,grant,exit,"");

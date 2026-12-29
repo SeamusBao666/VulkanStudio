@@ -163,7 +163,15 @@ final class PreviewChecks {
         check(speech.spoken.isEmpty(),"previous project reply was spoken");
         test.press("当前工程提问");
         Mock preview=send("qa-preview");
-        check(!preview.payload().has("历史问答"),"foreign history attached");
+        // Account selection persists across projects. Only the selected text conversation
+        // may follow the user. Never attach the old project's code, state or deleted chats.
+        var payload=preview.payload();
+        var rows=payload.getJSONArray("历史问答");
+        check(rows.length()==2&&rows.getJSONObject(0).getString("user").equals("retained")
+            &&rows.getJSONObject(1).getString("user").equals("previous project question")
+            &&rows.getJSONObject(0).length()==2&&rows.getJSONObject(1).length()==2
+            &&!payload.getString("工程上下文").contains("发送时的工程与运行时状态")
+            &&!payload.toString().contains("local-question-751"),"wrong cross-project conversation scope");
         var ui=(StudioUi)StudioAiChecks.field(a,"ui");
         test.runOnMainSync(()->{
             a.codePage();
@@ -185,7 +193,16 @@ final class PreviewChecks {
         followup.gate.countDown();
         await("second preview",()->field("draft")!=null&&field("send")==null);
         test.press("应用到编辑器");
-        dialog("取消",AlertDialog.BUTTON_NEGATIVE);
+        // Full projects and patches share the editor's import review dialog.
+        await("stale full-project warning",()->{
+            try{
+                var review=(AlertDialog)StudioAiChecks.field(a,"importDialog");
+                if(review==null||!review.isShowing())return false;
+                TextView message=review.findViewById(android.R.id.message);
+                return message!=null&&message.getText().toString().contains(a.getString(R.string.ai_full_stale));
+            }catch(Exception e){throw new AssertionError(e);}
+        });
+        test.press(a.getString(R.string.ui_cancel));
         test.runOnMainSync(()->check(a.current().source().contains("changed since submit"),"overwrote local edit"));
         report("PASS · cross-project prompt isolation, preview follow-up preserves the original revision and confirmation");
     }
@@ -262,7 +279,9 @@ final class PreviewChecks {
             screen("network-loss");
             connected=true;
             report("PASS · offline wait, single submit, exact bytes and text count, live stream kept on signal loss");
-            check(first.payload().getString("工程上下文").contains("\n当前工程\n"),"missing explicitly selected source");
+            // Match actual serialized code rather than a localized section heading.
+            String attached=JSONObject.quote(Project.sample(ctx,"ondevice/hello","QA chat").source());
+            check(first.payload().getString("工程上下文").contains(attached),"missing explicitly selected source");
             check(new JSONObject(first.data.toString("UTF-8")).getString("instructions").startsWith(SharePrompt.INTRO)
                 &&first.payload().getString("工程上下文").contains("spatialAvailable"),"ChatGPT preview environment");
             check(!first.payload().has("历史问答"),"fresh chat");
@@ -306,7 +325,7 @@ final class PreviewChecks {
             report("PASS · locked, removed task, relaunched without resend, background completion, encrypted history");
             next();
             Mock second=send("second question");
-            check(!second.payload().getString("工程上下文").contains("\n当前工程\n"),"unselected source sent again");
+            check(!second.payload().getString("工程上下文").contains(attached),"unselected source sent again");
             check(!second.payload().getString("工程上下文").contains("spatialAvailable")
                 &&new JSONObject(second.data.toString("UTF-8")).getString("instructions").startsWith(SharePrompt.INTRO),"static context only");
             var rows=second.payload().getJSONArray("历史问答");
@@ -324,7 +343,7 @@ final class PreviewChecks {
             check(rows.length()==2&&rows.getJSONObject(0).getString("user").equals("local-question-751")&&
                 rows.getJSONObject(1).getString("user").equals("second question")&&
                 rows.getJSONObject(1).getString("assistant").equals("local-answer-912")&&
-                !payload.getString("工程上下文").contains("\n当前工程\n"),"repeated follow-up order");
+                !payload.getString("工程上下文").contains(attached),"repeated follow-up order");
             third.gate.countDown();
             answer();
             await("previous questions above answer",()->transcript("second question")&&transcript("third question"));

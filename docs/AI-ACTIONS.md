@@ -1,8 +1,8 @@
-# Studio 动作目录
+# VicoFun 动作目录
 
 由 `tools/test_agent.py` 从内置原生工具、外部 MCP 的统一描述和 Android 静态索引生成。业务流程、手动分享导入、本人确认与测试范围见 [四入口验收](AI-COVERAGE.md)。
 
-内置常规任务 106 项，外部 88 项。另有 11 个按视觉任务提供的浏览器动作，见[内置网页](DEVICE-CONTROL.md)。已停用的无线 ADB 不计入。平台 39 个函数映射到 43 种动作。手动导入仅交换文件或文本，不接受在线动作。
+内置常规任务 105 项，外部 88 项。另有 11 个按视觉任务提供的浏览器动作，见[内置网页](DEVICE-CONTROL.md)。已停用的无线 ADB 不计入。平台 39 个函数映射到 43 种动作。手动导入仅交换文件或文本，不接受在线动作。
 
 参数名带 `?` 表示可选，省略通用的可选 `message`。“无参数”表示不需要额外字段，“—”表示该入口未声明此语义操作。若外部与内置同名但枚举不同，外部以 `inspect(schema)` 为准。常用工具直调，分类入口用 `op` 指定下表的动作名。内置 `tools(name)` 和外部 `inspect(actions)` 可查入口。外部兼容 `operate` 和旧名，`runtime(op="stop")` 只停运行或构建，独立的 `stop` 可中断任务。App Functions 的 `ui` 按该行的动作名填写 `action`。实际可用性仍须检查授权、工作区、设备、请求状态和参数。
 
@@ -86,7 +86,6 @@
 | `stop` | 停止 | 无参数 | 无参数 | — | 独占 |
 | `tag` | 管理标签 | `target ?name ?sample ?text ?to` | `target ?name ?sample ?text` | — | 独占 |
 | `tap` | 预览交互 | `x y ?durationMs ?endX ?endX2 ?endY ?endY2 ?x2 ?y2` | `x y ?durationMs ?endX ?endX2 ?endY ?endY2 ?x2 ?y2` | `tap` `x y ?durationMs ?endX ?endX2 ?endY ?endY2 ?x2 ?y2` | 独占 |
-| `task_limit` | 设置后续任务预算 | `target value` | — | — | 独占 |
 | `terminal_cd` | 进入工程目录 | `?path` | `?path` | `terminalCd` `?path` | 独占 |
 | `terminal_command` | 执行工程命令 | `text ?offset ?revision` | `text ?offset ?revision` | — | 独占 |
 | `terminal_diff` | 比较两个工程文件 | `path to ?offset` | `path to ?offset` | `terminalDiff` `path to ?offset` | 只读串行 |

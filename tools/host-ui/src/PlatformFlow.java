@@ -63,7 +63,7 @@ public class PlatformFlow {
         if(yes)assertTrue(button.getFilterTouchesWhenObscured());
         button.performClick();idle();
     }
-    private CompletableFuture<JSONObject> call(String caller,String op,CancellationSignal signal,String... fields){
+    private CompletableFuture<JSONObject> queue(String caller,String op,CancellationSignal signal,String... fields){
         var params=new GenericDocument.Builder<>("","","params");
         for(int i=0;i<fields.length;i+=2)params.setPropertyString(fields[i],fields[i+1]);
         var request=new ExecuteAppFunctionRequest.Builder(a.getPackageName(),StudioFunctions.PREFIX+op)
@@ -77,6 +77,10 @@ public class PlatformFlow {
             }
             public void onError(AppFunctionException failure){result.complete(Protocol.obj("error",failure.getErrorCode()));}
         });
+        return result;
+    }
+    private CompletableFuture<JSONObject> call(String caller,String op,CancellationSignal signal,String... fields){
+        var result=queue(caller,op,signal,fields);
         idle();return result;
     }
     private JSONObject invoke(String op,Boolean allow,String... fields)throws Exception{
@@ -84,9 +88,152 @@ public class PlatformFlow {
         if(allow!=null)consent(allow);else assertNull(pending());
         return reply.get(2,TimeUnit.SECONDS);
     }
+    // Seed only the disposable in-memory service. No system or dialog approval.
+    private static void syntheticScope(String name)throws Exception{syntheticScope("dev.example.first",name);}
+    private static void syntheticScope(String caller,String name)throws Exception{
+        var ctor=Class.forName(StudioFunctions.class.getName()+"$Scope").getDeclaredConstructor(String.class,String.class);
+        ctor.setAccessible(true);
+        Set<Object> allowed=ReflectionHelpers.getStaticField(StudioFunctions.class,"allowed");
+        assertTrue(allowed.add(ctor.newInstance(caller,StudioFunctions.PREFIX+name)));
+    }
+    private static int checkboxes(android.view.View node){
+        int count=node instanceof android.widget.CheckBox?1:0;
+        if(node instanceof android.view.ViewGroup group)
+            for(int i=0;i<group.getChildCount();i++)count+=checkboxes(group.getChildAt(i));
+        return count;
+    }
+    private String searchTarget(JSONObject screen)throws Exception{
+        var controls=screen.getJSONArray("controls");
+        for(int i=0;i<controls.length();i++){
+            var item=controls.getJSONObject(i);
+            if("ui_input".equals(item.getString("action"))&&a.getString(R.string.project_search).equals(item.getString("label")))
+                return item.getString("target");
+        }
+        throw new AssertionError("No project search in "+screen);
+    }
+    private JSONObject openSaved(String caller,String name)throws Exception{
+        a.projects();activity.windowFocusChanged(true);idle();
+        var root=a.getWindow().getDecorView();
+        for(int i=0;i<120&&root.findViewWithTag(Project.key(name))==null;i++){idle();Thread.sleep(8);}
+        var page=call(caller,"ui",new CancellationSignal(),"action","ui_list").get(2,TimeUnit.SECONDS);
+        if(!caller.equals("dev.example.first"))assertFalse(page.has("returnProject"));
+        var rows=page.getJSONArray("controls");
+        String label=a.getString(R.string.ui_open_project_prefix)+name;
+        for(int i=0;i<rows.length();i++){
+            var row=rows.getJSONObject(i);
+            if(label.equals(row.getString("label"))&&"ui_click".equals(row.getString("action"))){
+                var result=call(caller,"ui",new CancellationSignal(),"action","ui_click","target",row.getString("target"));
+                assertNull(pending());
+                return result.get(2,TimeUnit.SECONDS);
+            }
+        }
+        throw new AssertionError("Missing "+label+" in "+page);
+    }
+    @Test public void uiDraftRoundTripAndCallerIsolation()throws Exception{
+        String owner="dev.example.first",other="dev.example.second";
+        String target=a.projectName(),manual="// hand edit\n"+BEFORE;
+        var reference=new Project("ReferenceA","cpp",Map.of(Project.ENTRY,AFTER));
+        reference.store(a,reference.key());assertTrue(a.save());
+        syntheticScope("ui");syntheticScope(other,"ui");syntheticScope("readFile");
+        assertEquals(BEFORE,invoke("readFile",null,"path",Project.ENTRY).getString("text"));
+        StudioUi ui=ReflectionHelpers.getField(a,"ui");
+        ui.editor.setText(manual);a.setInput("B input");assertTrue(a.atRisk());
+        var opened=openSaved(owner,reference.name);
+        assertTrue(opened.getBoolean("projectChanged"));assertEquals(target,opened.getString("returnProject"));
+        assertEquals(reference.name,a.projectName());assertEquals("",a.standardInput());
+        assertEquals(ERROR_DENIED,invoke("readFile",false,"path",Project.ENTRY).getInt("error"));
+        syntheticScope("readFile");
+        assertEquals(AFTER,invoke("readFile",null,"path",Project.ENTRY).getString("text"));
+        assertEquals(ERROR_DENIED,openSaved(other,target).getInt("error"));
+        assertEquals(reference.name,a.projectName());assertEquals(manual,Project.load(a,"before.json").source());
+        var restored=openSaved(owner,target);
+        assertTrue(restored.getBoolean("projectChanged"));assertFalse(restored.has("returnProject"));
+        assertEquals(target,a.projectName());assertEquals(manual,a.current().source());
+        assertEquals("B input",a.standardInput());assertTrue(a.unsaved());
+        syntheticScope("edit");syntheticScope("readFile");
+        String[] edit={"path",Project.ENTRY,"old","17","text","42"};
+        assertEquals(ERROR_DENIED,invoke("edit",null,edit).getInt("error"));
+        assertEquals(manual,invoke("readFile",null,"path",Project.ENTRY).getString("text"));
+        assertTrue(invoke("edit",null,edit).getBoolean("ok"));
+        assertEquals("// hand edit\n"+AFTER,Project.load(a,"work.json").source());
+        assertEquals(BEFORE,Project.load(a,Project.key(target)).source());
+        assertEquals(AFTER,Project.load(a,reference.key()).source());
+        assertEquals(Approval.MANUAL,a.approvalMode());
+    }
+    @Test public void uiDraftConflictAndRevocation()throws Exception{
+        String owner="dev.example.first",target=a.projectName();
+        var reference=new Project("ReferenceA","cpp",Map.of(Project.ENTRY,AFTER));
+        reference.store(a,reference.key());assertTrue(a.save());
+        StudioUi ui=ReflectionHelpers.getField(a,"ui");
+        String manual="// pending\n"+BEFORE;
+        ui.editor.setText(manual);
+        syntheticScope("ui");
+        assertEquals(target,openSaved(owner,reference.name).getString("returnProject"));
+        a.setInput("reference input");
+        assertEquals(ERROR_DENIED,openSaved(owner,target).getInt("error"));
+        assertEquals("reference input",a.standardInput());
+        a.setInput("");
+        var changed=new Project(target,"cpp",Map.of(Project.ENTRY,"int main(){return 23;}"));
+        changed.store(a,changed.key());
+        assertEquals(ERROR_DENIED,openSaved(owner,target).getInt("error"));
+        assertEquals(reference.name,a.projectName());assertEquals(changed.source(),Project.load(a,changed.key()).source());
+        syntheticScope("edit");
+        assertTrue(invoke("edit",null,"path",Project.ENTRY,"old","42","text","41").getBoolean("ok"));
+        assertTrue(invoke("edit",null,"path",Project.ENTRY,"old","41","text","40").getBoolean("ok"));
+        assertTrue(Project.load(a,"work.json").source().contains("return 40"));
+        assertEquals(manual,Project.load(a,"before.json").source());
+        activity.pause().resume();idle();
+        assertFalse(StudioFunctions.keepTaskBackup(a));
+        assertEquals(manual,Project.load(a,"before.json").source());
+        assertEquals(ERROR_DENIED,invoke("ui",false,"action","ui_list").getInt("error"));
+    }
+    @Test public void uiWorkspaceScopeAndTargetRefresh()throws Exception{
+        var denied=call("dev.example.first","ui",new CancellationSignal(),"action","ui_list");
+        assertNotNull(pending());
+        // Only the optional grouped read consent remains.
+        assertEquals(1,checkboxes(pending().getWindow().getDecorView()));
+        pending().cancel();idle();assertEquals(ERROR_DENIED,denied.get().getInt("error"));
+        syntheticScope("ui");syntheticScope("readFile");
+        assertEquals(BEFORE,invoke("readFile",null,"path","main.cpp").getString("text"));
+        a.projects();activity.windowFocusChanged(true);idle();
+        var first=invoke("ui",null,"action","ui_list");
+        String old=searchTarget(first);
+        var queued=queue("dev.example.first","ui",new CancellationSignal(),"action","ui_input","target",old,"text","stale");
+        a.loadDraft(new Project("NextTrial","cpp",Map.of("main.cpp",AFTER)));
+        a.projects();activity.windowFocusChanged(true);idle();
+        assertEquals(ERROR_DENIED,queued.get(2,TimeUnit.SECONDS).getInt("error"));
+        assertEquals(ERROR_DENIED,invoke("ui",null,"action","ui_input","target",old,"text","stale").getInt("error"));
+        assertEquals(ERROR_DENIED,invoke("readFile",false,"path","main.cpp").getInt("error"));
+        var other=call("dev.example.second","ui",new CancellationSignal(),"action","ui_list");
+        consent(false);assertEquals(ERROR_DENIED,other.get().getInt("error"));
+        activity.windowFocusChanged(true);idle();
+        var next=invoke("ui",null,"action","ui_list");
+        String fresh=searchTarget(next);assertNotEquals(old,fresh);
+        assertTrue(next.getJSONObject("taskBudget").getInt("stepsUsed")>first.getJSONObject("taskBudget").getInt("stepsUsed"));
+        assertTrue(invoke("ui",null,"action","ui_input","target",fresh,"text","lookup").getBoolean("inputApplied"));
+        assertEquals(AFTER,a.current().source());
+        activity.pause().resume();idle();
+        assertEquals(ERROR_DENIED,invoke("ui",false,"action","ui_list").getInt("error"));
+        assertEquals(Approval.MANUAL,a.approvalMode());
+    }
+    @Test public void oldTaskPreferencesCannotEndAnAuthorizedSession()throws Exception{
+        var prefs=a.getSharedPreferences("agent-limits",0);
+        prefs.edit().putInt("STEPS",1).putInt("REPEATS",1).putInt("MINUTES",1).putInt("RUNS",1).apply();
+        try{
+            assertEquals(1,invoke("state",true).getJSONObject("taskBudget").getLong("stepsUsed"));
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(65));
+            for(int step=2;step<=4;step++){
+                var counts=invoke("state",null).getJSONObject("taskBudget");
+                assertEquals(step,counts.getLong("stepsUsed"));
+                assertEquals(2,counts.length());
+            }
+            activity.pause().resume();idle();
+            assertEquals(ERROR_DENIED,invoke("state",false).getInt("error"));
+        }finally{prefs.edit().clear().apply();}
+    }
     @Test public void serviceApprovalAndRevocation()throws Exception{
         var baseline=a.functionCall(Protocol.obj("action","state"),a.current().copy(),this,false,new EditGuard(),
-            new TaskBudget(new AgentLimits(a)));
+            new TaskUsage());
         assertEquals("main.cpp",baseline.getString("active"));
         var state=invoke("state",true);
         assertTrue(state.toString(),state.has("active"));

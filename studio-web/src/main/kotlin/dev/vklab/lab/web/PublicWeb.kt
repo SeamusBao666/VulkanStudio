@@ -120,7 +120,7 @@ class PublicWeb internal constructor(base: OkHttpClient) : Closeable {
             if (!visited.add(url.toString())) throw WebFailure("redirect_loop")
             val request = Request.Builder().url(url).get()
                 .header("Accept", if (purpose == Purpose.SOURCE) "text/plain" else types.joinToString(", "))
-                .header("User-Agent", "VulkanStudio/0.18 (public documentation)").build()
+                .header("User-Agent", "VicoFun/0.18 (public documentation)").build()
             val call = client.newCall(request)
             val timeLeft = deadline - System.nanoTime()
             if (timeLeft <= 0) throw WebFailure("timeout")

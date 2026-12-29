@@ -11,8 +11,8 @@ class BrowserTransport @JvmOverloads constructor(start: String, desktop: Boolean
     private val host = requireNotNull(PublicAddress.parse(start) ?: search(start)?.first).host
     private val assets = BrowserAssets(host)
     // A desktop request to an explicitly mobile site can redirect off the reviewed origin.
-    private val userAgent = if (desktop) DESKTOP_AGENT else if (host.startsWith("m.")) "VulkanStudio/0.18 (Linux; Android; Mobile)"
-        else "VulkanStudio/0.18 (interactive public page)"
+    private val userAgent = if (desktop) DESKTOP_AGENT else if (host.startsWith("m.")) "VicoFun/0.18 (Linux; Android; Mobile)"
+        else "VicoFun/0.18 (interactive public page)"
     fun contentPolicy(): String = assets.policy()
     fun fallbackCss(): String = assets.fallbackCss
     fun allowsStatic(value: String): Boolean = !stopped && assets.staticUrl(value) != null
@@ -74,7 +74,7 @@ class BrowserTransport @JvmOverloads constructor(start: String, desktop: Boolean
     }
     override fun close() = connections.close()
     companion object {
-        const val DESKTOP_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36 VulkanStudio/0.18"
+        const val DESKTOP_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36 VicoFun/0.18"
         @JvmStatic fun mobileClient(start: String): Boolean = PublicAddress.parse(start)?.let { BrowserAssets(it.host).mobile } == true
         @JvmStatic fun staticHosts(start: String): List<String> =
             PublicAddress.parse(start)?.let { BrowserAssets(it.host).hosts } ?: emptyList()

@@ -48,15 +48,15 @@ public final class LinkService extends Service {
         if("stop".equals(in.getAction())){revoke.run();return START_NOT_STICKY;}
         try{
             var manager=getSystemService(NotificationManager.class);
-            manager.createNotificationChannel(new NotificationChannel(CHANNEL,"MCP 连接",NotificationManager.IMPORTANCE_LOW));
+            manager.createNotificationChannel(new NotificationChannel(CHANNEL,getString(R.string.mcp_notification_channel),NotificationManager.IMPORTANCE_LOW));
             PendingIntent stop=PendingIntent.getService(this,owner,new Intent(this,LinkService.class)
                 .setAction("stop").putExtra("id",owner),PendingIntent.FLAG_IMMUTABLE);
             PendingIntent show=PendingIntent.getActivity(this,0,new Intent(this,StudioActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE);
             var note=new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_ai_request)
-                .setContentTitle("Vulkan Studio · MCP 连接")
-                .setContentText("后台暂停工程访问，点此返回 Studio").setOngoing(true)
-                .setContentIntent(show).addAction(new Notification.Action.Builder(null,"关闭连接",stop).build())
+                .setContentTitle(getString(R.string.app_name)+" · "+getString(R.string.mcp_notification_channel))
+                .setContentText(getString(R.string.mcp_notification_paused)).setOngoing(true)
+                .setContentIntent(show).addAction(new Notification.Action.Builder(null,getString(R.string.ui_disconnect),stop).build())
                 .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE).build();
             startForeground(42,note,in.getBooleanExtra("local",false)?
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE:ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);

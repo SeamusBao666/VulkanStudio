@@ -15,7 +15,7 @@ record AiPackage(String prompt,Project project,String log,List<AiImage> images,S
     static final String CAPTION=SharePrompt.INTRO+"请解压并先读 README.md，按「创作需求.txt」完成修改，按「交付说明.md」选择片段或工程文件（.vkstudio、.json、.zip）。";
     static final String JSON_CAPTION=SharePrompt.INTRO+"请读取附件的 prompt 和开发规范，实现需求，按交付说明选择片段或工程文件（.vkstudio、.json、.zip）。";
     static final int COPY_LIMIT=290000;
-    String filename(ShareFormat format){return (project==null?"Vulkan-Studio":project.name)+"-AI"+format.title;}
+    String filename(ShareFormat format){return (project==null?"VicoFun":project.name)+"-AI"+format.title;}
 
     static boolean preferZip(Project p){
         if(p==null)return false;
@@ -88,7 +88,7 @@ record AiPackage(String prompt,Project project,String log,List<AiImage> images,S
     }
     private String guide(){
         StringBuilder out=new StringBuilder("""
-            # Vulkan Studio 创作包
+            # VicoFun 创作包
 
             """+SharePrompt.INTRO+"""
             先读「创作需求.txt」，参考「开发规范.md」，最后按「交付说明.md」返回一种结果。

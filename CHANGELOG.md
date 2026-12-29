@@ -4,6 +4,10 @@ This file provides a human-readable timeline for the public `main` branch. Detai
 
 ## 0.18.0-preview
 
+- Renamed the app to VicoFun while preserving its Android application ID and existing projects.
+- Enabled authorized cross-project workflows with draft recovery and checks against stale operations.
+- Removed task limits from the built-in Agent, MCP and AppFunctions. Previous task limits no longer apply. Usage reporting, cancellation and revocation remain available.
+
 - Added public PICO Spatial Pack SDK examples, editable project skills and Markdown project documents.
 - Added bilingual Android UI, reorderable project libraries, saved-project shortcuts and on-demand capture permissions.
 - Added runtime file I/O, SAF transfers, native media validation and generated glTF preview improvements.

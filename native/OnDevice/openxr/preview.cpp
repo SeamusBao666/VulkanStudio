@@ -25,7 +25,7 @@ struct Window {
         const char* ext[]={VK_KHR_SURFACE_EXTENSION_NAME,VK_KHR_ANDROID_SURFACE_EXTENSION_NAME};
         VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
         VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
-        app.pApplicationName="Studio preview";
+        app.pApplicationName="VicoFun preview";
         app.apiVersion=VK_API_VERSION_1_1;
         ci.pApplicationInfo=&app;
         ci.enabledExtensionCount=2;ci.ppEnabledExtensionNames=ext;
@@ -147,8 +147,8 @@ extern "C" int studio_main(ANativeWindow* window){
                 auto points=studio::touches();
                 bool panel=immersive.load();
                 float wpx=float(ci.imageExtent.width),hpx=float(ci.imageExtent.height);
-                // 游戏内开关。请求由 Studio 异步处理，按钮颜色只跟随真实窗口状态。
-                // 手机上也保留入口。没有 OpenXR 运行时时，Studio 会在点击后说明如何体验 VR。
+                // 游戏内开关。请求由 VicoFun 异步处理，按钮颜色只跟随真实窗口状态。
+                // 手机上也保留入口。没有 OpenXR 运行时时，VicoFun 会在点击后说明如何体验 VR。
                 float buttonState=studio::vr_active()?2.f:1.f;
                 {
                     auto& b=scene.button;

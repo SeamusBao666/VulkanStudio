@@ -5,7 +5,7 @@ import io
 import sys
 import asyncio
 import json
-import os
+import re
 from pathlib import Path
 import socket
 import subprocess
@@ -14,7 +14,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import studio_agent as client
-from test_operator_device import adb, SERIAL
+from test_operator_device import PACKAGE, SERIAL, require_test_device
 
 
 def require_rejection(fn):
@@ -86,10 +86,13 @@ def exercise(listener):
                 assert not client.is_failure(call("status"))
                 assert client.is_failure(call("stop"))
                 assert client.is_failure(action("state"))
+                assert client.is_failure(action("projects"))
+                assert client.is_failure(action("tag", target="list"))
                 step("grant")
                 catalog = transport("catalog", {})
                 assert "state" in catalog and "ask_user" not in catalog and "delete_saved" not in catalog
-                requests = [{"id": 0, "method": "initialize"}, {"method": "notifications/initialized"},
+                hello = {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "wifi", "version": "1"}}
+                requests = [{"id": 0, "method": "initialize", "params": hello}, {"method": "notifications/initialized"},
                             {"id": 1, "method": "tools/list"},
                             {"id": 2, "method": "tools/call", "params": {
                                 "name": "operate", "arguments": {"command": {"action": "state"}}}}]
@@ -100,9 +103,12 @@ def exercise(listener):
                 tools = {t["name"]: t for t in results[1]["tools"]}
                 assert set(tools) == {"inspect", "operate", "screenshot", "stop"} and "oneOf" not in tools["operate"]["inputSchema"]["properties"]["command"]
                 assert not results[2]["isError"]
-                assert client.is_failure(action("projects"))
+                assert results[2]["structuredContent"]["library"]
+                assert isinstance(action("projects")["projects"], list)
+                assert isinstance(action("tag", target="list", sample="triangle")["tags"], str)
                 assert client.is_failure(action("write", path="../file.cpp", text=""))
                 assert action("sample", sample="triangle")["ok"]
+                assert action("state")["library"]
                 assert "studio_main" in action("read", path="main.cpp")["text"]
                 assert action("edit", path="main.cpp", old="studio_main(", text="/* LAN */ studio_main(")["ok"]
                 assert "/* LAN */" in action("read", path="main.cpp")["text"]
@@ -117,13 +123,15 @@ def exercise(listener):
                 image = call("screenshot")
                 assert isinstance(image, bytes) and len(image) > 900
                 Path("build/wifi-triangle.png").write_bytes(image)
-                print("PASS phone approval, MCP discovery/call, library denial, edit, compile, run and PNG", flush=True)
+                print("PASS phone approval, MCP discovery/call, global projects and tags, edit, compile, run and PNG", flush=True)
                 assert action("stop")["ok"]
                 step("home")
                 assert "STUDIO_BACKGROUND" in call("project")["message"]
                 step("back")
                 assert "/* LAN */" in call("project")["files"]["main.cpp"]
                 assert client.is_failure(action("state"))
+                assert client.is_failure(action("projects"))
+                assert client.is_failure(action("tag", target="list"))
             step("disconnected")
             print("PASS Home, revocation and automatic close on client exit", flush=True)
             cancelled = client.parse_link(step("new", text=True))
@@ -202,7 +210,8 @@ async def native(link, step, listener, control):
                 hello = await session.initialize()
                 assert sid() and hello.serverInfo.name == "vulkan-studio"
                 tools = {tool.name: tool for tool in (await session.list_tools()).tools}
-                assert set(tools) == {"pairing", "inspect", "operate", "screenshot", "stop"}
+                assert len(tools) == 20 and {"pairing", "inspect", "operate", "screenshot", "stop", "workspace"} <= tools.keys()
+                assert {"projects", "open", "tag"} <= set(tools["workspace"].inputSchema["properties"]["op"]["enum"])
                 assert "oneOf" not in tools["operate"].inputSchema["properties"]["command"]
                 index = json.loads((await session.call_tool("inspect", {"topic": "actions"})).content[0].text)["actions"]
                 assert len(index) > 25 and "read" in index and "delete_saved" not in index
@@ -212,19 +221,28 @@ async def native(link, step, listener, control):
                 async def lifecycle(expected):
                     reply = (await session.call_tool("pairing", {})).content[0].text
                     intro, status = reply.rsplit("\n", 1)
-                    assert intro == hello.instructions and json.loads(status)["state"] == expected
+                    # Only initialize includes the development guide. The pairing code is stable.
+                    code = re.match(r"核对码 [0-9]{6}(?![0-9])", intro)
+                    assert code and hello.instructions.startswith(code.group())
+                    assert json.loads(status)["state"] == expected
                 await lifecycle("background")
                 assert (await session.call_tool("project", {})).isError
                 print("PASS SDK Streamable HTTP over TLS 1.3, tools/list, pairing, background gate", flush=True)
                 step("back")
                 await lifecycle("awaiting_consent")
                 assert (await session.call_tool("status", {})).isError
+                assert (await session.call_tool("workspace", {"op":"projects"})).isError
+                assert (await session.call_tool("workspace", {"op":"tag", "target":"list"})).isError
                 step("combined")
                 await lifecycle("ready")
                 assert not (await session.call_tool("inspect", {"topic": "project"})).isError
                 assert not (await session.call_tool("project", {})).isError
                 state = await session.call_tool("operate", {"command": {"action": "state"}})
-                assert not state.isError and not json.loads(state.content[0].text)["library"]
+                assert not state.isError and json.loads(state.content[0].text)["library"]
+                projects = await session.call_tool("workspace", {"op":"projects"})
+                tags = await session.call_tool("workspace", {"op":"tag", "target":"list", "sample":"triangle"})
+                assert not projects.isError and isinstance(json.loads(projects.content[0].text)["projects"], list)
+                assert not tags.isError and isinstance(json.loads(tags.content[0].text)["tags"], str)
 
                 async def action(name, **params):
                     result = await session.call_tool("operate", {"command": {"action": name, **params}})
@@ -232,6 +250,7 @@ async def native(link, step, listener, control):
                     return json.loads(result.content[0].text)
 
                 assert (await action("sample", sample="triangle"))["ok"]
+                assert (await action("state"))["library"]
                 assert (await action("edit", path="main.cpp", old="studio_main(", text="/* native */ studio_main("))["ok"]
                 assert "/* native */" in (await action("read", path="main.cpp"))["text"]
                 assert (await action("run"))["startedBuild"]
@@ -250,6 +269,8 @@ async def native(link, step, listener, control):
                 assert (await action("stop"))["ok"]
                 assert (await action("done", message="完成"))["status"] == "ok"
                 assert (await session.call_tool("operate", {"command": {"action": "state"}})).isError
+                assert (await session.call_tool("workspace", {"op":"projects"})).isError
+                assert (await session.call_tool("workspace", {"op":"tag", "target":"list"})).isError
                 print("PASS single foreground consent, edit, run, screenshot, done and revoke", flush=True)
                 original = sid()
                 await asyncio.sleep(11)  # Cross a quiet interval on the server's event stream.
@@ -262,16 +283,14 @@ async def native(link, step, listener, control):
 
 
 def main():
-    if (not __debug__ or adb("emu", "avd", "name").splitlines()[0].strip() != b"VulkanStudio_API36"
-            or adb("shell", "getprop", "ro.product.cpu.abi").strip() != b"x86_64"):
-        raise RuntimeError("Requires the dedicated AVD and enabled assertions")
+    require_test_device(codex=False)
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen()
         listener.settimeout(85)
         run = subprocess.Popen(["adb", "-s", SERIAL, "shell", "am", "instrument", "-w", "-e", "exercise", "mcp-phone" if "--phone" in sys.argv else "mcp-wifi" if "--native" in sys.argv else "wifi",
                                 "-e", "port", str(listener.getsockname()[1]),
-                                "dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks"], stdout=subprocess.PIPE)
+                                PACKAGE + ".test/dev.vklab.lab.StudioAiChecks"], stdout=subprocess.PIPE)
         try:
             exercise(listener)
         finally:

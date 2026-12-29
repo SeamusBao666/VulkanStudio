@@ -2,6 +2,9 @@ package dev.vklab.lab;
 
 import android.app.AlertDialog;
 import android.os.Looper;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.CheckBox;
 import java.io.*;
 import java.net.*;
 import java.time.Duration;
@@ -86,24 +89,167 @@ final class BridgeFlow {
             assertTrue(end(one).getJSONObject("structuredContent").toString().contains("studio_input.hpp"));
         }finally{release.countDown();activity.operator.sdkReader=original;}
     }
-    void exercise(byte[] reference)throws Exception{
-        assistant.startMcp(McpRoute.ADB);
-        var start=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
-        assertTrue(start.isShowing());start.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+    private static void noScopeCheckbox(View view){
+        assertFalse(view instanceof CheckBox);
+        if(view instanceof ViewGroup group)
+            for(int i=0;i<group.getChildCount();i++)noScopeCheckbox(group.getChildAt(i));
+    }
+    private JSONObject pairing()throws Exception{
+        return call("pairing",obj(),false).getJSONObject("structuredContent");
+    }
+    private String status()throws Exception{return pairing().getString("state");}
+    private void ready(boolean changed)throws Exception{
+        var status=pairing();
+        assertEquals("ready",status.getString("state"));
+        assertTrue(status.getBoolean("canExecute"));
+        assertEquals(changed,status.getBoolean("projectChanged"));
+    }
+    private JSONObject operate(JSONObject command,boolean denied)throws Exception{
+        var result=call("operate",obj("command",command),denied);
+        return denied?result:result.getJSONObject("structuredContent");
+    }
+    // Robolectric only. Seed each test session in memory, never press an authorization button.
+    private McpSession connect()throws Exception{
+        McpSession fixture=ReflectionHelpers.getField(assistant,"session");
+        fixture.start(null,McpRoute.ADB);
+        pump(()->assistant.adbInvitation()!=null);
+        invite=URI.create(new JSONObject(assistant.adbInvitation()).getString("url"));
+        assertEquals("127.0.0.1",invite.getHost());
+        var hello=end(post("initialize",obj("protocolVersion","2025-11-25","capabilities",obj(),
+            "clientInfo",obj("name","disposable-local-test","version","1.0")),++seq));
+        assertNotNull(session);assertEquals("2025-11-25",hello.getString("protocolVersion"));
+        end(post("notifications/initialized",obj(),null));
+        assertEquals("awaiting_consent",status());
+        call("image",obj("path","tile.png"),true);
+        operate(obj("action","projects"),true);
+        AlertDialog pairing=ReflectionHelpers.getField(assistant,"pairing");
+        assertTrue(pairing.isShowing());
+        noScopeCheckbox(pairing.getWindow().getDecorView());
+        pairing.dismiss();
+        fixture.project=activity.current().key();
+        assertEquals("read_only",status());
+        assistant.changeExecution(false);
+        OperatorPanel panel=ReflectionHelpers.getField(activity.operator,"panel");
+        AlertDialog request=ReflectionHelpers.getField(panel,"dialog");
+        assertTrue(request.isShowing());noScopeCheckbox(request.getWindow().getDecorView());
+        request.cancel();
+        assertEquals("read_only",status());
+        operate(obj("action","projects"),true);
+        operate(obj("action","tag","sample","triangle","target","list"),true);
+        assertTrue(activity.operator.startExternal(StudioOperator.sendGrant(activity.approvalMode())));
+        ready(false);
+        return fixture;
+    }
+    void draftRoundTrip(boolean conflict)throws Exception{
+        String base="int main(){return 17;}";
+        var a=new Project("ReferenceA","cpp",Map.of(Project.ENTRY,"int main(){return 42;}"));
+        var b=new Project("DraftB","cpp",Map.of(Project.ENTRY,base));
+        a.store(activity,a.key());
+        activity.loadDraft(b.copy());
+        assertTrue(activity.save());
+        String manual="// keep manual changes\n"+base,stdin="B input\n";
+        var read=obj("action","read","path",Project.ENTRY);
         try{
-            pump(()->assistant.adbInvitation()!=null);
-            invite=URI.create(new JSONObject(assistant.adbInvitation()).getString("url"));
-            assertEquals("127.0.0.1",invite.getHost());
-            var hello=end(post("initialize",obj("protocolVersion","2025-11-25","capabilities",obj(),
-                "clientInfo",obj("name","disposable-local-test","version","1.0")),++seq));
-            assertNotNull(session);assertEquals("2025-11-25",hello.getString("protocolVersion"));
-            end(post("notifications/initialized",obj(),null));
-            assertEquals("awaiting_consent",call("pairing",obj(),false).getJSONObject("structuredContent").getString("state"));
-            call("image",obj("path","tile.png"),true);
-            AlertDialog pairing=ReflectionHelpers.getField(assistant,"pairing");
-            assertTrue(pairing.isShowing());pairing.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
-            pump(activity.operator::remote);
-            assertEquals("ready",call("pairing",obj(),false).getJSONObject("structuredContent").getString("state"));
+            connect();
+            String client=session;
+            StudioUi ui=ReflectionHelpers.getField(activity,"ui");
+            ui.editor.setText(manual);activity.setInput(stdin);
+            assertTrue(activity.atRisk());
+            assertEquals(manual,activity.current().source());
+            var opened=operate(obj("action","open","name",a.name),false);
+            assertTrue(opened.getBoolean("projectChanged"));
+            assertEquals(a.name,opened.getJSONObject("state").getString("name"));
+            assertEquals(b.name,opened.getJSONObject("state").getString("returnProject"));
+            ready(false);
+            assertEquals(a.name,activity.projectName());assertEquals("",activity.standardInput());
+            String source=operate(read,false).getString("text");
+            assertEquals(a.source(),source);
+            assertEquals(base,Project.load(activity,b.key()).source());
+            var back=obj("action","open","name",opened.getJSONObject("state").getString("returnProject"));
+            if(conflict){
+                var changed=new Project(b.name,"cpp",Map.of(Project.ENTRY,"int main(){return 23;}"));
+                changed.store(activity,b.key());
+                operate(back,true);
+                assertEquals(a.name,activity.projectName());assertEquals(a.source(),activity.current().source());
+                assertEquals(changed.source(),Project.load(activity,b.key()).source());
+                assertEquals(manual,Project.load(activity,"before.json").source());
+                return;
+            }
+            var restored=operate(back,false);
+            assertTrue(restored.getBoolean("projectChanged")&&restored.getBoolean("draftRestored"));
+            assertEquals(b.name,restored.getJSONObject("state").getString("name"));
+            assertFalse(restored.getJSONObject("state").has("returnProject"));
+            ready(false);
+            assertEquals(client,session);assertEquals(b.name,activity.projectName());
+            assertEquals(manual,activity.current().source());assertEquals(stdin,activity.standardInput());
+            var edit=obj("action","edit","path",Project.ENTRY,"old",base,"text",source);
+            // A read of A must not acknowledge the user's prior edit of B/main.cpp.
+            operate(edit,true);
+            assertEquals(manual,operate(read,false).getString("text"));
+            operate(edit,false);
+            String merged=manual.replace(base,source);
+            assertEquals(merged,operate(read,false).getString("text"));
+            assertEquals(merged,Project.load(activity,"work.json").source());
+            assertEquals(base,Project.load(activity,b.key()).source());
+            assertEquals(a.source(),Project.load(activity,a.key()).source());
+            String diff=operate(obj("action","diff","path",Project.ENTRY),false).getString("diff");
+            assertTrue(diff.contains("return 17")&&diff.contains("return 42"));
+            call("done",obj("message","merged"),false);
+            assertEquals("read_only",status());
+            operate(back,true);
+            assertTrue(activity.operator.canUndo());activity.operator.undo();
+            assertEquals(b.name,activity.projectName());assertEquals(manual,activity.current().source());
+            assertEquals(stdin,activity.standardInput());assertEquals(base,Project.load(activity,b.key()).source());
+        }finally{assistant.close();}
+    }
+    void globalWorkspace()throws Exception{
+        var other=new Project("GlobalOther","cpp",Map.of("main.cpp","int main(){return 17;}"));
+        other.store(activity,other.key());
+        try{
+            var fixture=connect();
+            String client=session;
+            var tag=obj("action","tag","name",other.name,"target","add","text","GlobalFixture");
+            assertTrue(operate(tag,false).getString("tags").contains("GlobalFixture"));
+            assertEquals(other.name,operate(obj("action","projects","text","GlobalFixture"),false)
+                .getJSONArray("projects").getString(0));
+            assertNotEquals(other.name,activity.projectName());
+            var edit=obj("path","main.cpp","old","return 17","text","return 42");
+            for(var replacement:List.of(activity.current().copy(),other)){
+                fixture.prompt="previous request";fixture.requestId="previous";
+                var queued=post("tools/call",obj("name","operate","arguments",obj("command",obj("action","build"))),++seq);
+                Object task=ReflectionHelpers.getField(activity.operator,"current");
+                pump(()->queued.isDone()||ReflectionHelpers.getField(task,"confirmation")!=null);
+                AlertDialog approval=ReflectionHelpers.getField(task,"confirmation");
+                assertNotNull(approval);assertTrue(approval.isShowing());
+                activity.loadDraft(replacement);
+                assertTrue(end(queued).getBoolean("isError"));assertFalse(approval.isShowing());
+                assertFalse(activity.deviceActive());ready(true);assertEquals(client,session);
+                var request=call("inspect",obj("topic","request"),false).getJSONObject("structuredContent");
+                assertEquals("",request.getString("prompt"));assertEquals("",request.getString("requestId"));
+                call("edit",edit,true);
+                operate(obj("action","projects"),true);
+                call("inspect",obj("topic","project"),true);
+                var state=operate(obj("action","state"),false);
+                assertEquals(replacement.name,state.getString("name"));
+                assertTrue(state.getBoolean("projectChanged"));assertTrue(state.getBoolean("library"));
+                ready(false);
+                assertTrue(operate(obj("action","diff"),false).getString("changes").isEmpty());
+                assertTrue(call("read",obj("path","main.cpp"),false).toString().contains("return 17"));
+            }
+            call("edit",edit,false);
+            assertTrue(activity.current().source().contains("return 42"));
+            assertTrue(Project.load(activity,other.key()).source().contains("return 17"));
+            call("done",obj("message","ok"),false);
+            assertEquals("read_only",status());
+            operate(obj("action","projects"),true);
+            activity.loadDraft(new Project("Unshared","cpp",Map.of("main.cpp","// private draft")));
+            assertEquals("awaiting_consent",status());
+            assertFalse(call("inspect",obj("topic","project"),true).toString().contains("private draft"));
+        }finally{assistant.close();}
+    }
+    void exercise(byte[] reference)throws Exception{
+        try{
+            connect();
             var tools=end(post("tools/list",obj(),++seq)).getJSONArray("tools");
             var names=new HashSet<String>();
             for(int i=0;i<tools.length();i++)assertTrue(names.add(tools.getJSONObject(i).getString("name")));

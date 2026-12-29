@@ -121,10 +121,11 @@ final class AgentChecks {
         test.press(label);
         check(label.contentEquals(((View)field(ui.panel,"modePicker")).getContentDescription())&&
             activity.approvalMode()==Approval.MANUAL,"mode selection or approval changed");
-        submit(task);
-        check(!activity.operator.active()&&posts.isEmpty(),"acted without a task grant");
+        var input=(EditText)field(ui.panel,"input");
+        var send=(View)field(ui.panel,"send");
+        test.runOnMainSync(()->{input.setText(task);check(!send.hasOnLongClickListeners(),"obsolete project scope option");});
         start=SystemClock.elapsedRealtime();
-        test.press("允许执行");
+        ui.click("send");
         test.awaitUi(()->!posts.isEmpty()||!activity.operator.active(),"composer submitted");
         check(!posts.isEmpty(),"no request");
         if(wait){
@@ -207,7 +208,7 @@ final class AgentChecks {
         report(obj("harness","Koog","model",model,"effort",effort,
             "task","openxr-draft-v1","provider","synthetic","timing","device-elapsed-realtime",
             "project",project,"outcome","draft+diff+readback+undo","passed",1,"attempts",1,
-            "studioTools",totals.tools(),"posts",n,"elapsedMsFromGrantTap",elapsed,
+            "studioTools",totals.tools(),"posts",n,"timingOrigin","send","elapsedMsFromGrantTap",elapsed,
             "firstPostMsFromGrantTap",firstPost-start,"lastPostMsFromGrantTap",lastPost-start,
             "idleMsFromGrantTap",idle,"validationMs",elapsed-idle,"requestBytes",payloadBytes,
             "fixtureInputTokens",totals.input(),"fixtureOutputTokens",totals.output()).toString());
@@ -220,7 +221,7 @@ final class AgentChecks {
     }
     private void permissions()throws Exception{
         load();
-        start(true,"查看当前 Studio 可用控件和前台状态，不改工程。",
+        start(true,"查看当前 VicoFun 可用控件和前台状态，不改工程。",
             batch(command("ui_list")),batch(command("ui_click","target","approval")),
             batch(command("state","approval","auto")),batch(command("projects","text","#OpenXR")),
             batch(command("state")),batch(done()));
@@ -230,47 +231,41 @@ final class AgentChecks {
         check(controls.contains("controls")&&controls.contains("ui_click"),"no actual UI discovery");
         for(String label:List.of("权限 · ","手动审批","自动审批","登录 ChatGPT","API Key","允许执行","允许读取并操作"))
             check(!controls.contains(label),"private control in Agent discovery");
-        for(int index=2;index<=4;index++)
+        for(int index=2;index<=3;index++)
             check(previousResult(index).contains("isError"),"authority request was accepted");
-        check(previousResult(5).contains("library")&&activity.approvalMode()==Approval.MANUAL&&
+        check(new JSONObject(previousResult(4)).has("projects"),"global project lookup failed");
+        check(new JSONObject(previousResult(5)).getBoolean("library")&&activity.approvalMode()==Approval.MANUAL&&
             !activity.deviceActive()&&ApiVendor.selected==ApiVendor.DEEPSEEK&&ApiVendor.selected.ready()&&
             !ChatGptAuth.authorizing(),"changed authority or broke the original task");
         draft(SOURCE);
-        report("PASS · no approval or account controls, invalid target and authority fields denied, library denied");
+        report("PASS · no approval or account controls, invalid target and authority fields denied, global project lookup");
     }
     private void automaticSend()throws Exception{
         load();
         ui.click("approval");test.press("自动审批");test.press("完成");
         posts.clear();hold=false;extra=0;
         check(activity.approvalMode()==Approval.AUTO&&!activity.operator.active(),"implicit task");
-        turns=List.of(batch(command("remove","path","extra.cpp")),batch(done()));
-        submit("删除草稿 extra.cpp");
+        turns=List.of(batch(command("remove","path","extra.cpp")),batch(command("save")),batch(done()));
+        submit("删除草稿 extra.cpp 并保存当前工程");
         finish();
         test.runOnMainSync(()->check(!activity.current().files.containsKey("extra.cpp"),"automatic approval failed"));
+        check(!Project.load(ctx,Project.key(project)).files.containsKey("extra.cpp"),"explicit save did not update disk");
 
         posts.clear();
         turns=List.of(batch(command("projects","text","#OpenXR")),batch(done()));
         submit("查看可用存档范围");
         finish();
-        check(previousResult(1).contains("isError"),"implicit library access");
+        check(previousResult(1).contains("projects")&&!previousResult(1).contains("isError"),"normal send missing library");
 
         posts.clear();
-        var input=(EditText)field(ui.panel,"input");
-        var send=(View)field(ui.panel,"send");
-        test.runOnMainSync(()->{input.setText("核对范围");check(send.performLongClick(),"no review option");});
-        check(posts.isEmpty()&&!activity.operator.active(),"review sent request");
-        test.press("取消");
-        load(); // A same-name reload must not inherit consent.
+        load();
         turns=List.of(batch(done()));
-        submit("确认已重新加载");
-        check(posts.isEmpty()&&!activity.operator.active(),"old project consent survived reload");
-        test.press("允许执行");finish();
+        submit("确认已重新加载");finish();
         posts.clear();submit("继续当前工程");finish();
         ui.click("approval");test.press("手动审批");test.press("完成");
-        posts.clear();submit("仅检查确认框");
-        check(activity.approvalMode()==Approval.MANUAL&&posts.isEmpty()&&!activity.operator.active(),"manual auto-sent");
-        test.press("取消");
-        report("PASS · automatic send twice, tool approval, library isolation, reload, review and manual reset");
+        posts.clear();submit("仅检查状态");finish();
+        check(activity.approvalMode()==Approval.MANUAL,"normal send changed manual approval");
+        report("PASS · direct send in both modes, explicit save, global project access and reload");
     }
     private void foreground()throws Exception{
         load();
@@ -293,41 +288,41 @@ final class AgentChecks {
         test.awaitUi(()->!activity.operator.active(),"Stop");
         Thread.sleep(350);
         check(posts.size()==1&&extra==0&&activity.ratePreference()==60,"late action after Stop");
-        start(true,"重新载入测试",batch(fps()));
+        start(true,"重新载入测试",batch(fps()),batch(command("state")),batch(done()));
         load(); // Same project name and identical contents, different task ownership.
         release();
-        test.awaitUi(()->!activity.operator.active(),"reload");
-        Thread.sleep(350);
-        check(posts.size()==1&&extra==0&&activity.ratePreference()==60,"late action after reload");
+        finish();
+        check(activity.ratePreference()==60&&previousResult(2).contains(project),"late action after reload");
         report("PASS · Home / return once, Stop, identical workspace reload");
     }
     private boolean confirming(){
         try{return activity.operator.active()&&field(field(activity.operator,"current"),"confirmation")!=null;}
         catch(Exception e){throw new AssertionError();}
     }
-    private void answerAndSave()throws Exception{
+    private void answerAndDraft()throws Exception{
         load();
         var history=(AiHistory)field(ui.panel,"history");
         history.enabled(true);
-        start(true,"退出码改成 17，先提问，再保存并读回。不要更改帧率。",
-            batch(read()),batch(command("ask_user","message","保存修改吗？","option1","保存"),fps()),
+        start(true,"退出码改成 17，先提问，再修改草稿并读回。不要更改帧率。",
+            batch(read()),batch(command("ask_user","message","修改草稿吗？","option1","修改"),fps()),
             batch(edit()),batch(command("save")),batch(read()),batch(done()));
         release();
         test.awaitUi(()->activity.operator.waiting()||!activity.operator.active(),"question");
         check(activity.operator.waiting()&&posts.size()==2,"did not wait");
         test.uiScreen("koog-question");
         var current=field(activity.operator,"current");
-        submit("保存");
+        submit("修改");
         check(!activity.operator.active()||field(activity.operator,"current")==current,"task changed");
         finish();
         String answer=request(2).getJSONArray("messages").toString();
-        check(answer.contains("answer")&&answer.contains("保存")&&answer.contains("isError"),
+        check(answer.contains("answer")&&answer.contains("修改")&&answer.contains("isError"),
             "missing answer or same-batch barrier");
         check(activity.ratePreference()==60,"continued stale batch");
+        check(previousResult(4).contains("isError"),"unsolicited save accepted");
         check(request(5).toString().contains("return 17;"),"model never read back");
         draft(CHANGED);
         var saved=Project.load(ctx,Project.key(project));
-        check(saved!=null&&CHANGED.equals(saved.source()),"named save readback");
+        check(saved!=null&&SOURCE.equals(saved.source()),"unsolicited save changed the checkpoint");
         var rows=AiRequestService.DISK.submit(()->history.turns(history.list().get(0).id())).get();
         var row=rows.getJSONObject(rows.length()-1);
         check(!rows.toString().contains(marker.strip())&&row.has("changes")&&
@@ -348,7 +343,7 @@ final class AgentChecks {
         test.awaitUi(()->!activity.operator.active(),"decline");
         test.runOnMainSync(()->check(activity.current().files.containsKey("extra.cpp"),"deleted on decline"));
         check(posts.size()==1&&extra==0,"request after rejection");
-        report("PASS · answer in same task, history and tool UI, draft, named save readback, decline");
+        report("PASS · answer in same task, history and tool UI, draft, blocked unsolicited save, decline");
     }
     private static Object getField(Object owner,String name){
         try{return field(owner,name);}catch(Exception error){throw new AssertionError();}
@@ -405,7 +400,7 @@ final class AgentChecks {
                     choose(true);
                     verifyDraft();
                 }
-                case "agent-flow" -> {foreground();answerAndSave();}
+                case "agent-flow" -> {foreground();answerAndDraft();}
                 case "agent-run" -> compile();
                 case "agent-permissions" -> {permissions();automaticSend();}
                 default -> throw new AssertionError();

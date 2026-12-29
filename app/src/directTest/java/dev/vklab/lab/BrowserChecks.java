@@ -11,6 +11,7 @@ import static dev.vklab.lab.StudioAiChecks.check;
 /** Fixed public + packaged pages, no user data, no editor or model. Test APK only. */
 final class BrowserChecks {
     private static final List<String> WEB=List.of("web");
+    private static final String DEMO_TITLE="VicoFun Web Lab";
     private final Bundle results;
     private final DeviceExecutor executor;
     private final BrowserWindow win;
@@ -52,7 +53,7 @@ final class BrowserChecks {
     }
     private void demo()throws Exception{
         Bitmap start=see("demo open");
-        check("\"Studio Web Lab\"".equals(js("document.title")),"demo title");
+        check(JSONObject.quote(DEMO_TITLE).equals(js("document.title")),"demo title");
         results.putString("open","PASS WebView 720x480");
         js("(()=>{let f=document.createElement('iframe');f.id='guard';f.style.display='none';document.body.appendChild(f)})()");
         see("non-rendered frame");
@@ -72,7 +73,8 @@ final class BrowserChecks {
         act("device_tap",Protocol.obj("x",420,"y",760,"target","right"));
         see("secondary button");
         results.putString("right","Android long press ms="+js("Math.round(window.holdMs)")+" contextmenu="+js("window.contextCount"));
-        check("true".equals(js("window.holdMs>=700&&document.title==='Studio Web Lab'")),"long press avoids primary link");
+        check("true".equals(js("window.holdMs>=700"))&&JSONObject.quote(DEMO_TITLE).equals(js("document.title")),
+            "long press avoids primary link");
         act("device_tap",Protocol.obj("x",265,"y",373));
         see("editor focus");
         check("\"q\"".equals(js("document.activeElement.id")),"field focus");
@@ -95,7 +97,7 @@ final class BrowserChecks {
         check(!changed.sameAs(second)&&"\"Second page\"".equals(js("document.title")),"link");
         act("device_key",Protocol.obj("target","back"));
         Bitmap back=see("back");
-        check(!second.sameAs(back)&&"\"Studio Web Lab\"".equals(js("document.title")),"back");
+        check(!second.sameAs(back)&&JSONObject.quote(DEMO_TITLE).equals(js("document.title")),"back");
         results.putString("navigation","PASS link and back");
         act("device_swipe",Protocol.obj("x",968,"y",891,"endX",966,"endY",200,"durationMs",550));
         Thread.sleep(850);
@@ -168,6 +170,11 @@ final class BrowserChecks {
                 Throwable cause=problem;
                 while(cause.getCause()!=null)cause=cause.getCause();
                 var line=cause.getStackTrace()[0];
+                for(var frame:cause.getStackTrace())if(BrowserChecks.class.getName().equals(frame.getClassName())){
+                    out.putString(key+"Check",frame.getMethodName()+" @"+frame.getLineNumber());break;
+                }
+                if(cause instanceof DeviceControlBackend.Refusal refusal)
+                    out.putString(key+"Reason",ctx.getResources().getResourceEntryName(refusal.reason));
                 out.putString(key,"FAIL "+out.getString("stage")+" "+cause.getClass().getSimpleName()+
                     " @"+line.getFileName()+":"+line.getLineNumber());
             }finally{t.executor.close();}

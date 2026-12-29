@@ -21,7 +21,7 @@ final class StudioTerminal {
     private final StudioActivity a;
     private final StudioUi ui;
     private final List<String> history=new ArrayList<>();
-    private int cursor,retainedScroll;
+    private int cursor,retainedScroll=-1; // -1 follows the prompt, otherwise keep the user's scrollback.
     private boolean started;
     private String cwd="",pending="";
     private final GitStore.Selection staged=new GitStore.Selection();
@@ -43,7 +43,19 @@ final class StudioTerminal {
         clear=ui.action("",LILAC,"",v->transcript.setText(""));
         top.addView(clear,ui.params(60,ui.match));
         root.addView(top,ui.params(ui.match,36));
-        scroll=new ScrollView(a);
+        scroll=new ScrollView(a){
+            @Override public boolean requestChildRectangleOnScreen(View child,android.graphics.Rect rect,boolean immediate){
+                // A pending caret reveal can outlive a subsequent manual scroll.
+                return super.requestChildRectangleOnScreen(child,rect,true);
+            }
+            @Override protected void onLayout(boolean changed,int l,int t,int r,int b){
+                super.onLayout(changed,l,t,r,b);
+                // The transcript and the IME can both change size in this pass.
+                // Restore against the measured sheet, before the frame is drawn.
+                if(root.isShown())scrollTo(0,retainedScroll<0?getChildAt(0).getHeight():retainedScroll);
+            }
+        };
+        scroll.setSmoothScrollingEnabled(false);
         transcript.setSingleLine(false);
         transcript.setEllipsize(null);
         transcript.setTextIsSelectable(true);
@@ -117,21 +129,24 @@ final class StudioTerminal {
         sheet.setOnClickListener(v->focusLine());
         prompt.setOnClickListener(v->focusLine());
         input.setOnClickListener(v->bottom());
-        scroll.addOnLayoutChangeListener((v,l,y,r,b,ol,oy,or,ob)->{
-            if(input.isFocused()&&b-y!=ob-oy&&retainedScroll<0)bottom();
+        // Opening the page chooser dismisses the IME before hide(). Preserve a
+        // scrollback position across that resize instead of jumping to the end.
+        scroll.setOnScrollChangeListener((v,x,y,oldX,oldY)->{
+            if(!scroll.isInLayout()&&root.isShown())
+                retainedScroll=scroll.canScrollVertically(1)?Math.max(0,y):-1;
         });
         languageChanged();
     }
     private void bottom(){
-        scroll.post(()->scroll.scrollTo(0,scroll.getChildAt(0).getHeight()));
+        retainedScroll=-1;
+        if(root.isShown())scroll.scrollTo(0,scroll.getChildAt(0).getHeight());
     }
     private void focusLine(){
-        retainedScroll=-1;
+        bottom();
         input.requestFocus();
         input.post(()->{
             var controller=input.getWindowInsetsController();
             if(controller!=null&&input.isShown()&&input.hasFocus())controller.show(WindowInsets.Type.ime());
-            bottom();
         });
     }
     void languageChanged(){
@@ -145,22 +160,19 @@ final class StudioTerminal {
         root.setVisibility(View.VISIBLE);
         updateLocation();
         if(!started)print(a.getString(R.string.cli_intro)+"\n"+a.getString(R.string.sh_intro),MUTED);
-        if(started&&retainedScroll>=0){
-            int saved=retainedScroll;
-            scroll.post(()->scroll.scrollTo(0,saved));
-        }else focusLine();
+        if(!started||retainedScroll<0)focusLine();
         started=true;
     }
     void hide(){
         stopShell(true);
-        retainedScroll=scroll.getScrollY();
+        if(retainedScroll<0)retainedScroll=scroll.getScrollY();
         a.hideKeyboard();
         root.setVisibility(View.GONE);
         input.clearFocus();
     }
     void reset(){
         stopShell(false);
-        started=false;
+        started=false;retainedScroll=-1;
         input.setText("");transcript.setText("");location.setText("");
         pending=cwd="";cursor=0;history.clear();staged.clear();
     }

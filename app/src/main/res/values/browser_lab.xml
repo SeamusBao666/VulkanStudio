@@ -2,7 +2,7 @@
     <string name="browser_desktop">Desktop site</string>
     <string name="browser_wait">Opening browser…</string>
     <string name="agent_local_scope">All local projects · Send to start</string>
-    <string name="agent_local_help">Each new task saves the starting project. Builds during the task use the draft. Send lets the built-in Agent list, open, edit and manage all Studio projects on this device as requested. The selected model processes relevant content. Hold Send to narrow access. With automatic approval, specifically named ordinary saves can be deleted on request.</string>
+    <string name="agent_local_help">Each new task saves the starting project. Builds during the task use the draft. Send lets the built-in Agent list, open, edit and manage all VicoFun projects on this device as requested. The selected model processes relevant content. Project and tag management covers all local projects. The Agent checks its target after a switch. With automatic approval, specifically named ordinary saves can be deleted on request.</string>
     <string name="agent_web_help">The Agent can search public information with Exa and read supplied links and results. Automatic approval covers task browsing. Unshared private tabs need your consent.</string>
     <string name="browser_review">Built-in web · %1$s</string>
     <string name="browser_demo">Offline demo page</string>

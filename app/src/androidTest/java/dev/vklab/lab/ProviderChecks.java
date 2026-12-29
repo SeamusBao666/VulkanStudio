@@ -82,7 +82,8 @@ final class ProviderChecks implements AgentProvider {
         var answer=new JSONObject(action);
         var vendor=reply.simulateDeepSeek()?ApiVendor.DEEPSEEK:ApiVendor.OPENAI;
         String atom=answer.getString("action"),route=menu.route(atom);
-        if(route!=null&&!route.equals(atom))answer.put("action",route).put("op",atom);
+        // The fixture emits the final answer as assistant text, never as a workspace operation.
+        if(!"done".equals(atom)&&route!=null&&!route.equals(atom))answer.put("action",route).put("op",atom);
         String data=ProviderContract.wire(vendor,answer.toString(),true);
         new ApiReply(vendor,events).forward(new ByteArrayInputStream(data.getBytes(UTF_8)),
             "text/event-stream",()->{if(closed)throw new IOException("Cancelled");},event);

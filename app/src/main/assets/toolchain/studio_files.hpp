@@ -1,12 +1,12 @@
 #pragma once
-// Studio C++17 runtime files. Available inside all entry points and callbacks.
+// VicoFun C++17 runtime files. Available inside all entry points and callbacks.
 // input/ contains manually authorized raw copies, including the selected folder name.
 // output/ is new and retained per run. temp/ and read-only picked/ last one run.
 // AI-initiated runs have empty input/ and cannot launch document pickers.
 // No content:// URIs or absolute Android paths. Only the user can export or share.
 // Use std::filesystem::directory_iterator, create_directories, file_size, ifstream,
 // ofstream or fopen(path.c_str(), "rb"). Large data: stream, check close, then report.
-// These paths work in code linked by Studio, not in system or prebuilt shared libraries.
+// These paths work in code linked by VicoFun, not in system or prebuilt shared libraries.
 // For an SDK use file callbacks or pass an open fd. Close files before returning.
 #include <cerrno>
 #include <filesystem>
@@ -52,7 +52,7 @@ inline int open_fd(const path& file, int flags = O_RDONLY) {
 
 // Small files. Errors throw. These helpers preserve bytes, including embedded zeros.
 template<class Buffer> inline Buffer read(const path& file, size_t limit) {
-    if (!is_file_path(file)) throw std::invalid_argument("Expected a Studio file");
+    if (!is_file_path(file)) throw std::invalid_argument("Expected a VicoFun file");
     std::ifstream in;
     in.exceptions(std::ios::badbit | std::ios::failbit);
     in.open(file, std::ios::binary | std::ios::ate);
@@ -71,7 +71,7 @@ inline auto read_text(const path& file, size_t limit = 64u << 20) {
 }
 // Creates parents. Replaces the named file in this run, never a selected original.
 inline void write_bytes(const path& file, const void* data, size_t size) {
-    if (!is_file_path(file)) throw std::invalid_argument("Expected a Studio file");
+    if (!is_file_path(file)) throw std::invalid_argument("Expected a VicoFun file");
     if ((size && !data) || size > INT64_MAX) throw std::invalid_argument("Invalid buffer");
     std::filesystem::create_directories(file.parent_path());
     std::ofstream out;

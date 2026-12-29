@@ -34,6 +34,7 @@ final class DeviceExecutor implements AutoCloseable {
     String publicStart(){return backend.publicStart();}
     boolean active(){return !revoked&&backend.alive();}
     synchronized void invalidate(){pixels=null;frame=null;shared=false;}
+    synchronized boolean hasSharedFrame(){return shared&&active();}
     @Override public synchronized void close(){revoked=true;invalidate();if(!detached)backend.close();}
 
     private static int pixel(int value,int size){
@@ -77,7 +78,7 @@ final class DeviceExecutor implements AutoCloseable {
             if(web&&action instanceof Tap t&&t.ref()>0)details=(t.secondary()?"长按":"点击")+"控件 #"+t.ref();
             if(web&&action instanceof Text t&&t.ref()>0)details="聚焦并填写控件 #"+t.ref()+"「"+t.value()+"」";
             return (web?"在刚查看的网页上":"在刚查看的私有屏上")+details+"？"+(!web&&(action instanceof Tap||action instanceof Swipe)?
-                "\n未聚焦的 Studio 导出程序会先在 (60,72) 按下再取消，按下可能触发动作。":"");
+                "\n未聚焦的 VicoFun 导出程序会先在 (60,72) 按下再取消，按下可能触发动作。":"");
         }catch(Exception invalid){throw new IOException("设备操作参数无效");}
     }
 

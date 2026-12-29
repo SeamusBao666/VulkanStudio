@@ -110,23 +110,51 @@ final class SharedChecks {
         after.files.put(path,"new file");
         check(EditGuard.differences(before,after).equals(java.util.Set.of(path)),"edit isolation");
     }
+    private static void taskRequests(){
+        for(String text:java.util.List.of("请勿删除存档 Foo。","请告诉我怎样删除存档 Foo。","在说明里写上删除存档 Foo。",
+                "删除存档 FooBar","打开 Foo，再删除存档 Bar","Do not delete project Foo.")){
+            check(!new TaskRequest(text).namedRemoval("delete_saved","Foo"),"wrong removal: "+text);
+        }
+        var request=new TaskRequest("新建工程，导入 earcut，核对后移除源码库 earcut，保存，最后删除存档「Foo Bar」。");
+        check(request.namedRemoval("library_remove","earcut")&&request.namedRemoval("delete_saved","Foo Bar")&&
+            !request.namedRemoval("delete_saved","Foo")&&request.save(),"exact library and project requests");
+        request.replace("把工程 FooBar 改名为 MyDemo。");
+        check(request.rename("FooBar","MyDemo",false)&&!request.rename("Foo","MyDemo",false)&&
+            !request.rename("FooBar","Demo",false),"rename must bind both names");
+        check(new TaskRequest("请将当前工程重命名为「Demo」。").rename("Foo","Demo",true)&&
+            new TaskRequest("Please rename project Foo to Demo.").rename("Foo","Demo",false),"explicit rename");
+        for(String text:java.util.List.of("查看清除浏览器数据的按钮在哪里","请勿清除浏览器数据。","What does clear browser data mean?"))
+            check(!new TaskRequest(text).browser("browser_window","clear",0,0),"unrequested site data loss: "+text);
+        request.replace("打开内置浏览器，关闭全部标签，再清除浏览器数据，最后关闭浏览器");
+        check(request.browser("browser_tabs","close_all",0,0)&&request.browser("browser_window","clear",0,0)&&
+            request.browser("browser_window","close",0,0),"explicit browser cleanup");
+        for(String text:java.util.List.of("请勿读取当前网页。","不要查看当前网页。","请不要把当前网页发给模型。","Do not read the current tab."))
+            check(!BrowserIntent.current(text)&&BrowserIntent.declinesCurrent(text),"unrequested tab sharing: "+text);
+        check(BrowserIntent.current("请看看当前网页")&&BrowserIntent.current("继续滚动这个页面")&&
+            BrowserIntent.current("Read this web page"),"requested tab sharing");
+        String marks="browser_bookmarks";
+        request.replace("浏览器打开 example.org，加入书签，查看书签并新建标签打开，开启声音再静音");
+        check(request.browser(marks,"add",0,0)&&request.browser(marks,"list",0,7)&&
+            request.browser(marks,"open",7,7)&&!request.browser(marks,"open",8,7),"continue only with the new bookmark");
+        request.replace("打开书签 #10");
+        check(request.browser(marks,"open",10,0)&&!request.browser(marks,"open",1,0)&&
+            !request.browser(marks,"list",0,0),"open only the specified bookmark");
+        request.replace("删除书签 #13");
+        check(request.browser(marks,"remove",13,0)&&!request.browser(marks,"list",0,0),"removal does not share the list");
+        check(!new TaskRequest("编写一个书签管理工具").browser(marks,"list",0,0)&&
+            !new TaskRequest("查看书签").browser(marks,"add",0,0)&&
+            !new TaskRequest("请加入书签").browser(marks,"list",0,0),"bookmark scope by action");
+        check(!new TaskRequest("这个工程可以保存吗？").save()&&new TaskRequest("新建并保存工程，不要删除存档 A").save(),
+            "save question and explicit save");
+        request.replace("");
+        check(!request.rename("Foo","Demo",true),"no carry-over after a workspace switch");
+    }
     static void run()throws Exception{
+        taskRequests();
         versions();
         window();
         providerStream();
         counters();
-        var defaults=new TaskBudget(new AgentLimits(Map.of()));
-        var selected=new TaskBudget(new AgentLimits(Map.of("REPEATS",4)));
-        var read=obj("action","read","path",Project.ENTRY);
-        var page=obj("text","response");
-        var log=obj("action","log");
-        for(int i=0;i<130;i++){
-            check(defaults.externalResult("read",read,page,false)==null,"implicit loop limit");
-            check(selected.externalResult("log",log,obj("log","still running"),true)==null,"poll counted as repetition");
-        }
-        for(int i=1;i<=4;i++)check((selected.externalResult("read",read,page,false)==null)==(i<4),"chosen repeat boundary");
-        selected.changed();
-        check(selected.externalResult("read",read,page,false)==null,"revision reset");
         String path=Project.ENTRY,source="int main(){return 0;}\n";
         var files=obj(path,source);
         Project.applyEdits(files,new JSONArray().put(obj("path",path,"old","return 0","new","return 7")));
@@ -141,73 +169,20 @@ final class SharedChecks {
         }
     }
     private static void counters()throws Exception{
-        var data=obj("text","sample");
-        var defaults=new TaskBudget(new AgentLimits(Map.of()));
-        for(var option:AgentLimits.Option.values()){
-            check(defaults.limits.get(option)==0,"implicit budget "+option);
-            check(option.offered()==(option==AgentLimits.Option.RUNS||option==AgentLimits.Option.MINUTES),"obsolete budget "+option);
+        var usage=new TaskUsage();
+        for(int i=0;i<200;i++){
+            usage.request(500000,true);
+            usage.step();
+            usage.startedRun();
         }
-        check(new AgentLimits(Map.of("CHARS",7)).get(AgentLimits.Option.CHARS)==7,"non-menu legacy budget");
-        check(!defaults.timedOut(Long.MAX_VALUE),"hidden time limit");
-        defaults.chargeInput(48001);
-        defaults.chargeInput(500000);
-        check(defaults.agentState().getLong("charsUsed")==548001,"long text accounting");
-        var saved=new AgentLimits(Map.of("MINUTES",20,"RUNS",8,"REPEATS",4,"ERRORS",4,"IMAGES",24,"CHARS",20));
-        var bounded=new TaskBudget(saved);
-        bounded.chargeInput(200000);
-        try{bounded.chargeInput(1);throw new AssertionError("saved input limit");}
-        catch(java.io.IOException expected){}
-        check(bounded.agentState().getLong("charsUsed")==200000,"denied text charged");
-        check(!bounded.timedOut(1199999)&&bounded.timedOut(1200000),"saved duration");
-        check(!new TaskBudget(new AgentLimits(Map.of("MINUTES",0))).timedOut(Long.MAX_VALUE),"unlimited duration");
-        for(int i=0;i<6;i++){
-            check(bounded.externalResult("state",obj("action","state"),data,true)==null,"compile status polling");
-            check(bounded.externalResult("log",obj("action","log"),data,true)==null,"compile log polling");
-        }
-        for(int i=0;i<8;i++){
-            check(bounded.canRun(),"early run limit");
-            bounded.startedRun();
-        }
-        check(!bounded.canRun()&&bounded.runsRemaining()==0,"saved runs");
-        check(bounded.limits.get(AgentLimits.Option.CHARS)==20&&bounded.limits.get(AgentLimits.Option.IMAGES)==24,
-            "saved provider limits");
-        for(int i=0;i<24;i++)check(bounded.beginImage(),"early image limit");
-        check(!bounded.beginImage()&&bounded.agentState().optInt("imagesUsed")==24
-            &&bounded.agentState().optInt("imageLimit")==24&&!bounded.state().has("imageLimit"),"image budget boundary");
-        var fresh=new TaskBudget(saved);
-        check(fresh.agentState().optInt("imagesUsed")==0&&fresh.beginImage(),"per-task images");
-        for(int i=0;i<60;i++)check(defaults.beginImage(),"unlimited images");
-        check(AgentLimits.Option.IMAGES.value(AgentLimits.Option.IMAGES.index(48))==48,"long task option");
-        var legacy=Map.of("CHARS",16,"IMAGES",6,"RUNS",5,"MINUTES",15,"CLAUDE.CHARS",0,
-            "OPENAI.CHARS",32,"GEMINI.IMAGES",12);
-        var chat=new AgentLimits(legacy,AgentLimits.manufacturer(null));
-        var api=new AgentLimits(legacy,AgentLimits.manufacturer(ApiVendor.OPENAI));
-        var gemini=new AgentLimits(legacy,AgentLimits.manufacturer(ApiVendor.GEMINI));
-        check(chat.get(AgentLimits.Option.CHARS)==32&&api.get(AgentLimits.Option.CHARS)==32
-            &&new AgentLimits(legacy,AgentLimits.manufacturer(ApiVendor.CLAUDE)).get(AgentLimits.Option.CHARS)==0
-            &&gemini.get(AgentLimits.Option.CHARS)==16&&gemini.get(AgentLimits.Option.IMAGES)==12
-            &&api.get(AgentLimits.Option.IMAGES)==6&&chat.get(AgentLimits.Option.RUNS)==5
-            &&gemini.get(AgentLimits.Option.MINUTES)==15,"limits migration or channel leak");
-        var ten=new TaskBudget(new AgentLimits(Map.of("STEPS",10,"RUNS",10)));
-        for(int i=0;i<10;i++){
-            check(ten.beginStep()==null&&ten.canRun(),"configured limit");
-            ten.startedRun();
-        }
-        check(ten.beginStep()!=null&&!ten.canRun()&&ten.state().optInt("runsUsed")==10,"configured ceiling");
-        var cmd=obj("action","read","path","main.cpp");
-        for(int i=0;i<130;i++){
-            check(defaults.beginStep()==null&&defaults.canRun()&&defaults.failed()==null,"hidden limit");
-            defaults.startedRun();
-            check(defaults.externalResult("read",cmd,data,false)==null,"unlimited repeated query");
-        }
-        check(defaults.runsRemaining()==null&&defaults.steps()==130,"unlimited count");
-        var other=new TaskBudget(saved);
-        check(other.runsRemaining()==8&&other.failed()==null&&other.failed()==null,"caller isolation");
-        check(other.externalResult("read",cmd,data,false)==null&&other.failed()==null,"success resets errors");
-        check(other.externalResult("read",cmd,data,false)==null&&other.externalResult("read",cmd,data,false)==null
-            &&other.externalResult("read",cmd,data,false)!=null,"repeat guard");
-        other.changed();
-        check(other.externalResult("read",cmd,data,false)==null,"changed file");
-        check(other.failed()==null&&other.failed()==null&&other.failed()==null&&other.failed()!=null,"error guard");
+        var summary=usage.agentState();
+        check(usage.steps()==400&&summary.getInt("runsUsed")==200,"long task counters");
+        check(summary.getLong("charsUsed")==100000000L&&summary.getInt("imagesUsed")==200,"model usage");
+        check(summary.length()==4&&usage.state().length()==2,"usage only, no task ceilings");
+        check(new TaskUsage().steps()==0,"caller isolation");
+        try{
+            StudioActions.parse(obj("action","task_limit","target","runs","value",3).toString());
+            throw new AssertionError("obsolete task setting accepted");
+        }catch(IOException expected){}
     }
 }

@@ -179,13 +179,13 @@ public final class AiRequestService extends Service {
 
     private Notification notification(){
         NotificationManager manager=getSystemService(NotificationManager.class);
-        manager.createNotificationChannel(new NotificationChannel(CHANNEL,"AI 请求",NotificationManager.IMPORTANCE_LOW));
+        manager.createNotificationChannel(new NotificationChannel(CHANNEL,getString(R.string.ai_notification_channel),NotificationManager.IMPORTANCE_LOW));
         PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,StudioActivity.class).setAction(OPEN),
             PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
         var progress=status();
         return new Notification.Builder(this,CHANNEL)
-            .setSmallIcon(R.drawable.ic_ai_request).setContentTitle(progress==null?"Vulkan Studio":progress.title())
-            .setOnlyAlertOnce(true).setContentText(progress==null?"点按查看进度或取消":progress.detail()).setContentIntent(open).setOngoing(true)
+            .setSmallIcon(R.drawable.ic_ai_request).setContentTitle(progress==null?getString(R.string.app_name):progress.title())
+            .setOnlyAlertOnce(true).setContentText(progress==null?getString(R.string.ai_notification_progress):progress.detail()).setContentIntent(open).setOngoing(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE).build();
     }
