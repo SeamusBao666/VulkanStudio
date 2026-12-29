@@ -934,12 +934,14 @@ class JVMTests(unittest.TestCase):
         self.assertEqual(size,actions+5)
         self.assertGreater(byte_count, 0)
 
-    @unittest.skipUnless(os.environ.get("STUDIO_CONTROL_LAB") == "1", "Requires a -PcontrolLab build")
+    @unittest.skipUnless(os.environ.get("STUDIO_CONTROL_LAB") == "1", "Requires -PcontrolLab assembleDebug and assembleDebugAndroidTest")
     def test_control_lab(self):
         root = TOOLS.parent
         sdk = Path(os.environ["ANDROID_HOME"]) / "platforms/android-36/android.jar"
         with tempfile.TemporaryDirectory() as out:
-            cp = os.pathsep.join((out, self.cp, str(sdk)))
+            # Retired transport fixtures only exist in the instrumentation APK.
+            fixtures = root/"app/build/intermediates/javac/debugAndroidTest/compileDebugAndroidTestJavaWithJavac/classes"
+            cp = os.pathsep.join((out, self.cp, str(fixtures), str(sdk)))
             subprocess.run([str(self.java/"javac"), "-encoding", "UTF-8", "-classpath", cp,
                             "-d", out, str(TOOLS/"ControlLabChecks.java")], check=True, timeout=40)
             subprocess.run([str(self.java/"java"), "-cp", cp, "dev.vklab.lab.ControlLabChecks"], check=True, timeout=30)

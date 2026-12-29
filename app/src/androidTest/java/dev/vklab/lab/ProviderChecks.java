@@ -36,8 +36,7 @@ final class ProviderChecks implements AgentProvider {
     public void stream(Selection choice,String body,Consumer<String> event,Admission admission)throws Exception{
         var request=new JSONObject(body);
         var messages=request.getJSONArray("messages");
-        var expected=BuildConfig.CONTROL_LAB?StudioActionSchema.labTools(reply.browserOnly(),!reply.deviceTools(),reply.deviceTools(),null):
-            StudioActionSchema.builtIn(reply.deviceTools());
+        var expected=StudioActionSchema.agentTools(reply.browserOnly(),!reply.deviceTools(),reply.deviceTools(),null);
         var menu=new ToolMenu(expected);
         var advertised=new java.util.TreeSet<String>();
         var tools=request.getJSONArray("tools");
@@ -55,7 +54,7 @@ final class ProviderChecks implements AgentProvider {
             }
         }
         check(advertised.size()==menu.definitions.size()&&advertised.stream().allMatch(menu::advertised),"schema coverage");
-        if(BuildConfig.CONTROL_LAB&&advertised.contains("browser")&&
+        if(advertised.contains("browser")&&
                 messages.length()<=3&&messages.getJSONObject(0).optString("role").equals("system")){
             String guide=messages.getJSONObject(0).optString("content");
             check(advertised.containsAll(java.util.Set.of("web_search","web_fetch"))&&

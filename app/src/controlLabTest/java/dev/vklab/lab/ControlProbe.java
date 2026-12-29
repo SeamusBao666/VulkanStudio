@@ -17,16 +17,19 @@ public final class ControlProbe extends Instrumentation {
         int code=Activity.RESULT_OK;
         try{
             var ctx=getTargetContext();
-            check(BuildConfig.CONTROL_LAB&&ctx.getPackageName().equals("dev.vklab.lab.atomtrial18")&&
+            out.putString("variant",BuildConfig.CONTROL_LAB?"review":"standard");
+            check(ctx.getPackageName().equals("dev.vklab.lab.atomtrial18")&&
                 Build.MODEL.startsWith("sdk_gphone")&&Build.VERSION.SDK_INT==36&&Build.SUPPORTED_ABIS[0].equals("x86_64"),"scope");
-            check(List.of("settings","sdk","rename","round","managed","switch","manual","full","custom","bad","entry","core","projects","import","pending","local","search","flow","git","browser","deny","files","remove","source","budget").contains(mode),"unknown probe");
+            check(List.of("shell","terminal","settings","sdk","rename","round","managed","switch","manual","full","custom","bad","entry","core","projects","import","pending","local","search","flow","git","browser","deny","files","remove","source","budget").contains(mode),"unknown probe");
             if(mode.equals("entry"))BrowserLaunchChecks.run(this,out);
             else if(mode.equals("core")){BrowserChecks.run(ctx,out);out.remove("demoPng");}
             else{
                 a=(StudioActivity)startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                 try{
                     waitForIdleSync();
-                    if(mode.equals("round"))roundTrip();
+                    if(mode.equals("shell"))personalTerminal();
+                    else if(mode.equals("terminal"))TerminalToolChecks.run(this,a,out);
+                    else if(mode.equals("round"))roundTrip();
                     else if(mode.equals("rename"))renameProjects();
                     else if(mode.equals("sdk"))libraries();
                     else if(mode.equals("settings"))settings();
@@ -59,6 +62,38 @@ public final class ControlProbe extends Instrumentation {
         var found=new ArrayList<android.view.View>();
         root.findViewsWithText(found,text,android.view.View.FIND_VIEWS_WITH_TEXT);
         return found;
+    }
+    // Exercise the real foreground button and PTY. Never accept commands from the caller.
+    void personalTerminal()throws Exception{
+        var studio=ui(()->(StudioUi)get(a,"ui"));
+        var cli=studio.commands;
+        var transcript=(android.widget.TextView)get(cli,"transcript");
+        var modeButton=(android.view.View)get(cli,"mode");
+        for(int i=0;i<80&&!ui(a::hasWindowFocus);i++)Thread.sleep(100);
+        ui(()->{
+            a.codePage();
+            var open=StudioUi.class.getDeclaredMethod("selectConsole",boolean.class);
+            open.setAccessible(true);open.invoke(studio,true);
+            return null;
+        });
+        waitForIdleSync();
+        ui(()->{
+            check(modeButton.isShown()&&!studio.taskTerminal()&&!a.operator.active(),"personal terminal");
+            check(modeButton.performClick()&&get(cli,"shell")!=null,"sh launch");
+            cli.input.setText("printf 'PTY_%d\\n' $((6*7))");
+            cli.submit.performClick();
+            return null;
+        });
+        for(int i=0;i<100&&!ui(()->transcript.getText().toString().contains("PTY_42"));i++)Thread.sleep(100);
+        ui(()->{
+            check(transcript.getText().toString().contains("PTY_42"),"PTY readback");
+            var visible=a.controls.perform(obj("action","ui_list"),new Object(),true);
+            check(visible.optBoolean("userRequired")&&!visible.toString().contains("PTY_42"),"private shell UI");
+            studio.setConsolePage(false);
+            check(get(cli,"shell")==null,"closed on leaving terminal");
+            return null;
+        });
+        out.putString("terminal","PTY_42, protected from ui_list, closed on leaving");
     }
     void settings()throws Exception{
         for(String type:List.of("DeviceSetup","LocalAdb","AdbClient")){

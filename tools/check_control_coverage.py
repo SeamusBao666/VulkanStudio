@@ -16,17 +16,23 @@ WIDGET = re.compile(
 
 
 def inventory():
-    for source in ("main", "direct", "controlLab", "noControlLab", "play"):
-        for file in sorted((SOURCE / source / "java").rglob("*")):
-            if source == "direct" and file.stem in {"AdbClient", "LocalAdb", "DeviceSetup"}:
-                continue  # excluded by app/build.gradle
-            if file.suffix not in {".java", ".kt"}:
+    for file in sorted((SOURCE / "main" / "java").rglob("*"), key=lambda item: item.as_posix()):
+        if file.suffix not in {".java", ".kt"}:
+            continue
+        text = file.read_text("utf-8")
+        # DeviceAccess retains the legacy synthetic transport tests only. No
+        # Studio feature or active tool may be gated by the Review package.
+        active = text
+        if file.stem == "DeviceAccess":
+            active = text.replace(
+                "if(!BuildConfig.CONTROL_LAB){confirm(recipient,run,null,connection);return;}", "", 1)
+        if re.search(r"\bCONTROL_LAB\b", active):
+            raise SystemExit(f"Review-only feature gate in {file}")
+        for index, line in enumerate(text.splitlines(), 1):
+            if line.lstrip().startswith(("//", "*", "/*")):
                 continue
-            for index, line in enumerate(file.read_text("utf-8").splitlines(), 1):
-                if line.lstrip().startswith(("//", "*", "/*")):
-                    continue
-                for match in WIDGET.finditer(line):
-                    yield file, index, match[1], line.strip()
+            for match in WIDGET.finditer(line):
+                yield file, index, match[1], line.strip()
 
 
 def report():

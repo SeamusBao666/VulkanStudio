@@ -50,7 +50,7 @@ public final class TaskActionChecks {
             pending.json(command);
         };
         try(var task=new TaskActions(new Handler(),dispatch,(details,png)->true,active::get,List.of("one","two"))){
-            task.lab(false,false);
+            task.configureBrowser(false,false);
             check(task.menu().group("device")&&!task.menu().group("browser"));
             check(task.call("device",obj("op","device_view","target","other").toString()).error());
             String args=obj("op","device_view","target","two").toString();
@@ -61,7 +61,7 @@ public final class TaskActionChecks {
             check(task.menu().describe("device_view").has("error")&&calls.get()==1);
         }
         try(var task=new TaskActions(new Handler(),dispatch,(details,png)->true,active::get)){
-            task.lab(false,true);
+            task.configureBrowser(false,true);
             String view=obj("op","browser_view").toString();
             check(task.menu().group("browser")&&task.call("browser",view).error());
             active.set(true);

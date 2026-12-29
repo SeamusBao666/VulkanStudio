@@ -38,7 +38,7 @@ final class StudioOperator {
     void manualEdit(String path){if(!preserveEditor())preview().manual(List.of(path));}
     record Grant(boolean library,boolean manual){}
     static Grant sendGrant(Approval approval,boolean review){
-        return BuildConfig.CONTROL_LAB&&!review?new Grant(true,approval==Approval.MANUAL):null;
+        return !review?new Grant(true,approval==Approval.MANUAL):null;
     }
     record Snapshot(Project project,String tab,String input,int fps){}
     StudioOperator(StudioActivity a,StudioUi ui,Assistant assistant,DeviceRunner runner){
@@ -128,7 +128,7 @@ final class StudioOperator {
         if(current!=null)current.actions.git.clear();
         // A workspace command is still the same user message. Keep its public
         // URLs and search budget, but release all project-bound capabilities.
-        boolean global=BuildConfig.CONTROL_LAB&&chatting()&&current.grant.library();
+        boolean global=chatting()&&current.grant.library();
         if(global&&!current.applying&&current.modelTask.device==null)current.cancelForReload();
         if(global&&current.applying)a.libraries.cancel();else revokeWeb();
         if(global&&browser.open()){
@@ -267,7 +267,6 @@ final class StudioOperator {
         // authorization below. Long press still allows a narrower one-off scope.
         var direct=sendGrant(approval,review);
         if(direct!=null)start.accept(direct);
-        else if(codex.direct(scope,review))start.accept(new Grant(false,false));
         else panel.authorize(false,prompt,approval,scope,start);
     }
     void requestExternal(){
@@ -413,9 +412,8 @@ final class StudioOperator {
         }
         Usage.Totals totals(){return usage.totals();}
         void save(String prompt,String answer,JSONArray dialogue,boolean interrupted,JSONArray changes,String stats){
-            String target=BuildConfig.CONTROL_LAB||scope.equals(origin)?conversation:history.begin(scope);
-            if(!conversation.isEmpty()&&!target.isEmpty())AiRequestService.DISK.execute(()->{
-                try{history.append(target,prompt,answer,dialogue,interrupted,stats,changes);}
+            if(!conversation.isEmpty())AiRequestService.DISK.execute(()->{
+                try{history.append(conversation,prompt,answer,dialogue,interrupted,stats,changes);}
                 catch(Exception e){main.post(()->{if(!a.isDestroyed())a.hint("任务已完成，未能保存历史");});}
             });
         }
@@ -434,7 +432,7 @@ final class StudioOperator {
         private int createdBookmark;
         private boolean inheritedSource,createdProject;
         private boolean automatic(){
-            return BuildConfig.CONTROL_LAB&&host!=null&&!grant.manual()&&sent==revision&&a.foreground();
+            return host!=null&&!grant.manual()&&sent==revision&&a.foreground();
         }
         private boolean requestedBuild(String op){
             if(!automatic()||!request.build(op)||!a.unchanged(expected)||inheritedSource)return false;
@@ -502,7 +500,9 @@ final class StudioOperator {
         JSONObject lastCommand;
         Session(String prompt,Grant grant,ProviderTask modelTask){
             this.prompt=prompt;request=new TaskRequest(prompt);this.grant=grant;this.modelTask=modelTask;
-            web=modelTask==null?null:new WebResearch(a,prompt,BuildConfig.CONTROL_LAB);
+            // Public research is scoped by the user's task, including in manual mode.
+            // Enforce the local-data filter in both modes. Sending media stays separate.
+            web=modelTask==null?null:new WebResearch(a,prompt,true);
             withSkills=modelTask==null?!a.skills.names(ProjectSkills.Use.EXTERNAL).isEmpty():
                 !a.skills.names(ProjectSkills.Use.ATTACH).isEmpty()||!a.skills.names(ProjectSkills.Use.AUTO).isEmpty();
             limits=modelTask!=null?modelTask.limits:new AgentLimits(a);
@@ -611,7 +611,7 @@ final class StudioOperator {
                     if(host!=null&&host.sawPage)browser.pages.remember(pageReceiver());
                     modelTask.page=null;
                 }
-                if(BuildConfig.CONTROL_LAB&&ok&&worker==null&&modelTask.device!=null&&devices.release(modelTask.device))
+                if(ok&&worker==null&&modelTask.device!=null&&devices.release(modelTask.device))
                     modelTask.device=null;
                 assistant.codex.recordUsage(modelTask.stats());
                 modelTask.close();
@@ -664,13 +664,13 @@ final class StudioOperator {
                 this.agent=agent;
                 // A site name is an address hint, not a tool restriction. Only the offline
                 // exercise gets a browser-only menu. Text models can still search and fetch.
-                pageHint=BuildConfig.CONTROL_LAB&&agent.device==null&&browser.pages.requested(prompt);
+                pageHint=agent.device==null&&browser.pages.requested(prompt);
                 pageTask=pageHint&&browser.pages.demo(prompt);
                 suggestedPage=pageHint?browser.pages.suggested(prompt):"";
                 taskActions=new TaskActions(main,(command,pending)->
                     advance(()->dispatch(command,pending,null)),this::preview,
                     ()->vision&&agent.hasSurface(),
-                    BuildConfig.CONTROL_LAB&&agent.device!=null?agent.device.slots():null);
+                    agent.device!=null?agent.device.slots():null);
             }
             void start(List<AiImage> images){
                 selectedImagesAllowed=!images.isEmpty();
@@ -691,10 +691,10 @@ final class StudioOperator {
                         selected=model;
                         vision=model.vision();
                         agent.prepare(packet);
-                        boolean pages=BuildConfig.CONTROL_LAB&&vision&&agent.device==null;
+                        boolean pages=vision&&agent.device==null;
                         boolean ready=pages&&(!grant.manual()&&foreground(()->browser.pages.continuing(pageReceiver()))||
                             browser.pages.currentRequest(prompt));
-                        if(BuildConfig.CONTROL_LAB)taskActions.lab(pageTask,pages,()->(ready||selectedLocalTab)&&agent.device==null);
+                        taskActions.configureBrowser(pageTask,pages,()->(ready||selectedLocalTab)&&agent.device==null);
                         if(ready)packet.put("browserReady",true);
                         String guide=pageTask?StudioActions.BROWSER_GUIDE:StudioActions.TOOL_GUIDE+
                             "\n"+StudioActions.TERMINAL_GUIDE+(pages?"\n所有 browser_* 均为 browser 的 op，例如 browser(op=browser_open,url=网址)。\n"+StudioActions.BROWSER_GUIDE:"");
@@ -973,7 +973,7 @@ final class StudioOperator {
                     throw new IOException("本轮保留草稿。编译和运行直接使用当前内容，无需保存。只有用户明确要求保存时才写入存档。");
                 if(op.equals("task_limit")&&!request.limit(c.getString("target"),c.getInt("value")))
                     throw new IOException("仅按用户明确给出的次数或时长调整下次任务预算");
-                if(StudioActionSchema.lab(op)&&(!BuildConfig.CONTROL_LAB||host==null))throw new IOException("仅限内置 Agent");
+                if(StudioActionSchema.browsing(op)&&host==null)throw new IOException("仅限内置 Agent");
                 pagePlan=null;viewOnly=false;
                 if(host!=null&&host.webReturned)throw new IOException("网页已由用户操作，请先重新查看");
                 if(StudioActionSchema.browsing(op)){
@@ -1039,11 +1039,11 @@ final class StudioOperator {
                     throw new IOException("仅限公开词，请先去除本地标识、路径和凭据。");
                 if(StudioActionSchema.device(op)&&(host==null||!host.vision||sent!=revision||!modelTask.surfaceValid()))
                     throw new IOException(modelTask!=null&&modelTask.page!=null?"网页已变化，请重新查看":"本次任务未授权设备操作");
-                String warning=BuildConfig.CONTROL_LAB&&StudioActionSchema.device(op)?
+                String warning=StudioActionSchema.device(op)?
                     modelTask.surface().warningForTask(c):actions.confirmation(c);
                 boolean source=!StudioActionSchema.device(op)&&actions.git.needsReview(a,expected,op);
                 if((untrusted()||source)&&warning==null)warning=a.controls.webWarning(c);
-                boolean removing=BuildConfig.CONTROL_LAB&&host!=null&&Set.of("delete_saved","library_remove","rename_project").contains(op);
+                boolean removing=host!=null&&Set.of("delete_saved","library_remove","rename_project").contains(op);
                 boolean destructive=toolbar(c,"clear","close")||
                     op.equals("browser_tabs")&&(c.optString("target").equals("close_all")||
                         c.optString("target").equals("close")&&browser.pages.localTab(c.optInt("tab")));
@@ -1069,7 +1069,7 @@ final class StudioOperator {
         // ToolMenu maps browser gestures to device_* before dispatch. Mixed tasks also mark
         // every page untrusted. Keep that taint for project actions and other disclosures.
         private boolean coveredByPageGrant(String op){
-            if(!BuildConfig.CONTROL_LAB||grant.manual()||host==null||!host.vision||
+            if(grant.manual()||host==null||!host.vision||
                sent!=revision||browser.pages.paused())return false;
             if(op.equals("browser_open")||op.equals("browser_navigate")||op.equals("browser_reload"))
                 return pagePlan==null||(modelTask.page==null?!browser.open():browser.owns(pagePlan.backend()));
@@ -1165,7 +1165,7 @@ final class StudioOperator {
                         else a.currentFrame(frame->advance(()->sendFrame(frame,"最近的视口画面")));
                     }
                     case "recall" -> {
-                        if(modelTask==null||!modelTask.scope.equals(modelTask.origin)&&!(BuildConfig.CONTROL_LAB&&grant.library()))
+                        if(modelTask==null||!modelTask.scope.equals(modelTask.origin)&&!grant.library())
                             throw new IOException("当前工程没有可查的本轮历史");
                         deliver(op,AiHistory.context(modelTask.rows,c.optInt("offset"),c.optString("text"),StudioActions.CHUNK),null);
                     }
@@ -1423,7 +1423,7 @@ final class StudioOperator {
                 }catch(Exception|LinkageError failure){
                     main.post(()->{
                         if(current!=this||reply!=ticket||closedWhileRunning(task,op))return;
-                        String reason=BuildConfig.CONTROL_LAB&&failure instanceof DeviceControlBackend.Refusal r?
+                        String reason=failure instanceof DeviceControlBackend.Refusal r?
                             a.getString(r.reason):localPage?"网页未就绪或已变化，请核对页面后继续，勿重复输入。":
                                 "设备操作未能核实，已断开。请核对目标、聚焦和连接，勿重复输入。";
                         if(localPage&&browser.granted(task)){
@@ -1589,18 +1589,11 @@ final class StudioOperator {
             }
             if(!runner.active()){
                 JSONObject out=actions.output();
-                if(!BuildConfig.CONTROL_LAB&&sent==revision&&op.equals("play")&&"ok".equals(a.report().optString("status"))){
-                    finish("运行完成\n"+clip(out.optString("log"),1600),true);return;
-                }
                 deliver(op,out,null);return;
             }
             if(!runner.running()){later(()->waitForRun(c,0),120);return;}
-            if(BuildConfig.CONTROL_LAB&&op.equals("play")){
+            if(op.equals("play")){
                 deliver(op,obj("started",true,"execution",a.executionStatus(),"next","execution_status"),null);return;
-            }
-            if(sent==revision&&op.equals("play")){
-                String answer=clip(c.optString("message"),1500);
-                finish("程序已启动。"+answer,true,true,answer);return;
             }
             long now=SystemClock.elapsedRealtime();
             if(started==0){later(()->waitForRun(c,now),200);return;}

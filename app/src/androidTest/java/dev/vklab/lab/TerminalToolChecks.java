@@ -9,6 +9,11 @@ import static dev.vklab.lab.StudioAiChecks.check;
 
 /** Disposable project only. The synthetic provider sees native Koog tool receipts. No human input. */
 final class TerminalToolChecks {
+    private static <T> T ui(Instrumentation test,java.util.concurrent.Callable<T> action)throws Exception{
+        var call=new java.util.concurrent.FutureTask<>(action);
+        test.runOnMainSync(call);
+        return call.get();
+    }
     static void run(Instrumentation test,StudioActivity a,Bundle out)throws Exception{
         var commands=List.of(
             obj("action","tools"),obj("action","tools","name","terminal_grep"),
@@ -54,12 +59,12 @@ final class TerminalToolChecks {
             Map.of("main.cpp","int main(){return 42;}\n","src/a.cpp","int coded_value=835;",
                 "lines.hpp","b\na\na\nc\n","other.hpp","b\na\nz\n","notes.md","private fixture")).check();
         var script=new Script();
-        BrowserLaunchChecks.ui(test,()->{
+        ui(test,()->{
             a.loadDraft(p);
             ProviderChecks.begin(a,"查看当前工程的目录、文本和 Git 状态",new StudioOperator.Grant(false,true),script,null);
             return null;
         });
-        for(int i=0;i<600&&BrowserLaunchChecks.ui(test,a.operator::active);i++)Thread.sleep(100);
+        for(int i=0;i<600&&ui(test,a.operator::active);i++)Thread.sleep(100);
         check(!a.operator.active()&&script.done,"terminal tool #"+script.step);
         out.putString("atoms","PASS 2 discovery + 15 grouped simulated deepseek-flash calls through real Koog and Studio project tools");
         for(String raw:List.of("cat notes.md | wc","cat ../main.cpp | wc","cat main.cpp | sh","cat main.cpp | head; ls",

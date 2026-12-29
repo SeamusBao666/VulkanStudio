@@ -8,6 +8,11 @@ from collections import Counter
 from pathlib import Path
 from zipfile import ZipFile
 
+if __package__:
+    from .verify_editor import check_editor
+else:
+    from verify_editor import check_editor
+
 root = Path(__file__).resolve().parents[1]
 index = root / 'app/src/main/assets/examples.tsv'
 
@@ -81,6 +86,7 @@ def check(apk, results=None):
     with ZipFile(apk) as z:
         assert not z.testzip()
         files = z.namelist()
+        check_editor(z)
         assert not any(n.endswith(('.wasm','/studio.hpp','/libhello_preview.so','/libcourse.so'))
                        or n.startswith(('assets/api/', 'assets/compiler/', 'assets/legacy/')) for n in files)
         programs = {n.split('/')[2] for n in files if n.startswith('assets/ondevice/')}
@@ -114,16 +120,6 @@ def check(apk, results=None):
                 'LLVM.txt', 'libcxx.txt', 'libcxxabi.txt', 'compiler-rt.txt', 'shaderc-ndk.txt',
                 'OpenXR.txt', 'TinyGLTF.txt', 'SnakeYAML.txt', 'JGit.txt', 'libffi.txt', 'libxml2.txt',
                 'libiconv-COPYING.LIB.txt', 'libiconv-COPYING.txt', 'zlib.txt', 'zstd-LICENSE.txt'))
-            # Wireless ADB has been retired in all variants. Keep the desktop
-            # MCP connection and in-app browser separate from that transport.
-            assert not any(n.endswith(("/libconscrypt_jni.so", "/libspake2.so"))
-                           or n.startswith("assets/licenses/local-adb/") for n in files)
-            drivers = (b"Ldev/vklab/lab/AdbClient;", b"Ldev/vklab/lab/LocalAdb;",
-                       b"Ldev/vklab/lab/DeviceSetup;", b"Lio/github/muntashirakon/adb/")
-            for name in files:
-                if name.endswith(".dex"):
-                    code = z.read(name)
-                    assert not any(driver in code for driver in drivers), name
             for notice in notices:
                 assert z.read('assets/licenses/' + notice.name) == notice.read_bytes(), notice.name
             assert 'include/aaudio/AAudio.h' in sdk.namelist()

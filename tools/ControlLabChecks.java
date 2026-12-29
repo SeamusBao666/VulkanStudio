@@ -59,10 +59,10 @@ public final class ControlLabChecks {
         for(String name:List.of("settings","output_stat","library_list","select_range","apk_status"))
             check(StudioActionSchema.available(name,true),"remote action "+name);
         verifyMenu("normal",StudioActionSchema.builtIn(),19);
-        verifyMenu("pages",StudioActionSchema.labTools(false,true,false,null),20);
-        verifyMenu("focused",StudioActionSchema.labTools(true,true,false,null),12);
-        verifyMenu("adb",StudioActionSchema.labTools(false,false,true,List.of("one","two")),20);
-        var pages=new ToolMenu(StudioActionSchema.labTools(false,true,false,null));
+        verifyMenu("pages",StudioActionSchema.agentTools(false,true,false,null),20);
+        verifyMenu("focused",StudioActionSchema.agentTools(true,true,false,null),12);
+        verifyMenu("adb",StudioActionSchema.agentTools(false,false,true,List.of("one","two")),20);
+        var pages=new ToolMenu(StudioActionSchema.agentTools(false,true,false,null));
         check(pages.group("browser")&&!pages.group("device"),"browser scope");
         var manifest=Protocol.obj("manifest","{}");
         check(StudioActionSchema.parse(manifest.toString(),"library_import").getString("manifest").equals("{}")
@@ -80,7 +80,7 @@ public final class ControlLabChecks {
             "network index respects vision");
         reject(()->pages.resolve("browser",Protocol.obj("op","device_view")));
         check(pages.describe("device_view").has("error"),"device discovery");
-        var adb=new ToolMenu(StudioActionSchema.labTools(false,false,true,List.of("one","two")));
+        var adb=new ToolMenu(StudioActionSchema.agentTools(false,false,true,List.of("one","two")));
         check(!adb.group("browser")&&adb.group("device"),"device scope");
         reject(()->adb.resolve("device",Protocol.obj("op","browser_open")));
         check(BuildConfig.CONTROL_LAB&&!BuildConfig.DEBUG&&!BuildConfig.PLAY,"variant");
@@ -97,17 +97,17 @@ public final class ControlLabChecks {
         reject(()->match("打开计算器",List.of(new App("a.x","计算器"),new App("b.y","计算器"))));
         System.out.println("PASS local task matching, ambiguity, URL isolation, deduplication");
 
-        var all=StudioActionSchema.labTools(false,true,false,null).stream().map(AgentDriver.Definition::name).toList();
-        var pageOnly=StudioActionSchema.labTools(true,true,false,null).stream().map(AgentDriver.Definition::name).toList();
-        var pageGuide=StudioActionSchema.guide(StudioActionSchema.labTools(true,true,false,null));
+        var all=StudioActionSchema.agentTools(false,true,false,null).stream().map(AgentDriver.Definition::name).toList();
+        var pageOnly=StudioActionSchema.agentTools(true,true,false,null).stream().map(AgentDriver.Definition::name).toList();
+        var pageGuide=StudioActionSchema.guide(StudioActionSchema.agentTools(true,true,false,null));
         check(pageGuide.contains("browser_open(")&&pageGuide.contains("browser_click(")&&
             !pageGuide.contains("device_tap(")&&!pageGuide.contains("git_add("),"runtime guide");
         check(pageOnly.size()==12&&pageOnly.containsAll(List.of("browser_bookmarks","browser_reload","browser_open","browser_navigate","browser_view","browser_click",
             "browser_type","browser_scroll","browser_key","browser_window","browser_tabs","ask_user")),"page atoms");
         check(all.containsAll(pageOnly)&&all.containsAll(List.of("terminal_command","terminal_ls","terminal_pwd","terminal_cd",
             "terminal_save","git_changes","git_commit","run"))&&!all.contains("device_view"),"ordinary Agent registry");
-        check(StudioActionSchema.labTools(false,false,false,null).stream().noneMatch(t->t.name().startsWith("browser_")),"text only");
-        check(StudioActionSchema.names(true).stream().noneMatch(StudioActionSchema::lab),"no external");
+        check(StudioActionSchema.agentTools(false,false,false,null).stream().noneMatch(t->t.name().startsWith("browser_")),"text only");
+        check(StudioActionSchema.names(true).stream().noneMatch(StudioActionSchema::browsing),"no external");
         check(StudioActionSchema.names(true).containsAll(List.of("terminal_command","terminal_ls","terminal_pwd","terminal_cd",
             "terminal_save","git_changes")),"MCP project tools");
         check(!StudioActionSchema.inScope("browser_open",true,null),"no implicit entry");

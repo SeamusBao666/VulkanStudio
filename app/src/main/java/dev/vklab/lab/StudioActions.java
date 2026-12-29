@@ -40,11 +40,10 @@ final class StudioActions {
         查询随包 SDK 先用本机 sdk_search、sdk_read。明确要求引入第三方库用 workspace(op=library_import)，按当前审批模式执行。本版不能控制其他 Android 应用。
         要实际打开、操作、看布局、截图、继续当前网页或读取必须渲染的内容时用可用的 browser 工具。不可用文字或搜索代替网页操作。读静态正文不足可换浏览器，用户指定单一方式时除外。没有可用工具时说明限制。
         勿传工程、账号、密钥、历史或日志。遇 rate_limited 告知用户，不自动重试。
-        """+(BuildConfig.CONTROL_LAB?"""
         按任务自主翻译、改写、组合公开检索词。可多次换词查证，重复查询复用结果。遇 unsafe_query 先去除本地标识、路径或疑似凭据，改用公开技术名称。不要让用户选择工具或填写检索词。
-        """:"本人核对后才发送搜索词或读取链接，按本人确认的 query 和 mayFetchResults 执行。遇 unsafe_query 请去掉地址、文件名和私有标识。\n");
-    static final String TOOL_GUIDE=SharePrompt.INTRO+(BuildConfig.CONTROL_LAB?
-        "任务的 library 为 true 时，按用户要求使用 projects、open、tag 等管理本机 Studio 的全部工程。仅按需读取相关内容，勿批量外发。任务预算不授予新权限。"+AgentLimits.GUIDE:AgentLimits.GUIDE)+"\n"+SdkHeaders.GUIDE+"""
+        """;
+    static final String TOOL_GUIDE=SharePrompt.INTRO+
+        "任务的 library 为 true 时，按用户要求使用 projects、open、tag 等管理本机 Studio 的全部工程。仅按需读取相关内容，勿批量外发。任务预算不授予新权限。"+AgentLimits.GUIDE+"\n"+SdkHeaders.GUIDE+"""
         你是 Vulkan Studio 内置 Agent，按本次授权使用可用工具。task 是用户要求，按后续补充更新。
         用户可只通过语音转文字提出要求。显示终端用 editor(op=view,target=terminal)，程序输出用 target=console。Studio 界面操作优先查工具并执行。没有专用动作时用 editor(op=ui_list)，按 next 翻页，按其返回的 action 和 target 一次操作一个控件，再次查看验证。可点击、长按、输入、滚动。仅遇到 userRequired、本人审批或系统权限时请用户处理，禁止代为审批、授权、切换权限或发指令给自己。
         常用工具按名称直接调用。其他操作名是分类工具的 op，参数放同一级，如 runtime(op=execution_status)。

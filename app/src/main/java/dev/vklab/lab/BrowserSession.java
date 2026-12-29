@@ -97,7 +97,7 @@ final class BrowserSession implements DeviceControlBackend {
         return new WebPanel.Plan(this,review,()->bind(entry,create,pc));
     }
     synchronized WebPanel.Plan saved(String url,boolean desktop)throws IOException{
-        if(!alive()||factory==null||AdbPolicy.sensitive(url))throw new IOException("书签不可用");
+        if(!alive()||factory==null||BrowserPolicy.sensitive(url))throw new IOException("书签不可用");
         if(!dev.vklab.lab.web.BrowserTransport.publicResult(url))
             return plan(url,true,desktop?"desktop":"mobile");
         String review=origins.contains(origin(url))?"":summary("https://"+origin(url)+"/")+modeLabel(desktop);
@@ -142,7 +142,7 @@ final class BrowserSession implements DeviceControlBackend {
     }
     BrowserSession(Context context,BooleanSupplier foreground,java.util.function.Supplier<BrowserWindow.Page> factory){
         this.context=context;this.foreground=foreground;this.factory=factory;
-        expires=SystemClock.elapsedRealtime()+AdbPolicy.READY_MS;
+        expires=SystemClock.elapsedRealtime()+BrowserPolicy.READY_MS;
     }
     @Override public Proposal propose(String prompt)throws Exception{
         if(!alive()||granted||page!=null)throw new IOException();
@@ -157,11 +157,11 @@ final class BrowserSession implements DeviceControlBackend {
     @Override public void select(int index)throws IOException{if(index!=0)throw new IOException();}
     @Override public void granted(){
         if(page==null||!alive()){close();return;}
-        expires=SystemClock.elapsedRealtime()+AdbPolicy.TASK_MS;
+        expires=SystemClock.elapsedRealtime()+BrowserPolicy.TASK_MS;
         granted=true;
     }
     @Override public boolean alive(){
-        return BuildConfig.CONTROL_LAB&&!closed&&SystemClock.elapsedRealtime()<expires&&foreground.getAsBoolean()
+        return !closed&&SystemClock.elapsedRealtime()<expires&&foreground.getAsBoolean()
             &&context.getSystemService(PowerManager.class).isInteractive()
             &&!context.getSystemService(KeyguardManager.class).isDeviceLocked();
     }
@@ -212,7 +212,7 @@ final class BrowserSession implements DeviceControlBackend {
     }
     @Override public synchronized boolean releaseTask(){
         if(!permitted())return false;
-        reset();expires=SystemClock.elapsedRealtime()+AdbPolicy.READY_MS;return alive();
+        reset();expires=SystemClock.elapsedRealtime()+BrowserPolicy.READY_MS;return alive();
     }
     @Override public synchronized void close(){closed=true;reset();}
 }

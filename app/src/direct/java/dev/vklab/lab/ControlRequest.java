@@ -9,7 +9,7 @@ final class ControlRequest {
     record Request(List<String> names,String page,String browser){}
     private record Match(int start,int end,String name){}
     static final String DEFAULT="@browser";
-    static final Pattern URL=Pattern.compile("(?i)https?://[^\\s\\u3400-\\u9fff，。；！？、）)\\]】”》\"'<>]+");
+    static final Pattern URL=BrowserPolicy.URL;
     private static final Pattern BROWSER=Pattern.compile("(?i)浏览器|瀏覽器|\\bbrowser\\b|网页|網頁");
     private static final Pattern OPEN=Pattern.compile("(?i)(?:打开|打開|启动|啟動|切换到|切換到|切到|进入|控制|操作|测试|运行|包名|使用|用|\\bopen\\b|\\blaunch\\b|\\bswitch to\\b|\\bcontrol\\b|\\buse\\b|@)\\s*(?:应用|應用|软件|the\\s+)?\\s*[「“\"【]?\\s*$");
     private static boolean word(char c){return c<128&&(Character.isLetterOrDigit(c)||c=='_');}

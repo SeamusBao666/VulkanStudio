@@ -6,8 +6,10 @@ def storePlay = project.hasProperty('playStore')
 def play = previewPlay || storePlay
 def agentPreview = project.hasProperty('agentPreview')
 def webPreview = project.hasProperty('webPreview')
+// These are only packaging identities. All build types share the same editor features.
 def controlLab = project.hasProperty('controlLab')
-if (controlLab && (play || agentPreview || webPreview || project.hasProperty('spatialPreview')))
+def controlProbe = project.hasProperty('controlProbe')
+if ((controlLab || controlProbe) && (play || agentPreview || webPreview || project.hasProperty('spatialPreview')))
     throw new GradleException('Build Control Lab alone')
 if ((agentPreview || webPreview) && (play || project.hasProperty('spatialPreview') || agentPreview && webPreview))
     throw new GradleException('Choose just one Studio preview variant')
@@ -45,10 +47,8 @@ dependencies {
     // the same implementation. Test probes never enter the main APK.
     runtimeOnly project(':studio-agent')
     implementation project(':studio-web')
-    if (project.hasProperty('controlLab')) androidTestImplementation "com.squareup.okhttp3:okhttp:$okhttpVersion"
-    if (controlLab) {
-        implementation 'androidx.webkit:webkit:1.14.0'
-    }
+    if (controlLab || controlProbe) androidTestImplementation "com.squareup.okhttp3:okhttp:$okhttpVersion"
+    implementation 'androidx.webkit:webkit:1.14.0'
     androidTestRuntimeOnly project(path: ':studio-agent', configuration: 'androidProbes')
     implementation 'org.eclipse.jgit:org.eclipse.jgit:7.8.1.202611041320-r'
     implementation 'com.android.tools.build:apksig:8.13.0'
@@ -101,30 +101,29 @@ android {
         buildConfigField 'String', 'PLAY_CONTACT', '"' + playContact + '"'
         ndk { abiFilters 'arm64-v8a', 'x86_64' }
         externalNativeBuild {
-            cmake { arguments '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', '-DANDROID_STL=c++_static',
-                "-DSTUDIO_TERMINAL=${controlLab ? 'ON' : 'OFF'}" }
+            cmake { arguments '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', '-DANDROID_STL=c++_static' }
         }
     }
     externalNativeBuild {
         cmake { path file('src/main/cpp/CMakeLists.txt'); version '3.22.1' }
     }
-    if (controlLab) {
+    if (controlLab || controlProbe) {
         buildTypes.debug {
-            applicationIdSuffix project.hasProperty('controlProbe') ? '.atomtrial18' : '.review.dec28'
-            versionNameSuffix '-control.18'
-            manifestPlaceholders.studioLabel = 'Vulkan Studio Review · Control Lab'
-            buildConfigField 'boolean', 'CONTROL_LAB', 'true'
+            applicationIdSuffix controlProbe ? '.atomtrial18' : '.review.dec28'
+            if (controlLab) {
+                versionNameSuffix '-control.18'
+                manifestPlaceholders.studioLabel = 'Vulkan Studio Review · Control Lab'
+                buildConfigField 'boolean', 'CONTROL_LAB', 'true'
+            }
             debuggable false
             jniDebuggable false
         }
-        sourceSets.debug.res.srcDir('src/controlLab/res')
-        sourceSets.main.java.srcDir('src/controlLab/java')
         sourceSets.androidTest.java.srcDir('src/controlLabTest/java')
-        if (project.hasProperty('controlProbe')) {
+        if (controlProbe) {
             defaultConfig.testInstrumentationRunner 'dev.vklab.lab.ControlProbe'
             sourceSets.androidTest.assets.srcDir(layout.buildDirectory.dir('generated/controlProbe'))
         }
-    } else sourceSets.main.java.srcDir('src/noControlLab/java')
+    }
     if (agentPreview || webPreview) {
         buildTypes.debug {
             applicationIdSuffix(webPreview ? '.web.media' : '.agent.preview')
@@ -194,13 +193,12 @@ if (spatialEnabled) {
 
 // Allow using a python3 command on Unix while keeping Windows' python launcher.
 def python = findProperty('python') ?: (System.getProperty('os.name').toLowerCase().contains('windows') ? 'python' : 'python3')
-// The in-process browser has no wireless debugging dependency. The retired
-// pairing client, its setup UI, native libraries and upstream transport stay out.
+// Legacy device fixtures are test-only. Neither the standalone app nor Play
+// includes the old pairing flow, package matching or device commands.
 if (!play) {
-    android.sourceSets.androidTest.java.srcDir('src/directTest/java')
-    android.sourceSets.main.java.srcDir('src/direct/java')
-    android.sourceSets.main.java.exclude('**/AdbClient.java', '**/LocalAdb.java', '**/DeviceSetup.java')
-} else android.sourceSets.main.java.srcDir('src/play/java')
+    android.sourceSets.androidTest.java.srcDirs('src/directTest/java', 'src/direct/java')
+    android.sourceSets.androidTest.java.exclude('**/AdbClient.java', '**/LocalAdb.java', '**/DeviceSetup.java')
+}
 
 def pythonScript = { String script, String... args ->
     [python, '-B', script, *args]
@@ -314,7 +312,7 @@ tasks.configureEach {
 }
 
 // Test assets only. The application and Review APK never bundle the test libraries.
-if (project.hasProperty('controlProbe') && project.hasProperty('controlLab')) {
+if (controlProbe) {
     def source = file('src/controlLabTest/probe.c')
     def windows = System.getProperty('os.name').startsWith('Windows')
     def tag = windows ? 'windows-x86_64' : System.getProperty('os.name').startsWith('Mac') ? 'darwin-x86_64' : 'linux-x86_64'

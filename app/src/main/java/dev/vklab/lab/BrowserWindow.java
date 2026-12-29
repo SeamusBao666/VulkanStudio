@@ -650,7 +650,7 @@ final class BrowserWindow implements AutoCloseable {
                     case "zoom_in"->web.zoomIn();
                     case "zoom_out"->web.zoomOut();
                     default->{
-                        int code=AdbPolicy.keyCode(k.value());
+                        int code=BrowserPolicy.keyCode(k.value());
                         web.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,code));
                         web.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,code));
                     }

@@ -75,6 +75,7 @@ jobs:
         shell: bash
         run: |
           APK="app/build/outputs/apk/debug/app-debug.apk"
+          python -B tools/check_control_coverage.py
           python -B tools/verify_spatial.py --apk "$APK"
           python -B tools/test_catalog.py "$APK"
           python -B tools/verify_studio.py apk "$APK"

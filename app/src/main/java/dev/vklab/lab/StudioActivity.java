@@ -699,7 +699,7 @@ public final class StudioActivity extends Activity {
     }
     void options(){
         var items=new java.util.ArrayList<>(List.of(getString(R.string.ui_vulkan_support),getString(R.string.ui_openxr_support),getString(R.string.language),getString(R.string.ui_about_vulkan_studio),getString(R.string.build_force_run),getString(R.string.git_title)));
-        if(BuildConfig.CONTROL_LAB)items.add(getString(R.string.browser_personal));
+        items.add(getString(R.string.browser_personal));
         controlMenu("Vulkan Studio",items,StudioControls.NORMAL,i->{
             switch(i){
                 case 0 -> capabilities(false);
@@ -713,7 +713,7 @@ public final class StudioActivity extends Activity {
                 }
                 case 6 -> {
                     if(controls.clicking())controls.reject("请用 browser_open 请求使用浏览器，当前标签需本人确认。");
-                    else if(BuildConfig.CONTROL_LAB)operator.browser.pages.openPersonal();
+                    else operator.browser.pages.openPersonal();
                 }
             }
         });

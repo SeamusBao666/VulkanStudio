@@ -100,7 +100,7 @@ final class AiMenus {
         option(box,"Agent",a.getString(R.string.ui_edit_and_run),"ai",selected==Mode.AGENT,()->choose.accept(Mode.AGENT));
         option(box,a.getString(R.string.ui_chat_mode),a.getString(R.string.ui_apply_manually),"",selected==Mode.CHAT,
             ()->choose.accept(Mode.CHAT));
-        if(BuildConfig.CONTROL_LAB)option(box,a.getString(R.string.agent_budget),null,"",false,this::editLimits);
+        option(box,a.getString(R.string.agent_budget),null,"",false,this::editLimits);
         display(anchor,box,true,true);
     }
     private LinearLayout sheet(String title){
@@ -181,8 +181,7 @@ final class AiMenus {
         var scroll=new ScrollView(a);
         var box=ui.box(true,0);
         ui.pad(box,20,8,16,0);scroll.addView(box);
-        if(BuildConfig.CONTROL_LAB)
-            box.addView(info(a.getString(R.string.agent_local_help)+"\n"+a.getString(R.string.agent_web_help)));
+        box.addView(info(a.getString(R.string.agent_local_help)+"\n"+a.getString(R.string.agent_web_help)));
         box.addView(info(a.getString(R.string.ai_limits_note)));
         Runnable refresh=()->{
             rows.forEach((option,row)->{
@@ -222,7 +221,7 @@ final class AiMenus {
             refresh.run();
         }),ui.params(-1,46));
         refresh.run();
-        var dialog=StudioControls.dialog(a,StudioControls.NORMAL).setTitle(a.getString(BuildConfig.CONTROL_LAB?R.string.agent_budget:R.string.ai_general_title)).setView(scroll)
+        var dialog=StudioControls.dialog(a,StudioControls.NORMAL).setTitle(a.getString(R.string.agent_budget)).setView(scroll)
             .setNegativeButton(a.getString(R.string.ui_cancel),null)
             .setPositiveButton(a.getString(R.string.ai_limits_save),(d,i)->{
                 if(!a.foreground()||limitsDialog!=d)return;

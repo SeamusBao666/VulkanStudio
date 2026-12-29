@@ -28,7 +28,7 @@ final class AndroidShell implements AutoCloseable {
         this.output=output;this.finished=finished;
     }
     void open(StudioActivity a,int columns,int rows){
-        if(!BuildConfig.CONTROL_LAB||!a.foreground()||a.controls.clicking()||a.operator.active())
+        if(!a.foreground()||a.controls.clicking()||a.operator.active())
             throw new IllegalStateException();
         var snapshot=a.current().copy();
         var cache=a.getCacheDir().toPath();

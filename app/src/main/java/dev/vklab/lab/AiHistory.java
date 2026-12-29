@@ -39,10 +39,9 @@ final class AiHistory {
 
     boolean enabled(){return prefs.getBoolean("remember",true);}
     void enabled(boolean on){prefs.edit().putBoolean("remember",on).apply();}
-    // Control Lab has one selected conversation per account. Migrate only the
+    // Keep one selected conversation per account across project switches. Migrate only the
     // selected thread of the first workspace, never combine project histories.
     private String selectionKey(String scope){
-        if(!BuildConfig.CONTROL_LAB)return scope;
         try{return "active-conversation/"+owner();}
         catch(IOException unavailable){return scope;}
     }

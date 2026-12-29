@@ -21,7 +21,7 @@ final class WebBookmarks {
     private final SharedPreferences prefs;
     WebBookmarks(Context context){prefs=context.getSharedPreferences("browser-bookmarks",Context.MODE_PRIVATE);}
     static String address(String raw){
-        if(raw==null||PersonalWindow.origin(raw)==null||AdbPolicy.sensitive(raw))return null;
+        if(raw==null||PersonalWindow.origin(raw)==null||BrowserPolicy.sensitive(raw))return null;
         String normal=PublicAddress.normalize(raw);
         if(normal!=null)return normal;
         return BrowserTransport.bookmarkResult(raw);

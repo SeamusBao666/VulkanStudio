@@ -19,14 +19,13 @@ final class TaskActions implements AgentDriver.Actions,AutoCloseable {
     private final List<String> slots;
     private volatile boolean closed;
     private ToolMenu menu;
-    private boolean lab,onlyPages,pages,withDevice;
+    private boolean onlyPages,pages,withDevice;
     private volatile java.util.function.BooleanSupplier canResume=()->false;
-    synchronized void lab(boolean onlyPages,boolean pages){
-        lab(onlyPages,pages,()->false);
+    synchronized void configureBrowser(boolean onlyPages,boolean pages){
+        configureBrowser(onlyPages,pages,()->false);
     }
-    synchronized void lab(boolean onlyPages,boolean pages,java.util.function.BooleanSupplier canResume){
+    synchronized void configureBrowser(boolean onlyPages,boolean pages,java.util.function.BooleanSupplier canResume){
         this.canResume=canResume;
-        this.lab=true;
         this.onlyPages=onlyPages;
         this.pages=pages;
         menu=null;
@@ -35,8 +34,7 @@ final class TaskActions implements AgentDriver.Actions,AutoCloseable {
         // A browser session can become active during a task. That never grants ADB tools.
         boolean current=!pages&&hasViewport.getAsBoolean();
         if(menu==null||withDevice!=current){
-            menu=new ToolMenu(lab?StudioActionSchema.labTools(onlyPages,pages,current,slots):
-                StudioActionSchema.builtIn(current,slots));
+            menu=new ToolMenu(StudioActionSchema.agentTools(onlyPages,pages,current,slots));
             withDevice=current;
         }
         return menu;

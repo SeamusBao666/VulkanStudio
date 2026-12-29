@@ -25,7 +25,7 @@ final class BrowserAccess {
             epoch==activity.operator.grantEpoch()&&task.active();
     }
     DeviceExecutor attachPage(DeviceControlBackend value)throws IOException{
-        if(!BuildConfig.CONTROL_LAB||open()||activity.controls.clicking()||!activity.foreground()||
+        if(open()||activity.controls.clicking()||!activity.foreground()||
            !activity.operator.active()||!"web".equals(value.target())||!value.alive())
             throw new IOException("网页已失效");
         value.granted();

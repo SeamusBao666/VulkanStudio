@@ -1,4 +1,4 @@
-"""Run only the separate Control Lab instrumentation on the project’s signed-out Git36 emulator."""
+"""Run isolated standard or Review instrumentation on the project’s signed-out Git36 emulator."""
 import argparse
 import os
 from pathlib import Path
@@ -33,7 +33,7 @@ def install():
     for file, package in apks:
         info = subprocess.check_output([aapt, "dump", "badging", file]).decode("utf-8")
         if not info.startswith(f"package: name='{package}'"):
-            raise SystemExit("Build with -PcontrolLab -PcontrolProbe first")
+            raise SystemExit("Build with -PcontrolProbe first")
     for file, _ in apks:
         if "Success" not in adb("install", "-t", str(file)):
             raise SystemExit("Probe install failed")
@@ -43,13 +43,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--install", action="store_true")
     parser.add_argument("--evidence", type=Path)
+    parser.add_argument("--expect-variant", choices=("standard", "review"), default="standard")
     parser.add_argument("scenarios", nargs="*")
     args = parser.parse_args()
     check_device()
     if args.install:
         install()
     failed = []
-    for mode in args.scenarios or ["settings", "sdk", "rename", "round", "managed", "switch", "pending", "manual", "local", "search", "browser",
+    for mode in args.scenarios or ["shell", "terminal", "settings", "sdk", "rename", "round", "managed", "switch", "pending", "manual", "local", "search", "browser",
                                    "git", "flow", "files", "budget", "deny", "source"]:
         if not re.fullmatch("[a-z]+", mode):
             raise SystemExit("Invalid mode")
@@ -60,7 +61,10 @@ def main():
         if args.evidence:
             args.evidence.mkdir(exist_ok=True, parents=True)
             (args.evidence / (mode + ".txt")).write_text(result, encoding="utf-8")
-        if "INSTRUMENTATION_CODE: -1" not in result or "passed=" + mode not in result:
+        lines = result.splitlines()
+        if f"INSTRUMENTATION_RESULT: variant={args.expect_variant}" not in lines:
+            raise SystemExit(f"Expected {args.expect_variant} instrumentation for {mode}")
+        if "INSTRUMENTATION_CODE: -1" not in lines or f"INSTRUMENTATION_RESULT: passed={mode}" not in lines:
             failed.append(mode)
     if failed:
         raise SystemExit("Failed: " + ", ".join(failed))

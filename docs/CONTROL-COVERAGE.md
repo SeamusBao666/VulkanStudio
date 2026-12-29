@@ -1,8 +1,8 @@
-# Control Lab 18 界面验收
+# Studio 界面和发行构建验收
 
-在根目录执行 `python -B tools/check_control_coverage.py --inventory ui.csv`。检查器按文件枚举主程序、直装版、Lab、非 Lab 和 Play 的监听器、菜单、工具栏、对话框和控件保护点。CSV 的每行给出源码位置和所属**类**的操作路径。控件工厂、回调和设置监听器都可能重复计数，动态菜单可能只有一处注册。这里的数目不能当作按钮总数或自动化通过率。源码候选变化、类未归类或动作名消失时检查失败。审查改动后再更新下列指纹。
+在根目录执行 `python -B tools/check_control_coverage.py --inventory ui.csv`。检查器按文件枚举直装版、Play 和 Review 共用的主程序源码中的监听器、菜单、工具栏、对话框和控件保护点。CSV 的每行给出源码位置和所属**类**的操作路径。控件工厂、回调和设置监听器都可能重复计数，动态菜单可能只有一处注册。这里的数目不能当作按钮总数或自动化通过率。源码候选变化、类未归类或动作名消失时检查失败。审查改动后再更新下列指纹。
 
-`inventory=3f73e4b72f13b4eb493b73905cb035f76ded1cbfec67bccd662a1beb9f3a29bb`
+`inventory=7b833074ab940223ba2e4d87e7bddebbd08c6771da4d8770ae39cb545ed69368`
 
 普通任务从 `tools()` 发现分类，用 `tools(name=动作名)` 核对字段。界面兜底先 `ui_list`，取新的一次性目标，按返回的动作操作。翻页、窗口变化或手动操作后重查。只派发过点击、开始加载或出现面板都不证明业务完成。跨入口授权见[统一动作](AI-ACTIONS.md)和[四入口矩阵](AI-COVERAGE.md)。
 
@@ -20,7 +20,7 @@
 | DeviceRunner XrRunActivity | input stdin fps build run play execution_status pause resume stop clear log view tap frame vr | 区分仅编译、启动、退出码、标准输出和视口。暂停、手势后重读画面 | VR 需运行时与适用入口。未测真实 Vulkan 帧、双指、OpenXR、Spatial 和退出恢复 | round flow full git |
 | RunFilePanel | output_list output_image output_stat | 本任务实例、已结束、路径和文件类型，核对字节数及 SHA-256 | 输出授权、选择输入、另存和原件交给本人。未授权旧实例不可见。未测真实视频或硬链接成功创建 | files |
 | ApkManifestPanel ApkExportPanel | read edit write apk_status | 查看配置、声明权限、导出阶段与忙闲 | 签名身份、安装及覆盖交给本人。完整工程 APK 打包向导仍有人工步骤 | local |
-| StudioTerminal | terminal_command terminal_pwd terminal_cd terminal_ls terminal_save terminal_tree terminal_grep terminal_head terminal_tail terminal_wc terminal_sort terminal_uniq terminal_diff terminal_pipe | 读当前目录、退出结果和实际编译日志 | 个人终端、交互式系统 sh、历史不暴露。没有设备命令转发 | git round |
+| StudioTerminal | terminal_command terminal_pwd terminal_cd terminal_ls terminal_save terminal_tree terminal_grep terminal_head terminal_tail terminal_wc terminal_sort terminal_uniq terminal_diff terminal_pipe | 读当前目录、退出结果和实际编译日志 | 个人终端、交互式系统 sh、历史不暴露。没有设备命令转发 | git round terminal shell |
 | GitPanel | git_status git_branches git_log git_changes git_diff git_init git_add git_unstage git_commit git_create_branch git_switch git_restore_file git_restore open_git | 先查 revision，改动后核对本地选区、差异和分支 | 身份、凭据、推送与远端归本人。未实测提交、切分支、恢复及同步 | git source |
 | WebResearch | tools web_search web_fetch | 公开搜索与阅读分开。拿到摘要不代表看过网页 | 媒体发送由本人选择。搜索实测止于模拟网络边界，未测 Exa 实际额度 | search entry |
 | WebDock PersonalWindow | browser_open browser_navigate browser_reload browser_window browser_bookmarks browser_tabs | 新文档、模式、标签数、收藏编号、清理回执和关闭后继续 | 未分享的私人标签、暂停后恢复、登录与授权归本人。清理完成不代表证实所有第三方登录失效 | browser entry |
@@ -37,9 +37,9 @@
 仅在专用、无账号的 VulkanStudio_Git36，API 36、x86_64、emulator-5574。脚本启动前复核身份、账号数及包名。首次安装发现同名包会拒绝覆盖。测试会更改独立实验包内的工程和设置，请勿指向日用安装。只取消或检查审核窗，不点击同意。
 
 ```powershell
-./gradlew.bat --offline -PcontrolLab -PcontrolProbe :app:assembleDebug :app:assembleDebugAndroidTest
+./gradlew.bat --offline -PcontrolProbe :app:assembleDebug :app:assembleDebugAndroidTest
 python -B tools/control_probe.py --install --evidence build/probe
 python -B tools/control_probe.py --evidence build/probe projects entry core full import custom bad remove
 ```
 
-测试 APK 会用本地 NDK 编译 app/src/controlLabTest/probe.c。首条测试包含四家 API 设置、模拟 HTTPS 下载、双架构 Android 库、重命名、本地自测网页、模拟搜索和四轮工程验收。第二条含公开 example.org 页面和固定公开源码库下载，依赖网络。模型回复由测试提供，未连接付费服务。用户验收包只传 `-PcontrolLab`，不传 `-PcontrolProbe`。仪器代码属于 androidTest。不要把测试脚本或测试包交给正式用户授权运行。
+测试 APK 会用本地 NDK 编译 app/src/controlLabTest/probe.c。仅使用 `-PcontrolProbe` 时，应用沿用普通版逻辑，独立安装到 `dev.vklab.lab.atomtrial18`。测试脚本默认检查每次回执中的 `variant=standard`。同时指定 `-PcontrolLab -PcontrolProbe` 测试 Review 时，脚本必须加 `--expect-variant review`。首条测试包含交互式 sh 读回与退出、AI 工程工具和个人终端隔离、四家 API 设置、模拟 HTTPS 下载、双架构 Android 库、重命名、本地自测网页、模拟搜索和四轮工程验收。第二条含公开 example.org 页面和固定公开源码库下载，依赖网络。模型回复由测试提供，未连接付费服务。普通版不加这两个选项。要单独构建并排 Review 包可只传 `-PcontrolLab`。仪器代码属于 androidTest。不要把测试脚本或测试包交给正式用户授权运行。

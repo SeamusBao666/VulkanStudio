@@ -7,6 +7,11 @@ import struct
 import subprocess
 from zipfile import ZipFile
 
+if __package__:
+    from .verify_editor import check_editor
+else:
+    from verify_editor import check_editor
+
 ROOT = Path(__file__).resolve().parents[1]
 ABIS = {'arm64-v8a': 183, 'x86_64': 62}
 
@@ -52,6 +57,7 @@ def check(file, preview):
         names = set(bundle.namelist())
         require(not bundle.testzip() and len(names) == len(bundle.infolist()), 'Invalid bundle ZIP')
         require('BundleConfig.pb' in names, 'Expected an AAB')
+        check_editor(bundle, "base/")
         manifest = bundle.read('base/manifest/AndroidManifest.xml')
         # AAPT2 XmlAttribute encodes the unqualified package name and its length-prefixed value.
         require(b'\x12\x07package\x1a\x0ddev.vklab.lab' in manifest, 'Package mismatch')
@@ -83,7 +89,7 @@ def check(file, preview):
                 with bundle.open(name) as f:
                     check_elf(f, abi, name)
                 libs[abi].add(leaf)
-        required = {'libstudio.so', 'libnative_runner.so', 'libclang-tool.so', 'liblld-tool.so', 'libopenxr_loader.so'}
+        required = {'libstudio_terminal.so', 'libstudio.so', 'libnative_runner.so', 'libclang-tool.so', 'liblld-tool.so', 'libopenxr_loader.so'}
         require(required <= libs['arm64-v8a'] == libs['x86_64'], 'Compiler, runtime or ABI mismatch')
         require(('spatial' in projects) == ('libspatial_pack_loader.so' in libs['arm64-v8a']), 'Spatial mismatch')
         print(f'{len(projects)} examples, {sum(map(len,libs.values()))} aligned ELF libraries, both ABIs')

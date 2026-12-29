@@ -10,10 +10,10 @@ import static dev.vklab.lab.Protocol.obj;
 /** Single source for command validation, model tools, MCP schemas and progress labels.
  * An effect is a scheduling property, never permission to perform the action. */
 final class StudioActionSchema {
-    private enum Scope { BOTH, BUILT_IN, EXTERNAL, LAB }
+    private enum Scope { BOTH, BUILT_IN, EXTERNAL, BROWSER }
     private enum Effect { EXCLUSIVE, QUERY, WEB, SDK } // Queries are serial too, except immutable APK lookups.
     private record Spec(String fields,String label,String description,Scope scope,Effect effect){
-        boolean visible(boolean external){return scope==Scope.LAB?!external:scope!=(external?Scope.BUILT_IN:Scope.EXTERNAL);}
+        boolean visible(boolean external){return scope==Scope.BROWSER?!external:scope!=(external?Scope.BUILT_IN:Scope.EXTERNAL);}
     }
     private static final Map<String,Spec> ACTIONS=Map.ofEntries(
         Map.entry("state",new Spec("","查看状态","当前工程、活动文件、视口、权限和编译运行状态。",Scope.BOTH,Effect.QUERY)),
@@ -112,12 +112,12 @@ final class StudioActionSchema {
         Map.entry("tap",new Spec("x y ?endX ?endY ?durationMs ?x2 ?y2 ?endX2 ?endY2","预览交互","只向运行中的平面视口发送点按或拖动，坐标为 0 到 1000，可传第二指，durationMs 为 40 至 5000 毫秒。看日志或画面核实结果。",Scope.BOTH,Effect.EXCLUSIVE)),
         Map.entry("play",new Spec("?message ?rebuild","启动","编译并启动程序，rebuild 为 1 时全量重编。用 execution_status 继续检查，启动不等于运行完成。",Scope.BOTH,Effect.EXCLUSIVE)),
         Map.entry("done",new Spec("message","提交结果","用 message 如实总结结果并结束本次任务授权。",Scope.BOTH,Effect.EXCLUSIVE)),
-        Map.entry("browser_open",new Spec("?url ?target ?layout","打开浏览器","url 新开 HTTPS 网页。layout=desktop 请求电脑版，默认 mobile。用户要求查看已打开网页时仅传 target=current，继续同一标签。无参数展示浏览器，不读取网页。",Scope.LAB,Effect.EXCLUSIVE)),
-        Map.entry("browser_navigate",new Spec("url ?layout","浏览器前往","可选 layout=mobile 或 desktop，省略保持当前标签模式。在当前公开标签前往 HTTPS 网址，返回画面。没有公开标签就新建。",Scope.LAB,Effect.EXCLUSIVE)),
-        Map.entry("browser_reload",new Spec("","刷新当前网页","重新加载当前标签，不新开，不更换网址或手机版、电脑版。等待新文档加载并返回新画面，reloaded=true 表示已完成刷新。",Scope.LAB,Effect.EXCLUSIVE)),
-        Map.entry("browser_bookmarks",new Spec("target ?bookmark ?offset","浏览器书签","add 收藏当前网页，list 列出书签，按 next 传 offset 翻页，open 按 bookmark 编号在新标签打开，remove 按编号移除。",Scope.LAB,Effect.EXCLUSIVE)),
-        Map.entry("browser_tabs",new Spec("target ?tab","管理授权标签","list 列标签，new 新建空标签，switch 或 close 用列表返回的 tab 编号。close_all 关闭所有标签后保留空白页和登录状态。已有未共享标签仅显示编号，选中后用 browser_view。",Scope.LAB,Effect.EXCLUSIVE)),
-        Map.entry("browser_window",new Spec("target ?x ?y","浏览器工具栏","status 查看窗口，fullscreen 全屏，small 小窗，strip 收起，show 展开，move 用 x,y 各 0–1000 移动小窗或小条。back 后退，forward 前进，desktop 电脑版，mobile 手机版，mute 静音，unmute 打开当前标签的网页声音，close 关闭所有标签和窗口，clear 清除站点数据并退出登录，自动审批仅按用户明确的清除指令执行。地址栏输入和前往合用 browser_navigate(url)，刷新用 browser_reload。",Scope.LAB,Effect.EXCLUSIVE)),
+        Map.entry("browser_open",new Spec("?url ?target ?layout","打开浏览器","url 新开 HTTPS 网页。layout=desktop 请求电脑版，默认 mobile。用户要求查看已打开网页时仅传 target=current，继续同一标签。无参数展示浏览器，不读取网页。",Scope.BROWSER,Effect.EXCLUSIVE)),
+        Map.entry("browser_navigate",new Spec("url ?layout","浏览器前往","可选 layout=mobile 或 desktop，省略保持当前标签模式。在当前公开标签前往 HTTPS 网址，返回画面。没有公开标签就新建。",Scope.BROWSER,Effect.EXCLUSIVE)),
+        Map.entry("browser_reload",new Spec("","刷新当前网页","重新加载当前标签，不新开，不更换网址或手机版、电脑版。等待新文档加载并返回新画面，reloaded=true 表示已完成刷新。",Scope.BROWSER,Effect.EXCLUSIVE)),
+        Map.entry("browser_bookmarks",new Spec("target ?bookmark ?offset","浏览器书签","add 收藏当前网页，list 列出书签，按 next 传 offset 翻页，open 按 bookmark 编号在新标签打开，remove 按编号移除。",Scope.BROWSER,Effect.EXCLUSIVE)),
+        Map.entry("browser_tabs",new Spec("target ?tab","管理授权标签","list 列标签，new 新建空标签，switch 或 close 用列表返回的 tab 编号。close_all 关闭所有标签后保留空白页和登录状态。已有未共享标签仅显示编号，选中后用 browser_view。",Scope.BROWSER,Effect.EXCLUSIVE)),
+        Map.entry("browser_window",new Spec("target ?x ?y","浏览器工具栏","status 查看窗口，fullscreen 全屏，small 小窗，strip 收起，show 展开，move 用 x,y 各 0–1000 移动小窗或小条。back 后退，forward 前进，desktop 电脑版，mobile 手机版，mute 静音，unmute 打开当前标签的网页声音，close 关闭所有标签和窗口，clear 清除站点数据并退出登录，自动审批仅按用户明确的清除指令执行。地址栏输入和前往合用 browser_navigate(url)，刷新用 browser_reload。",Scope.BROWSER,Effect.EXCLUSIVE)),
         Map.entry("terminal_tree",new Spec("?path ?offset","查看目录树","列出当前工程目录下所有公开文件与目录，可按返回的 next 续读。",Scope.BOTH,Effect.QUERY)),
         Map.entry("terminal_grep",new Spec("text ?path ?offset","按行搜索","在指定文件或目录中按原文搜索并返回路径、行号、源码，默认当前目录。",Scope.BOTH,Effect.QUERY)),
         Map.entry("terminal_head",new Spec("path ?limit ?offset","读取文件开头","读取工程文本前 limit 行，默认 10 行。",Scope.BOTH,Effect.QUERY)),
@@ -189,7 +189,7 @@ final class StudioActionSchema {
     }
     static SortedSet<String> names(boolean external){
         var names=new TreeSet<String>();
-        ACTIONS.forEach((name,spec)->{if(spec.scope!=Scope.LAB&&spec.visible(external))names.add(name);});
+        ACTIONS.forEach((name,spec)->{if(spec.scope!=Scope.BROWSER&&spec.visible(external))names.add(name);});
         return names;
     }
     // The external runner starts an asynchronous build. It cannot sample a future viewport.
@@ -453,18 +453,17 @@ final class StudioActionSchema {
     private static final Map<String,String> PAGE_ACTIONS=Map.of(
         "browser_view","device_view","browser_click","device_tap","browser_type","device_text",
         "browser_scroll","device_swipe","browser_key","device_key");
-    static boolean lab(String name){
+    static boolean browsing(String name){
         var spec=ACTIONS.get(name);
-        return PAGE_ACTIONS.containsKey(name)||spec!=null&&spec.scope==Scope.LAB;
+        return PAGE_ACTIONS.containsKey(name)||spec!=null&&spec.scope==Scope.BROWSER;
     }
-    static boolean browsing(String name){return name.startsWith("browser_")&&lab(name);}
     static String canonical(String name){return PAGE_ACTIONS.getOrDefault(name,name);}
-    static List<AgentDriver.Definition> labTools(boolean onlyPages,boolean pages,boolean adb,List<String> slots){
+    static List<AgentDriver.Definition> agentTools(boolean onlyPages,boolean pages,boolean adb,List<String> slots){
         var result=new ArrayList<AgentDriver.Definition>();
         if(!onlyPages)result.addAll(builtIn(adb,slots));
         try{
             var names=new TreeSet<String>();
-            ACTIONS.forEach((name,spec)->{if(spec.scope==Scope.LAB)names.add(name);});
+            ACTIONS.forEach((name,spec)->{if(spec.scope==Scope.BROWSER)names.add(name);});
             names.addAll(PAGE_ACTIONS.keySet());
             if(onlyPages)names.add("ask_user");
             for(String name:names){
@@ -531,7 +530,7 @@ final class StudioActionSchema {
         return result;
     }
     static boolean inScope(String name,boolean deviceEnabled,List<String> slots){
-        if(lab(name))return false;
+        if(browsing(name))return false;
         if(browser(slots))return deviceEnabled&&(device(name)||name.equals("ask_user"));
         return deviceEnabled||!device(name);
     }

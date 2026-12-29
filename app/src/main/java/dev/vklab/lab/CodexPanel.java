@@ -356,8 +356,7 @@ final class CodexPanel {
             a.controls.protect(approval);
             approval.setFilterTouchesWhenObscured(true);
             var general=ui.action(a.getString(R.string.ai_general),LILAC,"",v->{
-                if(BuildConfig.CONTROL_LAB)a.hint(a.getString(R.string.agent_general_placeholder));
-                else menus.editLimits();
+                a.hint(a.getString(R.string.agent_general_placeholder));
             });
             general.setFilterTouchesWhenObscured(true);
             routes.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
@@ -791,7 +790,7 @@ final class CodexPanel {
         a.controls.protect(send);
         send.setFilterTouchesWhenObscured(true);
         send.setOnLongClickListener(v->{
-            if(v!=send||send.getTag()!=Action.SEND||primary()!=Action.SEND||previewOnly||!BuildConfig.CONTROL_LAB&&manualApproval())return false;
+            if(v!=send||send.getTag()!=Action.SEND||primary()!=Action.SEND||previewOnly)return false;
             submit(true);
             return true;
         });
@@ -911,7 +910,7 @@ final class CodexPanel {
         symbol(attach,"plus",selected.isEmpty()?INK:MINT);
         attach.setContentDescription(selected.isEmpty()?a.getString(R.string.ui_add_attachment):a.getString(R.string.ui_attachments_title)+summary);
         attach.setTooltipText(attach.getContentDescription());
-        boolean directAgent=BuildConfig.CONTROL_LAB&&!previewOnly&&!external;
+        boolean directAgent=!previewOnly&&!external;
         String access=directAgent?a.getString(R.string.agent_local_scope):"";
         attachmentSummary.setText(summary.isEmpty()?access:directAgent?summary+" · "+access:summary);
         boolean show=!external&&!progressActive()&&(directAgent||!selected.isEmpty());

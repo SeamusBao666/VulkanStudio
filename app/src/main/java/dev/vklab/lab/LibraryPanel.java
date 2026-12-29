@@ -130,7 +130,7 @@ final class LibraryPanel implements AutoCloseable {
         if(!allowed())return;
         try{spec.checkTarget(base);}
         catch(IOException invalid){finish(null,invalid.getMessage());return;}
-        if(auto&&BuildConfig.CONTROL_LAB){download(spec,true);return;}
+        if(auto){download(spec,true);return;}
         var details=new StringBuilder(a.getString(R.string.lib_scope,base.name,spec.baseUrl()));
         if(!spec.requires().isEmpty())details.append("\nrequires ").append(spec.requires());
         for(var item:spec.files())

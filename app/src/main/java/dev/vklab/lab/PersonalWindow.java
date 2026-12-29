@@ -40,7 +40,7 @@ final class PersonalWindow implements BrowserWindow.Page {
         if(closing||loaned||sensitive||exitMovie!=null||view.getProgress()!=100)return null;
         String url=view.getUrl();
         if(BrowserWindow.DEMO.equals(url)||"https://studio.invalid/next".equals(url))return BrowserWindow.DEMO;
-        if(url==null||AdbPolicy.sensitive(url)||PublicAddress.normalize(url)==null&&!dev.vklab.lab.web.BrowserTransport.publicResult(url))return null;
+        if(url==null||BrowserPolicy.sensitive(url)||PublicAddress.normalize(url)==null&&!dev.vklab.lab.web.BrowserTransport.publicResult(url))return null;
         return origin(url);
     }
     @Override public boolean desktop(){
@@ -204,7 +204,7 @@ final class PersonalWindow implements BrowserWindow.Page {
                 if(closing)return;
                 document++;
                 String site=origin(url);
-                pendingSensitive=site!=null&&(AdbPolicy.sensitive(url)||
+                pendingSensitive=site!=null&&(BrowserPolicy.sensitive(url)||
                     url.matches("(?i).*(?:api[-_]?key|access[-_]?token|secret|oauth|passport[.]).*"));
                 sensitive|=pendingSensitive;
                 if(site!=null){address=site;title=site;}
@@ -261,15 +261,15 @@ final class PersonalWindow implements BrowserWindow.Page {
     }
     void clear(){clear(()->{});}
     void clear(Runnable done){
-        if(!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
-            throw new IllegalStateException("WebView does not support isolated profiles");
-        prefs().edit().clear().apply();
-        if(WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA))
-            WebStorageCompat.deleteBrowsingData(profile.getWebStorage(),()->{flush(profile);done.run();});
-        else{
-            profile.getWebStorage().deleteAllData();
-            profile.getCookieManager().removeAllCookies(ignored->{flush(profile);done.run();});
-        }
+        if(WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)){
+            prefs().edit().clear().apply();
+            if(WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA))
+                WebStorageCompat.deleteBrowsingData(profile.getWebStorage(),()->{flush(profile);done.run();});
+            else{
+                profile.getWebStorage().deleteAllData();
+                profile.getCookieManager().removeAllCookies(ignored->{flush(profile);done.run();});
+            }
+        }else throw new IllegalStateException("WebView does not support isolated profiles");
     }
     // Flush the shared profile once per burst of tab changes, without retaining an Activity.
     private static final android.os.Handler main=new android.os.Handler(android.os.Looper.getMainLooper());

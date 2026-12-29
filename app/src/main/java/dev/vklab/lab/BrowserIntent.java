@@ -33,7 +33,7 @@ final class BrowserIntent {
         site("谷歌|\\bgoogle\\b","www.google.com"),
         site("油管|\\byoutube\\b","www.youtube.com"));
     static boolean hasAddress(String message){
-        return ControlRequest.URL.matcher(message).find()||DOMAIN.matcher(message).find();
+        return BrowserPolicy.URL.matcher(message).find()||DOMAIN.matcher(message).find();
     }
     static boolean current(String message){
         return !OTHER.matcher(message).find()&&!hasAddress(message)&&message.matches(
@@ -61,14 +61,14 @@ final class BrowserIntent {
         return message.matches("(?s).*(?:打开|访问|浏览|进入).{0,24}(?:网站|官网|主页|首页|网页).*");
     }
     static String layout(String message){
-        String text=ControlRequest.URL.matcher(message).replaceAll(" ");
+        String text=BrowserPolicy.URL.matcher(message).replaceAll(" ");
         boolean pc=text.matches("(?is).*(?:电脑(?:端|版|网页|网站|模式)|桌面(?:端|版|网页|网站|模式)|(?<![a-z])(?:pc|desktop)(?![a-z])).*");
         boolean phone=text.matches("(?is).*(?:手机(?:端|版|网页|网站|模式)|移动(?:端|版|网页|网站|模式)|(?<![a-z])mobile(?![a-z])).*");
         return pc==phone?"":pc?"desktop":"mobile";
     }
     static String destination(String message){return destination(message,"desktop".equals(layout(message)));}
     static String destination(String message,boolean desktop){
-        var links=ControlRequest.URL.matcher(message);
+        var links=BrowserPolicy.URL.matcher(message);
         if(links.find()){
             String link=links.group();
             return links.find()||DOMAIN.matcher(message.replace(link," ")).find()?null:normalize(link,desktop);
@@ -92,7 +92,7 @@ final class BrowserIntent {
     static String normalize(String link,boolean desktop){
         if(!link.regionMatches(true,0,"https://",0,8))return null;
         String page=PublicAddress.normalize(link.replaceFirst("[.,;!]+$",""));
-        if(page==null||AdbPolicy.sensitive(page))return null;
+        if(page==null||BrowserPolicy.sensitive(page))return null;
         // Known home aliases only. The final address, not a redirect, is reviewed before any request.
         return switch(page){
             case "https://bilibili.com/","https://www.bilibili.com/","https://m.bilibili.com/" ->

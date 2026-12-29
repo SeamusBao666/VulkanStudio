@@ -24,9 +24,7 @@ final class AdbPolicy {
             "(?:\\?[A-Za-z0-9_.-]{1,16}=[A-Za-z0-9_.-]{1,48}(?:&[A-Za-z0-9_.-]{1,16}=[A-Za-z0-9_.-]{1,48}){0,4})?"+
             "(?:#[A-Za-z0-9_.-]{1,120})?");
     }
-    static boolean sensitive(String name){
-        return name.matches("(?i).*(?:permissioncontroller|credential|packageinstaller|password|passkey|keyguard|lockscreen|systemui|authenticator|authenticat|accounts?|payment|wallet|biometric|securitycenter|sign.?in|login|firstrun|incognito|autofill|consent|verification|banking|setupwizard|checkout|grantpermissions|android[.]settings).*");
-    }
+    static boolean sensitive(String name){return BrowserPolicy.sensitive(name);}
     static boolean safeActivity(String name){
         return name!=null&&name.length()<=240&&name.matches("[A-Za-z_][A-Za-z0-9_.]*")&&!sensitive(name);
     }
@@ -132,17 +130,7 @@ final class AdbPolicy {
         if(action instanceof DeviceControlBackend.Key k)return input(id)+"keyevent "+keyCode(k.value());
         throw new IllegalArgumentException();
     }
-    static int keyCode(String value){
-        return switch(value){
-            case "back"->4;case "enter"->66;case "tab"->61;case "delete"->67;
-            case "page_up"->92;case "page_down"->93;
-            case "up"->19;case "down"->20;case "left"->21;case "right"->22;
-            case "line_start"->122;case "line_end"->123;case "forward"->125;
-            case "select"->23;case "escape"->111;case "delete_forward"->112;
-            case "space"->62;case "zoom_in"->168;case "zoom_out"->169;
-            default -> throw new IllegalArgumentException();
-        };
-    }
+    static int keyCode(String value){return BrowserPolicy.keyCode(value);}
 
     String window(){
         return "exec:/system/bin/dumpsys activity "+(ordinary?pkg:component)

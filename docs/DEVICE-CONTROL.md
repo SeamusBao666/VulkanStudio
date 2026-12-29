@@ -1,10 +1,10 @@
 # Studio 内置浏览器
 
-Control Lab 18 已下架无线 ADB Computer Use。安装包不含配对后端。桌面 MCP 连接与内置网页功能独立保留。旧版留下的系统配对记录由本人在 Android 无线调试中管理。
+Studio 已下架无线 ADB 操纵设备的 Computer Use。安装包不含配对后端。桌面 MCP 连接与内置网页功能独立保留。旧版留下的系统配对记录由本人在 Android 无线调试中管理。
 
-## Control Lab 实验版
+## 构建和权限
 
-仅 `-PcontrolLab :app:assembleDebug` 启用本节流程。包名 `dev.vklab.lab.review.dec28`，可覆盖同签名的 Review 版，与常规版分开。关闭 debuggable，不能与 Play 或其他预览选项合用。
+普通版、Release 和 Play 使用同一套浏览器、网页操作和权限检查，无需实验开关。`-PcontrolLab :app:assembleDebug` 只用于并排安装 Review 包（`dev.vklab.lab.review.dec28`），不能与 Play 或其他预览选项合用。ADB 连接 MCP 仍可在「外置 AI → MCP」使用。
 
 内置浏览器随 Studio 提供。点右上角「⋮ → 浏览器」手动浏览，或在支持图片和工具的 Agent 里直接发指令。无需连接 ADB、预先打开网页或填写目标。手动浏览和 Agent 使用同一个窗口。纯对话、外部 MCP 和 App Functions 不继承授权。
 

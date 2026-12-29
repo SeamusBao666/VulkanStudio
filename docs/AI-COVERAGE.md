@@ -1,6 +1,6 @@
 # 四入口业务覆盖和本人操作边界
 
-[Studio 动作明细](AI-ACTIONS.md) 按业务动作统计，列出内置 Agent、外部 MCP 和 Android 16 App Functions 的字段、枚举与入口。内置 Agent 的实际工具集取决于任务、模型和授权。已停止提供跨应用设备控制。Control Lab 的十一个浏览器工具只供内置视觉 Agent 使用，离线网页自测只注册它们和 `ask_user`。
+[Studio 动作明细](AI-ACTIONS.md) 按业务动作统计，列出内置 Agent、外部 MCP 和 Android 16 App Functions 的字段、枚举与入口。内置 Agent 的实际工具集取决于任务、模型和授权。已停止提供跨应用设备控制。十一个浏览器工具只供内置视觉 Agent 使用，离线网页自测只注册它们和 `ask_user`。
 
 下表列的是原子动作名。内置 Koog 普通任务默认列出 19 项，视觉浏览器任务 20 项，网页自测 12 项。外部 MCP 的 `tools/list` 默认有 20 项，包括 10 个直达工具、5 个分类工具和 5 个协议入口。通过 `op` 指定分类内的原子动作。内部用 `tools(name)`、外部用 `inspect` 查参数。旧桌面 1.0 保留八个入口。详见[工具调用和兼容性](AI-OPERATOR.md)。
 
@@ -8,7 +8,7 @@
 
 ## 从一句话验收整个界面
 
-[Control Lab 18 源码清单和复跑方法](CONTROL-COVERAGE.md)逐类列出普通操作、回执、必须本人处理的部分和未测项。
+[界面源码清单和复跑方法](CONTROL-COVERAGE.md)逐类列出普通操作、回执、必须本人处理的部分和未测项。
 
 用户只在对话框输入或口述要求。每个常规 UI 操作都应有可发现的等价动作。先查分类工具，缺少直达动作时用 editor 的 ui_list 查找控件，按 next 传 offset 翻页。每次只用最新一页的 target。执行后读回状态，异步任务等到结果可核对。受保护的审批、权限与系统确认始终由本人完成。没有可用路径的普通按钮必须登记为缺口，不能把展示一个页面当作完成操作。
 
@@ -24,12 +24,12 @@
 | 手动流程与源码入口 | 内置 Agent | 外部 MCP | Android App Functions | 对话 / 分享 | 验收和仍需补齐 |
 |---|---|---|---|---|---|
 | AI → 通用设置 | 占位，任务上限在 Agent 菜单 | 无 | 无 | 无 | 无线 ADB 已下架。控制浏览器只使用内置网页动作。 |
-| Control Lab ⋮ → 浏览器（WebDock、PersonalWindow） | 新开窗口、操作任务标签或申请继续当前标签 | 无 | 无 | 无 | [统一网页窗口](DEVICE-CONTROL.md#统一网页窗口)。本人授权前不得读取现有标签。检查独立配置、手机和电脑布局、共享标签的直接输入、旧画面失效、任务暂停与恢复、收起和退出。 |
-| Control Lab 内置浏览器 | browser_open、browser_navigate、browser_reload、browser_view、browser_click、browser_type、browser_scroll、browser_key、browser_tabs、browser_window、browser_bookmarks | 无 | 无 | 无 | [实验版](DEVICE-CONTROL.md#control-lab-实验版)直接向视觉 Agent 发任务，无需打开设置。手动审批时核对站点、会话网络与接收方。验证自动审批公开网址、可拖动小条、跨任务续看、同源、文档变化和旧画面失效。 |
+| ⋮ → 浏览器（WebDock、PersonalWindow） | 新开窗口、操作任务标签或申请继续当前标签 | 无 | 无 | 无 | [统一网页窗口](DEVICE-CONTROL.md#统一网页窗口)。本人授权前不得读取现有标签。检查独立配置、手机和电脑布局、共享标签的直接输入、旧画面失效、任务暂停与恢复、收起和退出。 |
+| 内置浏览器 | browser_open、browser_navigate、browser_reload、browser_view、browser_click、browser_type、browser_scroll、browser_key、browser_tabs、browser_window、browser_bookmarks | 无 | 无 | 无 | [内置浏览器](DEVICE-CONTROL.md#构建和权限)可直接向视觉 Agent 发任务，无需打开设置。手动审批时核对站点、会话网络与接收方。验证自动审批公开网址、可拖动小条、跨任务续看、同源、文档变化和旧画面失效。 |
 | 工程 → 当前名称或列表菜单 → 重命名 | rename_project(name,to) | 无 | 无 | 无 | 保留存档与工作稿差异、标签、排序、运行文件、Git 目录与已有快捷方式标识。冲突停止。 |
 | 右上角 ⋮ → Git（GitPanel、GitStore） | `git_status` 等 13 个本地动作及 `open_git` | 同名动作 | `gitStatus` 等本地动作及 `openGit` | 工程文件不含 Git 仓库 | [GitChecks](GIT.md) 核对本机状态与交接。读写按任务授权，身份、远程操作和删除历史由本人处理。 |
 | 控制台 → 终端（StudioTerminal、TerminalActions、ProjectFilters） | 14 个 terminal_ 动作和 git_changes，复用文件、Git、构建、运行 | 同名工程工具 | 单独的查询、目录、保存和 gitChanges，无通用命令入口 | 不含终端历史 | 检查 [终端与工程工具](GIT.md#终端与工程工具)、按调用方隔离目录、私有文件拒绝、管道与标准输入分离。 |
-| Control Lab 终端里的 Android sh | 无 | 无 | 无 | 无 | 仅限本人。核对应用 UID、伪终端、临时副本、Clang、Ctrl+C、退出与回收。 |
+| 终端里的 Android sh | 无 | 无 | 无 | 无 | 仅限本人。核对应用 UID、伪终端、临时副本、Clang、Ctrl+C、退出与回收。 |
 | 工程页新建、示例、打开存档、另存（ProjectPanel、Examples） | `new samples sample projects open save` | 同名动作 | 已授权的 Studio 控件 | 用户选择完整工程、确认载入 | 切换前保留草稿，存档列表和打开其他工程需要独立存档权限。校验另存名称冲突。 |
 | 更新同名存档、恢复、丢弃、删除（ProjectPanel、StudioActivity） | `overwrite restore discard delete_saved` | 部分控件，未开放同组直达动作 | 授权控件，按范围分别批准 | 载入前对比与备份，不能指定覆盖存档 | 区分当前草稿和命名存档。破坏性动作需审查存档范围、界面确认和撤销能力后再扩大直达范围。 |
 | 标签、过滤、排序、固定快捷方式（Tags、LibraryOrder、ProjectShortcuts） | `tag`、`projects(text)`，排序用 `order` | 独立存档授权后可用 `tag` 查询、增减单项关联并用 `projects(text)` 筛选 | 默认不授予存档权限 | 不传标签或授权 | `projects` 按当前存档顺序分段检索，未命中也要检查 `next`。不会修改本人的界面筛选。按名称或示例 ID 排序后读取 movedTo 和 items。全局删除和重命名标签未加入外部工具。系统桌面固定步骤本人确认。 |
@@ -37,7 +37,7 @@
 | 文件树展开、增删、移动、读取、查找与替换（FileExplorer、CodeSearch） | `tree list stat mkdir move remove read find select edit write` | 同名动作 | `listFiles readFile edit` 及授权控件 | 版本化替换或完整工程 | 首次读、手改后重读、唯一匹配、错误路径、二进制和目录边界。不会模拟点击替换按钮绕过编辑校验。 |
 | 选区、撤销重做、差异、任务前草稿（CodeEditor、FileDiff、TaskChanges、ChatFeed） | `selection select_range undo redo diff`，整次任务撤销由用户点 | `selection`，`diff` 仅限当前工程和本次操作授权，重载清空 | 只读回当前内容或使用控件 | 导入前显示变动与缺失文件 | 整次还原前核对任务后快照。编辑器 undo/redo 可能涉及用户原有操作，保留在内置授权内。不能从外部查询内置对话历史。 |
 | 图片、音频、资源名、导入或替换资源（FileExplorer、AudioPreview、AssetImport） | `image audio stat` 与 `handoff` | `image audio stat`，资源导入交接 | 部分控件 | 附图对照，正式资源随工程交付 | 资源名和可预览内容分开。系统文件选择、受保护资料和外发授权留给用户。 |
-| 公共资料（WebResearch、studio-web） | `web_fetch web_search`，Control Lab 内置 Agent 通过 `tools(name=network)` 发现并选择 | 客户端自行检索，不转发 | 不开放 | 无工具执行权 | 本人贴入直链可只读或预览，媒体另经本人决定是否发送。Control Lab 可自主改写公开词并多次检索，可继续读命中正文。其他构建须本人确认。回执区分命中与已读，离开前台撤权。见[资料范围](WEB-MEDIA.md) |
+| 公共资料（WebResearch、studio-web） | `web_fetch web_search`，内置 Agent 通过 `tools(name=network)` 发现并选择 | 客户端自行检索，不转发 | 不开放 | 无工具执行权 | 本人贴入直链可只读或预览，媒体另经本人决定是否发送。可按任务改写公开词并多次检索，继续读命中正文。回执区分命中与已读，离开前台撤权。见[资料范围](WEB-MEDIA.md) |
 | 工程 → 第三方库 | library_list、library_import、library_remove、stat | 查询清单和文件 | 无库专用映射 | 支持随工程包传递 | 固定 HTTPS 清单或本人选 ZIP、.so。按源字节校验哈希和 ABI，导出按实际依赖打包。详见[操作指南](WEB-RESEARCH.md)。 |
 | 文档、Skill、附加与分享范围（SkillPanel、ProjectSkills） | `skill_list skill_read`，选中的内容才能使用 | 只按已开放的外部范围 | `listSkills readSkill` | 用户可选择带哪些资料，冲突时决定保留或合并 | 区分普通源码、私有文档和被授权的正文。须核对文件树、选区、diff、压缩包和 UI，不能扩大资料范围。 |
 | 帮助、SDK、Vulkan / OpenXR 能力、诊断（StudioActivity、SdkHeaders、CapabilityReport） | `help tools sdk_list sdk_search sdk_read capabilities log` | 同名动作和 `inspect` | `diagnostics` 和部分控件 | 用户选附日志、环境说明 | 只有 APK 内 SDK 搜索和读取能够重叠。设备报告、工程读取、控件和 Skill 查询均串行。 |

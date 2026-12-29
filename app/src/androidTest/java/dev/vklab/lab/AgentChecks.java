@@ -136,7 +136,7 @@ final class AgentChecks {
         var payload=new JSONObject(posts.get(index).sent.toString("UTF-8"));
         check(model.equals(payload.getString("model"))&&effort.equals(payload.getString("reasoning_effort")),"selection");
         var tools=payload.getJSONArray("tools");
-        check(tools.length()==MENU.definitions.size()+(BuildConfig.CONTROL_LAB&&tools.toString().contains("browser_open")?1:0),"unexpected tool contract");
+        check(tools.length()==MENU.definitions.size()+(tools.toString().contains("browser_open")?1:0),"unexpected tool contract");
         if(model.startsWith("deepseek")){
             JSONArray messages=payload.getJSONArray("messages");
             for(int i=0;i<messages.length();i++){

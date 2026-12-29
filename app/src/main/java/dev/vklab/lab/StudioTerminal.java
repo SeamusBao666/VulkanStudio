@@ -38,7 +38,7 @@ final class StudioTerminal {
         ui.pad(location,12,0,4,0);
         top.addView(location,ui.weight(true,1));
         mode=ui.action("sh",MINT,"",v->{if(allowed()){if(shell==null)openShell();else shell.interrupt();}});
-        if(BuildConfig.CONTROL_LAB)top.addView(mode,ui.params(54,ui.match));
+        top.addView(mode,ui.params(54,ui.match));
         top.addView(ui.action("help",LILAC,"",v->help()),ui.params(48,ui.match));
         clear=ui.action("",LILAC,"",v->transcript.setText(""));
         top.addView(clear,ui.params(60,ui.match));
@@ -144,7 +144,7 @@ final class StudioTerminal {
     void enter(){
         root.setVisibility(View.VISIBLE);
         updateLocation();
-        if(!started)print(a.getString(R.string.cli_intro)+(BuildConfig.CONTROL_LAB?"\n"+a.getString(R.string.sh_intro):""),MUTED);
+        if(!started)print(a.getString(R.string.cli_intro)+"\n"+a.getString(R.string.sh_intro),MUTED);
         if(started&&retainedScroll>=0){
             int saved=retainedScroll;
             scroll.post(()->scroll.scrollTo(0,saved));
@@ -197,14 +197,14 @@ final class StudioTerminal {
     void fail(int resource){print(a.getString(resource),RED);}
     private void help(){
         if(shell!=null){write(a.getString(R.string.sh_help));return;}
-        write(a.getString(R.string.cli_help)+(BuildConfig.CONTROL_LAB?"\n"+a.getString(R.string.sh_intro):""));
+        write(a.getString(R.string.cli_help)+"\n"+a.getString(R.string.sh_intro));
     }
     private boolean allowed(){
         return a.foreground()&&a.hasWindowFocus()&&ui.commandsVisible()&&!a.gitVisible()&&
             !a.controls.clicking()&&!a.operator.active();
     }
     private void openShell(){
-        if(!BuildConfig.CONTROL_LAB||!allowed()||shell!=null)return;
+        if(!allowed()||shell!=null)return;
         input.setText("");
         print(a.getString(R.string.sh_help),MUTED);
         transcript.append("\n");
@@ -285,7 +285,7 @@ final class StudioTerminal {
             print("$ "+line,MINT);
             return;
         }
-        if(BuildConfig.CONTROL_LAB&&line.strip().equals("sh")){openShell();return;}
+        if(line.strip().equals("sh")){openShell();return;}
         if(line.isBlank())return;
         input.setText("");
         try{

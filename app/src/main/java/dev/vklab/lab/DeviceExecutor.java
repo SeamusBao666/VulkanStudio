@@ -117,7 +117,7 @@ final class DeviceExecutor implements AutoCloseable {
             }
         }
         var size=backend.viewport();
-        Input request=input(c,BuildConfig.CONTROL_LAB?slots:null,size);
+        Input request=input(c,slots,size);
         Bitmap expected;
         synchronized(this){
             if(!shared||pixels==null||pixels.getWidth()!=size.width||pixels.getHeight()!=size.height||

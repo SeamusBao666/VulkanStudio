@@ -91,15 +91,14 @@ final class OperatorPanel {
             a.getString(vendor==null?R.string.ui_uses_plan_allowance:R.string.ui_provider_api_charges_apply);
     }
     static String automatic(StudioActivity a,Approval.Scope scope){
-        if(scope==null)return a.getString(BuildConfig.CONTROL_LAB?R.string.agent_local_help:R.string.ai_auto_no_account);
+        if(scope==null)return a.getString(R.string.agent_local_help);
         var extra=new java.util.ArrayList<String>();
         if(scope.history())extra.add(a.getString(R.string.ui_chat_history));
         if(scope.image())extra.add(a.getString(R.string.ai_selected_images));
         if(!scope.attached().isEmpty())extra.add(a.getString(R.string.skill_manage));
         if(!scope.automatic().isEmpty())extra.add(a.getString(R.string.skill_auto));
         String selected=extra.isEmpty()?"":"\n"+a.getString(R.string.ai_included,String.join(" · ",extra));
-        if(BuildConfig.CONTROL_LAB)return a.getString(R.string.agent_local_help)+"\n"+sharing(a)+selected;
-        return a.getString(R.string.ai_auto_send,a.current().name,sharing(a),selected);
+        return a.getString(R.string.agent_local_help)+"\n"+sharing(a)+selected;
     }
     static final int WARNING=R.string.ui_only_authorize_trusted_tasks_graphics_and;
     static CheckBox library(StudioActivity a,LinearLayout panel){
@@ -112,9 +111,9 @@ final class OperatorPanel {
         a.controls.protect(panel);
         String data=remote?a.getString(R.string.ui_a_paired_client_can_issue_repeated):
             mode==Approval.AUTO?automatic(a,disclosure):sharing(a);
-        if(remote||!BuildConfig.CONTROL_LAB)data+=a.getString(R.string.ui_task_limits_caption)+new AgentLimits(a).summary(remote)+"。";
+        if(remote)data+=a.getString(R.string.ui_task_limits_caption)+new AgentLimits(a).summary(remote)+"。";
         var intro=ui.label((prompt.isBlank()?"":StudioActions.clip(prompt,160)+"\n\n")+data+
-            (!remote?a.getString(R.string.ui_agent_access_scope)+"\n"+a.getString(BuildConfig.CONTROL_LAB?R.string.agent_web_help:R.string.web_disclosure):"")+
+            (!remote?a.getString(R.string.ui_agent_access_scope)+"\n"+a.getString(R.string.agent_web_help):"")+
             "\n\n"+scope(a,mode)+
             (remote?a.getString(R.string.ui_leaving_the_app_revokes_execution_but):a.getString(R.string.ui_edit_or_add_requests_at_any)),14,INK,false);
         intro.setSingleLine(false);intro.setEllipsize(null);panel.addView(intro);
