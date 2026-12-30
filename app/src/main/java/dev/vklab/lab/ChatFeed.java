@@ -21,6 +21,12 @@ final class ChatFeed {
     private record ToolRow(TextView view,String label){}
     private final java.util.Map<String,ToolRow> tools=new java.util.HashMap<>();
     private boolean follow=true;
+    // Only the already displayed user bubble. Never inspect tools, replies or page contents.
+    private TextView recentUser;
+    String feedbackCode="";
+    Object feedbackMessage(){return recentUser;}
+    String feedbackText(){return recentUser==null?"":recentUser.getText().toString();}
+    void clearFeedback(){recentUser=null;feedbackCode="";}
 
     ChatFeed(StudioActivity a,StudioUi ui,ScrollView scroll,EditText input,ReplySpeech speech){
         this.a=a;this.ui=ui;this.scroll=scroll;composer=input;this.speech=speech;
@@ -133,6 +139,7 @@ final class ChatFeed {
         follow=false;
     }
     void history(JSONArray turns){
+        if(live.getChildCount()==0)clearFeedback();
         past.removeAllViews();
         earlier(turns,turns.length());
         bottom();
@@ -153,7 +160,8 @@ final class ChatFeed {
             var row=turns.optJSONObject(i);
             if(row==null)continue;
             AiHistory.messages(row,(user,value)->{
-                bubble(group,value,user);
+                var line=bubble(group,value,user);
+                if(user&&end==turns.length()&&live.getChildCount()==0)recentUser=line;
                 if(!user)speech.add(group,value,false);
             });
             if(composer!=null)receipt(group,row.optString("usage"),false,row.optBoolean("interrupted")&&i==turns.length()-1&&live.getChildCount()==0,TaskChanges.from(row.optJSONArray("changes")));
@@ -165,7 +173,8 @@ final class ChatFeed {
         if(undo!=null&&undo.getParent() instanceof ViewGroup bar){bar.removeView(undo);undo=null;}
         if(resume!=null&&resume.getParent() instanceof ViewGroup parent){parent.removeView(resume);resume=null;}
         partial("");
-        bubble(live,value,true);
+        recentUser=bubble(live,value,true);
+        feedbackCode="";
         bottom();
     }
     void step(String value){
@@ -284,6 +293,7 @@ final class ChatFeed {
     void finish(String value,boolean ok,String replyText){
         for(var row:tools.values())row.view().setText(a.getString(R.string.ai_tool_status,row.label(),
             a.getString(ok?R.string.ui_finished:R.string.ui_stopped)));
+        feedbackCode=ok?"":FeedbackData.diagnostic(value);
         tools.clear();
         clearOptions();
         partial("");

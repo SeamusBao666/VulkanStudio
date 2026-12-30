@@ -315,6 +315,14 @@ public final class StudioAiChecks extends Instrumentation {
         Bundle status=new Bundle();
         try{
             Context ctx=getTargetContext();
+            if("feedback-frame".equals(browserMode)){
+                FeedbackFrameChecks.run(this,status);
+                finish(Activity.RESULT_OK,status);return;
+            }
+            if("feedback".equals(browserMode)){
+                FeedbackChecks.run(this,status);
+                finish(Activity.RESULT_OK,status);return;
+            }
             if(browserLab){
                 check(BuildConfig.CONTROL_LAB&&"dev.vklab.lab.review.dec28".equals(ctx.getPackageName()),"Control Lab only");
                 if(!"browser-lab".equals(browserMode)){
@@ -635,7 +643,8 @@ public final class StudioAiChecks extends Instrumentation {
             if(exercise)exerciseCatalog(ctx,treeOnly?new String[0]:rows,tree);
             finish(Activity.RESULT_OK,status);
         }catch(Throwable e){
-            if(browserLab||gitOnly||terminalOnly||captureOnly||agentTrial!=null||koogMcp||loginOnly){
+            if(browserLab||gitOnly||terminalOnly||captureOnly||agentTrial!=null||koogMcp||loginOnly||
+                "feedback".equals(browserMode)||"feedback-frame".equals(browserMode)){
                 // Class and line numbers only, including failures inside Android transport adapters.
                 StringBuilder trace=new StringBuilder();
                 for(Throwable t=e;t!=null&&trace.length()<1500;t=t.getCause()){

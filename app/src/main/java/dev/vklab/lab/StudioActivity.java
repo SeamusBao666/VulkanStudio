@@ -22,6 +22,8 @@ public final class StudioActivity extends Activity {
     private int rate;
     private StudioUi ui;
     StudioUi deviceUi(){return ui;}
+    CodexPanel feedbackPanel(){return assistant.codex;}
+    private FeedbackPanel feedback;
     private GitPanel git;
     StudioControls controls;
     WebPreview.Decoder webDecoder=WebPreviewService::open;
@@ -832,6 +834,7 @@ public final class StudioActivity extends Activity {
     void options(){
         var items=new java.util.ArrayList<>(List.of(getString(R.string.ui_vulkan_support),getString(R.string.ui_openxr_support),getString(R.string.language),getString(R.string.ui_about_app),getString(R.string.build_force_run),getString(R.string.git_title)));
         items.add(getString(R.string.browser_personal));
+        items.add(getString(R.string.feedback_title));
         controlMenu(getString(R.string.app_name),items,StudioControls.NORMAL,i->{
             switch(i){
                 case 0 -> capabilities(false);
@@ -842,6 +845,12 @@ public final class StudioActivity extends Activity {
                 case 5 -> {
                     if(controls.clicking())controls.reject("本地 Git 请用 git_status 等工具。本人管理身份和远端用 open_git");
                     else git();
+                }
+                case 7 -> {
+                    // Navigation can open an empty form. No control channel may inspect or submit it.
+                    if(!foreground()||feedback!=null)return;
+                    feedback=new FeedbackPanel(this,()->feedback=null);
+                    feedback.open();
                 }
                 case 6 -> {
                     if(controls.clicking())controls.reject("请用 browser_open 请求使用浏览器，当前标签需本人确认。");
@@ -1059,6 +1068,10 @@ public final class StudioActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(FeedbackPanel.handles(request)){
+            if(feedback!=null)feedback.saved(request,result==RESULT_OK?data:null);
+            return;
+        }
         if(apkExport.receive(request,result==RESULT_OK&&data!=null?data.getData():null))return;
         if(deviceRunner.documentResult(request,result==RESULT_OK?data:null))return;
         if(skillPanel.receive(request,result==RESULT_OK&&data!=null?data.getData():null))return;
@@ -1351,8 +1364,10 @@ public final class StudioActivity extends Activity {
         if(Build.VERSION.SDK_INT>=36)StudioFunctions.enter(this);
         assistant.resumePage();
         libraries.picker.resume();
+        if(feedback!=null)feedback.resume();
     }
     @Override protected void onPause(){
+        if(feedback!=null)feedback.pause();
         git.close();
         ui.endConsoleSession();
         skills.revoke(ProjectSkills.Use.EXTERNAL);
@@ -1374,6 +1389,7 @@ public final class StudioActivity extends Activity {
         super.onStop();
     }
     @Override protected void onDestroy(){
+        if(feedback!=null)feedback.close();
         operator.browser.pages.destroy();
         git.close();
         ui.endConsoleSession();

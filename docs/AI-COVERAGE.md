@@ -12,6 +12,7 @@
 |---|---|---|---|
 | ChatGPT 动态注册、重新授权、账号选择、忘记与退出 | 仅 `-PlocalCodex` 非 Play debug，由本人阅读说明、选择注册记录并在系统浏览器确认。授权、清除和系统解锁不开放给 AI 或外部调用方 | 核验登录不发草稿、拒绝套餐不推理、同邮箱不同注册分开、退出后可选原记录、忘记仅作用于本机。清除失败须提示重试，撤销未确认时到 ChatGPT 设置断开 | [离线身份测试](AI-UPGRADE.md#升级短测)及[本人核对路径](AI-OPERATOR.md#本机-chatgpt-接入范围) |
 | 套餐前台请求与账号边界 | 仅本人当前会话和所选内容，套餐不自动切换到 API 计费 | 分别在模型查询、对话和 Agent 期间切到后台，核对停止、回前台不重发。模拟续期失效和退出后切后台，换注册记录时检查旧图片、草稿、历史、审批与迟到调用均不沿用 | `test_chatgpt_auth.py`、`test_chatgpt_responses.py`，另按[设备说明](DRIVER-DEVICE-TESTS.md)手动核对生命周期与界面 |
+| [问题反馈](FEEDBACK.md) | 内置 Agent、MCP、AppFunctions 可按原有界面授权发现更多菜单并导航到空白表单。表单内容、提交、导出和系统确认只供本人操作。Chat 和分享不提交 | 预览并点发送才检查服务。只有校验成功的回执显示编号。拒绝过期预览、占位响应和重复提交，取消不自动重发 | `feedback`、`feedback-frame`、`tools/test_feedback.py`、Worker 合成协议 |
 | 个人非 Play debug 构建中 Codex 使用本人 ChatGPT 套餐 | 只在用户选择的套餐会话、模型目录、工具和前台授权内执行。与对话、ADK、Koog 复用连接，其他账号与外部入口不继承权限 | HTTP 200 按正文识别事件流，完整结束并核对回执后才允许调用。拒绝网页、单段 JSON、错误流、截断、停止和过期请求，不自动重发。界面只显示本地分类 | `driver-ui-plan`、`CodexTransportChecks`、[隔离构建](CODEX-ISOLATED-BUILD.md) |
 | Claude、Gemini API | ADK、Koog 使用本人所选的连接。纯对话无工具 | 双图按序返回，签名与调用 ID 配对。缺少必需签名、参数不完整或断流时禁止执行 | [供应商协议验证](PROVIDER-COMPATIBILITY.md)、`ProviderContinuationChecks` |
 | 内置 Agent 驱动选择 | 未保存驱动时默认 ADK，保留已有选择。内置 AI 用一个菜单平铺对话、Agent · Codex、Agent · ADK、Agent · Koog（已弃用）。在菜单查看当前选择及不可用原因。只在前台空闲时切换，不授予账号、工程或审批权限。MCP、AppFunctions 不继承驱动的会话 | 保留已选历史、附件和草稿。运行中先停止，加载或能力检查失败时明确拒绝。纯对话无动作接口 | `driver-picker`、`DriverChecks`、`AdkChecks`、[驱动与供应商](AGENT-DRIVERS.md) |
