@@ -17,6 +17,26 @@ final class CodexNotices {
         return text;
     }
     static List<Document> read(Context context)throws IOException,JSONException{
+        var docs=new ArrayList<Document>();
+        var assets=context.getAssets();
+        for(String name:List.of("LICENSE","NOTICE")){
+            try(var in=assets.open("licenses/"+name)){
+                docs.add(new Document("VicoFun · "+name,new String(in.readAllBytes(),UTF_8)));
+            }
+        }
+        if(BuildConfig.CODEX_ISOLATED)docs.addAll(codex(context));
+        String[] bundled=assets.list("licenses");
+        if(bundled==null)throw new IOException("licenses");
+        Arrays.sort(bundled);
+        for(String name:bundled){
+            if(!name.endsWith(".txt")&&!name.endsWith(".md"))continue;
+            try(var in=assets.open("licenses/"+name)){
+                docs.add(new Document(name,new String(in.readAllBytes(),UTF_8)));
+            }
+        }
+        return docs;
+    }
+    private static List<Document> codex(Context context)throws IOException,JSONException{
         var abi=LocalClang.targetAbi();
         var base="codex-licenses/"+abi+"/";
         var files=new LinkedHashMap<String,String>();

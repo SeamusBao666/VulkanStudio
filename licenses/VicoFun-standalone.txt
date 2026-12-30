@@ -1,0 +1,9 @@
+VicoFun standalone runtime
+Copyright (c) 2026 Seamus Bao
+
+The original VicoFun code in the Android application template, native
+runner (libnative_runner.so) and runtime support linked into libstudio_user.so
+is licensed under the Apache License, Version 2.0. See assets/licenses/LICENSE.
+
+The project authors retain their rights in their own code and assets.
+Third-party components remain subject to their respective licenses.

@@ -101,8 +101,8 @@
 
 不支持套餐登录且尚未选择 API 连接时，发送、设置和历史会打开供应商菜单。账号切换、费用选择和清除旧登录均由本人操作。清除旧套餐登录不解锁连接，不能代替线上撤销。保留 API 账号的历史及设置。内置 Agent、MCP、AppFunctions 和分享导入均不能代办授权。
 
-## Codex 许可与源码
+## 许可与源码
 
-带 `CODEX_ISOLATED` 的构建可从「更多选项 → 关于 VicoFun → Codex 许可与源码」离线查阅当前 ABI 的第三方许可、署名、变更与同版源码地址。无需账号或套餐。打开 APK 内 `assets/codex-licenses/<ABI>/notices.zip`，从 `sources/` 提取对应 MPL 源码，按 `sources.json` 核对哈希。网址仅作文本展示，可由本人选择复制。查看和检索不会启动浏览器、上传资料或读写工程。
+所有构建均可从「更多选项 → 关于 VicoFun → 许可与源码」离线查阅 VicoFun 的 Apache-2.0 原文、NOTICE 与随包第三方许可。内置 Codex 的构建还可查阅当前 ABI 的第三方许可、署名、变更与同版源码地址。无需账号或套餐。打开 APK 内 `assets/codex-licenses/<ABI>/notices.zip`，从 `sources/` 提取对应 MPL 源码，按 `sources.json` 核对哈希。网址仅作文本展示，可由本人选择复制。查看和检索不会启动浏览器、上传资料或读写工程。
 
-内置 Agent、手机和桌面 MCP、App Functions 均沿用前台界面授权。用 `ui_list` 找到入口，`ui_click` 打开条目、翻页或关闭，`ui_input` 输入检索词后点击搜索，`ui_scroll` 滚动。每步重新 `ui_list`，用 `licensePage` 核对当前页原文、加载、无匹配或读取失败。只读正文来自随包资料，不返回搜索框输入或其他窗口文本。离开前台、撤权、切换工程或关闭窗口后原目标失效。无内置 Codex 时隐藏入口。设备用例 `driver-licenses` 从更多选项进入，核对源码路径、上下页、OpenAI 声明、Apache 许可、变更、检索失败和 MPL 原文。
+内置 Agent、手机和桌面 MCP、App Functions 均沿用前台界面授权。用 `ui_list` 找到入口，`ui_click` 打开条目、翻页或关闭，`ui_input` 输入检索词后点击搜索，`ui_scroll` 滚动。每步重新 `ui_list`，用 `licensePage` 核对当前页原文、加载、无匹配或读取失败。只读正文来自随包资料，不返回搜索框输入或其他窗口文本。离开前台、撤权、切换工程或关闭窗口后原目标失效。无内置 Codex 时省略其专属条目。设备用例 `driver-licenses` 从更多选项进入，核对源码路径、上下页、OpenAI 声明、Apache 许可、变更、检索失败和 MPL 原文。

@@ -43,6 +43,18 @@ public final class HostExport extends KeyStoreSpi {
                     assertTrue(zip.getEntry("lib/"+abi+"/libstudio_user.so").getSize()>4096);
                     assertTrue(zip.getEntry("lib/"+abi+"/libnative_runner.so").getSize()>4096);
                 }
+                try(var in=zip.getInputStream(zip.getEntry("assets/licenses/NOTICE"))){
+                    String text=Project.text(in.readAllBytes());
+                    assertTrue(text.contains("Copyright (c) 2026 Seamus Bao"));
+                    assertTrue(text.contains("libnative_runner.so"));
+                    assertTrue(text.contains("Apache License, Version 2.0"));
+                    assertFalse(text.contains("Codex"));
+                }
+                try(var in=zip.getInputStream(zip.getEntry("assets/licenses/TinyGLTF.txt"))){
+                    String text=Project.text(in.readAllBytes());
+                    assertTrue(text.contains("Copyright (c) 2017 Syoyo Fujita"));
+                    assertTrue(text.contains("Copyright (c) 2026 - Present: Syoyo Fujita"));
+                }
                 for(String name:List.of("earcut","tinyxml2")){
                     String license="third_party/"+name+"/LICENSE.txt";
                     try(var in=zip.getInputStream(zip.getEntry("assets/licenses/"+license))){
@@ -50,7 +62,7 @@ public final class HostExport extends KeyStoreSpi {
                     }
                 }
             }
-            log.append("Verified application metadata, Android manifest, both runtimes and both imported licenses\n");
+            log.append("Verified metadata, Android manifest, both runtimes, notices and both imported licenses\n");
         }catch(Exception failure){throw new AssertionError(log.toString(),failure);}
         finally{
             Security.removeProvider(STORE);signing=null;

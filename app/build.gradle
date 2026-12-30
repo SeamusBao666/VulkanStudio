@@ -357,6 +357,15 @@ def copyLessons = tasks.register('copyLessons', Sync) {
     }
     from(rootProject.file('licenses')) { include '*.txt', 'NATIVE-COMPONENTS.md'; into 'licenses' }
     from(rootProject.files('LICENSE', 'NOTICE')) { into 'licenses' }
+    // The editor ships NDK headers and runtime inputs even without Codex.
+    ['NOTICE', 'NOTICE.toolchain'].each { name ->
+        def notice = new File(android.ndkDirectory, name)
+        inputs.file notice
+        from(notice) {
+            into 'licenses'
+            rename { "Android-NDK-${name}.txt" }
+        }
+    }
     def iconvSource = rootProject.file('prebuilt/sources/libiconv-1.19.1.tar.gz')
     inputs.file iconvSource
     doFirst {

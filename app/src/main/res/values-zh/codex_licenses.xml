@@ -1,12 +1,12 @@
 <resources>
-    <string name="codex_licenses">Codex 许可与源码</string>
-    <string name="codex_notices_intro">VicoFun 为 Android 修改了 OpenAI Codex。第三方组件仍适用各自的许可。可离线查阅，长按源码网址即可选择并复制。</string>
+    <string name="codex_licenses">许可与源码</string>
+    <string name="codex_notices_intro">VicoFun 自有代码采用 Apache 2.0。第三方组件适用各自的许可。长按源码网址即可选择并复制。</string>
     <string name="codex_sources">Codex 和 MPL 2.0 组件源码</string>
     <string name="codex_changes">Android 变更说明</string>
     <string name="codex_attributions">署名</string>
     <string name="codex_notices_query">组件名称或许可正文</string>
     <string name="codex_notices_search">搜索</string>
-    <string name="codex_notices_error">无法读取随附声明。请检查原 APK 的 assets/codex-licenses/ 目录。</string>
+    <string name="codex_notices_error">无法读取随附声明。请检查 APK 的 assets/licenses/ 和随包的 assets/codex-licenses/。</string>
     <string name="codex_notices_prev">上一页</string>
     <string name="codex_notices_next">下一页</string>
 </resources>

@@ -177,10 +177,12 @@ final class ApkExport {
             zip.write(project.window.json().toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
             zip.closeEntry();
             writeLibraryLicenses(zip,project);
-            for(String notice:List.of("LICENSE","libcxx.txt","libcxxabi.txt","compiler-rt.txt","LLVM.txt",
+            for(String notice:List.of("LICENSE","NOTICE","libcxx.txt","libcxxabi.txt","compiler-rt.txt","LLVM.txt",
                     "TinyGLTF.txt","OpenXR.txt")){
                 if(notice.equals("OpenXR.txt")&&!openxr)continue;
-                try(var in=context.getAssets().open("licenses/"+notice)){
+                // Only the runtime and template ship with the user's application.
+                String source=notice.equals("NOTICE")?"VicoFun-standalone.txt":notice;
+                try(var in=context.getAssets().open("licenses/"+source)){
                     zip.putNextEntry(new ZipEntry("assets/licenses/"+notice));
                     in.transferTo(zip);
                     zip.closeEntry();

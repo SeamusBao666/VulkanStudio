@@ -1,5 +1,6 @@
 """Verify the editor's shared runtime in built APKs and Android App Bundles."""
 import hashlib
+from pathlib import Path
 from zipfile import ZipFile
 
 if __package__:
@@ -19,6 +20,17 @@ def check_editor(archive: ZipFile, prefix: str = "", *, codex=False):
             raise ValueError("Incorrect Agent service " + name)
     if "assets/licenses/ADK.txt" not in files:
         raise ValueError("Missing ADK license")
+    for name in ("NOTICE", "NOTICE.toolchain"):
+        if not archive.read(prefix + f"assets/licenses/Android-NDK-{name}.txt").strip():
+            raise ValueError(f"Empty NDK {name}")
+    root = Path(__file__).resolve().parents[1]
+    for name in ("LICENSE", "NOTICE"):
+        text = archive.read(prefix + "assets/licenses/" + name)
+        if text != (root / name).read_bytes():
+            raise ValueError("Stale VicoFun " + name)
+        if name == "LICENSE" and hashlib.sha256(text).hexdigest() != (
+                "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"):
+            raise ValueError("Expected the original Apache License 2.0")
     source = "assets/licenses/sources/libiconv-1.19.1.tgz"
     if source not in files or "assets/licenses/sources/pack.py.txt" not in files:
         raise ValueError("Missing libiconv source or relocation script")

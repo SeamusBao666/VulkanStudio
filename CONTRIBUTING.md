@@ -2,6 +2,15 @@
 
 Thanks for considering a contribution. Please keep changes focused and report exactly what was verified.
 
+## Licensing
+
+Submit only work you have the right to contribute. Unless you explicitly
+state otherwise, contributions intentionally submitted for inclusion in
+VicoFun are covered by Section 5 of the [Apache License 2.0](LICENSE).
+Identify third-party materials, their sources and redistribution terms.
+Keep copyright and license notices intact and mark changes to upstream files.
+Do not include employer-owned work without permission.
+
 ## Before changing code
 
 1. Read [AGENTS.md](AGENTS.md) for the project boundaries and architecture principles.

@@ -52,6 +52,6 @@ Linux 主机按环境将 `python` 换成 `python3`。核验工具需能找到 An
 
 - [OpenAI Codex rust-v0.180.0](https://github.com/openai/codex/tree/rust-v0.180.0) 按 [Apache-2.0](https://github.com/openai/codex/blob/rust-v0.180.0/LICENSE) 提供。[Termux Android 补丁](https://github.com/termux/termux-packages/tree/a388fb4a9aa7c97e8cdef802f4ef769503266aa8/packages/codex)以源码应用。构建使用 Rust 1.99.1、Linux NDK r27c、Android API 34。完整配方见 [tools/codex_android](../tools/codex_android)。
 - JNI 在隔离进程中承载上游 App Server。模型调用和工具经编辑器受控入口，所有驱动共用业务执行与本人审批。Android 适配不启用 Starlark 调试适配器及其 DAP 依赖。构建时按 Rust 类型路径排序 JNI 宏生成的检查。构建会检查依赖图、实际链接记录、ELF、变更标记和许可材料。
-- 从「更多选项 → 关于 VicoFun → Codex 许可与源码」离线查看署名、许可和对应源码说明。将 APK 作为 ZIP 打开，分别在 `assets/codex-licenses/arm64-v8a/`、`assets/codex-licenses/x86_64/` 获取原始 LICENSE、NOTICE、Cargo.lock、依赖清单、ELF 记录和 `notices.zip`。归档内 `SOURCE-CODE.txt` 和 `sources.json` 列出来源，`sources/` 免费提供对应 MPL 组件源码。`.crate` 使用 tar.gz 解包，`.tar` 使用 tar 解包。
+- 从「更多选项 → 关于 VicoFun → 许可与源码」离线查看署名、许可和对应源码说明。将 APK 作为 ZIP 打开，分别在 `assets/codex-licenses/arm64-v8a/`、`assets/codex-licenses/x86_64/` 获取原始 LICENSE、NOTICE、Cargo.lock、依赖清单、ELF 记录和 `notices.zip`。归档内 `SOURCE-CODE.txt` 和 `sources.json` 列出来源，`sources/` 免费提供对应 MPL 组件源码。`.crate` 使用 tar.gz 解包，`.tar` 使用 tar 解包。
 - 编辑器工具链的 libiconv 1.19.1 源码及打包脚本在 `assets/licenses/sources/`，动态库替换说明见 [NATIVE-COMPONENTS.md](../licenses/NATIVE-COMPONENTS.md)。
-- 分享原版或修改版须遵守 [LICENSE](../LICENSE)、[NOTICE](../NOTICE) 和各组件自身许可。保留与实物对应的材料及修改说明，不得给第三方源码加上项目自有代码的非商业限制。
+- 分享原版或修改版须遵守 [LICENSE](../LICENSE)、[NOTICE](../NOTICE) 和各组件自身许可。VicoFun 自有代码适用 Apache-2.0。请保留与实物对应的材料及修改说明。第三方组件、SDK、示例素材和商标各按其原条款处理。
