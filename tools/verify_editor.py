@@ -51,10 +51,12 @@ def check_editor(archive: ZipFile, prefix: str = "", *, codex=False):
     # of the retired pairing UI and external device control transport.
     required = ("AdbInvitation", "McpRoute", "McpSession", "McpServer", "AndroidShell",
                 "BrowserSession", "BrowserPolicy", "WebDock", "PersonalWindow",
-                "SharedPageView", "WebBookmarks", "SharedLibraries")
+                "SharedPageView", "WebBookmarks", "SharedLibraries", "FeedbackPanel", "FeedbackClient",
+                "FeedbackData")
     forbidden = ("AdbClient", "LocalAdb", "DeviceSetup", "AdbControl", "AdbPolicy",
                  "DeviceTarget", "ControlRequest", "ControlProbe", "StudioAiChecks", "DriverChecks",
-                "CodexPlanUiChecks", "CodexLicenseChecks", "CodexUiChecks", "CodexTlsChecks", "ProviderContract", "DraftUndoChecks")
+                "CodexPlanUiChecks", "CodexLicenseChecks", "CodexUiChecks", "CodexTlsChecks", "ProviderContract", "DraftUndoChecks",
+                 "FeedbackChecks", "FeedbackFrameChecks", "FeedbackDataChecks")
 
     def descriptor(name):
         return f"Ldev/vklab/lab/{name};".encode()

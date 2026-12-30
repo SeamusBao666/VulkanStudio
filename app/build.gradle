@@ -22,6 +22,12 @@ if (lite && (play || preview || localCodex || driverTest || hasProperty('spatial
 if (driverTest && (!withCodex || hasProperty('spatialPreview')))
     throw new GradleException('driverTest requires a direct Codex build')
 if (lite) layout.buildDirectory.set(file('build/lite'))
+def feedbackTest = project.hasProperty('feedbackTest')
+if (feedbackTest) {
+    if (!complete || driverTest || phone || hasProperty('spatialPreview'))
+        throw new GradleException('Build feedbackTest separately')
+    layout.buildDirectory.set(file('build/feedback'))
+}
 if (['codexNativeProbe','codexPreview','driversPreview','codexX86Only'].any { project.hasProperty(it) })
     throw new GradleException('Retired Codex build flag. See docs/AGENT-DRIVERS.md')
 if (localCodex && (play || agentPreview || webPreview || project.hasProperty('spatialPreview')))
@@ -69,7 +75,7 @@ dependencies {
     // the same implementation. Test probes never enter the main APK.
     runtimeOnly project(':studio-agent')
     implementation project(':studio-web')
-    if (controlLab || controlProbe) androidTestImplementation "com.squareup.okhttp3:okhttp:$okhttpVersion"
+    implementation "com.squareup.okhttp3:okhttp:$okhttpVersion"
     implementation 'androidx.webkit:webkit:1.14.0'
     androidTestRuntimeOnly project(path: ':studio-agent', configuration: 'androidProbes')
     implementation 'org.eclipse.jgit:org.eclipse.jgit:7.8.1.202611041320-r'
@@ -140,6 +146,15 @@ android {
     }
     externalNativeBuild {
         cmake { path file('src/main/cpp/CMakeLists.txt'); version '3.22.1' }
+    }
+    if (feedbackTest) {
+        buildTypes.debug {
+            applicationIdSuffix '.feedback'
+            versionNameSuffix '-feedback.1'
+            manifestPlaceholders.studioLabel = 'VicoFun Feedback'
+            debuggable false
+            jniDebuggable false
+        }
     }
     if (controlLab || controlProbe) {
         buildTypes.debug {

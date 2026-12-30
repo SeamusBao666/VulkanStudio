@@ -43,6 +43,14 @@ final class CodexPanel {
     private boolean showingMcp,showingFunctions;
     private boolean accessOpen(){return showingMcp||showingFunctions;}
     private ChatFeed feed;
+    private String feedbackOwner="";
+    private boolean feedbackCurrent(){
+        return !external&&feed!=null&&!signingIn&&feedbackOwner.equals(accountId())&&
+            (ApiVendor.selected!=null?!lockedKey(ApiVendor.selected):displayedSession==auth.sessionRevision()&&!auth.locked());
+    }
+    Object feedbackMessage(){return feedbackCurrent()?feed.feedbackMessage():null;}
+    String feedbackText(){return feedbackCurrent()?feed.feedbackText():"";}
+    String feedbackCode(){return feedbackCurrent()?feed.feedbackCode:"";}
     private TextView modePicker,approval,externalTab,exchangeTab,policy,quickCopy,voice,attach,attachmentSummary;
     private final AiMenus menus;
     private AiMenus.Provider builtin;
@@ -70,6 +78,7 @@ final class CodexPanel {
             !BuildConfig.CHATGPT_PLAN&&auth.signedIn()?this::clearPreviousLogin:null);
     }
     private void bind(ApiVendor vendor){
+        if(feed!=null)feed.clearFeedback();
         ApiVendor.selected=vendor;
         if(vendor==null)displayedSession=auth.sessionRevision();
         history=new AiHistory(a,vendor);
@@ -253,6 +262,7 @@ final class CodexPanel {
     private Object workspace=new Object();
     private Approval.Scope automaticScope;
     void workspaceChanging(){
+        if(feed!=null)feed.clearFeedback();
         if(screenshot!=null)screenshot.clear();
         workspace=new Object();
         automaticScope=null;
@@ -846,6 +856,7 @@ final class CodexPanel {
         progress.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         progress.setVisibility(View.GONE);
         feed=new ChatFeed(a,ui,scroll,input,speech);
+        feedbackOwner=accountId();
         body.addView(feed.view,ui.params(ui.match,ui.wrap));
         if(selectedRows==null)loadHistory();
         else feed.history(selectedRows);
@@ -1265,7 +1276,10 @@ final class CodexPanel {
             // Authorization may finish while the browser still has focus.
             // Keep a signed-out draft only on an initial grant. Never carry a
             // previous session's input or selected attachments into another.
-            if(!active&&auth.signedIn())displayedSession=auth.sessionRevision();
+            if(!active&&auth.signedIn()){
+                displayedSession=auth.sessionRevision();
+                feedbackOwner=accountId();
+            }
             if(error==null)clearAccountAccess();
             signingIn=false;
             main.removeCallbacks(loginTick);
@@ -1907,6 +1921,7 @@ final class CodexPanel {
         boolean sameProject=replyScope.equals(a.current().key());
         if(sameProject&&draftThread!=null){
             feed=new ChatFeed(a,ui,scroll,null,speech);
+            feedbackOwner=accountId();
             body.addView(feed.view,ui.params(ui.match,ui.wrap));
             feed.beforeAnswer(draftThread);
         }

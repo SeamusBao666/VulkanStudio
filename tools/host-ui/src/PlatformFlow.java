@@ -41,6 +41,123 @@ public class PlatformFlow {
         if(controller!=null)controller.destroy();
         if(activity!=null)activity.pause().stop().destroy();
     }
+    private FeedbackPanel feedbackPreview(boolean includeMessage){
+        var panel=new FeedbackPanel(a,()->ReflectionHelpers.setField(a,"feedback",null));
+        ReflectionHelpers.setField(a,"feedback",panel);
+        panel.open();idle();
+        AlertDialog dialog=ReflectionHelpers.getField(panel,"dialog");
+        android.widget.EditText description=ReflectionHelpers.getField(panel,"description");
+        android.widget.CheckBox source=ReflectionHelpers.getField(panel,"source");
+        android.widget.CheckBox context=ReflectionHelpers.getField(panel,"context");
+        description.setText("Export locally\npassword: fixture");
+        source.setChecked(true);
+        context.setChecked(includeMessage);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();idle();
+        assertNotNull(ReflectionHelpers.getField(panel,"body"));
+        return panel;
+    }
+    private int feedbackPicker(FeedbackPanel panel){
+        AlertDialog dialog=ReflectionHelpers.getField(panel,"dialog");
+        var export=dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+        assertTrue(export.isEnabled());
+        assertTrue(export.performClick());idle();
+        var pick=shadowOf(a).getNextStartedActivityForResult();
+        assertTrue(FeedbackPanel.handles(pick.requestCode));
+        assertEquals(android.content.Intent.ACTION_CREATE_DOCUMENT,pick.intent.getAction());
+        assertEquals("application/json",pick.intent.getType());
+        return pick.requestCode;
+    }
+    @Test public void uiFeedbackExportOnlyReviewedBytes()throws Exception{
+        // Never launch a real document provider. Only the synthetic output stream
+        // is registered, with no remote transport or system authorization.
+        var panel=feedbackPreview(false);
+        AlertDialog dialog=ReflectionHelpers.getField(panel,"dialog");
+        android.widget.TextView status=ReflectionHelpers.getField(panel,"status");
+        byte[] reviewed=ReflectionHelpers.getField(panel,"body");
+        assertNotNull(reviewed);
+        var visible=new JSONObject(new String(reviewed,java.nio.charset.StandardCharsets.UTF_8));
+        assertEquals("Export locally\n[redacted]",visible.getString("description"));
+        assertEquals(BEFORE,visible.getJSONObject("source").getString("text"));
+        var export=dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+        var dest=android.net.Uri.parse("content://fixture.invalid/local-report");
+        var bytes=new java.io.ByteArrayOutputStream();
+        shadowOf(a.getContentResolver()).registerOutputStream(dest,bytes);
+        for(int attempt=0;attempt<3;attempt++){
+            int request=feedbackPicker(panel);
+            activity.pause();
+            if(attempt==0)a.onActivityResult(request,Activity.RESULT_CANCELED,null);
+            else{
+                var result=new android.content.Intent().setData(dest);
+                if(attempt==2)result.addFlags(android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                a.onActivityResult(request,Activity.RESULT_OK,result);
+                // A duplicate result must not discard a destination accepted before resume.
+                if(attempt==2)a.onActivityResult(request,Activity.RESULT_CANCELED,null);
+            }
+            idle();assertEquals(0,bytes.size());
+            activity.resume();idle();
+            for(int n=0;n<200&&!export.isEnabled();n++){idle();Thread.sleep(5);}
+            assertTrue(export.isEnabled());
+            if(attempt<2)assertEquals(0,bytes.size());
+        }
+        assertArrayEquals(reviewed,bytes.toByteArray());
+        assertEquals(a.getString(R.string.feedback_saved),status.getText().toString());
+        assertFalse(dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled());
+        assertNull(ReflectionHelpers.getField(panel,"active"));
+        panel.close();idle();
+    }
+    @Test public void uiFeedbackExportRejectsLatePickerAndReplacedProject(){
+        var dest=android.net.Uri.parse("content://fixture.invalid/stale");
+        var bytes=new java.io.ByteArrayOutputStream();
+        shadowOf(a.getContentResolver()).registerOutputStream(dest,bytes);
+        var result=new android.content.Intent().setData(dest)
+            .addFlags(android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        var old=feedbackPreview(false);
+        int previous=feedbackPicker(old);
+        old.close();idle();
+        var panel=feedbackPreview(false);
+        int request=feedbackPicker(panel);
+        assertNotEquals(previous,request);
+        activity.pause();
+        a.onActivityResult(previous,Activity.RESULT_OK,result);
+        Object waiting=ReflectionHelpers.getField(panel,"saving");
+        assertNotNull(waiting);
+        assertNull(ReflectionHelpers.getField(waiting,"destination"));
+        a.onActivityResult(request,Activity.RESULT_OK,result);
+        assertEquals(dest,ReflectionHelpers.getField(waiting,"destination"));
+        // Identical source and project names still refer to a different workspace.
+        var before=a.current();
+        a.loadDraft(before.copy());
+        assertNotSame(before,a.current());
+        activity.resume();idle();
+        android.widget.TextView status=ReflectionHelpers.getField(panel,"status");
+        assertEquals(a.getString(R.string.feedback_stale),status.getText().toString());
+        assertNull(ReflectionHelpers.getField(panel,"saving"));
+        assertNull(ReflectionHelpers.getField(panel,"body"));
+        assertNull(ReflectionHelpers.getField(panel,"active"));
+        assertEquals(0,bytes.size());
+        panel.close();idle();
+    }
+    @Test public void uiFeedbackExportRejectsIdenticalTextFromAnotherMessage(){
+        a.ai();idle();
+        ChatFeed feed=ReflectionHelpers.getField(a.feedbackPanel(),"feed");
+        feed.user("same text");
+        var panel=feedbackPreview(true);
+        int request=feedbackPicker(panel);
+        var dest=android.net.Uri.parse("content://fixture.invalid/changed-message");
+        var bytes=new java.io.ByteArrayOutputStream();
+        shadowOf(a.getContentResolver()).registerOutputStream(dest,bytes);
+        var result=new android.content.Intent().setData(dest)
+            .addFlags(android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        activity.pause();
+        feed.user("same text");
+        a.onActivityResult(request,Activity.RESULT_OK,result);
+        activity.resume();idle();
+        android.widget.TextView status=ReflectionHelpers.getField(panel,"status");
+        assertEquals(a.getString(R.string.feedback_stale),status.getText().toString());
+        assertNull(ReflectionHelpers.getField(panel,"body"));
+        assertEquals(0,bytes.size());
+        panel.close();idle();
+    }
     @Test public void pinSavedProjectAndRejectDeletedShortcut()throws Exception{
         var launcher=a.getSystemService(android.content.pm.ShortcutManager.class);
         shadowOf(launcher).setIsRequestPinShortcutSupported(true);

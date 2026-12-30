@@ -25,7 +25,7 @@ Third-party components retain their own terms. See [licenses/](licenses), indivi
 | [OpenAI Codex rust-v0.180.0](https://github.com/openai/codex/tree/rust-v0.180.0) | Source-built App Server with Android JNI, isolated transport and a Starlark build without the debug adapter. Included in direct builds. Excluded from Lite and Play. | [Apache 2.0 and component notices](docs/BUILD-THREE-DRIVERS.md). See assets/codex-licenses in the APK for each ABI's LICENSE, NOTICE, changes and dependency materials. |
 | Google ADK Kotlin 2.2.0, Google Gen AI Kotlin 2.5.0, Koog 1.5.0 | Built-in Agent drivers and provider codecs | [Apache 2.0](licenses/ADK.txt) |
 | jsoup 1.24.1 | Passive HTML parsing | [MIT license](licenses/jsoup.txt) |
-| OkHttp 4.12.1, Okio 3.18.2, Ktor 3.6.1 | Public HTTPS reads and outbound MCP transport | [Apache 2.0 and Public Suffix List notice](licenses/Web-HTTP.txt) |
+| OkHttp 4.12.1, Okio 3.18.2, Ktor 3.6.1 | Public HTTPS reads, user-submitted feedback and outbound MCP transport | [Apache 2.0 and Public Suffix List notice](licenses/Web-HTTP.txt) |
 | Model Context Protocol Kotlin client 0.17.0 | Outbound search only | [Upstream MIT and Apache 2.0 transition notice](licenses/MCP-Kotlin.txt) |
 | [Earcut.hpp 2.2.4](https://github.com/mapbox/earcut.hpp/tree/v2.2.4) and [TinyXML2 11.0.0](https://github.com/leethomason/tinyxml2/tree/11.0.0) | Optional source manifests. Users choose a local ZIP or approve a verified download into an ordinary project. | ISC and Zlib respectively. The project retains each original license in `third_party/<name>/LICENSE.txt`. |
 | SnakeYAML 2.7 | Project Skill metadata parsing | [licenses/SnakeYAML.txt](licenses/SnakeYAML.txt) |

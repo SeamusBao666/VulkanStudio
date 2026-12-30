@@ -1,0 +1,10 @@
+.wrangler/
+.dev.vars*
+.env*
+*.pem
+*.key
+*.p8
+*.der
+*.jsonl
+reports/
+node_modules/
