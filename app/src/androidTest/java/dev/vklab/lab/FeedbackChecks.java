@@ -206,7 +206,9 @@ final class FeedbackChecks {
         check(file.length()==2&&"project.hpp".equals(file.getString("file"))
             &&(SOURCE+"[redacted]\n// later edit\n").equals(file.getString("text")),"current unsaved file only");
         var state=report.getJSONObject("state");
-        check(state.length()==7&&state.getString("version").equals("0.19.0")&&state.getInt("api")==Build.VERSION.SDK_INT
+        String version=state.getString("version");
+        check(state.length()==7&&version.matches("[0-9]+[.][0-9]+[.][0-9]+")&&
+            BuildConfig.VERSION_NAME.equals(version+"-feedback.1")&&state.getInt("api")==Build.VERSION.SDK_INT
             &&state.getString("abi").equals("x86_64")&&state.getString("code").equals("CX-SSE-112")
             &&Set.of("CHAT","CODEX","KOOG","ADK").contains(state.getString("driver"))
             &&state.getString("model").isEmpty()&&!state.getBoolean("busy"),"safe state only");
