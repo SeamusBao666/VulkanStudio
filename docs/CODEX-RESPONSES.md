@@ -1,6 +1,6 @@
 # Codex 0.180.0 的 Responses 传输
 
-VicoFun 0.19.0（versionCode 70）仅在个人自构建 `-PlocalCodex` 中启用 Codex。空白模拟器测试另加 `-PdriverTest`。参见[驱动范围](AGENT-DRIVERS.md)、[双 ABI 隔离构建](CODEX-ISOLATED-BUILD.md)和[设备回归](DRIVER-DEVICE-TESTS.md)。本页的供应商响应均由测试夹具合成，不能证明真实账号、额度或线上推理可用。
+VicoFun 0.19.0（versionCode 70）在普通直装版中启用 Codex。空白模拟器测试另加 `-PdriverTest`。参见[驱动范围](AGENT-DRIVERS.md)、[双 ABI 隔离构建](CODEX-ISOLATED-BUILD.md)和[设备回归](DRIVER-DEVICE-TESTS.md)。本页的供应商响应均由测试夹具合成，不能证明真实账号、额度或线上推理可用。
 
 ## 四家供应商与两种 OpenAI 授权
 

@@ -66,7 +66,7 @@
 | 输入副本、运行产物、另存（RunFilePanel、RunFiles、RunOutput） | `output_list output_image output_stat` | 同名动作 | 可按授权读诊断，无输出目录授权 | 用户主动交换 | 必须本人同意分享本任务最近一次成功运行的名称与缩略图。不能读取手动运行、输入目录、临时文件、链接或其他实例。可读回字节数与 SHA-256，未开放任意文件正文。 |
 | APK 配置、签名和安装（ApkManifestPanel、ApkExportPanel、ApkInstaller） | 工程文本编辑、`apk_status` | 同名动作 | 普通工程文本读取及局部替换 | 交换工程 | 可检查清单语法、声明权限及是否正在构建。可核对导出阶段，最终签名预览由本人检查。密钥、签名身份、替换应用、平台许可和实际安装需本人。 |
 | 应用语言、运行确认、账户、语音、隐私、问题上报（StudioActivity、AiMenus、PlayPrivacy） | settings、conversation 和普通控件 | settings 和普通控件 | 同左，按调用方范围 | 无控制指令 | 切语言后重新检查 activeLocale 与 applied。审批、信任、登录、账号、系统授权、发出报告和隐私设置始终需要本人。不得用自动审批改变这些边界。 |
-| 内置 Agent 驱动和模型选择 | 本人选择。Codex 仅在个人本地非 Play debug 构建显式使用 `-PlocalCodex` 时启用，ADK、Koog（已弃用）共用业务执行器 | 外部客户端自行选择 | 调用方自行选择 | Chat 沿用原连接。手动分享不启动驱动 | 工具不能替本人更改账号或代理。运行中锁定，拒绝不支持的连接、过期调用和断流。回执含驱动、模型和用量。见 [驱动说明](AGENT-DRIVERS.md) |
+| 内置 Agent 驱动和模型选择 | 本人选择。普通直装版内置 Codex，Lite 与 Play 不包含原生库，ADK、Koog（已弃用）共用业务执行器 | 外部客户端自行选择 | 调用方自行选择 | Chat 沿用原连接。手动分享不启动驱动 | 工具不能替本人更改账号或代理。运行中锁定，拒绝不支持的连接、过期调用和断流。回执含驱动、模型和用量。见 [驱动说明](AGENT-DRIVERS.md) |
 | AI 输入、附件、历史、语音和停止（CodexPanel、ChatFeed、OperatorPanel） | 本人启动或补充，`ask_user recall conversation` 仅限本次任务和授权会话 | 客户端管理自己的对话 | 调用方管理自己的对话 | Chat 允许未应用草稿追问，分享用文件或文字交接 | 不允许工具操作自身或其他 AI 的账号、登录、同意、输入或发送。统计用量，不提供任务上限设置。 |
 
 ## 接口约定
@@ -96,3 +96,13 @@
 | App Functions | `PlatformFlow` 调用 Android 16 服务方法，使用两个合成调用包。验证草稿修改不保存，构建后读回和状态，拒绝未知功能、权限参数、运行、取消及后台迟到响应。 | `functions`、`boundaries` 使用平台 API。应用自调用和独立调用方须分开记录。 |
 
 仅在一次性、已签出且没有私人资料的测试设备运行上述 instrumentation。完整命令见[操作指南](AI-OPERATOR.md#验证)。在 JVM 测试环境设置 `STUDIO_WRITE_AI_MATRIX=1`，运行 `python3 -B tools/test_agent.py -v JVMTests.test_platform_projection` 更新 [AI-ACTIONS.md](AI-ACTIONS.md)。正常测试只比对文档与真实目录。
+
+## 账号选择与本机登录
+
+不支持套餐登录且尚未选择 API 连接时，发送、设置和历史会打开供应商菜单。账号切换、费用选择和清除旧登录均由本人操作。清除旧套餐登录不解锁连接，不能代替线上撤销。保留 API 账号的历史及设置。内置 Agent、MCP、AppFunctions 和分享导入均不能代办授权。
+
+## Codex 许可与源码
+
+带 `CODEX_ISOLATED` 的构建可从「更多选项 → 关于 VicoFun → Codex 许可与源码」离线查阅当前 ABI 的第三方许可、署名、变更与同版源码地址。无需账号或套餐。打开 APK 内 `assets/codex-licenses/<ABI>/notices.zip`，从 `sources/` 提取对应 MPL 源码，按 `sources.json` 核对哈希。网址仅作文本展示，可由本人选择复制。查看和检索不会启动浏览器、上传资料或读写工程。
+
+内置 Agent、手机和桌面 MCP、App Functions 均沿用前台界面授权。用 `ui_list` 找到入口，`ui_click` 打开条目、翻页或关闭，`ui_input` 输入检索词后点击搜索，`ui_scroll` 滚动。每步重新 `ui_list`，用 `licensePage` 核对当前页原文、加载、无匹配或读取失败。只读正文来自随包资料，不返回搜索框输入或其他窗口文本。离开前台、撤权、切换工程或关闭窗口后原目标失效。无内置 Codex 时隐藏入口。设备用例 `driver-licenses` 从更多选项进入，核对源码路径、上下页、OpenAI 声明、Apache 许可、变更、检索失败和 MPL 原文。

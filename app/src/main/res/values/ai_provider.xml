@@ -1,0 +1,4 @@
+<resources>
+    <string name="ai_choose_api">Choose a provider and set up an API key. Tap Send again when ready.</string>
+    <string name="ai_clear_previous_plan">This build cannot use the previous ChatGPT session. Clearing it here does not revoke server access or affect API key accounts.</string>
+</resources>

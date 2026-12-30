@@ -1,6 +1,6 @@
 # Claude 与 Gemini 兼容性复核
 
-0.19.0 默认使用 ADK，Koog（已弃用）仍可选。覆盖 ADK 与 Koog 的共用供应商适配，普通 Chat 仍走无工具入口。两个驱动均使用原有账号、模型选择、附件检查和用量统计。[个人构建中的 Codex](CODEX-ISOLATED-BUILD.md) 不支持 Claude 或 Gemini。驱动和渠道见[内置 Agent 驱动](AGENT-DRIVERS.md)。
+0.19.0 默认使用 ADK，Koog（已弃用）仍可选。覆盖 ADK 与 Koog 的共用供应商适配，普通 Chat 仍走无工具入口。两个驱动均使用原有账号、模型选择、附件检查和用量统计。[直装版中的 Codex](BUILD-THREE-DRIVERS.md) 不支持 Claude 或 Gemini。驱动和渠道见[内置 Agent 驱动](AGENT-DRIVERS.md)。
 
 ## Claude Messages
 

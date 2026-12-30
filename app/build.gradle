@@ -6,16 +6,24 @@ def storePlay = project.hasProperty('playStore')
 def play = previewPlay || storePlay
 def agentPreview = project.hasProperty('agentPreview')
 def webPreview = project.hasProperty('webPreview')
-// Source-built App Server is for personal, on-device use. Never look for
-// libraries in a user's home directory or attach them to release or Play.
+// Direct installs use the isolated runtime. Plan sign-in is an independent,
+// explicit personal debug build and is never enabled by a normal build.
 def localCodex = project.hasProperty('localCodex')
 def driverTest = project.hasProperty('driverTest')
+def lite = project.hasProperty('studioLite')
+def preview = agentPreview || webPreview || hasProperty('controlLab') || hasProperty('controlProbe')
+def complete = !play && !preview && !lite && !localCodex
+def withCodex = complete || localCodex
+if (lite && (play || preview || localCodex || driverTest || hasProperty('spatialPreview')))
+    throw new GradleException('Build studioLite on its own')
+if (driverTest && (!withCodex || hasProperty('spatialPreview')))
+    throw new GradleException('driverTest requires a direct Codex build')
+if (lite) layout.buildDirectory.set(file('build/lite'))
 if (['codexNativeProbe','codexPreview','driversPreview','codexX86Only'].any { project.hasProperty(it) })
     throw new GradleException('Retired Codex build flag. See docs/AGENT-DRIVERS.md')
-if (driverTest && !localCodex) throw new GradleException('driverTest requires localCodex')
 if (localCodex && (play || agentPreview || webPreview || project.hasProperty('spatialPreview')))
     throw new GradleException('Build localCodex on its own, outside Play')
-if (localCodex) layout.buildDirectory.set(file(driverTest ? 'build/driverTest' : 'build/codex'))
+if (driverTest || localCodex) layout.buildDirectory.set(file(driverTest ? 'build/driverTest' : 'build/codex'))
 // These are only packaging identities. All build types share the same editor features.
 def controlLab = project.hasProperty('controlLab')
 def controlProbe = project.hasProperty('controlProbe')
@@ -108,8 +116,8 @@ android {
             versionCode 71
             versionName previewPlay ? '0.19.0-play-preview' : '0.19.0'
         }
-        manifestPlaceholders.codexEnabled = 'false'
-        buildConfigField 'boolean', 'CODEX_ISOLATED', 'false'
+        manifestPlaceholders.codexEnabled = complete.toString()
+        buildConfigField 'boolean', 'CODEX_ISOLATED', complete.toString()
         buildConfigField 'boolean', 'CHATGPT_PLAN', 'false'
         buildConfigField 'boolean', 'PLAY', play.toString()
         buildConfigField 'boolean', 'CONTROL_LAB', 'false'
@@ -143,14 +151,17 @@ android {
             sourceSets.androidTest.assets.srcDir(layout.buildDirectory.dir('generated/controlProbe'))
         }
     }
-    // Local debug builds are personal projects. Shipping builds remain
-    // closed to subscription usage until the publisher obtains eligibility.
-    if (!play) buildTypes.debug.buildConfigField 'boolean', 'CHATGPT_PLAN', 'true'
-    if (localCodex) {
+    if (lite) {
+        defaultConfig.versionNameSuffix '-lite'
+    }
+    if (withCodex) {
         buildTypes.debug {
             if (driverTest) applicationIdSuffix '.drivers.lab30' // signed-out AVD tests only
-            manifestPlaceholders.codexEnabled = 'true'
-            buildConfigField 'boolean', 'CODEX_ISOLATED', 'true'
+            if (localCodex) {
+                manifestPlaceholders.codexEnabled = 'true'
+                buildConfigField 'boolean', 'CODEX_ISOLATED', 'true'
+                buildConfigField 'boolean', 'CHATGPT_PLAN', 'true'
+            }
             debuggable false
             jniDebuggable false
         }
@@ -189,12 +200,19 @@ android {
     sourceSets.androidTest.assets.srcDir(rootProject.file('samples/runtime'))
     // The editor never executes an ELF from
     // writable storage. Only the isolated service loads these signed JNI libraries.
-    if (localCodex) {
+    if (withCodex) {
         def abis = ['x86_64','arm64-v8a']
-        def lock = rootProject.file('tools/codex_android/android-lock.json')
+        def lock = rootProject.file('tools/codex_android/distribution-lock.json')
         def pinned = new groovy.json.JsonSlurper().parse(lock)
-        def localOutput = rootProject.file('build/cx30/out')
+        def localOutput = rootProject.file('build/codex-android/out')
+        def nativeInputs = tasks.register('prepareCodex', Exec) {
+            workingDir rootDir
+            def interpreter = project.findProperty('python') ?: (System.getProperty('os.name').startsWith('Windows') ? 'python' : 'python3')
+            commandLine interpreter, '-B', 'tools/codex_android/distribution.py'
+            if (gradle.startParameter.offline) args '--offline'
+        }
         def binaries = tasks.register('codexBinaries', Sync) {
+            dependsOn nativeInputs
             inputs.file lock
             abis.each { abi ->
                 def nativeDir = new File(localOutput, abi)
@@ -228,8 +246,9 @@ android {
             into layout.buildDirectory.dir('generated/codex')
         }
         tasks.named('preBuild').configure { dependsOn binaries }
-        sourceSets.debug.jniLibs.srcDir(layout.buildDirectory.dir('generated/codex/jni'))
-        sourceSets.debug.assets.srcDir(layout.buildDirectory.dir('generated/codex/assets'))
+        def application = complete ? sourceSets.main : sourceSets.debug
+        application.jniLibs.srcDir(layout.buildDirectory.dir('generated/codex/jni'))
+        application.assets.srcDir(layout.buildDirectory.dir('generated/codex/assets'))
         packagingOptions.jniLibs.keepDebugSymbols += ['**/libcodex_app_server.so']
     }
     // Optional generated test-only media. These are never part of the application APK.
@@ -268,6 +287,11 @@ if (spatialEnabled) {
 }
 
 // Allow using a python3 command on Unix while keeping Windows' python launcher.
+if (localCodex || driverTest) {
+    androidComponents.beforeVariants(androidComponents.selector().withBuildType('release')) { variant ->
+        variant.enable = false
+    }
+}
 def python = findProperty('python') ?: (System.getProperty('os.name').toLowerCase().contains('windows') ? 'python' : 'python3')
 // Legacy device fixtures are test-only. Neither the standalone app nor Play
 // includes the old pairing flow, package matching or device commands.
@@ -333,11 +357,31 @@ def copyLessons = tasks.register('copyLessons', Sync) {
     }
     from(rootProject.file('licenses')) { include '*.txt', 'NATIVE-COMPONENTS.md'; into 'licenses' }
     from(rootProject.files('LICENSE', 'NOTICE')) { into 'licenses' }
+    def iconvSource = rootProject.file('prebuilt/sources/libiconv-1.19.1.tar.gz')
+    inputs.file iconvSource
+    doFirst {
+        if (java.security.MessageDigest.getInstance('SHA-256').digest(iconvSource.bytes).encodeHex().toString() !=
+                '9a06844846d664d7122161700c10a64480d7c7bcead3091925a785b38c91edab')
+            throw new GradleException('Unexpected libiconv source archive')
+    }
+    // AAPT transparently inflates *.gz. Keep the original archive byte-identical.
+    from(iconvSource) {
+        into 'licenses/sources'
+        rename { 'libiconv-1.19.1.tgz' }
+    }
+    from(rootProject.file('native/Experiment/toolchain/pack.py')) {
+        into 'licenses/sources'
+        rename 'pack.py', 'pack.py.txt'
+    }
     into layout.buildDirectory.dir('generated/lessons')
 }
 // Pass the same generated root used by the asset sets and extractOpenXR, including
 // for builds that override layout.buildDirectory.
 def generatedRoot = layout.buildDirectory.dir('generated')
+def editorTools = tasks.register('prepareEditorTools', Exec) {
+    workingDir rootDir
+    commandLine pythonScript('tools/prepare_editor_tools.py')
+}
 def courses = tasks.register('courses', Exec) {
     workingDir rootDir
     inputs.files(rootProject.file('tools/native_lessons.py'), rootProject.file('tools/android_ndk.py'), rootProject.file('native/Course/main.cpp'))
@@ -345,7 +389,7 @@ def courses = tasks.register('courses', Exec) {
     commandLine pythonScript('tools/native_lessons.py', '--generated-dir', generatedRoot.get().asFile.absolutePath)
 }
 def deviceSdk = tasks.register('deviceSdk', Exec) {
-    dependsOn xrHeaders
+    dependsOn xrHeaders, editorTools
     inputs.dir openxrHeadersDir
     inputs.file file('src/main/assets/toolchain/studio_files.hpp')
     inputs.file file('src/main/assets/toolchain/studio_permissions.hpp')

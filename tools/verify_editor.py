@@ -1,8 +1,14 @@
 """Verify the editor's shared runtime in built APKs and Android App Bundles."""
+import hashlib
 from zipfile import ZipFile
 
+if __package__:
+    from .codex_android.distribution import verify_apk
+else:
+    from codex_android.distribution import verify_apk
 
-def check_editor(archive: ZipFile, prefix: str = ""):
+
+def check_editor(archive: ZipFile, prefix: str = "", *, codex=False):
     files = {n[len(prefix):] for n in archive.namelist() if n.startswith(prefix)}
     for abi in ("arm64-v8a", "x86_64"):
         if f"lib/{abi}/libstudio_terminal.so" not in files:
@@ -13,8 +19,16 @@ def check_editor(archive: ZipFile, prefix: str = ""):
             raise ValueError("Incorrect Agent service " + name)
     if "assets/licenses/ADK.txt" not in files:
         raise ValueError("Missing ADK license")
-    if any(n.endswith("/libcodex_app_server.so") or n.startswith("assets/codex-licenses/") for n in files):
-        raise ValueError("Personal Codex artifacts in standard or Play output")
+    source = "assets/licenses/sources/libiconv-1.19.1.tgz"
+    if source not in files or "assets/licenses/sources/pack.py.txt" not in files:
+        raise ValueError("Missing libiconv source or relocation script")
+    with archive.open(prefix + source) as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != "9a06844846d664d7122161700c10a64480d7c7bcead3091925a785b38c91edab":
+            raise ValueError("Changed libiconv source")
+    if codex and not prefix:
+        verify_apk(archive)
+    elif any(n.endswith("/libcodex_app_server.so") or n.startswith("assets/codex-licenses/") for n in files):
+        raise ValueError("Codex artifacts in Lite or Play output")
     if {"assets/aarch64.bin", "assets/x86_64.bin"}.intersection(files):
         raise ValueError("Probe payload in application")
     if any(n.endswith(("/libconscrypt_jni.so", "/libspake2.so"))
@@ -28,7 +42,7 @@ def check_editor(archive: ZipFile, prefix: str = ""):
                 "SharedPageView", "WebBookmarks", "SharedLibraries")
     forbidden = ("AdbClient", "LocalAdb", "DeviceSetup", "AdbControl", "AdbPolicy",
                  "DeviceTarget", "ControlRequest", "ControlProbe", "StudioAiChecks", "DriverChecks",
-                "CodexPlanUiChecks", "CodexUiChecks", "CodexTlsChecks", "ProviderContract", "DraftUndoChecks")
+                "CodexPlanUiChecks", "CodexLicenseChecks", "CodexUiChecks", "CodexTlsChecks", "ProviderContract", "DraftUndoChecks")
 
     def descriptor(name):
         return f"Ldev/vklab/lab/{name};".encode()

@@ -69,20 +69,21 @@ final class AiMenus {
         if(expose)a.controls.menu(popup);
         popup.showAsDropDown(anchor,0,above?-h-anchor.getHeight()-gap:gap,Gravity.START);
     }
-    void providers(View anchor,Consumer<ApiVendor> select){
+    void providers(View anchor,Consumer<ApiVendor> select,Runnable clearLocal){
         var box=start(a.getString(R.string.ui_choose_built_in_ai));
-        boolean openai=ApiVendor.selected==null||ApiVendor.selected==ApiVendor.OPENAI;
-        option(box,"OpenAI","ChatGPT / API","ai",openai,()->openAi(anchor,select));
+        boolean openai=ApiVendor.selected==ApiVendor.OPENAI||BuildConfig.CHATGPT_PLAN&&ApiVendor.selected==null;
+        option(box,"OpenAI",BuildConfig.CHATGPT_PLAN?"ChatGPT / API":"API Key","ai",openai,()->openAi(anchor,select,clearLocal));
         for(ApiVendor vendor:ApiVendor.values())if(vendor!=ApiVendor.OPENAI)
             option(box,vendor.title,vendor.ready()?a.getString(R.string.ui_configured):"API Key","model",ApiVendor.selected==vendor,()->select.accept(vendor));
         display(anchor,box,false,false);
     }
-    private void openAi(View anchor,Consumer<ApiVendor> select){
+    private void openAi(View anchor,Consumer<ApiVendor> select,Runnable clearLocal){
         var box=start(a.getString(R.string.ai_openai_access));
         option(box,a.getString(R.string.ui_chatgpt_sign_in),
             a.getString(BuildConfig.CHATGPT_PLAN?R.string.ui_plan:R.string.engine_unavailable),
-            "ai",ApiVendor.selected==null,BuildConfig.CHATGPT_PLAN?()->select.accept(null):null);
+            "ai",BuildConfig.CHATGPT_PLAN&&ApiVendor.selected==null,BuildConfig.CHATGPT_PLAN?()->select.accept(null):null);
         option(box,"API Key",a.getString(R.string.ui_billed_separately),"model",ApiVendor.selected==ApiVendor.OPENAI,()->select.accept(ApiVendor.OPENAI));
+        if(clearLocal!=null)option(box,a.getString(R.string.ui_clear_local_login),"ChatGPT","",false,clearLocal);
         display(anchor,box,false,false);
     }
     void external(View anchor,int active,Consumer<Integer> choose){

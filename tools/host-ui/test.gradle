@@ -12,7 +12,11 @@ allprojects { pr ->
                 systemProperty "studio.webPreview", pr.hasProperty('webPreview') && name == 'testDebugUnitTest'
                 systemProperty "studio.preview", pr.hasProperty('agentPreview') && name == 'testDebugUnitTest'
                 systemProperty "studio.driverTest", pr.hasProperty('driverTest') && name == 'testDebugUnitTest'
-                systemProperty "studio.localCodex", pr.hasProperty('localCodex') && name == 'testDebugUnitTest'
+                def personal = pr.hasProperty('localCodex') && name == 'testDebugUnitTest'
+                def limited = ['studioLite','agentPreview','webPreview','controlLab','controlProbe',
+                               'playStore','playPreview','localCodex'].any { pr.hasProperty(it) }
+                systemProperty "studio.isolatedCodex", personal || !limited
+                systemProperty "studio.plan", personal
                 systemProperty "studio.live", pr.hasProperty('studioLive')
                 systemProperty "studio.librarySample", pr.rootProject.file("samples/libraries")
                 systemProperty "studio.researchSample", pr.rootProject.file("samples/research")

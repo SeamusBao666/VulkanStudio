@@ -10,6 +10,7 @@ from zipfile import ZipFile
 
 from verify_play import ABIS, check_elf, require
 from verify_studio import package_check
+from codex_android.distribution import verify_apk
 
 PACKAGE = "dev.vklab.lab.agent.preview"
 PREVIOUS_PACKAGES = {"dev.vklab.lab.koog": "Vulkan Studio Koog Test",
@@ -82,24 +83,21 @@ def identity(tools, apk, *, previous=False):
 
 def check_codex(editor):
     with ZipFile(editor) as archive:
+        verify_apk(archive)
         libs = sorted(n for n in archive.namelist() if n.endswith("/libcodex_app_server.so"))
         require(libs == sorted(f"lib/{abi}/libcodex_app_server.so" for abi in ABIS), "JNI ABI mismatch")
         for path in libs:
             abi = path.split("/")[1]
-            root = Path(__file__).resolve().parents[1] / "build/cx30/out" / abi
-            for file in ("LICENSE", "NOTICE", "dependencies.txt", "Cargo.lock", "elf.txt", "notices.zip"):
-                require(archive.read(f"assets/codex-licenses/{abi}/{file}") == (root / file).read_bytes(),
-                        f"Stale JNI metadata {abi}/{file}")
             with archive.open(path) as stream:
                 check_elf(stream, abi, path)
-            with archive.open(path) as stream, (root / "libcodex_app_server.so").open("rb") as original:
+            with archive.open(path) as stream:
                 digest = hashlib.file_digest(stream, "sha256").hexdigest()
-                require(digest == hashlib.file_digest(original, "sha256").hexdigest() ==
-                        (root / "elf.txt").read_text().split()[2], f"Server mismatch for {abi}")
+                require(digest == archive.read(f"assets/codex-licenses/{abi}/elf.txt").decode().split()[2],
+                        f"Server mismatch for {abi}")
                 print("PASS isolated app-server JNI", abi, archive.getinfo(path).file_size, digest)
 
 
-def check_classes(tools, apk, package):
+def check_classes(tools, apk, package, *, personal=False):
     # Check constants in the delivered DEX, independent of the builder's current Gradle variant.
     expected = {
         f"L{DRIVER.replace('.', '/')};", "Ldev/vklab/lab/agent/StudioResponsesClient;",
@@ -111,7 +109,8 @@ def check_classes(tools, apk, package):
     }
     if package in (CODEX, LOCAL):
         expected.update("Ldev/vklab/lab/" + name + ";" for name in
-                        ("CodexDriver", "CodexIsolation", "CodexStdio", "CodexResponses", "CodexImages", "CodexWire"))
+                        ("CodexDriver", "CodexIsolation", "CodexStdio", "CodexResponses", "CodexImages", "CodexWire",
+                         "CodexLicenses", "CodexNotices"))
     if package in (DRIVERS, CODEX, LOCAL):
         expected.update({"Ldev/vklab/lab/agent/AdkDriver;", "Lcom/google/adk/kt/agents/LlmAgent;",
                          "Lcom/google/adk/kt/runners/InMemoryRunner;", "Ldev/vklab/lab/agent/AdkTool;"})
@@ -130,8 +129,9 @@ def check_classes(tools, apk, package):
                  if re.fullmatch(r"classes[0-9]*\.dex", entry.filename)]
         require(files and len(set(files)) == len(files), "Missing or duplicate DEX")
         inspect_dex(tools, files, fields, expected)
-    if package == LOCAL:
-        require(fields.get("CODEX_ISOLATED") == fields.get("CHATGPT_PLAN") == "true", "Missing personal runtime")
+    if package in (LOCAL, CODEX):
+        require(fields.get("CODEX_ISOLATED") == "true" and
+                fields.get("CHATGPT_PLAN") == str(personal).lower(), "Incorrect Codex or plan flags")
     require("AGENT_PILOT" not in fields and fields.get("APPLICATION_ID") == f'"{package}"'
             and fields.get("PLAY") == fields.get("DEBUG") == "false", "Incorrect Agent flags")
 
@@ -150,7 +150,7 @@ def inspect_dex(tools, files, fields, expected):
                                              "Ldev/vklab/lab/pilot/", "Ldev/vklab/lab/StudioOperator$ChatPlanner"))
                         and name not in {"Ldev/vklab/lab/TaskMcp;", "Ldev/vklab/lab/OperatorContext;"} and
                         not name.endswith(("/FixtureApi;", "/TaskProbe;", "/StudioAiChecks;", "/ProviderContract;", "/PublicReads;", "/LibraryChecks;", "/ComposerFlow;",
-                                               "/DriverChecks;", "/CodexUiChecks;", "/CodexPlanUiChecks;", "/CodexTlsChecks;", "/CodexProbe;", "/NativeCodexProbe;",
+                                               "/DriverChecks;", "/CodexLicenseChecks;", "/CodexUiChecks;", "/CodexPlanUiChecks;", "/CodexTlsChecks;", "/CodexProbe;", "/NativeCodexProbe;",
                                                "/HostMedia;", "/WebMediaChecks;", "/WebProjectChecks;")),
                         "Test or obsolete implementation in APK")
             elif config and line.startswith("name "):
@@ -161,7 +161,7 @@ def inspect_dex(tools, files, fields, expected):
         require(not expected, f"Missing production classes {sorted(expected)}")
 
 
-def check(tools, apk, previous, alongside=None, web=False, drivers=False, codex=False, local=False):
+def check(tools, apk, previous, alongside=None, web=False, drivers=False, codex=False, local=False, personal=False):
     codex = codex or local
     package, version, cert = identity(tools, apk)
     require(package == (LOCAL if local else CODEX if codex else DRIVERS if drivers else WEB if web else PACKAGE), "Unexpected preview identity")
@@ -178,7 +178,7 @@ def check(tools, apk, previous, alongside=None, web=False, drivers=False, codex=
                 "The update must keep the package and signer and increase versionCode")
     if alongside:
         old, _, _ = identity(tools, alongside, previous=True)
-        require((old in PREVIOUS_PACKAGES or codex and old == DRIVERS or web and old in (PACKAGE, WEB61) or drivers and old in (PACKAGE, WEB61, WEB))
+        require((old in PREVIOUS_PACKAGES or local and old == CODEX or codex and old == DRIVERS or web and old in (PACKAGE, WEB61) or drivers and old in (PACKAGE, WEB61, WEB))
                 and old != package, "Expected a distinct preview alongside Agent")
         if (web and old == WEB61) or (codex and old == DRIVERS):
             def permissions(path):
@@ -226,7 +226,7 @@ def check(tools, apk, previous, alongside=None, web=False, drivers=False, codex=
                 libs[abi].add(leaf)
         require(libs["arm64-v8a"] == libs["x86_64"], "ABI mismatch")
         print("PASS 16 KiB ELF loads and APK alignment", {k: len(v) for k, v in libs.items()})
-    check_classes(tools, apk, package)
+    check_classes(tools, apk, package, personal=personal)
     package_check(apk)
     print("PASS isolated build. Device, login and model interaction require separate checks.")
 
@@ -237,11 +237,14 @@ if __name__ == "__main__":
     variant = cli.add_mutually_exclusive_group()
     variant.add_argument("--web", action="store_true", help="Verify the web and source library experiment")
     variant.add_argument("--drivers", action="store_true", help="Verify the isolated multi-driver preview")
-    variant.add_argument("--codex", action="store_true", help="Verify the separate signed-out device test build")
+    variant.add_argument("--complete", action="store_true", help="Verify a full direct-install APK with plan access off")
+    variant.add_argument("--driver-test", action="store_true", help="Verify a signed-out direct test APK")
+    variant.add_argument("--codex", action="store_true", help="Verify the personal test APK")
     variant.add_argument("--local-codex", action="store_true", help="Verify the personal build with the standard identity")
     compare = cli.add_argument_group("install compatibility")
     compare.add_argument("--upgrade-from", type=Path)
     compare.add_argument("--alongside", type=Path, help="Previous preview APK to keep installed")
     cli.add_argument("--tools", type=Path, default=Path(os.getenv("ANDROID_HOME", "")) / "build-tools/36.0.0")
     args = cli.parse_args()
-    check(args.tools, args.apk, args.upgrade_from, args.alongside, args.web, args.drivers, args.codex, args.local_codex)
+    check(args.tools, args.apk, args.upgrade_from, args.alongside, args.web, args.drivers,
+          args.codex or args.driver_test, args.local_codex or args.complete, args.codex or args.local_codex)

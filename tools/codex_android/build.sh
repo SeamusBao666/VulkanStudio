@@ -17,16 +17,31 @@ rustc -V | grep '^rustc 1\.99\.1 '
 source_tree=upstream
 product=codex-app-server
 target=(--bin "$product")
-if [[ $# == 3 && $3 == --isolated ]]; then
+lock=7c5ca6be121cd2e6001b89aa8dcdd4d49ff589f340ac97823bbf0f8e33a8eb60
+if [[ $# == 3 && ( $3 == --isolated || $3 == --review ) ]]; then
     source_tree=isolated
     product=libcodex_app_server.so
     target=(--lib)
+    if [[ $3 == --review ]]; then
+        # The timestamp of the pinned Codex source archive. OpenSSL's
+        # mkbuildinf.pl embeds wall-clock time without SOURCE_DATE_EPOCH.
+        export SOURCE_DATE_EPOCH=1797984339
+        : "${CODEX_LICENSE_CACHE:?set the pinned license input directory}"
+        : "${CODEX_RUNTIME_INPUTS:?set the runtime evidence directory}"
+        [[ ${CODEX_RELR:-1} == 1 ]] || exit 1
+        source_tree=review/isolated
+        lock=9e4f624f88f09af2e7dd943b58cb96cf050b613251f4ee631afc65c0a87a708c
+        export CODEX_LINK_MAP=1
+    fi
 elif [[ $# != 2 ]]; then
-    echo 'Usage: build.sh prepared-workdir output-directory [--isolated]' >&2
+    echo 'Usage: build.sh prepared-workdir output-directory [--isolated|--review]' >&2
     exit 1
 fi
 cd "$work/$source_tree/codex-rust-v0.180.0/codex-rs"
-echo "7c5ca6be121cd2e6001b89aa8dcdd4d49ff589f340ac97823bbf0f8e33a8eb60  Cargo.lock" | sha256sum --check
+echo "$lock  Cargo.lock" | sha256sum --check
+if [[ $source_tree == review/isolated ]]; then
+    python3 -B "$root/prepare_review.py" --check "$PWD"
+fi
 
 # Use target-qualified flags only. Host C build scripts must not inherit
 # Android options. This avoids patching cc's concatenation/warning handling.
@@ -64,8 +79,16 @@ for abi in x86_64 arm64-v8a; do
     [[ ${#protoc[@]} == 1 ]]
     echo "caaf8517e57c57d34a7d6f0544172d9051abf58556aa35c70d3fb0d824b8cfbb  ${protoc[0]}" | sha256sum --check
     args=(--frozen --release -j "${JOBS:-6}" -p codex-app-server "${target[@]}" --target "$triple")
-    if [[ $source_tree == isolated && ${CODEX_RELR:-1} == 1 ]]; then
-        cargo rustc "${args[@]}" -- -C link-arg=-Wl,--pack-dyn-relocs=relr -C link-arg=-Wl,--icf=safe
+    if [[ $source_tree == review/isolated ]] && grep -Eq '^(debugserver-types|schemafy[^ ]*|Inflector) ' "$dest/dependencies.txt"; then
+        echo 'Review DAP dependency changes' >&2
+        exit 1
+    fi
+    if [[ $source_tree != upstream && ${CODEX_RELR:-1} == 1 ]]; then
+        trace=()
+        if [[ ${CODEX_LINK_MAP:-0} == 1 ]]; then
+            trace=(-C "link-arg=-Wl,-Map=$dest/link.map,--why-extract=$dest/why.tsv,--no-demangle")
+        fi
+        cargo rustc "${args[@]}" -- "${trace[@]}" -C link-arg=-Wl,--pack-dyn-relocs=relr -C link-arg=-Wl,--icf=safe
     else
         cargo build "${args[@]}"
     fi
@@ -73,6 +96,11 @@ for abi in x86_64 arm64-v8a; do
     python3 -B "$root/check_elf.py" "$abi" "$artifact" >"$dest/elf.txt"
     cp "$artifact" "$dest/$product"
     cp ../LICENSE ../NOTICE Cargo.lock "$dest/"
-    python3 -B "$root/notices.py" "$dest"
+    if [[ $source_tree == review/isolated ]]; then
+        python3 -B "$root/link_report.py" "$dest" --review
+        python3 -B "$root/notices.py" "$dest" --review
+    else
+        python3 -B "$root/notices.py" "$dest"
+    fi
     cat "$dest/elf.txt"
 done

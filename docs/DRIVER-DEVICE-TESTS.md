@@ -4,16 +4,16 @@
 
 ## 运行
 
-按[常规构建准备](../CONTRIBUTING.md)和[隔离服务构建说明](CODEX-ISOLATED-BUILD.md)准备两个 ABI 的 JNI 库与许可材料。以下命令从仓库根目录运行，使用 Windows PowerShell。版本为 0.19.0，versionCode 70。
+按[完整构建说明](BUILD-THREE-DRIVERS.md)准备环境。Gradle 自动构建或校验两个 ABI 的 JNI 库与许可材料。以下命令从仓库根目录运行，使用 Windows PowerShell。版本为 0.19.0，versionCode 70。
 
 ```powershell
-# 个人自构建使用标准包名 dev.vklab.lab，可能与现有安装冲突。只构建和校验。
-.\gradlew.bat -PlocalCodex :app:assembleDebug
-python -B tools/verify_agent_preview.py --local-codex app/build/codex/outputs/apk/debug/app-debug.apk
+# 普通直装包使用标准包名 dev.vklab.lab，可能与现有安装冲突。只构建和校验。
+.\gradlew.bat :app:assembleDebug
+python -B tools/verify_agent_preview.py --complete app/build/outputs/apk/debug/app-debug.apk
 
 # 仅将下列独立包及同签名的测试插件用于空白模拟器。
-.\gradlew.bat -PlocalCodex -PdriverTest :app:assembleDebug :app:assembleDebugAndroidTest
-python -B tools/verify_agent_preview.py --codex app/build/driverTest/outputs/apk/debug/app-debug.apk
+.\gradlew.bat -PdriverTest :app:assembleDebug :app:assembleDebugAndroidTest
+python -B tools/verify_agent_preview.py --driver-test app/build/driverTest/outputs/apk/debug/app-debug.apk
 ```
 
 先在设备清单中选出独立测试模拟器，再核对名称、ABI、系统版本和已安装包。任一信息与预期不符时停止。
@@ -34,7 +34,7 @@ adb -s $serial shell pm list packages dev.vklab.lab.drivers.lab30
 adb -s $serial install -t app/build/driverTest/outputs/apk/debug/app-debug.apk
 adb -s $serial install -t app/build/driverTest/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 $runner = 'dev.vklab.lab.drivers.lab30.test/dev.vklab.lab.StudioAiChecks'
-foreach ($case in 'driver-picker','draft-undo','driver-ui-plan','driver-auto-codex','driver-compact-plan-codex','driver-compact-codex','driver-codex','driver-render-codex','driver-ui-openai','driver-ui-deepseek','driver-ui-flash','driver-ui-claude','driver-ui-gemini','driver-koog','driver-adk','driver-render-koog','driver-render-adk') {
+foreach ($case in 'driver-licenses','driver-picker','draft-undo','driver-compact-codex','driver-codex','driver-render-codex','driver-ui-openai','driver-ui-deepseek','driver-ui-flash','driver-ui-claude','driver-ui-gemini','driver-koog','driver-adk','driver-render-koog','driver-render-adk') {
     $output = adb -s $serial shell am instrument -w -e exercise $case $runner
     $output
     if ($LASTEXITCODE -ne 0 -or !($output -match 'INSTRUMENTATION_RESULT: .*PASS') -or !($output -match 'INSTRUMENTATION_CODE: -1')) {
@@ -45,9 +45,11 @@ foreach ($case in 'driver-picker','draft-undo','driver-ui-plan','driver-auto-cod
 
 ## 隔离服务和模型连接
 
-测试插件含可写工程的合成夹具，仅供无账号的空白模拟器使用。若还要运行下方的 TLS 测试，请保留插件直到该测试结束。其余情况下，用 `adb -s $serial uninstall dev.vklab.lab.drivers.lab30.test` 移除本次测试插件，保留编辑器与数据。两种构建都不要对外分发。
+测试插件含可写工程的合成夹具，仅供无账号的空白模拟器使用。若还要运行下方的 TLS 测试，请保留插件直到该测试结束。其余情况下，用 `adb -s $serial uninstall dev.vklab.lab.drivers.lab30.test` 移除本次测试插件，保留编辑器与数据。测试插件和并装测试包都不要对外分发。
 
 `driver-ui-*` 用编辑器中的账号、预设、驱动和发送入口。API Key 路径经由 ApiProvider，套餐路径经由 ChatGptProvider。网络末端是内存 HTTPS 夹具。
+
+`driver-ui-plan`、`driver-auto-codex` 和 `driver-compact-plan-codex` 另用具备资格的个人实验环境（加 `-PlocalCodex`，校验参数改为 `--codex`）。禁止分发个人实验包。
 
 `driver-ui-plan` 在测试进程中拦截 HTTP(S)，只在内存提供合成身份、模型目录和响应。验证自动选模、发送、停止和响应分类。Claude 和 Gemini 用例核对 ADK、Koog 的发送路径，并检查 Codex 选项明确不可用。见[驱动能力矩阵](AGENT-DRIVERS.md)。
 
@@ -61,6 +63,7 @@ Windows 端另用官方 [0.180.0 win32-x64 npm 包](https://registry.npmjs.org/@
 
 | 场景 | 核对内容 |
 | --- | --- |
+| `driver-licenses` | 在关于页离线打开许可、署名和源码说明，核对筛选和分页。 |
 | `driver-picker` | 打开真实驱动菜单，核对 Codex 选择状态和 Koog 弃用标记。切换 ADK 与 Koog，经过纯对话再返回，复核历史显示、两张附件、草稿和模型选择，最后恢复原驱动。测试临时历史只在内存中传给 ChatFeed 和原 Chat 传输接口，检查模型收到的消息、图片顺序和本地回执隔离。 |
 | `driver-compact-codex` | 用放大的合成用量触发上游压缩。只有摘要请求可以使用空目录。验证历史替换及原始工具目录恢复。 |
 | `driver-codex`、`driver-koog`、`driver-adk` | 对同一空白 C++ 工程依次读、写、读、改、读、强制重编并运行。输出必须含 `AGENT-42` 且退出码为 0。核对两张选定图片、每轮调用 ID、不透明延续字段、七次合成请求、六次工具调用、合成用量、草稿和撤销。 |
@@ -83,7 +86,7 @@ foreach ($name in 'match','wrong'){
     & "$env:JAVA_HOME/bin/keytool.exe" "-J-Dkeystore.pkcs12.legacy" -genkeypair -alias loopback -keyalg RSA -keysize 2048 -dname "CN=fixture.invalid" -ext "SAN=IP:$ip" -validity 1 -storetype PKCS12 -storepass fixture-only -keystore "$($fixtures.FullName)/$name.p12"
     if($LASTEXITCODE){throw 'fixture'}
 }
-.\gradlew.bat --offline -PlocalCodex -PdriverTest "-PstudioMediaFixtures=$($fixtures.FullName)" :app:assembleDebugAndroidTest
+.\gradlew.bat --offline -PdriverTest "-PstudioMediaFixtures=$($fixtures.FullName)" :app:assembleDebugAndroidTest
 adb -s $serial install -r -t app/build/driverTest/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb -s $serial shell am instrument -w -e exercise driver-tls $runner
 adb -s $serial uninstall dev.vklab.lab.drivers.lab30.test

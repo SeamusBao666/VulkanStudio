@@ -2,9 +2,15 @@
 
 **体验 Vibe Coding 的乐趣**
 
+[完整 APK 构建](docs/BUILD-THREE-DRIVERS.md) · [三驱动与供应商](docs/AGENT-DRIVERS.md) · [许可](LICENSE) · [第三方声明](NOTICE)
+
+`main` 为常规开发分支，`release` 使用相同的 APK 构建方式，并提供 Android 产物核验工具。普通直装 APK 包含 Codex、ADK（默认）和 Koog（已弃用，仍可选）。手机无需安装 Termux 或虚拟机。模型服务需要自行配置有权使用的连接。
+
+本项目采用个人非商业许可。对 Seamus Bao 有权授权的自有代码，允许个人非商业获取、复制、编译、运行、修改自用和免费非商业分享。请保留版权、许可和第三方声明并标明改动。商业使用或发行须另获书面许可。第三方代码、SDK、素材及其他权利人的作品各按原条款处理，权属未明的材料不在授权内。此许可不授予商标、第三方服务或套餐使用权。
+
 VicoFun（原 Vulkan Studio）沿用原应用 ID 和工程格式。更新时请保留原安装和数据，已有工程名、桌面工程快捷方式和 MCP 配置无需改名。
 
-Google Play 的[构建、审核材料和发布待办](distribution/play/README.md)单独维护。商店版保留包名和离线工具链，提供 33 个示例。以下常规版说明和构建命令仍适用原有分发渠道。
+Google Play 的[构建说明](distribution/play/README.md)单独维护。商店版保留包名和离线工具链，提供 33 个示例。以下常规版说明和构建命令仍适用原有分发渠道。
 
 在 Android 14 及以上设备上编辑、编译和运行 C++17、Vulkan、OpenXR 与 AAudio 工程。**0.19.0** 默认提供 34 个示例，含 3 个使用[公开版 PICO Spatial Pack Native SDK](docs/PICO-SPATIAL.md) 的可编辑空间工程。首次运行会解压 SDK。安装完成后，编译和运行可以离线进行。
 
@@ -262,7 +268,7 @@ Gradle 从 Maven Central 获取 Khronos `org.khronos.openxr:openxr_loader_for_an
 
 点「内置 AI ▾」选择提供方。默认 Agent 驱动为 ADK，也可手动选用 Koog（已弃用）。已有选择会保留。两者和普通对话均支持 OpenAI API、DeepSeek、Claude 和 Gemini。具体工具与图片能力取决于模型，参见[供应商兼容性](docs/PROVIDER-COMPATIBILITY.md)。使用 API 可能产生费用。
 
-仅个人从源码构建的非 Play debug 版本提供 ChatGPT 套餐登录，账号、历史和计费与 OpenAI API 分开。若要使用 Codex，还需按[隔离构建说明](docs/CODEX-ISOLATED-BUILD.md)准备原生组件并使用 `-PlocalCodex`。Codex 支持符合条件的 OpenAI API、DeepSeek 和 ChatGPT 套餐连接。发布版和 Play 构建不启用套餐登录或 Codex。
+普通直装版的 Codex 支持兼容的 OpenAI API 和 DeepSeek 连接。ChatGPT 套餐和 API 独立授权与计费。普通版与 Play 版均关闭套餐登录，只有具备相应资格的个人本地实验构建可单独启用。通过「更多选项 → 关于 VicoFun → Codex 许可与源码」离线查看原生组件的许可和源码获取方式。
 
 选择新提供方后点齿轮，或点发送箭头打开配置。密钥仅在当前进程内保留，切到后台不会主动清除。输入密钥不会立即联网。退出进程后需重新输入。不同服务和密钥的加密历史分开保存。切换服务会清除附件，发送前请核对当前模型和工程。详见[提供方设置与限制](docs/AI-OPERATOR.md#其他内置提供方)。
 
@@ -453,40 +459,19 @@ for (const auto& p : fingers) {
 
 工具链的 22 个上游 Debian 原始包已保存在 `prebuilt/toolchain-debs`，`download.py` 会按两个架构的锁文件校验 SHA-256 并离线复制到 `native/Experiment/toolchain/downloads`，不依赖 Termux 仓库线上是否还保留旧版本。对应的第三方许可与 `libiconv`、`zstd` 源码归档保存在 `licenses/` 与 `prebuilt/sources`。
 
-PowerShell（Windows）：
+安装[主机依赖](docs/BUILD-THREE-DRIVERS.md)后，从仓库根目录构建完整包。首次编译 Codex 需要 Linux x86_64 或 Windows 的 WSL2 Ubuntu 24.04。后续构建自动校验并复用本地产物。macOS 可使用相同版本、经哈希检查的本地构建缓存，或选择明确不包含 Codex 的 `-PstudioLite`。
 
 ```powershell
-$py = 'python'
-& $py -B .\native\Experiment\toolchain\download.py x86_64 aarch64
-if ($LASTEXITCODE) { throw 'Toolchain cache failed' }
-foreach ($arch in 'x86_64', 'aarch64') {
-    & $py -B .\native\Experiment\toolchain\extract.py $arch
-    if ($LASTEXITCODE) { throw "Extraction failed for $arch" }
-}
-& $py -B .\native\Experiment\toolchain\pack.py
-if ($LASTEXITCODE) { throw 'Toolchain packaging failed' }
-git diff --exit-code -- native/Experiment/toolchain/manifest-*.json
-if ($LASTEXITCODE) { throw 'Check toolchain manifests before continuing' }
-.\gradlew.bat :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug
-if ($LASTEXITCODE) { throw 'Gradle build failed' }
-& $py -B .\tools\test_catalog.py .\app\build\outputs\apk\debug\app-debug.apk
+.\gradlew.bat :app:assembleDebug
 ```
 
-Linux / macOS（将 `python` 换为 `python3` 时同样适用，Gradle 会自动选用 `python3`）：
-
 ```sh
-python3 -B native/Experiment/toolchain/download.py x86_64 aarch64
-python3 -B native/Experiment/toolchain/extract.py x86_64
-python3 -B native/Experiment/toolchain/extract.py aarch64
-python3 -B native/Experiment/toolchain/pack.py
-git diff --exit-code -- native/Experiment/toolchain/manifest-*.json
-./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug
-python3 -B tools/test_catalog.py app/build/outputs/apk/debug/app-debug.apk
+bash gradlew :app:assembleDebug
 ```
 
 `--generate` 等构建任务会按主机自动调用合适的 Python 可执行文件；如需显式指定，可传 `-Ppython=/path/to/python`。
 
-调试包位于 `app/build/outputs/apk/debug/app-debug.apk`。另可运行 `python -B tools/native_lessons.py --check` 检查教学源码和着色器。安装 Pillow 后可运行 `python -B tools/verify_studio.py apk app/build/outputs/apk/debug/app-debug.apk` 核对应用 ID、桌面与中英名称、两套编译工具、SDK、立方体资源及双 ABI 的 ELF 对齐。请设置 `ANDROID_HOME` 或确保可从 `PATH` 找到 Android SDK 的 AAPT2。安装 Android SDK Sources 后，运行 `python -B tools/test_chatgpt_responses.py` 可离线测试模型列表、指定模型、思考强度、流式回复和错误处理。CI 在 Ubuntu 和 Windows 上执行同样的构建与打包检查，工作流见 `.github/workflows/ci.yml`。
+调试包位于 `app/build/outputs/apk/debug/app-debug.apk`。另可运行 `python -B tools/native_lessons.py --check` 检查教学源码和着色器。安装 Pillow 后可运行 `python -B tools/verify_studio.py apk app/build/outputs/apk/debug/app-debug.apk` 核对应用 ID、桌面与中英名称、两套编译工具、SDK、立方体资源及双 ABI 的 ELF 对齐。请设置 `ANDROID_HOME` 或确保可从 `PATH` 找到 Android SDK 的 AAPT2。安装 Android SDK Sources 后，运行 `python -B tools/test_chatgpt_responses.py` 可离线测试模型列表、指定模型、思考强度、流式回复和错误处理。常规 CI 在 Ubuntu 和 Windows 检查 Lite 包，完整双 ABI 构建另有可选的 native 检查，工作流见 `.github/workflows/ci.yml`。
 
 在 JDK 17 或更新版本中可单独验证文件标签的行差异算法。
 

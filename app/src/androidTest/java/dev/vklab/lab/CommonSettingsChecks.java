@@ -75,7 +75,9 @@ final class CommonSettingsChecks {
             test.runOnMainSync(a::options);
             test.waitForUiFrame();
             var options=auto.getRootInActiveWindow();
-            check(options!=null&&!options.findAccessibilityNodeInfosByText("运行前确认").isEmpty()
+            check(options!=null&&!options.findAccessibilityNodeInfosByText(a.getString(R.string.ui_about_app)).isEmpty()
+                &&!options.findAccessibilityNodeInfosByText(a.getString(R.string.build_force_run)).isEmpty()
+                &&options.findAccessibilityNodeInfosByText("Task limits").isEmpty()
                 &&options.findAccessibilityNodeInfosByText("任务限制").isEmpty(),"redundant overflow entry");
             test.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
             test.awaitUi(a::hasWindowFocus,"menu closed");
@@ -114,21 +116,29 @@ final class CommonSettingsChecks {
                 test.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
                 test.awaitUi(a::hasWindowFocus,"mode menu closed");
             }
-            test.press("内置 AI");
+            test.press(a.getString(R.string.ui_built_in_ai));
             test.uiScreen("provider-list");
             test.press("OpenAI");test.uiScreen("openai-access");
             test.press("API Key");
             check(ApiVendor.selected==ApiVendor.OPENAI,"API Key branch");
-            test.press("OpenAI API 设置");
+            test.press("OpenAI API"+a.getString(R.string.ui_settings));
             check(auto.getRootInActiveWindow().findAccessibilityNodeInfosByText("输入和附图限制").isEmpty(),"duplicate limits");
-            test.press("切换至 ChatGPT 登录");
-            check(ApiVendor.selected==null,"ChatGPT branch");
-            test.press("ChatGPT 设置");test.uiScreen("chatgpt-settings");
-            test.press("切换至 OpenAI API Key");
-            check(ApiVendor.selected==ApiVendor.OPENAI,"switch to API");
-            new ApiChecks(test).catalogPicker((CodexPanel)panel);
-            test.press("内置 AI");test.press("OpenAI");test.press("ChatGPT 登录");
-            check(ApiVendor.selected==null,"restore ChatGPT");
+            if(BuildConfig.CHATGPT_PLAN){
+                test.press(a.getString(R.string.ai_use_chatgpt));
+                check(ApiVendor.selected==null,"ChatGPT branch");
+                test.press("ChatGPT"+a.getString(R.string.ui_settings));test.uiScreen("chatgpt-settings");
+                test.press(a.getString(R.string.ai_use_api));
+                check(ApiVendor.selected==ApiVendor.OPENAI,"switch to API");
+            }else{
+                check(auto.getRootInActiveWindow().findAccessibilityNodeInfosByText(a.getString(R.string.ai_use_chatgpt)).isEmpty(),
+                    "no plan switch");
+                test.press(a.getString(R.string.ui_cancel));
+            }
+            new ApiChecks(test).catalogPicker(a,(CodexPanel)panel);
+            if(BuildConfig.CHATGPT_PLAN){
+                test.press(a.getString(R.string.ui_built_in_ai));test.press("OpenAI");test.press(a.getString(R.string.ui_chatgpt_sign_in));
+                check(ApiVendor.selected==null,"restore ChatGPT");
+            }
             var modePicker=(android.view.View)field(panel,"modePicker");
             check(!modePicker.isLongClickable(),"obsolete hidden menu");
             check(approval==a.approvalMode(),"settings changed");

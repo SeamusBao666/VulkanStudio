@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tarfile
+import tempfile
 import urllib.request
 import zipfile
 
@@ -26,11 +27,14 @@ def verify(path, digest):
 
 def fetch(cache, name, url, digest):
     path = cache / name
+    if path.is_symlink():
+        raise ValueError("Use a regular archive: " + str(path))
     if not path.exists():
-        tmp = path.with_suffix(".partial")
-        urllib.request.urlretrieve("https://codeload.github.com/" + url, tmp)
-        verify(tmp, digest)
-        tmp.rename(path)
+        with tempfile.TemporaryDirectory(dir=cache) as directory:
+            tmp = Path(directory) / name
+            urllib.request.urlretrieve("https://codeload.github.com/" + url, tmp)
+            verify(tmp, digest)
+            tmp.rename(path)
     verify(path, digest)
     return path
 

@@ -275,7 +275,7 @@ public class ComposerFlow {
         ctrl=Robolectric.buildActivity(StudioActivity.class).setup();
         a=ctrl.get();
         boolean web=Boolean.getBoolean("studio.webPreview"),agent=Boolean.getBoolean("studio.preview");
-        boolean qa=Boolean.getBoolean("studio.driverTest"),codex=Boolean.getBoolean("studio.localCodex");
+        boolean qa=Boolean.getBoolean("studio.driverTest"),codex=Boolean.getBoolean("studio.isolatedCodex");
         boolean preview=web||agent;
         String suffix=qa?".drivers.lab30":web?".web.media":agent?".agent.preview":"";
         assertEquals("dev.vklab.lab"+suffix,BuildConfig.APPLICATION_ID);
@@ -283,6 +283,7 @@ public class ComposerFlow {
         assertEquals(web?"VicoFun Web 62":agent?"VicoFun Agent 5":"VicoFun",
             a.getPackageManager().getApplicationLabel(a.getApplicationInfo()).toString());
         assertEquals(codex,BuildConfig.CODEX_ISOLATED);
+        assertEquals(Boolean.getBoolean("studio.plan"),BuildConfig.CHATGPT_PLAN);
         assertEquals(!preview&&!codex&&"debug".equals(BuildConfig.BUILD_TYPE),BuildConfig.DEBUG);
         if(preview)assertEquals(web?62:60,BuildConfig.VERSION_CODE);
         assertEquals(Approval.MANUAL,a.approvalMode());

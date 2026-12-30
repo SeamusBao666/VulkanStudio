@@ -91,6 +91,16 @@ DAP_MIT = ("microsoft/debug-adapter-protocol", "331d48971b70b3e5c825760b43e389ca
 RATATUI_CRATE = "3274ba0a2c5e1bcad2a2005d20f4dc59dad26b2eb0940fb094500dba4099d57d"
 RATATUI_URL = "https://static.crates.io/crates/ratatui/ratatui-0.30.2.crate"
 
+# Additional root notices for the review target. Tree-sitter's packaged
+# LICENSE covers a nested Unicode component. display_container declares OR
+# in Cargo.toml, while its sole source file refers to both licenses.
+REVIEW_TEXTS = {
+    "tree-sitter v0.25.10": ("tree-sitter/tree-sitter", "da6fe9beb4f7f67beb75914ca8e0d48ae48d6406",
+                              "LICENSE", "5f9cf9fb6acb1972b35ae29119ce563bb60ec097656bc4b69b9bac2d04c7a147"),
+    "display_container v0.9.0": ("facebookincubator/gazebo", "13efb6d415c4729178dfccc36fa9c87491f0813d",
+                                 "LICENSE-MIT", "da6d3703ed11cbe42bd212c725957c98da23cbff1998c05fa4b3d976d1a58e93"),
+}
+
 
 def checked(data, expected):
     if hashlib.sha256(data).hexdigest() != expected:
@@ -107,10 +117,11 @@ def download(url):
         return response.read(2_000_000)
 
 
-def fetch(cache):
+def fetch(cache, review=False):
     cache.mkdir(exist_ok=True, parents=True)
     items = [(repo, rev, path, digest) for rev, (repo, path, digest) in PINS.items()]
-    for repo, rev, path, digest in [*items, DAP_TERMS, DAP_MIT]:
+    extra = REVIEW_TEXTS.values() if review else (DAP_TERMS, DAP_MIT)
+    for repo, rev, path, digest in [*items, *extra]:
         doc = cache / digest
         if not doc.exists():
             doc.write_bytes(checked(download(raw_url(repo, rev, path)), digest))
@@ -124,4 +135,6 @@ def fetch(cache):
 
 
 if __name__ == "__main__":
-    fetch(Path(sys.argv[1]))
+    if len(sys.argv) not in (2, 3) or len(sys.argv) == 3 and sys.argv[2] != "--review":
+        raise SystemExit("license_inputs.py CACHE [--review]")
+    fetch(Path(sys.argv[1]), len(sys.argv) == 3)

@@ -275,9 +275,15 @@ final class CodexUiChecks {
             a.loadDraft(source);a.ai();return null;
         });
         test.waitForIdleSync();
-        ui.click("builtinTab");option(vendor.title);
+        if(!BuildConfig.CHATGPT_PLAN){
+            main(()->{((EditText)field(panel,"input")).setText("offline draft");return null;});
+            ui.click("send");
+        }else ui.click("builtinTab");
+        option(vendor.title);
         if(vendor==ApiVendor.OPENAI)option("API Key");
         check(vendor==ApiVendor.selected&&!vendor.ready(),"unexpected account");
+        if(!BuildConfig.CHATGPT_PLAN)check(main(()->"offline draft".contentEquals(((EditText)field(panel,"input")).getText())
+            &&!AiRequestService.busy()&&!ChatGptAuth.authorizing()&&!a.operator.active()),"first provider changed draft or sent a request");
         // Select a bundled preset while signed out so that no catalogue request is possible.
         ui.click("modelPicker");choose(model);choose("("+effort+")");
         var expected=new ModelProvider.Selection(model,effort);

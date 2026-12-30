@@ -1,8 +1,8 @@
-# VicoFun · Google Play 手机发行
+# VicoFun · Google Play 构建
 
-[本人待办](TODO.md) · [审核说明及视频提纲](REVIEW.md) · [中文商店页](listing/zh-CN) · [英文商店页](listing/en-US)
+[中文商店页](listing/zh-CN) · [英文商店页](listing/en-US)
 
-本目录用于独立准备 Google Play 包。默认常规构建保留原有目录、版本码和示例。不要把常规版或离线预览包作为商店发行包上传。
+[普通直装版](../../docs/BUILD-THREE-DRIVERS.md)包含 ADK、Codex 和 Koog。Play 构建包含 ADK 和 Koog，不包含原生 Codex。两种渠道均关闭 ChatGPT 套餐登录。常规版和离线预览包不适用于商店上传。
 
 | 构建选择 | 产物目录 | 用途 |
 | --- | --- | --- |
@@ -10,7 +10,7 @@
 | `-PplayPreview` | app/build/play/outputs | 本地 Play 预览。隐私正文可离线阅读，举报发送按钮禁用 |
 | `-PplayStore` | app/build/store/outputs | 正式配置。必须有公开邮箱和 HTTPS 根地址 |
 
-Play 的两种构建共用 `dev.vklab.lab`，版本码暂为 57。每次新上传按实际历史递增。保留 arm64-v8a 和 x86_64，关闭语言拆分，在基础模块保留两种界面语言。Play 包排除了授权待核实的横版示例及其资源，不修改用户自己的工作区和存档。当前提供 33 个示例。
+Play 的两种构建共用 `dev.vklab.lab`，版本码为 71。保留 arm64-v8a 和 x86_64，关闭语言拆分，在基础模块保留两种界面语言。Play 包提供 33 个示例，不包含横版示例及其资源，不修改用户自己的工作区和存档。
 
 ## 本地验证
 
@@ -25,13 +25,22 @@ python -B tools/verify_play.py app/build/play/outputs/bundle/release/app-release
 node --test distribution/play/server.test.mjs
 ```
 
-仅在已核对的空白 x86_64 手机测试 AVD 上运行 `-e exercise play`。该检查会加载示例、保存测试草稿和生成屏幕截图，不能用于个人设备。以该次测试的独立 AVD 为例，先用模拟器管理器确认端口、名称和空白数据，再执行。
+仅在已核对的空白 x86_64 手机测试 AVD 上运行 `-e exercise play`。该检查会加载示例、保存测试草稿和生成屏幕截图，不能用于个人设备。先核对测试模拟器的序号、名称、ABI 和已安装包。
 
 ```powershell
-$serial = 'emulator-5584'
-if ((adb -s $serial emu avd name | Select-Object -First 1) -ne 'StudioPlay36') { throw 'Wrong AVD' }
-adb -s $serial install -r -t app/build/play/outputs/apk/debug/app-debug.apk
-adb -s $serial install -r -t app/build/play/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb devices -l
+$serial = Read-Host "输入独立测试模拟器的序号"
+if ($serial -notmatch "^emulator-[0-9]+$") { throw "Expected an emulator" }
+adb -s $serial emu avd name
+adb -s $serial shell getprop ro.product.cpu.abi
+adb -s $serial shell pm list packages dev.vklab.lab
+```
+
+仅在确认名称和 ABI 正确且没有同名安装后执行。
+
+```powershell
+adb -s $serial install -t app/build/play/outputs/apk/debug/app-debug.apk
+adb -s $serial install -t app/build/play/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb -s $serial shell am instrument -w -e exercise play dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
 ```
 
@@ -69,4 +78,4 @@ if ($LASTEXITCODE) { throw 'Signing failed' }
 python -B tools/verify_play.py $env:SIGNED_AAB
 ```
 
-比对输出证书 SHA-256 与 Play Console 上传证书。用 [bundletool](https://developer.android.com/tools/bundletool) 校验成品和下载体积，再走 Play 内测安装。签名校验只验证包和公开证书，不能证明开发者身份、授权或 Google 审核结果。
+比对输出证书 SHA-256 与 Play Console 上传证书。用 [bundletool](https://developer.android.com/tools/bundletool) 校验成品和下载体积。签名校验只验证包和公开证书，不能证明开发者身份、授权或 Google 审核结果。

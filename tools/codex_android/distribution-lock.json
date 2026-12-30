@@ -1,0 +1,25 @@
+{
+  "version": "rust-v0.180.0",
+  "libraries": {
+    "arm64-v8a": "d5c7636feedb6ced3bf77b775b45cdb2738ca92e90efe14248a88d85183e12e3",
+    "x86_64": "f5ff824d7ff5a904b44e6d2b66d8ff6d4f69c6afd05b3706d83878f2097b505a"
+  },
+  "materials": {
+    "arm64-v8a": {
+      "LICENSE": "d17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc",
+      "NOTICE": "9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915",
+      "Cargo.lock": "9e4f624f88f09af2e7dd943b58cb96cf050b613251f4ee631afc65c0a87a708c",
+      "dependencies.txt": "5dcb194e4546fb138934746d5d6b14aa4fb358f17a328947d5ddd1f6280b0213",
+      "elf.txt": "3f25922596c99e447c30313e2b9a43e98b2ca2a2b9e961f5dd1fc4383e40c907",
+      "notices.zip": "024e711733447e5d523c4c1233ed9a9acf55083e1452ac88827c15a8e9bfad87"
+    },
+    "x86_64": {
+      "LICENSE": "d17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc",
+      "NOTICE": "9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915",
+      "Cargo.lock": "9e4f624f88f09af2e7dd943b58cb96cf050b613251f4ee631afc65c0a87a708c",
+      "dependencies.txt": "571f0c67eedf68cafe1f1f79fab311c48a1613797388af16a1dad0642c3d52f4",
+      "elf.txt": "c15df28ad5fd320acdede68fd83897665a121abe3d6a1a7f0524cfc0326c17a8",
+      "notices.zip": "851d74104a597a71dfd41e648d581fb69f64d69aa1f4ae2a605138977e90e42b"
+    }
+  }
+}

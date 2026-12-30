@@ -110,7 +110,7 @@ final class StudioControls {
     void register(AlertDialog dialog,int flags){dialogs.put(dialog,flags);dialogProjects.put(dialog,a.current());}
     void protect(View view){exclusions.put(view,NORMAL);}
     void library(View view){exclusions.putIfAbsent(view,LIBRARY);}
-    void clear(){targets.clear();form.clear();tab=input=null;origin=snapshot=null;root=null;owner=null;}
+    void clear(){targets.clear();form.clear();tab=input=licensePage=null;origin=snapshot=null;root=null;owner=null;}
 
     private record Surface(View view,int flags,String title){}
     View focusedWindow(){
@@ -205,8 +205,11 @@ final class StudioControls {
         targets.put(generation+"-"+targets.size(),new Target(v,op,name,position(v),checked(v),v instanceof EditText edit?edit.getText().toString():null));
     }
     private int skip,remaining;
+    private String licensePage;
     private void collect(View v,boolean library){
         if(!shown(v)||blocked(v,library))return;
+        // Only the signed APK reader's bounded page. Never read arbitrary dialog text or search input.
+        if(v instanceof CodexLicenses.Page page){licensePage=page.getText().toString();return;}
         if(v instanceof EditText edit){
             form.put(v,edit.getText().toString());
             add(v,"ui_input",label(v,library));
@@ -249,6 +252,7 @@ final class StudioControls {
                 "checked",t.view() instanceof Checkable?t.checked():null)));
             int offset=command.optInt("offset");
             return obj("dialog",root!=ui.root,"title",screen.title(),"risk",(screen.flags()&RISK)!=0,"controls",items,
+                "licensePage",licensePage,
                 "offset",offset,"remaining",remaining,"next",remaining==0?null:offset+items.length());
         }
         Target item=targets.get(command.optString("target"));

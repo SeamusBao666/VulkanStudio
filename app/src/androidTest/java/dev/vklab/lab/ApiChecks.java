@@ -144,7 +144,7 @@ final class ApiChecks extends ProviderContract {
             !new ChatGptAuth(ctx).signedIn(),"dedicated signed-out AVD only");
         return ctx;
     }
-    void catalogPicker(CodexPanel view)throws Exception{
+    void catalogPicker(StudioActivity a,CodexPanel view)throws Exception{
         panel=view;
         var f=CodexPanel.class.getDeclaredField("builtin");f.setAccessible(true);
         var old=(AiMenus.Provider)f.get(panel);
@@ -166,11 +166,11 @@ final class ApiChecks extends ProviderContract {
             click("modelPicker");
             test.awaitUi(()->!panel.busy(),"model refresh");
             test.uiScreen("model-list");
-            test.press("刷新");
+            test.press(a.getString(R.string.ai_refresh_models));
             test.awaitUi(()->gets.get()==2&&!panel.busy(),"manual refresh");
             test.press(model);
             test.uiScreen("model-effort");
-            test.press("高  (high)");
+            test.press(a.getString(R.string.ui_high)+"  (high)");
             Selection selected=(Selection)field(panel,"selection");
             check(selected.slug().equals(model)&&selected.effort().equals("high"),"catalog choice");
             click("modelPicker");
@@ -254,9 +254,11 @@ final class ApiChecks extends ProviderContract {
             ApiVendor.CLAUDE.configure(KEY+"other");
             check(new AiHistory(ctx,ApiVendor.CLAUDE).list().isEmpty(),"cross key history");
             history.clear();
-            switchTo("ChatGPT");
-            check(ApiVendor.selected==null&&((Selection)field(panel,"selection")).slug().isEmpty()&&
-                new AiHistory(ctx).list().isEmpty()&&posts.size()==2,"ChatGPT isolation");
+            if(BuildConfig.CHATGPT_PLAN){
+                switchTo("ChatGPT");
+                check(ApiVendor.selected==null&&((Selection)field(panel,"selection")).slug().isEmpty(),"ChatGPT selection");
+            }else check(ApiVendor.selected==ApiVendor.CLAUDE,"implicit account change");
+            check(new AiHistory(ctx).list().isEmpty()&&posts.size()==2,"ChatGPT isolation");
             openAi();
         }finally{
             for(var v:ApiVendor.values())v.configure(null);

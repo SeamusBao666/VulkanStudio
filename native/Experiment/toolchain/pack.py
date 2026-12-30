@@ -51,7 +51,7 @@ def info(raw,arch,relocate):
 
 HERE=Path(__file__).resolve().parent
 
-def pack(arch):
+def pack(arch, *, verify_only=False):
     folder=HERE/'jniLibs'/abis[arch][0]
     folder.mkdir(parents=True,exist_ok=True)
     manifest={}
@@ -74,7 +74,11 @@ def pack(arch):
         for dep in manifest[lib]['needed']:require(dep)
     for lib in tools.values():require(lib)
     if seen!=set(manifest):raise ValueError('unused: '+str(set(manifest)-seen))
-    (HERE/('manifest-'+arch+'.json')).write_text(json.dumps(manifest,indent=2))
+    path=HERE/('manifest-'+arch+'.json')
+    if verify_only:
+        if json.loads(path.read_bytes())!=manifest:raise ValueError('unexpected toolchain for '+arch)
+    else:
+        path.write_text(json.dumps(manifest,indent=2))
     print('Ready:',folder,'bytes',sum(f['size'] for f in manifest.values()),'16KiB',all(f['aligned16k'] for f in manifest.values()))
 if __name__=='__main__':
     for arch in sys.argv[1:] or abis:pack(arch)

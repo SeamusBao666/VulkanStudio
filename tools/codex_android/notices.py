@@ -11,6 +11,7 @@ import tomllib
 import zipfile
 
 import license_inputs as pins
+import embedded_notices
 
 
 # The unfilled Apache-2.0 standard form with its appendix, as supplied in
@@ -59,13 +60,15 @@ def manifest(cargo, package):
         return data, None if git.get("dirty") else git.get("sha1")
 
 
-def documents(cargo, package):
+def documents(cargo, package, headers=None):
     source = package["source"]
     if source.startswith("registry+"):
         with verified_crate(cargo, package) as crate:
             for member in crate:
                 if member.isfile() and is_notice(Path(member.name)):
                     yield member.name, crate.extractfile(member).read()
+                elif headers and member.isfile() and member.name.lower().endswith(embedded_notices.SOURCE):
+                    headers.inspect(member.name, crate.extractfile(member).read())
     elif source.startswith("git+"):
         rev = source.split("#")[-1]
         repo, = (cargo / "git/checkouts").glob(f"*/{rev[:7]}")
@@ -177,9 +180,66 @@ def mpl_sources(cargo, graph, inventory, write):
     return sources
 
 
-def collect(dest):
+def attribution(cargo, records, graph):
+    lines = [f"Apache-2.0 selected for the following packages. See texts/{APACHE}.\n"]
+    for r in records:
+        if r["basis"] != "standard-form":
+            continue
+        p = graph[r["package"]]
+        prefix = f"{p['name']}-{p['version']}"
+        lines.append(f"\n{prefix}   {p['checksum']}\nCargo.toml license = {r['license']}\n")
+        if p["name"] in ("eventsource-stream", "io_tee"):
+            continue
+        with verified_crate(cargo, p) as crate:
+            path = prefix + ("/lib.rs" if p["name"] == "fxhash" else "/src/lib.rs")
+            header = crate.extractfile(path).read().split(b"\n\n", 1)[0].decode()
+            if "Copyright" not in header or "Apache" not in header:
+                raise ValueError("Review attribution for " + path)
+            lines.append(f"{path}\n{header}\n")
+    return "".join(lines).encode()
+
+
+def add_review_material(write):
+    from prepare_review import CRATE, MESSAGE, JNI, JNI_CRATE, JNI_CHANGE
+    from runtime_evidence import documents as runtime_documents
+    for name, data in runtime_documents(Path(os.environ["CODEX_RUNTIME_INPUTS"])).items():
+        write("runtime/" + name, data)
+    write("CHANGES.txt", f"""{MESSAGE}
+codex-rs/Cargo.toml selects the locally modified starlark 0.14.2.
+starlark-0.14.2/Cargo.toml removes the debugserver-types dependency.
+starlark-0.14.2/src/debug.rs removes the adapter module and its re-export.
+Original crate SHA-256 {CRATE}
+Starlark attribution in supplements.json applies to that original crate.
+{JNI}/src/types.rs (host build tool). {JNI_CHANGE}
+Original crate SHA-256 {JNI_CRATE}
+See runtime/CHANGES.txt for the Codex changes, runtime notices and patches.
+""")
+    write("SOURCE-CODE.txt", """本包包含 Mozilla Public License 2.0 许可的组件。
+从 APK 中解压 assets/codex-licenses/<ABI>/notices.zip 后，可在 sources/ 免费获取
+这些组件的完整对应源码。sources.json 列出组件、校验值与上游地址。
+各组件的许可见 index.tsv 指向的 texts/ 文件。应用的其他条款不会限制这些源码的 MPL 权利。
+
+This product includes components under the Mozilla Public License 2.0.
+Open the APK as a ZIP and extract assets/codex-licenses/<ABI>/notices.zip.
+Complete corresponding source is included at no charge in sources/.
+See sources.json for names, hashes and URLs. Extract .crate as tar.gz and
+.tar as tar. See index.tsv and texts/ for license copies. Other application
+terms do not limit rights in these sources under https://mozilla.org/MPL/2.0/.
+The nucleo source archive also includes MIT notices in src/boxcar.rs and
+src/par_sort.rs. Its matcher/LICENSE link points to the root MPL license.
+For rmcp and rmcp-macros, read the repository root LICENSE for both the
+MIT and Apache terms. The two crate-specific links point to that file.
+""")
+
+
+def collect(dest, review=False):
     cargo = Path(os.environ["CARGO_HOME"])
     packages = tomllib.loads((dest / "Cargo.lock").read_text())["package"]
+    if review:
+        from prepare_review import LOCK, restore_origin
+        pins.checked((dest / "Cargo.lock").read_bytes(), LOCK)
+        restore_origin(packages)
+    headers = embedded_notices.Headers() if review else None
     inventory = (dest / "dependencies.txt").read_text().splitlines()
     index = []
     missing = {}
@@ -204,10 +264,12 @@ def collect(dest):
             match, = (p for p in packages if p["name"] == name and p["version"] == version)
             if "source" not in match:
                 # Local workspace packages share the top-level LICENSE and NOTICE.
+                if review and not name.startswith("codex-"):
+                    raise ValueError(f"Review additional local package {key}")
                 continue
             graph[key] = match
             found = False
-            for path, data in documents(cargo, match):
+            for path, data in documents(cargo, match, headers):
                 digest = add(data)
                 index.append(f"{key}\t{path}\t{digest}")
                 texts[key, path] = digest
@@ -222,11 +284,19 @@ def collect(dest):
         sources = mpl_sources(cargo, graph, inventory, write)
         write("sources.json", json.dumps(sources, indent=2, sort_keys=True) + "\n")
         unresolved = [missing[r["package"]] for r in evidence if r["basis"] == "unresolved"]
+        if review:
+            if not cache or unresolved:
+                raise ValueError(f"Missing pinned license material: {unresolved}")
+            extra = embedded_notices.root_notices(Path(cache), graph, add, manifest, cargo)
+            write("root-notices.json", json.dumps(extra, sort_keys=True, indent=2) + "\n")
+            headers.write(write)
+            write("APACHE-ATTRIBUTION.txt", attribution(cargo, evidence, graph))
+            add_review_material(write)
         write("index.tsv", "\n".join(index) + "\n")
         write("missing-originals.txt", "".join(line + "\n" for line in missing.values()))
         write("supplements.json", json.dumps(evidence, indent=2, sort_keys=True) + "\n")
         write("review-needed.txt", "".join(line + "\n" for line in unresolved))
-        write("README.txt", """index.tsv maps original documents to texts/<sha256>.
+        readme = """index.tsv maps original documents to texts/<sha256>.
 missing-originals.txt lists every dependency without a matching document.
 supplements.json records declarations from checksum-verified registry packages.
 upstream-revision points to an original text at the crate's own commit.
@@ -245,11 +315,23 @@ version, repository and commit. Check its applicability to the full package.
 review-needed.txt lists unresolved gaps after these supplemental references.
 Review original copyright, NOTICE, bundled code and distribution requirements
 for every dependency. References do not establish legal clearance.
-""")
+"""
+        if review:
+            readme = (readme.split(" Microsoft DAP schema")[0] +
+                      "\nSee CHANGES.txt and SOURCE-CODE.txt for modified files and MPL sources.\n"
+                      "See APACHE-ATTRIBUTION.txt for the standard-form selections. Additional\n"
+                      "root notices are in root-notices.json. headers.tsv maps crate source\n"
+                      "comments to headers/<sha256>. Keep all applicable embedded terms.\n"
+                      "For self_cell and siphasher use the Apache option. For zstd-sys retain\n"
+                      "the BSD terms for both the wrapper and the bundled implementation.\n" +
+                      readme[readme.index("sources.json"):])
+        write("README.txt", readme)
     draft.replace(dest / "notices.zip")
     print("License and notice files:", len(index), "unique:", len(seen),
           "packages without matching documents:", len(missing), "unresolved:", len(unresolved))
 
 
 if __name__ == "__main__":
-    collect(Path(sys.argv[1]))
+    if len(sys.argv) not in (2, 3) or len(sys.argv) == 3 and sys.argv[2] != "--review":
+        raise SystemExit("notices.py ABI_OUTPUT_DIRECTORY [--review]")
+    collect(Path(sys.argv[1]), len(sys.argv) == 3)

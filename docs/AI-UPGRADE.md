@@ -10,7 +10,7 @@
 
 | 位置 | 只处理这些职责 |
 |---|---|
-| `app/src/main/java/dev/vklab/lab/AgentDriver.java` | Java 接口。应用类加载器的 `ServiceLoader` 对所选接口必须恰好找到一个实现。Koog 和纯对话沿用原接口，ADK 使用 `AgentDriver.Adk`，Codex 仅由个人非 Play debug 构建（`-PlocalCodex`）显式绑定未导出的隔离服务。Agent 使用限本任务的 Host。Chat 只取得 Transport，没有 Actions。对外不可指定加载类或服务地址。 |
+| `app/src/main/java/dev/vklab/lab/AgentDriver.java` | Java 接口。应用类加载器的 `ServiceLoader` 对所选接口必须恰好找到一个实现。Koog 和纯对话沿用原接口，ADK 使用 `AgentDriver.Adk`，直装版的 Codex 显式绑定未导出的隔离服务。Agent 使用限本任务的 Host。Chat 只取得 Transport，没有 Actions。对外不可指定加载类或服务地址。 |
 | `StudioOperator.Session`、`TaskActions`、`StudioActions`、`EditGuard`、`TaskUsage` | 授权、范围、前台、取消、修改保护、用量统计和执行。工具调用直到落地仍复核。Java 业务层不依赖 Koog 类型。 |
 | `studio-agent/src/main/kotlin/dev/vklab/lab/agent/` | `StudioProvider.kt` 共用已授权连接的消息编解码。两种框架分别由 `AdkDriver.kt`、`KoogDriver.kt` 对接，工具来自同一份声明。 |
 | `ApiProvider`、`ChatGptProvider`、`ChatGptResponses`、`StudioAi` | 模型目录和能力、原有认证及固定端点、传输生命周期、用量、Chat 的输入和回复。仅个人非 Play 本地 debug 启用的 ChatGPT 套餐连接与 OpenAI API 分离。没有密钥转交、自动改用付费 API 或旧 Agent 回退。 |
@@ -58,10 +58,10 @@ python3 -B tools/test_chatgpt_responses.py
 
 检查每项都是 `ok`，不要把缺依赖的 `skipped` 计为通过。完整互通检查先安装 Python 的 `mcp` 和 `jsonschema`，准备支持 app-server 的 Codex，再运行 `STUDIO_TEST_CODEX=1 python3 -B tools/test_agent.py -v`。Codex 检查用隔离的空配置，仅连接本机桥接，不调用模型。检查发现列表、授权前后差异、工具参数、读写互斥、同值不同类型 ID、取消和旧 `inspect/operate`。
 
-宿主 UI 使用 Linux x86_64，Gradle 保持 JDK 17，单独给 Robolectric 测试进程 JDK 21。需要的 JAR 可在线解析或用 `-PstudioTestAndroid=/path/to/cache` 指定本地 Robolectric Android 16 缓存目录。省略 `--tests` 可执行全部宿主 UI 场景。下方先测试默认包，再加 `-PwebPreview` 验证本分支的独立并装包。`-PagentPreview` 仍保留给原 Agent 预览版。两个变体都要从实际入口核对包名、标签和调试开关。
+宿主 UI 使用 Linux x86_64，Gradle 保持 JDK 17，单独给 Robolectric 测试进程 JDK 21。需要的 JAR 可在线解析或用 `-PstudioTestAndroid=/path/to/cache` 指定本地 Robolectric Android 16 缓存目录。省略 `--tests` 可执行全部宿主 UI 场景。下列 ComposerFlow 用例模拟套餐状态，仅在符合资格的个人本地测试环境中使用。不访问真实账号。普通直装环境的 API 选择、禁用套餐与合成发送验证见[设备回归](DRIVER-DEVICE-TESTS.md)。
 
 ~~~sh
-./gradlew -I tools/host-ui/test.gradle \
+./gradlew -I tools/host-ui/test.gradle -PlocalCodex \
   -PstudioTestJavaHome=/path/to/jdk21 -PstudioTestNdk="$ANDROID_HOME/ndk/27.2.12479018" \
   :app:testDebugUnitTest --tests '*ComposerFlow.scope*' --tests '*ComposerFlow.toolCardsBeforeNextAnswer' \
   --tests '*ComposerFlow.chatPatchAndFollowUp' --tests '*ComposerFlow.agentBuildFromComposer' \

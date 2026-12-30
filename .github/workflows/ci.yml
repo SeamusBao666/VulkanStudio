@@ -2,16 +2,21 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, release]
   pull_request:
   workflow_dispatch:
+    inputs:
+      native:
+        description: Also build and verify both Android Codex libraries from source
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   build:
-    name: Build and verify (${{ matrix.os }})
+    name: Build and verify Lite (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -64,18 +69,57 @@ jobs:
         shell: bash
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon --console=plain :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug :studio-web:test
+          ./gradlew --no-daemon --console=plain -PstudioLite :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug :studio-web:test
 
       - name: Build debug APK, test APK and lint (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: .\gradlew.bat --no-daemon --console=plain :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug :studio-web:test
+        run: .\gradlew.bat --no-daemon --console=plain -PstudioLite :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug :studio-web:test
 
       - name: Verify packaged examples and native tools
         shell: bash
         run: |
-          APK="app/build/outputs/apk/debug/app-debug.apk"
+          APK="app/build/lite/outputs/apk/debug/app-debug.apk"
+          python -B tools/codex_android/test_distribution.py
           python -B tools/check_control_coverage.py
           python -B tools/verify_spatial.py --apk "$APK"
-          python -B tools/test_catalog.py "$APK"
+          python -B tools/test_catalog.py --lite "$APK"
           python -B tools/verify_studio.py apk "$APK"
+
+  codex:
+    name: Verify complete Android APK from source
+    if: github.event_name == 'workflow_dispatch' && inputs.native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 115
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build both Android targets and check the pinned distribution
+        shell: bash
+        run: |
+          df -h /tmp
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends libclang-18-dev libcap-dev
+          unset ANDROID_NDK_HOME
+          export JOBS=4 LIBCLANG_PATH=/usr/lib/llvm-18/lib
+          /usr/bin/python3 -B tools/codex_android/distribution.py
+          /usr/bin/python3 -B tools/codex_android/distribution.py --verify-only
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Build and verify the direct-install APK
+        shell: bash
+        run: |
+          TARGET="${{ runner.temp }}/android-sdk"
+          python -B tools/setup_ci_android.py --target "$TARGET"
+          export ANDROID_HOME="$TARGET" ANDROID_SDK_ROOT="$TARGET"
+          python -m pip install --disable-pip-version-check pillow
+          bash gradlew --no-daemon --console=plain :app:assembleDebug :app:assembleDebugAndroidTest
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          python -B tools/test_catalog.py "$APK"
+          python -B tools/verify_agent_preview.py --complete "$APK"

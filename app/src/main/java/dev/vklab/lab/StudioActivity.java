@@ -903,6 +903,10 @@ public final class StudioActivity extends Activity {
         author.addView(ui.label(getString(R.string.ui_author_github),13,LILAC,true),ui.weight(true,1));
         author.addView(ui.label("SeamusBao666",14,INK,true),ui.params(ui.wrap,40));
         content.addView(author,ui.params(ui.match,40));
+        if(BuildConfig.CODEX_ISOLATED){
+            var licenses=ui.action(getString(R.string.codex_licenses),MINT,"",v->CodexLicenses.show(this));
+            content.addView(licenses,ui.params(ui.match,48));
+        }
         if(BuildConfig.PLAY){
             var privacy=ui.action(getString(R.string.play_privacy),MINT,"",v->PlayPrivacy.show(this));
             content.addView(privacy,ui.params(ui.match,48));

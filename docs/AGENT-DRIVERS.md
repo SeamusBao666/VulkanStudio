@@ -18,7 +18,7 @@ OpenAI 的订阅与 API Key 各有授权、配额和计费方式。下表记录�
 
 - [Claude 与 Gemini 续接](PROVIDER-COMPATIBILITY.md)覆盖调用 ID、签名、工具结果、图片、错误和截断。Codex 仅开放通过检查的 Responses 组合，参见 [DeepSeek 官方说明](https://api-docs.deepseek.com/quick_start/agent_integrations/codex/)。
 - ChatGPT 套餐仅用于符合资格的非 Play 个人本地 debug 构建。按 [OpenAI 资格说明](https://developers.openai.com/siwc/token-sharing-open-source)复核用途和许可。仓库可以公开查看不代表已获得发行资格。release 和 Play 不使用套餐。不要复制其他应用的登录信息或在代码中放入凭据。
-- 标准构建包含 ADK 和 Koog。Codex 需要另按下文从源码构建。没有隔离库时仍显示 Codex 及禁用原因。渠道限制优先于表中的协议支持。
+- 普通直装构建包含 ADK、Codex 和 Koog。Lite 与 Play 只含 ADK 和 Koog。没有隔离库时仍显示 Codex 及禁用原因。渠道限制优先于表中的协议支持。
 
 ## 运行和编辑边界
 
@@ -30,16 +30,6 @@ OpenAI 的订阅与 API Key 各有授权、配额和计费方式。下表记录�
 
 ## 构建、验证与升级
 
-标准 CI 使用公开依赖，构建标准 APK、测试和 lint，核对服务注册、许可与 ABI，不下载 Codex 预编译库。Play 另用 `-PplayPreview` 做本地渠道检查。构建标准包无需 Rust 环境或任何模型账号。
-
-仅供个人本地使用的 Codex 构建先按[隔离服务说明](CODEX-ISOLATED-BUILD.md)准备两个 ABI 及其许可档案。Gradle 根据固定清单核验，不匹配即失败。
-
-```powershell
-python -B tools/codex_android/verify_notices.py build/cx30/out
-.\gradlew.bat -PlocalCodex :app:assembleDebug :app:lintDebug
-python -B tools/verify_agent_preview.py --local-codex app/build/codex/outputs/apk/debug/app-debug.apk
-```
-
-该包沿用 `dev.vklab.lab`，签名需匹配才可更新。原生依赖仍有许可材料待核实，**不得分发含库产物**。仅在无账号、无用户数据的独立模拟器上按[设备回归](DRIVER-DEVICE-TESTS.md)加 `-PdriverTest`，使用独立包名。不要把 instrumentation 装到个人安装上。
+按[完整 APK 构建](BUILD-THREE-DRIVERS.md)准备主机。普通构建不需要模型账号，首次构建会从固定上游源码生成两个 ABI 并核验材料。APK 使用 `dev.vklab.lab`，签名匹配才可更新。按[设备回归](DRIVER-DEVICE-TESTS.md)使用 `-PdriverTest` 在空白模拟器测试独立包名。不要把 instrumentation 装到个人安装上。
 
 升级任一上游时按[清单](AI-UPGRADE.md)逐项复查版本、平台变体、锁文件、许可和依赖树。Codex 还须重新验证 Android 补丁、模型目录、RPC、隔离 UID、取消、TLS、双 ABI 和 16 KiB 对齐。用相同空白工程对照三个驱动的真实编辑、读回、编译、stdout 和渲染帧，检查跨工程冲突、停止、任务统计和手动审批，再核对[能力矩阵](AI-COVERAGE.md)。

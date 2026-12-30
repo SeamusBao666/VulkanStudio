@@ -23,11 +23,11 @@ JDK 17, Python 3.13, Android SDK Platforms 36 and 37.0, Build Tools 35.0.0 and 3
 
 Install `platforms;android-37.0` for the ADK Android AAR. Install `build-tools;35.0.0` before the first Gradle invocation so AGP 8.13 can resolve that platform. Package checks also require `build-tools;36.0.0`. The editor targets 36. Standalone projects and JVM test stubs still use SDK 36.
 
-In 0.19.0, [ADK is the default Agent driver](docs/AGENT-DRIVERS.md) when no selection is saved. Koog remains selectable and deprecated. Both use the existing OpenAI, DeepSeek, Claude and Gemini API connections. See [provider compatibility](docs/PROVIDER-COMPATIBILITY.md). ChatGPT plan sign-in is available only in personal, locally built non-Play debug variants. To include Codex in such a build, follow the [isolated build instructions](docs/CODEX-ISOLATED-BUILD.md) and use `-PlocalCodex`. Release and Play builds exclude both features.
+In 0.19.0, [ADK is the default Agent driver](docs/AGENT-DRIVERS.md) when no selection is saved. Koog remains selectable and deprecated. Both use the existing OpenAI, DeepSeek, Claude and Gemini API connections. See [provider compatibility](docs/PROVIDER-COMPATIBILITY.md). Direct builds include Codex for OpenAI API and DeepSeek. [Full build prerequisites and verification](docs/BUILD-THREE-DRIVERS.md) cover Linux x86_64 and WSL2. Use `-PstudioLite` for the ADK/Koog-only variant, including on macOS without a verified cache. Plan sign-in is disabled in ordinary builds and reserved for separately eligible personal tests. See [LICENSE](LICENSE) before sharing a build.
 
 Wireless ADB pairing and external app control are retired. Current VicoFun builds exclude those drivers and require no local ADB dependency cache. The [legacy notices](licenses/local-adb/NOTICE.md) remain for earlier versions. Desktop MCP connections and the [in-app browser](docs/DEVICE-CONTROL.md) have separate transports. See [VicoFun feature coverage](docs/CONTROL-COVERAGE.md) for the isolated emulator checks.
 
-The toolchain archives are pinned in [prebuilt/toolchain-debs](prebuilt/toolchain-debs) and covered by `native/Experiment/toolchain/lock-*.json`. Rebuild the host inputs offline from the repository:
+The toolchain archives are pinned in [prebuilt/toolchain-debs](prebuilt/toolchain-debs) and covered by `native/Experiment/toolchain/lock-*.json`. Gradle prepares missing files. You can also rebuild the host inputs offline from the repository using the following commands.
 
 ```sh
 python -B native/Experiment/toolchain/download.py x86_64 aarch64

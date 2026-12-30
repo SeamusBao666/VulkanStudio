@@ -151,6 +151,14 @@ public final class StudioAiChecks extends Instrumentation {
             runOnMainSync(()->auth.signIn(new Activity(){
                 @Override public void startActivity(Intent intent){launches.add(intent.getData());}
             },message->results.add(message==null?"granted":message)));
+            if(!BuildConfig.CHATGPT_PLAN){
+                check(launches.isEmpty()&&ctx.getString(R.string.plan_not_available).equals(results.poll())&&
+                    !ChatGptAuth.authorizing()&&!auth.planGranted(),"plan login did not fail closed");
+                try{auth.accessToken();throw new AssertionError("plan token in direct build");}
+                catch(IOException expected){check(ctx.getString(R.string.plan_not_available).equals(expected.getMessage()),
+                    "wrong disabled-plan error");}
+                continue;
+            }
             Uri url=launches.poll(8,TimeUnit.SECONDS);
             check(url!=null,"no browser intent");
             check(url.toString().startsWith("https://auth.openai.com/api/accounts/authorize?")&&
@@ -518,17 +526,17 @@ public final class StudioAiChecks extends Instrumentation {
                         catch(Exception e){throw new AssertionError(e);}
                     },"signed-out composer");
                     var send=(TextView)field(fixture.panel,"send");
-                    check(send.isShown()&&"登录 ChatGPT".contentEquals(send.getContentDescription()),
-                        "signed-out ChatGPT entry");
                     verifyLoginStop(fixture.activity,fixture.panel,send);
-                    status.putString("login","PASS · signed-out browser handoff intercepted, stop, draft, retry, stop");
+                    status.putString("login",BuildConfig.CHATGPT_PLAN?
+                        "PASS · signed-out browser handoff intercepted, stop, draft, retry, stop":
+                        "PASS · signed-out provider selection, no plan login");
                 }finally{runOnMainSync(fixture.activity::finish);}
                 finish(Activity.RESULT_OK,status);
                 return;
             }
             if(layoutOnly){
                 verifyLayout(ctx);
-                status.putString("layout","PASS · viewport sizing, browser login stop/retry, draft, sample cover, rail, editor, files, console, projects, examples, AI, rotation, fullscreen");
+                status.putString("layout","PASS · viewport sizing, signed-out controls, draft, sample cover, rail, editor, files, console, projects, examples, AI, rotation, fullscreen");
                 finish(Activity.RESULT_OK,status);
                 return;
             }
@@ -568,7 +576,9 @@ public final class StudioAiChecks extends Instrumentation {
             if(exercise&&!treeOnly&&!framesOnly)check(new AiHistory(ctx).list().isEmpty()&&!new AiHistory(ctx).hasReply(),
                 "requires an empty chat history on the dedicated AVD");
             authChecks(ctx);
-            status.putString("auth","PASS · Keystore, browser intent, PKCE, random state, loopback rejection and access_denied twice");
+            status.putString("auth",BuildConfig.CHATGPT_PLAN?
+                "PASS · Keystore, browser intent, PKCE, random state, loopback rejection and access_denied twice":
+                "PASS · plan login and token access refused twice without browser handoff");
             Project cube=Project.sample(ctx,"ondevice/cube","cube");
             check(cube.graphics()&&cube.files.size()==6,"cube");
             check(!Project.read("// studio_main(nullptr)\nint main(){return 0;}".getBytes(UTF_8)).graphics(),"entry in comment");
@@ -2323,7 +2333,37 @@ public final class StudioAiChecks extends Instrumentation {
         throw new AssertionError("missing control "+label);
     }
 
+    void verifyProviderChoice(StudioActivity a,Object panel)throws Exception{
+        var menu=(AiMenus)field(panel,"menus");
+        var input=(EditText)field(panel,"input");
+        var previous=input.getText().toString();
+        String label=a.getString(R.string.ui_choose_built_in_ai);
+        for(String control:List.of("send","account")){
+            var button=(TextView)field(panel,control);
+            check(button.isShown()&&label.contentEquals(button.getContentDescription()),"empty provider "+control);
+            runOnMainSync(()->{input.setText("provider draft");button.performClick();});
+            waitForIdleSync();
+            var popup=(PopupWindow)field(menu,"popup");
+            check(popup!=null&&popup.isShowing(),"provider menu");
+            var rows=(LinearLayout)((ScrollView)popup.getContentView()).getChildAt(0);
+            for(int i=1;i<rows.getChildCount();i++)check(!rows.getChildAt(i).isSelected(),"implicit provider");
+            runOnMainSync(()->rows.getChildAt(1).performClick());
+            waitForIdleSync();
+            popup=(PopupWindow)field(menu,"popup");
+            var choices=(LinearLayout)((ScrollView)popup.getContentView()).getChildAt(0);
+            check(!choices.getChildAt(1).isEnabled()&&!choices.getChildAt(1).isSelected()&&
+                choices.getChildAt(2).isEnabled()&&!choices.getChildAt(2).isSelected(),"disabled plan and available API");
+            runOnMainSync(menu::dismiss);
+            awaitUi(a::hasWindowFocus,"provider menu closed");
+            check(ApiVendor.selected==null&&!ChatGptAuth.authorizing()&&!AiRequestService.busy()&&
+                "provider draft".contentEquals(input.getText()),"unexpected account, request or draft change");
+        }
+        runOnMainSync(()->input.setText(previous));
+    }
     private void verifyLoginStop(StudioActivity a,Object panel,TextView send)throws Exception{
+        if(!BuildConfig.CHATGPT_PLAN){verifyProviderChoice(a,panel);return;}
+        check(send.isShown()&&a.getString(R.string.ui_sign_in_to_chatgpt).contentEquals(send.getContentDescription()),
+            "signed-out ChatGPT entry");
         var input=(EditText)field(panel,"input");
         var status=(TextView)field(panel,"status");
         var area=(LinearLayout)field(panel,"activity");
@@ -2404,7 +2444,6 @@ public final class StudioAiChecks extends Instrumentation {
             press("AI");
             uiScreen("portrait-chat");
             var send=(TextView)field(panel,"send");
-            check(send.isShown()&&"登录 ChatGPT".contentEquals(send.getContentDescription()),"compact signed-out action");
             check(((TextView)field(panel,"historyButton")).getParent()==field(panel,"head")&&
                 ((TextView)field(panel,"newButton")).getParent()==field(panel,"head"),"model row shortcuts");
             verifyLoginStop(a,panel,send);
@@ -3416,6 +3455,7 @@ public final class StudioAiChecks extends Instrumentation {
         }
     }
     void fixtureLogin(Context ctx,boolean rotate)throws Exception{
+        check(BuildConfig.CHATGPT_PLAN,"synthetic ChatGPT login requires the personal plan test build");
         var auth=new ChatGptAuth(ctx);
         var write=ChatGptAuth.class.getDeclaredMethod("write",JSONObject.class);
         write.setAccessible(true);
@@ -3469,7 +3509,7 @@ public final class StudioAiChecks extends Instrumentation {
             String id=cols[1];
             Project p=tree?fixture:Project.sample(ctx,"ondevice/"+id,cols[0]);
             if(framesOnly)FrameChecks.timed(p);
-            if(id.equals("touch"))fixtureLogin(ctx,false);
+            if(id.equals("touch")&&BuildConfig.CHATGPT_PLAN)fixtureLogin(ctx,false);
             runOnMainSync(()->{
                 if(tree){
                     a.open(p.copy());
@@ -3514,14 +3554,18 @@ public final class StudioAiChecks extends Instrumentation {
             if(id.equals("touch")){
                 check(presented[0],"touch did not present: "+output[0]);
                 var auth=new ChatGptAuth(ctx);
-                check(auth.signedIn()&&auth.temporary()&&"test-login".equals(auth.accessToken()),"login lost during execution");
+                if(BuildConfig.CHATGPT_PLAN)
+                    check(auth.signedIn()&&auth.temporary()&&"test-login".equals(auth.accessToken()),"login lost during execution");
+                else check(!auth.signedIn()&&!auth.planGranted()&&!ChatGptAuth.authorizing(),"unexpected plan session");
                 check(!new java.io.File(ctx.getNoBackupFilesDir(),"chatgpt.session").exists(),"credential file retained");
                 try{
                     verifyWindow(a,ui,folder);
-                    fixtureLogin(a,true);
-                }finally{if(auth.signedIn())auth.deleteAccount();}
+                    if(BuildConfig.CHATGPT_PLAN)fixtureLogin(a,true);
+                }finally{if(BuildConfig.CHATGPT_PLAN&&auth.signedIn())auth.deleteAccount();}
                 Bundle session=new Bundle();
-                session.putString("session","PASS · local signed-in fixture, no disk token during run, rotation in RAM, model picker + high, sign out");
+                session.putString("session",BuildConfig.CHATGPT_PLAN?
+                    "PASS · local signed-in fixture, no disk token during run, rotation in RAM, model picker + high, sign out":
+                    "PASS · no plan session or stored token during run");
                 sendStatus(4,session);
             }
             runOnMainSync(()->output[0]=ui.console.getText().toString());

@@ -585,6 +585,7 @@ final class DriverChecks {
         test.runOnMainSync(a::ai);
         test.waitForIdleSync();
         var panel=(CodexPanel)field(field(a,"assistant"),"codex");
+        if(!BuildConfig.CHATGPT_PLAN)test.verifyProviderChoice(a,panel);
         var old=panel.engine();
         var other=old==AgentDriver.Engine.KOOG?AgentDriver.Engine.ADK:AgentDriver.Engine.KOOG;
         var input=(EditText)field(panel,"input");
@@ -626,9 +627,14 @@ final class DriverChecks {
 
     void run(String mode,Bundle out)throws Exception{
         var ctx=test.getTargetContext();
-        check(mode.matches("driver-(picker|upgrade-(save|read|stored|pick|persisted|mode)|auto-codex|tls|compact(-plan)?-codex|ui-(openai|deepseek|flash|plan|claude|gemini)|(render-)?(koog|adk|codex))")&&preview(ctx)
+        check(mode.matches("driver-(licenses|picker|upgrade-(save|read|stored|pick|persisted|mode)|auto-codex|tls|compact(-plan)?-codex|ui-(openai|deepseek|flash|plan|claude|gemini)|(render-)?(koog|adk|codex))")&&preview(ctx)
             &&!new ChatGptAuth(ctx).signedIn(),"disposable preview AVD only");
         check(ApiVendor.selected==null&&Arrays.stream(ApiVendor.values()).noneMatch(ApiVendor::ready),"connected account");
+        if(mode.equals("driver-licenses")){
+            check("dev.vklab.lab.drivers.lab30".equals(ctx.getPackageName()),"requires lab30 preview");
+            new CodexLicenseChecks(test).run(out);
+            return;
+        }
         if(mode.equals("driver-upgrade-save")||mode.equals("driver-upgrade-read")||mode.equals("driver-upgrade-stored")){
             check(BuildConfig.CODEX_ISOLATED,"Codex preview only");
             int version=ctx.getPackageManager().getPackageInfo(ctx.getPackageName(),0).versionCode;

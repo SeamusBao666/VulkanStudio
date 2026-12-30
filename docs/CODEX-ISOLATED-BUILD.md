@@ -1,5 +1,7 @@
 # Codex 隔离服务的 Android 原生构建
 
+> 本页记录早期隔离服务基线及旧的 `android-lock.json`。当前直装版使用[三驱动构建说明](BUILD-THREE-DRIVERS.md)和 `distribution-lock.json`。以下基线产物不用于当前打包。
+
 本页记录 2026-12-30 的本地构建。公开仓库只保留代码和构建配方。个人本地调试包只加载一种桥接实现，即 Android 隔离服务中的 `libcodex_app_server.so`。上次的 [PIE 探针](CODEX-ANDROID.md) 仅用于追溯构建输入。服务加载、模型请求和工具成功执行要分别验证。
 
 ## 复现
@@ -20,7 +22,7 @@ bash tools/codex_android/build.sh "$trial/work" "$PWD/build/cx30/out" --isolated
 
 如已运行 `prepare.py`，可直接对同一工作目录运行一次 [isolate.py](../tools/codex_android/isolate.py)。它检查锁文件和待修改文件的 SHA-256，在新目录 `isolated` 应用改动，拒绝覆盖。更换源码时新建目录重做。首次联网获取原始归档、锁定依赖和额外的上游许可原文，完整缓存可设 `CARGO_NET_OFFLINE=true`。本次用已有缓存离线构建原生库，另从公开上游补查许可。用 `cargo tree --locked` 核对依赖，再用 `--frozen` 构建单个 App Server 库。没有打包 TUI、V8、CLI 或 Termux 程序。
 
-个人构建显式使用 `-PlocalCodex` 构建双 ABI debug 变体，禁止用于 Play 和对外分发。Gradle 核对每个 ABI 的 `elf.txt`、库文件长度、SHA-256 和 [固定哈希](../tools/codex_android/android-lock.json)，再把库和许可材料打进 APK。必须使用可信的本地构建输出。APK 签名、库哈希、包内许可文件和 ZIP 页对齐需要独立复核。仅限已退出账号的测试模拟器可另加 `-PdriverTest` 使用并排包名。
+旧探针的[固定哈希](../tools/codex_android/android-lock.json)只用于复核该基线。当前直装版和个人实验版均使用[新的构建配方](BUILD-THREE-DRIVERS.md)，不再读取上述基线输出。
 
 ## Android 适配范围
 

@@ -91,6 +91,7 @@ public final class AiRequestService extends Service {
         if(available())return;
         ApiVendor vendor=ApiVendor.selected;
         if(vendor==null){
+            if(!BuildConfig.CHATGPT_PLAN)return;
             var auth=new ChatGptAuth(context);
             if(checkedDisk||!auth.signedIn()||auth.locked())return;
             checkedDisk=true;

@@ -78,14 +78,15 @@ g++ -std=c++17 -O2 -fPIC -shared -Wl,-z,defs \
 
 ./gradlew :studio-web:test :app:assembleDebug :app:lintDebug \
   -PstudioMediaFixtures="$WORK/media" :app:assembleDebugAndroidTest
-./gradlew -I tools/host-ui/test.gradle -PstudioTestJavaHome="$JDK21" \
+# ComposerFlow 模拟套餐状态，仅限符合资格的个人本地实验环境。
+./gradlew -I tools/host-ui/test.gradle -PlocalCodex -PstudioTestJavaHome="$JDK21" \
   -PstudioTestNdk="$NDK" -PstudioMediaFixtures="$WORK/media" \
   -PstudioShaderJni="$WORK/jni" -PstudioResearchProject="$WORK/Aperture-offline.zip" \
   :app:testDebugUnitTest --tests '*ComposerFlow.webMedia*' \
   --tests '*OfflineLibraries.apertureReimportAndCompileCold'
 
 # 仅在有权访问公开示例时使用，以下筛选不会调用搜索或付费模型
-./gradlew -I tools/host-ui/test.gradle -PstudioLive -PstudioTestJavaHome="$JDK21" \
+./gradlew -I tools/host-ui/test.gradle -PlocalCodex -PstudioLive -PstudioTestJavaHome="$JDK21" \
   -PstudioTestNdk="$NDK" -PstudioMediaFixtures="$WORK/media" \
   -PstudioShaderJni="$WORK/jni" :app:testDebugUnitTest \
   --tests '*ComposerFlow.webMediaPublicPdfAndOpenClip' \

@@ -52,7 +52,7 @@ def check_shaders(project, sources):
         subprocess.run([validator, '--target-env', 'vulkan1.1', '-'], input=spv, check=True)
 
 
-def check(apk, results=None):
+def check(apk, results=None, *, lite=False):
     catalog = index.read_text(encoding='utf8').splitlines()
     assert len(catalog) == 34
     spatial = True
@@ -86,7 +86,7 @@ def check(apk, results=None):
     with ZipFile(apk) as z:
         assert not z.testzip()
         files = z.namelist()
-        check_editor(z)
+        check_editor(z, codex=not (play or lite))
         assert not any(n.endswith(('.wasm','/studio.hpp','/libhello_preview.so','/libcourse.so'))
                        or n.startswith(('assets/api/', 'assets/compiler/', 'assets/legacy/')) for n in files)
         programs = {n.split('/')[2] for n in files if n.startswith('assets/ondevice/')}
@@ -115,6 +115,7 @@ def check(apk, results=None):
                     'include/android/imagedecoder.h', 'include/media/NdkMediaCodec.h', 'include/media/NdkMediaMuxer.h',
                     'include/tiny_gltf_v3.h', 'builtin/stddef.h'} <= headers.keys()
             assert sdk.read('include/tiny_gltf_v3.h') == (root/'native/TinyGLTF/tiny_gltf_v3.h').read_bytes()
+            assert z.read('assets/licenses/sources/pack.py.txt') == (root/'native/Experiment/toolchain/pack.py').read_bytes()
             notices = [root/'LICENSE', root/'NOTICE', root/'licenses/NATIVE-COMPONENTS.md']
             notices.extend(root/'licenses'/name for name in (
                 'LLVM.txt', 'libcxx.txt', 'libcxxabi.txt', 'compiler-rt.txt', 'shaderc-ndk.txt',
@@ -234,5 +235,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('apk', nargs='?', type=Path)
     parser.add_argument('--results', type=Path, help='UTF-8 am instrument output for -e exercise true')
+    parser.add_argument("--lite", action="store_true", help="Require the ADK/Koog-only APK")
     args = parser.parse_args()
-    check(args.apk, args.results)
+    check(args.apk, args.results, lite=args.lite)

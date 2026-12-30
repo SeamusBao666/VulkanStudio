@@ -120,6 +120,7 @@ final class ChatGptAuth {
     }
 
     void authenticate(Activity activity,Consumer<Boolean> callback){
+        if(!BuildConfig.CHATGPT_PLAN){callback.accept(false);return;}
         synchronized(STORE){
             if(current!=null||unlocking!=null||!signedIn()||sessionLock!=null){callback.accept(false);return;}
             byte[] record;
@@ -498,9 +499,13 @@ final class ChatGptAuth {
             cancel();
             ++generation;
             cancelUnlock();
-            if(locked()){
+            // A direct build may replace a personal one. Local removal must not
+            // open the saved session or send its refresh token for revocation.
+            if(!BuildConfig.CHATGPT_PLAN||locked()){
                 file.delete();
                 SessionLock.forget();
+                sessionLock=null;
+                memoryRecord=null;
                 flags=0;
                 masked=null;
                 return;

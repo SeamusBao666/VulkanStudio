@@ -88,7 +88,7 @@ ADK、Koog（已弃用）和普通对话支持 OpenAI API、Claude、Gemini 和 
 | Gemini | gemini-3.1-flash-lite、gemini-3.5-flash-lite | [streamGenerateContent](https://ai.google.dev/api/generate-content) 的函数调用、内嵌图片和用量。支持的 Agent 连接可按[附件范围](WEB-MEDIA.md)另选单页 PDF 或静音短片。已知兼容型号按[官方档位](https://ai.google.dev/gemini-api/docs/thinking)选择思考强度。 |
 | DeepSeek | deepseek-flash、deepseek-v4-pro | [Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion)。[思考](https://api-docs.deepseek.com/guides/thinking_mode)可关闭或选档。图片和强度按目录判断，预设中只有 Flash 开放图片。 |
 
-点击内置 AI 对话栏的模式按钮，可直接选择「对话」「Agent · Codex」「Agent · ADK」或「Agent · Koog（已弃用）」。账号和模型另选。Codex 仅在[个人源码构建](CODEX-ISOLATED-BUILD.md)中通过 `-PlocalCodex` 启用，仅支持符合条件的 OpenAI API、DeepSeek 和 ChatGPT 套餐连接，禁用项显示原因。更新安装保留上次选中的驱动，没有记录时默认使用 [ADK](AGENT-DRIVERS.md)。切换前先结束当前任务，保留用户选中的历史和附件。Codex 每次发送开启临时任务，无法恢复上次线程。中途切换工程或补充新要求时先停止，再核对草稿并发送。可以直接回答任务中提出的文字问题。连接只使用已选择的账号、模型和支持的强度。工具调用按 ID 回传结果。网络断开、缺少能力或账号授权不足会停止并提示检查进度。不会切换成另一套 Agent 或另一个计费入口。
+点击内置 AI 对话栏的模式按钮，可直接选择「对话」「Agent · Codex」「Agent · ADK」或「Agent · Koog（已弃用）」。账号和模型另选。[普通直装版](BUILD-THREE-DRIVERS.md)的 Codex 支持符合条件的 OpenAI API 与 DeepSeek 连接，禁用项显示原因。更新安装保留上次选中的驱动，没有记录时默认使用 [ADK](AGENT-DRIVERS.md)。切换前先结束当前任务，保留用户选中的历史和附件。Codex 每次发送开启临时任务，无法恢复上次线程。中途切换工程或补充新要求时先停止，再核对草稿并发送。可以直接回答任务中提出的文字问题。连接只使用已选择的账号、模型和支持的强度。工具调用按 ID 回传结果。网络断开、缺少能力或账号授权不足会停止并提示检查进度。不会切换成另一套 Agent 或另一个计费入口。
 
 ## 权限审批
 
@@ -435,7 +435,7 @@ offset 是从零开始的 Long，rebuild（0 或 1）、value 和 tap 的全部�
 
 ### 本机 ChatGPT 接入范围
 
-仅适用于个人本地非 Play debug 构建。发布版和 Play 构建均关闭套餐登录。Codex 另需启用个人源码构建选项。
+仅适用于个人本地非 Play debug 构建。发布版和 Play 构建均关闭套餐登录。普通直装版无需套餐即可选择 Codex。
 
 按 [OpenAI 本地应用授权](https://developers.openai.com/siwc/token-sharing-open-source)、[模型及推理](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)和[预览限制](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)，继续由 VicoFun 校验 `chatgpt.tokens.use.direct`，读取当前账号的模型目录，只向 `/v1/responses` 提交 `store=false`、`stream=true` 和完整的 `input` 数组。使用账户提供的模型与思考强度。目录明确声明不支持工具的模型会被拒绝，缺少能力信息时最终以服务响应为准。付费或远程托管分发的适用性需另行确认。
 
