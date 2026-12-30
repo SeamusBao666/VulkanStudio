@@ -103,10 +103,12 @@ final class DriverChecks {
                     &&(catalog!=null?!req.has("reasoning"):"high".equals(req.getJSONObject("reasoning").getString("effort"))),"provider selection");
                 var groups=req.getJSONArray("tools");
                 JSONArray tools=groups;
-                if(!codex){
+                boolean plan=catalog!=null||!codex;
+                String namespace=codex?"functions":"studio";
+                if(plan&&groups.length()>0){
                     var group=groups.getJSONObject(0);
                     check(groups.length()==1&&"namespace".equals(group.getString("type"))
-                        &&"studio".equals(group.getString("name")),"foreign tools");
+                        &&namespace.equals(group.getString("name")),"foreign tools");
                     tools=group.getJSONArray("tools");
                 }
                 var expected=catalog!=null&&!catalog.vision()?
@@ -132,6 +134,8 @@ final class DriverChecks {
                             check(!item.has("content"),"private reasoning exposed");
                             if(continuation.equals(item.optString("encrypted_content")))opaque=true;
                         }
+                        case "function_call" -> check(plan?namespace.equals(item.opt("namespace")):
+                            item.isNull("namespace"),"replayed function namespace");
                         case "function_call_output" -> {
                             if(("call_"+index).equals(item.getString("call_id"))){
                                 check(previous==null,"duplicate response");
@@ -150,6 +154,7 @@ final class DriverChecks {
                             }
                         }
                         case "message" -> {
+                            check(!plan||!"system".equals(item.opt("role")),"unsupported plan role");
                             var content=item.getJSONArray("content");
                             for(int k=0;k<content.length();k++){
                                 var part=content.getJSONObject(k);
@@ -174,7 +179,8 @@ final class DriverChecks {
                 if(index==0&&!compact)output.put(obj("type","reasoning","id","rs_first","encrypted_content",continuation,
                     "summary",new JSONArray(),"content",new JSONArray().put(obj("type","reasoning_text","text","private"))));
                 if(action!=null){
-                    if(codex)action.remove("namespace");
+                    if(plan)action.put("namespace",namespace);
+                    else action.remove("namespace");
                     output.put(action.put("id","fc_"+posts).put("call_id","call_"+posts).put("status","completed"));
                 }else{
                     output.put(obj("type","message","id","msg_done","role","assistant","phase","final_answer","status","completed",
@@ -639,7 +645,7 @@ final class DriverChecks {
             check(BuildConfig.CODEX_ISOLATED,"Codex preview only");
             int version=ctx.getPackageManager().getPackageInfo(ctx.getPackageName(),0).versionCode;
             boolean save=mode.endsWith("-save");
-            check(version==(mode.endsWith("-read")?70:69),"wrong version");
+            check((mode.endsWith("-read")?(version==70||version==72):version==69),"wrong version");
             var sample=project("UpgradeFixture69",CODE);
             var vendor=ApiVendor.DEEPSEEK;
             check(!ApiKeyStorage.saved(ctx,vendor),"requires empty test account");
@@ -681,7 +687,7 @@ final class DriverChecks {
             if(mode.startsWith("driver-upgrade-")){
                 boolean legacy=!mode.endsWith("-mode");
                 int version=ctx.getPackageManager().getPackageInfo(ctx.getPackageName(),0).versionCode;
-                check(BuildConfig.CODEX_ISOLATED&&version==(legacy?69:70),"wrong preview");
+                check(BuildConfig.CODEX_ISOLATED&&(legacy?version==69:(version==70||version==72)),"wrong preview");
                 test.runOnMainSync(a::ai);
                 test.waitForIdleSync();
                 var panel=(CodexPanel)field(field(a,"assistant"),"codex");

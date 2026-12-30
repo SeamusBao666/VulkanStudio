@@ -136,18 +136,27 @@ class DistributionTests(unittest.TestCase):
                     dist.verify(self.out)
 
     def test_apk_contents(self):
-        def verify(entries):
+        def verify(entries, *, phone=False):
             buf = io.BytesIO()
             with ZipFile(buf, "w") as archive:
                 archive.writestr("classes.dex", b"unrelated")
                 for name, data in entries:
                     archive.writestr(name, data)
             with ZipFile(buf) as archive:
-                dist.verify_apk(archive)
+                dist.verify_apk(archive, phone=phone)
 
         valid = [(("lib" if name.endswith(".so") else "assets/codex-licenses") + f"/{abi}/{name}", data)
                  for (abi, name), data in self.files.items()]
         verify(valid)
+        phone = [row for row in valid if not row[0].startswith("lib/x86_64/")]
+        verify(phone, phone=True)
+        with self.assertRaisesRegex(ValueError, "APK entries"):
+            verify(phone)
+        with self.assertRaisesRegex(ValueError, "APK entries"):
+            verify(valid, phone=True)
+        for i in range(len(phone)):
+            with self.subTest(missing=phone[i][0]), self.assertRaisesRegex(ValueError, "APK entries"):
+                verify(phone[:i] + phone[i+1:], phone=True)
         for i in (0, -1):
             name, data = valid[i]
             with self.subTest(entry=name):

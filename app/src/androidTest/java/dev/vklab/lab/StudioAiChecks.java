@@ -565,6 +565,7 @@ public final class StudioAiChecks extends Instrumentation {
             }
             if(preview){
                 new PreviewChecks(this).run(slowChat,foregroundPreview);
+                status.putString("preview",foregroundPreview?"PASS · foreground cancellation and unapplied draft":"PASS");
                 finish(Activity.RESULT_OK,status);
                 return;
             }
@@ -2360,6 +2361,13 @@ public final class StudioAiChecks extends Instrumentation {
         }
         runOnMainSync(()->input.setText(previous));
     }
+    private boolean popupVisible(Object panel){
+        try{
+            var d=(android.app.AlertDialog)field(panel,"popup");
+            return d!=null&&d.isShowing()&&d.getWindow().getDecorView().hasWindowFocus()&&
+                (d.getWindow().getAttributes().flags&android.view.WindowManager.LayoutParams.FLAG_SECURE)!=0;
+        }catch(Exception e){throw new AssertionError(e);}
+    }
     private void verifyLoginStop(StudioActivity a,Object panel,TextView send)throws Exception{
         if(!BuildConfig.CHATGPT_PLAN){verifyProviderChoice(a,panel);return;}
         check(send.isShown()&&a.getString(R.string.ui_sign_in_to_chatgpt).contentEquals(send.getContentDescription()),
@@ -2378,10 +2386,13 @@ public final class StudioAiChecks extends Instrumentation {
         var monitor=addMonitor(browser,new ActivityResult(Activity.RESULT_CANCELED,null),true);
         try{
             runOnMainSync(()->{input.setText("未登录草稿");send.performClick();});
+            awaitUi(()->popupVisible(panel),"protected plan disclosure");
+            check(!ChatGptAuth.authorizing()&&monitor.getHits()==0,"authorization before disclosure");
+            press(a.getString(R.string.plan_continue));
             awaitUi(()->monitor.getHits()==1&&ChatGptAuth.authorizing()&&status.isShown()&&
-                status.getText().toString().contains("等待浏览器授权"),"browser login");
+                status.getText().toString().contains(a.getString(R.string.ai_login_browser)),"browser login");
             check(area.getParent()==field(panel,"footer")&&status.getParent()==area&&!history.isShown()
-                &&send.isEnabled()&&"停止登录".contentEquals(send.getContentDescription()),"login footer");
+                &&send.isEnabled()&&a.getString(R.string.ui_cancel_sign_in).contentEquals(send.getContentDescription()),"login footer");
             uiScreen("login-wait");
             var attempt=current.get(null);
             var listener=(java.net.ServerSocket)field(attempt,"listener");
@@ -2395,9 +2406,11 @@ public final class StudioAiChecks extends Instrumentation {
             waitForIdleSync();
             check(!ChatGptAuth.authorizing()&&!a.operator.active()&&!AiRequestService.busy()&&
                 "未登录草稿".contentEquals(input.getText())&&input.isEnabled()&&!status.isShown()&&history.isShown()&&
-                "登录 ChatGPT".contentEquals(send.getContentDescription()),"stop must retain draft and reset action");
+                a.getString(R.string.ui_sign_in_to_chatgpt).contentEquals(send.getContentDescription()),"stop must retain draft and reset action");
             uiScreen("login-stopped");
             runOnMainSync(send::performClick);
+            awaitUi(()->popupVisible(panel),"new plan disclosure");
+            press(a.getString(R.string.plan_continue));
             awaitUi(()->monitor.getHits()==2&&ChatGptAuth.authorizing(),"new login");
             check(current.get(null)!=attempt,"old login reused");
             runOnMainSync(send::performClick);

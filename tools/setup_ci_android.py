@@ -46,7 +46,8 @@ def run(extra):
 # AGP 8.13 uses 35.0.0. Installing it on demand switches SDK loaders
 # during configuration and fails to resolve platforms;android-37.0.
 # The packaging verifiers independently use 36.0.0.
-packages = ['platforms;android-36', 'platforms;android-37.0', 'build-tools;35.0.0', 'build-tools;36.0.0',
+# Android's JSON sources allow offline JVM tests of OAuth and Responses.
+packages = ['sources;android-29', 'platforms;android-36', 'platforms;android-37.0', 'build-tools;35.0.0', 'build-tools;36.0.0',
             'platform-tools', 'ndk;27.2.12479018', 'cmake;3.22.1']
 result = run(['--install', *packages])
 sys.stdout.buffer.write(result.stdout)

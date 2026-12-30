@@ -18,7 +18,7 @@
 
 ## 升级依赖
 
-先核对 [ADK 版本、变体与依赖排除](ADK-DRIVER.md) 和 [Codex 隔离构建与验收](CODEX-ISOLATED-BUILD.md)。编辑器使用 compileSdk 37，targetSdk 保持 36。0.19.0 未保存驱动时默认 ADK，已有选择保持不变。Koog 已弃用，仍可选择。下列 Koog 回归在保留兼容驱动和共用消息编解码期间仍需执行。
+先核对 [ADK 版本、变体与依赖排除](ADK-DRIVER.md) 和 [Codex 隔离构建与验收](CODEX-ISOLATED-BUILD.md)。编辑器使用 compileSdk 37，targetSdk 保持 36。0.19.1 未保存驱动时默认 ADK，已有选择保持不变。Koog 已弃用，仍可选择。下列 Koog 回归在保留兼容驱动和共用消息编解码期间仍需执行。
 
 1. 在独立分支记录当前提交、已签 APK 的包名、版本和公开证书指纹。先用现有基线跑下面短测，可将结果与候选版本对照。
 2. 查 [上游发行说明](https://github.com/JetBrains/koog/releases)、[客户端接口](https://docs.koog.ai/llm-providers/) 和 [Maven Central 稳定产物](https://repo.maven.apache.org/maven2/ai/koog/agents-core/1.5.0/)。只在 `studio-agent/build.gradle` 调整 `koogVersion`，本轮为 1.5.0。五个模块同步升级。禁止静默跟随动态或预览版。
@@ -53,8 +53,11 @@ python3 -B tools/test_agent.py -v JVMTests.test_platform_projection JVMTests.tes
   JVMTests.test_task_koog JVMTests.test_provider_contract JVMTests.test_chatgpt_koog \
   JVMTests.test_task_adk JVMTests.test_driver_adk JVMTests.test_provider_adk JVMTests.test_chatgpt_adk \
   JVMTests.test_shared_limits_and_edits
+python3 -B tools/test_chatgpt_auth.py
 python3 -B tools/test_chatgpt_responses.py
 ~~~
+
+离线 SIWC 测试还需 Android SDK Sources 和 API 36 的 `android.jar`。`test_chatgpt_auth.py` 使用合成令牌、本地回环和内存公钥，覆盖注册、旧记录迁移、身份与授权校验、续期、撤销重试及清理失败。`test_chatgpt_responses.py` 检查模型目录和流式传输。两者不能证明系统浏览器、Android Keystore、真实账号或用量可用。
 
 检查每项都是 `ok`，不要把缺依赖的 `skipped` 计为通过。完整互通检查先安装 Python 的 `mcp` 和 `jsonschema`，准备支持 app-server 的 Codex，再运行 `STUDIO_TEST_CODEX=1 python3 -B tools/test_agent.py -v`。Codex 检查用隔离的空配置，仅连接本机桥接，不调用模型。检查发现列表、授权前后差异、工具参数、读写互斥、同值不同类型 ID、取消和旧 `inspect/operate`。
 
@@ -74,7 +77,7 @@ python3 -B tools/test_chatgpt_responses.py
 
 直装版检查 APK 不含无线 ADB 配对、连接类或其本地库。检查浏览器授权前后的工具、过期帧、私密窗口和撤权。桌面 MCP 独立验证。
 
-1. 先按[界面回归](CONTROL-COVERAGE.md)核对公开检索、本轮差异、丢弃、保存、拒绝和过期回执。安装测试包，确认图标、包名和原版分离。新包须自行配置账号。在一次性控制台工程写入以下内容，先由本人保存。
+1. 先按[界面回归](CONTROL-COVERAGE.md)核对公开检索、本轮差异、丢弃、保存、拒绝和过期回执。[独立测试包](DRIVER-DEVICE-TESTS.md)仅用于空白模拟器和合成账号。本人验证真实服务时，另选无测试插件的应用和有权使用的账号，先确认计费渠道。在一次性控制台工程写入以下内容，先由本人保存。
 
 ~~~cpp
 #include <cstdio>
@@ -85,7 +88,7 @@ int main() {
 }
 ~~~
 
-2. 在「内置 AI → OpenAI」选择 ChatGPT，使用系统浏览器本人登录，选择 Agent、可用模型和强度。要求“先读 main.cpp，只把 17 改成 42，读回，保存并运行。报告实际输出、退出码和用量”。核对回执为 Agent 与 ChatGPT 和所选模型，检查差异、重开已保存工程、控制台 `AGENT-42` 和退出码 0。编译完成、口头答复或返回值 42 都不能代替输出。对有授权和额度的其他账户重复同一任务，记录实际模型、强度、次数、耗时、可见 token 及结果。不同供应商不作同模型基准。
+2. 仅在符合条件的[个人非 Play debug 版](BUILD-THREE-DRIVERS.md)中，通过「内置 AI → OpenAI」选择 ChatGPT，阅读披露后点「使用 ChatGPT 继续」，使用系统浏览器本人登录，选择 Agent、可用模型和强度。要求“先读 main.cpp，只把 17 改成 42，读回，保存并运行。报告实际输出、退出码和用量”。核对回执为 Agent 与 ChatGPT 和所选模型，检查差异、重开已保存工程、控制台 `AGENT-42` 和退出码 0。编译完成、口头答复或返回值 42 都不能代替输出。对有授权和额度的其他账户重复同一任务，记录实际模型、强度、次数、耗时、可见 token 及结果。不同供应商不作同模型基准。
 3. 手动模式拒绝一次试跑，再由本人切到自动审批，确认原范围内只需主动点发送。切账号、同名重载、扩大范围均重新核对。工具不能切审批或登录。补充指令、回答追问、Home 再返回、停止后迟到的结果不得覆盖新操作。
 4. 在有视觉能力的模型选择两张易区分的图，追问再附图。工具返回时点开图片，核对来源、调用和运行记录。拒绝一次输出访问，再允许当前任务自己的试跑。非视觉模型应明确提示。Chat 同样测试多图、取消、继续修改、过期补丁和完整工程另存。用实际接收应用核对多图分享，接收方不支持时另存 ZIP。
 5. 用真实 MCP 客户端从配对到授权读写和状态查询，再撤权。Android 16 专用环境核对序列号后用 `adb -s "$SERIAL" shell cmd app_function help` 判断平台工具能力。按系统支持情况检查注册，另用有平台权限的独立应用在用户授权下调用 `dev.vklab.lab.StudioFunctions#state` 和草稿编辑、构建、状态。应用自调用、第三方调用和系统助手语音三项分别记录。

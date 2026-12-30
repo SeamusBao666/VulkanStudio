@@ -1,10 +1,10 @@
-# VicoFun 0.19.0 多驱动设备回归
+# VicoFun 0.19.1 多驱动设备回归
 
 只在已核对的独立 x86_64 模拟器上使用。本组测试会启动编辑器、写入随机名称的临时工程、使用编辑器的恢复槽，结束时恢复原示例。测试的存档和帧保留在测试包内。请使用全新的 `dev.vklab.lab.drivers.lab30` 数据目录，保持未登录、默认手动审批和初始示例。已有同名安装时先核对用途，无法确认就换空白测试 AVD，保留原包与数据。
 
 ## 运行
 
-按[完整构建说明](BUILD-THREE-DRIVERS.md)准备环境。Gradle 自动构建或校验两个 ABI 的 JNI 库与许可材料。以下命令从仓库根目录运行，使用 Windows PowerShell。版本为 0.19.0，versionCode 70。
+按[完整构建说明](BUILD-THREE-DRIVERS.md)准备环境。Gradle 自动构建或校验两个 ABI 的 JNI 库与许可材料。以下命令从仓库根目录运行，使用 Windows PowerShell。版本为 0.19.1，versionCode 72。
 
 ```powershell
 # 普通直装包使用标准包名 dev.vklab.lab，可能与现有安装冲突。只构建和校验。
@@ -49,9 +49,17 @@ foreach ($case in 'driver-licenses','driver-picker','draft-undo','driver-compact
 
 `driver-ui-*` 用编辑器中的账号、预设、驱动和发送入口。API Key 路径经由 ApiProvider，套餐路径经由 ChatGptProvider。网络末端是内存 HTTPS 夹具。
 
-`driver-ui-plan`、`driver-auto-codex` 和 `driver-compact-plan-codex` 另用具备资格的个人实验环境（加 `-PlocalCodex`，校验参数改为 `--codex`）。禁止分发个人实验包。
+`login-stop`、`preview-foreground`、`driver-ui-plan`、`driver-auto-codex` 和 `driver-compact-plan-codex` 仅在无登录数据的空白模拟器运行。用 `-PdriverTest -PlocalCodex` 重新构建上述两个测试产物，仍从 `app/build/driverTest/` 取包，将校验参数改为 `--codex`。这组测试使用合成身份，不启用 `-PphoneArm64`，禁止在本人使用的安装上运行。
 
-`driver-ui-plan` 在测试进程中拦截 HTTP(S)，只在内存提供合成身份、模型目录和响应。验证自动选模、发送、停止和响应分类。Claude 和 Gemini 用例核对 ADK、Koog 的发送路径，并检查 Codex 选项明确不可用。见[驱动能力矩阵](AGENT-DRIVERS.md)。
+沿用上面核对过的 `$serial` 和 `$runner`，可单独运行无工具的套餐对话检查。使用中文界面、无安全锁的 x86_64 测试模拟器，不得有已保存的登录、API Key、对话或待处理请求。
+
+```powershell
+adb -s $serial shell am instrument -w -e exercise preview-foreground $runner
+```
+
+`preview-foreground` 用合成身份和内存 HTTPS，模拟对话面板暂停与恢复，检查断开、保留登录且不自动重发。再发起一次前台请求，检查无工具、预览未自动应用、编辑器内容未改变。此项未实际切换系统前后台，不能代替真机生命周期验证。另可用 `preview` 核对前台传输、历史与断流恢复。API 连接的前后台检查使用独立的 `providers` 用例。
+
+`login-stop` 拦截浏览器启动，检查披露和取消，不完成 OAuth。`driver-ui-plan` 在测试进程中拦截 HTTP(S)，只在内存提供合成身份、模型目录和响应。验证自动选模、发送、停止和响应分类。Claude 和 Gemini 用例核对 ADK、Koog 的发送路径，并检查 Codex 选项明确不可用。见[驱动能力矩阵](AGENT-DRIVERS.md)。
 
 `driver-codex` 使用同一真实上游及合成 Responses，直接走 StudioOperator 和业务执行器。中途切工程时，Codex 拒绝旧调用并结束，另外两个驱动继续检查新工程。
 

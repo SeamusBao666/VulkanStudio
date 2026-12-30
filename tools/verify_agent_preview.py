@@ -39,7 +39,8 @@ def identity(tools, apk, *, previous=False):
     match = re.match(r"package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", badging)
     require(match and match[1] in LABELS, "Unknown application ID")
     package, code, version = match.groups()
-    current = package in (LOCAL, CODEX) and (code, version) == ("70", "0.19.0")
+    current = package in (LOCAL, CODEX) and ((code, version) == ("72", "0.19.1")
+                                                or previous and (code, version) == ("70", "0.19.0"))
     if not current:
         names = {PACKAGE: "agent", WEB61: "web", WEB: "web", DRIVERS: "drivers", CODEX: "codex"}
         require(package != LOCAL and re.fullmatch(r"[\d.]+-preview-" + names.get(package, "koog") + r"\.\d+", version),
@@ -81,11 +82,12 @@ def identity(tools, apk, *, previous=False):
     return package, int(match[2]), digest
 
 
-def check_codex(editor):
+def check_codex(editor, *, phone=False):
     with ZipFile(editor) as archive:
-        verify_apk(archive)
+        verify_apk(archive, phone=phone)
+        abis = ("arm64-v8a",) if phone else ABIS
         libs = sorted(n for n in archive.namelist() if n.endswith("/libcodex_app_server.so"))
-        require(libs == sorted(f"lib/{abi}/libcodex_app_server.so" for abi in ABIS), "JNI ABI mismatch")
+        require(libs == sorted(f"lib/{abi}/libcodex_app_server.so" for abi in abis), "JNI ABI mismatch")
         for path in libs:
             abi = path.split("/")[1]
             with archive.open(path) as stream:
@@ -161,20 +163,20 @@ def inspect_dex(tools, files, fields, expected):
         require(not expected, f"Missing production classes {sorted(expected)}")
 
 
-def check(tools, apk, previous, alongside=None, web=False, drivers=False, codex=False, local=False, personal=False):
+def check(tools, apk, previous, alongside=None, web=False, drivers=False, codex=False, local=False, personal=False, phone=False):
     codex = codex or local
     package, version, cert = identity(tools, apk)
     require(package == (LOCAL if local else CODEX if codex else DRIVERS if drivers else WEB if web else PACKAGE), "Unexpected preview identity")
     if codex:
-        require(version == 70, "Wrong Codex preview version")
-        check_codex(apk)
+        require(version == 72, "Wrong Codex preview version")
+        check_codex(apk, phone=phone)
     if drivers:
         require(version == 66, "Wrong drivers preview version")
     if web:
         require(version == 62, "Expected the Web 62 identity")
     if previous:
         old, before, signer = identity(tools, previous, previous=True)
-        require(old == package and signer == cert and before < version and (not codex or before == 69),
+        require(old == package and signer == cert and before < version and (not codex or before in (69, 70)),
                 "The update must keep the package and signer and increase versionCode")
     if alongside:
         old, _, _ = identity(tools, alongside, previous=True)
@@ -214,20 +216,22 @@ def check(tools, apk, previous, alongside=None, web=False, drivers=False, codex=
             require(not any(name.endswith(("aperture.png", "aperture.mp4", "aperture.pdf", "aperture.comp",
                                             "aperture.vtt", "pages.pdf")) for name in archive.namelist()),
                     "Test fixture in product APK")
-        libs = {abi: set() for abi in ABIS}
+        libs = {abi: set() for abi in (("arm64-v8a",) if phone else ABIS)}
         for name in archive.namelist():
             require(not re.search(r"(?i)^(\.git|shared_prefs|data|files|cache)/|\.(jks|keystore|pem|key|log|p12|db|env)$"
                                   r"|/(accounts|credentials|secrets|history)\.json$", name), "Unexpected data in APK")
             if name.startswith("lib/") and name.endswith(".so"):
                 _, abi, leaf = name.split("/")
-                require(abi in ABIS, "Unexpected ABI")
+                require(abi in libs and leaf not in libs[abi], "Unexpected ABI")
                 with archive.open(name) as f:
                     check_elf(f, abi, name)
                 libs[abi].add(leaf)
-        require(libs["arm64-v8a"] == libs["x86_64"], "ABI mismatch")
+        require("libstudio_terminal.so" in libs["arm64-v8a"], "Missing terminal")
+        if not phone:
+            require(libs["arm64-v8a"] == libs["x86_64"], "ABI mismatch")
         print("PASS 16 KiB ELF loads and APK alignment", {k: len(v) for k, v in libs.items()})
     check_classes(tools, apk, package, personal=personal)
-    package_check(apk)
+    package_check(apk, phone=phone)
     print("PASS isolated build. Device, login and model interaction require separate checks.")
 
 
@@ -241,10 +245,13 @@ if __name__ == "__main__":
     variant.add_argument("--driver-test", action="store_true", help="Verify a signed-out direct test APK")
     variant.add_argument("--codex", action="store_true", help="Verify the personal test APK")
     variant.add_argument("--local-codex", action="store_true", help="Verify the personal build with the standard identity")
+    cli.add_argument("--phone-arm64", action="store_true", help="Check the direct phone APK with ARM64 only")
     compare = cli.add_argument_group("install compatibility")
     compare.add_argument("--upgrade-from", type=Path)
     compare.add_argument("--alongside", type=Path, help="Previous preview APK to keep installed")
     cli.add_argument("--tools", type=Path, default=Path(os.getenv("ANDROID_HOME", "")) / "build-tools/36.0.0")
     args = cli.parse_args()
+    if args.phone_arm64 and not (args.complete or args.local_codex):
+        cli.error("--phone-arm64 requires --complete or --local-codex")
     check(args.tools, args.apk, args.upgrade_from, args.alongside, args.web, args.drivers,
-          args.codex or args.driver_test, args.local_codex or args.complete, args.codex or args.local_codex)
+          args.codex or args.driver_test, args.local_codex or args.complete, args.codex or args.local_codex, args.phone_arm64)

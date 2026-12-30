@@ -708,7 +708,7 @@
     <string name="ui_stay_signed_in_enabled_authenticate_after">Stay signed in enabled. Authenticate after restart.</string>
     <string name="ui_stay_signed_in_keeps_encrypted_login">Stay signed in keeps encrypted login data when running code. Use your fingerprint or screen lock next time.</string>
     <string name="ui_chatgpt_account">ChatGPT account</string>
-    <string name="ui_sign_out_notice">\n\nSigning out removes local credentials, account and chat history. Projects stay on this device.</string>
+    <string name="ui_sign_out_notice">\n\nSigning out clears local session credentials and chat history. Registrations are kept for later sign-in. Projects stay on this device.</string>
     <string name="ui_clear_local_login">Clear local login</string>
     <string name="ui_sign_out">Sign out</string>
     <string name="ui_signed_out">Signed out.</string>

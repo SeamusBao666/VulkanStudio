@@ -10,10 +10,13 @@ def webPreview = project.hasProperty('webPreview')
 // explicit personal debug build and is never enabled by a normal build.
 def localCodex = project.hasProperty('localCodex')
 def driverTest = project.hasProperty('driverTest')
+def phone = project.hasProperty('phoneArm64')
 def lite = project.hasProperty('studioLite')
 def preview = agentPreview || webPreview || hasProperty('controlLab') || hasProperty('controlProbe')
 def complete = !play && !preview && !lite && !localCodex
 def withCodex = complete || localCodex
+if (phone && (!withCodex || driverTest || hasProperty('spatialPreview')))
+    throw new GradleException('phoneArm64 is for direct installs only')
 if (lite && (play || preview || localCodex || driverTest || hasProperty('spatialPreview')))
     throw new GradleException('Build studioLite on its own')
 if (driverTest && (!withCodex || hasProperty('spatialPreview')))
@@ -25,6 +28,7 @@ if (localCodex && (play || agentPreview || webPreview || project.hasProperty('sp
     throw new GradleException('Build localCodex on its own, outside Play')
 if (driverTest || localCodex) layout.buildDirectory.set(file(driverTest ? 'build/driverTest' : 'build/codex'))
 // These are only packaging identities. All build types share the same editor features.
+if (phone) layout.buildDirectory.set(file(localCodex ? 'build/phoneCodex' : 'build/phone'))
 def controlLab = project.hasProperty('controlLab')
 def controlProbe = project.hasProperty('controlProbe')
 if ((controlLab || controlProbe) && (play || agentPreview || webPreview || localCodex || project.hasProperty('spatialPreview')))
@@ -110,11 +114,11 @@ android {
         minSdk 34
         targetSdk 36
         testInstrumentationRunner "dev.vklab.lab.StudioAiChecks"
-        versionCode controlLab ? 65 : 70
-        versionName '0.19.0'
+        versionCode controlLab ? 65 : 72
+        versionName '0.19.1'
         if (play) {
-            versionCode 71
-            versionName previewPlay ? '0.19.0-play-preview' : '0.19.0'
+            versionCode 73
+            versionName previewPlay ? '0.19.1-play-preview' : '0.19.1'
         }
         manifestPlaceholders.codexEnabled = complete.toString()
         buildConfigField 'boolean', 'CODEX_ISOLATED', complete.toString()
@@ -123,7 +127,10 @@ android {
         buildConfigField 'boolean', 'CONTROL_LAB', 'false'
         buildConfigField 'String', 'PLAY_ORIGIN', '"' + playOrigin + '"'
         buildConfigField 'String', 'PLAY_CONTACT', '"' + playContact + '"'
-        ndk { abiFilters 'arm64-v8a', 'x86_64' }
+        ndk {
+            abiFilters 'arm64-v8a'
+            if (!phone) abiFilters 'x86_64'
+        }
         externalNativeBuild {
             cmake {
                 arguments '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', '-DANDROID_STL=c++_static',

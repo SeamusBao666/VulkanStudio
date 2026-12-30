@@ -1,4 +1,16 @@
 <resources>
     <string name="ai_choose_api">Choose a provider and set up an API key. Tap Send again when ready.</string>
     <string name="ai_clear_previous_plan">This build cannot use the previous ChatGPT session. Clearing it here does not revoke server access or affect API key accounts.</string>
+    <string name="plan_continue">Continue with ChatGPT</string>
+    <string name="plan_active_usage">Using ChatGPT plan · Manage usage ↗</string>
+    <string name="plan_new">Add another account or workspace</string>
+    <string name="plan_forget">Forget</string>
+    <string name="plan_forget_notice">Remove this registration from this device? Disconnect VicoFun in ChatGPT settings to revoke access. Projects stay on the device.</string>
+    <string name="plan_reset_notice">Saved registrations cannot be read. Forget them on this device? You will need to sign in again. This does not revoke access in ChatGPT.</string>
+    <string name="plan_remove_failed">Local sign-out could not finish. Retry clearing this login before signing in.</string>
+    <string name="plan_no_change">Could not remove this registration.</string>
+    <string name="plan_forgot">Registration removed from this device.</string>
+    <string name="plan_paused">ChatGPT plan request stopped because VicoFun left the foreground.</string>
+    <string name="plan_foreground">\nKeep VicoFun in the foreground while using your ChatGPT plan.</string>
+    <string name="plan_disclosure">VicoFun is free. Eligible requests use your ChatGPT plan or credits. This does not enable separate API billing.\n\nYour browser opens OpenAI for sign-in and consent. OpenAI receives an installation ID and the permissions requested. Account registrations and credentials are protected locally. You can sign out here and disconnect VicoFun in ChatGPT settings.\n\nAfter you send, OpenAI processes your messages, selected context and authorized tool results. Use only material you may share. Plan requests stop when you leave the foreground. Signing in does not send your draft.</string>
 </resources>

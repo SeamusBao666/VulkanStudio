@@ -29,6 +29,23 @@ final class ConversationChecks {
         ctx=test.getTargetContext();
         history=new AiHistory(ctx);
     }
+    static void requirePlanFixture(Context context,AiHistory history)throws Exception{
+        check(BuildConfig.CHATGPT_PLAN&&"dev.vklab.lab.drivers.lab30".equals(context.getPackageName())&&
+            "x86_64".equals(Build.SUPPORTED_ABIS[0])&&"x86_64".equals(System.getProperty("os.arch"))&&
+            !context.getSystemService(KeyguardManager.class).isDeviceSecure(),
+            "requires the disposable x86_64 plan test AVD without a secure lock");
+        for(String suffix:List.of("",".bak",".new"))
+            check(!new File(context.getNoBackupFilesDir(),"chatgpt.session"+suffix).exists(),"existing login record");
+        var auth=new ChatGptAuth(context);
+        check(!auth.signedIn()&&!auth.temporary()&&!auth.kept()&&!ChatGptAuth.authorizing()&&
+            !AiRequestService.available()&&ApiVendor.selected==null&&
+            Arrays.stream(ApiVendor.values()).noneMatch(v->v.ready()||ApiKeyStorage.saved(context,v)),
+            "requires a signed-out AVD without API accounts");
+        File chats=new File(context.getNoBackupFilesDir(),"ai-history");
+        String[] files=chats.list();
+        check((!chats.exists()||files!=null&&files.length==0)&&history.list().isEmpty()&&!history.hasReply(),
+            "requires an empty conversation store");
+    }
     private static final class Mock extends HttpsURLConnection {
         final ByteArrayOutputStream data=new ByteArrayOutputStream();
         final CountDownLatch gate=new CountDownLatch(1);
@@ -233,13 +250,11 @@ final class ConversationChecks {
         report("PASS · no secure lock fallback, simulated storage/rotation/locked restart/restore/logout, no real prompt");
     }
     void run(boolean slow)throws Exception{
-        check(!ctx.getSystemService(KeyguardManager.class).isDeviceSecure()&&
-            "x86_64".equals(Build.SUPPORTED_ABIS[0])&&history.list().isEmpty()&&!history.hasReply()&&
-            !new ChatGptAuth(ctx).signedIn(),"needs unsigned empty offline test AVD");
-        URL.setURLStreamHandlerFactory(protocol->!"https".equals(protocol)?null:new URLStreamHandler(){
+        requirePlanFixture(ctx,history);
+        URL.setURLStreamHandlerFactory(protocol->!Set.of("http","https").contains(protocol)?null:new URLStreamHandler(){
             protected URLConnection openConnection(URL url)throws IOException{
-                if(!"api.openai.com".equals(url.getHost())||
-                    !List.of("/v1/models","/v1/responses").contains(url.getPath()))throw new IOException("unexpected URL");
+                if(!Set.of("https://api.openai.com/v1/models","https://api.openai.com/v1/responses")
+                        .contains(url.toExternalForm()))throw new IOException("unexpected URL");
                 var connection=new Mock(url);
                 if(url.getPath().endsWith("/responses"))posts.add(connection);
                 return connection;
@@ -273,8 +288,9 @@ final class ConversationChecks {
                     history.getRight()<=fresh.getLeft()&&fresh.getRight()<=((TextView)field("account")).getLeft()&&
                     mic.getParent()==field("footer")&&mic.getRight()<=primary.getLeft(),"history and new by settings, mic and send below");
             });
-            check(panel.manualApproval()&&("Agent · Koog · "+a.getString(R.string.engine_deprecated))
-                .contentEquals(((TextView)field("modePicker")).getContentDescription()),"manual Koog by default");
+            var choices=a.getSharedPreferences("agent_driver",0);
+            check(panel.manualApproval()&&panel.engine()!=null&&
+                panel.engine().name().equals(choices.getString("engine","ADK")),"manual mode and saved or default driver");
             click("exchangeTab");
             check(!((TextView)field("speaker")).isShown(),"speaker visible on sharing tab");
             test.runOnMainSync(()->panel.showAccess(true));
@@ -287,6 +303,8 @@ final class ConversationChecks {
             test.press(a.getString(R.string.ui_chat_mode));
             check((boolean)field("previewOnly")&&((TextView)field("approval")).isShown(),"preview controls");
             click("modePicker");test.press("Agent · Koog");
+            check(panel.engine()==AgentDriver.Engine.KOOG&&("Agent · Koog · "+a.getString(R.string.engine_deprecated))
+                .contentEquals(((TextView)field("modePicker")).getContentDescription()),"explicit deprecated Koog selection");
             send("在控制台打印一行文字，运行并检查结果");
             await("draft before run",()->posts.size()>=2);
             screen("manual");
@@ -355,14 +373,8 @@ final class ConversationChecks {
             screen("followup");
             click("send");
             check("停止".contentEquals(((TextView)field("send")).getContentDescription()),"stop after supplement");
-            try(var home=new ParcelFileDescriptor.AutoCloseInputStream(
-                    test.getUiAutomation().executeShellCommand("input keyevent KEYCODE_HOME"))){home.readAllBytes();}
-            await("left foreground",()->!a.foreground());
+            // This response exercises steering. Keep the plan in the foreground until it finishes.
             posts.get(3).gate.countDown();
-            Thread.sleep(520);
-            test.runOnMainSync(()->check(a.operator.active()&&posts.size()==4,"task did not wait in background"));
-            test.runOnMainSync(()->a.startActivity(new Intent(a,StudioActivity.class)));
-            await("foreground restored",a::foreground);
             await("supplement acknowledged",()->!a.operator.active());
             check(new ChatGptAuth(ctx).signedIn()&&posts.get(4).results().isEmpty(),"login lost or stale batch executed");
             AiRequestService.DISK.submit(()->{}).get();
@@ -481,13 +493,25 @@ final class ConversationChecks {
                 });
                 check(monitor.getHits()==2,"usage destination count "+monitor.getHits());
             }finally{test.removeMonitor(monitor);}
+            // Hold a separate synthetic turn and allow a late write to race cancellation.
+            var beforePause=a.current().copy();
+            int previous=posts.size();
+            send("hold");
+            await("plan request before pause",()->posts.size()==previous+1&&posts.get(previous).hold);
+            test.runOnMainSync(panel::onPause);
+            await("plan stopped on pause",()->posts.get(previous).closed&&!a.operator.active());
+            test.runOnMainSync(panel::onResume);
+            test.waitForIdleSync();
+            test.runOnMainSync(()->check(posts.size()==previous+1&&!a.operator.active()&&
+                new ChatGptAuth(ctx).planGranted()&&a.current().sameContents(beforePause),
+                "plan replay, late write or lost login after resume"));
             click("approval");test.press("手动审批");test.press("完成");
             check(panel.manualApproval(),"manual not restored");
             send("在控制台打印一行文字，运行并检查结果");
             test.press("取消操作");
             await("cancel manual",()->!a.operator.active());
             test.runOnMainSync(()->check(!a.deviceActive()&&a.current().source().contains("operator live"),"cancel must retain draft and prevent execution"));
-            report("PASS · ChatGPT and mode menus, automatic draft and manual run, combined actions, auto, deny, one-tap stop, supplement and Home");
+            report("PASS · ChatGPT and mode menus, automatic draft and manual run, combined actions, auto, deny, one-tap stop, steering and plan pause cancellation");
             report("PASS · bounded context, combined run, usage receipt, both usage links, diff, interrupted checkpoint, no quota retry");
             report("PASS · synthetic HTTPS, streamed text, edit/run, concurrent edits, steering, history, cancellation");
         }finally{

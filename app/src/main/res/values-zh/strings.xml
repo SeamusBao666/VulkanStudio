@@ -705,7 +705,7 @@
     <string name="ui_stay_signed_in_enabled_authenticate_after">保持登录已开启。进程重启后使用系统验证解锁。</string>
     <string name="ui_stay_signed_in_keeps_encrypted_login">开启「保持登录」后，试跑代码也能保留加密登录。下次启动只需用指纹或锁屏密码解锁。</string>
     <string name="ui_chatgpt_account">ChatGPT 账号</string>
-    <string name="ui_sign_out_notice">\n\n退出会清除本机登录凭据、账号和对话记录，保留本地工程。</string>
+    <string name="ui_sign_out_notice">\n\n退出会清除本机登录凭据和对话记录，保留用于再次登录的注册记录和本地工程。</string>
     <string name="ui_clear_local_login">清除本机登录</string>
     <string name="ui_sign_out">退出登录</string>
     <string name="ui_signed_out">已退出登录。</string>

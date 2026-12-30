@@ -1,6 +1,6 @@
 # 在 Android 接入 Google ADK Kotlin
 
-0.19.0 未保存驱动时默认使用 ADK，已有选择保持不变。Koog 已弃用，仍可手动选用。两者均支持 OpenAI API、DeepSeek、[Claude 与 Gemini](PROVIDER-COMPATIBILITY.md)。ChatGPT 套餐连接仅开放给个人从源码构建的非 Play debug 版本。详见[驱动与渠道](AGENT-DRIVERS.md)。
+0.19.1 未保存驱动时默认使用 ADK，已有选择保持不变。Koog 已弃用，仍可手动选用。两者均支持 OpenAI API、DeepSeek、[Claude 与 Gemini](PROVIDER-COMPATIBILITY.md)。ChatGPT 套餐连接仅开放给个人从源码构建的非 Play debug 版本。详见[驱动与渠道](AGENT-DRIVERS.md)。
 
 ## 版本与依赖
 

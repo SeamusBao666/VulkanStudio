@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Base64;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.net.ssl.HttpsURLConnection;
@@ -73,6 +74,7 @@ final class ChatGptResponses {
 
     private static final Observer NONE=new Observer(){};
     private final Observer observer;
+    private final BooleanSupplier sessionActive;
     // One task owns one connection. Never reuse a catalog across tokens or sessions.
     private JSONObject catalog;
     private String catalogOwner;
@@ -80,14 +82,16 @@ final class ChatGptResponses {
         if(!tokenFingerprint.equals(catalogOwner))catalog=null;
         catalogOwner=tokenFingerprint;
     }
-    ChatGptResponses(){this(NONE);}
-    ChatGptResponses(Observer observer){this.observer=observer;}
+    ChatGptResponses(){this(NONE,()->true);}
+    ChatGptResponses(Observer observer,BooleanSupplier sessionActive){
+        this.observer=observer;
+        this.sessionActive=sessionActive;
+    }
 
     // Keep SIWC authorization, catalog validation, cancellation and the HTTPS
     // connection in one place. Only Codex needs complete output-item events.
     interface CodexStream {
         String version();
-        void check()throws Failure;
         void read(InputStream source,String type)throws Exception;
     }
 
@@ -99,15 +103,17 @@ final class ChatGptResponses {
         AgentDriver.Model spec;
         Consumer<String> events;
         CodexStream codex;
+        BooleanSupplier sessionActive;
         JSONObject catalog;
         boolean image;
         volatile HttpsURLConnection active;
         String modelName="";
+        String requestedModel="";
         volatile String stopped;
         void check() throws Failure {
             if (stopped != null) throw new Failure(stopped);
             if (Thread.currentThread().isInterrupted()) throw new Failure("请求已取消");
-            if (codex!=null)codex.check();
+            if (sessionActive!=null&&!sessionActive.getAsBoolean())throw new Failure("登录或用量授权已变化");
         }
         void stop(String reason) {
             stopped = reason;
@@ -237,6 +243,8 @@ final class ChatGptResponses {
         try {
             if(closed)throw new Failure("请求已取消");
             turn.progress=observer;
+            turn.sessionActive=sessionActive;
+            turn.check();
             observer.stage(Stage.MODELS);
             String model;
             if(!turn.listing&&catalog!=null&&catalogOwner!=null)model=select(turn,catalog);
@@ -246,6 +254,7 @@ final class ChatGptResponses {
             }
             turn.check();
             if (turn.listing) return "";
+            turn.requestedModel=model;
             String payload=userText;
             if(!turn.agent){
                 JSONObject body = requestBody(model,instructions,userText,images);
@@ -488,11 +497,13 @@ final class ChatGptResponses {
         // and split UTF-8. Reading a heartbeat says nothing about the amount of work left.
         InputStream counted=new FilterInputStream(in){
             @Override public int read()throws IOException{
+                turn.check();
                 int b=super.read();
                 if(b>=0)turn.progress.received(1);
                 return b;
             }
             @Override public int read(byte[] buf,int start,int len)throws IOException{
+                turn.check();
                 int n=super.read(buf,start,len);
                 if(n>0)turn.progress.received(n);
                 return n;
@@ -523,11 +534,9 @@ final class ChatGptResponses {
                 }
                 if (!response.isNull("error") || "failed".equals(response.opt("status")))
                     throw apiError(200,id,response);
-                if (!"completed".equals(response.opt("status")) ||
-                        !"response".equals(response.optString("object","response")) ||
-                        response.optJSONArray("output")==null) throw incomplete(id,"json");
-                if(turn.agent)throw incomplete(id,"json");
-                return completed(turn,response,null,id);
+                // SIWC requires a streamed response.completed, including in
+                // tool-free Chat. A JSON error still carries recovery details.
+                throw incomplete(id,"json");
             }
             if(envelope==Envelope.SSE)return stream(turn,reader,id);
             throw unexpected(type,id,envelope==Envelope.HTML);
@@ -566,11 +575,13 @@ final class ChatGptResponses {
     private static String stream(Turn turn, BufferedReader reader, String id) throws IOException, JSONException {
         StringBuilder data = new StringBuilder(), text = new StringBuilder();
         String event = "";
+        JSONObject terminal=null;
+        boolean complete=false,ended=false;
         // Bound buffered events and output below. Keepalive traffic has no cumulative deadline.
         // A clean EOF can end the last field and event, but is never itself a completion.
         StringBuilder line = new StringBuilder();
         while (true) {
-            turn.check();
+            if(line.length()==0)turn.check();
             int ch = reader.read();
             if (ch < 0) {
                 if (line.length()==0 && data.length()==0) break;
@@ -588,6 +599,8 @@ final class ChatGptResponses {
             if (line.length() != 0) {
                 String field = line.toString();
                 line.setLength(0);
+                if(complete&&!field.startsWith(":")&&(ended||!field.startsWith("data:")))
+                    throw incomplete(id,"event");
                 int colon = field.indexOf(':');
                 String name = colon < 0 ? field : field.substring(0,colon);
                 String value = colon < 0 ? "" : field.substring(colon+1);
@@ -602,10 +615,17 @@ final class ChatGptResponses {
             if (data.length() == 0) { event=""; continue; }
             String payload = data.toString().trim();
             data.setLength(0);
-            if ("[DONE]".equals(payload)) break;
+            if ("[DONE]".equals(payload)) {
+                if(!complete||ended||!event.isEmpty())
+                    throw new Failure("ChatGPT 连接中断，未收到完整回复",200,"interrupted","",id,"event");
+                ended=true;
+                continue;
+            }
+            if(complete)throw incomplete(id,"event");
             if (payload.isEmpty()) { event=""; continue; }
             JSONObject msg = object(payload);
             String kind = msg.optString("type",event);
+            if(!event.isEmpty()&&!event.equals(kind))throw incomplete(id,"event");
             event = "";
             JSONObject response = msg.optJSONObject("response");
             if (!msg.isNull("error")) throw apiError(200,id,msg);
@@ -641,30 +661,40 @@ final class ChatGptResponses {
                 case "error":
                     throw apiError(200,id,response == null ? msg : response);
                 case "response.incomplete":
+                case "response.cancelled":
                     throw incomplete(id,"event");
                 case "response.completed":
                     if (msg.has("response") && response==null) throw incomplete(id,"event");
                     if (msg.has("status") && !"completed".equals(msg.opt("status"))) throw incomplete(id,"event");
-                    return completed(turn,response,text,id);
+                    // Withhold the authoritative output until clean EOF, so
+                    // trailing errors or an interrupted read cannot release tools.
+                    complete=true;
+                    terminal=response;
+                    break;
             }
         }
+        turn.check();
+        if(complete)return completed(turn,terminal,text,id);
         throw new Failure("ChatGPT 连接中断，未收到完整回复",200,"interrupted","",id,"event");
     }
 
     private static String completed(Turn turn, JSONObject response, StringBuilder deltas, String id)
             throws Failure {
-        String shape=deltas==null?"json":"event";
+        String shape="event";
         if (response!=null) {
             if (!response.isNull("error")) throw apiError(200,id,response);
             if ((response.has("status") && !"completed".equals(response.opt("status"))) ||
-                    !response.isNull("incomplete_details")) throw incomplete(id,shape);
+                    !response.isNull("incomplete_details")||
+                    !response.isNull("store")&&!Boolean.FALSE.equals(response.opt("store")))throw incomplete(id,shape);
+            String served=identifier(response.opt("model"));
+            if(!response.isNull("model")&&!turn.requestedModel.isEmpty()&&!matchesModel(turn.requestedModel,served))
+                throw new Failure("ChatGPT 返回的模型与所选模型不一致",200,"model_mismatch","model",id,shape);
             JSONObject usage=response.optJSONObject("usage");
             if(usage!=null){
                 long in=usage.optLong("input_tokens",-1),out=usage.optLong("output_tokens",-1);
                 var details=usage.optJSONObject("input_tokens_details");
                 if(in>=0&&out>=0)turn.progress.usage(in,details==null?-1:details.optLong("cached_tokens",-1),out);
             }
-            String served=identifier(response.opt("model"));
             if (!served.isEmpty()) turn.modelName=served;
         }
         if(turn.agent){
@@ -686,7 +716,6 @@ final class ChatGptResponses {
         }
         StringBuilder answer=new StringBuilder();
         if (response==null || !response.has("output")) {
-            if (deltas==null) throw incomplete(id,shape);
             answer.append(deltas);
         } else {
             JSONArray items=response.optJSONArray("output");
@@ -714,6 +743,12 @@ final class ChatGptResponses {
         String result=answer.toString();
         if (result.isBlank()) throw new Failure("ChatGPT 本次没有返回可用文本",200,"empty","",id,shape);
         return result;
+    }
+
+    static boolean matchesModel(String selected,String served){
+        String prefix=selected+"-";
+        return selected.equals(served)||served.startsWith(prefix)&&
+            served.substring(prefix.length()).matches("[0-9]{4}-[0-9]{2}-[0-9]{2}");
     }
 
     private static String safeRequestId(String raw) {

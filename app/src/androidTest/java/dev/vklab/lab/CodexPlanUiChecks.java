@@ -263,6 +263,14 @@ final class CodexPlanUiChecks {
         check(posts.get(1).gate.await(5,TimeUnit.SECONDS),"stop did not cancel request");
         finish(stopped,2,1,"stop");
         check(stopped.totals().tools()==0,"late tool after stop");
+        var paused=send(new Reply("text/plain",stream(malicious),true));
+        test.awaitUi(()->posts.size()>2||!a.operator.active(),"held plan on pause");
+        check(posts.size()==3&&posts.get(2).entered.await(10,TimeUnit.SECONDS),"missing post before pause");
+        test.runOnMainSync(panel::onPause);
+        check(posts.get(2).gate.await(5,TimeUnit.SECONDS),"pause did not cancel plan request");
+        finish(paused,3,1,"background cancellation");
+        test.runOnMainSync(panel::onResume);
+        check(paused.totals().tools()==0&&posts.size()==3,"late tool or automatic retry after pause");
         reject("text/html","<!doctype html><html>"+MARKER+"</html>","CX-BODY-102");
         reject("application/json",malicious.toString(),"CX-BODY-103");
         reject("application/json",obj("error",obj("message",MARKER)).toString(),"CX-BODY-104");
@@ -285,15 +293,22 @@ final class CodexPlanUiChecks {
         for(int i=prior;i<posts.size();i++){
             var post=posts.get(i);
             var body=new JSONObject(post.sent.toString("UTF-8"));
+            var groups=body.getJSONArray("tools");
+            var group=groups.getJSONObject(0);
             check("POST".equals(post.getRequestMethod())&&MODEL.equals(body.getString("model"))&&body.getBoolean("stream")
                 &&!body.getBoolean("store")&&!body.has("client_metadata")&&!body.has("reasoning")
-                &&body.getJSONArray("tools").length()>0,"public plan request");
+                &&groups.length()==1&&"namespace".equals(group.opt("type"))&&"functions".equals(group.opt("name"))
+                &&group.getJSONArray("tools").length()>0,"public plan request");
         }
         var items=new JSONObject(posts.get(prior+1).sent.toString("UTF-8")).getJSONArray("input");
-        int continuations=0,results=0;
+        int continuations=0,calls=0,results=0;
         for(int i=0;i<items.length();i++){
             var item=items.getJSONObject(i);
             if("reasoning".equals(item.opt("type"))&&MARKER.equals(item.opt("encrypted_content")))continuations++;
+            if("function_call".equals(item.opt("type"))){
+                check("functions".equals(item.opt("namespace"))&&CALL.equals(item.opt("call_id")),"plan call namespace");
+                calls++;
+            }
             if("function_call_output".equals(item.opt("type"))){
                 var parts=item.optJSONArray("output");
                 var result=new JSONObject(parts==null?item.getString("output"):parts.getJSONObject(0).getString("text"));
@@ -302,10 +317,27 @@ final class CodexPlanUiChecks {
             }
         }
         String visible=feed();
-        check(results==1&&continuations==1&&visible.contains(DONE)&&visible.contains("Agent · Codex · ChatGPT · "+MODEL),
+        check(calls==1&&results==1&&continuations==1&&visible.contains(DONE)&&visible.contains("Agent · Codex · ChatGPT · "+MODEL),
             "missing tool output, continuation or receipt");
         restore(old);
-        test.checkpoint("PASS synthetic plan UI, native worker, cancellation, rejected non-streams, public Responses, read and receipt");
+        // Expire only the synthetic, memory-only session. No OAuth or account UI is involved.
+        main(()->{
+            var editor=(EditText)field(panel,"input");
+            editor.setText("private draft");
+            ((CompoundButton)field(panel,"code")).setChecked(true);
+            var oldFeed=field(panel,"feed");
+            var oldAttachments=field(panel,"screenshot");
+            panel.onPause();
+            var auth=new ChatGptAuth(a);
+            check(auth.temporary()&&emptyStore(a)&&auth.deleteAccount(),"fixture cleanup");
+            panel.onResume();
+            check(field(panel,"input")!=editor&&((EditText)field(panel,"input")).length()==0
+                &&!((CompoundButton)field(panel,"code")).isChecked()
+                &&field(panel,"feed")!=oldFeed&&field(panel,"screenshot")!=oldAttachments
+                &&field(panel,"draft")==null&&field(panel,"retry")==null,"stale session UI");
+            return null;
+        });
+        test.checkpoint("PASS synthetic plan UI, native worker, cancellation, rejected non-streams, public Responses, read, receipt and session reset");
     }
     private void restore(AgentDriver.Engine old)throws Exception{
         if(old!=panel.engine()){ui.click("modePicker");option("Agent · "+old.title);}

@@ -103,9 +103,13 @@ def record(name):
         print(x, y, s[:48].replace('\n',' '), '…'+s[-160:] if len(s)>48 and 'Clang ' in s else '')
 
 
-def package_check(apk):
+def package_check(apk, *, phone=False):
     with ZipFile(apk) as z:
         for abi, arch in [('x86_64', 'x86_64'), ('arm64-v8a', 'aarch64')]:
+            if phone and abi != "arm64-v8a":
+                if any(n.startswith(f"lib/{abi}/") for n in z.namelist()):
+                    raise ValueError("Unexpected phone ABI")
+                continue
             meta = root / 'native/Experiment/toolchain' / f'manifest-{arch}.json'
             for name, item in json.loads(meta.read_text(encoding='utf8')).items():
                 assert hashlib.sha256(z.read(f'lib/{abi}/{name}')).hexdigest() == item['sha256'], name

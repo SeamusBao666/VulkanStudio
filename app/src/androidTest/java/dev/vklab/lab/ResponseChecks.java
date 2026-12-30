@@ -107,7 +107,7 @@ final class ResponseChecks {
             "data: {\"delta\":\r\ndata: \"你好🌍\"}\r\n\r\n"+DONE;
         for (String type:new String[]{MIME,null,"","text/plain","application/json","application/octet-stream"}) {
             check("你好🌍".equals(read(type,multi)),"BOM, multiline, EOF");
-            check("结果✓".equals(read(type,"\ufeff \n"+JSON)),"completed Responses JSON");
+            reject("standalone Responses JSON",()->read(type,"\ufeff \n"+JSON));
         }
         check("你好🌍".equals(read(MIME,multi+"\n")),"trailing line break");
         check("你好🌍".equals(read(MIME,multi+"\n\ndata: [DONE]\n\n")),"standard SSE");
@@ -130,7 +130,10 @@ final class ResponseChecks {
         String completed=new JSONObject().put("type","response.completed").put("response",new JSONObject(JSON)).toString();
         check("结果✓".equals(parse(served,bytes(DELTA+"data: "+completed),MIME,ID)) &&
               "served-example".equals(served.modelName),"final output supersedes deltas");
-        check("结果✓".equals(read("application/json",completed)),"completion envelope");
+        reject("completion envelope without SSE",()->read("application/json",completed));
+        reject("cancel followed by completion",()->read(MIME,"data: {\"type\":\"response.cancelled\"}\n\n"+multi));
+        reject("late error",()->read(MIME,multi+"\n\ndata: {\"type\":\"response.failed\"}\n\n"));
+        reject("conflicting event",()->read(MIME,DELTA+"event: response.failed\n"+DONE));
 
         Failure shortStream=reject("delta without completion",()->read(MIME,DELTA));
         check(shortStream.httpStatus==200 && "interrupted".equals(shortStream.code) &&

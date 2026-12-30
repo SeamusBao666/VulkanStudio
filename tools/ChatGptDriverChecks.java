@@ -147,11 +147,15 @@ public final class ChatGptDriverChecks implements AgentDriver.Host,AutoCloseable
             event("response.output_text.delta",obj("delta","ed."));
         var response=obj("status","completed","output",items,"model","trial","usage",
             obj("input_tokens",42,"input_tokens_details",obj("cached_tokens",3),"output_tokens",8,"total_tokens",50));
+        if(fault.equals("other-model"))response.put("model","other");
+        if(fault.equals("store"))response.put("store",true);
         stream+=switch(fault){
             case "disconnect" -> event("response.output_item.done",obj("item",items.get(0)));
             case "quota" -> event("response.failed",obj("response",obj("error",
                 obj("code","subscription_sharing_usage_limit_exceeded","message",SECRET))));
             case "incomplete" -> event("response.incomplete",obj("response",response));
+            case "cancelled" -> event("response.cancelled",obj())+event("response.completed",obj("response",response));
+            case "trailing" -> event("response.completed",obj("response",response))+event("response.failed",obj());
             default -> event("response.completed",obj("response",response));
         };
         if(fault.equals("revoked"))auth.session++;
@@ -186,9 +190,20 @@ public final class ChatGptDriverChecks implements AgentDriver.Host,AutoCloseable
         auth.session=-1;
         try(var denied=new ChatGptProvider(auth,new ModelProvider.Observer(){})){
             try{denied.agentSpec(CHOICE,false);throw new AssertionError();}catch(ModelProvider.Failure expected){}
+            try{denied.models(false);throw new AssertionError();}catch(ModelProvider.Failure expected){}
             check(auth.calls==0&&requests.isEmpty());
         }
         auth.session=2;
+        try(var stale=new ChatGptProvider(auth,new ModelProvider.Observer(){
+            public void beforePost(){auth.session++;}
+        })){
+            new Fake("models",200,CATALOG);
+            try{
+                stale.complete(new ModelProvider.Request("guide","private",List.of(),CHOICE));
+                throw new AssertionError();
+            }catch(ModelProvider.Failure expected){}
+            check(!stale.sessionActive()&&requests.isEmpty());
+        }
         try(var account=new ChatGptProvider(auth,new ModelProvider.Observer(){})){
             new Fake("models",200,CATALOG);
             try{account.agentSpec(new ModelProvider.Selection("no-tools",""),false);throw new AssertionError();}
@@ -227,7 +242,8 @@ public final class ChatGptDriverChecks implements AgentDriver.Host,AutoCloseable
                 check(ok.posts==5&&ok.reported==5&&ok.admissions==5&&ok.auth.calls==6);
                 check(ok.code.equals("int main(){return 17;}")&&requests.isEmpty());
             }
-            for(String fault:List.of("disconnect","incomplete","quota","duplicate","namespace","revoked","budget","changed","late")){
+            for(String fault:List.of("disconnect","incomplete","quota","duplicate","namespace","revoked","budget","changed","late",
+                    "cancelled","trailing","other-model","store")){
                 try(var bad=new ChatGptDriverChecks(fault,engine)){
                     try{bad.run();throw new AssertionError();}catch(Exception expected){}
                     check(bad.posts==(Set.of("revoked","budget","changed").contains(fault)?0:1));
