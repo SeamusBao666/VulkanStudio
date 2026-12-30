@@ -16,7 +16,7 @@ VicoFun 0.19.0（versionCode 70）在普通直装版中启用 Codex。空白模�
 
 ## ChatGPT 登录、身份与续期
 
-仓库 [LICENSE](../LICENSE) 是专有许可。OpenAI 的 [SIWC Cookbook](https://developers.openai.com/cookbook/articles/sign-in-with-chatgpt) 单独列出在本地运行的个人项目。本次仅适用于所有者私下运行的个人项目。付费、远程托管或面向他人的发行需重新核对资格，参见[适用范围](https://developers.openai.com/siwc/token-sharing-open-source)。安装本地 APK 本身不能获得模型权限。
+VicoFun 自有代码采用 [Apache-2.0](../LICENSE)，第三方组件按其[原许可](../NOTICE)处理。OpenAI 的 [SIWC 说明](https://developers.openai.com/siwc/token-sharing-open-source)区分开源及本地运行的应用、收费或远程托管的应用。账号、工作区、地区、所选模型和套餐权限需分别满足服务条件。代码许可不授予模型使用权。
 
 沿用编辑器的 [SIWC 动态注册与浏览器授权](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)。应用名是 VicoFun，安装有独立的 `ext_agent_host_id`。首次注册用 `dynamic_agent_client`，后续使用返回的客户端 ID。原有 `ChatGptAuth` 负责 PKCE、身份校验、`chatgpt.tokens.use.direct` 范围、密钥存储和刷新轮换。本人须在浏览器同意套餐用量。仅登录身份、授权过期、权限失效或切换用户均不足以继续任务。
 

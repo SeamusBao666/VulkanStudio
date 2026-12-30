@@ -177,13 +177,13 @@ final class ApkChecks {
             var apk=new ApkExport(ctx,work).build(project,options,line->android.util.Log.i("ApkChecks",line));
             checkManifest(ctx,apk.getPath(),project);
             try(var zip=new ZipFile(apk)){
-                for(String name:List.of("LICENSE","NOTICE","TinyGLTF.txt")){
-                    var entry=zip.getEntry("assets/licenses/"+name);
-                    if(entry==null)throw new AssertionError("Missing "+name);
-                    String source=name.equals("NOTICE")?"VicoFun-standalone.txt":name;
+                for(String notice:List.of("LICENSE","NOTICE","TinyGLTF.txt")){
+                    var entry=zip.getEntry("assets/licenses/"+notice);
+                    if(entry==null)throw new AssertionError("Missing "+notice);
+                    String source=notice.equals("NOTICE")?"VicoFun-standalone.txt":notice;
                     try(var actual=zip.getInputStream(entry);var expected=ctx.getAssets().open("licenses/"+source)){
                         if(!Arrays.equals(actual.readAllBytes(),expected.readAllBytes()))
-                            throw new AssertionError("Incorrect exported "+name);
+                            throw new AssertionError("Incorrect exported "+notice);
                     }
                 }
                 if((zip.getEntry("assets/licenses/OpenXR.txt")!=null)!=project.xr())
