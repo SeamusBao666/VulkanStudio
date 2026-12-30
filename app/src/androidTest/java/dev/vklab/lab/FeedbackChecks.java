@@ -169,6 +169,9 @@ final class FeedbackChecks {
     private void preview()throws Exception{
         main(()->{
             privacy();
+            var form=(ViewGroup)field(panel,"form");
+            check(form.getChildAt(0)==field(panel,"description")&&form.getChildAt(1)==field(panel,"steps"),
+                "feedback must open directly on the description and optional steps");
             for(String name:List.of("state","source","context","frame"))
                 check(!((CheckBox)field(panel,name)).isChecked(),"default attachment "+name);
             ((EditText)field(panel,"description")).setText("Preview a suggestion.\nAuthorization: Bearer hidden");
@@ -178,11 +181,10 @@ final class FeedbackChecks {
         click(AlertDialog.BUTTON_POSITIVE);
         var minimal=new JSONObject(new String(body(),UTF_8));
         check(main(()->!dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled()),"preview double tap risk");
-        check(minimal.getString("nonce").matches("[0-9a-f]{32}")&&minimal.length()==5&&minimal.getString("kind").equals("bug")&&minimal.getInt("v")==1
+        check(minimal.getString("nonce").matches("[0-9a-f]{32}")&&minimal.length()==5&&minimal.getString("kind").equals("feedback")&&minimal.getInt("v")==1
             &&SUMMARY.equals(minimal.getString("description"))&&STEPS.equals(minimal.getString("steps")),"text-only preview");
         click(AlertDialog.BUTTON_NEGATIVE);
         main(()->{
-            ((RadioButton)field(panel,"idea")).performClick();
             for(String name:List.of("state","source","context"))((CheckBox)field(panel,name)).performClick();
             return null;
         });
@@ -199,7 +201,7 @@ final class FeedbackChecks {
         var report=new JSONObject(new String(approved,UTF_8));
         check(main(()->!dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled()),"stale consent");
         main(()->{((CheckBox)field(panel,"confirm")).performClick();return null;});
-        check(report.getString("nonce").equals(minimal.getString("nonce"))&&report.length()==8&&report.getInt("v")==1&&"idea".equals(report.getString("kind"))
+        check(report.getString("nonce").equals(minimal.getString("nonce"))&&report.length()==8&&report.getInt("v")==1&&"feedback".equals(report.getString("kind"))
             &&SUMMARY.equals(report.getString("description"))&&STEPS.equals(report.getString("steps"))
             &&PROMPT.equals(report.getString("context")),"unexpected preview data");
         var file=report.getJSONObject("source");

@@ -2,14 +2,14 @@
 
 在根目录执行 `python -B tools/check_control_coverage.py --inventory ui.csv`。检查器按文件枚举直装版、Play 和 Review 共用的主程序源码中的监听器、菜单、工具栏、对话框和控件保护点。CSV 的每行给出源码位置和所属**类**的操作路径。控件工厂、回调和设置监听器都可能重复计数，动态菜单可能只有一处注册。这里的数目不能当作按钮总数或自动化通过率。源码候选变化、类未归类或动作名消失时检查失败。审查改动后再更新下列指纹。
 
-`inventory=8f1563d75594dfeb4ace52d162dae60fb004b8bb558cc85e06431bda84a07e2c`
+`inventory=e621a76d6c00f4da4314ff40a1355786ec4553a41005c1e31d4e12435000cefe`
 
 普通任务从 `tools()` 发现分类，用 `tools(name=动作名)` 核对字段。界面兜底先 `ui_list`，取新的一次性目标，按返回的动作操作。翻页、窗口变化或手动操作后重查。只派发过点击、开始加载或出现面板都不证明业务完成。跨入口授权见[统一动作](AI-ACTIONS.md)和[四入口矩阵](AI-COVERAGE.md)。
 
 | 类名 | 等价业务动作 | 怎么核对 | 本人、系统或仍有缺口 | 相关场景 |
 |---|---|---|---|---|
 | CodexLicenses | ui_list ui_click ui_input ui_scroll | 在关于页按标题或正文检索，逐页核对打包的许可、修改和同版源码说明。只读当前页的 licensePage | 缺失归档时显示错误，不读搜索框，不自动打开网址。复制由本人操作 | driver-licenses |
-| FeedbackPanel | ui_list ui_click | 更多菜单可发现并打开空表单。表单打开后仅返回需要本人操作，不提供控件和正文 | 选择附件、预览、提交、停止、导出和回执都在受保护窗口。不得代理外发 | feedback feedback-frame |
+| FeedbackPanel | ui_list ui_click | 更多菜单可发现并打开空表单。表单打开后仅返回需要本人操作，不提供控件和正文 | 仅描述必填。选择附件、预览、提交、停止、导出和回执都在受保护窗口。不得代理外发 | feedback feedback-frame |
 | StudioActivity StudioUi StudioControls | state view ui_list ui_click ui_long ui_input ui_scroll settings window fps help handoff | 从标题栏、底栏、更多、菜单、长按和对话框操作后复查页、窗口、勾选状态、实际语言与帧率 | 未注册窗口不派发，运行信任归本人。尚未逐窗实点全部菜单 | settings local flow entry |
 | ProjectPanel Examples | projects new open rename_project save overwrite restore discard delete_saved samples sample | 切工程读新状态，再打开读文件。删除存档后检查列表及当前草稿 | 需要工程范围。删除需明确点名，含 Git 历史需本人。固定到桌面需系统确认 | rename managed projects flow deny switch pending |
 | Tags DragSort | tag order projects samples | 查询标签、排序项和索引，再按页查顺序 | 全局标签修改只在相应授权内，未实测所有拖放位置 | flow |
@@ -27,7 +27,7 @@
 | WebResearch | tools web_search web_fetch | 公开搜索与阅读分开。拿到摘要不代表看过网页 | 媒体发送由本人选择。搜索实测止于模拟网络边界，未测 Exa 实际额度 | search entry |
 | WebDock PersonalWindow | browser_open browser_navigate browser_reload browser_window browser_bookmarks browser_tabs | 新文档、模式、标签数、收藏编号、清理回执和关闭后继续 | 未分享的私人标签、暂停后恢复、登录与授权归本人。清理完成不代表证实所有第三方登录失效 | browser entry |
 | BrowserWindow SharedPageView | browser_view browser_click browser_scroll browser_type browser_key | 最新画面只用一次。输入查实际内容，长按与普通点击分别检查 | 密码、支付、验证、被遮挡窗口停止，网站及 WebView 可拒绝 | core entry |
-| CodexPanel ChatFeed AiMenus ReplySpeech | recall conversation settings diff ui_list ui_click | 当前授权历史、用量、朗读开关和语言。空闲时打开同一层的对话和三个 Agent 选项，核对禁用原因和选中标记。受控点击不能在对话和 Agent 间切换。实测切换开关，未播放真实语音 | 无套餐且未选连接时由本人选择供应商，登录、注册记录选择与清除、浏览器授权、用量管理链接和退出仅限本人操作。运行中驱动锁定。账号、费用、切换接收方、历史授权、发送和停止由本人控制。未开放跨会话管理、删除历史或选声音 | settings round usage local driver-picker login-stop driver-ui-plan |
+| CodexPanel ChatFeed AiMenus ReplySpeech | recall conversation settings diff ui_list ui_click | 当前授权历史、用量、朗读开关和语言。空闲时打开同一层的对话和三个 Agent 选项，核对禁用原因和选中标记。受控点击不能在对话和 Agent 间切换。实测切换开关，未播放真实语音 | 无套餐且未选连接时由本人选择供应商，登录、注册记录选择与清除、浏览器授权、设置与模型菜单中的用量管理链接和退出仅限本人操作。运行中驱动锁定。账号、费用、切换接收方、历史授权、发送和停止由本人控制。未开放跨会话管理、删除历史或选声音 | settings round usage local driver-picker login-stop driver-ui-plan |
 | AiExchangeDialog AiImage AiScreenshot | export_check handoff image | 本地生成并读回 ZIP、JSON 或 vkstudio，对比代码与资源。外发需另验 | 系统选取、收件人、附件、导入预览和应用由本人决定。未测跨应用往返 | flow |
 | AgentAccess Assistant OperatorPanel StudioFunctions | state | 各渠道分别校验会话、权限、范围和撤销 | 审批、配对、登录和授权禁止代办。平台索引验证不代表系统调用方认证 | JVM manual pending |
 | DeviceAccess PrivateScreen | - | 旧会话测试用类，正式入口和无线 ADB 传输已下架。浏览器的网页帧另列 | 不允许操控外部设备，不提供配对。排除未编译的驱动源码 | settings 和 APK 扫描 |

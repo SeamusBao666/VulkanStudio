@@ -160,6 +160,39 @@ async function roundtrip(t, bytes) {
 test("actual worker + SQLite, encrypted exact bytes, private receipt, restart, auth and delete",
   t => roundtrip(t, Buffer.from(JSON.stringify(report, null, 2) + "\n")));
 
+test("general feedback with optional attachments survives restart without exposing its contents",
+  t => roundtrip(t, Buffer.from(JSON.stringify({...report, kind: "feedback", steps: ""}))));
+
+test("v1 feedback, bug and idea retain their kind and deduplicate only exact submissions", async t => {
+  const {submit, admin, mock} = fixture(t);
+  const ids = new Set();
+  for (const kind of ["feedback", "bug", "idea"]) {
+    const body = {...valid, kind, steps: ""};
+    const first = await submit(body);
+    assert.equal(first.status, 201);
+    const receipt = await first.json();
+    ids.add(receipt.id);
+    assert.equal(receipt.sha256, hash(JSON.stringify(body)));
+    assert.deepEqual(await (await admin("/" + receipt.id)).json(), body);
+    const repeat = await submit(body);
+    assert.equal(repeat.status, 200);
+    assert.deepEqual(await repeat.json(), receipt);
+  }
+  assert.equal(ids.size, 3);
+  assert.deepEqual(mock.issues, [...ids].map(id => "VicoFun feedback " + id));
+});
+
+test("general feedback rejects ambiguous kind, empty description and undeclared fields", async t => {
+  const {submit, mock, db} = fixture(t);
+  const body = {...valid, kind: "feedback", steps: ""};
+  for (const bad of [
+    {...body, kind: "Feedback"}, {...body, kind: ["feedback"]}, {...body, description: " "},
+    {...body, email: "hidden"}, Buffer.from('{"kind":"bug",' + JSON.stringify(body).slice(1)),
+  ]) assert.equal((await submit(bad)).status, 400);
+  assert.equal(mock.outbound, 0);
+  assert.equal(db.prepare("SELECT count(*) n FROM reports").get().n, 0);
+});
+
 if (process.env.FEEDBACK_FIXTURE) {
   test("Android synthetic payload round trip", t => roundtrip(t, readFileSync(process.env.FEEDBACK_FIXTURE)));
 }

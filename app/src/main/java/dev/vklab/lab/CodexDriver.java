@@ -24,6 +24,32 @@ final class CodexDriver implements AgentDriver, ServiceConnection {
     private volatile Thread transport;
     private volatile Exception failure;
     private volatile int worker=-1;
+    private volatile CodexStdio channel;
+    private CodexImages inputs;
+    private final ExecutorService additions=Executors.newSingleThreadExecutor(r->new Thread(r,"Codex-input"));
+
+    // Called from the foreground composer. PNG encoding and pipe writes never
+    // run on the UI thread, including while the RPC reader awaits a tool result.
+    boolean steer(int revision,String prompt,List<AiImage> selected){
+        var rpc=channel;
+        if(closed||rpc==null)return false;
+        long seq=rpc.reserveSteer();
+        if(seq==0)return false;
+        var images=List.copyOf(selected);
+        try{
+            additions.execute(()->{
+                try{
+                    String text="用户补充（"+revision+"）\n"+prompt;
+                    if(!images.isEmpty())text+="\n"+AiImage.metadata(images);
+                    var urls=AiImage.urls(images);
+                    inputs.expect(revision,text,urls);
+                    rpc.steer(seq,text,urls);
+                }catch(Exception problem){failed(problem);}
+            });
+            return true;
+        }catch(RejectedExecutionException stopped){return false;}
+    }
+    int delivered(){return inputs.delivered();}
 
     CodexDriver(Context app){context=app.getApplicationContext();}
     private volatile String diagnostic="";
@@ -139,6 +165,8 @@ final class CodexDriver implements AgentDriver, ServiceConnection {
                 }
                 public void result(String id,List<String> urls){admitted.result(id,urls);}
             });
+            inputs=admitted;
+            channel=rpc;
             String provider=model.provider();
             transport=new Thread(()->serve(host,menu,admitted,provider),"Codex-provider");
             transport.start();
@@ -241,12 +269,12 @@ final class CodexDriver implements AgentDriver, ServiceConnection {
             var payload=ApiReply.strict(body);
             body=CodexWire.standard(provider,payload,body,established);
             phase=Phase.IMAGE;
-            admitted.verify(payload.getJSONArray("input"));
-            phase=Phase.MENU;
             var tools=payload.getJSONArray("tools");
             // Upstream local compaction emits a text-only summary request.
             // Keep the original menu pinned and grant no calls in this exchange.
             boolean compact=established&&tools.length()==0&&Boolean.FALSE.equals(payload.opt("parallel_tool_calls"));
+            admitted.verify(payload.getJSONArray("input"),compact);
+            phase=Phase.MENU;
             Set<String> allowed=compact?Set.of():names;
             var expected=new HashSet<>(allowed);
             for(int i=0;i<tools.length();i++){
@@ -280,6 +308,7 @@ final class CodexDriver implements AgentDriver, ServiceConnection {
     @Override public synchronized void close(){
         if(closed)return;
         closed=true;
+        additions.shutdownNow();
         ready.cancel(false);
         if(transport!=null)transport.interrupt();
         if(bound)try{context.unbindService(this);}catch(IllegalArgumentException ignored){}

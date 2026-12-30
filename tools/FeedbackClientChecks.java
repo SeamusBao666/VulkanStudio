@@ -13,7 +13,8 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 /** All requests are intercepted locally, with physical networking disabled. */
 public final class FeedbackClientChecks {
     private static final String ROOT="https://feedback.vicofun-support.workers.dev/v1/";
-    private static final byte[] REPORT="{\"text\":\"反馈 ✅\"}\n".getBytes(UTF_8);
+    private static final byte[] REPORT=("{\"v\":1,\"nonce\":\"0123456789abcdef0123456789abcdef\","
+        +"\"kind\":\"feedback\",\"description\":\"反馈 ✅\",\"steps\":\"\"}").getBytes(UTF_8);
     private static final String HASH=FeedbackClient.digest(REPORT);
     private static final String ID="VF-0123456789abcdef01234567";
     private static final String JSON="application/json";

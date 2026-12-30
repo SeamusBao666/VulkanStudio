@@ -14,6 +14,7 @@ final class CodexRpcChecks implements Host,Actions {
         SUCCESS,DECLINED,ISOLATION,VERSION,PROVIDER,ROOTS,NETWORK,APPROVAL,EPHEMERAL,ACK,
         SHELL,HOOK,UNKNOWN_REQUEST,UNKNOWN_TOOL,THREAD,TURN,CALL_ID,NAMESPACE,ARGUMENTS,
         MISSING_PROOF,REPLAY,CANCEL,CHANGED,MENU,AFTER_ACTION,REMOTE_IMAGE,TRUNCATED,FAILED,
+        STEER,STEER_ID,STEER_TURN,STEER_REPLAY,STEER_MISSING,STEER_EARLY,STEER_UNSENT,STEER_ERROR,
         EARLY_START,MISMATCH_START,DOUBLE_START,EARLY_THREAD,STALE_THREAD,
         BAD_PLATFORM,BAD_JSON,THREAD_RPC,TURN_PARAMS,EFFORT,SERVER,COMPACT_TOOL,COMPACT_ID,
         PARTIAL,COMMENTARY,PARTIAL_STARTED,PARTIAL_SUMMARY,PARTIAL_THEN_FINAL,LEGACY_ANSWER
@@ -22,6 +23,7 @@ final class CodexRpcChecks implements Host,Actions {
         "C0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
     private static final Model MODEL=new Model("CHATGPT","fixture","high",0,0,true);
     private static final String TASK="fixture-private-task";
+    private static final String FOLLOW_UP="继续当前任务，核对这张图";
     private static final Definition EDIT=new Definition("edit","Fixture","{\"type\":\"object\"}",1);
     private final Test test;
     private int actions,proofs,stops;
@@ -34,8 +36,14 @@ final class CodexRpcChecks implements Host,Actions {
     public void post(String request,Consumer<String> event){throw new AssertionError(test);}
     public void text(String delta){}
     public List<Definition> definitions(){return change&&test==Test.MENU?List.of():List.of(EDIT);}
-    public Result call(String name,String arguments){
+    public Result call(String name,String arguments)throws IOException{
         check(!change&&proofs==1&&stops==0&&actions++==0&&name.equals("edit")&&arguments.contains("main.cpp"));
+        // Simulate a foreground submission while the original tool is still pending.
+        switch(test){
+            case STEER,STEER_ID,STEER_TURN,STEER_REPLAY,STEER_MISSING,STEER_ERROR ->
+                driver.steer(driver.reserveSteer(),FOLLOW_UP,List.of(PNG));
+            case STEER_EARLY,STEER_UNSENT -> check(driver.reserveSteer()==4);
+        }
         if(test==Test.AFTER_ACTION)change=true;
         if(test==Test.DECLINED)return new Result("denied",true);
         return new Result("ok",List.of(test==Test.REMOTE_IMAGE?"https://invalid/":PNG),false);
@@ -103,6 +111,13 @@ final class CodexRpcChecks implements Host,Actions {
         if(test==Test.NAMESPACE)params.put("namespace","studio");
         var request=obj("method",test==Test.UNKNOWN_REQUEST?"execCommandApproval":"item/tool/call","params",params,"id",0);
         before+=event("started",item)+request+"\n";
+        var followAck=obj("id",test==Test.STEER_ID?5:4,"result",obj("turnId",test==Test.STEER_TURN?"other":"b"))+"\n";
+        before+=switch(test){
+            case STEER,STEER_ID,STEER_TURN,STEER_EARLY -> followAck;
+            case STEER_REPLAY -> followAck+followAck;
+            case STEER_ERROR -> obj("id",4,"error",obj("code",-32600,"message",TASK))+"\n";
+            default -> ""; // No acknowledgement for STEER_MISSING or STEER_UNSENT.
+        };
         if(test==Test.REPLAY)before+=request+"\n";
         boolean ok=test!=Test.DECLINED;
         before+=event("completed",item.put("success",ok).put("status",ok?"completed":"failed"));
@@ -127,8 +142,9 @@ final class CodexRpcChecks implements Host,Actions {
     private void run()throws Exception{
         var from=new ByteArrayInputStream(script().getBytes(UTF_8));
         var rpc=driver=new CodexStdio(from,sent,()->stops++,this::consume);
+        check(driver.reserveSteer()==0);
         boolean ok=switch(test){
-            case SUCCESS,DECLINED,EARLY_START,EARLY_THREAD,PARTIAL_THEN_FINAL,LEGACY_ANSWER -> true;
+            case SUCCESS,DECLINED,EARLY_START,EARLY_THREAD,PARTIAL_THEN_FINAL,LEGACY_ANSWER,STEER -> true;
             default -> false;
         };
         try(rpc){
@@ -155,6 +171,9 @@ final class CodexRpcChecks implements Host,Actions {
                 case MISMATCH_START -> "TURN_ID";
                 case DOUBLE_START -> "STREAM_ID";
                 case SERVER -> "STREAM_SERVER";
+                case STEER_ID,STEER_TURN,STEER_REPLAY,STEER_EARLY -> "STREAM_ACK";
+                case STEER_ERROR -> "STREAM_RPC";
+                case STEER_MISSING,STEER_UNSENT -> "RESULT_ACK";
                 case COMPACT_TOOL,UNKNOWN_TOOL -> "STREAM_MENU";
                 case COMPACT_ID,SHELL -> "STREAM_ITEM";
                 case HOOK -> "STREAM_ISOLATION";
@@ -171,9 +190,14 @@ final class CodexRpcChecks implements Host,Actions {
             };
             check(expected.equals(fail.code)&&expected.equals(fail.getMessage())&&fail.getCause()==null);
         }
-        check(stops==1);
+        check(stops==1&&driver.reserveSteer()==0);
+        if(test==Test.STEER){
+            try{driver.steer(4,FOLLOW_UP,List.of(PNG));throw new AssertionError("steer after close");}
+            catch(InterruptedIOException closed){}
+        }
         int expected=switch(test){
             case REPLAY,AFTER_ACTION,REMOTE_IMAGE,TRUNCATED,FAILED,PARTIAL,COMMENTARY,PARTIAL_STARTED,PARTIAL_SUMMARY -> 1;
+            case STEER_ID,STEER_TURN,STEER_REPLAY,STEER_MISSING,STEER_EARLY,STEER_UNSENT,STEER_ERROR -> 1;
             default -> ok?1:0;
         };
         check(actions==expected);
@@ -184,10 +208,26 @@ final class CodexRpcChecks implements Host,Actions {
         var frames=wire.lines().toList();
         if(actions==0||test==Test.AFTER_ACTION||test==Test.REMOTE_IMAGE)check(frames.size()<=4);
         if(ok){
-            check(frames.size()==5);
+            check(frames.size()==(test==Test.STEER?6:5));
             var input=new JSONObject(frames.get(3)).getJSONObject("params").getJSONArray("input");
             check(input.length()==3&&PNG.equals(input.getJSONObject(2).getString("url")));
-            var answer=new JSONObject(frames.get(4)).getJSONObject("result");
+            if(test==Test.STEER){
+                var settings=new JSONObject(frames.get(2)).getJSONObject("params");
+                check(settings.getBoolean("isolatedDynamicTools")&&
+                    Boolean.FALSE.equals(settings.getJSONObject("config").get("features.instant_interrupt")));
+                var steer=new JSONObject(frames.get(4));
+                check(steer.getInt("id")==4&&"turn/steer".equals(steer.getString("method")));
+                var params=steer.getJSONObject("params");
+                check("a".equals(params.getString("threadId"))&&"b".equals(params.getString("expectedTurnId")));
+                var items=params.getJSONArray("input");
+                check(items.length()==2&&"text".equals(items.getJSONObject(0).getString("type"))&&
+                    FOLLOW_UP.equals(items.getJSONObject(0).getString("text"))&&
+                    items.getJSONObject(0).getJSONArray("text_elements").length()==0&&
+                    "image".equals(items.getJSONObject(1).getString("type"))&&PNG.equals(items.getJSONObject(1).getString("url")));
+            }
+            var receipt=new JSONObject(frames.get(frames.size()-1));
+            check(receipt.getInt("id")==0);
+            var answer=receipt.getJSONObject("result");
             var parts=answer.getJSONArray("contentItems");
             check(answer.getBoolean("success")==(test!=Test.DECLINED));
             if(test==Test.DECLINED)check(parts.length()==1&&parts.toString().contains("denied"));

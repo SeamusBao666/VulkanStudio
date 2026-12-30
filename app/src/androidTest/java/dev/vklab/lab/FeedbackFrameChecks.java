@@ -49,7 +49,8 @@ final class FeedbackFrameChecks {
             var data=(byte[])field(panel,"body");
             check(data!=null&&data.length<FeedbackClient.MAX_BYTES,"empty preview");
             var json=new org.json.JSONObject(new String(data,java.nio.charset.StandardCharsets.UTF_8));
-            check(json.length()==6&&json.getString("nonce").matches("[0-9a-f]{32}"),"unexpected attachments");
+            check(json.length()==6&&json.getString("nonce").matches("[0-9a-f]{32}")
+                &&"feedback".equals(json.getString("kind"))&&json.getString("steps").isEmpty(),"unexpected frame report");
             byte[] png=Base64.getDecoder().decode(json.getString("frame"));
             var bitmap=BitmapFactory.decodeByteArray(png,0,png.length);
             int w=bitmap.getWidth(),h=bitmap.getHeight();

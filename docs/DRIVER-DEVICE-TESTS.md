@@ -34,7 +34,7 @@ adb -s $serial shell pm list packages dev.vklab.lab.drivers.lab30
 adb -s $serial install -t app/build/driverTest/outputs/apk/debug/app-debug.apk
 adb -s $serial install -t app/build/driverTest/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 $runner = 'dev.vklab.lab.drivers.lab30.test/dev.vklab.lab.StudioAiChecks'
-foreach ($case in 'driver-licenses','driver-picker','draft-undo','driver-compact-codex','driver-codex','driver-render-codex','driver-ui-openai','driver-ui-deepseek','driver-ui-flash','driver-ui-claude','driver-ui-gemini','driver-koog','driver-adk','driver-render-koog','driver-render-adk') {
+foreach ($case in 'driver-licenses','driver-picker','driver-relay','draft-undo','driver-compact-codex','driver-codex','driver-render-codex','driver-ui-openai','driver-ui-deepseek','driver-ui-flash','driver-ui-claude','driver-ui-gemini','driver-koog','driver-adk','driver-render-koog','driver-render-adk') {
     $output = adb -s $serial shell am instrument -w -e exercise $case $runner
     $output
     if ($LASTEXITCODE -ne 0 -or !($output -match 'INSTRUMENTATION_RESULT: .*PASS') -or !($output -match 'INSTRUMENTATION_CODE: -1')) {
@@ -59,9 +59,11 @@ adb -s $serial shell am instrument -w -e exercise preview-foreground $runner
 
 `preview-foreground` 用合成身份和内存 HTTPS，模拟对话面板暂停与恢复，检查断开、保留登录且不自动重发。再发起一次前台请求，检查无工具、预览未自动应用、编辑器内容未改变。此项未实际切换系统前后台，不能代替真机生命周期验证。另可用 `preview` 核对前台传输、历史与断流恢复。API 连接的前后台检查使用独立的 `providers` 用例。
 
-`login-stop` 拦截浏览器启动，检查披露和取消，不完成 OAuth。`driver-ui-plan` 在测试进程中拦截 HTTP(S)，只在内存提供合成身份、模型目录和响应。验证自动选模、发送、停止和响应分类。Claude 和 Gemini 用例核对 ADK、Koog 的发送路径，并检查 Codex 选项明确不可用。见[驱动能力矩阵](AGENT-DRIVERS.md)。
+`login-stop` 拦截浏览器启动，检查披露和取消，不完成 OAuth。`driver-ui-plan` 在测试进程中拦截 HTTP(S)，只在内存提供合成身份、模型目录和响应。检查模型按钮的套餐标识、菜单中的管理用量链接、自动选模、停止和响应分类。从输入框发送文字和一张合成 PNG，在请求体中核对原文和完整图片，再检查对话中的合成回复。文字模型拒收时保留原图和文字，核对零推理请求。手动换到支持图像的合成模型后再发送，运行中仅选图时不能误停，连续补充图文和文字后核对同一任务下一次请求中的两张有序图片、各出现一次的两条补充和最终回复。另在收到 `turn/completed` 而界面尚未收尾时点击追加，核对草稿仍在，主动点击发送后新任务仅收到一次。Claude 和 Gemini 用例核对 ADK、Koog 的发送路径，并检查 Codex 选项明确不可用。见[驱动能力矩阵](AGENT-DRIVERS.md)。
 
 `driver-codex` 使用同一真实上游及合成 Responses，直接走 StudioOperator 和业务执行器。中途切工程时，Codex 拒绝旧调用并结束，另外两个驱动继续检查新工程。
+
+`driver-ui-plan-picker` 供未登录的 Android 36 手机测试模拟器使用。由测试插件在 Downloads 写入两张随机命名、带不同角落标记的小图。从编辑框点选截图、选择图片，再从预览条继续添加。经系统 DocumentsUI（`ACTION_OPEN_DOCUMENT`）逐张选取，核对可读 URI、应用解码得到的 PNG 与顺序。清掉这两张合成源图后才点发送，核对 Codex 首轮实际请求中两项 `input_image` 的全部字节和可见的合成回复。此用例依赖系统文件选择器的可访问性标签和列表视图，不读取个人相册。运行中补图测试使用已准备好的附件，切出当前界面仍受套餐前台策略约束。两项均不验证真实模型识图。
 
 Windows 端另用官方 [0.180.0 win32-x64 npm 包](https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-win32-x64.tgz)，本次校验 registry integrity、Authenticode 的 OpenAI OpCo, LLC 签名和脚本内固定 SHA-256。按照[升级短测](AI-UPGRADE.md#升级短测)设置 `STUDIO_TEST_JARS` 后，运行 `python -B tools/codex_android/test_stdio.py <已核验的 codex.exe 路径>`。命令行程序用 `app-server --listen stdio://`，Android 使用隔离 UID 的 JNI 入口。普通工具用例核对合成请求、内存工程读写和用量。另见[传输复测](CODEX-RESPONSES.md#复测)。测试脚本的超时只用于判定回归挂起。
 
@@ -74,10 +76,12 @@ Windows 端另用官方 [0.180.0 win32-x64 npm 包](https://registry.npmjs.org/@
 | `driver-licenses` | 在关于页离线打开许可、署名和源码说明，核对筛选和分页。 |
 | `driver-picker` | 打开真实驱动菜单，核对 Codex 选择状态和 Koog 弃用标记。切换 ADK 与 Koog，经过纯对话再返回，复核历史显示、两张附件、草稿和模型选择，最后恢复原驱动。测试临时历史只在内存中传给 ChatFeed 和原 Chat 传输接口，检查模型收到的消息、图片顺序和本地回执隔离。 |
 | `driver-compact-codex` | 用放大的合成用量触发上游压缩。只有摘要请求可以使用空目录。验证历史替换及原始工具目录恢复。 |
-| `driver-codex`、`driver-koog`、`driver-adk` | 对同一空白 C++ 工程依次读、写、读、改、读、强制重编并运行。输出必须含 `AGENT-42` 且退出码为 0。核对两张选定图片、每轮调用 ID、不透明延续字段、七次合成请求、六次工具调用、合成用量、草稿和撤销。 |
+| `driver-auto-codex` | 在六种合成模型目录中自动选模，核对读取源码前后请求中两张 PNG 的内容和顺序。 |
+| `driver-relay` | 在同一个 C++ 工程中从菜单依次选择 ADK、Codex 和 Koog，保持手动审批。每个驱动用合成 Responses 读、改、再读源码，核对编辑器撤销和重做，再用编辑器运行按钮实际编译执行。ADK 后手改输出前缀，验证后两次编辑保留该改动。核对存档、退出码 0 和依次打印的 `AGENT-17`、`HUMAN-42`、`HUMAN-73`。 |
+| `driver-codex`、`driver-koog`、`driver-adk` | 对同一空白 C++ 工程依次读、写、读、改、读、强制重编并运行。在运行工具执行期间补充带唯一标记的文字，核对原任务第七次请求中的用户输入，标记恰好出现一次。输出必须含 `AGENT-42` 且退出码为 0。核对两张选定图片、每轮调用 ID、不透明延续字段、七次合成请求、六次工具调用、合成用量、草稿和撤销。 |
 | 同一任务访问 A 与 B | 在 B 操作期间用编辑器手改未保存内容。通过工具打开 A 并按顺序获取两张 PNG，解码核对绿色、黄色像素并读取 A 的源码。返回 B 后，旧编辑应被拒绝，须读回最新文本后再执行替换。复查两份存档未改，撤销保留手改。 |
-| 中止和越权 | 拒绝审批字段和伪造的审批按钮目标。手动模式等待试跑确认并取消。让迟到的修改分别遭遇停止、合成账号失效和手动切换到 C，检查无迟发写入、运行中驱动按钮不可用，以及切换工程后由 ADK、Koog 先用 `state` 重新核对。Codex 则停止。额外核对 Codex 遇到补充输入、断流、迟到的错误、非目录工具、漏图、调序、换图或错误图片归属时拒绝继续。 |
-| `driver-render-codex`、`driver-render-koog`、`driver-render-adk` | 让驱动对普通 Vulkan 三角形工程执行 `run`，在下一轮请求解码工具返回的 PNG，比较中心和边角像素。结果包含运行 ID、尺寸和像素。应用帧保存在实验包的 `files/driver-frame-<驱动名大写>.png`。 |
+| 中止和越权 | 拒绝审批字段和伪造的审批按钮目标。手动模式等待试跑确认并取消。让迟到的修改分别遭遇停止、合成账号失效和手动切换到 C，检查无迟发写入、运行中驱动按钮不可用，以及切换工程后由 ADK、Koog 先用 `state` 重新核对。Codex 则停止。另测 Codex 等待模型时补充文字与图片，拒绝过期写入并继续原任务。分别检查同一条补充在首个后续请求和下一次历史中的出现次数。用合成输入核对重复、调序、用户主动重复同文和压缩上下文后的行为。断流、迟到的错误、非目录工具、漏图、调序、换图或错误图片归属仍须拒绝。 |
+| `driver-render-codex`、`driver-render-koog`、`driver-render-adk` | 核对关闭后的运行输出 PNG、链接和路径越界。若系统拒绝创建硬链接，单独记录系统拒绝。让驱动对普通 Vulkan 三角形工程执行 `run`，在下一轮请求解码工具返回的 PNG，比较中心和边角像素。结果包含运行 ID、尺寸和像素。应用帧保存在实验包的 `files/driver-frame-<驱动名大写>.png`。 |
 
 `compileMs` 来自主机应用内的构建报告，`elapsedMs` 从任务开始计至控制台回执完成。`requestBytes` 是合成模型请求体的 UTF-8 总字节数。合成 token 仅用于检查计数，不能推算实际费用。某个 checkpoint 成功不代表后续检查通过。缺少最终 PASS 或最终状态码为 0 时按失败记录。
 

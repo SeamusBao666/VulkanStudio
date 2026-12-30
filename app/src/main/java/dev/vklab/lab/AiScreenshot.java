@@ -60,6 +60,7 @@ final class AiScreenshot {
         return !a.controls.clicking()&&!a.isDestroyed()&&toggle.isEnabled();
     }
     void clear(){revision++;picking=0;preparing=false;show(List.of());}
+    void restoreSelection(List<AiImage> unsent){show(unsent);}
     private void remove(int index){
         if(!usable()||preparing()||index>=images.size())return;
         var next=new ArrayList<>(images);

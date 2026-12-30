@@ -1,6 +1,10 @@
 package dev.vklab.lab;
 
 import android.app.AlertDialog;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
 import android.os.Build;
 import android.view.*;
 import android.widget.*;
@@ -32,6 +36,7 @@ final class CodexPlanUiChecks {
     private final Queue<Reply> replies=new ConcurrentLinkedQueue<>();
     private final List<ProviderContract.Mock> posts=new CopyOnWriteArrayList<>();
     private final AtomicInteger catalogs=new AtomicInteger(),unexpected=new AtomicInteger();
+    private volatile boolean textOnly;
 
     private CodexPlanUiChecks(StudioAiChecks test,StudioActivity a)throws Exception{
         this.test=test;this.a=a;
@@ -52,7 +57,7 @@ final class CodexPlanUiChecks {
             if(new File(a.getNoBackupFilesDir(),"chatgpt.session"+suffix).exists())return false;
         return true;
     }
-    static void run(StudioAiChecks test,StudioActivity a)throws Exception{
+    static void run(StudioAiChecks test,StudioActivity a,boolean picker)throws Exception{
         var auth=new ChatGptAuth(a);
         check(BuildConfig.CODEX_ISOLATED&&DriverChecks.preview(a)&&"dev.vklab.lab.drivers.lab30".equals(a.getPackageName())
             &&"x86_64".equals(Build.SUPPORTED_ABIS[0])&&"x86_64".equals(System.getProperty("os.arch"))
@@ -81,7 +86,10 @@ final class CodexPlanUiChecks {
                 check(auth.temporary()&&auth.planGranted()&&emptyStore(a),"synthetic plan not memory-only");
             }
             history.enabled(false);
-            fixture.exercise();
+            if(picker){
+                var old=fixture.panel.engine();
+                try{fixture.select();fixture.picker();}finally{fixture.restore(old);}
+            }else fixture.exercise();
         }finally{
             try{
                 test.runOnMainSync(()->a.operator.interrupt("测试结束"));
@@ -100,11 +108,13 @@ final class CodexPlanUiChecks {
         var model=obj("slug",MODEL,"display_name",MODEL,"visibility","list","supports_tools",true,
             "input_modalities",new JSONArray().put("text").put("image"),"default_reasoning_level","high");
         String catalog=obj("models",new JSONArray().put(model)).toString();
+        String textCatalog=obj("models",new JSONArray().put(obj("slug","gpt-5.4-mini","visibility","list",
+            "supports_tools",true,"input_modalities",new JSONArray().put("text")))).toString();
         // Only this instrumentation process lives for the duration of this exercise.
         // Never delegate http(s), including failed requests, to a platform handler.
         URL.setURLStreamHandlerFactory(protocol->!Set.of("http","https").contains(protocol)?null:new URLStreamHandler(){
             @Override protected URLConnection openConnection(URL url)throws IOException{
-                if(CATALOG.equals(url.toExternalForm()))return new ProviderContract.Mock(url,catalog,false){
+                if(CATALOG.equals(url.toExternalForm()))return new ProviderContract.Mock(url,textOnly?textCatalog:catalog,false){
                     @Override public int getResponseCode(){
                         if(!"GET".equals(getRequestMethod()))unexpected.incrementAndGet();
                         catalogs.incrementAndGet();
@@ -154,11 +164,44 @@ final class CodexPlanUiChecks {
         test.waitForIdleSync();
         ui.click("builtinTab");option("OpenAI");option(a.getString(R.string.ui_chatgpt_sign_in));
         ui.click("modePicker");option("Agent · Codex");
+        var usagePage=new android.content.IntentFilter(android.content.Intent.ACTION_VIEW);
+        usagePage.addDataScheme("https");
+        usagePage.addDataAuthority("chatgpt.com",null);
+        usagePage.addDataPath("/settings/usage",android.os.PatternMatcher.PATTERN_LITERAL);
+        var monitor=test.addMonitor(usagePage,new android.app.Instrumentation.ActivityResult(android.app.Activity.RESULT_CANCELED,null),true);
+        try{
+            ui.click("modelPicker");
+            waitForModels();
+            main(()->{
+                var picker=(TextView)field(panel,"modelPicker");
+                var head=(View)field(panel,"head");
+                var layout=picker.getLayout();
+                var label=a.getString(R.string.plan_in_use);
+                check(picker.getText().toString().startsWith(label)&&picker.getContentDescription().toString()
+                    .contains(a.getString(R.string.plan_active_usage)),"missing active plan");
+                check(layout!=null&&layout.getLineCount()==2&&layout.getEllipsisCount(0)==0
+                    &&picker.getHeight()==head.getHeight()&&layout.getHeight()<=picker.getHeight(),"clipped plan label");
+                test.checkpoint("Plan picker "+picker.getWidth()+"x"+picker.getHeight()+" screenDp="+
+                    a.getResources().getConfiguration().screenWidthDp+" lines="+layout.getLineCount());
+                var usage=((AlertDialog)field(panel,"popup")).getButton(AlertDialog.BUTTON_POSITIVE);
+                check(usage.isShown()&&a.getString(R.string.ui_usage_link).contentEquals(usage.getText())&&
+                    usage.getFilterTouchesWhenObscured()&&usage.performClick(),"missing plan usage");
+                return null;
+            });
+            test.waitForIdleSync();
+            check(monitor.getHits()==1,"usage destination");
+        }finally{test.removeMonitor(monitor);}
         ui.click("modelPicker");
+        waitForModels();
+        selectAuto();
+    }
+    private void waitForModels()throws Exception{
         test.awaitUi(()->{
             try{return field(panel,"popup") instanceof AlertDialog d&&d.isShowing()&&d.getListView()!=null;}
             catch(Exception error){throw new AssertionError(error);}
         },"ChatGPT model picker");
+    }
+    private void selectAuto()throws Exception{
         main(()->{
             var rows=((AlertDialog)field(panel,"popup")).getListView();
             check(rows.getCount()==2&&a.getString(R.string.ui_auto_select).equals(rows.getItemAtPosition(0).toString())
@@ -167,17 +210,23 @@ final class CodexPlanUiChecks {
             return null;
         });
         test.waitForIdleSync();
-        check(catalogs.get()==1&&posts.isEmpty(),"unexpected requests during selection");
+        check(catalogs.get()==2&&posts.isEmpty(),"unexpected requests during selection");
     }
     private StudioOperator.ProviderTask send(Reply... script)throws Exception{
+        return send(posts.isEmpty()?"发送测试消息":"读取当前 main.cpp，核对返回值。",script);
+    }
+    private StudioOperator.ProviderTask send(String prompt,Reply... script)throws Exception{
+        return sendDraft(ModelProvider.Selection.AUTO,prompt,script);
+    }
+    private StudioOperator.ProviderTask sendDraft(ModelProvider.Selection expected,String prompt,Reply... script)throws Exception{
         check(replies.isEmpty()&&unexpected.get()==0,"leftover request");
         replies.addAll(Arrays.asList(script));
         return main(()->{
             var input=(EditText)field(panel,"input");
-            input.setText(posts.isEmpty()?"发送测试消息":"读取当前 main.cpp，核对返回值。");
+            if(prompt!=null)input.setText(prompt);
             var send=(View)field(panel,"send");
             check(panel.engine()==AgentDriver.Engine.CODEX&&ApiVendor.selected==null&&panel.manualApproval()
-                &&ModelProvider.Selection.AUTO.equals(field(panel,"selection"))&&!a.operator.active()
+                &&expected.equals(field(panel,"selection"))&&!a.operator.active()
                 &&send.isShown()&&send.isEnabled()&&"SEND".equals(send.getTag().toString()),"send state");
             check(send.performClick()&&a.operator.active(),"plan send ignored");
             var task=(StudioOperator.ProviderTask)field(field(a.operator,"current"),"modelTask");
@@ -202,7 +251,7 @@ final class CodexPlanUiChecks {
         check(task.closed&&android.os.Process.isIsolatedUid(driver.workerUid())&&usage.posts()==count
             &&posts.size()==expected&&replies.isEmpty()&&unexpected.get()==0,"wrong request count or worker");
         check(main(()->a.current().sameContents(source)&&a.approvalMode()==Approval.MANUAL&&
-            ModelProvider.Selection.AUTO.equals(field(panel,"selection"))&&panel.engine()==AgentDriver.Engine.CODEX),
+            task.selection.equals(field(panel,"selection"))&&panel.engine()==AgentDriver.Engine.CODEX),
             "late edit or changed settings");
         var visible=feed();
         check(!visible.contains(MARKER)&&!visible.contains("not-a-token-offline"),"private fixture text leaked");
@@ -237,6 +286,289 @@ final class CodexPlanUiChecks {
             visible.contains(code)&&(!old.contains(code)||visible.lastIndexOf(code)>old.lastIndexOf(code)),
             "missing "+code+" or incomplete response executed");
     }
+    private static AiImage reference()throws IOException{
+        var bitmap=Bitmap.createBitmap(720,1280,Bitmap.Config.ARGB_8888);
+        try{
+            // Keep a screen-sized, nontrivial PNG without reading any device pixels.
+            var noise=new Random(31415);
+            int[] row=new int[bitmap.getWidth()];
+            for(int y=0;y<bitmap.getHeight();y++){
+                for(int x=0;x<row.length;x++)row[x]=Color.rgb(20,48,145+noise.nextInt(16));
+                bitmap.setPixels(row,0,row.length,0,y,row.length,1);
+            }
+            var canvas=new Canvas(bitmap);
+            var paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+            paint.setColor(Color.RED);canvas.drawCircle(360,320,200,paint);
+            paint.setColor(Color.YELLOW);canvas.drawRect(160,760,560,1160,paint);
+            return AiImage.freeze("fixture",bitmap);
+        }finally{bitmap.recycle();}
+    }
+    private void attach(AiImage image)throws Exception{
+        var show=AiScreenshot.class.getDeclaredMethod("show",List.class);
+        show.setAccessible(true);
+        main(()->{
+            var refs=(AiScreenshot)field(panel,"screenshot");
+            show.invoke(refs,List.of(image));
+            check(refs.selected().equals(List.of(image))&&((CompoundButton)field(panel,"picture")).isChecked(),
+                "missing selected screenshot");
+            return null;
+        });
+        test.waitForIdleSync();
+    }
+    private static Reply pictureReply(String id,String answer)throws Exception{
+        var done=response("resp_"+id,new JSONArray().put(obj("type","message","role","assistant",
+            "id","msg_"+id,"phase","final_answer","status","completed",
+            "content",new JSONArray().put(obj("type","output_text","text",answer)))));
+        return new Reply("text/event-stream",stream(done),true);
+    }
+    private ProviderContract.Mock picturePost(int index,List<String> prompts,List<AiImage> images)throws Exception{
+        test.awaitUi(()->posts.size()>index||!a.operator.active(),"picture plan request");
+        check(posts.size()==index+1,"missing picture POST "+index);
+        var post=posts.get(index);
+        check(post.entered.await(10,TimeUnit.SECONDS),"incomplete picture POST");
+        // Only release the synthetic SSE after checking what the provider actually received.
+        var body=new JSONObject(post.sent.toString("UTF-8"));
+        check("POST".equals(post.getRequestMethod())&&MODEL.equals(body.getString("model"))&&
+            body.getBoolean("stream")&&!body.getBoolean("store"),"picture plan route");
+        var items=body.getJSONArray("input");
+        int count=0,text=0;
+        for(int i=0;i<items.length();i++){
+            var item=items.getJSONObject(i);
+            var parts=item.optJSONArray("content");
+            if(parts==null)continue;
+            for(int j=0;j<parts.length();j++){
+                var part=parts.getJSONObject(j);
+                boolean user="user".equals(item.optString("role"));
+                if(user&&"input_text".equals(part.optString("type"))&&text<prompts.size()
+                    &&part.optString("text").contains(prompts.get(text)))text++;
+                if(!"input_image".equals(part.optString("type")))continue;
+                check(user&&count<images.size()&&images.get(count).dataUrl().equals(part.getString("image_url")),
+                    "substituted, reordered or non-user image");
+                count++;
+            }
+        }
+        check(text==prompts.size()&&count==images.size(),"missing prompt or selected PNG");
+        return post;
+    }
+    // This optional AVD case selects only the two images it publishes. No access
+    // to existing photos or provider credentials is needed.
+    private boolean documentClick(android.view.accessibility.AccessibilityNodeInfo root,String name){
+        for(var node:root.findAccessibilityNodeInfosByText(name)){
+            if(!node.isVisibleToUser()||(!name.contentEquals(Objects.toString(node.getText(),""))&&
+                !name.contentEquals(Objects.toString(node.getContentDescription(),""))))continue;
+            for(var v=node;v!=null;v=v.getParent())if(v.isClickable()&&v.isEnabled()&&
+                v.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)){
+                test.checkpoint("DocumentsUI selected "+name);
+                return true;
+            }
+        }
+        return false;
+    }
+    private void pickFile(String name)throws Exception{
+        boolean drawer=false,downloads=false;
+        for(int n=0;n<150;n++){
+            var root=test.getUiAutomation().getRootInActiveWindow();
+            if(root!=null&&Set.of("com.android.documentsui","com.google.android.documentsui")
+                .contains(String.valueOf(root.getPackageName()))){
+                if(documentClick(root,name))return;
+                if(n>4&&!drawer)
+                    drawer=documentClick(root,"Show roots")||documentClick(root,"显示根目录");
+                else if(drawer&&!downloads)
+                    downloads=documentClick(root,"Downloads")||documentClick(root,"下载内容");
+                else if(n%10==0)
+                    documentClick(root,"List view");
+            }
+            Thread.sleep(200);
+        }
+        throw new AssertionError("missing synthetic image "+name+" in DocumentsUI");
+    }
+
+    private void picker()throws Exception{
+        var resolver=a.getContentResolver();
+        var refs=(AiScreenshot)field(panel,"screenshot");
+        var expected=new ArrayList<AiImage>();
+        for(int i=0;i<2;i++){
+            var name="vf"+UUID.randomUUID().toString().substring(0,6)+".png";
+            var bitmap=Bitmap.createBitmap(160,160,Bitmap.Config.ARGB_8888);
+            bitmap.eraseColor(Color.WHITE);
+            var canvas=new Canvas(bitmap);
+            var paint=new Paint();
+            paint.setColor(i==0?Color.RED:Color.BLUE);
+            if(i==0)canvas.drawCircle(80,80,55,paint);
+            else canvas.drawRect(25,25,135,135,paint);
+            paint.setColor(Color.BLACK);
+            canvas.drawRect(i==0?12:140,10,i==0?20:148,18,paint);
+            var image=AiImage.freeze("synthetic",bitmap);
+            bitmap.recycle();
+            expected.add(image);
+            var values=new android.content.ContentValues();
+            values.put("_display_name",name);
+            values.put("mime_type","image/png");
+            values.put("is_pending",1);
+            var uri=Objects.requireNonNull(resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,values));
+            try{
+                try(var out=resolver.openOutputStream(uri)){out.write(image.png);}
+                values.clear();values.put("is_pending",0);
+                check(resolver.update(uri,values,null,null)==1,"publish synthetic file");
+                try(var in=resolver.openInputStream(uri)){check(Arrays.equals(image.png,in.readAllBytes()),"URI readback");}
+                test.checkpoint("Published "+name+" in Downloads");
+                if(i==0){
+                    ui.click("picture");
+                    test.press(a.getString(R.string.ui_choose_image_action));
+                }else test.press(a.getString(R.string.ui_choose_image));
+                pickFile(name);
+                test.awaitUi(()->a.foreground()&&!refs.preparing(),"system picker result");
+                var selected=main(refs::selected);
+                check(selected.size()==i+1&&Arrays.equals(image.png,selected.get(i).png),"picker changed bytes or order");
+                test.checkpoint("content URI readback and selected PNG "+(i+1)+" "+image.png.length+" bytes sha256="+
+                    HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(image.png)));
+            }finally{resolver.delete(uri,null,null);}
+        }
+        String prompt="请按顺序说出两张图的颜色、形状和角落细节。";
+        String answer="合成回执：红圆、左上黑点；蓝方、右上黑点。";
+        int prior=posts.size();
+        check(prior==0,"picker sent a request");
+        var task=send(prompt,pictureReply("picker",answer));
+        picturePost(prior,List.of(prompt),expected).gate.countDown();
+        finish(task,prior+1,1,"DocumentsUI first turn");
+        check(feed().contains(answer)&&task.totals().tools()==0,"missing synthetic answer");
+        test.checkpoint("PASS two ordered user input_image values on first POST after source removal, synthetic response");
+    }
+
+    private void picture()throws Exception{
+        var image=reference();
+        attach(image);
+        String prompt="请描述附图中上下两个图形的颜色和形状。";
+        String answer="合成识图回答：上方是红色圆形，下方是黄色正方形。";
+        int prior=posts.size();
+        var task=send(prompt,pictureReply("picture",answer));
+        picturePost(prior,List.of(prompt),List.of(image)).gate.countDown();
+        finish(task,prior+1,1,"text + PNG");
+        check(task.totals().tools()==0&&task.totals().reports()==1&&feed().contains(answer),"missing synthetic picture reply");
+        test.checkpoint("PASS synthetic picture reply, exact user PNG "+image.width+"x"+image.height+" bytes="+image.png.length);
+    }
+    private static AiImage swatch(int color)throws IOException{
+        var bitmap=Bitmap.createBitmap(256,256,Bitmap.Config.ARGB_8888);
+        try{bitmap.eraseColor(color);return AiImage.freeze("fixture",bitmap);}
+        finally{bitmap.recycle();}
+    }
+    private void retained(String prompt,AiImage image)throws Exception{
+        check(main(()->!a.operator.active()&&a.current().sameContents(source)&&panel.manualApproval()&&
+            prompt.contentEquals(((EditText)field(panel,"input")).getText())&&
+            ((AiScreenshot)field(panel,"screenshot")).selected().equals(List.of(image))&&
+            ((CompoundButton)field(panel,"picture")).isChecked()),"lost draft or selected PNG");
+    }
+    private void noVision(String prompt,AiImage image)throws Exception{
+        int prior=posts.size(),catalog=catalogs.get();
+        attach(image);
+        textOnly=true;
+        try{
+            var blocked=send(prompt);
+            test.awaitUi(()->!a.operator.active(),"text-only plan rejection");
+            test.waitForIdleSync();
+            String visible=feed();
+            check(visible.contains("当前没有可接收截图的文本模型，请取消附图后再试")||
+                visible.contains(a.getString(R.string.ai_images_no_vision)),"missing NO_VISION explanation");
+            check(blocked.closed&&blocked.totals().posts()==0&&blocked.totals().tools()==0&&catalogs.get()==catalog+1
+                &&posts.size()==prior&&unexpected.get()==0&&main(()->ModelProvider.Selection.AUTO.equals(field(panel,"selection"))),
+                "text-only catalog caused a POST or fallback");
+            retained(prompt,image);
+        }finally{textOnly=false;}
+        ui.click("modelPicker");
+        waitForModels();
+        main(()->{
+            var rows=((AlertDialog)field(panel,"popup")).getListView();
+            check(rows.getCount()==2&&MODEL.equals(rows.getItemAtPosition(1).toString())&&
+                rows.performItemClick(rows.getChildAt(1),1,rows.getItemIdAtPosition(1)),"select vision model");
+            return null;
+        });
+        test.waitForIdleSync();
+        retained(prompt,image);
+        check(posts.size()==prior&&unexpected.get()==0,"automatic retry after model change");
+        test.checkpoint("PASS synthetic NO_VISION, zero POST, draft and PNG retained through model selection");
+    }
+    private void followUp()throws Exception{
+        var first=swatch(Color.GREEN);
+        var second=swatch(Color.MAGENTA);
+        String prompt="请判断第一张色块的颜色。",more="补充第二张色块，请按顺序比较两张图。"+UUID.randomUUID();
+        String extra="同时标明先后顺序。"+UUID.randomUUID();
+        String answer="合成对比回答：第一张是绿色，第二张是品红色。";
+        noVision(prompt,first);
+        int prior=posts.size();
+        // Send the retained composer contents as-is. No text or attachment is reinserted.
+        var task=sendDraft(new ModelProvider.Selection(MODEL,""),null,pictureReply("first","第一张是绿色。"),
+            pictureReply("both",answer));
+        var held=picturePost(prior,List.of(prompt),List.of(first));
+        check(main(()->a.operator.selectedImagesAllowed()&&((EditText)field(panel,"input")).length()==0&&
+            ((AiScreenshot)field(panel,"screenshot")).selected().isEmpty()),"original PNG scope or composer");
+        var driver=(CodexDriver)field(task,"driver");
+        var channel=field(driver,"channel");
+        var turn=field(channel,"turn");
+        attach(second);
+        main(()->{
+            var send=(View)field(panel,"send");
+            var input=(EditText)field(panel,"input");
+            var refs=(AiScreenshot)field(panel,"screenshot");
+            check(input.length()==0&&send.isShown()&&send.isEnabled()&&"FOLLOW_UP".equals(send.getTag().toString())
+                &&send.performClick()&&a.operator.active()&&field(field(a.operator,"current"),"modelTask")==task&&
+                refs.selected().equals(List.of(second))&&held.gate.getCount()==1,"image-only click stopped or sent task");
+            input.setText(more);
+            check(send.isEnabled()&&"FOLLOW_UP".equals(send.getTag().toString())&&send.performClick()&&
+                a.operator.active()&&field(field(a.operator,"current"),"modelTask")==task&&input.length()==0&&
+                refs.selected().isEmpty()&&held.gate.getCount()==1,"supplement did not stay in active task");
+            input.setText(extra);
+            check(send.performClick()&&input.length()==0&&a.operator.active()&&held.gate.getCount()==1,
+                "consecutive supplement interrupted task");
+            return null;
+        });
+        // The composer reserved the request id before accepting the supplement.
+        var pending=(Set<?>)field(channel,"steering");
+        test.awaitUi(()->pending.isEmpty()||!a.operator.active(),"turn/steer acknowledgement");
+        check(main(a.operator::active)&&held.gate.getCount()==1&&posts.size()==prior+1,"original POST was cancelled");
+        held.gate.countDown();
+        var last=picturePost(prior+1,List.of(prompt,more,extra),List.of(first,second));
+        var input=new JSONObject(last.sent.toString("UTF-8")).getJSONArray("input");
+        DriverChecks.singleUserInput(input,more);
+        DriverChecks.singleUserInput(input,extra);
+        check(turn.equals(field(channel,"turn"))&&driver.delivered()==2,"wrong turn or revision");
+        String late="最后再核对一次。"+UUID.randomUUID();
+        atCompletion(driver,channel,last,late);
+        finish(task,prior+2,2,"picture follow-up");
+        check(task.totals().tools()==0&&feed().contains(answer),"missing synthetic comparison reply");
+        test.checkpoint("PASS same turn, ordered PNGs, one user input each / "+more+" / "+extra);
+        check(main(()->late.contentEquals(((EditText)field(panel,"input")).getText())),
+            "completion discarded the late draft");
+        // Only a new, explicit tap may send a draft rejected by the completed turn.
+        var next=sendDraft(task.selection,null,pictureReply("late","已核对新的要求。"));
+        var post=picturePost(prior+2,List.of(late),List.of());
+        DriverChecks.singleUserInput(new JSONObject(post.sent.toString("UTF-8")).getJSONArray("input"),late);
+        post.gate.countDown();
+        finish(next,prior+3,1,"explicit send after completion");
+        check(next!=task&&next.totals().tools()==0&&feed().contains("已核对新的要求。"),"late request lost");
+        test.checkpoint("PASS turn/completed kept draft, explicit send once on next task / "+late);
+    }
+
+    private void atCompletion(CodexDriver driver,Object channel,ProviderContract.Mock post,String late)throws Exception{
+        // Delay only the worker's synchronized close, after turn/completed and before
+        // the completion callback reaches the composer. No RPC state is modified.
+        var closed=(java.util.concurrent.atomic.AtomicBoolean)field(channel,"closed");
+        synchronized(driver){
+            post.gate.countDown();
+            long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(10);
+            while(!closed.get()&&System.nanoTime()<deadline)Thread.sleep(10);
+            check(closed.get()&&Boolean.FALSE.equals(field(channel,"active")),"missing turn/completed");
+            var tap=new FutureTask<Boolean>(()->{
+                var editor=(EditText)field(panel,"input");
+                var send=(View)field(panel,"send");
+                editor.setText(late);
+                return a.operator.active()&&send.isShown()&&send.isEnabled()&&
+                    "FOLLOW_UP".equals(send.getTag().toString())&&send.performClick()&&
+                    late.contentEquals(editor.getText())&&a.operator.active();
+            });
+            a.runOnUiThread(tap);
+            check(tap.get(3,TimeUnit.SECONDS),"late follow-up interrupted or lost draft");
+        }
+    }
     private void exercise()throws Exception{
         var old=panel.engine();
         select();
@@ -259,6 +591,7 @@ final class CodexPlanUiChecks {
         var stopped=send(new Reply("text/plain",stream(malicious),true));
         test.awaitUi(()->posts.size()>1||!a.operator.active(),"held plan post");
         check(posts.size()==2&&posts.get(1).entered.await(10,TimeUnit.SECONDS),"held post missing");
+        check(main(()->"STOP".equals(((View)field(panel,"send")).getTag().toString())),"missing explicit Stop");
         ui.click("send");
         check(posts.get(1).gate.await(5,TimeUnit.SECONDS),"stop did not cancel request");
         finish(stopped,2,1,"stop");
@@ -319,6 +652,8 @@ final class CodexPlanUiChecks {
         String visible=feed();
         check(calls==1&&results==1&&continuations==1&&visible.contains(DONE)&&visible.contains("Agent · Codex · ChatGPT · "+MODEL),
             "missing tool output, continuation or receipt");
+        picture();
+        followUp();
         restore(old);
         // Expire only the synthetic, memory-only session. No OAuth or account UI is involved.
         main(()->{

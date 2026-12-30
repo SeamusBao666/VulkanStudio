@@ -1,7 +1,5 @@
 <resources>
     <string name="feedback_title">问题反馈</string>
-    <string name="feedback_bug">问题报告</string>
-    <string name="feedback_idea">功能建议</string>
     <string name="feedback_summary">遇到了什么问题，或希望怎样改进？</string>
     <string name="feedback_steps">复现步骤和预期效果（选填）</string>
     <string name="feedback_choose">可选附件</string>

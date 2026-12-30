@@ -26,7 +26,7 @@
 ## 接口和维护
 
 - `GET /v1/health` 仅核对本地配置、密钥与绑定，不连接 GitHub。
-- `POST /v1/reports` 接收最多 768 KiB 的 UTF-8 JSON，字段限制见 [schema.js](src/schema.js)。要求 `Content-Type: application/json; charset=utf-8` 和原始字节的小写十六进制 `X-Report-SHA256`。摘要校验一致性，不代表身份。成功返回 201 和编号、摘要。保留期内相同字节的已确认报告返回 200。409 表示结果待核实，请勿自动重试。
+- `POST /v1/reports` 接收最多 768 KiB 的 UTF-8 JSON，字段限制见 [schema.js](src/schema.js)。v1 的通用反馈使用 `kind=feedback`，兼容旧版 `bug` 和 `idea`，未填复现步骤时 `steps` 为空字符串。要求 `Content-Type: application/json; charset=utf-8` 和原始字节的小写十六进制 `X-Report-SHA256`。摘要校验一致性，不代表身份。成功返回 201 和编号、摘要。保留期内相同字节的已确认报告返回 200。409 表示结果待核实，请勿自动重试。
 - 单地址每小时最多 24 次尝试、5 份新报告。按平台连接地址计算每小时变化的标签，仅在内存中计数，实例重启可能重置。全局每小时最多 600 次尝试、每天 60 份新报告。单地址已超尝试次数的请求不再扣全局次数。共享地址和分布式流量仍可能耗尽额度，请配置边缘限流和告警。
 - 管理接口在 Worker 和存储层分别校验 Bearer。匿名或错误授权的列表、下载和删除均返回 404。通过密钥管理器将 `ADMIN_BEARER` 的值注入管理进程的 `FEEDBACK_ADMIN_BEARER`，不要在命令行中传递凭据。
 

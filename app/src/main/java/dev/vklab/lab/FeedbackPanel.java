@@ -41,7 +41,6 @@ final class FeedbackPanel {
     private final LinearLayout form,content;
     private final AlertDialog dialog;
     private final EditText description,steps;
-    private final RadioButton idea;
     private final CheckBox state,source,context,frame;
     private final TextView status;
     private Button back,next,export;
@@ -73,12 +72,6 @@ final class FeedbackPanel {
         status.setVisibility(View.GONE);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         form=ui.box(true,0);
-        var kinds=new RadioGroup(a);
-        kinds.setOrientation(LinearLayout.HORIZONTAL);
-        var bug=radio(kinds,R.string.feedback_bug);
-        idea=radio(kinds,R.string.feedback_idea);
-        bug.setChecked(true);
-        form.addView(kinds);
         description=input(R.string.feedback_summary,3);
         steps=input(R.string.feedback_steps,2);
         form.addView(paragraph(a.getString(R.string.feedback_choose),15,MINT));
@@ -96,14 +89,6 @@ final class FeedbackPanel {
         view.setSingleLine(false);view.setEllipsize(null);
         ui.pad(view,0,6,0,6);
         return view;
-    }
-    private RadioButton radio(RadioGroup group,int label){
-        var button=new RadioButton(a);
-        button.setId(View.generateViewId());
-        button.setText(label);
-        button.setMinHeight(ui.dp(44));
-        group.addView(button,new RadioGroup.LayoutParams(0,ui.wrap,1));
-        return button;
     }
     private EditText input(int hint,int lines){
         var field=new EditText(a);
@@ -192,7 +177,7 @@ final class FeedbackPanel {
         var how=FeedbackData.clean(steps.getText().toString()).strip();
         if(text.replace("[redacted]","").isBlank()){notifyUser(R.string.feedback_need);return;}
         if(text.length()>3000||how.length()>3000){notifyUser(R.string.feedback_long);return;}
-        var report=Protocol.obj("v",1,"nonce",nonce,"kind",idea.isChecked()?"idea":"bug","description",text,"steps",how);
+        var report=Protocol.obj("v",1,"nonce",nonce,"kind","feedback","description",text,"steps",how);
         origin=a.current();
         sourcePath=source.isChecked()?a.activePath():null;
         renderedRun=frame.isChecked()?a.previewRun():null;
