@@ -298,8 +298,11 @@ public class ComposerFlow {
     }
     @After public void close()throws Exception{
         if(hold!=null)hold.countDown();
-        if(a!=null){a.operator.interrupt("test finished");ctrl.pause().stop().destroy();}
-        if(offlineLibraryVendor!=null){offlineLibraryVendor.configure(null);ApiVendor.selected=null;}
+        try{
+            if(a!=null){a.operator.interrupt("test finished");ctrl.pause().stop().destroy();}
+        }finally{
+            if(offlineVendor!=null){offlineVendor.configure(null);ApiVendor.selected=null;}
+        }
         if(fixtureFailure!=null)throw fixtureFailure;
     }
     @Test public void sideBySideLaunchAndReadback()throws Exception{
@@ -1016,11 +1019,11 @@ public class ComposerFlow {
         assertTrue(base.sameContents(a.current()));
     }
     // Use the same offline provider in both builds. No plan session or native key store.
-    private ApiVendor offlineLibraryVendor;
-    private void libraryAgent(Approval approval){
+    private ApiVendor offlineVendor;
+    private void offlineApi(Approval approval){
         var vendor=ApiVendor.GEMINI;
         assertNull(ApiVendor.selected);assertFalse(vendor.ready());
-        offlineLibraryVendor=vendor;
+        offlineVendor=vendor;
         geminiPreview=true;
         ReflectionHelpers.setStaticField(ChatGptAuth.class,"flags",0);
         ReflectionHelpers.setField(vendor,"key","offline-fixture-only");
@@ -1033,9 +1036,11 @@ public class ComposerFlow {
         assertEquals(Approval.MANUAL,a.approvalMode());
         if(approval==Approval.AUTO)mode(approval,vendor.title);
     }
-    private void libraryTurn(String id,JSONObject args)throws Exception{
-        geminiPart(obj("functionCall",obj("name",MENU.route("library_import"),"id",id,
-            "args",args.put("op","library_import")),"thoughtSignature","fixture-"+id));
+    private void geminiTurn(String op,String id,JSONObject args)throws Exception{
+        String route=MENU.route(op);
+        if(route==null)route=op;
+        if(!route.equals(op))args.put("op",op);
+        geminiPart(obj("functionCall",obj("name",route,"id",id,"args",args),"thoughtSignature","fixture-"+id));
     }
     private JSONObject libraryResult(int index,String id,boolean error)throws Exception{
         var contents=requests.get(index).getJSONArray("contents");
@@ -1053,11 +1058,11 @@ public class ComposerFlow {
         return reads;
     }
     @Test public void libraryAutoCannotChooseOrImport()throws Exception{
-        libraryAgent(Approval.AUTO);
+        offlineApi(Approval.AUTO);
         var reads=forbidLibraryReads();
         var base=a.current().copy();
-        libraryTurn("bad",obj("name","https://example.org/x"));
-        libraryTurn("empty",obj());
+        geminiTurn("library_import","bad",obj("name","https://example.org/x"));
+        geminiTurn("library_import","empty",obj());
         geminiPart(obj("text","已核对"));
         enter("查看可选源码库，不要下载。");click("send");
         waitFor("invalid sources rejected",()->!a.operator.active());
@@ -1067,11 +1072,11 @@ public class ComposerFlow {
         assertNull(libraryDialog());assertTrue(reads.isEmpty());assertTrue(base.sameContents(a.current()));
     }
     @Test public void libraryManualCancellationBlocksRepeat()throws Exception{
-        libraryAgent(Approval.MANUAL);
+        offlineApi(Approval.MANUAL);
         var reads=forbidLibraryReads();
         var base=a.current().copy();
-        libraryTurn("request",obj("name","tinyxml2"));
-        libraryTurn("again",obj("name","tinyxml2"));
+        geminiTurn("library_import","request",obj("name","tinyxml2"));
+        geminiTurn("library_import","again",obj("name","tinyxml2"));
         geminiPart(obj("text","已核对"));
         enter("查看 TinyXML2 来源，别下载");click("send");
         waitFor("review required",()->libraryDialog()!=null);
@@ -1085,10 +1090,10 @@ public class ComposerFlow {
         assertFalse(a.current().hasDocuments());assertEquals(2,a.current().files.size());
     }
     @Test public void libraryAutoImportsPinnedSourceWithoutExecuting()throws Exception{
-        libraryAgent(Approval.AUTO);
+        offlineApi(Approval.AUTO);
         var reads=new CopyOnWriteArrayList<String>();
         LibraryChecks.intercept(a,reads,false);
-        libraryTurn("request",obj("manifest",LibraryChecks.manifest()));
+        geminiTurn("library_import","request",obj("manifest",LibraryChecks.manifest()));
         geminiPart(obj("text","已核对"));
         enter("请导入固定版本的 mathsum 源码库。");click("send");
         waitFor("verified source import",()->!a.operator.active());
@@ -1734,10 +1739,10 @@ public class ComposerFlow {
         assertTrue(a.current().files.containsKey("extra.cpp"));assertEquals(1,requests.size());
     }
     @Test public void scopeSupplementAndHomeReturn()throws Exception{
-        mode(Approval.AUTO);hold=new CountDownLatch(1);
-        script.add(turn("remove","superseded",obj("path","extra.cpp")));
-        script.add(turn("edit","corrected",obj("path","main.cpp","old","return 17","text","return 42")));
-        script.add(done());
+        offlineApi(Approval.AUTO);hold=new CountDownLatch(1);
+        geminiTurn("remove","superseded",obj("path","extra.cpp"));
+        geminiTurn("edit","corrected",obj("path","main.cpp","old","return 17","text","return 42"));
+        geminiPart(obj("text","已核对"));
         enter("原要求");click("send");waitFor("active",()->requests.size()==1);
         enter("请保留 extra.cpp，改成 42 即可");click("send");
         ctrl.pause().stop();hold.countDown();
@@ -1748,8 +1753,9 @@ public class ComposerFlow {
         ctrl.restart().start().resume().visible();
         waitFor("foreground correction",()->!a.operator.active());
         assertEquals(3,requests.size());
-        assertTrue(requests.get(1).getJSONArray("input").toString().contains("请保留 extra.cpp"));
-        assertFalse(requests.get(1).getJSONArray("input").toString().contains("superseded"));
+        var corrected=requests.get(1).getJSONArray("contents").toString();
+        assertTrue(corrected.contains("请保留 extra.cpp"));
+        assertFalse(corrected.contains("superseded"));
         assertTrue(a.current().files.containsKey("extra.cpp"));assertEquals(AFTER,a.current().source());
     }
     @Test public void scopeLateAgentReplyAfterReload()throws Exception{
@@ -1769,8 +1775,42 @@ public class ComposerFlow {
         assertTrue(toolResult(3,"fresh").getBoolean("projectChanged"));
         assertEquals(BEFORE,toolResult(4,"read-back").getString("text"));
     }
+    // Plan inference is foreground-only. Neither a late tool nor a preview may survive pause.
+    @Test public void scopePlanAgentRequiresForeground()throws Exception{
+        assertNull(ApiVendor.selected);
+        if(BuildConfig.CHATGPT_PLAN){
+            mode(Approval.AUTO);hold=new CountDownLatch(1);
+            script.add(turn("remove","late",obj("path","extra.cpp")));
+            enter("移除 extra.cpp");click("send");waitFor("plan request",()->requests.size()==1);
+            ctrl.pause().stop();
+            assertFalse(a.operator.active());hold.countDown();
+            ctrl.restart().start().resume().visible();idle();
+            assertEquals(1,requests.size());
+        }else{
+            assertNull(panel.sendScope());assertTrue(requests.isEmpty());
+        }
+        assertFalse(a.operator.active());assertTrue(a.current().files.containsKey("extra.cpp"));
+    }
+    @Test public void scopePlanChatRequiresForeground()throws Exception{
+        assertNull(ApiVendor.selected);
+        if(BuildConfig.CHATGPT_PLAN){
+            chooseChat();hold=new CountDownLatch(1);
+            var service=Robolectric.buildService(AiRequestService.class).create();
+            try{
+                service.get().onStartCommand(submitChat("仅预览",patch(a.current()),true),0,1);
+                waitFor("plan chat",()->chatRequests.size()==1);
+                ctrl.pause().stop();assertFalse(AiRequestService.available());hold.countDown();
+                ctrl.restart().start().resume().visible();idle();
+                assertEquals(1,chatRequests.size());
+            }finally{service.destroy();}
+        }else{
+            assertNull(panel.sendScope());assertTrue(chatRequests.isEmpty());
+        }
+        assertNull(field(panel,"draft"));assertEquals(BEFORE,a.current().source());
+        assertFalse(AiRequestService.available());assertTrue(requests.isEmpty());
+    }
     @Test public void scopeChatBackgroundHasNoTools()throws Exception{
-        chooseChat();hold=new CountDownLatch(1);
+        offlineApi(Approval.MANUAL);chooseChat();hold=new CountDownLatch(1);
         var start=submitChat("在后台生成待审核修改",patch(a.current()),true);
         var service=Robolectric.buildService(AiRequestService.class).create();
         service.get().onStartCommand(start,0,1);
