@@ -10,6 +10,8 @@
 
 | 操作 | 授权和范围 | 结果与失败处理 | 回归入口 |
 |---|---|---|---|
+| ChatGPT 动态注册、重新授权、账号选择、忘记与退出 | 仅 `-PlocalCodex` 非 Play debug，由本人阅读说明、选择注册记录并在系统浏览器确认。授权、清除和系统解锁不开放给 AI 或外部调用方 | 核验登录不发草稿、拒绝套餐不推理、同邮箱不同注册分开、退出后可选原记录、忘记仅作用于本机。清除失败须提示重试，撤销未确认时到 ChatGPT 设置断开 | [离线身份测试](AI-UPGRADE.md#升级短测)及[本人核对路径](AI-OPERATOR.md#本机-chatgpt-接入范围) |
+| 套餐前台请求与账号边界 | 仅本人当前会话和所选内容，套餐不自动切换到 API 计费 | 分别在模型查询、对话和 Agent 期间切到后台，核对停止、回前台不重发。模拟续期失效和退出后切后台，换注册记录时检查旧图片、草稿、历史、审批与迟到调用均不沿用 | `test_chatgpt_auth.py`、`test_chatgpt_responses.py`，另按[设备说明](DRIVER-DEVICE-TESTS.md)手动核对生命周期与界面 |
 | 个人非 Play debug 构建中 Codex 使用本人 ChatGPT 套餐 | 只在用户选择的套餐会话、模型目录、工具和前台授权内执行。与对话、ADK、Koog 复用连接，其他账号与外部入口不继承权限 | HTTP 200 按正文识别事件流，完整结束并核对回执后才允许调用。拒绝网页、单段 JSON、错误流、截断、停止和过期请求，不自动重发。界面只显示本地分类 | `driver-ui-plan`、`CodexTransportChecks`、[隔离构建](CODEX-ISOLATED-BUILD.md) |
 | Claude、Gemini API | ADK、Koog 使用本人所选的连接。纯对话无工具 | 双图按序返回，签名与调用 ID 配对。缺少必需签名、参数不完整或断流时禁止执行 | [供应商协议验证](PROVIDER-COMPATIBILITY.md)、`ProviderContinuationChecks` |
 | 内置 Agent 驱动选择 | 未保存驱动时默认 ADK，保留已有选择。内置 AI 用一个菜单平铺对话、Agent · Codex、Agent · ADK、Agent · Koog（已弃用）。在菜单查看当前选择及不可用原因。只在前台空闲时切换，不授予账号、工程或审批权限。MCP、AppFunctions 不继承驱动的会话 | 保留已选历史、附件和草稿。运行中先停止，加载或能力检查失败时明确拒绝。纯对话无动作接口 | `driver-picker`、`DriverChecks`、`AdkChecks`、[驱动与供应商](AGENT-DRIVERS.md) |
@@ -101,8 +103,8 @@
 
 不支持套餐登录且尚未选择 API 连接时，发送、设置和历史会打开供应商菜单。账号切换、费用选择和清除旧登录均由本人操作。清除旧套餐登录不解锁连接，不能代替线上撤销。保留 API 账号的历史及设置。内置 Agent、MCP、AppFunctions 和分享导入均不能代办授权。
 
-## Codex 许可与源码
+## 许可与源码
 
-带 `CODEX_ISOLATED` 的构建可从「更多选项 → 关于 VicoFun → Codex 许可与源码」离线查阅当前 ABI 的第三方许可、署名、变更与同版源码地址。无需账号或套餐。打开 APK 内 `assets/codex-licenses/<ABI>/notices.zip`，从 `sources/` 提取对应 MPL 源码，按 `sources.json` 核对哈希。网址仅作文本展示，可由本人选择复制。查看和检索不会启动浏览器、上传资料或读写工程。
+所有构建均可从「更多选项 → 关于 VicoFun → 许可与源码」离线查阅 VicoFun 的 Apache-2.0 原文、NOTICE 与随包第三方许可。内置 Codex 的构建还可查阅当前 ABI 的第三方许可、署名、变更与同版源码地址。无需账号或套餐。打开 APK 内 `assets/codex-licenses/<ABI>/notices.zip`，从 `sources/` 提取对应 MPL 源码，按 `sources.json` 核对哈希。网址仅作文本展示，可由本人选择复制。查看和检索不会启动浏览器、上传资料或读写工程。
 
-内置 Agent、手机和桌面 MCP、App Functions 均沿用前台界面授权。用 `ui_list` 找到入口，`ui_click` 打开条目、翻页或关闭，`ui_input` 输入检索词后点击搜索，`ui_scroll` 滚动。每步重新 `ui_list`，用 `licensePage` 核对当前页原文、加载、无匹配或读取失败。只读正文来自随包资料，不返回搜索框输入或其他窗口文本。离开前台、撤权、切换工程或关闭窗口后原目标失效。无内置 Codex 时隐藏入口。设备用例 `driver-licenses` 从更多选项进入，核对源码路径、上下页、OpenAI 声明、Apache 许可、变更、检索失败和 MPL 原文。
+内置 Agent、手机和桌面 MCP、App Functions 均沿用前台界面授权。用 `ui_list` 找到入口，`ui_click` 打开条目、翻页或关闭，`ui_input` 输入检索词后点击搜索，`ui_scroll` 滚动。每步重新 `ui_list`，用 `licensePage` 核对当前页原文、加载、无匹配或读取失败。只读正文来自随包资料，不返回搜索框输入或其他窗口文本。离开前台、撤权、切换工程或关闭窗口后原目标失效。无内置 Codex 时省略其专属条目。设备用例 `driver-licenses` 从更多选项进入，核对源码路径、上下页、OpenAI 声明、Apache 许可、变更、检索失败和 MPL 原文。

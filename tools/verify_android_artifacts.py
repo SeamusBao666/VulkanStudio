@@ -259,9 +259,9 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--apk", type=Path, required=True, help="Full dual-ABI APK")
     cli.add_argument("--preview", type=Path, required=True, help="Offline Play preview AAB")
-    cli.add_argument("--version", default="0.19.0")
-    cli.add_argument("--apk-code", type=int, default=70)
-    cli.add_argument("--preview-code", type=int, default=71)
+    cli.add_argument("--version", default="0.19.1")
+    cli.add_argument("--apk-code", type=int, default=72)
+    cli.add_argument("--preview-code", type=int, default=73)
     signatures = cli.add_mutually_exclusive_group()
     signatures.add_argument("--apk-cert-sha256", help="Pin the expected public APK certificate SHA-256")
     signatures.add_argument("--unsigned-apk", action="store_true",

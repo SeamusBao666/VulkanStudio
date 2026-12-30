@@ -1,12 +1,12 @@
 <resources>
-    <string name="codex_licenses">Codex licenses and source</string>
-    <string name="codex_notices_intro">OpenAI Codex was modified for Android by VicoFun. Third-party components retain their own licenses. View notices offline or select a source URL to copy it.</string>
+    <string name="codex_licenses">Licenses and source</string>
+    <string name="codex_notices_intro">VicoFun code is licensed under Apache 2.0. Third-party components retain their own terms. Select text to copy a source URL.</string>
     <string name="codex_sources">Codex and MPL 2.0 source code</string>
     <string name="codex_changes">Android changes</string>
     <string name="codex_attributions">Attributions</string>
     <string name="codex_notices_query">Component or license text</string>
     <string name="codex_notices_search">Search</string>
-    <string name="codex_notices_error">Cannot read the bundled notices. Check the original APK under assets/codex-licenses/.</string>
+    <string name="codex_notices_error">Cannot read notices. Check assets/licenses/ and any assets/codex-licenses/ in the APK.</string>
     <string name="codex_notices_prev">Previous</string>
     <string name="codex_notices_next">Next</string>
 </resources>

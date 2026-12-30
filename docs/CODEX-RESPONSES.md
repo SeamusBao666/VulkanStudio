@@ -1,6 +1,6 @@
 # Codex 0.180.0 的 Responses 传输
 
-VicoFun 0.19.0（versionCode 70）在普通直装版中启用 Codex。空白模拟器测试另加 `-PdriverTest`。参见[驱动范围](AGENT-DRIVERS.md)、[双 ABI 隔离构建](CODEX-ISOLATED-BUILD.md)和[设备回归](DRIVER-DEVICE-TESTS.md)。本页的供应商响应均由测试夹具合成，不能证明真实账号、额度或线上推理可用。
+VicoFun 0.19.1（versionCode 72）在普通直装版中启用 Codex。空白模拟器测试另加 `-PdriverTest`。参见[驱动范围](AGENT-DRIVERS.md)、[双 ABI 隔离构建](CODEX-ISOLATED-BUILD.md)和[设备回归](DRIVER-DEVICE-TESTS.md)。本页的供应商响应均由测试夹具合成，不能证明真实账号、额度或线上推理可用。
 
 ## 四家供应商与两种 OpenAI 授权
 
@@ -16,11 +16,13 @@ VicoFun 0.19.0（versionCode 70）在普通直装版中启用 Codex。空白模�
 
 ## ChatGPT 登录、身份与续期
 
-仓库 [LICENSE](../LICENSE) 是专有许可。OpenAI 的 [SIWC Cookbook](https://developers.openai.com/cookbook/articles/sign-in-with-chatgpt) 单独列出在本地运行的个人项目。本次仅适用于所有者私下运行的个人项目。付费、远程托管或面向他人的发行需重新核对资格，参见[适用范围](https://developers.openai.com/siwc/token-sharing-open-source)。安装本地 APK 本身不能获得模型权限。
+VicoFun 自有代码采用 [Apache-2.0](../LICENSE)，第三方组件按其[原许可](../NOTICE)处理。OpenAI 的 [SIWC 说明](https://developers.openai.com/siwc/token-sharing-open-source)区分开源及本地运行的应用、收费或远程托管的应用。账号、工作区、地区、所选模型和套餐权限需分别满足服务条件。代码许可不授予模型使用权。请核对 [SIWC 条款](https://openai.com/policies/sign-in-with-chatgpt-terms/)及[界面指引](https://developers.openai.com/siwc/ui-ux-guidelines)。仅个人本地非 Play debug 构建可启用套餐入口，参见[操作和权限](AI-OPERATOR.md#本机-chatgpt-接入范围)。
 
 沿用编辑器的 [SIWC 动态注册与浏览器授权](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)。应用名是 VicoFun，安装有独立的 `ext_agent_host_id`。首次注册用 `dynamic_agent_client`，后续使用返回的客户端 ID。原有 `ChatGptAuth` 负责 PKCE、身份校验、`chatgpt.tokens.use.direct` 范围、密钥存储和刷新轮换。本人须在浏览器同意套餐用量。仅登录身份、授权过期、权限失效或切换用户均不足以继续任务。
 
-官方 [app-server 示例](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server) 把令牌交给子进程。本实验由 Android 宿主执行[官方 HTTPS 推理](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)，在每轮 POST 前重新获取有效令牌，令牌改变时重新查询目录，固定已选模型。宿主发送 VicoFun 的调用方名称与应用版本。隔离进程只收发管道上的请求体和已验证事件，无法取得 Android 宿主持有的 OAuth 令牌或 API Key。没有第二次 Codex 登录，也不读取桌面凭据。只有真实推理完成才能证明当次账户有权使用该模型。
+每次授权生成独立的 state、nonce 和 PKCE 参数，只监听本机回环地址。用 [OpenAI 发布的配置](https://auth.openai.com/.well-known/openid-configuration)核对固定端点，验证 ID 令牌的签名、签发方、目标客户端、时效和 nonce。注册记录按签发的客户端 ID 和已验证身份区分。重新授权核对原记录，退出后不再携带 ID 令牌提示。加密注册索引保留安装标识与注册映射，凭据单独保存。刷新按会话串行轮换，终态失效时停止使用旧令牌，网络故障不触发计费方式切换。退出、忘记与[远端撤销](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions)各自独立。
+
+官方 [app-server 示例](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server) 把令牌交给子进程。VicoFun 由 Android 宿主执行[官方 HTTPS 推理](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)，在每轮 POST 前重新获取有效令牌，令牌改变时重新查询目录，固定已选模型。宿主发送 VicoFun 的调用方名称与应用版本。隔离进程只收发管道上的请求体和已验证事件，无法取得 Android 宿主持有的 OAuth 令牌或 API Key。没有第二次 Codex 登录，也不读取桌面凭据。只有真实推理完成才能证明当次账户有权使用该模型。
 
 `isolatedDynamicTools` 使用临时线程，工具目录固定，不能 `thread/resume`。换令牌且身份、目录与授权仍有效时，宿主可在当前线程执行下一次 POST。账号或模型变更、停止或授权失效都要结束原任务。后续新任务从用户选择的历史和附件开始，无法恢复已终止的原生执行栈。
 
@@ -39,6 +41,8 @@ ChatGPT 返回 HTTP 200 后，Codex 与 ADK、Koog 共用 `ChatGptResponses.enve
 ### 工具声明和续接
 
 `CodexWire` 处理固定版上游发送的两种工具声明。标准请求从顶层 `tools` 读取。部分套餐模型把 `additional_tools` 置于首个输入项。后一种仅允许 ChatGPT、developer 角色和单个 functions 组，转换后依次通过原目录、授权、图片和执行校验。声明混用、额外命名空间或初次压缩失败即停。压缩元数据只能缩减权限，摘要不授予任何工具。内部元数据、推理上下文配置不会发给供应商。自动档省略强度，显式档位按选中的值复核。
+
+按 [SIWC 预览限制](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)，HTTP 请求携带当前任务所需的 `input` 数组，省略 `previous_response_id`，将显式 `system` 消息转为 `developer`。Codex 的函数工具在出站请求中归入 `functions` 命名空间，返回时仅对已核对的函数调用还原格式。VicoFun 不开放托管 MCP、`tool_search`、原生计算机操作或远端代码执行。工具权限始终来自编辑器内本人批准的范围。
 
 SSE 保留单个事件 8 MiB 的读取保护和待核验数据的内存保护，不再对已丢弃的进度片段累计计数。并非所有大回复都能载入。完整结束和工具配对仍是执行的前提。固定错误码区分登录、目录、启动、请求、回复和 RPC，不回显解析异常、供应商原文、URL 或请求标识。 复测入口见[模拟器测试](DRIVER-DEVICE-TESTS.md)。
 

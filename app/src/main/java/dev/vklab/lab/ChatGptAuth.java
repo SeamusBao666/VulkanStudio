@@ -41,8 +41,8 @@ import java.security.spec.RSAPublicKeySpec;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.function.Consumer;
 
 import javax.crypto.Cipher;
@@ -54,7 +54,7 @@ import javax.net.ssl.HttpsURLConnection;
 import static java.nio.charset.StandardCharsets.US_ASCII;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
-/** Personal, local public client. Only the native app and the external browser handle OAuth.
+/** Local public client. Only the native app and the external browser handle OAuth.
  * https://developers.openai.com/siwc/token-sharing-open-source/sign-in
  * https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions
  */
@@ -65,7 +65,7 @@ final class ChatGptAuth {
     private static final String JWKS = ISSUER + "/.well-known/jwks.json";
     private static final String REVOKE = ISSUER + "/api/accounts/oauth/revoke";
     private static final String RESOURCE = "https://api.openai.com/v1";
-    private static final String DYNAMIC = "dynamic_agent_client";
+    private static final String DYNAMIC = ChatGptOAuth.DYNAMIC;
     private static final String DIRECT = "chatgpt.tokens.use.direct";
     private static final String SCOPES = "openid profile email offline_access resource.invoke " + DIRECT;
     private static final String CALLBACK = "/auth/callback";
@@ -80,6 +80,7 @@ final class ChatGptAuth {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static volatile Attempt current;
     private static long generation;
+    private static final Map<Long,Revocation> revoking=new HashMap<>();
     private static volatile int flags = -1;
     private static String masked;
     // The ordinary Keystore record is removed before compiling any project. An opt-in
@@ -89,18 +90,29 @@ final class ChatGptAuth {
     private static String memoryRecord;
     private static native boolean limitInspection();
     private final AtomicFile file;
+    private final AtomicFile registrations;
+    private final File pendingClear;
+    private static boolean clearFailed;
+    private byte[] damagedIndex;
     private final Context app;
 
     ChatGptAuth(Context context) {
         app = context.getApplicationContext();
         file = new AtomicFile(new File(app.getNoBackupFilesDir(), "chatgpt.session"));
+        registrations = new AtomicFile(new File(app.getNoBackupFilesDir(), "chatgpt.registrations"));
+        pendingClear = new File(app.getNoBackupFilesDir(),"chatgpt.session.clearing");
     }
+
+    private android.content.SharedPreferences cleanupStore(){return app.getSharedPreferences("chatgpt.cleanup",0);}
+    private boolean clearing(){return clearFailed||pendingClear.exists()||cleanupStore().getBoolean("pending",false);}
+    boolean cleanupPending(){synchronized(STORE){return clearing();}}
 
     // The authenticated header is only a UI hint. Authorization always reads the sealed record.
     private int status() {
         if (flags >= 0) return flags;
         synchronized (STORE) {
             if (flags >= 0) return flags;
+            if(clearing())return flags=5; // Only a local removal retry is permitted.
             try (InputStream stream = file.openRead()) {
                 int version = stream.read(), bits = stream.read();
                 flags = version == 2 ? 5 : version == 1 && bits >= 0 ? bits & 3 : 0;
@@ -122,7 +134,7 @@ final class ChatGptAuth {
     void authenticate(Activity activity,Consumer<Boolean> callback){
         if(!BuildConfig.CHATGPT_PLAN){callback.accept(false);return;}
         synchronized(STORE){
-            if(current!=null||unlocking!=null||!signedIn()||sessionLock!=null){callback.accept(false);return;}
+            if(clearing()||current!=null||unlocking!=null||!signedIn()||sessionLock!=null){callback.accept(false);return;}
             byte[] record;
             try{
                 protectProcess();
@@ -149,6 +161,7 @@ final class ChatGptAuth {
             try{
                 var data=new JSONObject(new String(clear,UTF_8));
                 if(!data.has("access"))throw new IOException();
+                if(data.has("host"))saveIndex(index(data));
                 memoryRecord=data.toString();
                 masked=mask(data);
                 flags=granted(data)?3:1;
@@ -157,6 +170,7 @@ final class ChatGptAuth {
         }else{
             JSONObject account=read();
             if(!account.has("access"))throw new IOException();
+            if(account.has("host"))saveIndex(index(account));
             sessionLock=lock;
             try{write(account);}
             catch(Exception e){sessionLock=null;throw e;}
@@ -173,7 +187,7 @@ final class ChatGptAuth {
 
     boolean prepareForExecution() {
         synchronized (STORE) {
-            if (current != null || unlocking!=null) return false;
+            if (clearing()||current != null || unlocking!=null) return false;
             try {
                 File base = file.getBaseFile();
                 File backup = new File(base.getPath() + ".bak"), staging = new File(base.getPath() + ".new");
@@ -188,9 +202,9 @@ final class ChatGptAuth {
                 if (!account.has("access") && !signedIn() && !backup.exists() && !staging.exists()) return true;
                 if (!account.has("access")) return false;
                 protectProcess();
+                if(account.has("host"))saveIndex(index(account));
                 memoryRecord = account.toString();
-                file.delete();
-                return !base.exists() && !backup.exists() && !staging.exists();
+                return removeAll(file);
             } catch (Exception | LinkageError failure) { return false; }
         }
     }
@@ -198,9 +212,8 @@ final class ChatGptAuth {
     // For local conversation ownership only. Never export an account identifier to the UI or a request.
     String historyOwner()throws IOException{
         synchronized(STORE){
-            String subject=read().optString("subject");
-            if(subject.isEmpty())throw new Problem(LOGIN);
-            return Protocol.hash(subject);
+            try{return ChatGptOAuth.owner(read());}
+            catch(Exception unavailable){throw new Problem(LOGIN);}
         }
     }
 
@@ -208,6 +221,7 @@ final class ChatGptAuth {
 
     // A login, logout or revoked refresh invalidates a running task, even for the same user.
     // This is only a continuity check. accessToken() still verifies the actual grant.
+    long sessionRevision(){synchronized(STORE){return generation;}}
     long planSession(){
         synchronized(STORE){return planGranted()&&!locked()&&!authorizing()?generation:-1;}
     }
@@ -222,12 +236,17 @@ final class ChatGptAuth {
         }
     }
 
-    private static String mask(JSONObject state) {
-        String mail = state.optString("email");
-        int at = mail.indexOf('@');
-        if (at < 2 || mail.length() < at + 3) return "ChatGPT 账号";
-        return mail.substring(0, 1).replaceAll("[^a-zA-Z0-9]", "*") + "***@"
-            + mail.substring(at + 1, at + 2).replaceAll("[^a-zA-Z0-9]", "*") + "***";
+    private String mask(JSONObject state) {
+        if(state.has("label"))return state.optString("label");
+        if(state.has("client")&&state.has("subject")&&state.has("host")){
+            try{
+                var index=index(state);
+                var info=index.remember(state.getString("client"),state.getString("subject"));
+                saveIndex(index);
+                return info.getString("label");
+            }catch(Exception unavailable){ /* Never fall back to account fields. */ }
+        }
+        return "ChatGPT 账号";
     }
 
     private static final class Problem extends IOException {
@@ -319,7 +338,19 @@ final class ChatGptAuth {
         signIn(activity, phase -> {}, done);
     }
 
+    void signIn(Activity activity,Consumer<String> done,String registration){
+        signIn(activity,phase->{},done,registration);
+    }
+
     void signIn(Activity activity, Consumer<Phase> progress, Consumer<String> done) {
+        begin(activity,progress,done,null,false);
+    }
+
+    void signIn(Activity activity,Consumer<Phase> progress,Consumer<String> done,String registration){
+        begin(activity,progress,done,registration,true);
+    }
+
+    private void begin(Activity activity,Consumer<Phase> progress,Consumer<String> done,String registration,boolean selecting){
         if(!BuildConfig.CHATGPT_PLAN){done.accept(app.getString(R.string.plan_not_available));return;}
         Attempt attempt = new Attempt(progress, done);
         synchronized (STORE) {
@@ -329,7 +360,7 @@ final class ChatGptAuth {
         new Thread(() -> {
             try {
                 attempt.enter(Phase.PREPARE);
-                authorize(activity, attempt);
+                authorize(activity,attempt,registration,selecting);
             } catch (Exception e) {
                 String error = safe(e);
                 if (attempt.phase != null && e instanceof IOException && !(e instanceof Problem))
@@ -339,17 +370,19 @@ final class ChatGptAuth {
         }, "ChatGPT-sign-in").start();
     }
 
-    private void authorize(Activity activity, Attempt attempt) throws Exception {
+    private void authorize(Activity activity,Attempt attempt,String registration,boolean selecting)throws Exception{
         JSONObject previous;
+        ChatGptOAuth index;
         synchronized (STORE) {
             attempt.check();
-            previous = read();
-            if (!previous.has("host")) {
-                previous.put("host", "urn:uuid:" + UUID.randomUUID());
-                write(previous);
-            }
+            if(locked()||unlocking!=null||selecting&&signedIn())throw new Problem(LOGIN);
+            var active=read();
+            index=index(active);
+            saveIndex(index);
+            previous=active.has("access")?active:index.select(registration);
         }
         String existing = previous.optString("client");
+        if(previous.has("client")&&!ChatGptOAuth.issued(existing))throw new Problem(INVALID);
         String state = random(), nonce = random(), verifier = random();
         String challenge = encode(MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(US_ASCII)));
         String redirect;
@@ -362,7 +395,7 @@ final class ChatGptAuth {
             Uri.Builder url = Uri.parse(AUTHORIZE).buildUpon()
                 .appendQueryParameter("response_type", "code")
                 .appendQueryParameter("client_id", existing.isEmpty() ? DYNAMIC : existing)
-                .appendQueryParameter("ext_agent_host_id", previous.getString("host"))
+                .appendQueryParameter("ext_agent_host_id", index.host)
                 .appendQueryParameter("redirect_uri", redirect)
                 .appendQueryParameter("resource", RESOURCE)
                 .appendQueryParameter("scope", SCOPES)
@@ -390,7 +423,7 @@ final class ChatGptAuth {
         if (result.containsKey("error")) throw new Problem("未完成 ChatGPT 授权，可稍后重试");
         String client = result.getOrDefault("client_id", existing);
         String code = result.get("code");
-        if (client.isBlank() || client.equals(DYNAMIC) || !client.matches("[A-Za-z0-9._~-]{1,512}") ||
+        if (!ChatGptOAuth.issued(client) ||
             (!existing.isEmpty() && !existing.equals(client)) || code == null || code.isBlank())
             throw new Problem("授权回调缺少有效的客户端 ID 或授权码");
         attempt.enter(Phase.EXCHANGE);
@@ -400,7 +433,10 @@ final class ChatGptAuth {
             if ("invalid_grant".equals(response.error())) {
                 synchronized (STORE) {
                     attempt.check();
-                    if (existing.isEmpty()) write(previous.put("client", client));
+                    if(existing.isEmpty()){
+                        index.remember(client,"");
+                        saveIndex(index);
+                    }
                 }
                 throw new Problem("授权码已失效，请重新登录");
             }
@@ -413,12 +449,15 @@ final class ChatGptAuth {
         String subject = required(identity, "sub");
         if (previous.has("subject") && !subject.equals(previous.getString("subject")))
             throw new Problem("账号与上次登录不符，请选择原账号或清除本机账号");
-        JSONObject session = new JSONObject().put("host", previous.getString("host"))
+        var registrationInfo=index.remember(client,subject);
+        JSONObject session = new JSONObject().put("host", index.host)
             .put("client", client).put("subject", subject).put("id", id)
-            .put("email", identity.optString("email"));
+            .put("label",registrationInfo.getString("label"))
+            .put("legacyHistory",registrationInfo.optBoolean("legacyHistory"));
         update(session, response.body, false);
         synchronized (STORE) {
             attempt.check();
+            saveIndex(index);
             write(session);
             ++generation;
             attempt.finish(granted(session) ? null : NO_PLAN);
@@ -427,7 +466,7 @@ final class ChatGptAuth {
 
     private static long now() { return System.currentTimeMillis() / 1000L; }
     private static boolean granted(JSONObject data) {
-        return Arrays.asList(data.optString("scope").trim().split("\\s+")).contains(DIRECT);
+        return data.opt("scope") instanceof String scope&&Arrays.asList(scope.split(" +")).contains(DIRECT);
     }
 
     private static void update(JSONObject state, JSONObject response, boolean refresh) throws Exception {
@@ -436,11 +475,14 @@ final class ChatGptAuth {
         if (seconds <= 0 || seconds > 86400) throw new Problem(INVALID);
         String scope = refresh && !response.has("scope") ? state.getString("scope") : required(response, "scope");
         String access = required(response, "access_token");
-        if (access.contains("\n") || access.contains("\r")) throw new Problem(INVALID);
+        if(!access.matches("[!-~]+")||!scope.matches("[ -~]+"))throw new Problem(INVALID);
+        if(response.has("client_id")&&!required(state,"client").equals(required(response,"client_id")))
+            throw new Problem(INVALID);
+        boolean renewable=refresh||Arrays.asList(scope.split(" +")).contains("offline_access");
+        String replacement=renewable?required(response,"refresh_token"):null;
         state.put("access", access).put("scope", scope).put("expires", now() + seconds)
             .put("earliest", response.optLong("earliest_refresh_at", 0));
-        if (refresh || Arrays.asList(scope.split("\\s+")).contains("offline_access"))
-            state.put("refresh", required(response, "refresh_token"));
+        if(renewable)state.put("refresh",replacement);
     }
 
     // Serialized rotation across Activity recreations. No network work under STORE.
@@ -451,6 +493,7 @@ final class ChatGptAuth {
                 JSONObject account;
                 long epoch;
                 synchronized (STORE) {
+                    if(authorizing()||locked())throw new Problem(LOGIN);
                     account = read();
                     epoch = generation;
                     if (!account.has("access")) throw new Problem(LOGIN);
@@ -459,20 +502,27 @@ final class ChatGptAuth {
                     if (remaining > 90 || (remaining > 0 &&
                         (!account.has("refresh") || account.optLong("earliest") > now())))
                         return account.getString("access");
-                    if (!account.has("refresh")) throw new Problem(LOGIN);
+                    if(!account.has("refresh")||!ChatGptOAuth.issued(account.optString("client")))throw new Problem(LOGIN);
+                    if(account.optLong("earliest")>now())throw new Problem("尚未到续期时间，请核对系统时间后重试");
                 }
                 Response r = request(TOKEN, form("grant_type", "refresh_token",
                     "client_id", account.getString("client"), "refresh_token", account.getString("refresh"),
                     "resource", RESOURCE));
                 synchronized (STORE) {
-                    if (generation != epoch) throw new Problem(LOGIN);
+                    if (generation != epoch) {
+                        // A sign-out may race a rotating refresh. Only the revocation job for
+                        // that exact session may receive its successor. Never restore the session.
+                        var pending=revoking.get(epoch);
+                        if(pending!=null&&r.status==200)pending.rotate(r.body);
+                        throw new Problem(LOGIN);
+                    }
                     if (r.status != 200) {
                         switch (r.error()) {
                             case "invalid_grant": case "invalid_refresh_token": case "token_expired":
                             case "refresh_token_expired": case "refresh_token_invalidated":
                             case "refresh_token_reused":
-                                write(registration(account, false));
-                                ++generation;
+                                try{saveIndex(index(account));}
+                                finally{clearSession();}
                                 throw new Problem(LOGIN);
                             default: throw new Problem("ChatGPT 续期失败，请稍后重试");
                         }
@@ -487,58 +537,179 @@ final class ChatGptAuth {
         }
     }
 
-    private static JSONObject registration(JSONObject account, boolean forget) throws Exception {
-        JSONObject next = new JSONObject().put("host", account.opt("host"));
-        if (!forget) next.put("client", account.opt("client")).put("subject", account.opt("subject"));
-        return next;
+    // Caller holds STORE. A different authenticated header separates the index from session records.
+    private ChatGptOAuth index(JSONObject previous)throws Exception{
+        return new ChatGptOAuth(readProtected(registrations,3),previous);
+    }
+    private void saveIndex(ChatGptOAuth index)throws Exception{
+        if(index.changed){
+            seal(registrations,index.index(),new byte[]{3,0},key(true));
+            index.changed=false;
+        }
+    }
+    private ChatGptOAuth signedOutIndex()throws Exception{
+        if(!BuildConfig.CHATGPT_PLAN||signedIn()||authorizing())throw new Problem(LOGIN);
+        JSONObject previous=read();
+        if(previous.has("access"))throw new Problem(STORAGE);
+        var index=index(previous);
+        // Migrate a pre-index tokenless record exactly once, including an interrupted registration.
+        if(previous.has("host")){
+            saveIndex(index);
+            if(!removeAll(file))throw new Problem(STORAGE);
+        }
+        return index;
+    }
+    List<String> registrations(){
+        synchronized(STORE){
+            try{return signedOutIndex().labels();}
+            catch(Exception unavailable){return List.of();}
+        }
+    }
+    boolean forgetRegistration(String label){
+        synchronized(STORE){
+            try{
+                var index=signedOutIndex();
+                if(!index.forget(label))return false;
+                saveIndex(index);
+                return true;
+            }catch(Exception unavailable){return false;}
+        }
+    }
+    private static File[] members(AtomicFile store){
+        File base=store.getBaseFile();
+        return new File[]{base,new File(base.getPath()+".bak"),new File(base.getPath()+".new")};
+    }
+    private static boolean removeAll(AtomicFile store){
+        try{
+            store.delete();
+            for(var path:members(store))
+                if(!java.nio.file.Files.notExists(path.toPath(),java.nio.file.LinkOption.NOFOLLOW_LINKS))return false;
+            return true;
+        }catch(SecurityException denied){return false;}
+    }
+    // Do not let AtomicFile restore a backup over another copy during diagnosis. Each
+    // surviving file must independently be unreadable, including a staged replacement.
+    private byte[] damagedIndexSnapshot(){
+        if(!BuildConfig.CHATGPT_PLAN||signedIn()||authorizing()||sessionLock!=null||memoryRecord!=null)return null;
+        try{
+            var digest=MessageDigest.getInstance("SHA-256");
+            boolean found=false;
+            for(var entry:members(registrations)){
+                if(!entry.exists())continue;
+                if(!entry.isFile())return null;
+                byte[] bytes=java.nio.file.Files.readAllBytes(entry.toPath());
+                try{
+                    var decoded=openRecord(bytes,3);
+                    new ChatGptOAuth(decoded,new JSONObject()).labels();
+                    return null;
+                }catch(Problem|javax.crypto.BadPaddingException|org.json.JSONException|
+                        java.security.UnrecoverableKeyException|android.security.keystore.KeyPermanentlyInvalidatedException damaged){
+                    found=true;
+                    digest.update(entry.getName().getBytes(UTF_8));
+                    digest.update(MessageDigest.getInstance("SHA-256").digest(bytes));
+                }
+            }
+            return found?digest.digest():null;
+        }catch(Exception unavailable){return null;}
+    }
+    boolean registrationIndexUnreadable(){
+        synchronized(STORE){
+            damagedIndex=damagedIndexSnapshot();
+            return damagedIndex!=null;
+        }
+    }
+    boolean clearUnreadableRegistrations(){
+        synchronized(STORE){
+            byte[] reviewed=damagedIndex;
+            damagedIndex=null;
+            if(reviewed==null)return false;
+            byte[] current=damagedIndexSnapshot();
+            return current!=null&&MessageDigest.isEqual(reviewed,current)&&removeAll(registrations);
+        }
+    }
+    private boolean clearSession(){
+        ++generation;
+        // A process restart must not cause AtomicFile.openRead() to revive a stale .bak.
+        clearFailed=true;
+        flags=5;
+        try{pendingClear.createNewFile();}
+        catch(IOException|SecurityException failed){
+            // If the no-backup directory is temporarily unwritable, retain the block elsewhere.
+            cleanupStore().edit().putBoolean("pending",true).commit();
+        }
+        SessionLock.forget();
+        sessionLock=null;
+        memoryRecord=null;
+        masked=null;
+        if(!removeAll(file))return false;
+        try{if(pendingClear.exists()&&!pendingClear.delete())return false;}
+        catch(SecurityException denied){return false;}
+        if(cleanupStore().getBoolean("pending",false)&&!cleanupStore().edit().remove("pending").commit())return false;
+        clearFailed=false;
+        flags=0;
+        return true;
     }
 
-    void deleteAccount() {
-        JSONObject old;
+    private static final class Revocation {
+        final String client;
+        String token;
+        Revocation(JSONObject account)throws Problem{
+            client=required(account,"client");
+            if(!ChatGptOAuth.issued(client))throw new Problem(INVALID);
+            token=required(account,"refresh");
+        }
+        void rotate(JSONObject response)throws Problem{
+            if(response.has("client_id")&&!client.equals(required(response,"client_id")))return;
+            token=required(response,"refresh_token");
+        }
+    }
+
+    boolean deleteAccount() {
+        Revocation pending=null;
+        long epoch;
+        boolean cleared;
         synchronized (STORE) {
             cancel();
-            ++generation;
             cancelUnlock();
             // A direct build may replace a personal one. Local removal must not
             // open the saved session or send its refresh token for revocation.
-            if(!BuildConfig.CHATGPT_PLAN||locked()){
-                file.delete();
-                SessionLock.forget();
-                sessionLock=null;
-                memoryRecord=null;
-                flags=0;
-                masked=null;
-                return;
-            }
-            try {
-                old = read();
-                if(sessionLock!=null){
-                    sessionLock=null;
-                    SessionLock.forget();
+            if(!BuildConfig.CHATGPT_PLAN||locked())return clearSession();
+            epoch=generation;
+            try{
+                var old=read();
+                if(old.has("refresh")){
+                    pending=new Revocation(old);
+                    revoking.put(epoch,pending);
                 }
-                memoryRecord = null;
-                write(registration(old, true));
-            } catch (Exception e) {
-                memoryRecord = null;
-                file.delete();
-                flags = 0;
-                masked = null;
-                warn();
-                return;
-            }
+                try{if(old.has("host"))saveIndex(index(old));}
+                catch(Exception unavailable){MAIN.post(()->Toast.makeText(app,STORAGE,Toast.LENGTH_LONG).show());}
+            }catch(Exception unavailable){warn();}
+            finally{cleared=clearSession();}
         }
-        if (old.has("refresh")) new Thread(() -> {
-            for (int i = 0; i < 2; i++) {
-                if (i != 0) SystemClock.sleep(1250);
-                try {
-                    Response r = request(REVOKE, form("client_id", old.getString("client"),
-                        "token", old.getString("refresh"), "token_type_hint", "refresh_token"));
-                    if (r.status == 200) return;
-                    if (r.status < 500) break;
-                } catch (Exception ignored) {}
-            }
-            warn();
-        }, "ChatGPT-revoke").start();
+        if(pending!=null)new Thread(()->revoke(epoch),"ChatGPT-revoke").start();
+        return cleared;
+    }
+
+    private void revoke(long epoch){
+        Revocation job;
+        // Wait for any in-flight refresh off the main thread. Only the renewable token
+        // and its issued client ID survive local sign-out, solely to revoke this grant.
+        synchronized(REFRESH){
+            synchronized(STORE){job=revoking.remove(epoch);}
+        }
+        if(job!=null&&!revokeSession(job))warn();
+    }
+    private static boolean revokeSession(Revocation job){
+        for(int i=0;i<2;i++){
+            if(i!=0)SystemClock.sleep(1250);
+            try{
+                Response r=request(REVOKE,form("client_id",job.client,
+                    "token",job.token,"token_type_hint","refresh_token"));
+                if(r.status==200)return true;
+                if(r.status<500)break;
+            }catch(Exception ignored){}
+        }
+        return false;
     }
 
     private void warn() {
@@ -626,13 +797,16 @@ final class ChatGptAuth {
         String[] headers = new String(raw.toByteArray(), US_ASCII).split("\r\n");
         if (headers.length < 2) return null;
         String[] line = headers[0].split(" ");
-        if (line.length != 3 || !line[0].equals("GET") ||
+        if (line.length != 3 || !line[0].equals("GET") || !line[1].startsWith(CALLBACK+"?") ||
             !(line[2].equals("HTTP/1.1") || line[2].equals("HTTP/1.0"))) return null;
         boolean matched = false;
         for (int i = 1; i < headers.length; i++) {
             int colon = headers[i].indexOf(':');
             if (colon < 1) return null;
-            if ("host".equalsIgnoreCase(headers[i].substring(0, colon).trim())) {
+            String key=headers[i].substring(0,colon);
+            if(!key.equals(key.trim())||key.equalsIgnoreCase("Transfer-Encoding")||
+                    key.equalsIgnoreCase("Content-Length")&&!"0".equals(headers[i].substring(colon+1).trim()))return null;
+            if ("host".equalsIgnoreCase(key)) {
                 if (matched || !host.equals(headers[i].substring(colon + 1).trim())) return null;
                 matched = true;
             }
@@ -648,6 +822,8 @@ final class ChatGptAuth {
             if (values.put(key, URLDecoder.decode(item.substring(eq + 1), "UTF-8")) != null) return null;
         }
         if (!same(state, values.get("state")) || !ISSUER.equals(values.getOrDefault("iss", ISSUER))) return null;
+        if(values.containsKey("code")==values.containsKey("error")||
+                values.getOrDefault("code",values.get("error")).isBlank())return null;
         return values;
     }
 
@@ -717,9 +893,10 @@ final class ChatGptAuth {
     private static JSONObject verify(String jwt, String client, String nonce, Attempt attempt) throws Exception {
         String[] parts = jwt.split("\\.", -1);
         if (parts.length != 3) throw new Problem(INVALID);
-        JSONObject header = new JSONObject(new String(decode(parts[0]), UTF_8));
+        JSONObject header = new JSONObject(UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(decode(parts[0]))).toString());
         if (!"RS256".equals(header.optString("alg")) || header.has("crit") || header.has("b64") ||
-            header.has("jku") || header.has("x5u")) throw new Problem(INVALID);
+            header.has("jku") || header.has("x5u") || header.has("jwk") || !ChatGptOAuth.issued(client))
+            throw new Problem(INVALID);
         String kid = required(header, "kid");
         Response fetched = request(JWKS, null, attempt);
         if (fetched.status != 200) throw new Problem("无法获取 OpenAI 签名公钥，请稍后重试");
@@ -730,6 +907,12 @@ final class ChatGptAuth {
             if (!kid.equals(candidate.optString("kid")) || !"RSA".equals(candidate.optString("kty"))
                 || !"sig".equals(candidate.optString("use", "sig"))
                 || !"RS256".equals(candidate.optString("alg", "RS256"))) continue;
+            if(candidate.has("key_ops")){
+                JSONArray operations=candidate.getJSONArray("key_ops");
+                boolean verifies=false;
+                for(int j=0;j<operations.length();j++)verifies|="verify".equals(operations.opt(j));
+                if(!verifies)continue;
+            }
             if (key != null) throw new Problem(INVALID);
             key = candidate;
         }
@@ -741,18 +924,25 @@ final class ChatGptAuth {
         signature.initVerify(KeyFactory.getInstance("RSA").generatePublic(new RSAPublicKeySpec(n, e)));
         signature.update((parts[0] + "." + parts[1]).getBytes(US_ASCII));
         if (!signature.verify(decode(parts[2]))) throw new Problem(INVALID);
-        JSONObject claims = new JSONObject(new String(decode(parts[1]), UTF_8));
+        JSONObject claims = new JSONObject(UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(decode(parts[1]))).toString());
         JSONArray audiences = claims.optJSONArray("aud");
         boolean intended = client.equals(claims.opt("aud"));
         if (audiences != null) {
-            for (int i = 0; i < audiences.length(); i++) intended |= client.equals(audiences.opt(i));
+            for (int i = 0; i < audiences.length(); i++) {
+                if(!(audiences.opt(i) instanceof String))throw new Problem(INVALID);
+                intended |= client.equals(audiences.opt(i));
+            }
             if (audiences.length() > 1 && !claims.has("azp")) throw new Problem(INVALID);
         }
         long time = now();
-        if (!intended || (claims.has("azp") && !client.equals(claims.opt("azp")))
+        if (!(claims.opt("exp") instanceof Number)||!(claims.opt("iat") instanceof Number)
+            || claims.has("nbf")&&!(claims.opt("nbf") instanceof Number)
+            || !intended || (claims.has("azp") && !client.equals(claims.opt("azp")))
             || !ISSUER.equals(claims.opt("iss")) || claims.getLong("exp") <= time
+            || claims.getLong("iat")>=claims.getLong("exp")
             || claims.getLong("iat") > time + 120 || claims.optLong("nbf", 0) > time + 120
             || !same(nonce, required(claims, "nonce"))) throw new Problem(INVALID);
+        required(claims,"sub");
         return claims;
     }
 
@@ -770,32 +960,53 @@ final class ChatGptAuth {
         return generator.generateKey();
     }
 
-    // One authenticated record per installation. No plaintext token files or recoverable backups.
+    // The active session alone carries tokens. Its optional per-use lock never protects another account.
     private JSONObject read() throws Problem {
+        if(clearing())throw new Problem(STORAGE);
+        if(memoryRecord!=null){
+            try{return new JSONObject(memoryRecord);}
+            catch(Exception ignored){throw new Problem(STORAGE);}
+        }
+        return readProtected(file,1);
+    }
+    private static JSONObject readProtected(AtomicFile file,int version)throws Problem{
         try {
-            if (memoryRecord != null) return new JSONObject(memoryRecord);
+            if(version==3){
+                // Inspect the index without letting a broken .bak replace a valid primary.
+                boolean found=false;
+                for(var entry:members(file)){
+                    if(!entry.exists())continue;
+                    found=true;
+                    try{return openRecord(java.nio.file.Files.readAllBytes(entry.toPath()),version);}
+                    catch(Exception unreadable){ /* Preserve everything for an explicit recovery. */ }
+                }
+                if(found)throw new Problem(STORAGE);
+                return new JSONObject();
+            }
             if (!file.getBaseFile().exists() && !new File(file.getBaseFile().getPath()+".bak").exists())
                 return new JSONObject();
-            byte[] record = file.readFully();
-            if (record.length < 30 || record[0] != 1) throw new Problem(STORAGE);
-            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.DECRYPT_MODE, key(false), new GCMParameterSpec(128, record, 2, 12));
-            cipher.updateAAD(record, 0, 2);
-            byte[] clear = cipher.doFinal(record, 14, record.length - 14);
-            try { return new JSONObject(new String(clear, UTF_8)); }
-            finally { Arrays.fill(clear, (byte)0); }
+            return openRecord(file.readFully(),version);
         } catch (Exception ignored) { throw new Problem(STORAGE); }
+    }
+    private static JSONObject openRecord(byte[] record,int version)throws Exception{
+        if(record.length<30||record[0]!=version)throw new Problem(STORAGE);
+        Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.DECRYPT_MODE,key(false),new GCMParameterSpec(128,record,2,12));
+        cipher.updateAAD(record,0,2);
+        byte[] clear=cipher.doFinal(record,14,record.length-14);
+        try{return new JSONObject(new String(clear,UTF_8));}
+        finally{Arrays.fill(clear,(byte)0);}
     }
 
     private void write(JSONObject data) throws Problem {
-        FileOutputStream out = null;
+        if(clearing())throw new Problem(STORAGE);
         try {
             int bits = data.has("access") ? (granted(data) ? 3 : 1) : 0;
             if(sessionLock!=null&&bits==0){
                 SessionLock.forget();
                 sessionLock=null;
                 memoryRecord=null;
-                file.delete();
+                if(!removeAll(file))throw new Problem(STORAGE);
                 flags=0;
                 masked=null;
             }
@@ -806,8 +1017,18 @@ final class ChatGptAuth {
                 return;
             }
             byte[] header = sessionLock==null?new byte[]{1,(byte)bits}:sessionLock.header(bits);
+            seal(file,data,header,sessionLock==null?key(true):sessionLock.key());
+            if(sessionLock!=null)memoryRecord=data.toString();
+            masked = bits == 0 ? null : mask(data);
+            flags = bits;
+        }catch(Exception ignored){throw new Problem(STORAGE);}
+    }
+
+    private static void seal(AtomicFile file,JSONObject data,byte[] header,SecretKey key)throws Problem{
+        FileOutputStream out = null;
+        try{
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.ENCRYPT_MODE, sessionLock==null?key(true):sessionLock.key());
+            cipher.init(Cipher.ENCRYPT_MODE, key);
             byte[] iv = cipher.getIV();
             if (iv.length != 12) throw new Problem(STORAGE);
             cipher.updateAAD(header);
@@ -820,10 +1041,6 @@ final class ChatGptAuth {
             out.write(iv);
             out.write(encrypted);
             file.finishWrite(out);
-            out = null;
-            if(sessionLock!=null)memoryRecord=data.toString();
-            masked = bits == 0 ? null : mask(data);
-            flags = bits;
         } catch (Exception ignored) {
             if (out != null) file.failWrite(out);
             throw new Problem(STORAGE);

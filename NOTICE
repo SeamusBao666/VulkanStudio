@@ -1,10 +1,24 @@
+# VicoFun
+
+Copyright (c) 2026 Seamus Bao
+
+The original VicoFun code and documentation that Seamus Bao has the right
+to license are licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE).
+SPDX-License-Identifier: Apache-2.0
+
+This grant does not cover employer-owned work, third-party code, SDKs,
+libraries, tools, sample assets, trademarks or material of uncertain ownership.
+Those rights remain with their respective holders. Users retain their own
+rights in their projects. Service access is governed by each provider's terms.
+
 # Third-party notices
 
-VicoFun's own code is covered by [LICENSE](LICENSE). This project also uses or redistributes third-party components under their own terms. The exact notices are kept in [licenses/](licenses); this file is a convenient index, not a replacement for those notices.
+Third-party components retain their own terms. See [licenses/](licenses), individual source headers and the notices supplied with each component. This index does not replace those notices.
 
 | Component | Usage | License / notice |
 | --- | --- | --- |
-| Android NDK 27.2.12479018 | Host headers, shared-runtime inputs, CMake and shaderc build | [licenses/shaderc-ndk.txt](licenses/shaderc-ndk.txt), [licenses/LLVM.txt](licenses/LLVM.txt), [licenses/compiler-rt.txt](licenses/compiler-rt.txt) |
+| Gradle Wrapper 8.13 | Build scripts and wrapper JAR | [Apache 2.0](https://github.com/gradle/gradle/blob/v8.13.0/LICENSE), original script headers and JAR notices |
+| Android NDK 27.2.12479018 | Host headers, shared-runtime inputs, CMake and shaderc build | Both Android-NDK-NOTICE files under assets/licenses in the editor APK, [licenses/shaderc-ndk.txt](licenses/shaderc-ndk.txt), [licenses/LLVM.txt](licenses/LLVM.txt), [licenses/compiler-rt.txt](licenses/compiler-rt.txt) |
 | Termux Android Clang/LLVM/LLD 21.1.8-3 and support libraries | On-device C/C++ compiler runtime | [licenses/NATIVE-COMPONENTS.md](licenses/NATIVE-COMPONENTS.md), [prebuilt/toolchain-debs](prebuilt/toolchain-debs), [prebuilt/sources](prebuilt/sources) |
 | Khronos OpenXR Loader 1.1.65 | OpenXR JNI loader and headers | [licenses/OpenXR.txt](licenses/OpenXR.txt) |
 | TinyGLTF 3.0.1 | GLB / glTF parsing support | [licenses/TinyGLTF.txt](licenses/TinyGLTF.txt) |
@@ -22,6 +36,12 @@ VicoFun's own code is covered by [LICENSE](LICENSE). This project also uses or r
 | libiconv and zstd runtime | On-device process support libraries | [licenses/libiconv-COPYING.LIB.txt](licenses/libiconv-COPYING.LIB.txt), [licenses/zstd-LICENSE.txt](licenses/zstd-LICENSE.txt), with corresponding source archives under [prebuilt/sources](prebuilt/sources) |
 | libffi, libxml2 and zlib | On-device process support libraries | [licenses/libffi.txt](licenses/libffi.txt), [licenses/libxml2.txt](licenses/libxml2.txt), [licenses/zlib.txt](licenses/zlib.txt) |
 | libandroid-glob and ncurses | Archived Termux packages only, excluded by pack.py | Each architecture's original package in [prebuilt/toolchain-debs](prebuilt/toolchain-debs) contains its own `share/doc/<package>/copyright` file. |
+
+The public PICO Spatial Pack loader and native headers in native/Spatial
+are subject to PICO's own terms. See native/spatial-public.json.
+Rights in third-party characters, names, graphics and other sample assets,
+including those referenced by native/OnDevice/mario, are not granted by
+the project license. Check applicable rights before redistributing them.
 
 The APK includes the project license, this index and the component notices in assets/licenses. Paths in this index refer to the [source repository](https://github.com/SeamusBao666/VulkanStudio).
 

@@ -124,10 +124,16 @@ class ResponsesTest {
         catch(ChatGptResponses.Failure e) { check(e.getMessage().contains("思考强度")&&requests.isEmpty()); }
         JSONObject msg=sent.getJSONArray("input").getJSONObject(0);
         check("user".equals(msg.getString("role")) && SECRET.equals(msg.getString("content")) && first.closed);
-        prepare(PART+"data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"model\":\"served-name\",\"output\":["+
+        prepare(PART+"data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"model\":\"codex-example-2026-12-20\",\"output\":["+
             "{\"type\":\"message\",\"phase\":\"commentary\",\"content\":[{\"type\":\"output_text\",\"text\":\"skip\"}]},"+
             "{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"final\"}]}]}}\n\n");
-        check("final".equals(call())&&"served-name".equals(client.modelName()));
+        check("final".equals(call())&&"codex-example-2026-12-20".equals(client.modelName()));
+        prepare(PART+"data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"model\":\"other-model\"}}\n\n");
+        check("model_mismatch".equals(fail().code));
+        prepare(PART+DONE+"data: {\"type\":\"response.failed\"}\n\n");
+        fail();
+        prepare("{\"object\":\"response\",\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"ignored\"}]}]}");
+        fail();
         prepare(PART+"data: [DONE]\n\n");
         check("interrupted".equals(fail().code));
         prepare(PART+"data: {\"type\":\"response.incomplete\"}\n\n");

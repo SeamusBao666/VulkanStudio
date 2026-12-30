@@ -34,7 +34,7 @@ final class CodexPanel {
     private AlertDialog popup;
     private final Assistant assistant;
     private LinearLayout panel,head,dock,entry,activity;
-    private TextView status;
+    private TextView status,planLink;
     private LinearLayout routes;
     private TextView builtinTab,speaker;
     final ReplySpeech speech;
@@ -50,9 +50,10 @@ final class CodexPanel {
     private final java.util.Map<String,Selection> modelsByAccount=new java.util.HashMap<>();
     private final java.util.Map<String,String> titlesByAccount=new java.util.HashMap<>();
     private final java.util.Map<String,String> promptsByAccount=new java.util.HashMap<>();
+    private long displayedSession;
     private String accountId(){
         var vendor=ApiVendor.selected;
-        return vendor==null?"ChatGPT":vendor.name()+vendor.profile();
+        return vendor==null?"ChatGPT/"+auth.sessionRevision():vendor.name()+vendor.profile();
     }
     private boolean configured(){
         return ApiVendor.selected==null?auth.planGranted()&&auth.signedIn():ApiVendor.selected.ready();
@@ -70,6 +71,7 @@ final class CodexPanel {
     }
     private void bind(ApiVendor vendor){
         ApiVendor.selected=vendor;
+        if(vendor==null)displayedSession=auth.sessionRevision();
         history=new AiHistory(a,vendor);
         builtin=vendor==null?new AiMenus.Provider("ChatGPT",observer->new ChatGptProvider(auth,observer),this::gptSettings):
             new AiMenus.Provider(vendor==ApiVendor.OPENAI?"OpenAI API":vendor.title,observer->new ApiProvider(vendor,observer),this::apiSettings);
@@ -77,6 +79,7 @@ final class CodexPanel {
     private void selectProvider(ApiVendor vendor){
         if(vendor==null&&!BuildConfig.CHATGPT_PLAN)return;
         if(a.controls.clicking()||!a.foreground()||busy()||a.operator.active()||AiRequestService.available())return;
+        resetChangedSession();
         if(vendor==ApiVendor.selected){mode(false,previewOnly);return;}
         if(draft!=null){
             popup=new AlertDialog.Builder(a).setTitle(a.getString(R.string.ui_leave_this_preview))
@@ -451,6 +454,18 @@ final class CodexPanel {
             // Keep navigation and model controls available. A project grant must never
             // expose account UI, connection permissions, private prompts or chat history.
             for(View privateView:List.of(access,account,modelPicker,builtinTab,scroll,dock))a.controls.protect(privateView);
+            planLink=ui.action("",MINT,"",v->{
+                if(a.controls.clicking()||!a.foreground()||ApiVendor.selected!=null||!BuildConfig.CHATGPT_PLAN)return;
+                if(configured())manageUsage();
+                else if(!busy()&&!a.operator.active()){
+                    if(auth.locked())verifyLogin();else signIn();
+                }
+            });
+            planLink.setFilterTouchesWhenObscured(true);
+            planLink.setTextSize(13);
+            planLink.setVisibility(View.GONE);
+            a.controls.protect(planLink);
+            panel.addView(planLink,ui.params(ui.match,40));
             panel.addView(head,ui.params(ui.match,42));
             entry=ui.box(true,0);
             a.controls.protect(entry);
@@ -484,6 +499,14 @@ final class CodexPanel {
         boolean working=a.operator.chatting();
         routes.setVisibility((compact&&!accessOpen())||working&&panel.getHeight()<ui.dp(340)?View.GONE:View.VISIBLE);
         head.setVisibility(accessOpen()||external||compact&&(panel.getHeight()<ui.dp(173)||working)?View.GONE:View.VISIBLE);
+        boolean plan=BuildConfig.CHATGPT_PLAN&&ApiVendor.selected==null&&!external&&!accessOpen()&&
+            !signingIn&&send!=null&&!compact&&!(working&&panel.getHeight()<ui.dp(340));
+        planLink.setVisibility(plan?View.VISIBLE:View.GONE);
+        if(plan){
+            planLink.setText(configured()?R.string.plan_active_usage:
+                auth.locked()&&auth.cleanupPending()?R.string.ui_clear_local_login:auth.locked()?R.string.ui_unlock_chatgpt:R.string.plan_continue);
+            planLink.setContentDescription(planLink.getText());
+        }
         if(input==null)return;
         if(external&&send!=null){
             if(input.getParent()!=body){
@@ -538,7 +561,7 @@ final class CodexPanel {
     void imagePicked(int code,Intent data){if(screenshot!=null)screenshot.picked(code,data);}
     void cameraPermission(boolean granted){if(screenshot!=null)screenshot.cameraPermission(granted);}
     void onResume(){
-        if(panel!=null){loginStatus();refreshRequest();panel.post(this::welcome);}
+        if(panel!=null){if(BuildConfig.CHATGPT_PLAN&&ApiVendor.selected==null)controls();loginStatus();refreshRequest();panel.post(this::welcome);}
     }
     void showAccess(boolean mcp){
         if(busy()||assistant.preparing()||a.operator.chatting())return;
@@ -861,17 +884,18 @@ final class CodexPanel {
         String id=history.selected(a.current().key());
         if(feed==null||id.isEmpty()||!history.enabled()||!configured()||ApiVendor.selected==null&&auth.locked())return;
         ChatFeed target=feed;
+        String owner=accountId();
         AiHistory source=history;
         AiRequestService.DISK.execute(()->{
             try{
                 var rows=source.turns(id);
                 main.post(()->{
-                    if(feed!=target||source!=history||!source.enabled()||!id.equals(source.selected(a.current().key())))return;
+                    if(feed!=target||source!=history||!owner.equals(accountId())||!source.enabled()||!id.equals(source.selected(a.current().key())))return;
                     target.history(rows);
                     target.display(external,previewOnly);
                 });
             }catch(Exception ignored){
-                main.post(()->{if(feed==target)message(a.getString(R.string.ui_cannot_read_this_chat_retry_or),RED);});
+                main.post(()->{if(feed==target&&owner.equals(accountId()))message(a.getString(R.string.ui_cannot_read_this_chat_retry_or),RED);});
             }
         });
     }
@@ -968,7 +992,7 @@ final class CodexPanel {
             info=(active.scope().equals(a.current().key())?"":a.getString(R.string.ui_waiting_for_a_reply_for_another))+
                 (included.isEmpty()?a.getString(R.string.ui_no_attachments):a.getString(R.string.ui_attached)+String.join("、",included))+
                 (active.conversation().isEmpty()?a.getString(R.string.ui_history_off):"")+
-                a.getString(R.string.ui_background_request_hint);
+                a.getString(ApiVendor.selected==null?R.string.plan_foreground:R.string.ui_background_request_hint);
         }
         policy.setText(info);
         policy.setVisibility(info.isEmpty()||a.operator.chatting()?View.GONE:View.VISIBLE);
@@ -998,7 +1022,7 @@ final class CodexPanel {
             case STOP -> a.getString(R.string.ui_stop);
             case FOLLOW_UP -> a.getString(R.string.ui_add_request);
             case SHARE -> a.getString(R.string.ui_share_with_ai);
-            case ACCOUNT -> needsProvider()?settingsLabel():lockedKey(ApiVendor.selected)?a.getString(R.string.api_unlock,ApiVendor.selected.title):ApiVendor.selected!=null?a.getString(R.string.ui_set_up)+builtin.name():auth.locked()?a.getString(R.string.ui_unlock_chatgpt):auth.signedIn()?a.getString(R.string.ui_reauthorize):a.getString(R.string.ui_sign_in_to_chatgpt);
+            case ACCOUNT -> needsProvider()?settingsLabel():lockedKey(ApiVendor.selected)?a.getString(R.string.api_unlock,ApiVendor.selected.title):ApiVendor.selected!=null?a.getString(R.string.ui_set_up)+builtin.name():auth.locked()&&auth.cleanupPending()?a.getString(R.string.ui_clear_local_login):auth.locked()?a.getString(R.string.ui_unlock_chatgpt):auth.signedIn()?a.getString(R.string.ui_reauthorize):a.getString(R.string.ui_sign_in_to_chatgpt);
             case SEND -> a.getString(R.string.ui_send);
         };
         send.setEnabled(enabled);send.setAlpha(enabled?1:.4f);
@@ -1051,8 +1075,23 @@ final class CodexPanel {
         outline.setStroke(ui.dp(1),0xff354359);
         return outline;
     }
+    private boolean resetChangedSession(){
+        if(ApiVendor.selected!=null||signingIn||panel==null||displayedSession==auth.sessionRevision())return false;
+        String old="ChatGPT/"+displayedSession;
+        displayedSession=auth.sessionRevision();
+        modelsByAccount.remove(old);
+        titlesByAccount.remove(old);
+        promptsByAccount.remove(old);
+        latestUsage.remove(old);
+        chatCatalog.clear();
+        retry=null;
+        awaitingReply=false;
+        // Do this synchronously even when a history deletion finishes off-screen.
+        resetAccount("",false);
+        return true;
+    }
     private void controls(){
-        if(send==null)return;
+        if(resetChangedSession()||send==null)return;
         boolean busy=busy(),working=a.operator.chatting();
         // The invisible status area is also the flexible space between idle shortcuts and voice.
         boolean active=progressActive();
@@ -1145,6 +1184,66 @@ final class CodexPanel {
                 .setPositiveButton(a.getString(R.string.ui_stop_and_login_button),(d,i)->{a.stopButton();signIn();}).show();
             return;
         }
+        resetChangedSession();
+        if(!canSignIn())return;
+        if(auth.signedIn())disclose(null,true);
+        else disk(()->new Registrations(auth.registrations(),auth.registrationIndexUnreadable()),choices->{
+            if(!canSignIn()||auth.signedIn())return;
+            if(choices.damaged()){
+                accountDialog(new AlertDialog.Builder(a).setTitle(R.string.ui_chatgpt_account)
+                    .setMessage(R.string.plan_reset_notice).setNegativeButton(R.string.ui_cancel,null)
+                    .setPositiveButton(R.string.plan_forget,(d,i)->{
+                        if(canSignIn()&&!auth.signedIn())disk(auth::clearUnreadableRegistrations,ok->
+                            a.hint(a.getString(ok?R.string.plan_forgot:R.string.plan_no_change)));
+                    }));
+            }else if(choices.names().isEmpty())disclose(null,false);
+            else chooseRegistration(choices.names());
+        });
+    }
+
+    private record Registrations(List<String> names,boolean damaged){}
+    private boolean canSignIn(){
+        return BuildConfig.CHATGPT_PLAN&&ApiVendor.selected==null&&!auth.locked()&&!a.controls.clicking()&&
+            panel!=null&&panel.isShown()&&!external&&a.foreground()&&!a.isFinishing()&&!a.isDestroyed()&&
+            !busy()&&!assistant.preparing()&&!assistant.connected()&&!a.deviceActive()&&!a.operator.active()&&!AiRequestService.available();
+    }
+    private void accountDialog(AlertDialog.Builder builder){
+        var dialog=StudioUi.privateDialog(builder);
+        popup=dialog;
+        dialog.show();
+        for(int which:new int[]{AlertDialog.BUTTON_POSITIVE,AlertDialog.BUTTON_NEGATIVE,AlertDialog.BUTTON_NEUTRAL}){
+            var button=dialog.getButton(which);
+            if(button!=null)button.setFilterTouchesWhenObscured(true);
+        }
+        if(dialog.getListView()!=null)dialog.getListView().setFilterTouchesWhenObscured(true);
+    }
+    private void chooseRegistration(List<String> names){
+        var rows=new java.util.ArrayList<>(names);
+        rows.add(a.getString(R.string.plan_new));
+        accountDialog(new AlertDialog.Builder(a).setTitle(R.string.ui_chatgpt_account)
+            .setItems(rows.toArray(new String[0]),(d,i)->{
+                if(canSignIn()&&!auth.signedIn())disclose(i==names.size()?null:names.get(i),false);
+            }).setNegativeButton(R.string.ui_cancel,null));
+    }
+    private void disclose(String name,boolean active){
+        if(!canSignIn()||auth.signedIn()!=active)return;
+        var builder=new AlertDialog.Builder(a).setTitle(name==null?a.getString(R.string.ui_chatgpt_account):name)
+            .setMessage(R.string.plan_disclosure)
+            .setNegativeButton(R.string.ui_cancel,null)
+            .setPositiveButton(R.string.plan_continue,(d,i)->{
+                if(canSignIn()&&auth.signedIn()==active)beginSignIn(name,active);
+            });
+        if(name!=null)builder.setNeutralButton(R.string.plan_forget,(d,i)->{
+            if(!canSignIn()||auth.signedIn())return;
+            accountDialog(new AlertDialog.Builder(a).setTitle(name).setMessage(R.string.plan_forget_notice)
+                .setNegativeButton(R.string.ui_cancel,null).setPositiveButton(R.string.plan_forget,(confirm,j)->{
+                    if(canSignIn()&&!auth.signedIn())disk(()->auth.forgetRegistration(name),ok->
+                        a.hint(a.getString(ok?R.string.plan_forgot:R.string.plan_no_change)));
+                }));
+        });
+        accountDialog(builder);
+    }
+    private void beginSignIn(String name,boolean active){
         chatCatalog.clear();
         selection=Selection.AUTO;
         modelTitle="";
@@ -1155,14 +1254,18 @@ final class CodexPanel {
         phaseStarted=SystemClock.elapsedRealtime();
         progress.setVisibility(View.GONE);
         controls();
-        auth.signIn(a,next->{
+        java.util.function.Consumer<ChatGptAuth.Phase> update=next->{
             if(id!=attempt||panel==null||!signingIn)return;
             phase=next;
             phaseStarted=SystemClock.elapsedRealtime();
             controls();
-        },error->{
+        };
+        java.util.function.Consumer<String> complete=error->{
             if(id!=attempt||panel==null)return;
             // Authorization may finish while the browser still has focus.
+            // Keep a signed-out draft only on an initial grant. Never carry a
+            // previous session's input or selected attachments into another.
+            if(!active&&auth.signedIn())displayedSession=auth.sessionRevision();
             if(error==null)clearAccountAccess();
             signingIn=false;
             main.removeCallbacks(loginTick);
@@ -1175,7 +1278,9 @@ final class CodexPanel {
                 showWelcome=true;
                 welcome();
             }else message(a.getString(R.string.ui_allow_access_to_your_chatgpt_plan),RED);
-        });
+        };
+        if(active)auth.signIn(a,update,complete);
+        else auth.signIn(a,update,complete,name);
     }
 
     private void welcome(){
@@ -1332,6 +1437,7 @@ final class CodexPanel {
 
     private void verifyLogin(){
         if(!BuildConfig.CHATGPT_PLAN||busy()||!a.foreground())return;
+        if(auth.cleanupPending()){accounts();return;}
         if(!readyForRequest(a.getString(R.string.ui_verify_sign_in),this::verifyLogin))return;
         boolean locked=auth.locked();
         auth.authenticate(a,ok->{
@@ -1354,35 +1460,35 @@ final class CodexPanel {
     }
     private void clearPreviousLogin(){
         if(!canClearPreviousLogin())return;
-        popup=new AlertDialog.Builder(a).setTitle(R.string.ui_chatgpt_account)
+        accountDialog(new AlertDialog.Builder(a).setTitle(R.string.ui_chatgpt_account)
             .setMessage(a.getString(R.string.ai_clear_previous_plan)+a.getString(R.string.ui_sign_out_notice))
             .setNegativeButton(R.string.ui_cancel,null)
             .setPositiveButton(R.string.ui_clear_local_login,(d,i)->{
                 if(!canClearPreviousLogin())return;
-                auth.deleteAccount();
+                if(!auth.deleteAccount()){a.hint(a.getString(R.string.plan_remove_failed));return;}
                 // The active history may belong to an API profile. Clear only the old plan store.
                 disk(()->{new AiHistory(a).clear();return true;},ok->a.hint(a.getString(R.string.ui_signed_out)));
-            }).show();
+            }));
     }
     private void accounts(){
         if(a.controls.clicking()||!auth.signedIn())return;
         String state=auth.locked()?a.getString(R.string.ui_locked_clearing_local_data_does_not):
             auth.kept()?a.getString(R.string.ui_stay_signed_in_enabled_authenticate_after):
             a.getString(R.string.ui_stay_signed_in_keeps_encrypted_login);
+        if(!a.foreground()||busy()||a.operator.active()||AiRequestService.available())return;
         var dialog=new AlertDialog.Builder(a).setTitle(auth.locked()?a.getString(R.string.ui_chatgpt_account):auth.label())
             .setMessage(state+a.getString(R.string.ui_sign_out_notice))
             .setPositiveButton(auth.locked()?a.getString(R.string.ui_clear_local_login):a.getString(R.string.ui_sign_out),(d,i)->{
-                auth.deleteAccount();
-                clearAccountAccess();
-                chatCatalog.clear();
-                clearConversations(null);
-                selection=Selection.AUTO;modelTitle="";
-                draft=null;
-                if(send==null)compose(false,false);else controls();
-                message(a.getString(R.string.ui_signed_out),MUTED);
+                if(a.controls.clicking()||!a.foreground()||ApiVendor.selected!=null||busy()||
+                        a.operator.active()||AiRequestService.available())return;
+                boolean removed=auth.deleteAccount();
+                resetChangedSession();
+                if(!removed){a.hint(a.getString(R.string.plan_remove_failed));return;}
+                AiHistory previous=history;
+                disk(()->{previous.clear();return true;},ok->a.hint(a.getString(R.string.ui_signed_out)));
             }).setNegativeButton(a.getString(R.string.ui_back),null);
-        if(!auth.kept()||auth.locked())dialog.setNeutralButton(auth.locked()?a.getString(R.string.ui_unlock):a.getString(R.string.ui_stay_signed_in),(d,i)->verifyLogin());
-        popup=dialog.show();
+        if(!auth.cleanupPending()&&(!auth.kept()||auth.locked()))dialog.setNeutralButton(auth.locked()?a.getString(R.string.ui_unlock):a.getString(R.string.ui_stay_signed_in),(d,i)->verifyLogin());
+        accountDialog(dialog);
     }
 
     private void cancelLogin(){
@@ -1850,7 +1956,15 @@ final class CodexPanel {
         compose(false,false);
     }
 
-    void onPause(){speech.stop();awaitingReply=false;main.removeCallbacks(tick);main.removeCallbacks(loginTick);menus.dismiss();}
+    void onPause(){
+        speech.stop();awaitingReply=false;main.removeCallbacks(tick);main.removeCallbacks(loginTick);menus.dismiss();
+        // Signing in must survive the system browser. Plan inference is foreground only.
+        if(BuildConfig.CHATGPT_PLAN&&ApiVendor.selected==null){
+            if(pending!=null)stopRequest();
+            if(AiRequestService.request()!=null&&!AiRequestService.saving())AiRequestService.cancel();
+            if(a.operator.chatting())a.operator.interrupt(a.getString(R.string.plan_paused));
+        }
+    }
     void close(){
         speech.stop();awaitingReply=false;
         menus.dismiss();
@@ -1870,7 +1984,7 @@ final class CodexPanel {
         access=null;routes=null;builtinTab=speaker=null;
         policy=modePicker=approval=externalTab=exchangeTab=quickCopy=voice=attach=attachmentSummary=skillShare=null;
         historyButton=newButton=null;
-        account=progress=send=cancel=null;
+        planLink=account=progress=send=cancel=null;
         body=head=dock=entry=activity=footer=options=null;
         input=null;
         modelPicker=null;

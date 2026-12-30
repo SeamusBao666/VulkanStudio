@@ -54,11 +54,14 @@ def verify(directory):
             check_digest(stream, expected, path)
 
 
-def verify_apk(archive):
+def verify_apk(archive, *, phone=False):
     entries = archive.namelist()
     actual = [n for n in entries if n.endswith("/" + LIBRARY) or n.startswith("assets/codex-licenses/")]
     allowed = {}
     for abi, name, digest in pins():
+        # Keep the complete set of documentation in either APK.
+        if phone and name == LIBRARY and abi != "arm64-v8a":
+            continue
         prefix = "lib" if name == LIBRARY else "assets/codex-licenses"
         allowed[f"{prefix}/{abi}/{name}"] = digest
     if sorted(actual) != sorted(allowed):

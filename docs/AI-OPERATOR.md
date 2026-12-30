@@ -14,7 +14,7 @@ VicoFun 在同一账号下保持当前对话，第一次升级仅沿用当前工
 
 「工程 → APK」用于[离线导出独立应用](APK-EXPORT.md)。Agent、对话、手机及桌面 MCP、AppFunctions 和分享导入可按各自权限帮助准备工程。密钥选择、签名、新建、覆盖、直接安装及清理选项由用户手动操作。操作接口不提供密钥、签名或安装控件。试跑成功不能证明导出的 APK 已安装或已在目标设备运行。
 
-VicoFun 0.19.0 使用常规包名 `dev.vklab.lab`。覆盖安装前核对包名、签名和版本码，保留原应用与数据。独立包之间可通过 ZIP 分享工程，登录和对话不会跨包迁移。
+VicoFun 0.19.1 的普通直装版（72）和 Play 版（73）使用常规包名 `dev.vklab.lab`。覆盖安装前核对包名、签名和版本码，保留原应用与数据。独立包之间可通过 ZIP 分享工程，登录和对话不会跨包迁移。
 
 `-PcontrolLab` 可另建并排试用包 `dev.vklab.lab.review.dec28`。普通版同样包含内置浏览器、工程自动化、第三方库导入和个人交互式终端。工作区、历史、账号和邀请按安装实例隔离。
 
@@ -46,7 +46,7 @@ VicoFun 0.19.0 使用常规包名 `dev.vklab.lab`。覆盖安装前核对包名�
 
 内置 AI 在手机上执行，访问模型时需要联网，无需电脑。
 
-点「内置 AI ▾」打开提供方菜单。选择「OpenAI」后可用个人 API Key。仅从源码构建的个人非 Play 本地 debug 版还可使用 ChatGPT 套餐，两种接入方式分别管理凭据、历史和计费。也可选择 Claude、Gemini 或 DeepSeek。点输入框上方的齿轮进入当前提供方的设置。在启用套餐登录的版本中，ChatGPT 设置可管理 ChatGPT 账号、用量与额度和记住对话。ChatGPT 未登录时点发送箭头直接打开浏览器登录，原文保留。登录后需再次点发送。已锁定的账号先通过系统验证。
+点「内置 AI ▾」打开提供方菜单。选择「OpenAI」后可用个人 API Key。仅从源码构建的个人非 Play 本地 debug 版还可使用 ChatGPT 套餐，两种接入方式分别管理凭据、历史和计费。也可选择 Claude、Gemini 或 DeepSeek。点输入框上方的齿轮进入当前提供方的设置。在启用套餐登录的版本中，ChatGPT 设置可管理 ChatGPT 账号、用量与额度和记住对话。未登录时点发送箭头，按提示选择注册记录并查看用量和数据说明。点「使用 ChatGPT 继续」后在系统浏览器登录。登录不会发送草稿，确认内容后再点发送。已锁定的账号先通过系统验证。
 
 历史和新对话位于模型选择和设置之间。输入框左下角可添加附件，右侧是麦克风和发送键。登录时左侧会显示准备登录、等待浏览器授权、连接 ChatGPT 和验证身份等状态及耗时。切回应用后可以点红色停止键取消本次登录，关闭回调连接，保留输入。浏览器页面由系统管理。重新点发送可发起新的授权。
 
@@ -73,7 +73,7 @@ ADK、Koog（已弃用）和普通对话支持 OpenAI API、Claude、Gemini 和 
 
 1. 未配置密钥时可先从预设中选模型。配置后打开模型列表会查询当前账号的目录，也可手动点「刷新」。选定模型后，若接口提供可用档位，还可以选择思考强度。未选择强度时由服务决定。
 2. 在对应供应商的设置中点「官方 API Key 获取入口」。只有手动点击会启动系统浏览器，目标是[DeepSeek](https://platform.deepseek.com/api_keys)、[OpenAI](https://platform.openai.com/api-keys)、[Claude](https://platform.claude.com/settings/keys) 或 [Gemini](https://aistudio.google.com/apikey)。不要把密钥写进工程、普通对话或分享邀请。回到设置输入个人 API Key，点完成。用量在提供方设置中查看，返回的 token 统计无法代替服务方的实际账单。
-3. Agent 使用当前审批模式和授权。对话由本人应用。切到后台后工具在动作边界暂停，返回后核对状态再继续。切换服务不会带入另一家的问答、预览或附件。
+3. Agent 使用当前审批模式和授权。对话由本人应用。使用 API Key 时，切到后台后工具在动作边界暂停，返回后核对状态再继续。切换服务不会带入另一家的问答、预览或附件。
 4. 默认仅在当前进程使用密钥。「仅在本机的 VicoFun 中保存 API Key」按供应商单独选择。启用需要设备安全锁屏和 Android 系统验证，密文位于当前安装实例的 noBackup 私有目录。进程重启后选择相应供应商，在设置或发送按钮解锁，首次使用核对消息再发送。取消验证不发送。关闭后点完成清除留存，本进程仍可使用。点移除清除本进程和留存，分别管理原有加密历史。重装、清数据或安全锁失效后可能需重新配置。AI 没有密钥、开关、授权或解锁动作。
 5. 这是个人设备直接访问官方 API 的模式。不要把共享密钥打包进分发版。图形程序和 VicoFun 共享应用权限，请只执行可信代码。密钥输入框禁止自动保存、内容捕获和窗口截图，仍需使用可信输入法和设备。OpenAI 建议将密钥放在后端，手机直连仍有暴露风险。请使用个人专用的受限密钥，避免在不可信设备上使用。参阅 [OpenAI 的密钥安全建议](https://help.openai.com/en/articles/5112595-best-practices-for-api-key-safety)和 [Google 的密钥使用说明](https://ai.google.dev/gemini-api/docs/api-key)。
 
@@ -176,7 +176,7 @@ ADK、Koog（已弃用）和普通对话支持 OpenAI API、Claude、Gemini 和 
 - 内置 Agent、MCP 和 AppFunctions 不设任务上限。升级后忽略旧设置。任务可由用户停止或撤权，在线调用可能持续产生费用。
 - 只能由本人变更审批、登录、连接和授权，手动运行信任设置和明确的「信任并运行」确认也由本人处理。自动审批不会改变这些边界。
 - 为兼容既有客户端，状态与操作结果沿用 `taskBudget` 作为只读统计字段。`stepsUsed` 和 `runsUsed` 记录已用步数和运行次数，内置请求另有 `charsUsed` 和 `imagesUsed`。详见[用量与执行边界](AI-LIMITS.md)。
-- 退到后台时 Agent 暂停操作，回前台后重新检查。外部连接可保持配对，暂停数据访问并撤回执行授权。进程退出可能丢失尚未写入的进度。
+- 退到后台时，使用 API Key 的 Agent 暂停操作，回前台后重新检查。使用 ChatGPT 套餐的 Agent 和对话请求会停止。外部连接可保持配对，暂停数据访问并撤回执行授权。进程退出可能丢失尚未写入的进度。
 - 手动切换或重新载入工程时，即使名称相同，旧工程的待执行指令也会失效。内置任务在等待模型时可以继续，VicoFun 会丢弃旧回复中的动作，提示模型先用 `state` 核对新工程。无法安全中断的操作或仍占用设备的任务可能结束，需要重新发送。
 - 「记住对话」会在手机加密保存需求、补充、答复、用量和差异预览。Agent 先取最近一页，必要时 `recall`。Chat 根据剩余容量选取较新的记录。图片和工具原始结果不作为历史自动发送。点「新对话」解除当前历史关联。
 - 内置助手可以发起同名覆盖、恢复上一个工程、存档删除和目录树删除，手动审批时先确认。可指定工程格式导出、分享、替换某个资源、试听音频、查看工程图片和 OpenXR 能力。交给系统选择器后任务结束，选择文件或接收方仍由用户完成。
@@ -259,7 +259,7 @@ args = ["-B", "C:/path/to/VicoFun-MCP.pyz", "--adb-pair", "--adb-package", "dev.
 | read_only | 可继续读取。需要编辑或运行时请用户在手机上允许执行。 |
 | ready | 用户已允许执行。若 `projectChanged=true`，先用 `state` 核对新的工作区，旧操作已失效。否则核实上次操作的结果后继续。 |
 
-后台工程访问会被拒绝，并带有 STUDIO_BACKGROUND 提示。状态通过调用工具获取，手机不会向未请求的模型主动发送消息。内置 Agent 返回后的下一次模型请求会附上 lifecycle.state = resumed。AppFunctions 离开前台即失去原授权。
+后台工程访问会被拒绝，并带有 STUDIO_BACKGROUND 提示。状态通过调用工具获取，手机不会向未请求的模型主动发送消息。使用 API Key 的内置 Agent 恢复后，下一次模型请求会附上 lifecycle.state = resumed。AppFunctions 离开前台即失去原授权。
 
 ### 协议与权限
 
@@ -435,11 +435,17 @@ offset 是从零开始的 Long，rebuild（0 或 1）、value 和 tap 的全部�
 
 ### 本机 ChatGPT 接入范围
 
-仅适用于个人本地非 Play debug 构建。发布版和 Play 构建均关闭套餐登录。普通直装版无需套餐即可选择 Codex。
+仅限符合条件的[个人本地非 Play debug 构建](BUILD-THREE-DRIVERS.md)（`-PlocalCodex`）。普通直装版通过兼容的 OpenAI API 或 DeepSeek 连接使用 Codex。普通版、Lite、release 和 Play 均关闭套餐登录。
+
+1. **登录前**，在「内置 AI → OpenAI」选择 ChatGPT。VicoFun 免费，符合条件的请求会使用你的 ChatGPT 套餐额度或点数。阅读提示后由本人点「使用 ChatGPT 继续」。OpenAI 会收到安装标识和申请的权限。请在系统浏览器核对账号、工作区和授权范围。登录和允许使用套餐是两项权限，身份验证通过但未授权套餐时，不能推理，也不会转用 API Key。
+2. **发送前**，核对模型、历史、附件与审批。发送后 OpenAI 会处理消息、选定上下文和已授权的工具结果。登录本身不会导入 ChatGPT 的历史。仅发送有权分享的材料。AI、MCP、AppFunctions 和工程代码均没有代替本人登录、同意授权或切换计费方式的操作入口。
+3. **使用中**，可从「使用 ChatGPT 套餐 · 管理用量」查看[用量和限额](https://chatgpt.com/settings/usage)。请保持 VicoFun 在前台。进入后台会停止套餐模型查询、对话请求和 Agent 任务。返回后不会自动重发，已发出的数据和既有用量无法撤回。系统浏览器登录可在切出时继续。
+4. **退出与切换**，先停止任务，在齿轮菜单打开「ChatGPT 账号」核对当前标签，再退出。退出会清除本机会话和本地对话，保留工程和注册记录。能读取续期凭据时，应用会尝试撤销该会话。锁定时清除本机登录、改装不支持套餐的版本后清除本机登录，或远端撤销未确认时，请在 ChatGPT 设置中断开 VicoFun。本机清除失败时，先重试清除再登录。
+5. **再次登录**，选择保留的账号标签，或点「添加其他账号或工作区」。即使邮箱相同，各注册记录仍分开。退出后可以选中记录，点「忘记」并确认。注册记录损坏时，按提示确认是否忘记不可读取的记录。忘记只移除本机记录，不会撤销远端访问。详见 [OpenAI 账号与会话说明](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions)。
 
 按 [OpenAI 本地应用授权](https://developers.openai.com/siwc/token-sharing-open-source)、[模型及推理](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)和[预览限制](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)，继续由 VicoFun 校验 `chatgpt.tokens.use.direct`，读取当前账号的模型目录，只向 `/v1/responses` 提交 `store=false`、`stream=true` 和完整的 `input` 数组。使用账户提供的模型与思考强度。目录明确声明不支持工具的模型会被拒绝，缺少能力信息时最终以服务响应为准。付费或远程托管分发的适用性需另行确认。
 
-[Koog 的 LLMClient](https://docs.koog.ai/llm-providers/) 接收模型信息和消息，不能取得登录凭据、连接地址或授权。从 `StudioActionSchema` 生成的函数及原始 schema 放入 `studio` 命名空间。禁用托管 MCP、跨请求服务端会话和自动重发。只有成功收到 `response.completed` 才能按 `call_id` 交给当前 Agent 调用工具。密文续轮数据仅在该任务内回传，不写入对话、日志或回执。工具执行仍受前台、授权、版本和停止检查约束。
+[Koog 的 LLMClient](https://docs.koog.ai/llm-providers/) 接收模型信息和消息，不能取得登录凭据、连接地址或授权。从 `StudioActionSchema` 生成的函数及原始 schema 在 ADK、Koog 的套餐请求中放入 `studio` 命名空间。Codex 由宿主转为 `functions` 分组，详见[协议校验](CODEX-RESPONSES.md)。禁用托管 MCP、跨请求服务端会话和自动重发。只有成功收到 `response.completed` 才能按 `call_id` 交给当前 Agent 调用工具。密文续轮数据仅在该任务内回传，不写入对话、日志或回执。工具执行仍受前台、授权、版本和停止检查约束。
 
 ## 验证
 
@@ -450,8 +456,8 @@ offset 是从零开始的 Long，rebuild（0 或 1）、value 和 tap 的全部�
 ```powershell
 if ((adb -s emulator-5566 emu avd name | Select-Object -First 1).Trim() -ne 'VulkanStudio_API36') { throw 'Unexpected emulator' }
 adb -s emulator-5566 shell am instrument -w -e exercise operator dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
-adb -s emulator-5566 shell am instrument -w -e exercise chat dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
-adb -s emulator-5566 shell am instrument -w -e exercise preview dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
+adb -s emulator-5566 shell am instrument -w -e exercise providers dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
+adb -s emulator-5566 shell am instrument -w -e exercise login-stop dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
 adb -s emulator-5566 shell am instrument -w -e exercise editor dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
 python -X utf8 -B tools/test_operator_device.py
 # 实际空闲 190 秒，复用同一连接开始下一轮，模拟客户端异常退出
@@ -459,10 +465,7 @@ python -X utf8 -B tools/test_operator_device.py --idle
 # 用 Codex app-server 的原生客户端直连这个无账号 AVD 的一次性 ADB 邀请。也支持专用 StudioMcp36。
 # 使用临时目录、临时 Codex 配置及短期 ADB 转发，验证工具发现、授权边界、OpenXR、状态和断开，不启动模型回合。
 python -X utf8 -B tools/test_operator_device.py --codex
-# 四家 API 提供方的离线契约和 Android 端到端合成测试，不需密钥
-adb -s emulator-5566 shell am instrument -w -e exercise providers dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
-# 在签出状态拦截浏览器跳转，核对监听关闭、草稿保留和再次取消。不会完成授权或调用真实模型。
-adb -s emulator-5566 shell am instrument -w -e exercise login-stop dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
+# Android 16 的系统调用方授权需要单独核验。
 adb -s emulator-5566 shell am instrument -w -e exercise functions dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
 # 平台函数映射、受保护输入、存档筛选及人工导入版次和确认。
 adb -s emulator-5566 shell am instrument -w -e exercise boundaries dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
@@ -492,7 +495,7 @@ python -X utf8 -B tools/test_wifi_device.py --phone
 adb -s emulator-5566 shell am instrument -w -e exercise speech dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
 ```
 
-第一项以预设模型回复验证编译修复、输入输出、提问、连续触摸、暂停恢复、上下文、存档确认、标签、资源替换和导出。第二项使用合成登录和内存 HTTPS，通过正式界面发出任务，验证模式和提供方菜单、两种审批、发送与停止切换、流式回复、并行编辑、中途追加、文字回答、新对话、历史和取消。第三项验证对话模式的手动应用、后台传输和恢复。第四项比对保存基准、草稿重开和横竖屏切换。后续分别验证本机协议、平台 AppFunctionManager 和 Wi-Fi 直连。模拟器只允许向宿主主动连接，测试 APK 用两端 TCP 转发原始 TLS 字节，主机只替换套接字路由。Wi-Fi 测试中 ADB 仅安装和控制专用模拟器，不传配对数据或工程请求。局域网另一部手机的测试由电脑上的 SDK 模拟客户端。ADB 自动配对和旧版回环测试单独使用端口转发。线上模型、真实语音服务和头显体验需要分别验证。
+第一项以预设模型回复验证编译修复、输入输出、提问、连续触摸、暂停恢复、上下文、存档确认、标签、资源替换和导出。第二项使用内存 HTTPS，核对四家 API 的连接、工具、图片、取消和前台恢复。第三项在普通直装版核对提供方选择和套餐入口禁用。请按[专用套餐测试包](DRIVER-DEVICE-TESTS.md#隔离服务和模型连接)的独立包名和测试入口另测 `login-stop`，拦截浏览器跳转，核对披露、等待授权、手动取消和草稿保留。第四项比对保存基准、草稿重开和横竖屏切换。后续分别验证本机协议、平台 AppFunctionManager 和 Wi-Fi 直连。模拟器只允许向宿主主动连接，测试 APK 用两端 TCP 转发原始 TLS 字节，主机只替换套接字路由。Wi-Fi 测试中 ADB 仅安装和控制专用模拟器，不传配对数据或工程请求。局域网另一部手机的测试由电脑上的 SDK 模拟客户端。ADB 自动配对和旧版回环测试单独使用端口转发。线上模型、真实语音服务和头显体验需要分别验证。
 
 ### 0.12.0 至 0.16.3 原位升级测试
 

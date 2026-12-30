@@ -25,7 +25,6 @@ final class CodexLicenses {
     private record Hit(CodexNotices.Document document,int offset,int length){}
 
     static void show(StudioActivity a){
-        if(!BuildConfig.CODEX_ISOLATED)return;
         var ui=a.deviceUi();
         var box=ui.box(true,PANEL);
         ui.pad(box,16,12,16,0);

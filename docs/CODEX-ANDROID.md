@@ -1,6 +1,6 @@
 # Android 版 Codex 的源码与构建输入
 
-VicoFun 0.19.0（versionCode 70）普通直装包默认包含双 ABI 隔离服务。按[完整构建说明](BUILD-THREE-DRIVERS.md)生成和验证 JNI 库与许可材料，再按[设备回归](DRIVER-DEVICE-TESTS.md)使用独立测试包。Lite 和 Play 构建不含原生 Codex。下文记录早期独立探针的输入和操作方式。
+VicoFun 0.19.1（versionCode 72）普通直装包默认包含双 ABI 隔离服务。按[完整构建说明](BUILD-THREE-DRIVERS.md)生成和验证 JNI 库与许可材料，再按[设备回归](DRIVER-DEVICE-TESTS.md)使用独立测试包。Lite 和 Play 构建不含原生 Codex。下文记录早期独立探针的输入和操作方式。
 
 下表列出 JNI 库与早期独立 PIE 探针共用的上游输入。探针只用于追溯源码与 ELF 检查，不安装、不启动，也不进入 APK。三种驱动的可用范围见[内置 Agent 驱动](AGENT-DRIVERS.md)。
 

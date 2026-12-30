@@ -10,7 +10,7 @@
 | `-PplayPreview` | app/build/play/outputs | 本地 Play 预览。隐私正文可离线阅读，举报发送按钮禁用 |
 | `-PplayStore` | app/build/store/outputs | 正式配置。必须有公开邮箱和 HTTPS 根地址 |
 
-Play 的两种构建共用 `dev.vklab.lab`，版本码为 71。保留 arm64-v8a 和 x86_64，关闭语言拆分，在基础模块保留两种界面语言。Play 包提供 33 个示例，不包含横版示例及其资源，不修改用户自己的工作区和存档。
+Play 的两种构建共用 `dev.vklab.lab`，正式版版本名为 `0.19.1`，预览版为 `0.19.1-play-preview`，版本码均为 73。普通直装版版本码为 72。`-PphoneArm64`、`-PlocalCodex` 和 `-PdriverTest` 均不用于 Play。保留 arm64-v8a 和 x86_64，关闭语言拆分，在基础模块保留两种界面语言。Play 包提供 33 个示例，不包含横版示例及其资源，不修改用户自己的工作区和存档。
 
 ## 本地验证
 

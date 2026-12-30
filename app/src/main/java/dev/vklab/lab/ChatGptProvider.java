@@ -15,7 +15,7 @@ final class ChatGptProvider implements AgentProvider {
     ChatGptProvider(ChatGptAuth auth,Observer observer){
         this.auth=auth;this.observer=observer;
         session=auth.planSession();
-        connection=new ChatGptResponses(observer);
+        connection=new ChatGptResponses(observer,this::sessionActive);
     }
     private Failure translate(ChatGptResponses.Failure e){
         Reason reason=Reason.OTHER;
@@ -29,7 +29,11 @@ final class ChatGptProvider implements AgentProvider {
         return new Failure(message,reason);
     }
     @Override public List<Model> models(boolean image)throws Exception{
-        try{return connection.models(auth.accessToken(),image);}
+        try{
+            var models=connection.models(authorize(),image);
+            checkSession();
+            return models;
+        }
         catch(ChatGptResponses.Failure e){throw translate(e);}
     }
     @Override public String complete(Request request)throws Exception{
@@ -87,9 +91,6 @@ final class ChatGptProvider implements AgentProvider {
             checkSession();
             connection.streamCodex(token,pinned,request.body(),request.image(),new ChatGptResponses.CodexStream(){
                 public String version(){return BuildConfig.VERSION_NAME;}
-                public void check()throws ChatGptResponses.Failure{
-                    if(!sessionActive())throw new ChatGptResponses.Failure("登录或用量授权已变化");
-                }
                 public void read(java.io.InputStream source,String type)throws Exception{
                     codex.forward(source,type,observer,ChatGptProvider.this::checkSession,sink);
                 }

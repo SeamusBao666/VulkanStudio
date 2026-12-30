@@ -501,7 +501,20 @@ public class CodexTransportChecks {
             check(!result.toString().contains(SECRET));
             check(post.closed&&stats.posts==1&&auth.tokens==2&&queue.pending.isEmpty());
             check(!post.sent().has("reasoning")&&ASTRA.equals(post.sent().getString("model")));
+            checkPlanTools(post.sent(),codex?"functions":"studio");
             return terminal;
+        }
+    }
+    static void checkPlanTools(JSONObject body,String namespace){
+        var groups=body.getJSONArray("tools");
+        var group=groups.getJSONObject(0);
+        check(groups.length()==1&&group.getString("type").equals("namespace")
+            &&group.getString("name").equals(namespace));
+        var functions=group.getJSONArray("tools");
+        check(functions.length()>0);
+        for(int i=0;i<functions.length();i++){
+            var tool=functions.getJSONObject(i);
+            check(tool.getString("type").equals("function")&&!tool.has("namespace")&&!tool.has("defer_loading"));
         }
     }
     static String metadata(){
@@ -679,16 +692,25 @@ public class CodexTransportChecks {
                 obj("type","reasoning","id","rs_1","summary",list(),"encrypted_content","opaque-siwc"),call()));
             var result=new ArrayList<String>();
             p.streamCodex(MINI,convert("CHATGPT",lite("turn"),false),result::add,YES);
-            check(post.sent().getJSONArray("tools").length()==1&&!post.sent().toString().contains(SECRET));
+            checkPlanTools(post.sent(),"functions");
+            check(!post.sent().toString().contains(SECRET));
             check(post.closed&&stats.usage==1&&result.get(result.size()-1).contains("call_id"));
             var next=request(MINI);
+            next.getJSONArray("input").getJSONObject(0).put("role","system");
+            next.getJSONArray("tools").getJSONObject(0).put("defer_loading",false);
             var output=new JSONObject(result.get(result.size()-1)).getJSONObject("response").getJSONArray("output");
+            check(!output.getJSONObject(1).has("namespace"));
             next.getJSONArray("input").put(output.get(0)).put(output.get(1))
                 .put(obj("type","function_call_output","call_id","c1","output","empty"));
             queue.reply(MODELS,"synthetic-token-3",CATALOG);
             var followup=queue.reply(ENDPOINT,"synthetic-token-3",frames(answer()));
             p.streamCodex(MINI,next.toString(),result::add,YES);
             check(followup.closed&&stats.usage==2&&followup.sent().toString().contains("opaque-siwc"));
+            checkPlanTools(followup.sent(),"functions");
+            var sent=followup.sent().getJSONArray("input");
+            check(sent.getJSONObject(0).getString("role").equals("developer"));
+            check(sent.getJSONObject(2).getString("namespace").equals("functions"));
+            check(sent.getJSONObject(2).getString("call_id").equals(sent.getJSONObject(3).getString("call_id")));
             queue.reply(MODELS,"synthetic-token-4",CATALOG.replace("\"list\"","\"hide\""));
             reject(()->p.streamCodex(MINI,request(MINI).toString(),result::add,YES));
             check(queue.pending.isEmpty()&&stats.posts==2);
@@ -789,6 +811,7 @@ public class CodexTransportChecks {
                 var body=convert(vendor==null?"CHATGPT":vendor.name(),request,posts>0);
                 provider.streamCodex(selection,body,frame->verified.put(new JSONObject(frame)),YES);
                 check(r.closed&&!verified.toString().contains(SECRET));
+                if(vendor==null&&r.sent().getJSONArray("tools").length()>0)checkPlanTools(r.sent(),"functions");
                 if(effort.isEmpty())check(!r.sent().has("reasoning"));
                 if(images){
                     var urls=new ArrayList<String>();

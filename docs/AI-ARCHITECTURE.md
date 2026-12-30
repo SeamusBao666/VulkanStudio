@@ -24,9 +24,9 @@ Git 历史、差异和应用截图进入任务后，`GitActions.observe` 消费�
 
 ## 内置驱动的职责
 
-[0.19.0 的内置 Agent](AGENT-DRIVERS.md)在未保存驱动时默认使用 ADK，保留已有选择。每个任务按选择只启动一个上游循环。ADK 使用原生 `LlmAgent`、`Model` 和 `BaseTool`，通过同一供应商客户端保留调用 ID、附件、授权和续接语义。[直装版中的 Codex](CODEX-ISOLATED-BUILD.md)通过 Android 隔离服务和四条匿名管道运行上游 App Server。编辑器核验动态工具、模型终态、调用 ID 和入参，保留账号、网络与执行权。普通直装版包含此服务的原生组件，Lite 和 Play 不包含。
+[0.19.1 的内置 Agent](AGENT-DRIVERS.md)在未保存驱动时默认使用 ADK，保留已有选择。每个任务按选择只启动一个上游循环。ADK 使用原生 `LlmAgent`、`Model` 和 `BaseTool`，通过同一供应商客户端保留调用 ID、附件、授权和续接语义。[直装版中的 Codex](CODEX-ISOLATED-BUILD.md)通过 Android 隔离服务和四条匿名管道运行上游 App Server。编辑器核验动态工具、模型终态、调用 ID 和入参，保留账号、网络与执行权。普通直装版包含此服务的原生组件，Lite 和 Play 不包含。
 
-ChatGPT 套餐登录仅在个人本地非 Play debug 版本启用，和 Codex 构建选项分开。ADK、Koog 和纯对话共用 OpenAI API、DeepSeek、Claude、Gemini 的授权连接。参见[续接及流式错误检查](PROVIDER-COMPATIBILITY.md)。
+ChatGPT 套餐登录仅在个人本地非 Play debug 版本启用，使用 `-PlocalCodex` 开启。普通直装版的 Codex 通过用户选择的 API 连接工作。ADK、Koog 和纯对话共用 OpenAI API、DeepSeek、Claude、Gemini 的授权连接。参见[续接及流式错误检查](PROVIDER-COMPATIBILITY.md)。
 
 - 生产代码只在 `:studio-agent` 引用 ADK 和 Koog。应用通过 Java 接口 `AgentDriver` 加载所选驱动的唯一实现。模型只规划业务工具调用，工具只取得当前操作所需输入。Activity、账号密钥、可写目录和审批开关不进入驱动。
 - 优先使用上游供应商客户端、[参数](https://docs.koog.ai/llm-parameters/)、[能力](https://docs.koog.ai/model-capabilities/)、[标准附件](https://docs.koog.ai/prompts/prompt-creation/multimodal-content/)、工具注册、事件和会话节点。规划、工具循环、状态、历史压缩、并行调度交给所选上游框架。VicoFun 只声明可并行的只读操作、实施互斥、验证工具 ID、接收用户补充并在业务边界复核。

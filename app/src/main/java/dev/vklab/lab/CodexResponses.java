@@ -78,6 +78,7 @@ final class CodexResponses {
         throw new IOException();
     }
     private boolean deep(){return pinned.provider().equals("DEEPSEEK");}
+    private boolean plan(){return pinned.provider().equals("CHATGPT");}
     private static String invocation(JSONObject item)throws IOException{
         return Protocol.hash(string(item,"name")+"\n"+string(item,"arguments"));
     }
@@ -122,6 +123,7 @@ final class CodexResponses {
                 only(tool,Set.of("name","type","parameters","description","strict","defer_loading"));
                 require("function".equals(tool.opt("type"))&&names.add(string(tool,"name"))
                     &&tool.optJSONObject("parameters")!=null&&(!tool.has("defer_loading")||Boolean.FALSE.equals(tool.opt("defer_loading"))));
+                if(plan())tool.remove("defer_loading");
             }
             // App-server 0.180.0 compacts a running thread with a tool-free
             // text request. It cannot replace the menu or authorize an action.
@@ -131,6 +133,13 @@ final class CodexResponses {
             else{
                 require(menu.isEmpty()||menu.equals(names));
                 menu.addAll(names);
+                // Isolated app-server accepts standalone functions. The SIWC HTTP
+                // route requires a namespace, including for the standard wire format.
+                // https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations
+                if(plan())body.put("tools",new JSONArray().put(new JSONObject()
+                    .put("type","namespace").put("name","functions")
+                    .put("description","VicoFun operations for the current authorized task")
+                    .put("tools",tools)));
             }
             issue=Issue.INPUT;
             var input=body.getJSONArray("input");
@@ -159,6 +168,7 @@ final class CodexResponses {
                     only(item,Set.of("type","role","id","content","phase","status"));
                     String role=item.getString("role");
                     require(Set.of("user","developer","system","assistant").contains(role));
+                    if(plan()&&role.equals("system"))item.put("role","developer");
                     parts(item.getJSONArray("content"),role.equals("user"),role.equals("assistant"));
                 }
                 case "function_call" -> {
@@ -167,6 +177,9 @@ final class CodexResponses {
                     only(item,Set.of("type","name","call_id","arguments","id","status"));
                     String id=string(item,"call_id");
                     require(menu.contains(item.opt("name"))&&invocation(item).equals(calls.get(id))&&ids.add(id));
+                    // Restore the HTTP namespace only after matching the worker's
+                    // canonical call against the previously verified response.
+                    if(plan())item.put("namespace","functions");
                     pending.add(id);
                     // DeepSeek uses plaintext thinking instead of OpenAI encrypted items.
                     // Restore it only for its own prior call within the same task/account.
@@ -419,10 +432,7 @@ final class CodexResponses {
         issue=Issue.SERVED;
         if(!terminal.isNull("store"))require(Boolean.FALSE.equals(terminal.opt("store")));
         String served=terminal.isNull("model")?null:string(terminal,"model");
-        if(served!=null&&!pinned.id().equals(served)){
-            String prefix=pinned.id()+"-";
-            require(!deep()&&served.startsWith(prefix)&&served.substring(prefix.length()).matches("[0-9]{4}-[0-9]{2}-[0-9]{2}"));
-        }
+        if(served!=null)require(deep()?pinned.id().equals(served):ChatGptResponses.matchesModel(pinned.id(),served));
         issue=Issue.ITEM;
         var output=terminal.getJSONArray("output");
         require(output.length()>0&&output.length()==done.size());

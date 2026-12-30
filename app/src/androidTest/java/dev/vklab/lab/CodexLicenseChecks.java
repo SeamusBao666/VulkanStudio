@@ -67,15 +67,21 @@ final class CodexLicenseChecks {
             test.awaitUi(a::foreground,"foreground");
             click(R.string.ui_more_options);
             click(R.string.ui_about_app);
+            click(R.string.codex_licenses);
+            use("ui_click","VicoFun · LICENSE",null);
+            page("Apache License","Version 2.0, January 2004");
+            click(R.string.ui_close);
+            use("ui_click","VicoFun · NOTICE",null);
+            page("Seamus Bao","Apache-2.0","Third-party");
+            click(R.string.ui_close);
             if(!BuildConfig.CODEX_ISOLATED){
-                var screen=list();
-                check(find(screen,"ui_click",a.getString(R.string.ui_source_code))!=null&&
-                    find(screen,"ui_click",a.getString(R.string.codex_licenses))==null,"about without Codex");
+                check(find(list(),"ui_click",a.getString(R.string.codex_sources))==null,"unexpected source");
                 click(R.string.ui_close);
-                out.putString("driver-licenses","PASS · Codex omitted");
+                click(R.string.ui_close);
+                out.putString("driver-licenses","PASS · VicoFun license, Codex omitted");
                 return;
             }
-            click(R.string.codex_licenses);
+            search(a.getString(R.string.codex_sources));
             click(R.string.codex_sources);
             page("https://github.com/openai/codex/tree/rust-v0.180.0","assets/codex-licenses/"+LocalClang.targetAbi()+
                 "/notices.zip","Mozilla Public License 2.0","nucleo-matcher","https://static.crates.io/");
@@ -84,12 +90,15 @@ final class CodexLicenseChecks {
             click(R.string.codex_notices_prev);
             page("https://github.com/openai/codex/tree/");
             click(R.string.ui_close);
+            search("OpenAI Codex · NOTICE");
             use("ui_click","OpenAI Codex · NOTICE",null);
             page("OpenAI Codex","Ratatui");
             click(R.string.ui_close);
+            search("OpenAI Codex · LICENSE");
             use("ui_click","OpenAI Codex · LICENSE",null);
             page("Apache License","Version 2.0");
             click(R.string.ui_close);
+            search(a.getString(R.string.codex_changes));
             click(R.string.codex_changes);
             page("modified by VicoFun","studio_jni.rs");
             click(R.string.ui_close);

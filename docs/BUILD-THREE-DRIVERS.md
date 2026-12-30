@@ -25,7 +25,7 @@ sudo apt-get install -y build-essential git curl ca-certificates cmake pkg-confi
 bash gradlew :app:assembleDebug
 ```
 
-结果位于 `app/build/outputs/apk/debug/app-debug.apk`。包名 `dev.vklab.lab`，版本 0.19.0（70），由本机构建环境的调试证书签名，应用调试已关闭。覆盖更新需要包名和签名相同、版本码不降低。不要为解决签名冲突卸载原应用或清除数据。使用其他签名或包名前先单独备份工程。签名密钥、凭据和测试插件均不得随包分享。
+结果位于 `app/build/outputs/apk/debug/app-debug.apk`。包名 `dev.vklab.lab`，版本 0.19.1（72），由本机构建环境的调试证书签名，应用调试已关闭。覆盖更新需要包名和签名相同、版本码不降低。不要为解决签名冲突卸载原应用或清除数据。使用其他签名或包名前先单独备份工程。签名密钥、凭据和测试插件均不得随包分享。
 
 ```sh
 python -B tools/codex_android/distribution.py --verify-only
@@ -38,13 +38,35 @@ Linux 主机按环境将 `python` 换成 `python3`。核验工具需能找到 An
 
 原生构建在 Linux 使用当前用户独占的 `/tmp/vicofun-codex-0.180.0`，保留下载缓存和本地链接记录。若中断，先确认没有活动构建，再妥善移出残留的 `work` 目录。请勿复用他人提供的 Cargo 缓存。推荐使用默认自动解包的工具链，避免设置 `ANDROID_NDK_HOME` 或 `CODEX_RUST_HOME` 指向其他版本或路径。若设置了这些变量，仍须通过相同校验。Gradle 依赖和本地原生输入齐备后可加 `--offline`。
 
+## ARM64 手机包
+
+确认目标设备支持 `arm64-v8a` 后，可只打包这个 ABI 的原生库。构建仍校验 Codex 的两套原生输入与许可材料。以下命令从仓库根目录运行，Linux 下可将 `.\gradlew.bat` 换为 `bash gradlew`。
+
+普通手机直装版包含三个驱动，使用 API 连接。核验时同时指定构建类型和 ABI。
+
+```powershell
+.\gradlew.bat -PphoneArm64 :app:assembleDebug
+python -B tools/verify_agent_preview.py --complete --phone-arm64 app/build/phone/outputs/apk/debug/app-debug.apk
+```
+
+具备资格的个人开发者可从源码生成非 Play debug 手机包，在本机验证 [Sign in with ChatGPT](AI-OPERATOR.md#本机-chatgpt-接入范围)。此包开启套餐入口，限个人使用。
+
+```powershell
+.\gradlew.bat -PphoneArm64 -PlocalCodex :app:assembleDebug
+python -B tools/verify_agent_preview.py --local-codex --phone-arm64 app/build/phoneCodex/outputs/apk/debug/app-debug.apk
+```
+
+两种手机包与通用直装包同为 `dev.vklab.lab`，版本 0.19.1（72），不能并装。核验 APK 可检查签名、包名、功能开关、原生库及许可材料，不能验证登录资格、远端推理或真机行为。通用交付请使用前面的双 ABI 命令。不要在手机包上安装测试插件。
+
+## 构建选项
+
 | 入口 | 产物与可用功能 |
 | --- | --- |
 | 默认直装 | ADK、Codex、Koog。Codex 支持兼容的 OpenAI API 和 DeepSeek Responses 连接。 |
 | `-PstudioLite` | `app/build/lite` 下的轻量版，只含 ADK、Koog。版本名带 `-lite`。 |
-| `-PplayPreview :app:bundleRelease` | `app/build/play` 下的 Play 预览包，只含 ADK、Koog。 |
-| `-PdriverTest` | 独立包名的[设备测试](DRIVER-DEVICE-TESTS.md)，仅用于未登录的测试模拟器。 |
-| `-PlocalCodex` | 仅限符合资格的个人本地 debug 实验，使用常规包名，不得分享。 |
+| `-PplayPreview :app:bundleRelease` | `app/build/play` 下的 Play 预览包（0.19.1-play-preview，版本码 73），只含 ADK、Koog。 |
+| `-PdriverTest` | 独立包名的[设备测试](DRIVER-DEVICE-TESTS.md)，仅用于无账号、无个人数据的空白模拟器，不能与 `-PphoneArm64` 组合。 |
+| `-PlocalCodex` | 仅限符合资格的个人本地 debug 实验，单独使用时产物在 `app/build/codex/outputs/apk/debug/app-debug.apk`，以 `--local-codex` 核验，使用常规包名，不得分享。 |
 
 普通版、Lite 和 Play 均关闭 ChatGPT 套餐登录。免费分享、源码可见或订阅 ChatGPT 均不自动授予应用接入资格。请遵守 [Sign in with ChatGPT 条款](https://openai.com/policies/sign-in-with-chatgpt-terms/)和各服务商要求，不要复制桌面登录信息。个人实验和测试选项不用于正式打包。
 
@@ -52,9 +74,9 @@ Linux 主机按环境将 `python` 换成 `python3`。核验工具需能找到 An
 
 - [OpenAI Codex rust-v0.180.0](https://github.com/openai/codex/tree/rust-v0.180.0) 按 [Apache-2.0](https://github.com/openai/codex/blob/rust-v0.180.0/LICENSE) 提供。[Termux Android 补丁](https://github.com/termux/termux-packages/tree/a388fb4a9aa7c97e8cdef802f4ef769503266aa8/packages/codex)以源码应用。构建使用 Rust 1.99.1、Linux NDK r27c、Android API 34。完整配方见 [tools/codex_android](../tools/codex_android)。
 - JNI 在隔离进程中承载上游 App Server。模型调用和工具经编辑器受控入口，所有驱动共用业务执行与本人审批。Android 适配不启用 Starlark 调试适配器及其 DAP 依赖。构建时按 Rust 类型路径排序 JNI 宏生成的检查。构建会检查依赖图、实际链接记录、ELF、变更标记和许可材料。
-- 从「更多选项 → 关于 VicoFun → Codex 许可与源码」离线查看署名、许可和对应源码说明。将 APK 作为 ZIP 打开，分别在 `assets/codex-licenses/arm64-v8a/`、`assets/codex-licenses/x86_64/` 获取原始 LICENSE、NOTICE、Cargo.lock、依赖清单、ELF 记录和 `notices.zip`。归档内 `SOURCE-CODE.txt` 和 `sources.json` 列出来源，`sources/` 免费提供对应 MPL 组件源码。`.crate` 使用 tar.gz 解包，`.tar` 使用 tar 解包。
+- 从「更多选项 → 关于 VicoFun → 许可与源码」离线查看署名、许可和对应源码说明。将 APK 作为 ZIP 打开，分别在 `assets/codex-licenses/arm64-v8a/`、`assets/codex-licenses/x86_64/` 获取原始 LICENSE、NOTICE、Cargo.lock、依赖清单、ELF 记录和 `notices.zip`。归档内 `SOURCE-CODE.txt` 和 `sources.json` 列出来源，`sources/` 免费提供对应 MPL 组件源码。`.crate` 使用 tar.gz 解包，`.tar` 使用 tar 解包。
 - 编辑器工具链的 libiconv 1.19.1 源码及打包脚本在 `assets/licenses/sources/`，动态库替换说明见 [NATIVE-COMPONENTS.md](../licenses/NATIVE-COMPONENTS.md)。
-- 分享原版或修改版须遵守 [LICENSE](../LICENSE)、[NOTICE](../NOTICE) 和各组件自身许可。保留与实物对应的材料及修改说明，不得给第三方源码加上项目自有代码的非商业限制。
+- 分享原版或修改版须遵守 [LICENSE](../LICENSE)、[NOTICE](../NOTICE) 和各组件自身许可。VicoFun 自有代码适用 Apache-2.0。请保留与实物对应的材料及修改说明。第三方组件、SDK、示例素材和商标各按其原条款处理。
 
 ## 在 release 分支核验两种构建
 

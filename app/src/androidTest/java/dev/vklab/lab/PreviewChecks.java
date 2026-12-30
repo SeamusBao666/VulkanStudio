@@ -89,11 +89,6 @@ final class PreviewChecks {
         }
         throw new AssertionError(label);
     }
-    private void shell(String command)throws Exception{
-        try(var in=new ParcelFileDescriptor.AutoCloseInputStream(test.getUiAutomation().executeShellCommand(command))){
-            in.readAllBytes();
-        }
-    }
     private Object field(String name){
         try{return StudioAiChecks.field(panel,name);}
         catch(Exception e){throw new AssertionError(e);}
@@ -113,6 +108,23 @@ final class PreviewChecks {
         click("send");
         await("send "+question,()->posts.size()==count+1&&posts.get(count).data.size()>0);
         return posts.get(count);
+    }
+    private void pausePlan()throws Exception{
+        int previous=posts.size();
+        var original=a.current().copy();
+        var held=send("qa-preview on pause");
+        await("plan stream in progress",()->AiRequestService.status()!=null&&
+            AiRequestService.status().note().contains("6 个字符"));
+        test.runOnMainSync(panel::onPause);
+        await("disconnect held plan stream",()->held.closed&&!AiRequestService.busy());
+        AiRequestService.DISK.submit(()->{}).get();
+        test.runOnMainSync(panel::onResume);
+        test.waitForIdleSync();
+        test.runOnMainSync(()->check(!AiRequestService.available()&&posts.size()==previous+1&&
+            new ChatGptAuth(ctx).planGranted()&&field("draft")==null&&a.current().sameContents(original),
+            "replayed or applied canceled plan turn, or lost the login"));
+        check(!history.hasReply()&&history.list().isEmpty(),"canceled plan left a pending reply or history");
+        report("PASS · plan pause closes the stream, resume preserves login without replay or preview");
     }
     private void answer()throws Exception{
         await("visible answer",()->"local-answer-912".equals(field("lastSummary"))&&field("send")==null);
@@ -207,13 +219,11 @@ final class PreviewChecks {
         report("PASS · cross-project prompt isolation, preview follow-up preserves the original revision and confirmation");
     }
     void run(boolean slow,boolean foregroundOnly)throws Exception{
-        check(!ctx.getSystemService(KeyguardManager.class).isDeviceSecure()&&
-            "x86_64".equals(Build.SUPPORTED_ABIS[0])&&history.list().isEmpty()&&!history.hasReply()&&
-            !new ChatGptAuth(ctx).signedIn(),"needs unsigned empty offline test AVD");
-        URL.setURLStreamHandlerFactory(protocol->!"https".equals(protocol)?null:new URLStreamHandler(){
+        ConversationChecks.requirePlanFixture(ctx,history);
+        URL.setURLStreamHandlerFactory(protocol->!Set.of("http","https").contains(protocol)?null:new URLStreamHandler(){
             protected URLConnection openConnection(URL url)throws IOException{
-                if(!"api.openai.com".equals(url.getHost())||
-                    !List.of("/v1/models","/v1/responses").contains(url.getPath()))throw new IOException("unexpected URL");
+                if(!Set.of("https://api.openai.com/v1/models","https://api.openai.com/v1/responses")
+                        .contains(url.toExternalForm()))throw new IOException("unexpected URL");
                 var connection=new Mock(url);
                 if(url.getPath().endsWith("/responses"))posts.add(connection);
                 return connection;
@@ -228,6 +238,21 @@ final class PreviewChecks {
         boolean auto=prefs.getBoolean(ReplySpeech.AUTO,false);
         boolean external=prefs.getBoolean("external-ai",false);
         boolean remember=history.enabled();
+        var choices=a.getSharedPreferences("agent_driver",0);
+        Object previousMode=choices.getAll().get("chat");
+        Project[] restore=new Project[1];
+        test.runOnMainSync(()->{
+            Project before=a.current().copy();
+            var examples=new Examples(a,a.deviceUi());
+            examples.restore(before);
+            if(examples.originalCopy(before))restore[0]=before;
+            else{
+                // Only the earlier test fixture can be migrated back to a catalog copy.
+                check(before.name.startsWith("QA chat"+a.getString(R.string.copy_suffix))
+                    &&Project.sample(a,"ondevice/hello",before.name).sameContents(before),"expected unmodified test project");
+                restore[0]=examples.firstCopy();
+            }
+        });
         try{
             prefs.edit().putBoolean("external-ai",false).putBoolean(ReplySpeech.AUTO,false).apply();
             history.enabled(true);
@@ -239,6 +264,7 @@ final class PreviewChecks {
             click("modePicker");
             test.press(a.getString(R.string.ui_chat_mode));
             if(foregroundOnly){
+                pausePlan();
                 var before=a.current().copy();
                 var reply=send("qa-preview");
                 check(!new JSONObject(reply.data.toString("UTF-8")).has("tools")&&!a.operator.active(),"Chat exposed tools");
@@ -251,7 +277,7 @@ final class PreviewChecks {
             }
             check((boolean)field("previewOnly")&&((TextView)field("approval")).isShown(),"chat keeps global approval");
             screen("compose");
-            click("speaker");
+            var speech=new SpeechChecks(panel);
             check(((TextView)field("attach")).isShown()&&!((CheckBox)field("code")).isShown(),"chat attachment entry");
             click("attach");
             screen("attachments");
@@ -290,40 +316,21 @@ final class PreviewChecks {
             String id=history.selected(scope[0]);
             test.removeRunTask(a,SpatialContainerActivity.class);
             check(!first.closed&&AiRequestService.busy(),"runtime task removal canceled chat");
-            shell("input keyevent KEYCODE_HOME");
-            await("Home",()->!a.foreground());
-            shell("input keyevent KEYCODE_SLEEP");
-            await("screen off",()->!ctx.getSystemService(PowerManager.class).isInteractive());
-            report("Home + screen off, waiting for local response");
-            Thread.sleep(slow?93000:1100);
-            check(!first.closed&&AiRequestService.busy(),"screen off canceled turn");
-            shell("input keyevent KEYCODE_WAKEUP");
-            shell("wm dismiss-keyguard");
-            test.runOnMainSync(a::finishAndRemoveTask);
-            await("task removed",a::isDestroyed);
-            report("task removed, foreground transfer still running");
-            Thread.sleep(slow?93000:1000);
-            check(!first.closed&&AiRequestService.busy(),"task removal canceled turn");
-            launch();
-            await("reattach",()->panel.busy()&&"local-question-751".contentEquals(((EditText)field("input")).getText()));
-            var speech=new SpeechChecks(panel);
-            check(((TextView)field("speaker")).isSelected(),"auto-read preference after relaunch");
+            // Keep the plan in the foreground. The API transport has separate lifecycle tests.
+            if(slow)Thread.sleep(93000);
+            check(!first.closed&&AiRequestService.busy()&&a.foreground(),"foreground request lost");
             screen("waiting");
-            check(((TextView)field("policy")).getText().toString().contains("工程代码"),"reattached attachment summary");
-            check(posts.size()==1,"duplicate POST after relaunch");
-            shell("input keyevent KEYCODE_HOME");
-            await("Home again",()->!a.foreground());
+            check(posts.size()==1,"duplicate POST while waiting");
             first.gate.countDown();
-            await("background completion",()->!AiRequestService.busy()&&history.hasReply());
-            test.runOnMainSync(()->a.startActivity(new Intent(a,StudioActivity.class)));
             answer();
             screen("answer");
-            check(speech.spoken.isEmpty(),"spoke recovered background answer");
+            check(speech.spoken.isEmpty(),"spoke while auto-read disabled");
             check(history.turns(id).length()==1,"lost history");
             byte[] record=java.nio.file.Files.readAllBytes(new File(ctx.getNoBackupFilesDir(),"ai-history/"+id).toPath());
             check(!new String(record,UTF_8).contains("local-question-751"),"plaintext history");
-            report("PASS · locked, removed task, relaunched without resend, background completion, encrypted history");
+            report("PASS · one foreground plan request, encrypted history");
             next();
+            click("speaker");
             Mock second=send("second question");
             check(!second.payload().getString("工程上下文").contains(attached),"unselected source sent again");
             check(!second.payload().getString("工程上下文").contains("spatialAvailable")
@@ -447,8 +454,10 @@ final class PreviewChecks {
             check(!history.hasReply()&&posts.size()==7,"offline cancellation");
             Mock lost=send("recover interrupted question");
             await("partial data before loss",()->AiRequestService.status().note().contains("6 个字符"));
-            shell("input keyevent KEYCODE_HOME");
-            await("background before cut",()->!a.foreground());
+            // Hide the reply viewer without leaving the foreground. A real pause cancels the
+            // plan request, whereas a network cut should retain the interruption checkpoint.
+            test.runOnMainSync(a::codePage);
+            check(a.foreground()&&!lost.closed,"leaving the AI page canceled the stream");
             lost.cut=true;
             lost.gate.countDown();
             await("wait for terminal failure",()->!AiRequestService.busy());
@@ -466,6 +475,7 @@ final class PreviewChecks {
             new ChatGptAuth(ctx).deleteAccount();
             test.fixtureLogin(ctx,false);
             launch();
+            test.runOnMainSync(a::ai);
             await("show saved interruption",()->((TextView)field("progress")).getText().toString().contains("未自动重发"));
             screen("interrupted");
             boolean[] shown={false};
@@ -480,15 +490,19 @@ final class PreviewChecks {
             workspaceChecks();
         }finally{
             network.set(null,real);
-            if(!foregroundOnly){
-                shell("input keyevent KEYCODE_WAKEUP");
-                shell("wm dismiss-keyguard");
-            }
             test.runOnMainSync(AiRequestService::cancel);
             AiRequestService.DISK.submit(()->{history.clear();return true;}).get();
             if(new ChatGptAuth(ctx).signedIn())new ChatGptAuth(ctx).deleteAccount();
             prefs.edit().putBoolean("external-ai",external).putBoolean(ReplySpeech.AUTO,auto).apply();
             history.enabled(remember);
+            test.runOnMainSync(()->{
+                a.loadDraft(restore[0]);
+                a.persist();
+                a.finish();
+            });
+            var mode=choices.edit();
+            if(previousMode instanceof Boolean chat)mode.putBoolean("chat",chat);else mode.remove("chat");
+            check(mode.commit(),"restore mode");
         }
     }
 }
