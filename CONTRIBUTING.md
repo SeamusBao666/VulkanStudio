@@ -19,9 +19,9 @@ Thanks for considering a contribution. Please keep changes focused and report ex
 
 ## Build and checks
 
-JDK 17, Python 3.13, Android SDK Platforms 36 and 37.0, Build Tools 36.0.0, NDK 27.2.12479018 and CMake 3.22.1 are required. Set `JAVA_HOME` and `ANDROID_HOME`. On Windows use `gradlew.bat`; on Linux and macOS use `./gradlew`.
+JDK 17, Python 3.13, Android SDK Platforms 36 and 37.0, Build Tools 35.0.0 and 36.0.0, NDK 27.2.12479018 and CMake 3.22.1 are required. Set `JAVA_HOME` and `ANDROID_HOME`. On Windows use `gradlew.bat`; on Linux and macOS use `./gradlew`.
 
-Install `platforms;android-37.0` for the ADK Android AAR. The editor targets 36. Standalone projects and JVM test stubs still use SDK 36.
+Install `platforms;android-37.0` for the ADK Android AAR. Install `build-tools;35.0.0` before the first Gradle invocation so AGP 8.13 can resolve that platform. Package checks also require `build-tools;36.0.0`. The editor targets 36. Standalone projects and JVM test stubs still use SDK 36.
 
 In 0.19.0, [ADK is the default Agent driver](docs/AGENT-DRIVERS.md) when no selection is saved. Koog remains selectable and deprecated. Both use the existing OpenAI, DeepSeek, Claude and Gemini API connections. See [provider compatibility](docs/PROVIDER-COMPATIBILITY.md). ChatGPT plan sign-in is available only in personal, locally built non-Play debug variants. To include Codex in such a build, follow the [isolated build instructions](docs/CODEX-ISOLATED-BUILD.md) and use `-PlocalCodex`. Release and Play builds exclude both features.
 

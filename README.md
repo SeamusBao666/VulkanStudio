@@ -449,7 +449,7 @@ for (const auto& p : fingers) {
 
 ## 在 Windows、Linux 和 macOS 构建
 
-准备 JDK 17 或兼容版本、Python 3.13、Android SDK Platform 36 和 37.0、Build Tools 36.0.0、NDK 27.2.12479018 和 CMake 3.22.1。设置 `JAVA_HOME` 和 `ANDROID_HOME`（或 `ANDROID_SDK_ROOT`），将 Python 与 SDK platform-tools 加入 PATH。构建脚本会从当前主机自动选择 NDK 的 Windows、Linux 或 macOS 预编译工具，并统一使用 API 35 头文件。`tools/native_lessons.py`、`tools/prepare_native.py` 与 `tools/build_shaderc.py` 可在三端运行。
+准备 JDK 17 或兼容版本、Python 3.13、Android SDK Platform 36 和 37.0、Build Tools 35.0.0 和 36.0.0、NDK 27.2.12479018 和 CMake 3.22.1。设置 `JAVA_HOME` 和 `ANDROID_HOME`（或 `ANDROID_SDK_ROOT`），将 Python 与 SDK platform-tools 加入 PATH。构建脚本会从当前主机自动选择 NDK 的 Windows、Linux 或 macOS 预编译工具，并统一使用 API 35 头文件。`tools/native_lessons.py`、`tools/prepare_native.py` 与 `tools/build_shaderc.py` 可在三端运行。
 
 工具链的 22 个上游 Debian 原始包已保存在 `prebuilt/toolchain-debs`，`download.py` 会按两个架构的锁文件校验 SHA-256 并离线复制到 `native/Experiment/toolchain/downloads`，不依赖 Termux 仓库线上是否还保留旧版本。对应的第三方许可与 `libiconv`、`zstd` 源码归档保存在 `licenses/` 与 `prebuilt/sources`。
 
