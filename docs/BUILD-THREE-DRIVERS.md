@@ -55,3 +55,15 @@ Linux 主机按环境将 `python` 换成 `python3`。核验工具需能找到 An
 - 从「更多选项 → 关于 VicoFun → Codex 许可与源码」离线查看署名、许可和对应源码说明。将 APK 作为 ZIP 打开，分别在 `assets/codex-licenses/arm64-v8a/`、`assets/codex-licenses/x86_64/` 获取原始 LICENSE、NOTICE、Cargo.lock、依赖清单、ELF 记录和 `notices.zip`。归档内 `SOURCE-CODE.txt` 和 `sources.json` 列出来源，`sources/` 免费提供对应 MPL 组件源码。`.crate` 使用 tar.gz 解包，`.tar` 使用 tar 解包。
 - 编辑器工具链的 libiconv 1.19.1 源码及打包脚本在 `assets/licenses/sources/`，动态库替换说明见 [NATIVE-COMPONENTS.md](../licenses/NATIVE-COMPONENTS.md)。
 - 分享原版或修改版须遵守 [LICENSE](../LICENSE)、[NOTICE](../NOTICE) 和各组件自身许可。保留与实物对应的材料及修改说明，不得给第三方源码加上项目自有代码的非商业限制。
+
+## 在 release 分支核验两种构建
+
+`release` 与 `main` 的应用功能和构建参数一致。`release` 提供额外的[本地产物核验工具](../tools/verify_android_artifacts.py)。使用当前检出版本的构建文件和可信的直装证书 SHA-256。以下命令在仓库根目录执行。
+
+```powershell
+.\gradlew.bat :app:assembleDebug
+.\gradlew.bat -PplayPreview :app:bundleRelease
+python -B tools/verify_android_artifacts.py --apk app/build/outputs/apk/debug/app-debug.apk --apk-cert-sha256 $env:APK_CERT_SHA256 --preview app/build/play/outputs/bundle/release/app-release.aab
+```
+
+工具只读检查包名、版本、隔离服务、驱动、套餐开关、双 ABI、ELF、直装 APK 对齐、签名和第三方材料。省略证书参数时只验证签名有效性。检查 `:app:assembleRelease` 生成的未签名 APK 时使用 `--unsigned-apk` 并传入对应文件。结果只覆盖本地产物，不代表商店审核或服务接入资格。
