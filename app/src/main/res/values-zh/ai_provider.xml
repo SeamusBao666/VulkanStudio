@@ -2,6 +2,8 @@
     <string name="ai_choose_api">请先选择提供方并配置 API Key，准备好后再点发送。</string>
     <string name="ai_clear_previous_plan">此版本无法使用先前的 ChatGPT 登录。清除本机记录不会撤销服务端授权，也不会影响 API Key 账号。</string>
     <string name="plan_continue">使用 ChatGPT 继续</string>
+    <string name="plan_in_use">使用 ChatGPT 套餐</string>
+    <string name="ai_api_provider">%1$s API</string>
     <string name="plan_active_usage">使用 ChatGPT 套餐 · 管理用量 ↗</string>
     <string name="plan_new">添加其他账号或工作区</string>
     <string name="plan_forget">忘记</string>

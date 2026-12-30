@@ -11,4 +11,7 @@
     <string name="engine_codex_model">Codex 暂不支持当前模型或思考强度，请重新选择。</string>
     <string name="engine_isolation_failed">未能启动隔离的 Codex 进程，未发送模型请求。</string>
     <string name="engine_codex_changed">任务输入或工程已变更，Codex 已停止。请核对草稿后重新发送。</string>
+    <string name="engine_codex_not_ready">Codex 暂时无法接收补充，已保留草稿。</string>
+    <string name="engine_codex_text_answer">请先用文字回答此问题，图片可在后续消息中补充。</string>
+    <string name="engine_codex_unconfirmed">未确认模型收到最后的补充。请核对上一条消息，如有附图请重新选择后再试。</string>
 </resources>

@@ -51,7 +51,7 @@ final class ProjectStorage {
         root=new File(c.getFilesDir(),"project-objects");
         if(!root.isDirectory())return;
         // Once per process, before any imports. An encrypted pending AI result can also pin objects.
-        if(gitRecovery(c).exists()||new File(c.getNoBackupFilesDir(),"ai-history/pending").exists())return;
+        if(gitRecovery(c).exists()||AiHistory.mayHavePendingReply(c))return;
         File[] entries=root.listFiles();
         if(entries==null)return;
         long stale=System.currentTimeMillis()-86400000L;

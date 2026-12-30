@@ -17,7 +17,16 @@ import static dev.vklab.lab.Protocol.obj;
 /** Local conversations. Only compact user and assistant text is used for automatic follow-ups. */
 final class AiHistory {
     private final String alias,profile;
-    private static final String REPLY="pending";
+    private static final String DIRECTORY="ai-history",REPLY="pending";
+    // Startup collection must protect unread projects before any account is
+    // selected. Check only the slot's existence, without opening private history.
+    static boolean mayHavePendingReply(Context context){
+        File[] dirs=context.getNoBackupFilesDir().listFiles((parent,name)->
+            name.equals(DIRECTORY)||name.startsWith(DIRECTORY+"-"));
+        if(dirs==null)return true;
+        for(File dir:dirs)if(new File(dir,REPLY).isFile())return true;
+        return false;
+    }
     private final File dir;
     private final ChatGptAuth auth;
     private final SharedPreferences prefs;
@@ -28,7 +37,7 @@ final class AiHistory {
         profile=vendor==null?"":vendor.profile();
         String suffix=vendor==null?"":"-"+vendor.name()+"-"+profile;
         alias="dev.vklab.lab.ai.history.v1"+suffix;
-        dir=new File(context.getNoBackupFilesDir(),"ai-history"+suffix);
+        dir=new File(context.getNoBackupFilesDir(),DIRECTORY+suffix);
         prefs=context.getSharedPreferences("ai-conversations"+suffix,Context.MODE_PRIVATE);
     }
     private String owner()throws IOException{

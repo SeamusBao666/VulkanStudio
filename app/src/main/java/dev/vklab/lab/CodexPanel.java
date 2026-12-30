@@ -34,7 +34,7 @@ final class CodexPanel {
     private AlertDialog popup;
     private final Assistant assistant;
     private LinearLayout panel,head,dock,entry,activity;
-    private TextView status,planLink;
+    private TextView status;
     private LinearLayout routes;
     private TextView builtinTab,speaker;
     final ReplySpeech speech;
@@ -65,6 +65,9 @@ final class CodexPanel {
     }
     private boolean configured(){
         return ApiVendor.selected==null?auth.planGranted()&&auth.signedIn():ApiVendor.selected.ready();
+    }
+    private boolean usingPlan(){
+        return send!=null&&!external&&!signingIn&&ApiVendor.selected==null&&auth.planSession()==displayedSession;
     }
     private boolean needsProvider(){return ApiVendor.selected==null&&!BuildConfig.CHATGPT_PLAN;}
     private String settingsLabel(){
@@ -453,29 +456,20 @@ final class CodexPanel {
             head=ui.box(false,PANEL);
             modePicker=ui.action("",MINT,"",this::modes);
             modelPicker=ui.action("",INK,"",v->models());
+            // Keep the billing route and selected model in the same 42dp shortcut.
+            modelPicker.setSingleLine(false);
+            modelPicker.setIncludeFontPadding(false);
             modelPicker.setEllipsize(android.text.TextUtils.TruncateAt.END);
             for(TextView item:List.of(modePicker,modelPicker)){
                 item.setHorizontallyScrolling(false);
                 item.setAutoSizeTextTypeUniformWithConfiguration(11,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
-                head.addView(item,ui.weight(true,item==modelPicker?1.35f:1f));
+                head.addView(item,ui.weight(true,item==modelPicker?1.25f:1f));
             }
             account=icon(settingsLabel(),"gear",INK,v->builtin.settings().run());
             head.addView(account,ui.params(42,42));
             // Keep navigation and model controls available. A project grant must never
             // expose account UI, connection permissions, private prompts or chat history.
             for(View privateView:List.of(access,account,modelPicker,builtinTab,scroll,dock))a.controls.protect(privateView);
-            planLink=ui.action("",MINT,"",v->{
-                if(a.controls.clicking()||!a.foreground()||ApiVendor.selected!=null||!BuildConfig.CHATGPT_PLAN)return;
-                if(configured())manageUsage();
-                else if(!busy()&&!a.operator.active()){
-                    if(auth.locked())verifyLogin();else signIn();
-                }
-            });
-            planLink.setFilterTouchesWhenObscured(true);
-            planLink.setTextSize(13);
-            planLink.setVisibility(View.GONE);
-            a.controls.protect(planLink);
-            panel.addView(planLink,ui.params(ui.match,40));
             panel.addView(head,ui.params(ui.match,42));
             entry=ui.box(true,0);
             a.controls.protect(entry);
@@ -509,14 +503,6 @@ final class CodexPanel {
         boolean working=a.operator.chatting();
         routes.setVisibility((compact&&!accessOpen())||working&&panel.getHeight()<ui.dp(340)?View.GONE:View.VISIBLE);
         head.setVisibility(accessOpen()||external||compact&&(panel.getHeight()<ui.dp(173)||working)?View.GONE:View.VISIBLE);
-        boolean plan=BuildConfig.CHATGPT_PLAN&&ApiVendor.selected==null&&!external&&!accessOpen()&&
-            !signingIn&&send!=null&&!compact&&!(working&&panel.getHeight()<ui.dp(340));
-        planLink.setVisibility(plan?View.VISIBLE:View.GONE);
-        if(plan){
-            planLink.setText(configured()?R.string.plan_active_usage:
-                auth.locked()&&auth.cleanupPending()?R.string.ui_clear_local_login:auth.locked()?R.string.ui_unlock_chatgpt:R.string.plan_continue);
-            planLink.setContentDescription(planLink.getText());
-        }
         if(input==null)return;
         if(external&&send!=null){
             if(input.getParent()!=body){
@@ -669,10 +655,14 @@ final class CodexPanel {
         // The result viewer has no active request composer or cancellation control.
         modelPicker.setEnabled(send!=null&&!locked&&(ApiVendor.selected!=null||configured()));
         modelPicker.setAlpha(modelPicker.isEnabled()?1:.62f);
-        modelPicker.setText(selection.slug().isEmpty()?a.getString(R.string.ai_model,ApiVendor.selected==null?a.getString(R.string.ui_approval_auto_short):builtin.name()):
-            a.getString(R.string.ai_selected_model,modelTitle,level(a,selection.effort())));
-        modelPicker.setTooltipText(modelPicker.getText());
-        modelPicker.setContentDescription(modelPicker.getText());
+        boolean plan=usingPlan();
+        String route=plan?a.getString(R.string.plan_in_use):ApiVendor.selected==null?"":a.getString(R.string.ai_api_provider,ApiVendor.selected.title);
+        String model=selection.slug().isEmpty()?a.getString(R.string.ai_model,a.getString(R.string.ui_approval_auto_short)):
+            a.getString(R.string.ai_selected_model,modelTitle,level(a,selection.effort()));
+        modelPicker.setMaxLines(route.isEmpty()?1:2);
+        modelPicker.setText(route.isEmpty()?model:route+"\n"+model);
+        modelPicker.setContentDescription(plan?a.getString(R.string.plan_active_usage)+" · "+model:modelPicker.getText());
+        modelPicker.setTooltipText(modelPicker.getContentDescription());
         account.setContentDescription(settingsLabel());account.setTooltipText(settingsLabel());
     }
     private void gptSettings(){
@@ -928,6 +918,8 @@ final class CodexPanel {
     }
     void image(String id,AiImage image,boolean sent){if(feed!=null)feed.image(id,image,sent);}
     void supplement(String prompt,boolean answer,List<AiImage> images){
+        if(!answer&&engine()==AgentDriver.Engine.CODEX)
+            retry=new Retry(workspace,accountId(),prompt,!images.isEmpty());
         feed.user(prompt);
         images.forEach(image->feed.image(null,image,true));
         if(answer)controls();
@@ -939,6 +931,15 @@ final class CodexPanel {
     void partial(String value){feed.partial(value);}
     void running(String label){
         status.setText(label);
+    }
+    // The catalog rejected these images before the first model request.
+    // Never restore a sent photo or replace an edited draft.
+    void unsupportedImages(List<AiImage> images){
+        if(retry==null||!retry.images||workspace!=retry.workspace||!retry.account.equals(accountId())
+            ||!a.foreground()||external||previewOnly||input==null||input.length()!=0||screenshot==null
+            ||!screenshot.selected().isEmpty()||screenshot.preparing()||sendScope()==null)return;
+        screenshot.restoreSelection(images);
+        retry=new Retry(workspace,accountId(),retry.prompt,false);
     }
     void finished(String summary,boolean ok,String stats,boolean quota,boolean interrupted,TaskChanges changes,String replyText){
         controls();
@@ -957,6 +958,7 @@ final class CodexPanel {
     private void attachmentsChanged(){
         if(send==null||screenshot==null)return;
         boolean hasImage=!screenshot.selected().isEmpty();
+        if(a.operator.chatting())updatePrimary();
         String info;
         if(external){
             info=a.getString(R.string.ui_packages_include_development_and_delivery_instructions);
@@ -1015,7 +1017,8 @@ final class CodexPanel {
     private enum Action { SHARE, CANCEL_LOGIN, CANCEL, STOP, FOLLOW_UP, ACCOUNT, SEND }
     private Action primary(){
         if(external)return Action.SHARE;
-        if(a.operator.chatting())return input.getText().toString().isBlank()?Action.STOP:Action.FOLLOW_UP;
+        if(a.operator.chatting())return input.getText().toString().isBlank()&&screenshot.selected().isEmpty()
+            ?Action.STOP:Action.FOLLOW_UP;
         if(signingIn)return Action.CANCEL_LOGIN;
         if(pending!=null||AiRequestService.busy())return Action.CANCEL;
         return configured()?Action.SEND:Action.ACCOUNT;
@@ -1407,6 +1410,13 @@ final class CodexPanel {
         var dialog=new AlertDialog.Builder(a).setTitle(a.getString(R.string.ui_choose_model)+(source.isEmpty()?"":" · "+source))
             .setNegativeButton(a.getString(R.string.ui_cancel),null);
         if(configured())dialog.setNeutralButton(R.string.ai_refresh_models,(d,i)->models());
+        boolean plan=usingPlan();
+        if(plan){
+            long session=displayedSession;
+            dialog.setPositiveButton(R.string.ui_usage_link,(d,i)->{
+                if(!a.controls.clicking()&&a.foreground()&&usingPlan()&&session==displayedSession)manageUsage();
+            });
+        }
         if(labels.length==0)dialog.setMessage(image?a.getString(R.string.ui_no_model_supports_this_mode_and):a.getString(R.string.ui_no_compatible_model_switch_modes));
         else{
             if(checked<0)a.hint(a.getString(R.string.ui_selection_unavailable_choose_another_model));
@@ -1421,6 +1431,11 @@ final class CodexPanel {
             });
         }
         popup=dialog.show();
+        if(plan){
+            var usage=popup.getButton(AlertDialog.BUTTON_POSITIVE);
+            usage.setFilterTouchesWhenObscured(true);
+            a.controls.protect(usage);
+        }
     }
 
     private void chooseEffort(Model model){
@@ -1999,7 +2014,7 @@ final class CodexPanel {
         access=null;routes=null;builtinTab=speaker=null;
         policy=modePicker=approval=externalTab=exchangeTab=quickCopy=voice=attach=attachmentSummary=skillShare=null;
         historyButton=newButton=null;
-        planLink=account=progress=send=cancel=null;
+        account=progress=send=cancel=null;
         body=head=dock=entry=activity=footer=options=null;
         input=null;
         modelPicker=null;

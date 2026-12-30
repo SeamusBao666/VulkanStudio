@@ -223,11 +223,11 @@ final class StudioOperator {
     boolean canSee(){return chatting()&&current.host.vision;}
     boolean add(String prompt,List<AiImage> images){
         if(a.controls.clicking()||!chatting()||!a.foreground()||!current.valid()||prompt.isBlank())return false;
-        // An isolated turn has a fixed prompt and tools. Keep an unsent follow-up
-        // in the composer for a fresh turn, including any selected attachments.
-        if(current.modelTask.driver.engine()==AgentDriver.Engine.CODEX&&(!waiting()||!images.isEmpty())){
-            current.finish(a.getString(R.string.engine_codex_changed),false);
-            return false;
+        var codex=current.modelTask.driver instanceof CodexDriver driver?driver:null;
+        // A pending ask_user is answered through its typed text result. Never
+        // discard an attachment or silently send it via a different channel.
+        if(codex!=null&&waiting()&&!images.isEmpty()){
+            a.hint(a.getString(R.string.engine_codex_text_answer));return false;
         }
         // A typed follow-up during public-page observation supersedes the old frame.
         // Keep the existing stop rule for external device input.
@@ -238,10 +238,17 @@ final class StudioOperator {
         if(!images.isEmpty()){
             if(!current.host.vision){a.hint(a.getString(R.string.ai_images_no_vision));return false;}
             if(!current.host.reserve(images)){a.hint(a.getString(R.string.ai_images_too_large));return false;}
-            current.host.selectedImagesAllowed=true;
-            current.host.queued.addAll(images);
         }
         boolean answer=waiting();
+        if(codex!=null&&!answer){
+            if(current.needsState||current.host.webClosed||current.host.webReturned||
+                    !codex.steer(current.revision+1,prompt,images)){
+                current.host.imageBytes-=AiImage.cost(images);
+                a.hint(a.getString(R.string.engine_codex_not_ready));return false;
+            }
+            current.host.steering=current.revision+1;
+        }else current.host.queued.addAll(images);
+        if(!images.isEmpty())current.host.selectedImagesAllowed=true;
         current.dialogue.put(obj("user",prompt));
         current.request.replace(prompt);
         current.updates.add(answer?"回答「"+clip(current.question,300)+"」："+prompt:prompt);
@@ -644,6 +651,8 @@ final class StudioOperator {
         void finish(String message,boolean ok,boolean show){finish(message,ok,show,"");}
         void finish(String message,boolean ok,boolean show,String replyText){
             if(current!=this)return;
+            if(!ok&&host!=null&&host.pendingSteer()&&modelTask.driver instanceof CodexDriver)
+                message+="\n"+a.getString(R.string.engine_codex_unconfirmed);
             String notice=leaveVisit();
             if(!notice.isEmpty())message+="\n"+notice;
             current=null;
@@ -711,6 +720,10 @@ final class StudioOperator {
                 return true;
             }
             private int callsThisTurn;
+            private int steering;
+            private boolean pendingSteer(){
+                return steering==revision&&sent!=revision&&queued.isEmpty()&&!webClosed&&!webReturned&&!needsState;
+            }
             private boolean answeredQuestion;
             private final StringBuilder visible=new StringBuilder();
             private long lastPaint;
@@ -741,6 +754,12 @@ final class StudioOperator {
                         var model=agent.provider.agentSpec(agent.selection,!images.isEmpty()||agent.device!=null||pageTask);
                         if(!agent.driver.engine().supports(model.provider())){
                             main.post(()->finish(a.getString(R.string.engine_unsupported_account),false));return;
+                        }
+                        if(agent.driver instanceof CodexDriver&&!images.isEmpty()&&!model.vision()){
+                            main.post(()->advance(()->{
+                                assistant.codex.unsupportedImages(images);
+                                finish(a.getString(R.string.ai_images_no_vision),false);
+                            }));return;
                         }
                         if((agent.device!=null||pageTask)&&!model.vision()){
                             main.post(()->finish(pageTask?"浏览网页需要支持图片的模型":"设备控制需要支持图片的模型",false));return;
@@ -774,6 +793,9 @@ final class StudioOperator {
                             failure instanceof ModelProvider.Failure f?f:null;
                         main.post(()->advance(()->{
                             quota=error!=null&&error.reason==ModelProvider.Reason.QUOTA;
+                            if(selected==null&&error!=null&&error.reason==ModelProvider.Reason.NO_VISION
+                                    &&agent.driver instanceof CodexDriver&&!images.isEmpty())
+                                assistant.codex.unsupportedImages(images);
                             String reason=failure instanceof CodexStdio.Changed?a.getString(R.string.engine_codex_changed):
                                 failure instanceof AgentDriver.IterationLimit?failure.getMessage():"Agent 请求未完成，请检查进度后继续";
                             if(agent.driver instanceof CodexDriver codex){
@@ -809,10 +831,18 @@ final class StudioOperator {
                     boolean codex=agent.driver.engine()==AgentDriver.Engine.CODEX;
                     AgentProvider.Admission admission=(characters,image)->{
                         if(!foreground(()->{
-                            if(codex&&(sent!=revision||!queued.isEmpty()||webClosed||webReturned))return false;
+                            if(codex){
+                                if(pendingSteer()&&((CodexDriver)agent.driver).delivered()==revision){
+                                    sent=revision;
+                                    assistant.codex.partial("");
+                                }
+                                if(sent!=revision&&!pendingSteer()||!queued.isEmpty()||webClosed||webReturned)return false;
+                            }
                             observeChanges();
                             usage.request(characters,image);
-                            imageBytes=Math.max(0,payload.length()-characters)*3L/4+AiImage.cost(queued);
+                            // Older in-flight payloads exclude not-yet-steered images.
+                            if(!codex||!pendingSteer())
+                                imageBytes=Math.max(0,payload.length()-characters)*3L/4+AiImage.cost(queued);
                             callsThisTurn=0;
                             answeredQuestion=false;
                             visible.setLength(0);
@@ -841,9 +871,10 @@ final class StudioOperator {
                 Addition addition=foreground(()->{
                     agent.stage=null;
                     if(sent==revision&&queued.isEmpty()&&!webReturned&&!webClosed)return null;
-                    // Isolated Codex turns cannot be resumed. Keep the revision stale
-                    // until the caller stops, including across both worker threads.
-                    if(agent.driver.engine()==AgentDriver.Engine.CODEX)return new Addition("",List.of());
+                    // The isolated worker consumes supplements via turn/steer.
+                    // A workspace or browser change must still invalidate the turn.
+                    if(agent.driver.engine()==AgentDriver.Engine.CODEX)
+                        return pendingSteer()?null:new Addition("",List.of());
                     String amendment=String.join("\n",updates.subList(sent,revision));
                     if(webClosed){
                         webClosed=false;

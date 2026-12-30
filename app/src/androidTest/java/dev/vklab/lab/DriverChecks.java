@@ -52,6 +52,27 @@ final class DriverChecks {
         return call("edit","path",Project.ENTRY,"old","value=17","text","value=42");
     }
 
+    // A follow-up must be a single user input. It can remain in the next
+    // request's history, but must never become an additional user message.
+    static void singleUserInput(JSONArray input,String marker)throws JSONException{
+        int matches=0;
+        for(int i=0;i<input.length();i++){
+            var item=input.getJSONObject(i);
+            if(!"message".equals(item.opt("type"))||!"user".equals(item.opt("role")))continue;
+            var content=item.getJSONArray("content");
+            for(int j=0;j<content.length();j++){
+                var part=content.getJSONObject(j);
+                if(!"input_text".equals(part.opt("type")))continue;
+                String text=part.getString("text");
+                if(text.contains(marker)){
+                    check(text.indexOf(marker)==text.lastIndexOf(marker),"duplicated text in user input");
+                    matches++;
+                }
+            }
+        }
+        check(matches==1,"expected one user input, got "+matches);
+    }
+
     @FunctionalInterface interface Script {
         JSONObject respond(int index,JSONObject previous,List<String> images)throws Exception;
     }
@@ -65,6 +86,8 @@ final class DriverChecks {
         private volatile Throwable failure;
         private volatile int posts;
         private boolean manualSwitch;
+        private volatile String supplement;
+        private volatile int receivedAt=-1;
         private String damaged="";
         private boolean compact;
         private AgentDriver.Model catalog;
@@ -172,6 +195,10 @@ final class DriverChecks {
                 }else if(manualSwitch&&index==1){
                     check(input.toString().contains("旧工程指令已失效")&&previous==null,"stale reply replayed");
                 }else if(index>0)check(previous!=null&&(opaque||manualSwitch||compact),"lost call id or continuation");
+                if(supplement!=null&&index>0){
+                    singleUserInput(input,supplement);
+                    if(receivedAt<0)receivedAt=index;
+                }
                 admission.before(body.length()-imageChars,!images.isEmpty());
                 events.beforePost();
                 JSONObject action=script.respond(index,previous,images);
@@ -219,16 +246,21 @@ final class DriverChecks {
         return main(()->{
             check(!a.getFileStreamPath(project.key()).exists(),"project collision");
             a.loadDraft(project.copy());
-            fixture.codex=engine==AgentDriver.Engine.CODEX;
-            AgentDriver driver=CodexDriver.open(a,engine);
-            var task=a.operator.new ProviderTask(observer->{fixture.events=observer;return fixture;},
-                fixture.catalog!=null?ModelProvider.Selection.AUTO:new ModelProvider.Selection(fixture.modelName(),"high"),driver);
-            if(!a.operator.beginTask(prompt,new StudioOperator.Grant(manual),task,images)){
-                task.close();
-                throw new AssertionError("task rejected");
-            }
-            return task;
+            return begin(prompt,new StudioOperator.Grant(manual),fixture,images);
         });
+    }
+    // Called on the UI thread. A relay keeps the open editor and its undo history.
+    private StudioOperator.ProviderTask begin(String prompt,StudioOperator.Grant grant,
+                                              Fixture fixture,List<AiImage> images)throws Exception{
+        fixture.codex=engine==AgentDriver.Engine.CODEX;
+        AgentDriver driver=CodexDriver.open(a,engine);
+        var task=a.operator.new ProviderTask(observer->{fixture.events=observer;return fixture;},
+            fixture.catalog!=null?ModelProvider.Selection.AUTO:new ModelProvider.Selection(fixture.modelName(),"high"),driver);
+        if(!a.operator.beginTask(prompt,grant,task,images)){
+            task.close();
+            throw new AssertionError("task rejected");
+        }
+        return task;
     }
     private void completed(Fixture fixture,StudioOperator.ProviderTask task)throws Exception{
         test.awaitUi(()->!a.operator.active(),"driver completion");
@@ -289,7 +321,14 @@ final class DriverChecks {
         });
         long start=SystemClock.elapsedRealtime();
         var task=begin(blank,"从空白 main.cpp 写控制台程序，把 17 改成 42，读回并编译运行，检查标准输出。",false,trial,png);
+        var runner=(DeviceRunner)field(a,"deviceRunner");
+        test.awaitUi(()->runner.active()||!a.operator.active(),"running console");
+        trial.supplement="请保留编译结果并核对输出 "+UUID.randomUUID();
+        check(main(()->runner.active()&&a.operator.add(trial.supplement)&&a.operator.active()&&
+            field(field(a.operator,"current"),"modelTask")==task),"lost active tool");
         completed(trial,task);
+        check(trial.receivedAt==6&&trial.posts==7,"missing or repeated live supplement");
+        test.checkpoint(engine+" / running tool: one user input on POST 7 / "+trial.supplement);
         check(task.totals().tools()==6&&Project.load(a,blank.key()).sameContents(blank),"unexpected tool count or save");
         long elapsed=SystemClock.elapsedRealtime()-start;
         undo(blank,EDITED);
@@ -400,7 +439,13 @@ final class DriverChecks {
         var before=project(tag+cause,CODE);
         var after=cause.equals("Reload")?project(tag+"C",CODE):before;
         var trial=new Fixture((n,r,images)->{
-            if(n==1)return call("state");
+            if(n==1){
+                if(cause.equals("FollowUp")){
+                    check(r.getBoolean("isError"),"stale edit was not rejected");
+                    pixel(images,1,Color.GREEN);
+                }
+                return call("state");
+            }
             if(n==2){check(after.name.equals(r.getString("name")),"reload target");return null;}
             check(n==0,"extra response");
             entered.countDown();
@@ -411,6 +456,7 @@ final class DriverChecks {
             }finally{finished.countDown();}
         });
         trial.manualSwitch=cause.equals("Reload");
+        var followUp=List.of(color(Color.GREEN));
         var task=begin(before,"把 17 改为 42。",true,trial,List.of());
         try{
             test.awaitUi(()->entered.getCount()==0||!a.operator.active(),"held post");
@@ -422,7 +468,8 @@ final class DriverChecks {
                 switch(cause){
                     case "Stop" -> a.operator.interrupt("停止本次测试");
                     case "FollowUp" -> {
-                        check(!a.operator.add("补充草稿")&&!a.operator.active(),"resumed obsolete turn");
+                        trial.supplement="不要改动，改为核对绿色参考图 "+UUID.randomUUID();
+                        check(a.operator.add(trial.supplement,followUp)&&a.operator.active(),"follow-up stopped task");
                     }
                     case "Revoke" -> trial.live=false;
                     case "Reload" -> a.loadDraft(after.copy());
@@ -434,7 +481,13 @@ final class DriverChecks {
         check(finished.await(5,TimeUnit.SECONDS),"provider did not return");
         test.awaitUi(()->!a.operator.active(),"late result");
         test.waitForIdleSync();
-        // The isolated Codex driver must terminate on an amendment. It cannot resume the old thread.
+        if(cause.equals("FollowUp")){
+            completed(trial,task);
+            check(trial.receivedAt==1&&trial.posts==3&&main(()->a.current().sameContents(before)),"stale follow-up edit");
+            test.checkpoint(engine+" / stale edit rejected: one user input on POST 2, retained once on POST 3 / "+trial.supplement);
+            return;
+        }
+        // A manual project switch still invalidates the isolated turn.
         boolean resumed=trial.manualSwitch&&engine!=AgentDriver.Engine.CODEX;
         if(resumed)completed(trial,task);
         check(task.closed&&task.totals().tools()==(resumed?1:0)&&
@@ -444,7 +497,41 @@ final class DriverChecks {
     private static JSONObject imagePart(String value){
         return obj("type","input_image","image_url",value);
     }
+    private static JSONObject userText(String... values){
+        var parts=new JSONArray();
+        for(var value:values)parts.put(obj("type","input_text","text",value));
+        return obj("type","message","role","user","content",parts);
+    }
+    private static void supplementBoundary()throws Exception{
+        var ledger=new CodexImages(List.of());
+        String first="用户补充（1）\n继续核对",second="用户补充（2）\n继续核对",third="用户补充（3）\n继续核对";
+        var start=userText(obj("task","继续核对","history",first).toString());
+        var initial=new JSONArray().put(start);
+        ledger.verify(initial);
+        ledger.expect(1,first,List.of());
+        ledger.expect(2,second,List.of());
+        ledger.verify(initial);
+        check(ledger.delivered()==0,"history accepted as supplement");
+        var one=userText(first);
+        var two=userText(second);
+        for(var invalid:List.of(new JSONArray().put(start).put(one).put(one).put(two),
+                new JSONArray().put(start).put(two).put(one).put(two),
+                new JSONArray().put(start).put(userText(first,first)).put(two))){
+            try{ledger.verify(invalid);throw new AssertionError("replayed or reordered supplement");}
+            catch(ModelProvider.Failure denied){}
+            check(ledger.delivered()==0,"bad input advanced the revision");
+        }
+        var both=initial.put(one).put(two);
+        ledger.verify(both);
+        ledger.verify(both);
+        check(ledger.delivered()==2,"lost identical request with distinct revisions");
+        ledger.expect(3,third,List.of());
+        ledger.verify(both,true);
+        ledger.verify(new JSONArray().put(userText("摘要："+first)).put(userText(third)));
+        check(ledger.delivered()==3,"supplement after compaction");
+    }
     private static void imageBoundary(Bundle out)throws Exception{
+        supplementBoundary();
         String red=color(Color.RED).dataUrl(),blue=color(Color.BLUE).dataUrl();
         var ledger=new CodexImages(List.of(red,blue));
         var parts=new JSONArray();
@@ -455,6 +542,7 @@ final class DriverChecks {
         try{ledger.verify(input);throw new AssertionError("reordered images");}catch(ModelProvider.Failure denied){}
         parts.put(0,imagePart(red)).put(1,imagePart(blue));
         ledger.verify(input);
+        try{ledger.verify(new JSONArray());throw new AssertionError("lost selected images");}catch(ModelProvider.Failure denied){}
         ledger.result("read-file",List.of(blue));
         var image=new JSONArray().put(imagePart(red));
         var receipt=obj("type","function_call_output","call_id","read-file","output",image);
@@ -465,7 +553,23 @@ final class DriverChecks {
         try{ledger.verify(input);throw new AssertionError("wrong image owner");}catch(ModelProvider.Failure denied){}
         receipt.put("call_id","read-file");
         ledger.verify(input);
-        out.putString("images","PASS · selected order, missing and substituted PNG, tool result ownership");
+        ledger.expect(1,"first",List.of(blue));
+        ledger.expect(2,"next",List.of());
+        var more=new JSONArray().put(obj("type","input_text","text","first"));
+        input.put(obj("type","message","role","user","content",more));
+        input.put(obj("type","message","role","user","content",new JSONArray().put(imagePart(blue))));
+        try{ledger.verify(input);throw new AssertionError("wrong message owner");}catch(ModelProvider.Failure denied){}
+        input.remove(input.length()-1);
+        more.put(imagePart(blue));
+        ledger.verify(input);
+        check(ledger.delivered()==1,"acknowledged an absent supplement");
+        input.put(obj("type","message","role","user","content",
+            new JSONArray().put(obj("type","input_text","text","next"))));
+        ledger.verify(input);
+        check(ledger.delivered()==2,"missing next supplement");
+        input.remove(input.length()-1);
+        try{ledger.verify(input);throw new AssertionError("lost delivered text");}catch(ModelProvider.Failure denied){}
+        out.putString("images","PASS · PNG order and ownership, supplement replay, repeated user text and compaction");
     }
 
     private void brokenStream(Bundle out)throws Exception{
@@ -486,6 +590,39 @@ final class DriverChecks {
                 "unverified edit or unexpected failure");
         }
         out.putString("streams","PASS · truncated stream, failure after completed and foreign shell tool blocked");
+    }
+
+    // Exercise Android's real file attributes, including links that the isolated
+    // file broker cannot create. Use only the private synthetic frame for this run.
+    private void outputBoundary(Bundle out)throws Exception{
+        var files=new RunFiles(a,()->tag,false);
+        var root=files.run.resolve("output");
+        var dir=java.nio.file.Files.createDirectories(root.resolve("gallery"));
+        var image=dir.resolve("frame.png");
+        java.nio.file.Files.write(image,color(Color.GREEN).png);
+        try{files.outputRoot();throw new AssertionError("unfinished output");}catch(IOException denied){}
+        var produced=RunFiles.class.getDeclaredField("produced");
+        produced.setAccessible(true);produced.setBoolean(files,true);
+        check(files.finish(true),"closed output");
+        var frame=RunOutput.image(files,"gallery/frame.png");
+        try{check(frame.getPixel(0,0)==Color.GREEN,"output pixels");}
+        finally{frame.recycle();}
+        java.nio.file.Files.createSymbolicLink(root.resolve("alias"),dir);
+        try{RunOutput.image(files,"alias/frame.png");throw new AssertionError("symbolic link");}catch(IOException denied){}
+        try{RunOutput.image(files,"../input/frame.png");throw new AssertionError("escaped file");}catch(IOException denied){}
+        String proof="PASS · closed PNG pixels, unfinished output, symlink and traversal";
+        var alias=root.resolve("copy.png");
+        try{java.nio.file.Files.createLink(alias,image);}
+        catch(java.nio.file.AccessDeniedException blocked){
+            // Android may reject link(2) before an app can create a hard link.
+            check(java.nio.file.Files.notExists(alias,java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                &&android.system.Os.lstat(image.toString()).st_nlink==1,"partial link");
+            out.putString("output",proof+" · OS blocked hard link creation");
+            return;
+        }
+        for(var path:List.of("gallery/frame.png","copy.png"))
+            try{RunOutput.image(files,path);throw new AssertionError("hard link");}catch(IOException denied){}
+        out.putString("output",proof+" · app rejected both hard links");
     }
 
     private void render(Bundle out)throws Exception{
@@ -526,7 +663,13 @@ final class DriverChecks {
     private void select(CodexPanel panel,String picker,String target)throws Exception{
         main(()->{
             var button=(android.widget.TextView)field(panel,picker);
-            if(picker.equals("modePicker"))fits(button);
+            if(picker.equals("modePicker")){
+                var layout=button.getLayout();
+                test.checkpoint("mode "+button.getText()+" width="+button.getWidth()+
+                    " needed="+button.getPaint().measureText(button.getText().toString())+
+                    " ellipsis="+(layout==null?-1:layout.getEllipsisCount(0)));
+                fits(button);
+            }
             check(button.isEnabled()&&button.isShown()&&button.performClick(),"picker missing");
             return null;
         });
@@ -587,6 +730,95 @@ final class DriverChecks {
             check("palette-42".equals(driver.chat(transport,model,"Chat fixture",input,AiImage.urls(images))),"Chat reply");
         }
     }
+    private void relayHistory(String before,String after)throws Exception{
+        test.runOnMainSync(()->a.select(Project.ENTRY));
+        test.waitForIdleSync();
+        for(var button:List.of(ui.undo,ui.redo)){
+            String expected=button==ui.undo?before:after;
+            check(main(()->button.isShown()&&button.isEnabled()&&button.performClick()),"history button");
+            test.waitForIdleSync();
+            check(main(()->expected.equals(a.current().source())&&expected.contentEquals(ui.editor.getText())),
+                "wrong relay revision after "+(button==ui.undo?"undo":"redo"));
+        }
+    }
+    private void relayEdit(CodexPanel panel,AgentDriver.Engine target,String key,
+                           String before,int from,int to,String output)throws Exception{
+        test.runOnMainSync(a::ai);
+        test.waitForIdleSync();
+        select(panel,"modePicker","Agent · "+target.title);
+        engine=main(panel::engine);
+        check(engine==target,"wrong relay driver");
+        String old="value="+from,replacement="value="+to,after=before.replace(old,replacement);
+        var trial=new Fixture((n,r,images)->{
+            check(images.isEmpty()&&(n==0||!r.optBoolean("isError")),"relay action failed");
+            return switch(n){
+                case 0 -> read();
+                case 1 -> {
+                    check(before.equals(r.getString("text")),"driver missed previous revision");
+                    yield call("edit","path",Project.ENTRY,"old",old,"text",replacement);
+                }
+                case 2 -> read();
+                case 3 -> {check(after.equals(r.getString("text")),"wrong relay readback");yield null;}
+                default -> throw new AssertionError("relay replay");
+            };
+        });
+        var task=main(()->{
+            check(key.equals(a.current().key())&&a.approvalMode()==Approval.MANUAL,"relay scope");
+            return begin("读回当前代码，只把 "+old+" 改为 "+replacement+"，保留手动修改并读回。",
+                StudioOperator.sendGrant(a.approvalMode()),trial,List.of());
+        });
+        completed(trial,task);
+        check(trial.posts==4&&task.totals().tools()==3&&before.equals(Project.load(a,key).source()),
+            "relay calls or checkpoint");
+        relayHistory(before,after);
+        // Use the ordinary editor Run action only after the manual-mode Agent task has ended.
+        check(main(()->!a.operator.active()&&ui.run.isShown()&&ui.run.isEnabled()&&
+            ui.run.performClick()&&a.deviceActive()),"relay Run");
+        test.awaitUi(()->!a.deviceActive(),"relay console");
+        check(main(()->key.equals(a.current().key())&&after.equals(a.current().source())&&
+            after.equals(Project.load(a,key).source())&&a.report().optInt("exitCode",-1)==0&&
+            ui.console.getText().toString().contains(output)&&a.approvalMode()==Approval.MANUAL),"relay output");
+        test.checkpoint(engine+" / read-edit-read, undo/redo, Run, saved readback / "+output+" exit=0");
+    }
+    private void relay(Bundle out)throws Exception{
+        check(BuildConfig.CODEX_ISOLATED,"relay needs Codex");
+        String start=CODE.replace("value=17","value=0"),typed=CODE.replace("AGENT-","HUMAN-");
+        var original=project(tag+"Relay",start);
+        var key=original.key();
+        main(()->{
+            check(!a.getFileStreamPath(key).exists(),"relay collision");
+            a.loadDraft(original.copy());
+            a.ai();
+            return null;
+        });
+        test.waitForIdleSync();
+        var panel=(CodexPanel)field(field(a,"assistant"),"codex");
+        var saved=panel.engine();
+        try{
+            relayEdit(panel,AgentDriver.Engine.ADK,key,start,0,17,"AGENT-17");
+            main(()->{
+                a.select(Project.ENTRY);
+                int offset=ui.editor.getText().toString().indexOf("AGENT-");
+                check(offset>=0,"missing ADK output prefix");
+                ui.editor.getText().replace(offset,offset+6,"HUMAN-");
+                return null;
+            });
+            relayHistory(CODE,typed);
+            check(main(()->a.unsaved()&&CODE.equals(Project.load(a,key).source())),"manual draft overwritten");
+            test.checkpoint("Manual prefix edit, undo/redo, unsaved draft retained");
+            relayEdit(panel,AgentDriver.Engine.CODEX,key,typed,17,42,"HUMAN-42");
+            relayEdit(panel,AgentDriver.Engine.KOOG,key,typed.replace("value=17","value=42"),42,73,"HUMAN-73");
+        }finally{
+            if(main(()->!a.operator.active()&&panel.engine()!=saved)){
+                test.runOnMainSync(a::ai);
+                test.waitForIdleSync();
+                select(panel,"modePicker","Agent · "+saved.title);
+            }
+            check(a.getSharedPreferences("agent_driver",0).edit().commit(),"relay preference flush");
+        }
+        check(panel.engine()==saved,"relay driver restore");
+        out.putString("driver-relay","PASS · ADK → manual → Codex → Koog, one project, undo/redo and three real runs");
+    }
     private void picker(Bundle out)throws Exception{
         test.runOnMainSync(a::ai);
         test.waitForIdleSync();
@@ -633,7 +865,7 @@ final class DriverChecks {
 
     void run(String mode,Bundle out)throws Exception{
         var ctx=test.getTargetContext();
-        check(mode.matches("driver-(licenses|picker|upgrade-(save|read|stored|pick|persisted|mode)|auto-codex|tls|compact(-plan)?-codex|ui-(openai|deepseek|flash|plan|claude|gemini)|(render-)?(koog|adk|codex))")&&preview(ctx)
+        check(mode.matches("driver-(licenses|picker|relay|upgrade-(save|read|stored|pick|persisted|mode)|auto-codex|tls|compact(-plan)?-codex|ui-(openai|deepseek|flash|plan(-picker)?|claude|gemini)|(render-)?(koog|adk|codex))")&&preview(ctx)
             &&!new ChatGptAuth(ctx).signedIn(),"disposable preview AVD only");
         check(ApiVendor.selected==null&&Arrays.stream(ApiVendor.values()).noneMatch(ApiVendor::ready),"connected account");
         if(mode.equals("driver-licenses")){
@@ -715,13 +947,17 @@ final class DriverChecks {
                     var candidates=new JSONArray().put(obj("slug",slug,"visibility","list","supports_tools",true,
                         "input_modalities",new JSONArray().put("text").put("image"),"default_reasoning_level","high"));
                     ChatGptResponses.select(turn,obj("models",candidates));
-                    var trial=new Fixture((n,r,images)->switch(n){
-                        case 0 -> read();
-                        case 1 -> {check(CODE.equals(r.getString("text")),"read back");yield null;}
-                        default -> throw new AssertionError();
+                    var refs=List.of(color(Color.RED),color(Color.BLUE));
+                    var trial=new Fixture((n,r,images)->{
+                        check(images.equals(AiImage.urls(refs)),"wrong plan images");
+                        return switch(n){
+                            case 0 -> read();
+                            case 1 -> {check(CODE.equals(r.getString("text")),"read back");yield null;}
+                            default -> throw new AssertionError();
+                        };
                     });
                     trial.catalog=turn.spec;
-                    var task=begin(project(tag+"Auto"+slug.hashCode(),CODE),"读取代码。",true,trial,List.of());
+                    var task=begin(project(tag+"Auto"+slug.hashCode(),CODE),"核对两张参考图并读取代码。",true,trial,refs);
                     test.awaitUi(()->!a.operator.active(),"auto completion");
                     var driver=(CodexDriver)field(task,"driver");
                     test.checkpoint("AUTO "+slug+" posts="+trial.posts+" tools="+task.totals().tools()+" "+
@@ -730,7 +966,7 @@ final class DriverChecks {
                         !field(driver,"diagnostic").equals(""))failed++;
                 }
                 check(failed==0,"automatic selection");
-                out.putString("auto","PASS · synthetic plan catalog, six automatic models, real JNI");
+                out.putString("auto","PASS · synthetic plan catalog, six automatic models, two ordered PNGs, real JNI");
                 return;
             }
             if(mode.startsWith("driver-compact")){
@@ -761,13 +997,17 @@ final class DriverChecks {
             if(mode.startsWith("driver-ui-")){
                 if(mode.equals("driver-ui-claude"))CodexUiChecks.api(test,a,ApiVendor.CLAUDE);
                 else if(mode.equals("driver-ui-gemini"))CodexUiChecks.api(test,a,ApiVendor.GEMINI);
-                else if(mode.equals("driver-ui-plan"))CodexPlanUiChecks.run(test,a);
+                else if(mode.startsWith("driver-ui-plan"))CodexPlanUiChecks.run(test,a,mode.endsWith("-picker"));
                 else CodexUiChecks.run(test,a,!mode.endsWith("openai"),mode.endsWith("flash"));
                 out.putString(mode,"PASS");
                 return;
             }
             if(mode.equals("driver-picker")){picker(out);return;}
-            if(mode.startsWith("driver-render-"))render(out);
+            if(mode.equals("driver-relay")){relay(out);return;}
+            if(mode.startsWith("driver-render-")){
+                outputBoundary(out);
+                render(out);
+            }
             else{
                 console(out);
                 crossProject(out);

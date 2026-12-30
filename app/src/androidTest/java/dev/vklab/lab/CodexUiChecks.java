@@ -285,6 +285,11 @@ final class CodexUiChecks {
         if(!BuildConfig.CHATGPT_PLAN)check(main(()->"offline draft".contentEquals(((EditText)field(panel,"input")).getText())
             &&!AiRequestService.busy()&&!ChatGptAuth.authorizing()&&!a.operator.active()),"first provider changed draft or sent a request");
         // Select a bundled preset while signed out so that no catalogue request is possible.
+        check(main(()->{
+            var picker=(TextView)field(panel,"modelPicker");
+            var label=picker.getText().toString();
+            return label.contains(vendor.title)&&!label.contains(a.getString(R.string.plan_in_use));
+        }),"API selection mislabeled as plan");
         ui.click("modelPicker");choose(model);choose("("+effort+")");
         var expected=new ModelProvider.Selection(model,effort);
         check(expected.equals(field(panel,"selection")),"model not selected");

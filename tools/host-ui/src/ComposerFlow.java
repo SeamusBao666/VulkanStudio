@@ -1566,6 +1566,7 @@ public class ComposerFlow {
         var files=(RunFiles)field(task,"files");
         // An isolated process cannot make links through the file broker.
         java.nio.file.Path path=java.nio.file.Files.createDirectories(files.run.resolve("output").resolve("gallery"));
+        if(System.getProperty("os.name").startsWith("Windows"))OutputStat.root=path.getParent();
         java.nio.file.Files.write(path.resolve("frame.png"),color("output",Color.GREEN).png);
         java.nio.file.Files.write(path.resolve("bad.jpg"),color("wrong-type",Color.BLACK).png);
         ReflectionHelpers.setField(files,"produced",true);
@@ -1573,7 +1574,29 @@ public class ComposerFlow {
         finish.setAccessible(true);finish.invoke(task,code,null);
         return task;
     }
-    @Test public void outputNeedsFreshOwnerAndClosedScope()throws Exception{
+    // Windows lacks unix:nlink and Robolectric's Linux.lstat returns zero.
+    // Count the real aliases created inside this test's closed output tree.
+    // Android exercises kernel link counts and symlinks in DriverChecks.outputBoundary.
+    @org.robolectric.annotation.Implements(android.system.Os.class)
+    public static class OutputStat {
+        static java.nio.file.Path root;
+        @org.robolectric.annotation.Implementation
+        protected static android.system.StructStat lstat(String name)throws android.system.ErrnoException{
+            var value=new org.robolectric.shadows.ShadowLinux().stat(name);
+            if(root==null||name==null||!java.nio.file.Path.of(name).startsWith(root))return value;
+            var path=java.nio.file.Path.of(name);
+            try(var paths=java.nio.file.Files.walk(root)){
+                long count=0;
+                for(var other:paths.toList())
+                    if(!java.nio.file.Files.isSymbolicLink(other)&&java.nio.file.Files.isSameFile(path,other))count++;
+                return new android.system.StructStat(value.st_dev,value.st_ino,value.st_mode,count,
+                    value.st_uid,value.st_gid,value.st_rdev,value.st_size,value.st_atime,value.st_mtime,
+                    value.st_ctime,value.st_blksize,value.st_blocks);
+            }catch(IOException failed){throw new AssertionError(failed);}
+        }
+    }
+    @Test @Config(shadows=OutputStat.class)
+    public void outputNeedsFreshOwnerAndClosedScope()throws Exception{
         DeviceRunner runner=field(a,"deviceRunner");
         Object task=completedOutput(false,false,0);
         String id=a.executionStatus().getString("id");
@@ -1585,13 +1608,21 @@ public class ComposerFlow {
         assertThrows(IOException.class,()->runner.outputs(task,"bad-id"));
         assertEquals(16,RunOutput.image(files,"gallery/frame.png").getWidth());
         var link=files.outputRoot().resolve("link");
-        java.nio.file.Files.createSymbolicLink(link,files.outputRoot().resolve("gallery"));
+        try{java.nio.file.Files.createSymbolicLink(link,files.outputRoot().resolve("gallery"));}
+        catch(java.nio.file.FileSystemException noSymlinkPrivilege){
+            if(!System.getProperty("os.name").startsWith("Windows"))throw noSymlinkPrivilege;
+            // A normal Windows account may create hard links but not symlinks.
+            // Use another valid PNG under an alias. Neither name may be read.
+            java.nio.file.Files.createDirectory(link);
+            java.nio.file.Files.createLink(link.resolve("frame.png"),files.outputRoot().resolve("gallery/bad.jpg"));
+        }
         for(String path:List.of("gallery/bad.jpg","link/frame.png","/gallery/frame.png","gallery/../gallery/frame.png",
                 "../input/a.png","file:///frame.png","content://provider/name.png","gallery//frame.png","gallery\\frame.png"))
             assertThrows(path,IOException.class,()->RunOutput.image(files,path));
         var hard=files.outputRoot().resolve("copy.png");
         java.nio.file.Files.createLink(hard,files.outputRoot().resolve("gallery/frame.png"));
         assertThrows(IOException.class,()->RunOutput.image(files,"copy.png"));
+        assertThrows(IOException.class,()->RunOutput.image(files,"gallery/frame.png"));
         runner.reset();
         assertThrows(IOException.class,()->runner.outputs(task,id));
         for(int i=0;i<3;i++){
@@ -1636,7 +1667,8 @@ public class ComposerFlow {
         var zoom=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
         assertTrue(zoom.isShowing());zoom.dismiss();
     }
-    @Test public void outputConsentAndZoom()throws Exception{outputFlow(true);}
+    @Test @Config(shadows=OutputStat.class)
+    public void outputConsentAndZoom()throws Exception{outputFlow(true);}
     @Test public void outputDeclineEvenWithAuto()throws Exception{outputFlow(false);}
 
 

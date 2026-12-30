@@ -46,7 +46,14 @@ public class PlatformFlow {
         ReflectionHelpers.setField(a,"feedback",panel);
         panel.open();idle();
         AlertDialog dialog=ReflectionHelpers.getField(panel,"dialog");
+        android.view.ViewGroup form=ReflectionHelpers.getField(panel,"form");
         android.widget.EditText description=ReflectionHelpers.getField(panel,"description");
+        assertSame(description,form.getChildAt(0));
+        for(int i=0;i<form.getChildCount();i++){
+            var view=form.getChildAt(i);
+            assertFalse(view instanceof android.widget.RadioGroup||view instanceof android.widget.RadioButton);
+            if(view instanceof android.widget.CheckBox option)assertFalse(option.isChecked());
+        }
         android.widget.CheckBox source=ReflectionHelpers.getField(panel,"source");
         android.widget.CheckBox context=ReflectionHelpers.getField(panel,"context");
         description.setText("Export locally\npassword: fixture");
@@ -76,6 +83,9 @@ public class PlatformFlow {
         byte[] reviewed=ReflectionHelpers.getField(panel,"body");
         assertNotNull(reviewed);
         var visible=new JSONObject(new String(reviewed,java.nio.charset.StandardCharsets.UTF_8));
+        assertEquals(6,visible.length());
+        assertEquals("feedback",visible.getString("kind"));
+        assertEquals("",visible.getString("steps"));
         assertEquals("Export locally\n[redacted]",visible.getString("description"));
         assertEquals(BEFORE,visible.getJSONObject("source").getString("text"));
         var export=dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
@@ -157,6 +167,46 @@ public class PlatformFlow {
         assertNull(ReflectionHelpers.getField(panel,"body"));
         assertEquals(0,bytes.size());
         panel.close();idle();
+    }
+    private void restartProjectStorage(){
+        // Robolectric can reuse statics across test application directories.
+        ReflectionHelpers.setStaticField(ProjectStorage.class,"root",null);
+        ProjectStorage.init(a);
+    }
+    @Test public void pendingChatAssetsSurviveStartupCleanup()throws Exception{
+        // Keep the existing test process's root paired with its cached text IDs.
+        java.io.File original=ReflectionHelpers.getStaticField(ProjectStorage.class,"root");
+        try{
+            restartProjectStorage();
+            checkPendingChatAssets();
+        }finally{ReflectionHelpers.setStaticField(ProjectStorage.class,"root",original);}
+    }
+    private void checkPendingChatAssets()throws Exception{
+        // The encrypted pending slot contains the project JSON, not a second copy
+        // of its large objects. Use an opaque marker, without a real account.
+        byte[] data=new byte[ProjectStorage.INLINE+1];
+        new Random(41).nextBytes(data);
+        var answer=Protocol.obj("action","project","name","Pending","mode","cpp",
+            "files",Protocol.obj("main.cpp",BEFORE,"mesh.bin",Base64.getEncoder().encodeToString(data)));
+        var saved=Project.chatReply(answer.toString(),null).project().json();
+        String ref=saved.getJSONObject("files").getString("mesh.bin");
+        assertTrue(ProjectStorage.reference(ref));
+        var object=new java.io.File(a.getFilesDir(),"project-objects/"+ref.substring(1));
+        assertTrue(object.setLastModified(System.currentTimeMillis()-TimeUnit.DAYS.toMillis(2)));
+        for(String name:List.of("ai-history","ai-history-OPENAI-"+Protocol.hash("fixture-profile"))){
+            var slot=new java.io.File(a.getNoBackupFilesDir(),name+"/pending");
+            java.nio.file.Files.createDirectories(slot.getParentFile().toPath());
+            assertTrue(slot.createNewFile());
+            restartProjectStorage();
+            assertTrue("pending reply lost its asset in "+name,object.isFile());
+            var restored=Project.local(saved);
+            try(var in=ProjectStorage.open(restored.files.get("mesh.bin"))){
+                assertArrayEquals(data,in.readAllBytes());
+            }
+            assertTrue(slot.delete());
+        }
+        restartProjectStorage();
+        assertFalse("empty history directories must not block collection",object.exists());
     }
     @Test public void pinSavedProjectAndRejectDeletedShortcut()throws Exception{
         var launcher=a.getSystemService(android.content.pm.ShortcutManager.class);

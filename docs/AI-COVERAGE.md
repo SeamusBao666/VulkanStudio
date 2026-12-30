@@ -12,8 +12,9 @@
 |---|---|---|---|
 | ChatGPT 动态注册、重新授权、账号选择、忘记与退出 | 仅 `-PlocalCodex` 非 Play debug，由本人阅读说明、选择注册记录并在系统浏览器确认。授权、清除和系统解锁不开放给 AI 或外部调用方 | 核验登录不发草稿、拒绝套餐不推理、同邮箱不同注册分开、退出后可选原记录、忘记仅作用于本机。清除失败须提示重试，撤销未确认时到 ChatGPT 设置断开 | [离线身份测试](AI-UPGRADE.md#升级短测)及[本人核对路径](AI-OPERATOR.md#本机-chatgpt-接入范围) |
 | 套餐前台请求与账号边界 | 仅本人当前会话和所选内容，套餐不自动切换到 API 计费 | 分别在模型查询、对话和 Agent 期间切到后台，核对停止、回前台不重发。模拟续期失效和退出后切后台，换注册记录时检查旧图片、草稿、历史、审批与迟到调用均不沿用 | `test_chatgpt_auth.py`、`test_chatgpt_responses.py`，另按[设备说明](DRIVER-DEVICE-TESTS.md)手动核对生命周期与界面 |
-| [问题反馈](FEEDBACK.md) | 内置 Agent、MCP、AppFunctions 可按原有界面授权发现更多菜单并导航到空白表单。表单内容、提交、导出和系统确认只供本人操作。Chat 和分享不提交 | 预览并点发送才检查服务。只有校验成功的回执显示编号。拒绝过期预览、占位响应和重复提交，取消不自动重发 | `feedback`、`feedback-frame`、`tools/test_feedback.py`、Worker 合成协议 |
-| 个人非 Play debug 构建中 Codex 使用本人 ChatGPT 套餐 | 只在用户选择的套餐会话、模型目录、工具和前台授权内执行。与对话、ADK、Koog 复用连接，其他账号与外部入口不继承权限 | HTTP 200 按正文识别事件流，完整结束并核对回执后才允许调用。拒绝网页、单段 JSON、错误流、截断、停止和过期请求，不自动重发。界面只显示本地分类 | `driver-ui-plan`、`CodexTransportChecks`、[隔离构建](CODEX-ISOLATED-BUILD.md) |
+| [问题反馈](FEEDBACK.md) | 内置 Agent、MCP、AppFunctions 可按原有界面授权发现更多菜单并导航到空白表单。表单内容、提交、导出和系统确认只供本人操作。Chat 和分享不提交 | 只须描述，附件默认未选。预览并确认发送才检查服务。只有校验成功的回执显示编号。拒绝过期预览、占位响应和重复提交，取消不自动重发 | `feedback`、`feedback-frame`、`tools/test_feedback.py`、Worker 合成协议 |
+| 个人非 Play debug 构建中 Codex 使用本人 ChatGPT 套餐 | 只在用户选择的套餐会话、模型目录、工具和前台授权内执行。与对话、ADK、Koog 复用连接，其他账号与外部入口不继承权限 | 模型按钮标明套餐，菜单提供管理用量入口。HTTP 200 按正文识别事件流，完整结束并核对回执后才允许调用。拒绝网页、单段 JSON、错误流、截断、停止和过期请求，不自动重发。错误只显示本地分类 | `driver-ui-plan`、`driver-auto-codex`（合成身份与响应）、`CodexTransportChecks`、[隔离构建](CODEX-ISOLATED-BUILD.md) |
+| 运行中补充要求 | 本人在当前任务发送。图片须在模型能力和授权范围内，补充不扩大工具权限 | 编译运行期间保留原任务并核对后续请求。Codex 在原转次接收文字和图片，逐请求核对补充的顺序和次数，拒绝过期写入。原转次结束后未接收的补充留在输入框，等待主动发送。显式停止、撤权或手动换工程时拒绝旧调用 | [驱动设备测试](DRIVER-DEVICE-TESTS.md)中的 `driver-adk`、`driver-codex`、`driver-koog` |
 | Claude、Gemini API | ADK、Koog 使用本人所选的连接。纯对话无工具 | 双图按序返回，签名与调用 ID 配对。缺少必需签名、参数不完整或断流时禁止执行 | [供应商协议验证](PROVIDER-COMPATIBILITY.md)、`ProviderContinuationChecks` |
 | 内置 Agent 驱动选择 | 未保存驱动时默认 ADK，保留已有选择。内置 AI 用一个菜单平铺对话、Agent · Codex、Agent · ADK、Agent · Koog（已弃用）。在菜单查看当前选择及不可用原因。只在前台空闲时切换，不授予账号、工程或审批权限。MCP、AppFunctions 不继承驱动的会话 | 保留已选历史、附件和草稿。运行中先停止，加载或能力检查失败时明确拒绝。纯对话无动作接口 | `driver-picker`、`DriverChecks`、`AdkChecks`、[驱动与供应商](AGENT-DRIVERS.md) |
 | 全局工程及标签管理 | 内置任务、MCP 执行、AppFunctions 界面授权涵盖全部本地工程。只读 MCP、对话和分享无管理权 | 免单独勾选。手动切换后 Agent 和 MCP 先查 `state`，AppFunctions 重新 `ui_list`。阻断旧操作，延续用量统计，后台或撤权后拒绝执行 | `ComposerFlow.mcpGlobalWorkspaceAndStaleCommands`、`PlatformFlow.uiWorkspaceScopeAndTargetRefresh`、`test_agent.py` |
@@ -22,6 +23,7 @@
 | 任务持续执行 | 内置 Agent、MCP 和 AppFunctions 均不读取旧限额，也不提供调整工具 | 旧配置不能中断任务。后台、撤权、取消仍执行各入口的检查。只返回实际用量 | `SharedChecks`、`PlatformFlow.oldTaskPreferencesCannotEndAnAuthorizedSession`、`ComposerFlow` |
 | 改名与删除 | 遵守当前范围和本人选择的审批模式。自动审批也要核对操作及目标 | 否定、询问或歧义无法直接执行。改名回滚先校验清单、草稿及目录，提交后如收尾失败则保留新名并提示重试 | `SharedChecks`、`runtime-rename` |
 | 分享 ZIP 和带原生库的工程 | 导入沿用用户选择及预览校验。文档和运行文件不因导入进入模型上下文 | 核对单层目录和根目录的库字节、ABI 和移除结果。过期编辑拒绝覆盖 | `AiPackageChecks`、`skills`、`boundaries` |
+| 纯对话未读工程恢复 | ChatGPT 与各 API 账号的待恢复记录由原账号读取。启动清理只检查记录是否存在 | 有待恢复记录时暂缓清理，避免丢失未读工程引用的资源。记录处理完后，下次启动可清理过期且无引用的对象 | `PlatformFlow.pendingChatAssetsSurviveStartupCleanup` |
 | Agent、纯对话及人工接力 | 只延续当前账号选中的文字会话。纯对话不执行工具。撤回限当前内容仍匹配的任务 | 核对代码附件、真实发送内容、草稿变动、撤回和 ZIP 重建。旧回复不能静默覆盖新工程 | `preview`、`runtime-handoff` |
 | 浏览器续看、书签、清理 | 只在内置浏览器授权范围。逐一核对意图、动作及书签编号，续看还需同一会话、接收方和页面 | 关闭共享页不能直接读私人回落页，目标或文档变化后重新核对。敏感页拒绝 | `ControlLabChecks`、`BrowserLaunchChecks` |
 | 工程终端、运行文件和个人 sh | MCP 和 Agent 共用工程动作。AppFunctions 按调用方和函数授权。个人终端不开放，审批始终本人操作 | 核对命令目录、日志和输入隔离。冷启动只回收可辨认的过期工作目录，保留输出和链接目标 | `terminal`、`runtime-documents`、`runtime-recovery`、`boundaries` |

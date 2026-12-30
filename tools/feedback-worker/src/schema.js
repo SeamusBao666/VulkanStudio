@@ -66,7 +66,7 @@ export async function validate(bytes) {
     report = JSON.parse(raw);
   } catch { throw new Rejected(); }
   let keys = fields(report, ["v", "nonce", "kind", "description", "steps"], ["state", "source", "context", "frame"]);
-  requireValue(report.v === 1 && ["bug", "idea"].includes(report.kind));
+  requireValue(report.v === 1 && ["feedback", "bug", "idea"].includes(report.kind));
   requireValue(typeof report.nonce === "string" && /^[0-9a-f]{32}$/.test(report.nonce));
   text(report.description, 3000);
   text(report.steps, 3000, false);

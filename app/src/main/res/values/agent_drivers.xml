@@ -11,4 +11,7 @@
     <string name="engine_codex_model">This model or reasoning effort is unavailable with Codex.</string>
     <string name="engine_isolation_failed">Unable to start the isolated Codex process. No model request was sent.</string>
     <string name="engine_codex_changed">The task or project changed. Codex stopped. Review your draft and send a new request.</string>
+    <string name="engine_codex_not_ready">Codex cannot accept more input right now. Your draft is still here.</string>
+    <string name="engine_codex_text_answer">Answer this question with text. Send images as a follow-up.</string>
+    <string name="engine_codex_unconfirmed">Delivery of the last addition is unconfirmed. Review the message and reselect any images before retrying.</string>
 </resources>

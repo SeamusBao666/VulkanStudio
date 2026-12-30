@@ -55,7 +55,11 @@ final class CodexStdio implements AgentDriver {
     private Model model;
     private Stage stage=Stage.INIT;
     private String thread,turn,compaction,answer="",answerId="";
-    private boolean active,threadStarted;
+    private volatile boolean active;
+    private boolean threadStarted;
+    private long nextSteer=4;
+    private final Set<Long> steering=java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final Set<Long> awaitingAck=java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final ArrayDeque<JSONObject> beforeAck=new ArrayDeque<>();
     long tokens;
 
@@ -96,7 +100,34 @@ final class CodexStdio implements AgentDriver {
         live();
         return actions;
     }
-    private void send(JSONObject frame)throws IOException{
+    // Reserve before accepting the draft. Never block the UI on a pipe write.
+    long reserveSteer(){
+        synchronized(steering){
+            if(!active||closed.get())return 0;
+            long seq=nextSteer++;
+            steering.add(seq);
+            return seq;
+        }
+    }
+    private JSONArray userInput(String text,List<String> images)throws IOException{
+        var parts=new JSONArray().put(obj("type","text","text",text,"text_elements",new JSONArray()));
+        for(var image:images){
+            png(image);
+            parts.put(obj("type","image","url",image));
+        }
+        return parts;
+    }
+    // The provider pipe is single-flight. Queue input on the existing upstream
+    // turn, without preempting a buffered response or restarting the task.
+    void steer(long seq,String text,List<String> images)throws IOException{
+        live();
+        if(!active)throw new Changed();
+        var frame=obj("id",seq,"method","turn/steer","params",obj("threadId",thread,"expectedTurnId",turn,
+            "input",userInput(text,images)));
+        require(steering.contains(seq)&&awaitingAck.add(seq),Problem.ACK);
+        send(frame);
+    }
+    private synchronized void send(JSONObject frame)throws IOException{
         live();
         try{
             output.write(frame.toString());
@@ -309,7 +340,8 @@ final class CodexStdio implements AgentDriver {
             // Only static instructions and the menu precede the isolation acknowledgement.
             var started=request(2,"thread/start",obj("isolatedDynamicTools",true,"ephemeral",true,"approvalPolicy","on-request",
                 "sandbox","read-only","allowProviderModelFallback",false,"modelProvider",provider,
-                "environments",new JSONArray(),"model",model.id(),"baseInstructions","Use only provided Studio tools.",
+                "environments",new JSONArray(),"model",model.id(),"config",obj("features.instant_interrupt",false),
+                "baseInstructions","Use only provided Studio tools.",
                 "developerInstructions",guide,"dynamicTools",tools));
             checkSettings(started,true);
             var t=started.getJSONObject("thread");
@@ -317,12 +349,7 @@ final class CodexStdio implements AgentDriver {
             checkThread(t);
             while(!beforeAck.isEmpty())notification(beforeAck.remove());
             stage=Stage.TURN;
-            var parts=new JSONArray().put(obj("type","text","text",task,"text_elements",new JSONArray()));
-            for(var image:images){
-                png(image);
-                parts.put(obj("type","image","url",image));
-            }
-            var params=obj("threadId",thread,"input",parts);
+            var params=obj("threadId",thread,"input",userInput(task,images));
             if(!model.effort().isBlank())params.put("effort",model.effort());
             current(host);
             var ack=request(3,"turn/start",params).getJSONObject("turn");
@@ -342,6 +369,13 @@ final class CodexStdio implements AgentDriver {
             live();
             stage=active?Stage.STREAM:Stage.TURN;
             JSONObject frame=beforeAck.isEmpty()?receive():beforeAck.remove();
+            if(frame.has("id")&&!frame.has("method")){
+                require(active&&frame.opt("id") instanceof BigDecimal n&&n.scale()==0&&
+                    awaitingAck.remove(n.longValueExact())&&steering.remove(n.longValueExact())&&
+                    frame.optJSONObject("result")!=null&&
+                    turn.equals(frame.getJSONObject("result").opt("turnId")),Problem.ACK);
+                continue;
+            }
             String method=id(frame,"method");
             if(frame.has("id")){
                 stage=Stage.TOOL;
@@ -361,6 +395,10 @@ final class CodexStdio implements AgentDriver {
                     stage=Stage.RESULT;
                     var result=data.getJSONObject("turn");
                     require(active&&thread.equals(data.opt("threadId"))&&turn.equals(result.opt("id")),Problem.ID);
+                    synchronized(steering){
+                        active=false;
+                        require(steering.isEmpty(),Problem.ACK);
+                    }
                     require("completed".equals(result.opt("status"))&&result.isNull("error")&&
                         compaction==null&&pending.isEmpty()&&messages.isEmpty()&&!answer.isBlank(),Problem.INCOMPLETE);
                     var summary=result.getJSONArray("items");
