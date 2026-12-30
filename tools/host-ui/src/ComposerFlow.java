@@ -250,7 +250,8 @@ public class ComposerFlow {
             assertTrue(requests.get(initial+1).toString().contains("return 17;"));
         }
     }
-    private void mode(Approval mode){
+    private void mode(Approval mode){mode(mode,"ChatGPT");}
+    private void mode(Approval mode,String provider){
         click("approval");Dialog sheet=field(menus,"sheet");assertTrue(sheet.isShowing());
         var root=sheet.getWindow().getDecorView();
         var label=labelled(root,a.getString(mode==Approval.AUTO?R.string.ai_auto_approval:R.string.ai_manual_approval));
@@ -258,7 +259,7 @@ public class ComposerFlow {
         label.performClick();idle();
         if(mode==Approval.AUTO){
             assertTrue("task scope",text(root,a.getString(R.string.agent_local_help)));
-            assertTrue("provider",text(root,"ChatGPT"));
+            assertTrue("provider",text(root,provider));
         }
         var done=labelled(root,a.getString(R.string.ui_done));assertNotNull(done);
         done.performClick();idle();
@@ -295,9 +296,10 @@ public class ComposerFlow {
         assertEquals(AgentDriver.Engine.ADK,panel.engine());
         assertFalse(a.getSharedPreferences("agent_driver",0).contains("engine"));
     }
-    @After public void close(){
+    @After public void close()throws Exception{
         if(hold!=null)hold.countDown();
         if(a!=null){a.operator.interrupt("test finished");ctrl.pause().stop().destroy();}
+        if(offlineLibraryVendor!=null){offlineLibraryVendor.configure(null);ApiVendor.selected=null;}
         if(fixtureFailure!=null)throw fixtureFailure;
     }
     @Test public void sideBySideLaunchAndReadback()throws Exception{
@@ -572,15 +574,17 @@ public class ComposerFlow {
     @Test public void webMediaGeminiDefaultStillNoOriginal()throws Exception{
         googleReview(HostMedia.VIDEO,false);
     }
+    private void geminiPart(JSONObject part){
+        var parts=new JSONArray().put(part);
+        script.add(obj("candidates",new JSONArray().put(obj("content",obj("parts",parts),"finishReason","STOP"))));
+    }
     private void googleReview(String url,boolean nativeFile)throws Exception{
         HostMedia.install(a);
         mode(Approval.AUTO);
         geminiPreview=true;
         var call=obj("name","web_fetch","args",obj("url",url));
-        for(var part:List.of(obj("functionCall",call,"thoughtSignature","fixture-signature"),obj("text","Checked"))){
-            var parts=new JSONArray().put(part);
-            script.add(obj("candidates",new JSONArray().put(obj("content",obj("parts",parts),"finishReason","STOP"))));
-        }
+        geminiPart(obj("functionCall",call,"thoughtSignature","fixture-signature"));
+        geminiPart(obj("text","Checked"));
         enter("核对可分享的测试资料 "+url);click("send");
         webChoice(AlertDialog.BUTTON_POSITIVE);
         View view=preview();
@@ -1011,21 +1015,91 @@ public class ComposerFlow {
         prompt.getButton(AlertDialog.BUTTON_POSITIVE).performClick();idle();
         assertTrue(base.sameContents(a.current()));
     }
-    @Test public void libraryAutoCannotChooseOrImport()throws Exception{
-        mode(Approval.AUTO);
+    // Use the same offline provider in both builds. No plan session or native key store.
+    private ApiVendor offlineLibraryVendor;
+    private void libraryAgent(Approval approval){
+        var vendor=ApiVendor.GEMINI;
+        assertNull(ApiVendor.selected);assertFalse(vendor.ready());
+        offlineLibraryVendor=vendor;
+        geminiPreview=true;
+        ReflectionHelpers.setStaticField(ChatGptAuth.class,"flags",0);
+        ReflectionHelpers.setField(vendor,"key","offline-fixture-only");
+        ReflectionHelpers.setField(vendor,"profile",Protocol.hash("offline-gemini"));
+        ReflectionHelpers.callInstanceMethod(panel,"selectProvider",ReflectionHelpers.ClassParameter.from(ApiVendor.class,vendor));
+        assertSame(vendor,ApiVendor.selected);
+        ((AiHistory)field(panel,"history")).enabled(false);
+        ReflectionHelpers.setField(panel,"builtin",new AiMenus.Provider(vendor.title,ModelFixture::new,()->{}));
+        assertNotNull(panel.sendScope());
+        assertEquals(Approval.MANUAL,a.approvalMode());
+        if(approval==Approval.AUTO)mode(approval,vendor.title);
+    }
+    private void libraryTurn(String id,JSONObject args)throws Exception{
+        geminiPart(obj("functionCall",obj("name",MENU.route("library_import"),"id",id,
+            "args",args.put("op","library_import")),"thoughtSignature","fixture-"+id));
+    }
+    private JSONObject libraryResult(int index,String id,boolean error)throws Exception{
+        var contents=requests.get(index).getJSONArray("contents");
+        var call=contents.getJSONObject(contents.length()-1).getJSONArray("parts").getJSONObject(0).getJSONObject("functionResponse");
+        assertEquals(id,call.getString("id"));
+        var result=call.getJSONObject("response");
+        assertEquals(error,result.optBoolean("isError"));
+        return error?new JSONObject(result.getString("message")):result;
+    }
+    private List<String> forbidLibraryReads(){
         var reads=new CopyOnWriteArrayList<String>();
-        LibraryChecks.intercept(a,reads,false);
-        script.add(turn("library_import","bad",obj("name","https://example.org/x")));
-        script.add(turn("library_import","request",obj("name","tinyxml2")));
-        script.add(turn("library_import","again",obj("name","tinyxml2")));
-        script.add(done());
+        a.webClient=PublicReads.offline(chain->{
+            reads.add(chain.request().url().toString());throw new IOException("unexpected library download");
+        });
+        return reads;
+    }
+    @Test public void libraryAutoCannotChooseOrImport()throws Exception{
+        libraryAgent(Approval.AUTO);
+        var reads=forbidLibraryReads();
+        var base=a.current().copy();
+        libraryTurn("bad",obj("name","https://example.org/x"));
+        libraryTurn("empty",obj());
+        geminiPart(obj("text","已核对"));
+        enter("查看可选源码库，不要下载。");click("send");
+        waitFor("invalid sources rejected",()->!a.operator.active());
+        assertEquals(3,requests.size());
+        assertEquals("unknown_preset",libraryResult(1,"bad",true).getString("error"));
+        assertTrue(libraryResult(2,"empty",true).getString("error").contains("manifest"));
+        assertNull(libraryDialog());assertTrue(reads.isEmpty());assertTrue(base.sameContents(a.current()));
+    }
+    @Test public void libraryManualCancellationBlocksRepeat()throws Exception{
+        libraryAgent(Approval.MANUAL);
+        var reads=forbidLibraryReads();
+        var base=a.current().copy();
+        libraryTurn("request",obj("name","tinyxml2"));
+        libraryTurn("again",obj("name","tinyxml2"));
+        geminiPart(obj("text","已核对"));
         enter("查看 TinyXML2 来源，别下载");click("send");
         waitFor("review required",()->libraryDialog()!=null);
         assertTrue(reads.isEmpty());
-        libraryDialog().getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+        libraryDialog().getButton(AlertDialog.BUTTON_NEGATIVE).performClick();idle();
         waitFor("denied",()->!a.operator.active());
-        assertTrue(reads.isEmpty());assertTrue(inputAt(3).contains("denied"));
+        assertEquals(3,requests.size());
+        assertEquals("cancelled",libraryResult(1,"request",true).getString("error"));
+        assertEquals("denied",libraryResult(2,"again",true).getString("error"));
+        assertNull(libraryDialog());assertTrue(reads.isEmpty());assertTrue(base.sameContents(a.current()));
         assertFalse(a.current().hasDocuments());assertEquals(2,a.current().files.size());
+    }
+    @Test public void libraryAutoImportsPinnedSourceWithoutExecuting()throws Exception{
+        libraryAgent(Approval.AUTO);
+        var reads=new CopyOnWriteArrayList<String>();
+        LibraryChecks.intercept(a,reads,false);
+        libraryTurn("request",obj("manifest",LibraryChecks.manifest()));
+        geminiPart(obj("text","已核对"));
+        enter("请导入固定版本的 mathsum 源码库。");click("send");
+        waitFor("verified source import",()->!a.operator.active());
+        assertEquals(2,requests.size());
+        var result=libraryResult(1,"request",false);
+        assertEquals("ok",result.getString("status"));assertEquals("mathsum",result.getString("name"));
+        assertTrue(result.getBoolean("sha256Verified"));assertFalse(result.getBoolean("executed"));
+        assertEquals(3,reads.size());assertNull(libraryDialog());
+        assertEquals("int sum(int,int);\n",a.current().files.get("include/mathsum/sum.h"));
+        assertTrue(a.current().files.get("third_party/mathsum/src/sum.c").contains("return a+b"));
+        LibraryChecks.roundTrip(a,a.current().copy());
     }
     @Test public void libraryLiveOfficialFilesThenOfflineBuild()throws Exception{
         Assume.assumeTrue(Boolean.getBoolean("studio.live"));
