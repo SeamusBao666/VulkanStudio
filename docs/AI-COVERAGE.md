@@ -2,7 +2,7 @@
 
 [VicoFun 动作明细](AI-ACTIONS.md) 按业务动作统计，列出内置 Agent、外部 MCP 和 Android 16 App Functions 的字段、枚举与入口。内置 Agent 的实际工具集取决于任务、模型和授权。已停止提供跨应用设备控制。十一个浏览器工具只供内置视觉 Agent 使用，离线网页自测只注册它们和 `ask_user`。
 
-下表列的是原子动作名。内置 Koog 普通任务默认列出 19 项，视觉浏览器任务 20 项，网页自测 12 项。外部 MCP 的 `tools/list` 默认有 20 项，包括 10 个直达工具、5 个分类工具和 5 个协议入口。通过 `op` 指定分类内的原子动作。内部用 `tools(name)`、外部用 `inspect` 查参数。旧桌面 1.0 保留八个入口。详见[工具调用和兼容性](AI-OPERATOR.md)。
+下表列的是原子动作名。内置 Agent 普通任务默认列出 19 项，视觉浏览器任务 20 项，网页自测 12 项。外部 MCP 的 `tools/list` 默认有 20 项，包括 10 个直达工具、5 个分类工具和 5 个协议入口。通过 `op` 指定分类内的原子动作。内部用 `tools(name)`、外部用 `inspect` 查参数。旧桌面 1.0 保留八个入口。详见[工具调用和兼容性](AI-OPERATOR.md)。
 
 内置入口同时提供两种模式。Agent 可执行操作，Chat 和手动分享同属非执行式协作。表中“对话 / 分享”列描述可交付内容。Chat 由 VicoFun 向所选模型发送，手动分享由用户指定接收方。它们都不能替用户操作编辑器。
 
@@ -10,6 +10,9 @@
 
 | 操作 | 授权和范围 | 结果与失败处理 | 回归入口 |
 |---|---|---|---|
+| 个人非 Play debug 构建中 Codex 使用本人 ChatGPT 套餐 | 只在用户选择的套餐会话、模型目录、工具和前台授权内执行。与对话、ADK、Koog 复用连接，其他账号与外部入口不继承权限 | HTTP 200 按正文识别事件流，完整结束并核对回执后才允许调用。拒绝网页、单段 JSON、错误流、截断、停止和过期请求，不自动重发。界面只显示本地分类 | `driver-ui-plan`、`CodexTransportChecks`、[隔离构建](CODEX-ISOLATED-BUILD.md) |
+| Claude、Gemini API | ADK、Koog 使用本人所选的连接。纯对话无工具 | 双图按序返回，签名与调用 ID 配对。缺少必需签名、参数不完整或断流时禁止执行 | [供应商协议验证](PROVIDER-COMPATIBILITY.md)、`ProviderContinuationChecks` |
+| 内置 Agent 驱动选择 | 未保存驱动时默认 ADK，保留已有选择。内置 AI 用一个菜单平铺对话、Agent · Codex、Agent · ADK、Agent · Koog（已弃用）。在菜单查看当前选择及不可用原因。只在前台空闲时切换，不授予账号、工程或审批权限。MCP、AppFunctions 不继承驱动的会话 | 保留已选历史、附件和草稿。运行中先停止，加载或能力检查失败时明确拒绝。纯对话无动作接口 | `driver-picker`、`DriverChecks`、`AdkChecks`、[驱动与供应商](AGENT-DRIVERS.md) |
 | 全局工程及标签管理 | 内置任务、MCP 执行、AppFunctions 界面授权涵盖全部本地工程。只读 MCP、对话和分享无管理权 | 免单独勾选。手动切换后 Agent 和 MCP 先查 `state`，AppFunctions 重新 `ui_list`。阻断旧操作，延续用量统计，后台或撤权后拒绝执行 | `ComposerFlow.mcpGlobalWorkspaceAndStaleCommands`、`PlatformFlow.uiWorkspaceScopeAndTargetRefresh`、`test_agent.py` |
 | 暂存 B、查看 A、返回 B 合并 | 内置 Agent 和已获执行授权的 MCP 用 `open`。AppFunctions 由同一调用方通过已授权的工程列表操作。三者共用 `ProjectVisit` 校验 | 通过 `returnProject` 定位原工程，恢复手改和标准输入。存档冲突时停在 A，保留恢复副本。返回后先重读手改文件，拒绝盲写和其他调用方接管 | Robolectric 合成调用。MCP 回环 `mcpUnsavedDraftRoundTrip`、`mcpRejectsChangedSavedProject`，Android 16 服务 `uiDraftRoundTripAndCallerIsolation`、`uiDraftConflictAndRevocation`。独立应用的系统授权另验 |
 | 新名称、桌面启动和升级 | 保持原安装身份。原工程、协议及历史记录沿用原键 | 核对中英名称、示例和生成物。错误包名、错标签或缺 ABI 时校验失败 | `verify_studio.py apk`、`verify_play.py`、`upgrade-seed`、`upgrade`、`play` |
@@ -52,7 +55,7 @@
 | 标签、过滤、排序、固定快捷方式（Tags、LibraryOrder、ProjectShortcuts） | `tag`、`projects(text)`，排序用 `order` | 获准操作后可用 `tag` 查询、增减单项关联并用 `projects(text)` 筛选 | 界面操作授权覆盖全库，换工程须重新列控件 | 不传标签或授权 | `projects` 按当前存档顺序分段检索，未命中也要检查 `next`。不会修改本人的界面筛选。按名称或示例 ID 排序后读取 movedTo 和 items。全局删除和重命名标签未加入外部工具。系统桌面固定步骤本人确认。 |
 | 工程窗口设置（ProjectPanel、WindowSettings） | `state.windowDefaults`、`window` | 同左 | 控件 | 完整工程可带默认值 | 用 `target` 选择一项工程默认值，`old` 必须匹配现值，`text` 必须符合该项取值范围。复用工程草稿、备份和差异，不改系统设置。 |
 | 文件树展开、增删、移动、读取、查找与替换（FileExplorer、CodeSearch） | `tree list stat mkdir move remove read find select edit write` | 同名动作 | `listFiles readFile edit` 及授权控件 | 版本化替换或完整工程 | 首次读、手改后重读、唯一匹配、错误路径、二进制和目录边界。不会模拟点击替换按钮绕过编辑校验。 |
-| 选区、撤销重做、差异、任务前草稿（CodeEditor、FileDiff、TaskChanges、ChatFeed） | `selection select_range undo redo diff`，整次任务撤销由用户点 | `selection`，`diff` 仅限当前工程和本次操作授权，重载清空 | 只读回当前内容或使用控件 | 导入前显示变动与缺失文件 | 整次还原前核对任务后快照。编辑器 undo/redo 可能涉及用户原有操作，保留在内置授权内。不能从外部查询内置对话历史。 |
+| 选区、撤销重做、差异、任务前草稿（CodeEditor、FileDiff、TaskChanges、ChatFeed） | `selection select_range undo redo diff`，整次任务撤销由用户点 | `selection`，`diff` 仅限当前工程和本次操作授权，重载清空 | 只读回当前内容或使用控件 | 导入前显示变动与缺失文件 | 整次还原前核对任务后快照。各入口的编辑按工程共用历史，确认应用的同工程回复、还原草稿和多文件变更均可撤销。内置 undo/redo 逐路径核对手改，拒绝跨到文档、资源或设置。外部无权读历史。见 `draft-undo`、`editorHistory*`、`uiDraftRoundTripAndCallerIsolation`、`mcpPairingConcurrencyAndReadback`。 |
 | 图片、音频、资源名、导入或替换资源（FileExplorer、AudioPreview、AssetImport） | `image audio stat` 与 `handoff` | `image audio stat`，资源导入交接 | 部分控件 | 附图对照，正式资源随工程交付 | 资源名和可预览内容分开。系统文件选择、受保护资料和外发授权留给用户。 |
 | 公共资料（WebResearch、studio-web） | `web_fetch web_search`，内置 Agent 通过 `tools(name=network)` 发现并选择 | 客户端自行检索，不转发 | 不开放 | 无工具执行权 | 本人贴入直链可只读或预览，媒体另经本人决定是否发送。可按任务改写公开词并多次检索，继续读命中正文。回执区分命中与已读，离开前台撤权。见[资料范围](WEB-MEDIA.md) |
 | 工程 → 第三方库 | library_list、library_import、library_remove、stat | 查询清单和文件 | 无库专用映射 | 支持随工程包传递 | 固定 HTTPS 清单或本人选 ZIP、.so。按源字节校验哈希和 ABI，导出按实际依赖打包。详见[操作指南](WEB-RESEARCH.md)。 |
@@ -63,6 +66,7 @@
 | 输入副本、运行产物、另存（RunFilePanel、RunFiles、RunOutput） | `output_list output_image output_stat` | 同名动作 | 可按授权读诊断，无输出目录授权 | 用户主动交换 | 必须本人同意分享本任务最近一次成功运行的名称与缩略图。不能读取手动运行、输入目录、临时文件、链接或其他实例。可读回字节数与 SHA-256，未开放任意文件正文。 |
 | APK 配置、签名和安装（ApkManifestPanel、ApkExportPanel、ApkInstaller） | 工程文本编辑、`apk_status` | 同名动作 | 普通工程文本读取及局部替换 | 交换工程 | 可检查清单语法、声明权限及是否正在构建。可核对导出阶段，最终签名预览由本人检查。密钥、签名身份、替换应用、平台许可和实际安装需本人。 |
 | 应用语言、运行确认、账户、语音、隐私、问题上报（StudioActivity、AiMenus、PlayPrivacy） | settings、conversation 和普通控件 | settings 和普通控件 | 同左，按调用方范围 | 无控制指令 | 切语言后重新检查 activeLocale 与 applied。审批、信任、登录、账号、系统授权、发出报告和隐私设置始终需要本人。不得用自动审批改变这些边界。 |
+| 内置 Agent 驱动和模型选择 | 本人选择。Codex 仅在个人本地非 Play debug 构建显式使用 `-PlocalCodex` 时启用，ADK、Koog（已弃用）共用业务执行器 | 外部客户端自行选择 | 调用方自行选择 | Chat 沿用原连接。手动分享不启动驱动 | 工具不能替本人更改账号或代理。运行中锁定，拒绝不支持的连接、过期调用和断流。回执含驱动、模型和用量。见 [驱动说明](AGENT-DRIVERS.md) |
 | AI 输入、附件、历史、语音和停止（CodexPanel、ChatFeed、OperatorPanel） | 本人启动或补充，`ask_user recall conversation` 仅限本次任务和授权会话 | 客户端管理自己的对话 | 调用方管理自己的对话 | Chat 允许未应用草稿追问，分享用文件或文字交接 | 不允许工具操作自身或其他 AI 的账号、登录、同意、输入或发送。统计用量，不提供任务上限设置。 |
 
 ## 接口约定
@@ -84,7 +88,7 @@
 | 场景 | 本次已验证 | 设备验证入口 |
 |---|---|---|
 | 内置 Agent | `ComposerFlow` 从模式菜单发送。读 17、改 42、读回、保存并编译。单独检查手动拒绝、自动模式、登录代次、同名重载、后台暂停、补充、过时批次、Stop 和用户回答。 | `agent-permissions`、`agent-draft`、`agent-flow`、`agent-run`、`providers` |
-| 公开图片、PDF 和短视频 | `PublicWebTest`、`ComposerFlow.webMedia*`、`ProviderContract`、`WebMediaChecks`，覆盖内容和字节限额、拒绝、撤权、仅文字及有选择的 Koog 附件。 | [平台测试](WEB-MEDIA.md)，系统解码服务和本人模型连接需设备核对 |
+| 公开图片、PDF 和短视频 | `PublicWebTest`、`ComposerFlow.webMedia*`、`ProviderContract`、`WebMediaChecks`，覆盖内容和字节限额、拒绝、撤权、仅文字及经核准的 ADK、Koog 附件。 | [平台测试](WEB-MEDIA.md)，系统解码服务和本人模型连接需设备核对 |
 | 公共资料与工程源码库 | `ComposerFlow.web*`、`library*`、`OfflineLibraries`。合成模型请求与可选真实资料访问分别标识，覆盖无清单本地 ZIP、移除、哈希与归档拒绝。禁止公共读取后走本地预设文件、整份工程重导入、冷编译及错误对照。 | [试用步骤](WEB-RESEARCH.md)，套餐登录及设备运行另验 |
 | 多图和运行产物 | 选择、删除、顺序、放大、初始及补充图片、工具调用 ID、非视觉本机预览、ZIP / JSON 和只读 URI。以合成的运行完成事件检查输出分享、拒绝、链接、错误后缀、实例切换。 | 运行一个生成两张 PNG 的临时工程，核对实际像素、运行 ID 和授权。 |
 | 对话与手动交换 | `chat*`、`sharedRepliesAndManualImport` 经过实际服务、预览或粘贴。旧响应、过期补丁、失败原子性、私有文件保留、单独另存、备份、后台回复、拒绝权限指令。 | `preview`、`boundaries`，另用系统接收应用核验多图和 ZIP。 |

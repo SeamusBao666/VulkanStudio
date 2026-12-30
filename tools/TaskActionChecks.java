@@ -165,7 +165,7 @@ public final class TaskActionChecks {
         }finally{pool.shutdownNow();}
     }
 
-    private static void driver(boolean vision,int rounds)throws Exception{
+    private static void driver(boolean vision,int rounds,AgentDriver.Engine engine)throws Exception{
         var calls=new AtomicInteger();
         var reported=new AtomicInteger();
         try(var task=new TaskActions(new Handler(),(command,reply)->{
@@ -201,16 +201,16 @@ public final class TaskActionChecks {
             var probe=Class.forName("dev.vklab.lab.agent.DriverProbe");
             if(rounds>0){
                 try{
-                    probe.getMethod("ongoing",AgentDriver.Actions.class,java.util.function.BiConsumer.class,int.class)
-                        .invoke(null,task,feed,rounds);
+                    probe.getMethod("ongoing",AgentDriver.Actions.class,java.util.function.BiConsumer.class,int.class,AgentDriver.Engine.class)
+                        .invoke(null,task,feed,rounds,engine);
                 }catch(java.lang.reflect.InvocationTargetException failure){
                     System.err.println("Progress: "+calls.get()+" tools, "+reported.get()+" requests");
                     throw failure;
                 }
                 check(calls.get()==rounds&&reported.get()==rounds+1);
             }else{
-                probe.getMethod("verify",AgentDriver.Actions.class,java.util.function.BiConsumer.class,boolean.class)
-                    .invoke(null,task,feed,vision);
+                probe.getMethod("verify",AgentDriver.Actions.class,java.util.function.BiConsumer.class,boolean.class,AgentDriver.Engine.class)
+                    .invoke(null,task,feed,vision,engine);
                 check(calls.get()==(vision?4:2)&&reported.get()==3);
             }
         }
@@ -233,6 +233,12 @@ public final class TaskActionChecks {
         scopeChanges();
         lifecycle();
         if(args.length==0)return;
+        var engine=AgentDriver.Engine.valueOf(args[0].toUpperCase(java.util.Locale.ROOT));
+        driver(false,0,engine);
+        driver(true,0,engine);
+        driver(false,80,engine);
+        System.out.println("PASS provider port · amendment · screenshot · "+engine);
+        if(engine==AgentDriver.Engine.ADK)System.exit(0);
         var main=new Handler();
         var reads=new SdkReads(main);
         var assets=new AssetManager();
@@ -273,10 +279,6 @@ public final class TaskActionChecks {
             System.out.println(verify.invoke(null,task,enabled));
             check(draft.get().equals("int main(){return 17;}"));
         }
-        driver(false,0);
-        driver(true,0);
-        driver(false,80);
-        System.out.println("PASS provider port · amendment · screenshot");
         System.exit(0);
     }
 }

@@ -40,6 +40,12 @@ internal fun studioActions(actions: AgentDriver.Actions, model: AgentDriver.Mode
         }
     }
 
+internal fun AgentDriver.Result.toolText(): String =
+    if (!error()) content() else buildJsonObject {
+        put("isError", true)
+        put("message", content())
+    }.toString()
+
 internal class StudioTool(private val action: StudioAction) :
     Tool<JsonObject, AgentDriver.Result>(typeToken<JsonObject>(), typeToken<AgentDriver.Result>(), descriptor(action)) {
     override suspend fun execute(args: JsonObject): AgentDriver.Result {
@@ -52,10 +58,7 @@ internal class StudioTool(private val action: StudioAction) :
     // Koog retains the association with the original call. Binary parts are
     // excluded from event strings, error text, tool JSON and Studio history.
     override fun encodeResultToString(result: AgentDriver.Result, serializer: JSONSerializer): String =
-        if (!result.error()) result.content() else buildJsonObject {
-            put("isError", true)
-            put("message", result.content())
-        }.toString()
+        result.toolText()
 
     override fun encodeResult(result: AgentDriver.Result, serializer: JSONSerializer) =
         ai.koog.serialization.JSONPrimitive.of(encodeResultToString(result, serializer))
@@ -76,7 +79,7 @@ internal class StudioTool(private val action: StudioAction) :
         }
 
     companion object {
-        private fun descriptor(tool: StudioAction): ToolDescriptor {
+        internal fun descriptor(tool: StudioAction): ToolDescriptor {
             val requiredNames = tool.schema["required"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }
             val parameters = tool.schema.getValue("properties").jsonObject.map { (key, raw) ->
                 val field = raw.jsonObject

@@ -9,7 +9,9 @@ final class ChatGptProvider implements AgentProvider {
     private final ChatGptResponses connection;
     private final Observer observer;
     private final long session;
-    private AgentDriver.Model pinned;
+    private volatile AgentDriver.Model pinned;
+    private final CodexResponses codex=new CodexResponses();
+    private volatile boolean closed;
     ChatGptProvider(ChatGptAuth auth,Observer observer){
         this.auth=auth;this.observer=observer;
         session=auth.planSession();
@@ -17,8 +19,8 @@ final class ChatGptProvider implements AgentProvider {
     }
     private Failure translate(ChatGptResponses.Failure e){
         Reason reason=Reason.OTHER;
-        String message=e.getMessage();
-        if(e.httpStatus==429||Set.of("subscription_sharing_usage_limit_exceeded","insufficient_quota","rate_limit_exceeded").contains(e.code)){
+        String message=e.userMessage();
+        if(e.quota()){
             reason=Reason.QUOTA;
             if("subscription_sharing_usage_limit_exceeded".equals(e.code))
                 message="已触及套餐或本应用的用量限制，请在「管理用量」查看详情。";
@@ -37,7 +39,7 @@ final class ChatGptProvider implements AgentProvider {
             return answer;
         }catch(ChatGptResponses.Failure e){throw translate(e);}
     }
-    @Override public boolean sessionActive(){return session>=0&&session==auth.planSession();}
+    @Override public boolean sessionActive(){return !closed&&session>=0&&session==auth.planSession();}
     private void checkSession()throws Failure{
         if(!sessionActive())
             throw new Failure("ChatGPT 登录或用量授权已变化，请重新发起任务",Reason.OTHER);
@@ -72,6 +74,35 @@ final class ChatGptProvider implements AgentProvider {
             checkSession();
         }catch(ChatGptResponses.Failure e){throw translate(e);}
     }
-    @Override public String modelName(){return connection.modelName();}
-    @Override public void close(){connection.close();}
+    @Override public void streamCodex(Selection choice,String body,java.util.function.Consumer<String> sink,
+                                      Admission admission)throws Exception{
+        checkSession();
+        if(pinned==null||!pinned.effort().equals(choice.effort())||
+                !choice.slug().isEmpty()&&!pinned.id().equals(choice.slug()))
+            throw new Failure("请重新选择 ChatGPT 模型",Reason.OTHER);
+        var request=codex.prepare(pinned,body,1500);
+        try{
+            String token=authorize();
+            admission.before(request.characters(),request.image());
+            checkSession();
+            connection.streamCodex(token,pinned,request.body(),request.image(),new ChatGptResponses.CodexStream(){
+                public String version(){return BuildConfig.VERSION_NAME;}
+                public void check()throws ChatGptResponses.Failure{
+                    if(!sessionActive())throw new ChatGptResponses.Failure("登录或用量授权已变化");
+                }
+                public void read(java.io.InputStream source,String type)throws Exception{
+                    codex.forward(source,type,observer,ChatGptProvider.this::checkSession,sink);
+                }
+            });
+            checkSession();
+        }catch(ChatGptResponses.Failure e){throw translate(e);}
+    }
+    @Override public String modelName(){
+        // A successful directory lookup may precede a rejected first POST.
+        // Keep the selected slug in the receipt even when no model replied.
+        var model=pinned;
+        String name=connection.modelName();
+        return name.isBlank()&&model!=null?model.id():name;
+    }
+    @Override public void close(){closed=true;connection.close();}
 }

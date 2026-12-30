@@ -46,6 +46,8 @@
         </service>
         <service android:name=".AiRequestService" android:exported="false"
             android:foregroundServiceType="dataSync" android:stopWithTask="false"/>
+        <service android:name=".CodexIsolation" android:exported="false" android:enabled="${codexEnabled}"
+            android:isolatedProcess="true" android:process=":codex" />
         <service android:name=".WebPreviewService" android:exported="false" android:isolatedProcess="true"/>
         <service android:name=".WebPreviewService$Frames" android:exported="false" android:process=":webFrames"/>
         <service android:name=".NativeRunService" android:exported="false" android:isolatedProcess="true"/>

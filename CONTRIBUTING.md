@@ -19,7 +19,11 @@ Thanks for considering a contribution. Please keep changes focused and report ex
 
 ## Build and checks
 
-JDK 17, Python 3.13, Android SDK Platform 36, Build Tools 36.0.0, NDK 27.2.12479018 and CMake 3.22.1 are required. Set `JAVA_HOME` and `ANDROID_HOME`. On Windows use `gradlew.bat`; on Linux and macOS use `./gradlew`.
+JDK 17, Python 3.13, Android SDK Platforms 36 and 37.0, Build Tools 36.0.0, NDK 27.2.12479018 and CMake 3.22.1 are required. Set `JAVA_HOME` and `ANDROID_HOME`. On Windows use `gradlew.bat`; on Linux and macOS use `./gradlew`.
+
+Install `platforms;android-37.0` for the ADK Android AAR. The editor targets 36. Standalone projects and JVM test stubs still use SDK 36.
+
+In 0.19.0, [ADK is the default Agent driver](docs/AGENT-DRIVERS.md) when no selection is saved. Koog remains selectable and deprecated. Both use the existing OpenAI, DeepSeek, Claude and Gemini API connections. See [provider compatibility](docs/PROVIDER-COMPATIBILITY.md). ChatGPT plan sign-in is available only in personal, locally built non-Play debug variants. To include Codex in such a build, follow the [isolated build instructions](docs/CODEX-ISOLATED-BUILD.md) and use `-PlocalCodex`. Release and Play builds exclude both features.
 
 Wireless ADB pairing and external app control are retired. Current VicoFun builds exclude those drivers and require no local ADB dependency cache. The [legacy notices](licenses/local-adb/NOTICE.md) remain for earlier versions. Desktop MCP connections and the [in-app browser](docs/DEVICE-CONTROL.md) have separate transports. See [VicoFun feature coverage](docs/CONTROL-COVERAGE.md) for the isolated emulator checks.
 

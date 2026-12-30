@@ -41,6 +41,24 @@ final class EditGuard {
         changed.put(path,updated);
     }
 
+    // The active tab alone does not identify a project-wide history step.
+    // Restoring private documents, assets or settings needs their own grants.
+    void checkHistory(EditorHistory.Change change)throws IOException{
+        Project before=change.from().project(),after=change.to().project();
+        if(change.inputChanged()||change.rateChanged()||!before.window.equals(after.window)||
+            !before.mode.equals(after.mode)||!before.folders.equals(after.folders)||
+            Project.document(change.to().tab()))
+            throw new IOException("此历史记录包含工程设置或目录变更，请在编辑器中核对");
+        Set<String> paths=new LinkedHashSet<>(before.files.keySet());
+        paths.addAll(after.files.keySet());
+        for(String path:paths){
+            if(Objects.equals(before.files.get(path),after.files.get(path)))continue;
+            if(Project.document(path)||Project.binaryFile(path)||Project.sharedLibrary(path))
+                throw new IOException("此历史记录包含文档或资源，请在编辑器中核对");
+            check("write",path,before.name);
+        }
+    }
+
     void check(String op,String path,String active)throws Conflict{
         if(op.equals("undo")||op.equals("redo")){
             if(changed.containsKey(active))throw new Conflict(active);

@@ -10,7 +10,7 @@
 
 | 入口 | 适配与权限 |
 |---|---|
-| 内置 Agent | `StudioOperator.Session` 管理授权与用量统计。`TaskActions` 通过 `ToolMenu` 将本任务允许的动作投影成常用工具和分类工具，再交给 `AgentDriver`。Koog 直接调度原生 Tool，经当前会话执行。内部无需开启本机 MCP 服务。 |
+| 内置 Agent | `StudioOperator.Session` 管理授权与用量统计。`TaskActions` 通过 `ToolMenu` 将本任务允许的动作投影成常用工具和分类工具，再交给 `AgentDriver`。ADK 或 Koog（已弃用）直接调度原生工具，个人构建中的 Codex 通过受控动态工具访问同一执行器，经当前会话执行。内部无需开启本机 MCP 服务。 |
 | 手机和桌面 MCP | 外部客户端拥有自己的 Agent。使用现有标准协议、会话鉴权和配对范围。手机从外部动作生成 `ToolMenu`，桌面端转发工具定义。分类调用先核对 `op` 的归属，再进入原动作校验和执行路径。不默认向客户端提供 VicoFun 的联网读取、搜索、密钥或任意代理。 |
 | Android App Functions | `StudioFunctions` 独立处理平台发现、调用者权限、输入输出和撤权。按业务接口复用校验，不借用 Agent 或已配对 MCP 的授权。 |
 | 对话 | 只传用户选择的上下文和附件。`AgentDriver.chat` 只接收 Transport，没有 Actions。回复中的工程改动由用户预览、应用或丢弃。 |
@@ -22,10 +22,14 @@
 
 Git 历史、差异和应用截图进入任务后，`GitActions.observe` 消费不可信标志。`StudioOperator` 和 `StudioFunctions` 在运行、外发、破坏性修改等边界复核，首次接收的树另留工程级标志。对相同版本的同类构建或运行可复用本次核对。删除、界面操作等不能借用另一个目标的同名确认。工程重载、撤权或停止会阻止过期结果发布。`GitJournal` 以 HEAD 与分支作为发布检查点，工程对象清理遇到待恢复文件会让行。详见[一致性与回归](GIT.md#中断恢复与外部内容)。
 
-## Koog 的职责
+## 内置驱动的职责
 
-- 生产代码只在 `:studio-agent` 引用 Koog。应用通过小型 Java 接口 `AgentDriver` 和唯一的 ServiceLoader 实现交互。模型只规划业务工具调用，工具只取得当前操作所需输入。Activity、账号密钥、可写目录和审批开关不进入驱动。
-- 优先使用上游供应商客户端、[参数](https://docs.koog.ai/llm-parameters/)、[能力](https://docs.koog.ai/model-capabilities/)、[标准附件](https://docs.koog.ai/prompts/prompt-creation/multimodal-content/)、工具注册、事件和会话节点。规划、工具循环、状态、历史压缩、并行调度交给 Koog。VicoFun 只声明可并行的只读操作、实施互斥、验证工具 ID、接收用户补充并在业务边界复核。
+[0.19.0 的内置 Agent](AGENT-DRIVERS.md)在未保存驱动时默认使用 ADK，保留已有选择。每个任务按选择只启动一个上游循环。ADK 使用原生 `LlmAgent`、`Model` 和 `BaseTool`，通过同一供应商客户端保留调用 ID、附件、授权和续接语义。[个人源码构建中的 Codex](CODEX-ISOLATED-BUILD.md)通过 Android 隔离服务和四条匿名管道运行上游 App Server。编辑器核验动态工具、模型终态、调用 ID 和入参，保留账号、网络与执行权。仅显式使用 `-PlocalCodex` 的个人非 Play debug 构建包含此服务的原生组件。
+
+ChatGPT 套餐登录仅在个人本地非 Play debug 版本启用，和 Codex 构建选项分开。ADK、Koog 和纯对话共用 OpenAI API、DeepSeek、Claude、Gemini 的授权连接。参见[续接及流式错误检查](PROVIDER-COMPATIBILITY.md)。
+
+- 生产代码只在 `:studio-agent` 引用 ADK 和 Koog。应用通过 Java 接口 `AgentDriver` 加载所选驱动的唯一实现。模型只规划业务工具调用，工具只取得当前操作所需输入。Activity、账号密钥、可写目录和审批开关不进入驱动。
+- 优先使用上游供应商客户端、[参数](https://docs.koog.ai/llm-parameters/)、[能力](https://docs.koog.ai/model-capabilities/)、[标准附件](https://docs.koog.ai/prompts/prompt-creation/multimodal-content/)、工具注册、事件和会话节点。规划、工具循环、状态、历史压缩、并行调度交给所选上游框架。VicoFun 只声明可并行的只读操作、实施互斥、验证工具 ID、接收用户补充并在业务边界复核。
 - 实际账号、固定端点、可承受费用、模型目录、传输中断、用量、界面和 OS 资源归 VicoFun。模型支持一种输入不代表当前端点和认证也支持。未知能力按不可用处理，提供文本或本地预览并说明缺失。禁止静默切换账号、上传原件、重复搜索或改走付费接口。
 - 上游有缺口时保留有针对性的协议转换。写下重现场景、测试和可移除条件。不 fork Koog、不维护第二套规划器、历史管理器、工具循环或通用 Harness。
 

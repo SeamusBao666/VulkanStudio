@@ -784,10 +784,7 @@ final class StudioUi {
         boolean compare=diff.active(),editing=!consolePage&&!compare;
         editor.setVisibility(compare?View.INVISIBLE:View.VISIBLE);
         code.setStateDescription(editing?a.getString(R.string.ui_edit_code):a.getString(R.string.ui_back_to_code));
-        for(TextView item:List.of(undo,redo)){
-            item.setEnabled(editing);
-            item.setAlpha(editing?1:.35f);
-        }
+        updateHistory();
         int tint=consolePage?MUTED:compare?MINT:LILAC;
         String action=(editing||consolePage&&a.changedFile(activeFile))?a.getString(R.string.ui_show_unsaved_changes_inline):compare&&!diff.split?a.getString(R.string.ui_stacked_diff):a.getString(R.string.ui_back_to_editor);
         activeTab.setSelected(!consolePage);
@@ -911,9 +908,21 @@ final class StudioUi {
         result.setText(status+(color==RED||!hasGraphics()||message.isEmpty()?"":"   "+message));
         if(color==RED)note(status+"  "+message,RED);
     }
-    private void editHistory(boolean forward){
-        if(!editor.onTextContextMenuItem(forward?android.R.id.redo:android.R.id.undo))
+    void updateHistory(){
+        boolean editing=!consolePage&&!diff.active();
+        for(TextView item:List.of(undo,redo)){
+            boolean enabled=editing&&a.canEditHistory(item==redo);
+            item.setEnabled(enabled);
+            item.setAlpha(enabled?1:.35f);
+        }
+    }
+    boolean editHistory(boolean forward){
+        if(consolePage||diff.active())return false;
+        try{
+            if(a.editHistory(forward,null))return true;
             a.hint(forward?a.getString(R.string.ui_nothing_to_redo):a.getString(R.string.ui_nothing_to_undo));
+        }catch(java.io.IOException changed){a.hint(changed.getMessage());}
+        return false;
     }
     void debug(boolean on){indicator.setVisibility(on?View.VISIBLE:View.GONE);indicator.setText(on?a.getString(R.string.ui_connected):"");bridge.setBackground(touch(on?0xff265043:BG,11));}
     int dp(int n) { return Math.round(n*a.getResources().getDisplayMetrics().density); }

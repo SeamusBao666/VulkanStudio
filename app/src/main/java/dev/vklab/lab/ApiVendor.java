@@ -16,6 +16,7 @@ enum ApiVendor {
     final List<String> ids;
     private volatile String key;
     private volatile String profile="";
+    private volatile long generation;
     private volatile ApiCatalog catalog;
     // Only the UI thread can select an account. Null preserves the original ChatGPT path.
     static ApiVendor selected;
@@ -32,15 +33,16 @@ enum ApiVendor {
     }
     boolean ready(){return key!=null;}
     String profile(){return profile;}
+    long generation(){return generation;}
     String credential()throws IOException{
         String value=key;
         if(value==null)throw new IOException("请在 "+title+" 设置中输入 API Key");
         return value;
     }
     synchronized void configure(String value)throws IOException{
-        if(value==null){key=null;profile="";catalog=null;return;}
+        if(value==null){++generation;key=null;profile="";catalog=null;return;}
         validate(value);
-        if(!value.equals(key))catalog=null;
+        if(!value.equals(key)){++generation;catalog=null;}
         profile=Protocol.hash(name()+"\n"+value);
         key=value;
     }
@@ -54,6 +56,22 @@ enum ApiVendor {
         catalog=next;
     }
     boolean cached(){return catalog!=null;}
+    String codexEffort(String effort){return effort.isEmpty()?(this==DEEPSEEK?"high":"none"):effort;}
+    boolean codexSupported(String id,String effort){
+        if(this!=OPENAI&&this!=DEEPSEEK)return false;
+        if(id.isEmpty())id=ids.get(0);
+        var entry=entry(id);
+        String level=codexEffort(effort);
+        return ids.contains(id)&&entry!=null&&entry.usable(false,true)
+            &&preset(id).model().efforts().contains(level)&&entry.model().efforts().contains(level);
+    }
+    String codexUrl()throws IOException{
+        return switch(this){
+            case OPENAI -> "https://api.openai.com/v1/responses";
+            case DEEPSEEK -> "https://api.deepseek.com/responses";
+            default -> throw new IOException("该连接不支持 Codex Responses");
+        };
+    }
     ApiCatalog.Entry preset(String id){
         if(!ids.contains(id))return null;
         List<String> levels=switch(this){

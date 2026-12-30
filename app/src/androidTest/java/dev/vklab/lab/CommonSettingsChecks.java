@@ -97,8 +97,16 @@ final class CommonSettingsChecks {
                             "wrong navigation layout");
                     }
                 });
-                var picker=(android.view.View)field(panel,"modePicker");
-                test.runOnMainSync(picker::performClick);
+                var picker=(TextView)field(panel,"modePicker");
+                var model=(TextView)field(panel,"modelPicker");
+                var head=(LinearLayout)field(panel,"head");
+                test.runOnMainSync(()->{
+                    fits(picker);
+                    check(picker.getParent()==head&&model.getParent()==head&&
+                        head.indexOfChild(model)==head.indexOfChild(picker)+1,
+                        "expected a single Chat/Agent picker beside the model");
+                    picker.performClick();
+                });
                 test.waitForUiFrame();
                 var modes=auto.getRootInActiveWindow();
                 check(modes!=null&&modes.findAccessibilityNodeInfosByText("任务上限").isEmpty()&&

@@ -161,7 +161,7 @@ final class CodexPanel {
         if(locked)builder.setPositiveButton(R.string.ui_unlock,null);
         if(vendor.ready()||saved)builder.setNeutralButton(a.getString(R.string.ui_remove_key),null);
         var dialog=StudioUi.privateDialog(builder);popup=dialog;
-        if(vendor==ApiVendor.OPENAI){
+        if(vendor==ApiVendor.OPENAI&&BuildConfig.CHATGPT_PLAN){
             var chat=ui.action(a.getString(R.string.ai_use_chatgpt),LILAC,"",v->{
                 if(!a.foreground()||vendor!=ApiVendor.selected)return;
                 if(secret.length()!=0){secret.setError(a.getString(R.string.ui_save_or_clear_the_entered_key));return;}
@@ -286,6 +286,43 @@ final class CodexPanel {
     private TextView skillShare;
     private CheckBox code,log,picture;
     private TextView modelPicker;
+    private AgentDriver.Engine engine;
+    AgentDriver.Engine engine(){return engine;}
+    private boolean modeLocked(){
+        return !a.foreground()||busy()||assistant.preparing()||a.operator.chatting()||external||accessOpen();
+    }
+    private void modes(View anchor){
+        if(modeLocked())return;
+        a.hideKeyboard();
+        var vendor=ApiVendor.selected;
+        var model=selection;
+        var profile=accountId();
+        var previous=engine;
+        var space=workspace;
+        boolean chat=previewOnly;
+        java.util.function.Consumer<AgentDriver.Engine> choose=next->{
+            if(modeLocked()||anchor!=modePicker||space!=workspace||chat!=previewOnly||previous!=engine||
+                vendor!=ApiVendor.selected||!profile.equals(accountId())||!model.equals(selection))return;
+            boolean toChat=next==null;
+            // As before, a controlled click may change the idle driver within Agent,
+            // never transition between tool-free Chat and an Agent.
+            if(a.controls.clicking()&&chat!=toChat){a.controls.reject(a.getString(R.string.ui_mode));return;}
+            if(!toChat&&CodexDriver.unavailable(next,vendor,model)!=0)return;
+            boolean same=chat==toChat&&(chat||next==engine);
+            if(!same&&draft!=null){a.hint(a.getString(R.string.ui_resolve_the_ai_preview_first));return;}
+            // Store an explicit choice even when the user picks today's default.
+            // Chat remembers the previous Agent but never inherits its grants.
+            var choice=a.getSharedPreferences("agent_driver",0).edit().putBoolean("chat",toChat);
+            if(!toChat)choice.putString("engine",next.name());
+            choice.apply();
+            if(same)return;
+            if(!toChat)engine=next;
+            automaticScope=null;
+            mode(false,toChat);
+            updateShortcuts();
+        };
+        menus.modes(anchor,chat,engine,vendor,model,()->choose.accept(null),choose);
+    }
     private Selection selection=Selection.AUTO;
     private String modelTitle="";
     private boolean listing;
@@ -308,6 +345,13 @@ final class CodexPanel {
         speech=new ReplySpeech(a,ui);
         auth=new ChatGptAuth(a);
         menus=new AiMenus(a,ui);
+        // Only a missing selection takes the default. A saved unavailable or
+        // newer driver must never silently start a different upstream loop.
+        var preferences=a.getSharedPreferences("agent_driver",0).getAll();
+        previewOnly=Boolean.TRUE.equals(preferences.get("chat"));
+        Object saved=preferences.get("engine");
+        if(saved==null)engine=AgentDriver.Engine.ADK;
+        else for(var candidate:AgentDriver.Engine.values())if(candidate.name().equals(saved))engine=candidate;
         apiKeys=new ApiKeyStorage(a);
         bind(ApiVendor.selected);
     }
@@ -385,22 +429,13 @@ final class CodexPanel {
             dock=ui.box(true,PANEL);
             panel.addView(dock,ui.params(ui.match,ui.wrap));
             head=ui.box(false,PANEL);
-            modePicker=ui.action("Agent ▾",MINT,"",v->{
-                if(busy()||a.operator.chatting())return;
-                var selected=previewOnly?AiMenus.Mode.CHAT:AiMenus.Mode.AGENT;
-                menus.mode(v,selected,choice->{
-                    if(!a.foreground()||busy()||assistant.preparing()||a.operator.chatting())return;
-                    if(a.controls.clicking())return;
-                    mode(false,choice==AiMenus.Mode.CHAT);
-                    updateShortcuts();
-                });
-            });
+            modePicker=ui.action("",MINT,"",this::modes);
             modelPicker=ui.action("",INK,"",v->models());
             modelPicker.setEllipsize(android.text.TextUtils.TruncateAt.END);
             for(TextView item:List.of(modePicker,modelPicker)){
                 item.setHorizontallyScrolling(false);
                 item.setAutoSizeTextTypeUniformWithConfiguration(11,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
-                head.addView(item,ui.weight(true,item==modePicker?.8f:1.4f));
+                head.addView(item,ui.weight(true,item==modelPicker?1.35f:1f));
             }
             account=icon(builtin.name()+a.getString(R.string.ui_settings),"gear",INK,v->builtin.settings().run());
             head.addView(account,ui.params(42,42));
@@ -579,11 +614,15 @@ final class CodexPanel {
     }
     private void updateShortcuts(){
         boolean locked=busy()||a.operator.chatting();
-        String agent="Agent";
-        modePicker.setText(previewOnly?a.getString(R.string.ui_chat):agent+" ▾");
-        modePicker.setContentDescription(previewOnly?a.getString(R.string.ui_chat_mode):agent);
-        modePicker.setEnabled(!locked);
-        modePicker.setAlpha(locked?.65f:1);
+        int why=previewOnly?0:CodexDriver.unavailable(engine,ApiVendor.selected,selection);
+        String agent="Agent · "+(engine==null?a.getString(R.string.engine_unavailable):engine.title);
+        String note=previewOnly?"":a.getString(AiMenus.engineNote(engine,why));
+        modePicker.setText(previewOnly?a.getString(R.string.ui_chat):agent+(why==0?" ▾":" !"));
+        modePicker.setTextColor(why==0?MINT:RED);
+        modePicker.setContentDescription(previewOnly?a.getString(R.string.ui_chat_mode):agent+" · "+note);
+        modePicker.setTooltipText(modePicker.getContentDescription());
+        modePicker.setEnabled(!locked&&!assistant.preparing());
+        modePicker.setAlpha(modePicker.isEnabled()?1:.65f);
         account.setEnabled(!locked);account.setAlpha(locked?.65f:1);
         // The result viewer has no active request composer or cancellation control.
         modelPicker.setEnabled(send!=null&&!locked&&(ApiVendor.selected!=null||configured()));
@@ -1038,7 +1077,7 @@ final class CodexPanel {
         exchangeTab.setEnabled(!busy&&!working&&!assistant.preparing());
         input.setEnabled(!busy);
         input.setHint(external?a.getString(R.string.ui_add_details_optional):a.operator.waiting()?a.getString(R.string.ui_reply_or_choose_an_option_above):
-            working?a.getString(R.string.ui_ask_a_follow_up_or_add):!allowed?(lockedKey(ApiVendor.selected)?a.getString(R.string.api_unlock,ApiVendor.selected.title):ApiVendor.selected!=null?a.getString(R.string.ui_tap_send_to_set_up)+ApiVendor.selected.title+" API Key…":auth.locked()?a.getString(R.string.ui_tap_the_arrow_to_unlock_chatgpt):a.getString(R.string.ui_enter_a_request_and_tap_send)):previewOnly?a.getString(R.string.ui_ask_a_question_or_describe_a):a.getString(R.string.ui_describe_a_task_or_ask_a));
+            working?a.getString(R.string.ui_ask_a_follow_up_or_add):!allowed?(ApiVendor.selected==null&&!BuildConfig.CHATGPT_PLAN?a.getString(R.string.plan_not_available):lockedKey(ApiVendor.selected)?a.getString(R.string.api_unlock,ApiVendor.selected.title):ApiVendor.selected!=null?a.getString(R.string.ui_tap_send_to_set_up)+ApiVendor.selected.title+" API Key…":auth.locked()?a.getString(R.string.ui_tap_the_arrow_to_unlock_chatgpt):a.getString(R.string.ui_enter_a_request_and_tap_send)):previewOnly?a.getString(R.string.ui_ask_a_question_or_describe_a):a.getString(R.string.ui_describe_a_task_or_ask_a));
         code.setEnabled(!busy);screenshot.enabled(!busy);
         logChanged();
         cancel.setText(working?a.getString(R.string.ui_stop):external?a.getString(R.string.ui_import_reply):a.getString(R.string.ui_back_to_preview));
@@ -1085,6 +1124,7 @@ final class CodexPanel {
 
     private void signIn(){
         if(a.controls.clicking()||busy()||!a.foreground())return;
+        if(!BuildConfig.CHATGPT_PLAN){message(a.getString(R.string.plan_not_available),RED);return;}
         if(assistant.connected()){message(a.getString(R.string.ui_tap_disconnect_on_the_mcp_page),RED);return;}
         if(a.deviceActive()){
             popup=new AlertDialog.Builder(a).setTitle(a.getString(R.string.ui_stop_and_sign_in))

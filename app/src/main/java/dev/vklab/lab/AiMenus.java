@@ -79,7 +79,9 @@ final class AiMenus {
     }
     private void openAi(View anchor,Consumer<ApiVendor> select){
         var box=start(a.getString(R.string.ai_openai_access));
-        option(box,a.getString(R.string.ui_chatgpt_sign_in),a.getString(R.string.ui_plan),"ai",ApiVendor.selected==null,()->select.accept(null));
+        option(box,a.getString(R.string.ui_chatgpt_sign_in),
+            a.getString(BuildConfig.CHATGPT_PLAN?R.string.ui_plan:R.string.engine_unavailable),
+            "ai",ApiVendor.selected==null,BuildConfig.CHATGPT_PLAN?()->select.accept(null):null);
         option(box,"API Key",a.getString(R.string.ui_billed_separately),"model",ApiVendor.selected==ApiVendor.OPENAI,()->select.accept(ApiVendor.OPENAI));
         display(anchor,box,false,false);
     }
@@ -92,12 +94,45 @@ final class AiMenus {
         }
         display(anchor,box,false,true);
     }
-    enum Mode { AGENT, CHAT }
-    void mode(View anchor,Mode selected,Consumer<Mode> choose){
+    // Two lines keep both the full driver name and localized status visible on narrow screens.
+    private void modeOption(LinearLayout box,String title,String detail,boolean selected,Runnable choose){
+        var row=ui.box(true,0);
+        row.setBackground(ui.touch(selected?SELECTED:0,11));
+        ui.pad(row,11,7,10,7);
+        var name=ui.label(title,15,selected?MINT:INK,true);
+        name.setSingleLine(false);
+        if(selected){
+            var check=new StudioGlyph("check",MINT);
+            check.setBounds(0,0,ui.dp(18),ui.dp(18));
+            name.setCompoundDrawablesRelative(null,null,check,null);
+        }
+        row.addView(name,ui.params(-1,ui.wrap));
+        var note=ui.label(detail.strip(),12,MUTED,false);
+        note.setSingleLine(false);
+        row.addView(note,ui.params(-1,ui.wrap));
+        row.setContentDescription(title+" · "+detail.strip());
+        row.setSelected(selected);
+        if(choose==null){row.setAlpha(.65f);row.setEnabled(false);}
+        else row.setOnClickListener(v->{dismiss();choose.run();});
+        box.addView(row,ui.params(-1,ui.wrap));
+    }
+    static int engineNote(AgentDriver.Engine engine,int why){
+        if(why!=0)return why;
+        return switch(engine){
+            case KOOG -> R.string.engine_deprecated;
+            case ADK -> R.string.engine_default;
+            case CODEX -> R.string.engine_codex_providers;
+        };
+    }
+    void modes(View anchor,boolean chat,AgentDriver.Engine current,ApiVendor vendor,
+               ModelProvider.Selection model,Runnable chooseChat,Consumer<AgentDriver.Engine> choose){
         var box=start(a.getString(R.string.ui_mode));
-        option(box,"Agent",a.getString(R.string.ui_edit_and_run),"ai",selected==Mode.AGENT,()->choose.accept(Mode.AGENT));
-        option(box,a.getString(R.string.ui_chat_mode),a.getString(R.string.ui_apply_manually),"",selected==Mode.CHAT,
-            ()->choose.accept(Mode.CHAT));
+        modeOption(box,a.getString(R.string.ui_chat_mode),a.getString(R.string.ui_apply_manually),chat,chooseChat);
+        for(var engine:AgentDriver.Engine.values()){
+            int why=CodexDriver.unavailable(engine,vendor,model);
+            String status=a.getString(engineNote(engine,why));
+            modeOption(box,"Agent · "+engine.title,status,!chat&&engine==current,why==0?()->choose.accept(engine):null);
+        }
         display(anchor,box,true,true);
     }
     private LinearLayout sheet(String title){

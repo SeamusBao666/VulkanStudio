@@ -12,8 +12,10 @@ final class ApiProvider implements AgentProvider {
     interface Open { HttpsURLConnection connection(URL url)throws IOException; }
     private final ApiVendor vendor;
     private final String owner;
+    private final long generation;
     private final Observer events;
     private final Open open;
+    private final CodexResponses codex=new CodexResponses();
     private volatile boolean closed;
     private volatile HttpsURLConnection active;
     private volatile String name="";
@@ -21,7 +23,8 @@ final class ApiProvider implements AgentProvider {
         this(vendor,events,url->(HttpsURLConnection)url.openConnection());
     }
     ApiProvider(ApiVendor vendor,Observer events,Open open){
-        this.vendor=vendor;this.owner=vendor.profile();this.events=events;this.open=open;
+        this.vendor=vendor;this.events=events;this.open=open;
+        synchronized(vendor){this.owner=vendor.profile();this.generation=vendor.generation();}
     }
     public String modelName(){return name;}
     private void authenticate(HttpsURLConnection connection,String key){
@@ -87,10 +90,11 @@ final class ApiProvider implements AgentProvider {
         var connection=active;
         if(connection!=null)new Thread(connection::disconnect,"Studio-Disconnect").start();
     }
-    @Override public boolean sessionActive(){return !closed&&owner.equals(vendor.profile());}
+    // Revoking and then entering even the same key must not revive an old task.
+    @Override public boolean sessionActive(){return !closed&&owner.equals(vendor.profile())&&generation==vendor.generation();}
     private void check()throws IOException{
         if(closed||Thread.currentThread().isInterrupted())throw new InterruptedIOException();
-        if(!owner.equals(vendor.profile()))throw new IOException("账号已切换，请重新提交");
+        if(!sessionActive())throw new IOException("账号已切换，请重新提交");
     }
     private Failure http(int status){
         String why=switch(status){
@@ -148,6 +152,21 @@ final class ApiProvider implements AgentProvider {
     @Override public void stream(Selection choice,String body,java.util.function.Consumer<String> sink,Admission admission)throws Exception{
         send(choice,body,sink,admission,true);
     }
+    @Override public void streamCodex(Selection choice,String body,java.util.function.Consumer<String> sink,
+                                      Admission admission)throws Exception{
+        String model=resolve(choice,false,true);
+        if(!vendor.codexSupported(model,choice.effort()))
+            throw new Failure("该模型或思考强度不支持 Codex Responses，请重新选择",Reason.OTHER);
+        var spec=vendor.agentSpec(model,vendor.codexEffort(choice.effort()));
+        var request=codex.prepare(spec,body,vendor.imageLimit(model));
+        byte[] payload=ModelProvider.utf8(request.body(),vendor.bodyLimit());
+        admission.before(request.characters(),request.image());
+        resolve(choice,request.image(),true);
+        post(vendor.codexUrl(),payload,(input,type)->{
+            codex.forward(input,type,events,this::check,sink);
+            return null;
+        });
+    }
     // Koog serializes messages. Only the selected app account decides the model,
     // destination and credentials. Never follow a remote attachment or redirect.
     private void send(Selection choice,String body,java.util.function.Consumer<String> sink,
@@ -195,26 +214,27 @@ final class ApiProvider implements AgentProvider {
             throw new Failure("图片数量超过 "+model+" 的单次请求上限，未发送",Reason.OTHER);
         byte[] bytes=ModelProvider.utf8(body,vendor.bodyLimit());
         admission.before(body.length()-images,images>0);
-        post(model,bytes,(input,type)->{
+        post(vendor.url(model),bytes,(input,type)->{
             new ApiReply(vendor,events).forward(input,type,this::check,sink);
             return null;
         });
     }
     private Failure invalidImage(){return new Failure("所选连接不支持此附件，未发送",Reason.OTHER);}
     private interface Decoder {String read(InputStream input,String type)throws Exception;}
-    private String post(String model,byte[] payload,Decoder decoder)throws Exception{
+    private String post(String endpoint,byte[] payload,Decoder decoder)throws Exception{
         final String key;
         synchronized(vendor){check();key=vendor.credential();}
         HttpsURLConnection connection=null;
         try{
             events.beforePost();check();
-            active=connection=open.connection(new URL(vendor.url(model)));
+            active=connection=open.connection(new URL(endpoint));
             check();
             connection.setConnectTimeout(30000);connection.setReadTimeout(900000);
             connection.setInstanceFollowRedirects(false);connection.setUseCaches(false);
             connection.setRequestMethod("POST");connection.setDoOutput(true);
             connection.setFixedLengthStreamingMode(payload.length);
             connection.setRequestProperty("Content-Type","application/json");
+            connection.setRequestProperty("Cache-Control","no-store");
             connection.setRequestProperty("Accept","text/event-stream, application/json");
             authenticate(connection,key);
             events.stage(Stage.UPLOAD);check();

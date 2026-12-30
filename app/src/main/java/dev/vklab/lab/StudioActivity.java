@@ -42,6 +42,8 @@ public final class StudioActivity extends Activity {
     private final Map<String,Integer> positions=new HashMap<>(),scroll=new HashMap<>();
     private String tab=Project.ENTRY;
     private Project project,savedRevision;
+    private final EditorHistory history=new EditorHistory();
+    private boolean replaying;
     private Map<String,String> openedFiles;
     private record Export(Project project,ShareFormat format,String log){}
     private Export exporting;
@@ -80,8 +82,11 @@ public final class StudioActivity extends Activity {
         if(getLastNonConfigurationInstance() instanceof CodexPanel.Choices choices)
             assistant.codex.restoreChoices(choices);
         operator=new StudioOperator(this,ui,assistant,deviceRunner);
-        ui.editor.edited=()->{
+        ui.editor.history=ui::editHistory;
+        ui.editor.edited=(text,start,removed,added,from,to)->{
             if(changing)return;
+            history.typed(project,tab,text,start,removed,added,from,to,standardInput,rate,SystemClock.uptimeMillis());
+            ui.updateHistory();
             if(ui.diff.active())ui.setConsolePage(false);
             operator.manualEdit(tab);
             boolean document=Project.document(tab);
@@ -128,7 +133,8 @@ public final class StudioActivity extends Activity {
     }
     String projectName(){return project.name;}
     Project current(){
-        project.files.put(tab,ui.editor.getText().toString());
+        // The editor watcher writes every accepted text change through to the
+        // active project, including IME replacements and search/replace.
         return project;
     }
     void hint(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
@@ -154,7 +160,8 @@ public final class StudioActivity extends Activity {
         main.removeCallbacks(autosave);
         return true;
     }
-    private void load(Project p){
+    private void load(Project p){load(p,false);}
+    private void load(Project p,boolean editing){
         // Even a reload with identical bytes starts a different workspace.
         ++readId;gitEpoch++;
         if(importDialog!=null){importDialog.dismiss();importDialog=null;}
@@ -176,6 +183,7 @@ public final class StudioActivity extends Activity {
         if(!keepChat)ui.showPage(Page.CODE,null);
         ui.explorer.reset();
         project=p;
+        if(!editing)history.open(p);
         savedRevision=p.copy();changedPaths.clear();
         openedFiles=savedRevision.files;
         standardInput="";
@@ -195,9 +203,17 @@ public final class StudioActivity extends Activity {
             ui.report(getString(R.string.ui_legacy_source),getString(R.string.ui_view_save_export_or_migrate_with),LILAC);
         }
         operator.afterProjectLoad();
+        ui.updateHistory();
     }
     void loadDraft(Project draft){
-        load(draft);
+        loadDraft(draft,false);
+    }
+    void loadNewDraft(Project draft){
+        history.forget(draft.name);
+        loadDraft(draft);
+    }
+    private void loadDraft(Project draft,boolean editing){
+        load(draft,editing);
         Project saved=Project.load(this,draft.key());
         compareWith(saved==null&&emptyDraft(draft)?draft:saved);
     }
@@ -237,8 +253,33 @@ public final class StudioActivity extends Activity {
         return mark(full?path:FileExplorer.leaf(path),changed);
     }
     void open(Project p){
+        if(controls.clicking()&&p.name.equals(project.name)){
+            try{restoreBackup(p,operator.uiEditGuard());}
+            catch(IOException denied){controls.reject(denied.getMessage());}
+            return;
+        }
         if(!backup())return;
-        loadDraft(p);
+        applyDraft(p,editorState());
+    }
+    void restoreBackup(Project p,EditGuard author)throws IOException{
+        if(author==null||!p.name.equals(project.name))throw new IOException(getString(R.string.ui_workspace_changed_or_busy));
+        var before=editorState();
+        // A same-project restore replaces the whole draft. Check every changed
+        // file before consuming the only backup, even if another tab is active.
+        author.checkHistory(new EditorHistory.Change(before,new EditorHistory.State(p,Project.ENTRY,0,0,"",rate)));
+        if(!backup())throw new IOException("无法保留原工作区");
+        applyDraft(p,before);
+    }
+    private void applyDraft(Project p,EditorHistory.State before){
+        loadDraft(p,before.project().name.equals(p.name));
+        recordEdit(before);
+        persist();
+    }
+    void restoreTaskDraft(StudioOperator.Snapshot old){
+        var before=editorState();
+        loadDraft(old.project().copy(),before.project().name.equals(old.project().name));
+        setInput(old.input());setRate(old.fps());select(old.tab());
+        recordEdit(before);
         persist();
     }
     void openSaved(Project p){
@@ -285,6 +326,7 @@ public final class StudioActivity extends Activity {
         dialog.show();
     }
     private void showFile(String name){
+        history.boundary();
         changing=true;tab=name;
         ui.editor.sourceBudget(project.sourceBudget(name));
         ui.editor.plainText=Project.document(name)||ApkManifest.FILE.equals(name);
@@ -356,6 +398,9 @@ public final class StudioActivity extends Activity {
             if(!store(next,"work.json"))return false;
         }
         main.removeCallbacks(autosave);
+        // Only invalidate after recovery succeeded. A later same-name draft
+        // must not be able to redo content the user explicitly discarded.
+        history.forget(discarded.name);
         if(saved!=null)load(saved);else loadDraft(next);
         hint(saved!=null?getString(R.string.ui_saved_version_restored):getString(R.string.ui_draft_discarded));
         return true;
@@ -370,6 +415,8 @@ public final class StudioActivity extends Activity {
             try{GitJournal.delete(this,key);}
             catch(IOException failed){return false;}
         }else if(!deleteFile(key))return false;
+        history.forgetKey(key);
+        ui.updateHistory();
         Tags.forgetProject(this,key);
         ProjectShortcuts.forget(this,key);
         if(project.key().equals(key)){
@@ -381,6 +428,7 @@ public final class StudioActivity extends Activity {
     // A named save advances the comparison base. Persisting work.json alone never does.
     private void saveProject(Project snapshot)throws IOException{
         snapshot.save(this);
+        history.boundary();
         main.removeCallbacks(autosave);
         compareWith(snapshot);
         if(ui.diff.active())ui.setConsolePage(false);
@@ -510,6 +558,7 @@ public final class StudioActivity extends Activity {
         Project draft=active?current().copy():null;
         if(active)draft.checkSaveTarget(this,savedRevision);
         Project baseline=ProjectRename.rename(this,name,next,draft);
+        history.forget(name);history.forget(next);
         if(active){
             main.removeCallbacks(autosave);
             ++readId;gitEpoch++;controls.clear();resetRunConfirmation();
@@ -518,6 +567,8 @@ public final class StudioActivity extends Activity {
             if(Build.VERSION.SDK_INT>=36)StudioFunctions.workspaceChanged();
             operator.revokeWeb();skills.clear();RunDirectory.clear(this);deviceRunner.reset();recent=null;
             project=renamed;
+            history.open(renamed);
+            ui.updateHistory();
             ui.explorer.bind(renamed);
             if(baseline==null)openedFiles=renamed.copy().files;
             compareWith(baseline);
@@ -535,6 +586,7 @@ public final class StudioActivity extends Activity {
             Runnable create=()->{
                 if(getFileStreamPath(p.key()).exists()){hint(getString(R.string.ui_project_name_already_in_use));return;}
                 if(!backup()||!store(p,p.key()))return;
+                history.forget(p.name);
                 load(p);persist();hint(getString(R.string.ui_saved)+p.name);
             };
             if(stem==null)create.run();else beforeSwitch(getString(R.string.ui_create,name),false,create);
@@ -542,7 +594,9 @@ public final class StudioActivity extends Activity {
     }
     void configureWindow(Project target,WindowSettings settings){
         if(target!=project||project.window.equals(settings))return;
+        var before=editorState();
         project.window=settings;
+        recordEdit(before);
         refreshChanges();
         persist();
         if(ui.onPage(Page.PROJECTS))projects();
@@ -574,7 +628,9 @@ public final class StudioActivity extends Activity {
     int ratePreference(){return rate;}
     void setRate(int fps){
         if(!RATES.contains(fps))throw new IllegalArgumentException(getString(R.string.ui_choose_0_30_60_90_or));
+        history.boundary();
         rate=fps;
+        ui.updateHistory();
         getPreferences(0).edit().putInt("fps",rate).apply();
         deviceRunner.rateChanged();
     }
@@ -627,7 +683,9 @@ public final class StudioActivity extends Activity {
         new CapabilityReport(this,ui,xr).show(text->assistant.copy(text,false));
     }
     private void loadCopy(String stem,String title){
-        load(examples.copy(stem,title));
+        Project copy=examples.copy(stem,title);
+        history.forget(copy.name);
+        load(copy);
         compareWith(null);
     }
     void example(String stem,String title,String anchor){
@@ -648,7 +706,9 @@ public final class StudioActivity extends Activity {
     void setInput(String value){
         if(value.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>16384)
             throw new IllegalArgumentException(getString(R.string.ui_input_exceeds_16_kib));
+        history.boundary();
         standardInput=value;ui.stdin.setText(value.isEmpty()?getString(R.string.ui_input):getString(R.string.ui_input_present));
+        ui.updateHistory();
     }
     String standardInput(){return standardInput;}
     void input(){
@@ -680,6 +740,52 @@ public final class StudioActivity extends Activity {
         ui.explorer.toggle();
     }
     String activePath(){return tab;}
+    private EditorHistory.State editorState(){
+        return new EditorHistory.State(project.copy(),tab,ui.editor.getSelectionStart(),
+            ui.editor.getSelectionEnd(),standardInput,rate);
+    }
+    private void recordEdit(EditorHistory.State before){
+        history.record(before,editorState());
+        ui.updateHistory();
+    }
+    boolean canEditHistory(boolean forward){
+        return foreground&&(operator==null||!operator.active())&&history.available(forward,standardInput,rate);
+    }
+
+    // UI, shortcuts and the authorized editor action use the same whole-draft
+    // operation. Never advance a cursor on a failed or stale replacement.
+    boolean editHistory(boolean forward,EditGuard author)throws IOException{
+        if(!foreground||replaying||controls.clicking())return false;
+        if(author==null&&(operator.active()||assistant.preparing()||AiRequestService.busy()||gitVisible()||
+            Build.VERSION.SDK_INT>=36&&StudioFunctions.dispatching()))
+            throw new IOException(getString(R.string.ui_workspace_changed_or_busy));
+        var change=history.next(forward);
+        if(change==null)return false;
+        if(!change.matches(current(),standardInput,rate))
+            throw new IOException(getString(R.string.ui_workspace_changed_or_busy));
+        if(author!=null)author.checkHistory(change);
+        var target=change.to();
+        var next=target.project().copy();
+        replaying=true;
+        try{
+            if(!modify(next,target.tab(),author))return false;
+            controls.clear();
+            if(Build.VERSION.SDK_INT>=36)StudioFunctions.historyChanged();
+            if(change.inputChanged())setInput(target.input());
+            if(change.rateChanged())setRate(target.fps());
+            if(tab.equals(target.tab())){
+                int length=ui.editor.length();
+                ui.editor.setSelection(Math.max(0,Math.min(length,target.start())),Math.max(0,Math.min(length,target.end())));
+            }
+            if(author==null)for(String path:EditGuard.differences(change.from().project(),next))
+                operator.manualEdit(path);
+            history.moved(forward);
+            return true;
+        }finally{
+            replaying=false;
+            ui.updateHistory();
+        }
+    }
     boolean modify(Project p,String name){return modify(p,name,null);}
     boolean modify(Project p,String name,EditGuard author){
         if(controls.clicking()){
@@ -688,6 +794,7 @@ public final class StudioActivity extends Activity {
             if(!operator.prepareUiEdit(p))return false;
         }
         try{p.check();}catch(IOException e){hint(e.getMessage());return false;}
+        var before=replaying?null:editorState();
         boolean keepEditing=operator.preserveEditor()&&p.files.containsKey(tab);
         boolean keepDiff=keepEditing&&ui.diff.active(),stacked=ui.diff.split;
         if(keepEditing){
@@ -715,6 +822,7 @@ public final class StudioActivity extends Activity {
         }else showFile(name);
         assistant.codex.refreshSkills(p);
         if(keepDiff)showFileDiff(stacked);
+        if(before!=null)recordEdit(before);
         persist();
         if(metadataOnly)return true;
         ui.device.setText(getString(R.string.ui_idle));
@@ -1234,6 +1342,7 @@ public final class StudioActivity extends Activity {
     @Override protected void onResume(){
         super.onResume();
         foreground=true;
+        ui.updateHistory();
         operator.browser.pages.foreground();
         deviceRunner.refreshViewport();
         deviceRunner.resumeAfterDocument();
@@ -1246,6 +1355,7 @@ public final class StudioActivity extends Activity {
         ui.endConsoleSession();
         skills.revoke(ProjectSkills.Use.EXTERNAL);
         foreground=false;resetRunConfirmation();foregroundEpoch++;gitEpoch++;
+        ui.updateHistory();
         operator.leaveForeground();
         deviceRunner.refreshViewport();
         controls.clear();

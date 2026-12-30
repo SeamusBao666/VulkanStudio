@@ -143,11 +143,13 @@ final class StudioActions {
         if(!a.modify(candidate,a.activePath(),edits))throw new IOException("无法更新工程");
         changed=true;
     }
-    private void load(Project next)throws IOException{
+    private void load(Project next)throws IOException{load(next,false);}
+    private void load(Project next,boolean fresh)throws IOException{
         next.check();
         backed=a.operator.keepTaskBackup();
         preserve();
-        a.loadDraft(next);a.persist();changed=true;
+        if(fresh)a.loadNewDraft(next);else a.loadDraft(next);
+        a.persist();changed=true;
     }
     private void edit(Project p,JSONObject c)throws Exception{
         if(!p.onDevice())throw new IOException("需要 C++17 工程");
@@ -268,7 +270,7 @@ final class StudioActions {
                 default -> null;
             };
             case "write","edit" -> clearsFile(a.current(),c)?"清空文件 "+clip(path,180)+"？":null;
-            case "undo","redo" -> "更改当前编辑器的撤销记录并可能丢弃手动修改？";
+            case "undo","redo" -> "撤销或重做当前工程的一次编辑？这可能同时修改多个文件，包括手动修改。";
             case "overwrite" -> "用当前草稿覆盖已有存档「"+a.projectName()+"」？";
             case "rename_project" -> "将工程「"+c.optString("name")+"」重命名为「"+c.optString("to")+"」？";
             case "delete_saved" -> "删除存档「"+clip(c.optString("name"),120)+"」和对应标签关联？此操作无法撤销。";
@@ -523,7 +525,7 @@ final class StudioActions {
                 String name=c.optString("name",samples.get(id)+a.getString(R.string.copy_suffix));
                 if(!c.has("name"))for(int i=2;a.getFileStreamPath(Project.key(name)).exists();i++)name=samples.get(id)+a.getString(R.string.copy_suffix)+" "+i;
                 if(a.getFileStreamPath(Project.key(name)).exists())throw new IOException("名字已被占用");
-                load(op.equals("new")?new Project(name,"cpp",Map.of(Project.ENTRY,"")):Project.sample(a,"ondevice/"+id,name));
+                load(op.equals("new")?new Project(name,"cpp",Map.of(Project.ENTRY,"")):Project.sample(a,"ondevice/"+id,name),true);
                 if(id.equals("input"))a.setInput("15 27\n");
                 break;
             }
@@ -533,7 +535,7 @@ final class StudioActions {
                 if(a.getFileStreamPath(Project.key(name)).exists())throw new IOException("存档已存在，请另存为新名字");
                 if(!name.equals(p.name)){
                     String input=a.standardInput();
-                    load(p.renamed(name));a.setInput(input);
+                    load(p.renamed(name),true);a.setInput(input);
                 }
                 if(!a.save())throw new IOException("保存失败");
                 return obj("saved",name);
@@ -547,7 +549,9 @@ final class StudioActions {
                 requireManagement();
                 Project prior=Project.load(a,"before.json");
                 if(prior==null)throw new IOException("没有上一个工程");
-                backed=false;load(prior);break;
+                if(!prior.name.equals(p.name)){load(prior);break;}
+                a.restoreBackup(prior,edits);
+                backed=changed=true;break;
             }
             case "discard":{
                 requireManagement();
@@ -593,9 +597,9 @@ final class StudioActions {
             }
             case "undo","redo":{
                 preserve();
-                if(!ui.editor.onTextContextMenuItem(op.equals("undo")?android.R.id.undo:android.R.id.redo))
+                if(!a.editHistory(op.equals("redo"),edits))
                     throw new IOException("没有可撤销或重做的操作");
-                a.current();a.persist();changed=true;break;
+                changed=true;break;
             }
             case "window":{
                 if(!p.onDevice())throw new IOException("需要 C++17 工程");

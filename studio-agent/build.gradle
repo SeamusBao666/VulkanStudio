@@ -15,6 +15,21 @@ sourceSets {
 // Upgrade all stable Koog modules together. No preview dependency in the app.
 def koogVersion = '1.5.0'
 dependencies {
+    // Use the published multiplatform module. Gradle selects the Android AAR in
+    // Studio and the JVM jar for host probes. Only in-memory sessions and our
+    // own account-bound transport are used. No cloud storage, MCP or DB clients.
+    implementation('com.google.adk:google-adk-kotlin-core:2.2.0') {
+        exclude group: 'com.google.cloud', module: 'google-cloud-storage'
+        exclude group: 'io.modelcontextprotocol.sdk'
+        exclude group: 'com.google.auth'
+        exclude group: 'androidx.room'
+        exclude group: 'androidx.appsearch'
+        exclude group: 'io.ktor', module: 'ktor-client-java-jvm'
+        exclude group: 'io.ktor', module: 'ktor-client-okhttp-jvm'
+        exclude group: 'io.ktor', module: 'ktor-client-okhttp'
+        exclude group: 'com.squareup.okhttp3'
+        exclude group: 'org.jetbrains.kotlinx', module: 'kotlinx-coroutines-reactor'
+    }
     implementation "ai.koog:agents-core:$koogVersion"
     implementation "ai.koog:agents-features-event-handler:$koogVersion"
     implementation "ai.koog:prompt-executor-openai-client:$koogVersion"
@@ -29,12 +44,13 @@ dependencies {
 }
 
 // Keep all synthetic providers, network probes and their supporting libraries in the
-// instrumentation APK. The app uses only the driver and direct Koog tools.
+// instrumentation APK. The target app already contains the Android ADK variant.
 configurations {
     androidProbes {
         canBeResolved = false
         canBeConsumed = true
         extendsFrom testImplementation
+        exclude group: 'com.google.adk'
     }
 }
 def probeJar = tasks.register("probeJar", Jar) {

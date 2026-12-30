@@ -49,9 +49,16 @@ final class ChatGptResponses {
     static final class Failure extends IOException {
         private static final long serialVersionUID = 1L;
         final int httpStatus;
+        final String explanation;
+        String userMessage(){return description(explanation,httpStatus,"");}
+        boolean quota(){
+            return httpStatus==429||Set.of("subscription_sharing_usage_limit_exceeded",
+                "insufficient_quota","rate_limit_exceeded").contains(code);
+        }
         final String code, param, requestId, bodyShape;
         Failure(String message, int status, String code, String param, String requestId, String shape) {
             super(description(message,status,safeRequestId(requestId)));
+            explanation=message;
             this.httpStatus = status;
             this.code = code;
             this.param = param;
@@ -76,6 +83,14 @@ final class ChatGptResponses {
     ChatGptResponses(){this(NONE);}
     ChatGptResponses(Observer observer){this.observer=observer;}
 
+    // Keep SIWC authorization, catalog validation, cancellation and the HTTPS
+    // connection in one place. Only Codex needs complete output-item events.
+    interface CodexStream {
+        String version();
+        void check()throws Failure;
+        void read(InputStream source,String type)throws Exception;
+    }
+
     static final class Turn {
         Observer progress=NONE;
         final List<Model> choices=new ArrayList<>();
@@ -83,6 +98,7 @@ final class ChatGptResponses {
         boolean listing,agent;
         AgentDriver.Model spec;
         Consumer<String> events;
+        CodexStream codex;
         JSONObject catalog;
         boolean image;
         volatile HttpsURLConnection active;
@@ -91,6 +107,7 @@ final class ChatGptResponses {
         void check() throws Failure {
             if (stopped != null) throw new Failure(stopped);
             if (Thread.currentThread().isInterrupted()) throw new Failure("请求已取消");
+            if (codex!=null)codex.check();
         }
         void stop(String reason) {
             stopped = reason;
@@ -200,6 +217,14 @@ final class ChatGptResponses {
     private static Failure invalidRequest(){
         return new Failure("请求与所选 ChatGPT 模型、工具或隐私设置不匹配");
     }
+    void streamCodex(String token,AgentDriver.Model model,String payload,boolean image,CodexStream decoder)throws Exception{
+        Turn turn=new Turn();
+        turn.agent=true;
+        turn.image=image;
+        turn.selection=new Selection(model.id(),model.effort());
+        turn.codex=decoder;
+        execute(turn,token,null,payload,null);
+    }
 
     private String execute(Turn turn,String accessToken,String instructions,String userText,List<String> images)
             throws Exception {
@@ -240,6 +265,10 @@ final class ChatGptResponses {
         } catch (Failure e) {
             turn.check();
             throw e;
+        } catch (ModelProvider.Failure safe) {
+            turn.check();
+            if(turn.codex!=null)throw safe;
+            throw new Failure("连接 ChatGPT 失败，请检查网络后重试");
         } catch (Exception e) {
             turn.check();
             if (e instanceof SocketTimeoutException) throw new Failure("连接 ChatGPT 或传输数据超时，请检查网络");
@@ -270,7 +299,7 @@ final class ChatGptResponses {
         return body;
     }
 
-    private static void validatePng(String url) throws Failure {
+    static void validatePng(String url) throws Failure {
         if (!url.startsWith(PNG)) throw new Failure("截图必须是 PNG 图片");
         if (url.length()-PNG.length() > 4*((MAX_PNG + 2)/3))
             throw new Failure("截图超过 8 MiB，请缩小画面");
@@ -295,6 +324,12 @@ final class ChatGptResponses {
             h.setReadTimeout(inference ? RESPONSE_IDLE_MS : 60000);
             h.setRequestMethod(inference ? "POST" : "GET");
             h.setRequestProperty("Authorization","Bearer " + token);
+            if(turn.codex!=null){
+                // This host performs HTTPS on behalf of the isolated app-server.
+                // Keep the caller identity consistent with SIWC and initialize.
+                h.setRequestProperty("originator","VicoFun");
+                h.setRequestProperty("User-Agent","VicoFun/"+turn.codex.version());
+            }
             h.setRequestProperty("Cache-Control","no-store");
             h.setRequestProperty("Accept",inference ? "text/event-stream" : "application/json");
             if (inference) {
@@ -333,6 +368,12 @@ final class ChatGptResponses {
             if(inference)turn.progress.stage(Stage.HEADERS);
             try (InputStream in = h.getInputStream()) {
                 if (!inference) return select(turn,turn.catalog=new JSONObject(read(in,8*MAX_TEXT)));
+                if(turn.codex!=null){
+                    try{turn.codex.read(in,h.getContentType());}
+                    catch(Failure|ModelProvider.Failure safe){throw safe;}
+                    catch(Exception bad){throw incomplete(id,"sse");}
+                    return "";
+                }
                 return parse(turn,in,h.getContentType(),id);
             }
         } finally {
@@ -420,6 +461,26 @@ final class ChatGptResponses {
         return false;
     }
 
+    enum Envelope { EMPTY, HTML, JSON, SSE, OTHER }
+    // Inspect the same reader, keeping the first record intact. An SSE prefix
+    // is only a candidate. Each consumer must check the complete event stream.
+    static Envelope envelope(BufferedReader reader)throws IOException{
+        for(int n=0;n<8192;n++){
+            reader.mark(1);
+            int first=reader.read();
+            if(first<0)return Envelope.EMPTY;
+            if(first==0xfeff||first==' '||first=='\r'||first=='\n'||first=='\t')continue;
+            reader.reset();
+            return switch(first){
+                case '{' -> Envelope.JSON;
+                case '<' -> Envelope.HTML;
+                case ':','d','e','i','r' -> Envelope.SSE;
+                default -> Envelope.OTHER;
+            };
+        }
+        return Envelope.OTHER;
+    }
+
     // Some intermediaries replace or omit Content-Type. Identify the framing from the
     // decoded response before reading events. Never replay an accepted POST.
     static String parse(Turn turn, InputStream in, String type, String id) throws Failure {
@@ -440,16 +501,9 @@ final class ChatGptResponses {
         BufferedReader reader = new BufferedReader(new InputStreamReader(counted,UTF_8.newDecoder()));
         try {
             turn.check();
-            int first;
-            int skipped=0;
-            do {
-                reader.mark(1);
-                first=reader.read();
-                if (++skipped>8192) throw unexpected(type,id,false);
-            } while (first==0xfeff || first==' ' || first=='\r' || first=='\n' || first=='\t');
-            if (first<0) throw new Failure("ChatGPT 返回了空响应",200,"empty","",id,"empty");
-            reader.reset();
-            if (first=='{') {
+            var envelope=envelope(reader);
+            if(envelope==Envelope.EMPTY)throw new Failure("ChatGPT 返回了空响应",200,"empty","",id,"empty");
+            if(envelope==Envelope.JSON){
                 char[] block=new char[8192];
                 StringBuilder body=new StringBuilder();
                 for (int n; (n=reader.read(block))!=-1;) {
@@ -475,9 +529,8 @@ final class ChatGptResponses {
                 if(turn.agent)throw incomplete(id,"json");
                 return completed(turn,response,null,id);
             }
-            if (first==':' || first=='d' || first=='e' || first=='i' || first=='r')
-                return stream(turn,reader,id);
-            throw unexpected(type,id,first=='<');
+            if(envelope==Envelope.SSE)return stream(turn,reader,id);
+            throw unexpected(type,id,envelope==Envelope.HTML);
         } catch (Failure e) {
             throw e;
         } catch (SocketTimeoutException e) {

@@ -399,10 +399,12 @@ final class PreviewChecks {
             });
             dialog("继续对话",AlertDialog.BUTTON_POSITIVE);
             await("continue same thread",()->transcript("third question")&&"unsent".contentEquals(((EditText)field("input")).getText()));
-            click("modePicker");test.press("Agent");
-            await("agent transcript",()->transcript("third question"));
-            click("modePicker");test.press("对话");
-            await("chat transcript",()->transcript("third question"));
+            click("modePicker");test.press("Agent · Koog");
+            await("agent transcript and draft",()->transcript("third question")&&
+                "unsent".contentEquals(((EditText)field("input")).getText()));
+            click("modePicker");test.press(a.getString(R.string.ui_chat_mode));
+            await("chat transcript and draft",()->transcript("third question")&&
+                "unsent".contentEquals(((EditText)field("input")).getText()));
             Mock resumed=send("resume this history");
             check(resumed.payload().getJSONArray("历史问答").getJSONObject(2).getString("user").equals("third question"),"resumed wrong thread");
             resumed.gate.countDown();answer();

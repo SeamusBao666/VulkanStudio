@@ -6,17 +6,19 @@
 
 ## 先确定修改位置
 
-内置 Agent 只有一个驱动。VicoFun 负责业务、权限和手机交互，Koog 负责会话、提示历史、策略运行、原生工具调用及事件。添加业务能力时先改 `StudioActionSchema` 和共用执行器，声明适用渠道、副作用、校验和并发。在 `ToolMenu` 核对分类与按需查询，保留完整动作参数和授权校验。随后运行 [入口对照测试](AI-COVERAGE.md#验证证据)。无须改 Koog、逐家写工具列表或为 MCP 写第二个业务函数。
+[内置 Agent 驱动](AGENT-DRIVERS.md)保留单一执行器。VicoFun 负责业务、权限和手机交互，所选框架负责会话、提示历史、策略运行、原生工具调用及事件。添加业务能力时先改 `StudioActionSchema` 和共用执行器，声明适用渠道、副作用、校验和并发。在 `ToolMenu` 核对分类与按需查询，保留完整动作参数和授权校验。随后运行 [入口对照测试](AI-COVERAGE.md#验证证据)。无须改 Koog、逐家写工具列表或为 MCP 写第二个业务函数。
 
 | 位置 | 只处理这些职责 |
 |---|---|
-| `app/src/main/java/dev/vklab/lab/AgentDriver.java` | Java 接口。应用类加载器的 `ServiceLoader` 必须恰好找到一个实现。Agent 使用限本任务的 Host。Chat 只取得 Transport，没有 Actions。对外不可指定加载类或服务地址。 |
+| `app/src/main/java/dev/vklab/lab/AgentDriver.java` | Java 接口。应用类加载器的 `ServiceLoader` 对所选接口必须恰好找到一个实现。Koog 和纯对话沿用原接口，ADK 使用 `AgentDriver.Adk`，Codex 仅由个人非 Play debug 构建（`-PlocalCodex`）显式绑定未导出的隔离服务。Agent 使用限本任务的 Host。Chat 只取得 Transport，没有 Actions。对外不可指定加载类或服务地址。 |
 | `StudioOperator.Session`、`TaskActions`、`StudioActions`、`EditGuard`、`TaskUsage` | 授权、范围、前台、取消、修改保护、用量统计和执行。工具调用直到落地仍复核。Java 业务层不依赖 Koog 类型。 |
-| `studio-agent/src/main/kotlin/dev/vklab/lab/agent/` | 所有产品代码对 Koog API 的依赖。`KoogDriver.kt` 选择一个已授权连接和一个 executor。`StudioAgent.kt` 把同一份声明转为原生工具，组合会话节点和事件。其余三个文件处理消息格式差异。 |
-| `ApiProvider`、`ChatGptProvider`、`ChatGptResponses`、`StudioAi` | 模型目录和能力、原有认证及固定端点、传输生命周期、用量、Chat 的输入和回复。已授权的 ChatGPT 套餐连接与 OpenAI API 分离。没有密钥转交、自动改用付费 API 或旧 Agent 回退。 |
+| `studio-agent/src/main/kotlin/dev/vklab/lab/agent/` | `StudioProvider.kt` 共用已授权连接的消息编解码。两种框架分别由 `AdkDriver.kt`、`KoogDriver.kt` 对接，工具来自同一份声明。 |
+| `ApiProvider`、`ChatGptProvider`、`ChatGptResponses`、`StudioAi` | 模型目录和能力、原有认证及固定端点、传输生命周期、用量、Chat 的输入和回复。仅个人非 Play 本地 debug 启用的 ChatGPT 套餐连接与 OpenAI API 分离。没有密钥转交、自动改用付费 API 或旧 Agent 回退。 |
 | `McpServer`、`StudioFunctions`、`AiPackage` 和 `Project.incoming` | 外部由客户端管理自己的 Agent。App Functions 保留 Android 调用者权限。手工分享使用选定快照和本机审核，不发模型请求。修改 Koog 不应改变三条入口的权限。 |
 
 ## 升级依赖
+
+先核对 [ADK 版本、变体与依赖排除](ADK-DRIVER.md) 和 [Codex 隔离构建与验收](CODEX-ISOLATED-BUILD.md)。编辑器使用 compileSdk 37，targetSdk 保持 36。0.19.0 未保存驱动时默认 ADK，已有选择保持不变。Koog 已弃用，仍可选择。下列 Koog 回归在保留兼容驱动和共用消息编解码期间仍需执行。
 
 1. 在独立分支记录当前提交、已签 APK 的包名、版本和公开证书指纹。先用现有基线跑下面短测，可将结果与候选版本对照。
 2. 查 [上游发行说明](https://github.com/JetBrains/koog/releases)、[客户端接口](https://docs.koog.ai/llm-providers/) 和 [Maven Central 稳定产物](https://repo.maven.apache.org/maven2/ai/koog/agents-core/1.5.0/)。只在 `studio-agent/build.gradle` 调整 `koogVersion`，本轮为 1.5.0。五个模块同步升级。禁止静默跟随动态或预览版。
@@ -32,21 +34,24 @@
 | `nodeLLMCompressHistory` | 1.5.0 的历史压缩预设在压缩后可能丢掉最新一组结果。目前把上游压缩节点的输出送入下一轮，使用 `WholeHistory`，阈值来自所选模型窗口和 token 用量。节点上限显式设为 `Int.MAX_VALUE`，避免默认 50 个节点提前终止，费用风险见[任务边界](AI-LIMITS.md)。 | 预置策略压缩后工具 ID、结果和下一轮提示一致，且长任务不会因默认节点数中断。保留停止和撤权检查。 |
 | `Tool.encodeResultToParts` | 结果保留请求 ID。图片按工具名和 ID 附在普通结果之后的 user 消息中，兼容只接受用户图片的连接。用户补充单独排序。 | 各客户端原生支持工具图并通过两张不同图片、逆序响应、非视觉模型、本机显示和取消用例后简化。 |
 | `StudioChatClient.kt`、`KoogDriver.kt` | OpenAI 兼容和 Anthropic 使用上游客户端。保留 VicoFun schema 条件约束、选中强度、输出上限与流终止检查。DeepSeek 连续工具的 `reasoning_content` 仅在任务内按协议回传，不交给界面、日志和持久历史。 | 上游直接保留完整约束、思考设置、流式多工具和中断语义，断流测试证明不会执行半条指令。应用始终控制实际账号和网络连接。 |
-| `GeminiClient.kt` | 该版本 Google 客户端仍为预览，流式调用未保留所需的 `thoughtSignature`。目前只处理 GenerateContent 消息和不带 ID 的工具调用，复用 Koog `LLMClient`。 | 稳定 Google 客户端在合成的有签名、无 ID、多工具、图片、用量和取消用例全部通过，并可沿用当前认证。 |
+| `ClaudeContinuation.kt` | 在任务内保留 Claude 签名与密文块，标注失败的工具结果。 | 上游完整保留块顺序、签名、错误标记，通过[供应商协议回归](PROVIDER-COMPATIBILITY.md)。 |
+| `GeminiClient.kt` | 该版本 Google 客户端仍为预览，流式调用未保留所需的 `thoughtSignature`。当前兼容 GenerateContent 有 ID 和无 ID 的工具调用，复用 Koog `LLMClient`。 | 稳定 Google 客户端在合成的有签名、无 ID、多工具、图片、用量和取消用例全部通过，并可沿用当前认证。 |
 | `AgentDriver.Model`、`StudioTool` 与 `GeminiClient` | Koog 1.5.0 的 `LLMCapability` 和 `AttachmentSource` 表达图片、PDF、视频。VicoFun 先核验所选模型与端点，用户核对附件，现有 Gemini 适配只把标准二进制部分投射为 `inlineData`。 | 优先切换到能保留签名、工具顺序、原生附件和撤权行为的上游实现。移除适配前核对 `ProviderContract`、`ComposerFlow.webMedia*`、[功能及费用边界](WEB-MEDIA.md)。禁止根据 SDK 字段自动开启托管搜索。 |
 | `:studio-web` 的 `PublicWeb`、`ExaSearch` | jsoup 1.24.1 提取正文。Ktor 3.6.1 的 OkHttp 引擎显式搭配 OkHttp 4.12.1，默认 5.5.x Android 组件要求 SDK 37。服务返回文本格式有变时安全失败。 | 先看 `:app:dependencies --configuration debugRuntimeClasspath`。升级 SDK / AGP 后重新评估默认传输和原生搜索授权，保留实际套接字地址检查、取消和结果来源。检查 APK 的 `simplelogger.properties`，确保 Koog、Ktor 和 MCP 不在默认日志中输出工具参数。用[分层验证](WEB-RESEARCH.md)检查服务协议，禁止在 CI 自动联网检索。 |
 | `StudioResponsesClient.kt` | 套餐登录沿用用户选择的 VicoFun 授权和 Responses 通道。保留 `studio` 命名空间、工具 ID、必要的不透明延续字段和完成事件。 | 官方支持的等价绑定满足现有登录范围，并通过 `ChatGptDriverChecks` 和本人登录的设备冒烟。不能用 API Key 机制替换订阅。 |
 
 ## 升级短测
 
-按 [构建说明](../CONTRIBUTING.md#build-and-checks) 准备工具链、JDK 17、SDK 36、Android 36 SDK Sources（离线 Responses 测试）、NDK 27.2.12479018、CMake 3.22.1 和 Python。下面以 Linux 为例，将路径替换为本机依赖。测试使用合成响应，无需模型账号。
+按 [构建说明](../CONTRIBUTING.md#build-and-checks) 准备工具链、JDK 17、SDK 36 和 37.0、Android SDK Sources（离线 Responses 测试）、NDK 27.2.12479018、CMake 3.22.1 和 Python。下面以 Linux 为例，将路径替换为本机依赖。测试使用合成响应，无需模型账号。
 
 ~~~sh
 ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :studio-agent:clientClasspath :studio-web:test
 export STUDIO_TEST_JARS="/path/json-20250517.jar:/path/gson-2.11.0.jar"
 export STUDIO_TEST_KOOG=1
+export STUDIO_TEST_ADK=1
 python3 -B tools/test_agent.py -v JVMTests.test_platform_projection JVMTests.test_action_contract \
   JVMTests.test_task_koog JVMTests.test_provider_contract JVMTests.test_chatgpt_koog \
+  JVMTests.test_task_adk JVMTests.test_driver_adk JVMTests.test_provider_adk JVMTests.test_chatgpt_adk \
   JVMTests.test_shared_limits_and_edits
 python3 -B tools/test_chatgpt_responses.py
 ~~~

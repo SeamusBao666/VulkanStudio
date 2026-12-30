@@ -203,7 +203,7 @@ final class ChatGptAuth {
         }
     }
 
-    boolean planGranted() { return (status() & 3) == 3; }
+    boolean planGranted() { return BuildConfig.CHATGPT_PLAN&&(status() & 3) == 3; }
 
     // A login, logout or revoked refresh invalidates a running task, even for the same user.
     // This is only a continuity check. accessToken() still verifies the actual grant.
@@ -319,6 +319,7 @@ final class ChatGptAuth {
     }
 
     void signIn(Activity activity, Consumer<Phase> progress, Consumer<String> done) {
+        if(!BuildConfig.CHATGPT_PLAN){done.accept(app.getString(R.string.plan_not_available));return;}
         Attempt attempt = new Attempt(progress, done);
         synchronized (STORE) {
             cancel();
@@ -443,6 +444,7 @@ final class ChatGptAuth {
 
     // Serialized rotation across Activity recreations. No network work under STORE.
     String accessToken() throws Exception {
+        if(!BuildConfig.CHATGPT_PLAN)throw new Problem(app.getString(R.string.plan_not_available));
         synchronized (REFRESH) {
             try {
                 JSONObject account;

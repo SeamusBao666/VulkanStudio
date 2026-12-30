@@ -1,0 +1,44 @@
+# Claude 与 Gemini 兼容性复核
+
+0.19.0 默认使用 ADK，Koog（已弃用）仍可选。覆盖 ADK 与 Koog 的共用供应商适配，普通 Chat 仍走无工具入口。两个驱动均使用原有账号、模型选择、附件检查和用量统计。[个人构建中的 Codex](CODEX-ISOLATED-BUILD.md) 不支持 Claude 或 Gemini。驱动和渠道见[内置 Agent 驱动](AGENT-DRIVERS.md)。
+
+## Claude Messages
+
+保留直连 `api.anthropic.com/v1/messages` 的 [2026-10-21 请求版本](https://platform.claude.com/docs/en/api/versioning)。[流式响应](https://platform.claude.com/docs/en/build-with-claude/streaming)中，思考块起始时的签名可以为空，完整值由后续 `signature_delta` 提供。返回工具结果时，原有的空思考块、含签名的思考块和加密的 `redacted_thinking` 需要按原序回传。[Claude 工具续接规则](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/tool-use)
+
+用上述流格式复现了 Koog 1.5.0 单次请求编解码器的签名丢失。第一次工具调用可以成功，第二次构造请求时缺少签名。ADK 复用了同一个编解码器，也会受影响。
+
+`ClaudeContinuation.kt` 在当前任务的供应商连接内保存这些块，按原调用 ID 和位置复原。工具参数与可见文本仍由原客户端解码。签名和思考内容不作为文本输出到界面，也不写入用户历史或提供给摘要模型。若已开始的思考块缺少完整签名，拒绝这次回复。没有思考块时继续按普通消息处理。失败的工具由已有执行状态标记 `is_error`，结果紧随对应的调用。[Claude 工具结果和错误格式](https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls)
+
+将来当稳定客户端能重放签名、密文和空块并正确标记工具错误时，先移除这层适配，再重跑以下用例。
+
+Claude 直连 API 的单图编码上限为 10 MB，请求上限 128 MB。200k 上下文模型每次最多 100 张，其他模型 600 张。VicoFun 在检查图像数量前还会验证附件类型与授权。[Claude 视觉输入说明](https://platform.claude.com/docs/en/build-with-claude/vision)
+
+## Gemini streamGenerateContent
+
+保留 `generativelanguage.googleapis.com/v1beta/models/…:streamGenerateContent?alt=sse`，沿用 [GenerateContent 的消息和函数格式](https://aistudio.google.com/api-reference/generate-content/generate-content)。不切换到服务端托管会话。
+
+Gemini 3 和 4 的首个函数调用需要带原始签名，多个调用依次排列，结果按原顺序返回。仅在上游提供了 ID 时回传相同 ID。没有 ID 时，本地关联标识不会发回模型。[Google 关于签名、并行调用和空文本流式块的说明](https://aistudio.google.com/docs/thought-signatures.md?generate-content=true)
+
+`GeminiClient.kt` 在执行工具前检查已知系列的首个调用签名、可选 ID、候选角色和参数完整性。只接受完整的参数对象，拒绝将片段当成空参数。没有系统指令的内部摘要请求省略空的 `systemInstruction`。
+
+Gemini 官方文件输入指南给出的内联请求预算为 100 MB，PDF 为 50 MB。VicoFun 沿用更小的 20 MB 请求预算和设备内存检查，不通过文件托管绕过预算。已有工具附件仍需用户核准，且每个二进制文件最多 1 MiB。[Google 文件输入说明](https://aistudio.google.com/docs/file-input-methods?generate-content=true)
+
+## 验证
+
+按照 [ADK 构建和复验](ADK-DRIVER.md#复验) 准备 Android 应用类、`clientClasspath` 和 `STUDIO_TEST_JARS`。在工作树根目录运行
+
+```powershell
+$env:STUDIO_TEST_ADK='1'
+$env:STUDIO_TEST_KOOG='1'
+python -B tools/test_agent.py -v JVMTests.test_provider_adk JVMTests.test_provider_contract
+```
+
+两个测试均已通过。每个驱动分别运行以下套件。
+
+| 套件 | 覆盖与结果 |
+| --- | --- |
+| `ProviderContract` | Claude、Gemini、OpenAI API、DeepSeek 的合成 HTTPS 和流式回复通过。包括初始双图与工具双图顺序、普通 Chat 无工具、用量、HTTP 错误与取消。Gemini 另检查获准的 PDF 和视频字节。 |
+| `ProviderContinuationChecks` | Claude 的签名、空块与密文块按序续接，Gemini 的首项签名和有无 ID 的调用正确配对。每轮两个调用中一个工具失败，两个供应商均收到失败结果。缺签名、断流、Claude 重复 ID 或 Gemini 片段参数均只发起一次请求，工具执行次数为零。 |
+
+证据为真实本地框架与合成协议。没有访问付费账号，未验证在线模型响应、账号资格、密文的服务端校验或真实图片理解质量。

@@ -158,6 +158,18 @@ public class PlatformFlow {
         assertEquals("// hand edit\n"+AFTER,Project.load(a,"work.json").source());
         assertEquals(BEFORE,Project.load(a,Project.key(target)).source());
         assertEquals(AFTER,Project.load(a,reference.key()).source());
+        // B -> A -> B retains the previous local edit. Only the next undo
+        // removes it, after the external write was undone independently.
+        assertTrue(ui.undo.isEnabled()&&ui.undo.performClick());idle();
+        assertEquals(manual,a.current().source());
+        assertTrue(ui.undo.isEnabled()&&ui.undo.performClick());idle();
+        assertEquals(BEFORE,a.current().source());
+        assertTrue(ui.redo.isEnabled()&&ui.redo.performClick());idle();
+        assertEquals(manual,a.current().source());
+        assertTrue(ui.redo.isEnabled()&&ui.redo.performClick());idle();
+        assertEquals("// hand edit\n"+AFTER,a.current().source());
+        assertEquals("B input",a.standardInput());
+        assertEquals(AFTER,Project.load(a,reference.key()).source());
         assertEquals(Approval.MANUAL,a.approvalMode());
     }
     @Test public void uiDraftConflictAndRevocation()throws Exception{

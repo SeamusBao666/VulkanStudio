@@ -210,6 +210,10 @@ public final class StudioFunctions extends AppFunctionService {
     static void modified(String path){
         for(var task:tasks.values())task.edits.modified(path);
     }
+    static boolean dispatching(){return dispatchPending||pending!=null;}
+    // Reject work queued before an editor undo/redo, preserving the caller's
+    // normal foreground grants, edit conflicts and task-local return point.
+    static void historyChanged(){generation=new Object();}
     static void modified(Project before,Project after,EditGuard author){
         if(tasks.isEmpty())return;
         var paths=EditGuard.differences(before,after);

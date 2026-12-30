@@ -7,6 +7,14 @@ def check_editor(archive: ZipFile, prefix: str = ""):
     for abi in ("arm64-v8a", "x86_64"):
         if f"lib/{abi}/libstudio_terminal.so" not in files:
             raise ValueError(f"Missing interactive terminal for {abi}")
+    for suffix, name in (("", "KoogDriver"), ("$Adk", "AdkDriver")):
+        service = "META-INF/services/dev.vklab.lab.AgentDriver" + suffix
+        if archive.read(prefix + ("root/" if prefix else "") + service).decode().strip() != "dev.vklab.lab.agent." + name:
+            raise ValueError("Incorrect Agent service " + name)
+    if "assets/licenses/ADK.txt" not in files:
+        raise ValueError("Missing ADK license")
+    if any(n.endswith("/libcodex_app_server.so") or n.startswith("assets/codex-licenses/") for n in files):
+        raise ValueError("Personal Codex artifacts in standard or Play output")
     if {"assets/aarch64.bin", "assets/x86_64.bin"}.intersection(files):
         raise ValueError("Probe payload in application")
     if any(n.endswith(("/libconscrypt_jni.so", "/libspake2.so"))
@@ -19,7 +27,8 @@ def check_editor(archive: ZipFile, prefix: str = ""):
                 "BrowserSession", "BrowserPolicy", "WebDock", "PersonalWindow",
                 "SharedPageView", "WebBookmarks", "SharedLibraries")
     forbidden = ("AdbClient", "LocalAdb", "DeviceSetup", "AdbControl", "AdbPolicy",
-                 "DeviceTarget", "ControlRequest", "ControlProbe")
+                 "DeviceTarget", "ControlRequest", "ControlProbe", "StudioAiChecks", "DriverChecks",
+                "CodexPlanUiChecks", "CodexUiChecks", "CodexTlsChecks", "ProviderContract", "DraftUndoChecks")
 
     def descriptor(name):
         return f"Ldev/vklab/lab/{name};".encode()

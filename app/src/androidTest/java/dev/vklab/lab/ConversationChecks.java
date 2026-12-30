@@ -273,7 +273,8 @@ final class ConversationChecks {
                     history.getRight()<=fresh.getLeft()&&fresh.getRight()<=((TextView)field("account")).getLeft()&&
                     mic.getParent()==field("footer")&&mic.getRight()<=primary.getLeft(),"history and new by settings, mic and send below");
             });
-            check(panel.manualApproval()&&((TextView)field("modePicker")).getText().toString().contains("Agent"),"manual by default");
+            check(panel.manualApproval()&&("Agent · Koog · "+a.getString(R.string.engine_deprecated))
+                .contentEquals(((TextView)field("modePicker")).getContentDescription()),"manual Koog by default");
             click("exchangeTab");
             check(!((TextView)field("speaker")).isShown(),"speaker visible on sharing tab");
             test.runOnMainSync(()->panel.showAccess(true));
@@ -283,9 +284,9 @@ final class ConversationChecks {
             test.press("OpenAI");test.press("ChatGPT 登录");
             check(((TextView)field("speaker")).isShown(),"speaker missing on return to built-in AI");
             click("modePicker");screen("mode");
-            test.press("对话");
+            test.press(a.getString(R.string.ui_chat_mode));
             check((boolean)field("previewOnly")&&((TextView)field("approval")).isShown(),"preview controls");
-            click("modePicker");test.press("Agent");
+            click("modePicker");test.press("Agent · Koog");
             send("在控制台打印一行文字，运行并检查结果");
             await("draft before run",()->posts.size()>=2);
             screen("manual");

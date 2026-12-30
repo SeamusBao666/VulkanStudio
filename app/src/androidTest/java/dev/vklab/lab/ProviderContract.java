@@ -65,7 +65,7 @@ class ProviderContract {
         }
         return stream+"data: [DONE]\n\n";
     }
-    static final class Mock extends HttpsURLConnection {
+    static class Mock extends HttpsURLConnection {
         final ByteArrayOutputStream sent=new ByteArrayOutputStream();
         final CountDownLatch gate,entered=new CountDownLatch(1);
         final String data;
@@ -95,7 +95,8 @@ class ProviderContract {
         public void usage(long in,long cached,long out){check(in==10&&cached==1&&out==6,"token accounting");usage++;}
     }
 
-    static void contract(ApiVendor v)throws Exception{
+    static void contract(ApiVendor v)throws Exception{contract(v,AgentDriver.Engine.KOOG);}
+    private static void contract(ApiVendor v,AgentDriver.Engine engine)throws Exception{
         v.configure(KEY+v.name());
         String first="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aZkAAAAASUVORK5CYII=";
         String last="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
@@ -110,7 +111,8 @@ class ProviderContract {
             check(url.toString().equals(v.url(choice.slug()))&&posts.size()<2,"wrong endpoint or replay");
             var mock=new Mock(url,posts.isEmpty()?read:done,false);
             posts.add(mock);return mock;
-        });var driver=AgentDriver.open()){
+        });var driver=AgentDriver.open(engine)){
+            check(driver.engine()==engine,"wrong driver");
             var host=new AgentDriver.Host(){
                 public AgentDriver.Actions actions(){return new AgentDriver.Actions(){
                     public List<AgentDriver.Definition> definitions(){return StudioActionSchema.builtIn();}
@@ -189,10 +191,10 @@ class ProviderContract {
         check(waiting.entered.await(8,TimeUnit.SECONDS),"never posted");
         cancelled.close();
         check(stopped.get(8,TimeUnit.SECONDS),"late response");
-        System.out.println("PASS "+v+" tools + chat + errors + stop");
+        System.out.println("PASS "+engine+" "+v+" tools + chat + errors + stop");
     }
     // Wire-only sentinels. Real document parsing and frame extraction use separate media fixtures.
-    private static void attachmentContracts(ApiVendor v)throws Exception{
+    private static void attachmentContracts(ApiVendor v,AgentDriver.Engine engine)throws Exception{
         var selection=new Selection(v.ids.get(0),"");
         var model=v.agentSpec(selection.slug(),"");
         for(String mime:List.of("video/mp4","application/pdf")){
@@ -214,7 +216,7 @@ class ProviderContract {
                 var mock=new Mock(target,posts.isEmpty()?read:answer,false);
                 posts.add(mock);
                 return mock;
-            });var driver=AgentDriver.open()){
+            });var driver=AgentDriver.open(engine)){
                 var host=new AgentDriver.Host(){
                     public AgentDriver.Actions actions(){return new AgentDriver.Actions(){
                         public List<AgentDriver.Definition> definitions(){return StudioActionSchema.builtIn();}
@@ -264,7 +266,9 @@ class ProviderContract {
             check(!conflict.image()&&!conflict.pdf()&&!conflict.video(),"conflicting modality enabled media");
         }
     }
-    public static void main(String[] args)throws Exception{catalogContracts();}
+    public static void main(String[] args)throws Exception{
+        catalogContracts(args.length==0?AgentDriver.Engine.KOOG:AgentDriver.Engine.valueOf(args[0]));
+    }
     private static JSONObject modelPage(ApiVendor v,String id,boolean more)throws Exception{
         var text=new JSONArray().put("text");
         var list=new JSONArray();
@@ -283,13 +287,14 @@ class ProviderContract {
         if(more||v==ApiVendor.DEEPSEEK)list.put(obj("id",id+"-text","input_modalities",text,"supports_tools",false));
         return obj("data",list,"has_more",more,"last_id",id);
     }
-    static void catalogContracts()throws Exception{
+    static void catalogContracts()throws Exception{catalogContracts(AgentDriver.Engine.KOOG);}
+    private static void catalogContracts(AgentDriver.Engine engine)throws Exception{
         for(ApiVendor v:ApiVendor.values()){
             check(!v.ready(),"requires a fresh test process");
             try{
-                contract(v);
+                contract(v,engine);
                 v.configure(KEY+v.name());
-                attachmentContracts(v);
+                attachmentContracts(v,engine);
                 var calls=new ArrayList<Mock>();
                 String id=v.ids.get(0)+"-new";
                 var events=new Events();

@@ -8,6 +8,8 @@ VicoFun's own code is covered by [LICENSE](LICENSE). This project also uses or r
 | Termux Android Clang/LLVM/LLD 21.1.8-3 and support libraries | On-device C/C++ compiler runtime | [licenses/NATIVE-COMPONENTS.md](licenses/NATIVE-COMPONENTS.md), [prebuilt/toolchain-debs](prebuilt/toolchain-debs), [prebuilt/sources](prebuilt/sources) |
 | Khronos OpenXR Loader 1.1.65 | OpenXR JNI loader and headers | [licenses/OpenXR.txt](licenses/OpenXR.txt) |
 | TinyGLTF 3.0.1 | GLB / glTF parsing support | [licenses/TinyGLTF.txt](licenses/TinyGLTF.txt) |
+| [OpenAI Codex rust-v0.180.0](https://github.com/openai/codex/tree/rust-v0.180.0) | Optional local Android build with VicoFun JNI and pipe adaptations. No Codex binary in this repository, standard build or Play. | Apache 2.0. See [build inputs and notices](docs/CODEX-ISOLATED-BUILD.md). Local packages include each ABI's LICENSE, NOTICE and third-party inventory under assets/codex-licenses. |
+| Google ADK Kotlin 2.2.0, Google Gen AI Kotlin 2.5.0, Koog 1.5.0 | Built-in Agent drivers and provider codecs | [Apache 2.0](licenses/ADK.txt) |
 | jsoup 1.24.1 | Passive HTML parsing | [MIT license](licenses/jsoup.txt) |
 | OkHttp 4.12.1, Okio 3.18.2, Ktor 3.6.1 | Public HTTPS reads and outbound MCP transport | [Apache 2.0 and Public Suffix List notice](licenses/Web-HTTP.txt) |
 | Model Context Protocol Kotlin client 0.17.0 | Outbound search only | [Upstream MIT and Apache 2.0 transition notice](licenses/MCP-Kotlin.txt) |

@@ -113,16 +113,142 @@ public class ComposerFlow {
         if(v instanceof ViewGroup g)for(int i=0;i<g.getChildCount();i++)if(text(g.getChildAt(i),token))return true;
         return false;
     }
-    private void chooseAgent(){
+    private void chooseAgent(){chooseAgent(AgentDriver.Engine.KOOG);}
+    private void chooseAgent(AgentDriver.Engine engine){
         click("modePicker");
         PopupWindow popup=field(menus,"popup");
         assertNotNull(popup);
-        assertNull(labelled(popup.getContentView(),"Koog"));
-        assertFalse(text(popup.getContentView(),"任务上限"));
-        assertFalse(text(popup.getContentView(),"Task limits"));
-        var label=labelled(popup.getContentView(),"Agent");assertNotNull("missing Agent",label);
+        var root=popup.getContentView();
+        assertNull(labelled(root,"Agent"));
+        assertNotNull(labelled(root,a.getString(R.string.ui_chat_mode)));
+        for(var option:AgentDriver.Engine.values()){
+            String title="Agent · "+option.title;
+            assertNotNull(title,labelled(root,title));
+        }
+        assertTrue(text(root,a.getString(R.string.engine_deprecated)));
+        assertFalse(text(root,"任务上限"));
+        assertFalse(text(root,"Task limits"));
+        var label=labelled(root,"Agent · "+engine.title);
         assertTrue(((View)label.getParent()).performClick());idle();
-        assertEquals("Agent",((View)field(panel,"modePicker")).getContentDescription().toString());
+        var note=engine==AgentDriver.Engine.KOOG?R.string.engine_deprecated:R.string.engine_default;
+        assertEquals("Agent · "+engine.title+" · "+a.getString(note),((View)field(panel,"modePicker")).getContentDescription());
+        assertEquals(engine,panel.engine());
+        chat=false;
+    }
+    @Test @Config(qualifiers="zh-rCN-w320dp-h640dp")
+    public void engineNarrowChinese(){checkNarrowModes();}
+    @Test @Config(qualifiers="en-rUS-w320dp-h640dp")
+    public void engineNarrowEnglish(){checkNarrowModes();}
+    private void checkNarrowModes(){
+        for(var engine:List.of(AgentDriver.Engine.KOOG,AgentDriver.Engine.ADK)){
+            chooseAgent(engine);
+            TextView picker=field(panel,"modePicker");
+            assertTrue(picker.isShown());
+            assertEquals(0,picker.getLayout().getEllipsisCount(0));
+            assertTrue(picker.getPaint().measureText(picker.getText().toString())<=picker.getWidth()+1);
+            click("modePicker");
+            PopupWindow popup=field(menus,"popup");
+            var root=popup.getContentView();
+            var titles=List.of(a.getString(R.string.ui_chat_mode),"Agent · Codex","Agent · ADK","Agent · Koog");
+            for(String title:titles){
+                var label=(TextView)labelled(root,title);
+                assertNotNull(label);
+                assertTrue(label.getWidth()>0);
+                for(int i=0;i<label.getLineCount();i++)assertEquals(0,label.getLayout().getEllipsisCount(i));
+                if(title.equals("Agent · Codex")&&!BuildConfig.CODEX_ISOLATED){
+                    var row=(View)label.getParent();
+                    assertFalse(row.isEnabled());
+                    assertTrue(row.getContentDescription().toString().contains(a.getString(R.string.engine_no_server)));
+                }
+            }
+            menus.dismiss();idle();
+        }
+    }
+    @Test public void editorHistoryBoundaries()throws Exception{
+        StudioUi ui=field(a,"ui");
+        var before=a.current().copy();
+        ui.editor.setSelection(ui.editor.length());
+        ui.editor.getText().append('a').append('b').append('c');
+        assertEquals(BEFORE+"abc",a.current().source());
+        assertTrue(ui.editor.onKeyShortcut(KeyEvent.KEYCODE_Z,new KeyEvent(0,0,KeyEvent.ACTION_DOWN,
+            KeyEvent.KEYCODE_Z,0,KeyEvent.META_CTRL_ON)));
+        assertEquals(BEFORE,a.current().source());
+        assertTrue(ui.editor.onTextContextMenuItem(android.R.id.redo));
+        assertEquals(BEFORE+"abc",a.current().source());
+        var applied=a.current().copy();
+        applied.files.put(Project.ENTRY,AFTER);
+        applied.files.put("extra.cpp","// edited");
+        assertTrue(a.modify(applied,Project.ENTRY));
+        var guard=new EditGuard();
+        guard.modified("extra.cpp");
+        assertThrows(EditGuard.Conflict.class,()->a.editHistory(false,guard));
+        assertTrue(applied.sameContents(a.current()));
+        assertTrue(a.editHistory(false,null));
+        assertEquals(BEFORE+"abc",a.current().source());
+        assertEquals(before.files.get("extra.cpp"),a.current().files.get("extra.cpp"));
+        var secret=a.current().copy();
+        secret.files.put("private/secret.md","// hidden");
+        assertTrue(a.modify(secret,Project.ENTRY));
+        assertThrows(IOException.class,()->a.editHistory(false,new EditGuard()));
+        assertTrue(secret.sameContents(a.current()));
+        assertFalse(ui.redo.isEnabled());
+        assertTrue(a.editHistory(false,null));
+        assertFalse(a.current().files.containsKey("private/secret.md"));
+    }
+    @Test public void engineUpgradePreservesExplicitSelections(){
+        var prefs=a.getSharedPreferences("agent_driver",0);
+        assertFalse(prefs.contains("engine"));
+        assertEquals(AgentDriver.Engine.ADK,panel.engine());
+        assertFalse((boolean)field(panel,"previewOnly"));
+        var studio=(StudioUi)field(a,"ui");
+        var assistant=(Assistant)field(a,"assistant");
+        for(var engine:AgentDriver.Engine.values()){
+            prefs.edit().putString("engine",engine.name()).apply();
+            assertEquals(engine,new CodexPanel(a,studio,assistant).engine());
+        }
+        prefs.edit().putString("engine","FUTURE").apply();
+        assertNull(new CodexPanel(a,studio,assistant).engine());
+        chooseAgent(AgentDriver.Engine.KOOG);
+        chooseChat();
+        var restored=new CodexPanel(a,studio,assistant);
+        assertEquals(AgentDriver.Engine.KOOG,restored.engine());
+        assertTrue((boolean)field(restored,"previewOnly"));
+        chooseAgent(AgentDriver.Engine.ADK);
+        var selected=new CodexPanel(a,studio,assistant);
+        assertEquals(AgentDriver.Engine.ADK,selected.engine());
+        assertFalse((boolean)field(selected,"previewOnly"));
+        assertTrue(requests.isEmpty());
+        assertEquals(Approval.MANUAL,a.approvalMode());
+    }
+    @Test public void engineThroughComposer()throws Exception{
+        assertEquals(AgentDriver.Engine.ADK,panel.engine());
+        assertThrows(UnsupportedOperationException.class,()->AgentDriver.open(AgentDriver.Engine.CODEX));
+        assertFalse(AgentDriver.Engine.ADK.supports("UNKNOWN"));
+        assertFalse(AgentDriver.Engine.CODEX.supports("CLAUDE"));
+        var owner=new Object();
+        for(var engine:List.of(AgentDriver.Engine.ADK,AgentDriver.Engine.KOOG)){
+            String prompt="读取当前文件 "+engine.title;
+            enter(prompt);
+            if(engine==AgentDriver.Engine.ADK){
+                chooseChat();
+                assertEquals(AgentDriver.Engine.ADK,panel.engine());
+                assertEquals(prompt,((EditText)field(panel,"input")).getText().toString());
+            }
+            chooseAgent(engine);
+            assertEquals(engine.name(),a.getSharedPreferences("agent_driver",0).getString("engine",""));
+            assertEquals(prompt,((EditText)field(panel,"input")).getText().toString());
+            assertEquals(Approval.MANUAL,a.approvalMode());
+            ctrl.windowFocusChanged(true);idle();
+            var list=a.controls.perform(obj("action","ui_list"),owner,false);
+            assertTrue(list.toString(),list.toString().contains(engine.title));
+            script.add(turn("read","read"+engine.name(),obj("path","main.cpp")));
+            script.add(done());
+            int initial=requests.size();
+            click("send");waitFor("driver task",()->!a.operator.active());
+            assertEquals(initial+2,requests.size());
+            assertTrue(requests.get(initial+1).toString().contains("read"+engine.name()));
+            assertTrue(requests.get(initial+1).toString().contains("return 17;"));
+        }
     }
     private void mode(Approval mode){
         click("approval");Dialog sheet=field(menus,"sheet");assertTrue(sheet.isShowing());
@@ -148,12 +274,16 @@ public class ComposerFlow {
         ProjectStorage.init(org.robolectric.RuntimeEnvironment.getApplication());
         ctrl=Robolectric.buildActivity(StudioActivity.class).setup();
         a=ctrl.get();
-        boolean web=Boolean.getBoolean("studio.webPreview"),preview=web||Boolean.getBoolean("studio.preview");
-        assertEquals(web?"dev.vklab.lab.web.media":preview?"dev.vklab.lab.agent.preview":"dev.vklab.lab",BuildConfig.APPLICATION_ID);
+        boolean web=Boolean.getBoolean("studio.webPreview"),agent=Boolean.getBoolean("studio.preview");
+        boolean qa=Boolean.getBoolean("studio.driverTest"),codex=Boolean.getBoolean("studio.localCodex");
+        boolean preview=web||agent;
+        String suffix=qa?".drivers.lab30":web?".web.media":agent?".agent.preview":"";
+        assertEquals("dev.vklab.lab"+suffix,BuildConfig.APPLICATION_ID);
         assertEquals(BuildConfig.APPLICATION_ID,a.getPackageName());
-        assertEquals(web?"VicoFun Web 62":preview?"VicoFun Agent 5":"VicoFun",
+        assertEquals(web?"VicoFun Web 62":agent?"VicoFun Agent 5":"VicoFun",
             a.getPackageManager().getApplicationLabel(a.getApplicationInfo()).toString());
-        assertEquals(!preview&&"debug".equals(BuildConfig.BUILD_TYPE),BuildConfig.DEBUG);
+        assertEquals(codex,BuildConfig.CODEX_ISOLATED);
+        assertEquals(!preview&&!codex&&"debug".equals(BuildConfig.BUILD_TYPE),BuildConfig.DEBUG);
         if(preview)assertEquals(web?62:60,BuildConfig.VERSION_CODE);
         assertEquals(Approval.MANUAL,a.approvalMode());
         Assistant assistant=field(a,"assistant");panel=assistant.codex;menus=field(panel,"menus");
@@ -161,7 +291,8 @@ public class ComposerFlow {
         ReflectionHelpers.setStaticField(ChatGptAuth.class,"flags",3);
         ReflectionHelpers.setField(panel,"builtin",new AiMenus.Provider("ChatGPT",ModelFixture::new,()->{}));
         reload();
-        chooseAgent();
+        assertEquals(AgentDriver.Engine.ADK,panel.engine());
+        assertFalse(a.getSharedPreferences("agent_driver",0).contains("engine"));
     }
     @After public void close(){
         if(hold!=null)hold.countDown();
@@ -955,6 +1086,15 @@ public class ComposerFlow {
         ClipData clip=null;
         for(AiImage ref:refs){
             Uri uri=ShareProvider.create(a,ref.source+".png",ref.png);
+            // Robolectric's native ImageDecoder cannot decode file descriptors on
+            // Windows. Keep the actual provider read and use Android's stream path.
+            if(System.getProperty("os.name").startsWith("Windows")){
+                byte[] png;
+                try(var in=a.getContentResolver().openInputStream(uri)){png=in.readAllBytes();}
+                assertArrayEquals(ref.png,png);
+                uri=Uri.parse("content://fixture.picker/"+UUID.randomUUID());
+                shadowOf(a.getContentResolver()).registerInputStreamSupplier(uri,()->new ByteArrayInputStream(png));
+            }
             if(clip==null)clip=ClipData.newRawUri("local",uri);
             else clip.addItem(new ClipData.Item(uri));
         }
@@ -1140,6 +1280,17 @@ public class ComposerFlow {
         p.files.put("red.png",Base64.getEncoder().encodeToString(color("red",Color.RED).png));
         p.check();a.loadDraft(p);a.ai();idle();return p;
     }
+    private void checkEditorHistory(Project before){
+        var after=a.current().copy();
+        assertFalse(before.sameContents(after));
+        StudioUi ui=field(a,"ui");
+        assertTrue(ui.undo.isEnabled()&&ui.undo.performClick());idle();
+        assertTrue(before.sameContents(a.current()));
+        assertEquals(before.source(),ui.editor.getText().toString());
+        assertTrue(ui.redo.isEnabled()&&ui.redo.performClick());idle();
+        assertTrue(after.sameContents(a.current()));
+        assertEquals(after.source(),ui.editor.getText().toString());
+    }
     @Test public void chatPatchAndFollowUp()throws Exception{
         var p=personal();chooseChat();var red=color("red",Color.RED);var blue=color("blue",Color.BLUE);
         pick(red,blue);
@@ -1160,6 +1311,7 @@ public class ComposerFlow {
         press(R.string.ui_apply_to_editor);assertEquals(BEFORE,a.current().source());
         acceptReview(AlertDialog.BUTTON_POSITIVE);assertEquals(AFTER,a.current().source());
         assertEquals(BEFORE,Project.load(a,"before.json").source());
+        checkEditorHistory(p);
     }
     @Test public void chatRejectStaleAndReload()throws Exception{
         chooseChat();Project base=a.current().copy();
@@ -1212,8 +1364,39 @@ public class ComposerFlow {
         acceptReview(AlertDialog.BUTTON_POSITIVE);assertEquals(AFTER,a.current().source());
         assertEquals("private-marker-729",a.current().files.get("private/secret.md"));
         assertEquals(p.files.get("red.png"),a.current().files.get("red.png"));
+        assertEquals("Separate",a.projectName());
+        StudioUi ui=field(a,"ui");
+        assertFalse(ui.undo.isEnabled()||ui.redo.isEnabled());
+        assertTrue(p.sameContents(Project.load(a,"before.json")));
     }
 
+    @Test public void editorHistoryDiscardForgetsRedo()throws Exception{
+        StudioUi ui=field(a,"ui");
+        var base=a.current().copy();
+        ui.editor.getText().append("// retained");
+        var retained=a.current().copy();
+        ui.editor.getText().append("// discarded");
+        assertTrue(ui.undo.performClick());idle();
+        assertTrue(retained.sameContents(a.current()));
+        assertTrue(ui.redo.isEnabled());
+        assertTrue(a.discardDraft());idle();
+        a.loadDraft(retained);idle();
+        assertFalse(ui.redo.isEnabled()||ui.undo.isEnabled());
+        assertFalse(base.sameContents(a.current()));
+    }
+    @Test public void editorHistoryShareImport()throws Exception{
+        var before=a.current().copy();
+        var received=obj("action","project","format","vkstudio","version",1,"mode","cpp","name",before.name,
+            "files",obj("main.cpp",AFTER,"new.hpp","// incoming"));
+        a.pasteProject(received.toString());
+        waitFor("share review",()->review()!=null);
+        acceptReview(AlertDialog.BUTTON_POSITIVE);
+        assertEquals(before.name,a.projectName());
+        assertEquals(AFTER,a.current().source());
+        assertFalse(a.current().files.containsKey("extra.cpp"));
+        assertEquals("// incoming",a.current().files.get("new.hpp"));
+        checkEditorHistory(before);
+    }
 
     @Test public void chatLatePatchAfterIdenticalReload()throws Exception{
         chooseChat();var base=a.current().copy();hold=new CountDownLatch(1);
@@ -1384,6 +1567,7 @@ public class ComposerFlow {
         p.check();a.loadDraft(p);a.ai();idle();
         new BridgeFlow(a).exercise(ref.png);
         assertEquals(AFTER,a.current().source());
+        checkEditorHistory(p);
         assertTrue(requests.isEmpty());
     }
     private android.content.SharedPreferences legacyTaskSettings(){

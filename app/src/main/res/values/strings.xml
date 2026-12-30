@@ -776,7 +776,6 @@
     <string name="ui_choose_external_ai">Choose external AI</string>
     <string name="ui_mode">Mode</string>
     <string name="ai_agent_unavailable">Check the selected account and Agent mode, then try again.</string>
-    <string name="ui_edit_and_run">"Edit and run  "</string>
     <string name="ui_apply_manually">"Apply manually  "</string>
     <string name="ui_approval_mode">Approval mode</string>
     <string name="ui_applies_to_the_built_in_agent">Applies to the built-in agent, MCP and AppFunctions. Apply shared replies and chat previews manually. Only you can change approval. Switching stops active operations. Pairing, authorizations and Android permissions require your confirmation.</string>

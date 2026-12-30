@@ -16,7 +16,7 @@ import kotlin.time.Clock
  * Koog 1.5.0 publishes Google only as a beta. Its streaming function-call
  * decoder drops thoughtSignature. Remove this wire adapter when a stable
  * client passes ProviderContract with real signatures, including ID-less calls.
- * Only Koog's live prompt carries opaque continuation fields.
+ * Only the active provider history carries opaque continuation fields.
  */
 internal class GeminiClient(
     private val transport: AgentDriver.Transport,
@@ -27,11 +27,15 @@ internal class GeminiClient(
     override fun llmProvider() = LLMProvider.Google
     override fun close() {}
     override suspend fun moderate(prompt: Prompt, model: LLModel): Nothing = error("GenerateContent only")
+    private val seen = hashSetOf<String>()
+
+    private fun JsonElement.string() = jsonPrimitive.also { check(it.isString) }.content
 
     private fun request(prompt: Prompt, tools: List<ToolDescriptor>) = buildJsonObject {
-        putJsonObject("systemInstruction") {
+        val instructions = prompt.messages.filterIsInstance<Message.System>()
+        if (instructions.isNotEmpty()) putJsonObject("systemInstruction") {
             putJsonArray("parts") {
-                prompt.messages.filterIsInstance<Message.System>().forEach { msg ->
+                instructions.forEach { msg ->
                     msg.parts.forEach { part -> addJsonObject { put("text", part.text) } }
                 }
             }
@@ -109,20 +113,34 @@ internal class GeminiClient(
                 if (candidates.isEmpty()) { check("usageMetadata" in row); return@post }
                 val candidate = candidates.single().jsonObject
                 check(!ended && (candidate["index"]?.jsonPrimitive?.int ?: 0) == 0)
-                for (item in candidate["content"]?.jsonObject?.get("parts")?.jsonArray.orEmpty()) {
+                val content = candidate["content"]?.jsonObject
+                content?.get("role")?.let { check(it == JsonPrimitive("model")) }
+                for (item in content?.get("parts")?.jsonArray.orEmpty()) {
                     val part = item.jsonObject
                     if (part["thought"] == JsonPrimitive(true)) continue
                     val call = part["functionCall"]?.jsonObject
+                    val signature = part["thoughtSignature"]?.string()
                     if (call != null) {
-                        val name = call.getValue("name").jsonPrimitive.content
-                        val id = call["id"]?.jsonPrimitive?.contentOrNull ?: java.util.UUID.randomUUID().toString()
-                        check(id.isNotBlank() && ids.add(id) && tools.any { it.name == name })
+                        // Gemini 3 and 4 require the original signature on the first
+                        // call, including parallel batches. Do not execute an action
+                        // whose result could not be returned to this model.
+                        if (ids.isEmpty() && (model.id.startsWith("gemini-3") || model.id.startsWith("gemini-4")))
+                            check(!signature.isNullOrBlank()) { "Missing Gemini tool signature" }
+                        // We request complete arguments. A fragment is never an empty object.
+                        check("text" !in part && "partialArgs" !in call && "partial_args" !in call)
+                        check(listOf("willContinue", "will_continue").all { it !in call || call[it] == JsonPrimitive(false) })
+                        val name = call.getValue("name").string()
+                        val id = call["id"]?.string() ?: java.util.UUID.randomUUID().toString()
+                        check(id.isNotBlank() && ids.add(id) && seen.add(id) && tools.any { it.name == name })
                         val args = call["args"]?.jsonObject ?: JsonObject(emptyMap())
                         parts += MessagePart.Tool.Call(id = id, tool = name, args = args.toString())
                     } else {
-                        val delta = part.getValue("text").jsonPrimitive.content
+                        val delta = part["text"]?.string() ?: run {
+                            check(!signature.isNullOrBlank() && part.size == 1)
+                            ""
+                        }
                         text.append(delta)
-                        if (chat || tools.isNotEmpty()) transport.text(delta)
+                        if (delta.isNotEmpty() && (chat || tools.isNotEmpty())) transport.text(delta)
                     }
                     replay += JsonObject(part.filterKeys { it == "functionCall" || it == "text" || it == "thoughtSignature" })
                 }

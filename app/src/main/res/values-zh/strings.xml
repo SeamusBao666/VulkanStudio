@@ -773,7 +773,6 @@
     <string name="ui_choose_external_ai">选择外置 AI</string>
     <string name="ui_mode">选择模式</string>
     <string name="ai_agent_unavailable">请检查所选账号和 Agent 模式，重新发起任务。</string>
-    <string name="ui_edit_and_run">"可修改和运行  "</string>
     <string name="ui_apply_manually">"手动应用回复  "</string>
     <string name="ui_approval_mode">权限审批</string>
     <string name="ui_applies_to_the_built_in_agent">内置 Agent、MCP 和 AppFunctions 共用。分享导入和对话仍由你应用。只有你能更改审批，切换会停止当前操作。配对、授权和系统权限需本人确认。</string>

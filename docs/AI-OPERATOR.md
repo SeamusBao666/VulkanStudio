@@ -14,7 +14,7 @@ VicoFun 在同一账号下保持当前对话，第一次升级仅沿用当前工
 
 「工程 → APK」用于[离线导出独立应用](APK-EXPORT.md)。Agent、对话、手机及桌面 MCP、AppFunctions 和分享导入可按各自权限帮助准备工程。密钥选择、签名、新建、覆盖、直接安装及清理选项由用户手动操作。操作接口不提供密钥、签名或安装控件。试跑成功不能证明导出的 APK 已安装或已在目标设备运行。
 
-VicoFun 0.18.0-preview 使用常规版包名 `dev.vklab.lab`，可从同签名的 0.12.0 至 0.17.7 常规版直接升级。保留原应用和数据，安装时选择更新。独立实验版 `dev.vklab.lab.operator` 的工程可用 ZIP 分享到常规版再另存。登录和对话不会跨包迁移。
+VicoFun 0.19.0 使用常规包名 `dev.vklab.lab`。覆盖安装前核对包名、签名和版本码，保留原应用与数据。独立包之间可通过 ZIP 分享工程，登录和对话不会跨包迁移。
 
 `-PcontrolLab` 可另建并排试用包 `dev.vklab.lab.review.dec28`。普通版同样包含内置浏览器、工程自动化、第三方库导入和个人交互式终端。工作区、历史、账号和邀请按安装实例隔离。
 
@@ -46,7 +46,7 @@ VicoFun 0.18.0-preview 使用常规版包名 `dev.vklab.lab`，可从同签名�
 
 内置 AI 在手机上执行，访问模型时需要联网，无需电脑。
 
-点「内置 AI ▾」打开提供方菜单。选择「OpenAI」后可用 ChatGPT 登录或个人 API Key，两种接入方式分别管理凭据、历史和计费。也可选择 Claude、Gemini 或 DeepSeek。点输入框上方的齿轮进入当前提供方的设置。ChatGPT 设置可管理 ChatGPT 账号、用量与额度和记住对话。ChatGPT 未登录时点发送箭头直接打开浏览器登录，原文保留。登录后需再次点发送。已锁定的账号先通过系统验证。
+点「内置 AI ▾」打开提供方菜单。选择「OpenAI」后可用个人 API Key。仅从源码构建的个人非 Play 本地 debug 版还可使用 ChatGPT 套餐，两种接入方式分别管理凭据、历史和计费。也可选择 Claude、Gemini 或 DeepSeek。点输入框上方的齿轮进入当前提供方的设置。在启用套餐登录的版本中，ChatGPT 设置可管理 ChatGPT 账号、用量与额度和记住对话。ChatGPT 未登录时点发送箭头直接打开浏览器登录，原文保留。登录后需再次点发送。已锁定的账号先通过系统验证。
 
 历史和新对话位于模型选择和设置之间。输入框左下角可添加附件，右侧是麦克风和发送键。登录时左侧会显示准备登录、等待浏览器授权、连接 ChatGPT 和验证身份等状态及耗时。切回应用后可以点红色停止键取消本次登录，关闭回调连接，保留输入。浏览器页面由系统管理。重新点发送可发起新的授权。
 
@@ -69,7 +69,7 @@ Agent 和对话共用同一账号下选中的历史。点「历史 → 继续对
 
 ## 其他内置提供方
 
-OpenAI、Claude、Gemini 和 DeepSeek 均支持内置 Agent 与对话预览。本版为实验性 API 接入，已用合成响应验证，未验证真实密钥、套餐、模型开放范围及计费。没有这些账号仍可照常使用 ChatGPT 和外置 AI。
+ADK、Koog（已弃用）和普通对话支持 OpenAI API、Claude、Gemini 和 DeepSeek。工具和附件能力由模型及连接共同决定。见[供应商协议验证](PROVIDER-COMPATIBILITY.md)。外置 AI 不需要内置账号。
 
 1. 未配置密钥时可先从预设中选模型。配置后打开模型列表会查询当前账号的目录，也可手动点「刷新」。选定模型后，若接口提供可用档位，还可以选择思考强度。未选择强度时由服务决定。
 2. 在对应供应商的设置中点「官方 API Key 获取入口」。只有手动点击会启动系统浏览器，目标是[DeepSeek](https://platform.deepseek.com/api_keys)、[OpenAI](https://platform.openai.com/api-keys)、[Claude](https://platform.claude.com/settings/keys) 或 [Gemini](https://aistudio.google.com/apikey)。不要把密钥写进工程、普通对话或分享邀请。回到设置输入个人 API Key，点完成。用量在提供方设置中查看，返回的 token 统计无法代替服务方的实际账单。
@@ -88,7 +88,7 @@ OpenAI、Claude、Gemini 和 DeepSeek 均支持内置 Agent 与对话预览。�
 | Gemini | gemini-3.1-flash-lite、gemini-3.5-flash-lite | [streamGenerateContent](https://ai.google.dev/api/generate-content) 的函数调用、内嵌图片和用量。支持的 Agent 连接可按[附件范围](WEB-MEDIA.md)另选单页 PDF 或静音短片。已知兼容型号按[官方档位](https://ai.google.dev/gemini-api/docs/thinking)选择思考强度。 |
 | DeepSeek | deepseek-flash、deepseek-v4-pro | [Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion)。[思考](https://api-docs.deepseek.com/guides/thinking_mode)可关闭或选档。图片和强度按目录判断，预设中只有 Flash 开放图片。 |
 
-Agent 统一由 Koog 调用 VicoFun 原生工具。连接只使用已选择的账号、模型和支持的强度。工具调用按 ID 回传结果。网络断开、缺少能力或账号授权不足会停止并提示检查进度。不会切换成另一套 Agent 或另一个计费入口。
+点击内置 AI 对话栏的模式按钮，可直接选择「对话」「Agent · Codex」「Agent · ADK」或「Agent · Koog（已弃用）」。账号和模型另选。Codex 仅在[个人源码构建](CODEX-ISOLATED-BUILD.md)中通过 `-PlocalCodex` 启用，仅支持符合条件的 OpenAI API、DeepSeek 和 ChatGPT 套餐连接，禁用项显示原因。更新安装保留上次选中的驱动，没有记录时默认使用 [ADK](AGENT-DRIVERS.md)。切换前先结束当前任务，保留用户选中的历史和附件。Codex 每次发送开启临时任务，无法恢复上次线程。中途切换工程或补充新要求时先停止，再核对草稿并发送。可以直接回答任务中提出的文字问题。连接只使用已选择的账号、模型和支持的强度。工具调用按 ID 回传结果。网络断开、缺少能力或账号授权不足会停止并提示检查进度。不会切换成另一套 Agent 或另一个计费入口。
 
 ## 权限审批
 
@@ -111,7 +111,7 @@ Agent 统一由 Koog 调用 VicoFun 原生工具。连接只使用已选择的�
 
 图形工程在「工程」「示例」「代码」「AI」四页共用同一个视口。竖屏时上方看画面、下方切页。横屏宽度充足时左侧看画面、右侧切页。点「收起」可以给当前页面腾出空间，切页后保持收起，点「展开」即可恢复。也可以让 AI 收起或展开视口。运行中的程序收起后会暂停，点播放按钮继续。
 
-1. 启动后进入「AI」。选择 Agent 并登录 ChatGPT 或配置当前提供方，输入指令或点麦克风。发送前核对文字、接收方、附件和工程范围。
+1. 启动后进入「AI」。选择 Agent 并配置当前提供方，输入指令或点麦克风。发送前核对文字、接收方、附件和工程范围。
 2. 点发送箭头直接开始本次任务，可管理全部本地工程和标签。保留当前审批模式，手动审批下的执行、删除和覆盖仍要另行确认。核对期间工程、账号或权限变化时，须重新核对。
 3. 切到「代码」继续编辑、看预览或浏览其他页面。状态条显示当前步骤和时间，点它可以回到对话。触摸和系统返回键不会取消任务。要结束任务，清空输入框后点右下角的停止键。已发出的网络请求可能已经计入用量。
 4. 随时在同一输入框追问或补充，例如「现在改到哪了？」「再快一倍，别动背景」。已执行的操作保留。模型还在回复时，应用会等这次回复结束，丢弃其中待执行的动作，连同补充重新请求。编译或试跑中的补充在下一步处理。多条补充按发送顺序合并。
@@ -145,6 +145,12 @@ Agent 统一由 Koog 调用 VicoFun 原生工具。连接只使用已选择的�
 对比范围是当前文件从上次保存到现在的全部修改，包含手改和多轮 AI 修改。自动暂存草稿不会重置对比，点「保存」后以新存档为准。还没有存档的示例副本会标明「本次打开时」，重新打开未保存草稿时以当时载入的内容为准。新建的文件会标记为新增。
 
 对比只在手机上计算，不发送模型请求。为控制内存和耗时，大范围重写可能合并为一块，超过 25 万行的文件只显示提示。单行超过 2,000 个字符时截短预览，原文件不受影响。
+
+### 编辑器撤销与重做
+
+代码栏两个箭头按当前工程回退和重做。手写、内置 Agent、MCP 和 AppFunctions 的代码改动、应用到同一工程的对话或分享回复、用户点的「还原草稿」都可形成记录。连续输入会合并，多文件的一次操作一起恢复。切换文件不会切换到另一份历史。保存后仍可撤销，改动的是工作草稿。要更新已命名的存档，仍需另行保存。撤销后再编辑会清掉原重做分支。
+
+历史保存在编辑器内存，关闭进程后不保留。切换工程不能用箭头改另一个工程，重新载入的内容和上次记录不符时清掉旧记录。另存、删存档、外部文件和运行结果不属于代码编辑的撤销范围。
 
 ### 查看单轮 AI 修改与还原草稿
 
@@ -282,7 +288,7 @@ args = ["-B", "C:/path/to/VicoFun-MCP.pyz", "--adb-pair", "--adb-package", "dev.
 
 用 `inspect(topic="actions")` 查签名和入口映射，`inspect(topic="schema", action="terminal_grep")` 查单项原始约束。使用分类入口时，将原始的 `action` 改为 `op`。旧脚本仍可直调原动作名（停止运行用 `stop_run`）或通过 `operate` 执行。新版桌面 stdio 转发手机的定义和调用，另支持等待新需求。桌面 1.0 保留原有 8 项和 `oneOf`。旧名 `status`、`request`、`project`、`diagnostics` 继续兼容。
 
-内置 Koog 普通任务共 19 项。与外部共用 10 个常用工具和 5 个分类，另有 `web_fetch`、`web_search`、`ask_user`、`tools`。`tools()` 返回当前任务索引，`tools(name="git")` 返回该类签名，`tools(name="git_commit")` 返回该动作的调用方式与参数。支持图片的内置 Agent 另有 `browser`，不提供外部应用的 `device` 操作。`tools(name="network")` 汇总本次可用的 Web Search（`web_search`，采用 Exa）、`web_fetch`、内置浏览器和源码导入操作，不新增模型工具。只有独立网页自测使用 11 个浏览器动作与 `ask_user` 的专用菜单。每次调用仍由当前会话按原子动作检查参数、前台和授权。
+内置 Agent 普通任务共 19 项。与外部共用 10 个常用工具和 5 个分类，另有 `web_fetch`、`web_search`、`ask_user`、`tools`。`tools()` 返回当前任务索引，`tools(name="git")` 返回该类签名，`tools(name="git_commit")` 返回该动作的调用方式与参数。支持图片的内置 Agent 另有 `browser`，不提供外部应用的 `device` 操作。`tools(name="network")` 汇总本次可用的 Web Search（`web_search`，采用 Exa）、`web_fetch`、内置浏览器和源码导入操作，不新增模型工具。只有独立网页自测使用 11 个浏览器动作与 `ask_user` 的专用菜单。每次调用仍由当前会话按原子动作检查参数、前台和授权。
 
 两个 SDK 工具只读取随包的头文件，可以并发，但仍需前台执行授权并计步。直接调用 `sdk_search` 时传 `{"path":"openxr/","text":"xrCreateInstance("}`。兼容写法为 `operate` 加 `{"command":{"action":"sdk_search","path":"openxr/","text":"xrCreateInstance("}}`。直达工具拒绝另传 `action`。两者共用同一解析器、执行器、授权和取消路径。`inspect` 中读取 Skill 会登记使用，不能将整个工具当成无副作用的并发查询。
 
@@ -418,7 +424,7 @@ offset 是从零开始的 Long，rebuild（0 或 1）、value 和 tap 的全部�
 
 ## 接入边界
 
-- VicoFun 保留模型目录、现有账号连接、审批、工作区、版本与执行器。`AgentDriver` 是唯一 Java 接口边界。内置 Agent 使用 Koog 的会话、策略节点、上下文压缩和事件，直接调用 `TaskActions`。外置客户端自主管理对话和任务，使用独立的 Streamable HTTP。
+- VicoFun 保留模型目录、现有账号连接、审批、工作区、版本与执行器。`AgentDriver` 是唯一 Java 接口边界。内置 Agent 使用所选框架的会话、上下文压缩和事件，直接调用 `TaskActions`。外置客户端自主管理对话和任务，使用独立的 Streamable HTTP。
 - Chat 不提供工具。API 提供方用相同的连接和 Koog 客户端执行一次无工具提示。ChatGPT 套餐继续使用已授权的本地 Responses 连接。模型无法接管授权或直接持有 API Key。
 - `StudioActionSchema` 生成模型和 MCP 的动作参数表及操作帮助。手机端通过 `StudioActions` 统一验证命令。执行授权、工程目标核对及用户手改保护留在手机。MCP 无内置专用的历史回查和直接删除存档命令。获准操作后可以使用对应的工程界面。
 - Wi-Fi 经用户主动开启的[设备连接前台服务](https://developer.android.com/develop/background-work/services/fgs/service-types)维持。仅在该网络的具体地址监听。TLS 1.3 每次开启生成独立 AndroidKeyStore 密钥，客户端在发送任何 HTTP 头之前核对完整证书摘要，不用代理、重定向或明文回退。原生 MCP 在初始化时发放独立的会话标识，后续验证邀请路径、客户端地址和会话标识。兼容工具的单次凭证经 `POST /v1/pair` 原子兑换独立的内存会话凭证。单次网络请求和操作保留错误处理及资源保护，连接没有应用设定的总时长或空闲期限。面向更高 Android 目标版本时需要重新核对[本地网络授权](https://developer.android.com/privacy-and-security/local-network-permission)。
@@ -429,9 +435,11 @@ offset 是从零开始的 Long，rebuild（0 或 1）、value 和 tap 的全部�
 
 ### 本机 ChatGPT 接入范围
 
+仅适用于个人本地非 Play debug 构建。发布版和 Play 构建均关闭套餐登录。Codex 另需启用个人源码构建选项。
+
 按 [OpenAI 本地应用授权](https://developers.openai.com/siwc/token-sharing-open-source)、[模型及推理](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)和[预览限制](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)，继续由 VicoFun 校验 `chatgpt.tokens.use.direct`，读取当前账号的模型目录，只向 `/v1/responses` 提交 `store=false`、`stream=true` 和完整的 `input` 数组。使用账户提供的模型与思考强度。目录明确声明不支持工具的模型会被拒绝，缺少能力信息时最终以服务响应为准。付费或远程托管分发的适用性需另行确认。
 
-[Koog 的 LLMClient](https://docs.koog.ai/llm-providers/) 接收模型信息和消息，不能取得登录凭据、连接地址或授权。从 `StudioActionSchema` 生成的函数及原始 schema 放入 `studio` 命名空间。禁用托管 MCP、跨请求服务端会话和自动重发。只有成功收到 `response.completed` 才能按 `call_id` 交给 Koog 调用工具。密文续轮数据仅在该 Koog 会话内回传，不写入对话、日志或回执。工具执行仍受前台、授权、版本和停止检查约束。
+[Koog 的 LLMClient](https://docs.koog.ai/llm-providers/) 接收模型信息和消息，不能取得登录凭据、连接地址或授权。从 `StudioActionSchema` 生成的函数及原始 schema 放入 `studio` 命名空间。禁用托管 MCP、跨请求服务端会话和自动重发。只有成功收到 `response.completed` 才能按 `call_id` 交给当前 Agent 调用工具。密文续轮数据仅在该任务内回传，不写入对话、日志或回执。工具执行仍受前台、授权、版本和停止检查约束。
 
 ## 验证
 

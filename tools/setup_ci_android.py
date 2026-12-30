@@ -43,7 +43,8 @@ def run(extra):
     return subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
 
-packages = ['platforms;android-36', 'build-tools;36.0.0', 'platform-tools', 'ndk;27.2.12479018', 'cmake;3.22.1']
+packages = ['platforms;android-36', 'platforms;android-37.0', 'build-tools;36.0.0', 'platform-tools',
+            'ndk;27.2.12479018', 'cmake;3.22.1']
 result = run(['--install', *packages])
 sys.stdout.buffer.write(result.stdout)
 if result.returncode:

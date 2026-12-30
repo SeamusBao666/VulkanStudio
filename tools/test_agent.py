@@ -989,12 +989,29 @@ class JVMTests(unittest.TestCase):
         subprocess.run([str(self.java/"java"), "-cp", self.cp, "dev.vklab.lab.TaskActionChecks"],
                        cwd=TOOLS.parent / "app/build/generated", check=True, timeout=30)
 
+    @unittest.skipUnless(os.environ.get("STUDIO_TEST_ADK") == "1", "Opt in to ADK checks")
+    def test_task_adk(self):
+        cp = (TOOLS.parent / "studio-agent/build/client-classpath.txt").read_text()
+        with tempfile.TemporaryDirectory() as td:
+            runtime = os.pathsep.join((td, cp, self.cp))
+            subprocess.run([str(self.java/"javac"), "-encoding", "UTF-8", "-cp", runtime,
+                            "-d", td, str(TOOLS/"AdkChecks.java")], check=True, timeout=30)
+            subprocess.run([str(self.java/"java"), "-Xmx192m", "-cp", runtime, "dev.vklab.lab.AdkChecks"],
+                           check=True, timeout=100)
+
     def test_sdk_reads(self):
         subprocess.run([str(self.java/"java"), "-cp", self.cp, "dev.vklab.lab.SdkReadChecks"],
                        cwd=TOOLS.parent / "app/build/generated", check=True, timeout=30)
 
     @unittest.skipUnless(os.environ.get("STUDIO_TEST_KOOG") == "1", "Opt in to Kotlin client checks")
     def test_provider_contract(self):
+        self._provider_contract("KOOG")
+
+    @unittest.skipUnless(os.environ.get("STUDIO_TEST_ADK") == "1", "Opt in to ADK checks")
+    def test_provider_adk(self):
+        self._provider_contract("ADK")
+
+    def _provider_contract(self, engine):
         cp = (TOOLS.parent / "studio-agent/build/client-classpath.txt").read_text()
         android = Path(os.environ["ANDROID_HOME"]) / "platforms/android-36/android.jar"
         with tempfile.TemporaryDirectory() as td:
@@ -1003,12 +1020,21 @@ class JVMTests(unittest.TestCase):
             runtime = os.pathsep.join((td, cp, self.cp, str(android)))
             test = TOOLS.parent / "app/src/androidTest/java/dev/vklab/lab/ProviderContract.java"
             subprocess.run([str(self.java/"javac"), "-encoding", "UTF-8", "-cp", runtime, "-d", td,
-                            str(fixture), str(test)], check=True, timeout=30)
-            subprocess.run([str(self.java/"java"), "-cp", runtime, "dev.vklab.lab.ProviderContract"],
-                           check=True, timeout=75)
+                            str(fixture), str(test), str(TOOLS/"ProviderContinuationChecks.java")],
+                           check=True, timeout=30)
+            for suite in ("ProviderContract", "ProviderContinuationChecks"):
+                subprocess.run([str(self.java/"java"), "-cp", runtime, "dev.vklab.lab." + suite, engine],
+                               check=True, timeout=75)
 
     @unittest.skipUnless(os.environ.get("STUDIO_TEST_KOOG") == "1", "Opt in to Kotlin client checks")
     def test_chatgpt_koog(self):
+        self._chatgpt("KOOG")
+
+    @unittest.skipUnless(os.environ.get("STUDIO_TEST_ADK") == "1", "Opt in to ADK checks")
+    def test_chatgpt_adk(self):
+        self._chatgpt("ADK")
+
+    def _chatgpt(self, engine):
         # Compile a synthetic account only on this subprocess's classpath.
         if __package__:
             from .test_chatgpt_responses import HARNESS
@@ -1022,27 +1048,36 @@ class JVMTests(unittest.TestCase):
             runtime = os.pathsep.join((td, cp, self.cp, str(android)))
             subprocess.run([str(self.java/"javac"), "-encoding", "UTF-8", "-cp", runtime, "-d", td,
                             str(fixture), str(TOOLS/"ChatGptDriverChecks.java")], check=True, timeout=30)
-            run = subprocess.run([str(self.java/"java"), "-Dfile.encoding=UTF-8", "-cp", runtime, "dev.vklab.lab.ChatGptDriverChecks"],
+            run = subprocess.run([str(self.java/"java"), "-Dfile.encoding=UTF-8", "-cp", runtime,
+                                  "dev.vklab.lab.ChatGptDriverChecks", engine],
                                  encoding="utf-8", stdout=subprocess.PIPE, timeout=60)
             self.assertEqual(run.returncode, 0)
             self.assertIn("PASS ChatGPT", run.stdout)
 
     @unittest.skipUnless(os.environ.get("STUDIO_TEST_KOOG") == "1", "Opt in to Kotlin client checks")
     def test_task_koog(self):
+        output = self._driver_probe("KOOG")
+        # TaskProbe compares exact identities with the live catalog. Keep no second tool count here.
+        self.assertRegex(output, r"PASS direct tools · [1-9]\d* actions · Koog")
+        self.assertIn("ordered edit/read", output)
+        self.assertIn("SSE + disconnect + cancellation + compression", output)
+
+    @unittest.skipUnless(os.environ.get("STUDIO_TEST_ADK") == "1", "Opt in to ADK checks")
+    def test_driver_adk(self):
+        self._driver_probe("ADK")
+
+    def _driver_probe(self, engine):
         cp = (TOOLS.parent / "studio-agent/build/client-classpath.txt").read_text()
         # Include the real Project edit function, with Android classes only for linkage.
         android = Path(os.environ["ANDROID_HOME"]) / "platforms/android-36/android.jar"
         runtime = os.pathsep.join((cp, self.cp, str(android)))
         run = subprocess.run([str(self.java/"java"), "-Dfile.encoding=UTF-8", "-cp", runtime,
-                              "dev.vklab.lab.TaskActionChecks", "koog"],
+                              "dev.vklab.lab.TaskActionChecks", engine],
                              cwd=TOOLS.parent / "app/build/generated", encoding="utf-8",
                              capture_output=True, timeout=100)
         self.assertEqual(run.returncode, 0, "Embedded client failure")
-        # TaskProbe compares exact identities with the live catalog. Keep no second tool count here.
-        self.assertRegex(run.stdout, r"PASS direct tools · [1-9]\d* actions · Koog")
-        self.assertIn("ordered edit/read", run.stdout)
-        self.assertIn("PASS provider port · amendment · screenshot", run.stdout)
-        self.assertIn("SSE + disconnect + cancellation + compression", run.stdout)
+        self.assertIn("PASS provider port · amendment · screenshot · " + engine, run.stdout)
+        return run.stdout
 
     @unittest.skipUnless(os.environ.get("STUDIO_TEST_KOOG") == "1", "Opt in to Kotlin client checks")
     def test_kotlin_mcp(self):

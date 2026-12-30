@@ -33,7 +33,7 @@ public final class ChatGptDriverChecks implements AgentDriver.Host,AutoCloseable
     private String code="int main(){return 0;}";
     private int posts,admissions,reported,updates;
     private ModelProvider.Reason error;
-    private final AgentDriver driver=AgentDriver.open();
+    private final AgentDriver driver;
     private final ChatGptProvider provider=new ChatGptProvider(auth,new ModelProvider.Observer(){
         public void beforePost(){posts++;}
         public void usage(long in,long cached,long out){check(in==42&&cached==3&&out==8);reported++;}
@@ -56,7 +56,11 @@ public final class ChatGptDriverChecks implements AgentDriver.Host,AutoCloseable
         }catch(Exception invalid){reply.error("invalid");}
     });
     private final String fault;
-    ChatGptDriverChecks(String fault){this.fault=fault;}
+    ChatGptDriverChecks(String fault,AgentDriver.Engine engine){
+        this.fault=fault;
+        driver=AgentDriver.open(engine);
+        check(driver.engine()==engine);
+    }
     @Override public void close(){provider.close();driver.close();task.close();}
     @Override public AgentDriver.Actions actions(){return task;}
     @Override public void text(String text){display.append(text);}
@@ -215,7 +219,8 @@ public final class ChatGptDriverChecks implements AgentDriver.Host,AutoCloseable
         try{
             intercept();
             gates();
-            try(var ok=new ChatGptDriverChecks("")){
+            var engine=args.length==0?AgentDriver.Engine.KOOG:AgentDriver.Engine.valueOf(args[0]);
+            try(var ok=new ChatGptDriverChecks("",engine)){
                 check(ok.run().equals("Checked.")&&ok.display.toString().equals("Checked."));
                 check(ok.actions.equals(List.of("ask_user","read","edit","read")));
                 check(ok.finished.equals(List.of("question","inspect","replace","verify")));
@@ -223,7 +228,7 @@ public final class ChatGptDriverChecks implements AgentDriver.Host,AutoCloseable
                 check(ok.code.equals("int main(){return 17;}")&&requests.isEmpty());
             }
             for(String fault:List.of("disconnect","incomplete","quota","duplicate","namespace","revoked","budget","changed","late")){
-                try(var bad=new ChatGptDriverChecks(fault)){
+                try(var bad=new ChatGptDriverChecks(fault,engine)){
                     try{bad.run();throw new AssertionError();}catch(Exception expected){}
                     check(bad.posts==(Set.of("revoked","budget","changed").contains(fault)?0:1));
                     if(fault.equals("quota"))check(bad.error==ModelProvider.Reason.QUOTA);
@@ -232,7 +237,7 @@ public final class ChatGptDriverChecks implements AgentDriver.Host,AutoCloseable
                     check(bad.actions.isEmpty()&&bad.updates==0&&bad.display.isEmpty()&&requests.isEmpty());
                 }
             }
-            try(var blocked=new ChatGptDriverChecks("cancel")){
+            try(var blocked=new ChatGptDriverChecks("cancel",engine)){
                 var future=new FutureTask<>(blocked::run);
                 new Thread(future).start();
                 check(waiting.await(8,SECONDS));
@@ -240,7 +245,7 @@ public final class ChatGptDriverChecks implements AgentDriver.Host,AutoCloseable
                 try{future.get(5,SECONDS);throw new AssertionError();}catch(ExecutionException expected){}
                 check(blocked.actions.isEmpty()&&blocked.posts==1&&requests.isEmpty());
             }
-            System.out.println("PASS ChatGPT + Koog · synthetic HTTPS · 5 posts · direct ask/read/edit/read · faults and Stop");
+            System.out.println("PASS ChatGPT + "+engine.title+" · synthetic HTTPS · 5 posts · direct ask/read/edit/read · faults and Stop");
         }catch(Throwable failed){
             for(Throwable e=failed;e!=null;e=e.getCause()){
                 System.err.println(e.getClass().getName());

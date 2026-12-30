@@ -1,0 +1,384 @@
+package dev.vklab.lab;
+
+import android.app.AlertDialog;
+import android.os.SystemClock;
+import android.view.*;
+import android.widget.*;
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.*;
+import org.json.*;
+import static dev.vklab.lab.Protocol.obj;
+import static dev.vklab.lab.StudioAiChecks.*;
+
+/** Disposable preview AVD only. No real account, URL handler, approval or network. */
+final class CodexUiChecks {
+    private static final String SOURCE="int main(){return 31415;}";
+    private static final String PROMPT="只调用 read 读取 main.cpp，核对返回值。";
+    private static final String DONE="已核对返回值 31415";
+    private final StudioAiChecks test;
+    private final ApiChecks ui;
+    private final ApiVendor vendor;
+    private final String model,effort;
+    private final boolean longTask;
+    private final String opaque=UUID.randomUUID().toString(),call="call_"+UUID.randomUUID();
+    private final List<ProviderContract.Mock> posts=new CopyOnWriteArrayList<>();
+    private final CodexPanel panel;
+    private final StudioActivity a;
+
+    static void run(StudioAiChecks test,StudioActivity a,boolean deepseek,boolean flash)throws Exception{
+        check(BuildConfig.CODEX_ISOLATED&&DriverChecks.preview(a)&&!new ChatGptAuth(a).signedIn()
+            &&ApiVendor.selected==null&&Arrays.stream(ApiVendor.values()).noneMatch(v->v.ready()||ApiKeyStorage.saved(a,v)),
+            "requires signed-out disposable preview");
+        new CodexUiChecks(test,a,deepseek?ApiVendor.DEEPSEEK:ApiVendor.OPENAI,flash).exercise();
+    }
+    static void api(StudioAiChecks test,StudioActivity a,ApiVendor vendor)throws Exception{
+        check(DriverChecks.preview(a)&&!new ChatGptAuth(a).signedIn()&&ApiVendor.selected==null&&
+            Arrays.stream(ApiVendor.values()).noneMatch(v->v.ready()||ApiKeyStorage.saved(a,v)),
+            "requires empty signed-out emulator");
+        new CodexUiChecks(test,a,vendor,false).api();
+    }
+    private CodexUiChecks(StudioAiChecks test,StudioActivity a,ApiVendor vendor,boolean flash)throws Exception{
+        this.test=test;this.a=a;
+        ui=new ApiChecks(test);
+        ui.activity=a;
+        ui.panel=panel=(CodexPanel)field(field(a,"assistant"),"codex");
+        this.vendor=vendor;
+        longTask=flash;
+        model=vendor==ApiVendor.DEEPSEEK&&!flash?"deepseek-v4-pro":vendor.ids.get(0);
+        effort=vendor==ApiVendor.DEEPSEEK?"max":"none";
+    }
+    private <T>T main(Callable<T> work)throws Exception{
+        var task=new FutureTask<>(work);
+        test.runOnMainSync(task);
+        return task.get();
+    }
+    private void option(String label)throws Exception{
+        main(()->{
+            var popup=(PopupWindow)field(field(panel,"menus"),"popup");
+            var rows=(ViewGroup)((ViewGroup)popup.getContentView()).getChildAt(0);
+            for(int i=0;i<rows.getChildCount();i++){
+                View row=rows.getChildAt(i);
+                if(Objects.toString(row.getContentDescription(),"").startsWith(label+" · ")){
+                    check(row.isEnabled()&&row.performClick(),"disabled "+label);
+                    return null;
+                }
+            }
+            throw new AssertionError("missing "+label);
+        });
+        test.waitForIdleSync();
+    }
+    private void choose(String value)throws Exception{
+        main(()->{
+            var rows=((AlertDialog)field(panel,"popup")).getListView();
+            for(int i=0;i<rows.getCount();i++){
+                String label=rows.getItemAtPosition(i).toString();
+                if(value.equals(label)||value.startsWith("(")&&label.endsWith(value)){
+                    check(rows.performItemClick(rows.getChildAt(i-rows.getFirstVisiblePosition()),i,rows.getItemIdAtPosition(i)),
+                        "model row rejected");
+                    return null;
+                }
+            }
+            throw new AssertionError("missing model or effort");
+        });
+        test.waitForIdleSync();
+    }
+    private static String frame(JSONObject item){return "data: "+item+"\n\n";}
+    // 7 double reads, 6 single reads and a final summary. Stream discarded
+    // reasoning events lazily to exercise the old aggregate 8 MiB cutoff.
+    private String flash(int n)throws Exception{
+        if(n==13)return reply(true);
+        var items=new JSONArray().put(obj("type","reasoning","id","rs_"+n,"summary",new JSONArray(),
+            "content",new JSONArray().put(obj("type","reasoning_text","text",opaque+"-"+n))));
+        for(int k=0;k<(n<7?2:1);k++)items.put(obj("type","function_call","id","fc_"+n+"_"+k,
+            "call_id","call_"+n+"_"+k,"name",k==0?"read":"state","status","completed",
+            "arguments",k==0?obj("path",Project.ENTRY).toString():"{}"));
+        var response=obj("id","flash_"+n,"model",model,"output",items,"status","completed",
+            "usage",obj("input_tokens",15000,"input_tokens_details",obj("cached_tokens",14000),
+                "output_tokens",250,"total_tokens",15250));
+        var stream=new StringBuilder(frame(obj("type","response.created","response",obj("id","flash_"+n))));
+        for(int i=0;i<items.length();i++)stream.append(frame(obj("type","response.output_item.done",
+            "output_index",i,"item",items.get(i))));
+        return stream.append(frame(obj("type","response.completed","response",response))).toString();
+    }
+    private ProviderContract.Mock large(java.net.URL url,String last){
+        return new ProviderContract.Mock(url,last,false){
+            public InputStream getInputStream()throws IOException{
+                String chunk=frame(obj("type","response.reasoning_text.delta","delta","x".repeat(8192)));
+                var bytes=chunk.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                var prefix=java.util.stream.IntStream.range(0,1050)
+                    .mapToObj(i->(InputStream)new ByteArrayInputStream(bytes));
+                var in=super.getInputStream();
+                // Only emit deltas after response.created.
+                var full=in.readAllBytes();
+                int split=data.indexOf("\n\n")+2;
+                var head=new ByteArrayInputStream(full,0,split);
+                var tail=new ByteArrayInputStream(full,split,full.length-split);
+                return new SequenceInputStream(Collections.enumeration(java.util.stream.Stream.concat(
+                    java.util.stream.Stream.of(head),java.util.stream.Stream.concat(prefix,java.util.stream.Stream.of(tail))).toList()));
+            }
+        };
+    }
+    private String reply(boolean done)throws Exception{
+        var items=new JSONArray();
+        if(done){
+            items.put(obj("type","message","role","assistant","id","msg_2","phase","final_answer",
+                "status","completed","content",new JSONArray().put(obj("type","output_text","text",DONE))));
+        }else{
+            var reasoning=obj("type","reasoning","id","rs_1","summary",new JSONArray());
+            if(vendor==ApiVendor.DEEPSEEK)
+                reasoning.put("content",new JSONArray().put(obj("type","reasoning_text","text",opaque)));
+            else reasoning.put("encrypted_content",opaque);
+            items.put(reasoning).put(obj("type","function_call","call_id",call,"id","fc_1","name","read",
+                "arguments",obj("path",Project.ENTRY).toString(),"status","completed"));
+        }
+        var id=done?"resp_2":"resp_1";
+        var response=obj("id",id,"model",model,"output",items,"status","completed",
+            "usage",obj("input_tokens",42,"output_tokens",8,"total_tokens",50));
+        var body=new StringBuilder(frame(obj("type","response.created","response",obj("id",id))));
+        for(int i=0;i<items.length();i++)body.append(frame(obj("type","response.output_item.done",
+            "output_index",i,"item",items.get(i))));
+        return body.append(frame(obj("type","response.completed","response",response))).toString();
+    }
+    private static String text(View view){
+        if(view instanceof TextView label)return label.getText().toString();
+        var result=new StringBuilder();
+        if(view instanceof ViewGroup rows)for(int i=0;i<rows.getChildCount();i++)result.append(text(rows.getChildAt(i)));
+        return result.toString();
+    }
+    private StudioOperator.ProviderTask send(Object offline)throws Exception{
+        return main(()->{
+            var send=(View)field(panel,"send");
+            check(field(panel,"builtin")==offline&&vendor.ready()&&ApiVendor.selected==vendor
+                &&panel.engine()==AgentDriver.Engine.CODEX&&!a.operator.active(),"wrong synthetic account or driver");
+            check(send.isShown()&&send.isEnabled()&&"SEND".equals(String.valueOf(send.getTag())),
+                "inactive send button tag="+send.getTag());
+            check(send.performClick()&&a.operator.active(),"send ignored");
+            return (StudioOperator.ProviderTask)field(field(a.operator,"current"),"modelTask");
+        });
+    }
+    private void report(StudioOperator.ProviderTask task)throws Exception{
+        var driver=field(task,"driver");
+        test.checkpoint("Codex UI "+vendor+" uid="+field(driver,"worker")+" mock="+posts.size()+
+            " post="+task.totals().posts()+" tools="+task.totals().tools()+" "+field(driver,"diagnostic"));
+    }
+    private void verify()throws Exception{
+        check(posts.size()==3,"expected one cancelled request and two completed requests, got "+posts.size());
+        for(int n=0;n<3;n++){
+            var body=new JSONObject(posts.get(n).sent.toString("UTF-8"));
+            var input=body.getJSONArray("input");
+            check(model.equals(body.getString("model"))&&effort.equals(body.getJSONObject("reasoning").getString("effort"))
+                &&body.getBoolean("stream")&&!body.getBoolean("store"),"wrong Responses selection");
+            if(n<2){
+                check(!input.toString().contains(SOURCE)&&!input.toString().contains(opaque),"unselected input");
+                continue;
+            }
+            int continuation=0,results=0;
+            for(int i=0;i<input.length();i++){
+                var item=input.getJSONObject(i);
+                if(item.getString("type").equals("reasoning")){
+                    String value=vendor==ApiVendor.DEEPSEEK?item.getJSONArray("content").getJSONObject(0).getString("text"):
+                        item.getString("encrypted_content");
+                    check(opaque.equals(value),"continuation changed");
+                    continuation++;
+                }
+                if(item.getString("type").equals("function_call_output")){
+                    var parts=item.optJSONArray("output");
+                    var result=new JSONObject(parts==null?item.getString("output"):parts.getJSONObject(0).getString("text"));
+                    check(call.equals(item.getString("call_id"))&&SOURCE.equals(result.getString("text")),"wrong tool result");
+                    results++;
+                }
+            }
+            check(results==1&&continuation==1,"missing or duplicated continuation or read result");
+        }
+        var feed=main(()->text(((ChatFeed)field(panel,"feed")).view));
+        check(feed.contains(DONE)&&feed.contains("Agent · Codex · "+vendor.title+" · "+model+" · "+effort)
+            &&!feed.contains(opaque),"answer, receipt or private continuation");
+    }
+    // Exercise the account form and both real upstream loops, with no usable
+    // secret and no delegate to a network connection in this test process.
+    private void api()throws Exception{
+        var previous=panel.engine();
+        var source=new Project("ModelUi"+Long.toHexString(SystemClock.elapsedRealtimeNanos()),"cpp",Map.of(Project.ENTRY,SOURCE));
+        String lookup=ProviderContract.wire(vendor,obj("action","read","path",Project.ENTRY).toString(),true);
+        String result=ProviderContract.wire(vendor,DONE,false);
+        String endpoint=vendor.url(model);
+        java.net.URL.setURLStreamHandlerFactory(protocol->!Set.of("http","https").contains(protocol)?null:
+            new java.net.URLStreamHandler(){
+                @Override protected java.net.URLConnection openConnection(java.net.URL url)throws IOException{
+                    if(!url.toString().equals(endpoint)||posts.size()>=4)throw new IOException("unexpected request");
+                    var mock=new ProviderContract.Mock(url,posts.size()%2==0?lookup:result,false);
+                    posts.add(mock);return mock;
+                }
+            });
+        main(()->{
+            check(a.approvalMode()==Approval.MANUAL&&!a.operator.active()&&!a.getFileStreamPath(source.key()).exists(),
+                "manual mode and new project required");
+            a.loadDraft(source);a.ai();return null;
+        });
+        test.waitForIdleSync();
+        try{
+            ui.click("builtinTab");option(vendor.title);
+            ui.click("modelPicker");choose(model);
+            if(vendor==ApiVendor.GEMINI)choose(a.getString(R.string.ui_provider_default));
+            ui.enterKey();
+            check(ApiVendor.selected==vendor&&vendor.ready()&&posts.isEmpty()&&!ApiKeyStorage.saved(a,vendor)&&
+                model.equals(((ModelProvider.Selection)field(panel,"selection")).slug()),"account setup");
+            ((AiHistory)field(panel,"history")).enabled(false);
+            for(var engine:List.of(AgentDriver.Engine.ADK,AgentDriver.Engine.KOOG)){
+                ui.click("modePicker");
+                var rows=main(()->(ViewGroup)((ViewGroup)((PopupWindow)field(field(panel,"menus"),"popup"))
+                    .getContentView()).getChildAt(0));
+                check(main(()->{
+                    for(int i=0;i<rows.getChildCount();i++){
+                        var row=rows.getChildAt(i);
+                        if(Objects.toString(row.getContentDescription(),"").startsWith("Agent · Codex · "))
+                            return !row.isEnabled()&&text(row).contains(a.getString(R.string.engine_codex_account));
+                    }
+                    return false;
+                }),"unsupported Codex was offered");
+                option("Agent · "+engine.title);
+                int count=posts.size();
+                var task=main(()->{
+                    ((EditText)field(panel,"input")).setText(PROMPT);
+                    check(panel.engine()==engine&&((View)field(panel,"send")).performClick()&&a.operator.active(),"send");
+                    return (StudioOperator.ProviderTask)field(field(a.operator,"current"),"modelTask");
+                });
+                test.awaitUi(()->!a.operator.active(),"API tool receipt");
+                test.waitForIdleSync();
+                var usage=task.totals();
+                test.checkpoint(vendor.title+" "+engine.title+" posts="+usage.posts()+" tools="+usage.tools());
+                check(posts.size()==count+2&&usage.posts()==2&&usage.tools()==1&&usage.reports()==2,"API accounting");
+                String next=posts.get(count+1).sent.toString("UTF-8");
+                check(next.contains(SOURCE)&&!next.contains(ProviderContract.KEY)&&next.contains(
+                    vendor==ApiVendor.CLAUDE?"tool_use_id":"functionResponse"),"missing tool output");
+                String feed=main(()->text(((ChatFeed)field(panel,"feed")).view));
+                check(feed.contains(DONE)&&!feed.contains("hidden-signature")&&!feed.contains(ProviderContract.KEY)&&
+                    main(()->a.current().sameContents(source)&&a.approvalMode()==Approval.MANUAL),"reply, project or scope");
+            }
+            // Restore a Codex preference only after leaving the incompatible API.
+            if(previous==AgentDriver.Engine.CODEX){
+                ui.click("builtinTab");option(ApiVendor.DEEPSEEK.title);
+            }
+            if(previous!=panel.engine()){ui.click("modePicker");option("Agent · "+previous.title);}
+            check(a.getSharedPreferences("agent_driver",0).edit().commit(),"restore driver");
+        }finally{
+            main(()->{a.operator.interrupt("测试结束");vendor.configure(null);ApiVendor.selected=null;return null;});
+        }
+    }
+    private void exercise()throws Exception{
+        var source=new Project("CodexUi"+Long.toHexString(SystemClock.elapsedRealtimeNanos()),"cpp",Map.of(Project.ENTRY,SOURCE));
+        var previous=panel.engine();
+        main(()->{
+            check(a.approvalMode()==Approval.MANUAL&&!a.operator.active()&&!a.getFileStreamPath(source.key()).exists(),
+                "requires unused project and manual mode");
+            a.loadDraft(source);a.ai();return null;
+        });
+        test.waitForIdleSync();
+        ui.click("builtinTab");option(vendor.title);
+        if(vendor==ApiVendor.OPENAI)option("API Key");
+        check(vendor==ApiVendor.selected&&!vendor.ready(),"unexpected account");
+        // Select a bundled preset while signed out so that no catalogue request is possible.
+        ui.click("modelPicker");choose(model);choose("("+effort+")");
+        var expected=new ModelProvider.Selection(model,effort);
+        check(expected.equals(field(panel,"selection")),"model not selected");
+        var factory=CodexPanel.class.getDeclaredField("builtin");factory.setAccessible(true);
+        var original=(AiMenus.Provider)factory.get(panel);
+        var history=CodexPanel.class.getDeclaredField("history");history.setAccessible(true);
+        var originalHistory=history.get(panel);
+        var first=reply(false);var last=reply(true);
+        var script=new ArrayList<String>();
+        if(longTask){
+            for(int n=0;n<14;n++)script.add(flash(n));
+            var broken=first.replace("\"name\":\"read\"","\"name\":\"edit\"");
+            script.add(broken.substring(0,broken.lastIndexOf("data: ")));
+            script.add(first);
+            script.add(last);
+        }
+        var offline=new AiMenus.Provider(original.name(),events->new ApiProvider(vendor,events,url->{
+            int n=posts.size();
+            if(n>(longTask?16:2)||!vendor.codexUrl().equals(url.toString()))throw new IOException("unexpected fixture request");
+            var fake=longTask?(n==13?large(url,script.get(n)):new ProviderContract.Mock(url,script.get(n),false)):
+                new ProviderContract.Mock(url,n==2?last:first,n==0);
+            posts.add(fake);
+            return fake;
+        }),()->{throw new AssertionError("unexpected settings");});
+        try{
+            var input=(EditText)field(panel,"input");
+            main(()->{
+                factory.set(panel,offline);
+                vendor.configure("offline-test-"+UUID.randomUUID());
+                var synthetic=new AiHistory(a,vendor);
+                synthetic.enabled(false);history.set(panel,synthetic);
+                // Mirror the normal account setup callback after the in-memory binding.
+                var controls=CodexPanel.class.getDeclaredMethod("controls");
+                controls.setAccessible(true);controls.invoke(panel);
+                input.setText(PROMPT);return null;
+            });
+            ui.click("modePicker");option("Agent · ADK");
+            ui.click("modePicker");option("Agent · Codex");
+            check(main(()->panel.engine()==AgentDriver.Engine.CODEX&&PROMPT.contentEquals(input.getText())&&
+                field(panel,"builtin")==offline&&expected.equals(field(panel,"selection"))),"driver switch lost selection");
+            if(longTask){
+                var task=send(offline);
+                test.awaitUi(()->!a.operator.active(),"long Flash task");
+                report(task);
+                var usage=task.totals();
+                check(posts.size()==14&&usage.posts()==14&&usage.tools()==20&&usage.reports()==14&&
+                    usage.input()==195042&&usage.cached()==182000&&usage.output()==3258,"Flash totals");
+                var prior=new JSONObject(posts.get(13).sent.toString("UTF-8")).getJSONArray("input");
+                var calls=new HashSet<String>();
+                for(int n=0;n<prior.length();n++){
+                    var item=prior.getJSONObject(n);
+                    if("function_call_output".equals(item.opt("type")))check(calls.add(item.getString("call_id")),"duplicate");
+                }
+                check(calls.size()==20&&prior.toString().contains(opaque+"-12"),"continuation");
+                var feed=((ChatFeed)field(panel,"feed")).view;
+                check(main(()->text(feed).contains(DONE)&&!text(feed).contains(opaque)),"answer or privacy");
+                main(()->{input.setText(PROMPT);return null;});
+                var broken=send(offline);
+                test.awaitUi(()->!a.operator.active(),"truncated Flash task");
+                report(broken);
+                check(posts.size()==15&&broken.totals().tools()==0&&main(()->text(feed).contains("CX-SSE-107")
+                    &&a.current().sameContents(source)),"truncated post retried, wrote, or missed code");
+                main(()->{input.setText("继续任务，核对当前文件。");return null;});
+                var fresh=send(offline);
+                test.awaitUi(()->!a.operator.active(),"manual continuation");
+                report(fresh);
+                check(posts.size()==17&&fresh.totals().tools()==1&&fresh.totals().reports()==2&&
+                    !posts.get(15).sent.toString("UTF-8").contains(opaque)&&
+                    main(()->a.current().sameContents(source)&&a.approvalMode()==Approval.MANUAL),"stale state");
+                test.checkpoint("PASS Flash 14 requests, 20 tools, >8 MiB stream, truncation rejected, fresh manual continuation");
+                return;
+            }
+            var stopped=send(offline);
+            test.awaitUi(()->!posts.isEmpty()||!a.operator.active(),"Codex UI post");
+            report(stopped);
+            check(posts.size()==1&&posts.get(0).entered.await(10,TimeUnit.SECONDS),"first request not held");
+            check(main(()->!((View)field(panel,"modePicker")).isEnabled()&&input.length()==0&&
+                "STOP".equals(String.valueOf(((View)field(panel,"send")).getTag()))),"stop or driver lock missing");
+            ui.click("send");
+            test.awaitUi(()->!a.operator.active(),"Codex UI stop");
+            check(posts.get(0).gate.await(5,TimeUnit.SECONDS)&&posts.size()==1,"request survived stop");
+            main(()->{
+                check(panel.engine()==AgentDriver.Engine.CODEX&&field(panel,"builtin")==offline&&
+                    expected.equals(field(panel,"selection"))&&a.current().sameContents(source),"stop changed selection or draft");
+                input.setText(PROMPT);return null;
+            });
+            var completed=send(offline);
+            test.awaitUi(()->!a.operator.active(),"Codex UI completion");
+            report(completed);
+            verify();
+            check(main(()->a.approvalMode()==Approval.MANUAL&&a.current().sameContents(source)),"read mutated project or approval");
+            if(previous!=panel.engine()) {ui.click("modePicker");option("Agent · "+previous.title);}
+            test.checkpoint("PASS Codex UI "+vendor.title+" "+model+" "+effort+" · offline HTTPS stop, retry, read, continuation and receipt");
+        }finally{
+            main(()->{
+                a.operator.interrupt("测试已结束");
+                vendor.configure(null);ApiVendor.selected=null;
+                history.set(panel,originalHistory);factory.set(panel,original);
+                return null;
+            });
+        }
+    }
+}

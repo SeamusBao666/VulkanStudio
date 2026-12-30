@@ -6,6 +6,7 @@ import android.graphics.*;
 import android.text.*;
 import android.text.style.ForegroundColorSpan;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
@@ -42,7 +43,26 @@ final class CodeEditor extends EditText {
         return next.getBytes(UTF_8).length<=byteBudget;
     }
     private final Runnable paintLater=this::syntax;
-    Runnable edited;
+    interface EditListener {
+        void changed(String text,int start,int removed,int added,int selectionStart,int selectionEnd);
+    }
+    EditListener edited;
+    java.util.function.Predicate<Boolean> history;
+
+    @Override public boolean onTextContextMenuItem(int id){
+        if(history!=null&&(id==android.R.id.undo||id==android.R.id.redo))
+            return history.test(id==android.R.id.redo);
+        return super.onTextContextMenuItem(id);
+    }
+    @Override public boolean onKeyShortcut(int keyCode,KeyEvent event){
+        if(history!=null&&(keyCode==KeyEvent.KEYCODE_Z||keyCode==KeyEvent.KEYCODE_Y)&&
+            (event.hasModifiers(KeyEvent.META_CTRL_ON)||
+             keyCode==KeyEvent.KEYCODE_Z&&event.hasModifiers(KeyEvent.META_CTRL_ON|KeyEvent.META_SHIFT_ON))){
+            history.test(keyCode==KeyEvent.KEYCODE_Y||event.isShiftPressed());
+            return true;
+        }
+        return super.onKeyShortcut(keyCode,event);
+    }
 
     CodeEditor(Context context) {
         super(context);
@@ -74,8 +94,11 @@ final class CodeEditor extends EditText {
             return dest.subSequence(from,to);
         }});
         addTextChangedListener(new TextWatcher(){
-            public void beforeTextChanged(CharSequence t,int s,int c,int a) {}
-            public void onTextChanged(CharSequence t,int s,int b,int c) {}
+            private int from,to,start,removed,added;
+            public void beforeTextChanged(CharSequence t,int s,int c,int a){
+                from=getSelectionStart();to=getSelectionEnd();
+            }
+            public void onTextChanged(CharSequence t,int s,int b,int c){start=s;removed=b;added=c;}
             public void afterTextChanged(Editable t) {
                 String text=t.toString();
                 int count=1;
@@ -85,7 +108,7 @@ final class CodeEditor extends EditText {
                 lineStarts=starts;
                 removeCallbacks(paintLater);
                 postDelayed(paintLater,80);
-                if (edited!=null) edited.run();
+                if(edited!=null)edited.changed(text,start,removed,added,from,to);
             }
         });
     }

@@ -6,11 +6,12 @@ import java.util.function.BiConsumer
 import java.util.function.Consumer
 import kotlinx.serialization.json.*
 
-/** Exercise the same Java port, streaming adapter and Koog session used in Studio. */
+/** Exercise the same Java port, streaming adapter and selected driver used in Studio. */
 object DriverProbe {
     /** Exercise the default upstream iteration policy with successive, real Studio calls. */
     @JvmStatic
-    fun ongoing(actions: AgentDriver.Actions, feed: BiConsumer<String, Consumer<String>>, count: Int) {
+    fun ongoing(actions: AgentDriver.Actions, feed: BiConsumer<String, Consumer<String>>, count: Int,
+                engine: AgentDriver.Engine) {
         val model = AgentDriver.Model("DEEPSEEK", "deepseek-v4-pro", "high", 1000000, 393216, false)
         var posts = 0
         var completed = 0
@@ -35,14 +36,15 @@ object DriverProbe {
             }
             override fun update(): AgentDriver.Turn? = null
         }
-        AgentDriver.open().use { driver ->
+        AgentDriver.open(engine).use { driver ->
             check(driver.run(host, model, "Use Studio.", "Read successive pages.", emptyList()) == "Verified.")
         }
         check(posts == count + 1 && completed == count && visible.toString() == "Verified.")
     }
 
     @JvmStatic
-    fun verify(actions: AgentDriver.Actions, feed: BiConsumer<String, Consumer<String>>, vision: Boolean) {
+    fun verify(actions: AgentDriver.Actions, feed: BiConsumer<String, Consumer<String>>, vision: Boolean,
+               engine: AgentDriver.Engine) {
         val screenshot = if (!vision) null else "data:image/png;base64," +
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
         val model = if (vision) AgentDriver.Model("OPENAI", "gpt-5.4-mini", "high", 400000, 128000, true)
@@ -108,7 +110,7 @@ object DriverProbe {
             override fun tool(id: String?, name: String, phase: AgentDriver.Phase) { phases += "$id/$name/$phase" }
             override fun update(): AgentDriver.Turn? = if (changes++ == 0) AgentDriver.Turn(updates, listOfNotNull(screenshot)) else null
         }
-        AgentDriver.open().use { driver ->
+        AgentDriver.open(engine).use { driver ->
             check(driver.run(host, model, "Use only Studio.", "Change the exit code.", listOfNotNull(screenshot, screenshot)) == "Checked.")
             check(runCatching { driver.run(host, model, "test", "repeat", emptyList()) }.isFailure)
         }
@@ -117,5 +119,24 @@ object DriverProbe {
         if (vision) expected.addAll(listOf("picture/runtime/STARTED", "picture/runtime/COMPLETED", "second/runtime/STARTED", "second/runtime/COMPLETED"))
         expected.addAll(listOf("missing/workspace/STARTED", "missing/workspace/FAILED"))
         check(phases == expected)
+
+        // A fully assembled write in an interrupted SSE reply must not be dispatched.
+        val write = call("cut", "write", buildJsonObject {
+            put("path", "main.cpp"); put("text", "int main(){return 99;}")
+        })
+        for (fault in listOf(FixtureApi.Fault.NO_TERMINAL, FixtureApi.Fault.NO_DONE)) {
+            var attempts = 0
+            val broken = object : AgentDriver.Host by host {
+                override fun post(payload: String, event: Consumer<String>) {
+                    check(++attempts == 1)
+                    val reply = FixtureApi.reply(model.id(), listOf(write), 4, if (vision) null else marker, "")
+                    feed.accept(FixtureApi.stream(reply, !vision, fault), event)
+                }
+            }
+            AgentDriver.open(engine).use { driver ->
+                check(runCatching { driver.run(broken, model, "Use Studio.", "Edit the draft.", emptyList()) }.isFailure)
+            }
+            check(attempts == 1 && phases == expected && changes == 4 && visible.toString() == "Checked.")
+        }
     }
 }

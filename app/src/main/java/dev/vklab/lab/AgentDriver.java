@@ -10,13 +10,36 @@ import java.util.function.Consumer;
  * Host operations may suspend at a foreground or user-input boundary.
  */
 public interface AgentDriver extends AutoCloseable {
-    /** Always use the application class loader, never a task-supplied class name or context loader. */
-    static AgentDriver open(){
-        var drivers=java.util.ServiceLoader.load(AgentDriver.class,AgentDriver.class.getClassLoader()).iterator();
+    enum Engine {
+        CODEX("Codex"), ADK("ADK"), KOOG("Koog");
+        public final String title;
+        Engine(String title){this.title=title;}
+
+        public boolean supports(String provider){
+            return switch(this){
+                case CODEX -> "CHATGPT".equals(provider)||"OPENAI".equals(provider)||"DEEPSEEK".equals(provider);
+                case ADK, KOOG -> "CHATGPT".equals(provider)||"OPENAI".equals(provider)||"DEEPSEEK".equals(provider)
+                    ||"GEMINI".equals(provider)||"CLAUDE".equals(provider);
+            };
+        }
+    }
+    default Engine engine(){return Engine.KOOG;}
+    interface Adk extends AgentDriver {
+        @Override default Engine engine(){return Engine.ADK;}
+    }
+    /** Chat and existing callers keep their original provider. Load only the requested service. */
+    static AgentDriver open(){return open(Engine.KOOG);}
+    static AgentDriver open(Engine engine){
+        Class<? extends AgentDriver> type=switch(engine){
+            case KOOG -> AgentDriver.class;
+            case ADK -> Adk.class;
+            case CODEX -> throw new UnsupportedOperationException("Codex requires the Android isolated service");
+        };
+        var drivers=java.util.ServiceLoader.load(type,AgentDriver.class.getClassLoader()).iterator();
         var driver=drivers.next();
-        if(drivers.hasNext()){
+        if(driver.engine()!=engine||drivers.hasNext()){
             driver.close();
-            throw new IllegalStateException("Multiple Agent drivers");
+            throw new IllegalStateException("Ambiguous Agent driver");
         }
         return driver;
     }

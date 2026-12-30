@@ -17,7 +17,7 @@ else:
     from verify_play import check_abis, check_branding, check_listing
 
 root = Path(__file__).resolve().parents[1]
-version = re.search(r"versionName\s+'([\d.]+)-preview'", (root/'app/build.gradle').read_text(encoding='utf8'))
+version = re.search(r"versionName\s+'([\d.]+)'", (root/'app/build.gradle').read_text(encoding='utf8'))
 dest = root / 'dist' / ('VicoFun-' + version.group(1) if version else 'VicoFun')
 qa = dest / 'qa'
 lab = 'dev.vklab.lab'

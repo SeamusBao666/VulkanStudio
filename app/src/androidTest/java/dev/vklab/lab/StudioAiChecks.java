@@ -72,7 +72,8 @@ public final class StudioAiChecks extends Instrumentation {
         operatorOnly="operator".equals(mode);
         sdkHeaders="sdk-headers".equals(mode);
         providers="providers".equals(mode);
-        if(mode!=null&&Set.of("agent-draft","agent-flow","agent-run","agent-permissions").contains(mode))agentTrial=mode;
+        if(mode!=null&&(mode.startsWith("driver-")||
+            Set.of("agent-draft","agent-flow","agent-run","agent-permissions","draft-undo").contains(mode)))agentTrial=mode;
         functions="functions".equals(mode);
         idleMcp="mcp-idle".equals(mode);
         taskMcp="mcp-tasks".equals(mode);
@@ -439,6 +440,14 @@ public final class StudioAiChecks extends Instrumentation {
                 finish(Activity.RESULT_OK,status);return;
             }
             if(agentTrial!=null){
+                if(agentTrial.equals("draft-undo")){
+                    new DraftUndoChecks(this).run(status);
+                    finish(Activity.RESULT_OK,status);return;
+                }
+                if(agentTrial.startsWith("driver-")){
+                    new DriverChecks(this).run(agentTrial,status);
+                    finish(Activity.RESULT_OK,status);return;
+                }
                 new AgentChecks(this).run(agentTrial);
                 status.putString(agentTrial,"PASS · signed-out synthetic API, Studio UI and actual project");
                 finish(Activity.RESULT_OK,status);return;
@@ -1603,7 +1612,7 @@ public final class StudioAiChecks extends Instrumentation {
         return log.contains("vkQueuePresentKHR=0")||log.contains("vkQueuePresentKHR=1000001003 · preview");
     }
     private void verifyXr(Context ctx,String mode)throws Exception{
-        check((ctx.getPackageName().equals("dev.vklab.lab")||headsetPreview(ctx))&&
+        check((ctx.getPackageName().equals("dev.vklab.lab")||headsetPreview(ctx)||DriverChecks.preview(ctx))&&
             !new ChatGptAuth(ctx).signedIn(),"requires signed-out Studio test device");
         if(mode.equals("xr-sdk")){
             var info=ctx.getPackageManager().getPackageInfo(ctx.getPackageName(),android.content.pm.PackageManager.GET_PERMISSIONS);

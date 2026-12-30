@@ -15,7 +15,7 @@ final class ApiReply {
     private final ApiVendor vendor;
     private final Observer events;
     private boolean started,ended,finished;
-    private int block=-1;
+    private int block=-1,nextBlock;
     private long input=-1,cache,output=-1;
     ApiReply(ApiVendor vendor,Observer events){
         this.vendor=vendor;this.events=events;
@@ -68,7 +68,7 @@ final class ApiReply {
                     }
                     case "content_block_start" -> {
                         require(started&&block<0&&!finished);
-                        block=row.getInt("index");require(block>=0);
+                        block=row.getInt("index");require(block==nextBlock++);
                     }
                     case "content_block_delta" -> require(block>=0&&row.getInt("index")==block);
                     case "content_block_stop" -> {
@@ -123,7 +123,7 @@ final class ApiReply {
             default -> throw new IOException();
         };
     }
-    private static JSONObject strict(String data)throws Exception{
+    static JSONObject strict(String data)throws Exception{
         try(var reader=new JsonReader(new StringReader(data))){
             var obj=(JSONObject)readValue(reader,0);
             if(reader.peek()!=JsonToken.END_DOCUMENT)throw new IOException();

@@ -111,9 +111,12 @@ final class StudioOperator {
         if(owner instanceof TaskUsage usage){usage.startedRun();return;}
         current.usage.startedRun();current.ownRun=runner.runToken();current.progressed=true;
     }
-    boolean prepareUiEdit(Project next){
-        EditGuard edits=current!=null?current.actions.edits:android.os.Build.VERSION.SDK_INT>=36?
+    EditGuard uiEditGuard(){
+        return current!=null?current.actions.edits:android.os.Build.VERSION.SDK_INT>=36?
             StudioFunctions.uiEdits(a.controls.clickOwner()):null;
+    }
+    boolean prepareUiEdit(Project next){
+        EditGuard edits=uiEditGuard();
         if(edits!=null)for(String path:edits.paths()){
             if(!Objects.equals(a.current().files.get(path),next.files.get(path))){
                 a.controls.reject("用户已修改 "+path+"，请先 read 再用 edit 局部修改");
@@ -220,6 +223,12 @@ final class StudioOperator {
     boolean canSee(){return chatting()&&current.host.vision;}
     boolean add(String prompt,List<AiImage> images){
         if(a.controls.clicking()||!chatting()||!a.foreground()||!current.valid()||prompt.isBlank())return false;
+        // An isolated turn has a fixed prompt and tools. Keep an unsent follow-up
+        // in the composer for a fresh turn, including any selected attachments.
+        if(current.modelTask.driver.engine()==AgentDriver.Engine.CODEX&&(!waiting()||!images.isEmpty())){
+            current.finish(a.getString(R.string.engine_codex_changed),false);
+            return false;
+        }
         // A typed follow-up during public-page observation supersedes the old frame.
         // Keep the existing stop rule for external device input.
         if(current.modelTask.device!=null&&current.lastCommand!=null&&
@@ -266,8 +275,7 @@ final class StudioOperator {
         if(!canUndo()){a.hint("工作区已修改，未覆盖手动操作");return;}
         Snapshot old=undo;
         if(!a.backup())return;
-        a.loadDraft(old.project());a.setInput(old.input());a.setRate(old.fps());
-        a.select(old.tab());a.persist();
+        a.restoreTaskDraft(old);
         undo=null;after=null;panel.hide();a.hint("已恢复任务前的草稿");
     }
 
@@ -283,17 +291,21 @@ final class StudioOperator {
         int epoch=assistant.grantEpoch();
         var vendor=ApiVendor.selected;
         var codex=assistant.codex;
+        var engine=codex.engine();
+        if(engine==null){a.hint(a.getString(R.string.ai_agent_unavailable));return;}
+        int unsupported=CodexDriver.unavailable(engine,vendor,choice);
+        if(unsupported!=0){a.hint(a.getString(unsupported));return;}
         var scope=codex.sendScope();
         if(scope==null){a.hint(a.getString(R.string.ui_project_or_access_changed_verify_again));return;}
         var approval=a.approvalMode();
         String recipient=(vendor==null?"ChatGPT":vendor.title)+" · "+(choice.slug().isEmpty()?a.getString(R.string.device_task_auto):choice.slug());
         routeTask(prompt,recipient,device->{
             if(a.controls.clicking()||!a.foreground()||epoch!=assistant.grantEpoch()||!a.unchanged(base)||
-                    approval!=a.approvalMode()||vendor!=ApiVendor.selected||!scope.equals(codex.sendScope())){
+                    approval!=a.approvalMode()||vendor!=ApiVendor.selected||engine!=codex.engine()||!scope.equals(codex.sendScope())){
                 a.hint(a.getString(R.string.ui_project_or_access_changed_verify_again));return;
             }
             ProviderTask modelTask;
-            try{modelTask=new ProviderTask(provider,choice,AgentDriver.open());}
+            try{modelTask=new ProviderTask(provider,choice,CodexDriver.open(a,engine));}
             catch(RuntimeException|LinkageError|ServiceConfigurationError unavailable){
                 a.hint(a.getString(R.string.ai_agent_unavailable));return;
             }
@@ -350,6 +362,7 @@ final class StudioOperator {
         Session session=new Session(prompt,grant,modelTask);
         a.skills.begin();
         current=session;
+        ui.updateHistory();
         if(modelTask==null){session.progress("外部 AI 已连接");assistant.codex.refreshAccess();}
         else{
             assistant.codex.started(prompt,images);
@@ -439,7 +452,7 @@ final class StudioOperator {
         }
         String stats(){return usage.label(a);}
         String receipt(long elapsed){
-            var title=new StringJoiner(" · ").add("Agent");
+            var title=new StringJoiner(" · ").add("Agent").add(driver.engine().title);
             if(provider instanceof ChatGptProvider)title.add("ChatGPT");
             String model=Objects.toString(provider.modelName(),"");
             if(model.isBlank())model=selection.slug();
@@ -634,6 +647,7 @@ final class StudioOperator {
             String notice=leaveVisit();
             if(!notice.isEmpty())message+="\n"+notice;
             current=null;
+            ui.updateHistory();
             ui.endTaskTerminal();
             if(modelTask==null)assistant.codex.refreshAccess();
             a.controls.clear();
@@ -725,11 +739,18 @@ final class StudioOperator {
                 thread=new Thread(()->{
                     try{
                         var model=agent.provider.agentSpec(agent.selection,!images.isEmpty()||agent.device!=null||pageTask);
+                        if(!agent.driver.engine().supports(model.provider())){
+                            main.post(()->finish(a.getString(R.string.engine_unsupported_account),false));return;
+                        }
                         if((agent.device!=null||pageTask)&&!model.vision()){
                             main.post(()->finish(pageTask?"浏览网页需要支持图片的模型":"设备控制需要支持图片的模型",false));return;
                         }
                         selected=model;
                         vision=model.vision();
+                        if(agent.driver instanceof CodexDriver codex){
+                            agent.stage=ModelProvider.Stage.PREPARING;
+                            codex.preparingContext();
+                        }
                         agent.prepare(packet);
                         boolean pages=vision&&agent.device==null;
                         boolean ready=pages&&(!grant.manual()&&foreground(Session.this::continuingPage)||
@@ -753,9 +774,11 @@ final class StudioOperator {
                             failure instanceof ModelProvider.Failure f?f:null;
                         main.post(()->advance(()->{
                             quota=error!=null&&error.reason==ModelProvider.Reason.QUOTA;
-                            String reason=failure instanceof AgentDriver.IterationLimit?
-                                failure.getMessage():"Agent 请求未完成，请检查进度后继续";
-                            finish(error==null?reason:error.getMessage(),false);
+                            String reason=failure instanceof CodexStdio.Changed?a.getString(R.string.engine_codex_changed):
+                                failure instanceof AgentDriver.IterationLimit?failure.getMessage():"Agent 请求未完成，请检查进度后继续";
+                            if(agent.driver instanceof CodexDriver codex){
+                                finish(codex.describe(failure,error,agent.stage),false);
+                            }else finish(error==null?reason:error.getMessage(),false);
                         }));
                     }
                 },"Studio-Agent");
@@ -783,8 +806,10 @@ final class StudioOperator {
             }
             @Override public void post(String payload,Consumer<String> event)throws Exception{
                 try{
-                    agent.provider.stream(agent.selection,payload,event,(characters,image)->{
-                        foreground(()->{
+                    boolean codex=agent.driver.engine()==AgentDriver.Engine.CODEX;
+                    AgentProvider.Admission admission=(characters,image)->{
+                        if(!foreground(()->{
+                            if(codex&&(sent!=revision||!queued.isEmpty()||webClosed||webReturned))return false;
                             observeChanges();
                             usage.request(characters,image);
                             imageBytes=Math.max(0,payload.length()-characters)*3L/4+AiImage.cost(queued);
@@ -794,9 +819,11 @@ final class StudioOperator {
                             lastPaint=0;
                             agent.stage=ModelProvider.Stage.PREPARING;
                             progress("第 "+usage.steps()+" 步 · 正在思考");
-                            return null;
-                        });
-                    });
+                            return true;
+                        }))throw new CodexStdio.Changed();
+                    };
+                    if(codex)agent.provider.streamCodex(agent.selection,payload,event,admission);
+                    else agent.provider.stream(agent.selection,payload,event,admission);
                 }catch(ModelProvider.Failure failure){agent.failure=failure;throw failure;}
             }
             @Override public void text(String delta){
@@ -814,6 +841,9 @@ final class StudioOperator {
                 Addition addition=foreground(()->{
                     agent.stage=null;
                     if(sent==revision&&queued.isEmpty()&&!webReturned&&!webClosed)return null;
+                    // Isolated Codex turns cannot be resumed. Keep the revision stale
+                    // until the caller stops, including across both worker threads.
+                    if(agent.driver.engine()==AgentDriver.Engine.CODEX)return new Addition("",List.of());
                     String amendment=String.join("\n",updates.subList(sent,revision));
                     if(webClosed){
                         webClosed=false;

@@ -71,10 +71,11 @@ final class ApiChecks extends ProviderContract {
         var input=(EditText)field(panel,"input");
         click("attach");test.press("当前代码");test.press("完成");
         Object transcript=field(panel,"feed");
-        click("modePicker");test.press("对话");
+        click("modePicker");test.press(activity.getString(R.string.ui_chat_mode));
         check(field(panel,"feed")==transcript&&((CheckBox)field(panel,"code")).isChecked(),"chat lost attachments or transcript");
-        click("modePicker");test.press("Agent");
-        check(field(panel,"feed")==transcript&&((CheckBox)field(panel,"code")).isChecked(),"Agent lost attachments or transcript");
+        click("modePicker");test.press("Agent · Koog");
+        check(panel.engine()==AgentDriver.Engine.KOOG&&field(panel,"feed")==transcript&&
+            ((CheckBox)field(panel,"code")).isChecked(),"Agent lost selection, attachments or transcript");
         test.runOnMainSync(()->input.setText("test Agent"));
         click("send");test.press("允许执行");
         test.awaitUi(()->activity.operator.waiting()||!activity.operator.active(),"OpenAI Agent at step 20");
@@ -90,7 +91,7 @@ final class ApiChecks extends ProviderContract {
             &&!((CheckBox)field(panel,"code")).isChecked(),"Agent first-packet attachment scope");
         int beforeChat=posts.size();
         preview=true;
-        click("modePicker");test.press("对话");
+        click("modePicker");test.press(activity.getString(R.string.ui_chat_mode));
         var question=(EditText)field(panel,"input");
         test.runOnMainSync(()->{
             try{for(String id:List.of("code","picture","log"))((CheckBox)field(panel,id)).setChecked(false);}

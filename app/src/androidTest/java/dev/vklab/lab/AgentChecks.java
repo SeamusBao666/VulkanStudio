@@ -52,6 +52,11 @@ final class AgentChecks {
     private static JSONObject done(){return command("done","message","已核对离线任务。");}
     private static JSONObject fps(){return command("fps","value",30);}
     private boolean captured;
+    private boolean koogSelected()throws Exception{
+        var picker=(View)field(ui.panel,"modePicker");
+        return ui.panel.engine()==AgentDriver.Engine.KOOG&&
+            ("Agent · Koog · "+activity.getString(R.string.engine_deprecated)).contentEquals(picker.getContentDescription());
+    }
     private void installFixture()throws Exception{
         var turn=Class.forName("dev.vklab.lab.agent.FixtureApi").getMethod("turn",
             String.class,int.class,String.class,String.class);
@@ -76,8 +81,8 @@ final class AgentChecks {
         effort=gpt?"medium":"high";
         posts.clear();
         ui.switchTo(gpt?"OpenAI":"DeepSeek");
-        check("Agent".contentEquals(((View)field(ui.panel,"modePicker")).getContentDescription()),
-            "Agent mode missing");
+        if(!koogSelected()){ui.click("modePicker");test.press("Agent · Koog");}
+        check(koogSelected(),"Koog mode missing");
         ui.click("modelPicker");
         if(gpt){
             var list=((AlertDialog)field(ui.panel,"popup")).getListView();
@@ -88,8 +93,7 @@ final class AgentChecks {
         }else test.press(model);
         test.press(gpt?"中  (medium)":"高  (high)");
         ui.enterKey();
-        check("Agent".contentEquals(((View)field(ui.panel,"modePicker")).getContentDescription()),
-            "first setup changed selected mode");
+        check(koogSelected(),"first setup changed selected mode");
         check(ApiVendor.selected.ready()&&extra==0&&posts.isEmpty()&&!activity.operator.active(),"implicit request");
         ((AiHistory)field(ui.panel,"history")).enabled(false);
     }
@@ -112,15 +116,13 @@ final class AgentChecks {
         turns=List.of(sequence);
         hold=wait;
         extra=0;
-        String label="Agent";
         ui.click("modePicker");
         if(!captured){
             test.uiScreen("koog-mode");
             captured=true;
         }
-        test.press(label);
-        check(label.contentEquals(((View)field(ui.panel,"modePicker")).getContentDescription())&&
-            activity.approvalMode()==Approval.MANUAL,"mode selection or approval changed");
+        test.press("Agent · Koog");
+        check(koogSelected()&&activity.approvalMode()==Approval.MANUAL,"mode selection or approval changed");
         var input=(EditText)field(ui.panel,"input");
         var send=(View)field(ui.panel,"send");
         test.runOnMainSync(()->{input.setText(task);check(!send.hasOnLongClickListeners(),"obsolete project scope option");});
@@ -185,7 +187,7 @@ final class AgentChecks {
         test.runOnMainSync(()->{
             var feed=(ChatFeed)getField(ui.panel,"feed");
             var receipt=text(feed.view);
-            check(receipt.contains("Agent"+" · "+ApiVendor.selected.title+" · "+model+" · "+effort)&&
+            check(receipt.contains("Agent · Koog · "+ApiVendor.selected.title+" · "+model+" · "+effort)&&
                 receipt.contains("总用时")&&receipt.contains(modelTask.stats()),"incomplete comparison receipt");
             check(!receipt.contains(marker.strip()),"private field in receipt");
         });
@@ -326,7 +328,7 @@ final class AgentChecks {
         var rows=AiRequestService.DISK.submit(()->history.turns(history.list().get(0).id())).get();
         var row=rows.getJSONObject(rows.length()-1);
         check(!rows.toString().contains(marker.strip())&&row.has("changes")&&
-            row.getString("usage").contains("Agent · DeepSeek · "+model+" · "+effort)&&
+            row.getString("usage").contains("Agent · Koog · DeepSeek · "+model+" · "+effort)&&
             row.getJSONArray("dialogue").length()>=3,"private field or missing history");
         check(!AiHistory.context(rows,0,"",3000).toString().contains(row.getString("usage").split("\\n")[0]),
             "receipt became model input");
@@ -386,9 +388,12 @@ final class AgentChecks {
                 ui.click("modePicker");
                 test.waitForUiFrame();
                 var root=test.getUiAutomation().getRootInActiveWindow();
-                check(root!=null&&!root.findAccessibilityNodeInfosByText("Agent").isEmpty()&&
-                    root.findAccessibilityNodeInfosByText("Koog").isEmpty(),"unexpected engine selector");
-                test.press("Agent");
+                check(root!=null&&!root.findAccessibilityNodeInfosByText(activity.getString(R.string.ui_chat_mode)).isEmpty()&&
+                    !root.findAccessibilityNodeInfosByText(activity.getString(R.string.engine_deprecated)).isEmpty(),
+                    "missing Chat or Koog deprecation");
+                for(var engine:AgentDriver.Engine.values())
+                    check(!root.findAccessibilityNodeInfosByText("Agent · "+engine.title).isEmpty(),"missing "+engine.title);
+                test.press("Agent · Koog");
             }
             choose(false);
             switch(mode){
