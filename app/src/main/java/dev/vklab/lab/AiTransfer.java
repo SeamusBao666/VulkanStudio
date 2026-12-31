@@ -11,12 +11,14 @@ import dev.vklab.lab.ModelProvider.Stage;
 final class AiTransfer implements ModelProvider.Observer {
     private final long started=SystemClock.elapsedRealtime();
     private final BooleanSupplier online;
+    private final boolean local;
     private volatile Stage stage=Stage.PREPARING;
     private volatile int sent,total,chars;
     private volatile long received,lastData;
     private volatile boolean cancelled,paused,posting;
 
-    AiTransfer(BooleanSupplier online){this.online=online;}
+    AiTransfer(BooleanSupplier online){this(online,false);}
+    AiTransfer(BooleanSupplier online,boolean local){this.online=online;this.local=local;}
     @Override public void stage(Stage value){stage=value;}
     @Override public void uploaded(int bytes,int size){total=size;sent=bytes;}
     @Override public void received(int bytes){
@@ -40,7 +42,7 @@ final class AiTransfer implements ModelProvider.Observer {
     synchronized void resume(){paused=false;notifyAll();}
     synchronized void prepare()throws IOException{
         awaitNetwork();
-        stage=Stage.AUTH;
+        stage=local?Stage.PREPARING:Stage.AUTH;
     }
     @Override public synchronized void beforePost()throws IOException{
         awaitNetwork();
@@ -69,6 +71,9 @@ final class AiTransfer implements ModelProvider.Observer {
     }
     static String label(Stage step){
         return switch(step){
+            case LOCAL_LOAD -> "加载本地模型";
+            case LOCAL_PREFILL -> "读取上下文";
+            case LOCAL_DECODE -> "本地生成中";
             case PREPARING -> "准备请求";
             case OFFLINE -> "等待联网，尚未提交";
             case AUTH -> "检查登录状态";
@@ -93,6 +98,7 @@ final class AiTransfer implements ModelProvider.Observer {
         Stage step=stage;
         long now=SystemClock.elapsedRealtime(),last=lastData;
         String title=label(step)+"  ·  "+duration(context,now-started);
+        if(local)return new Status(title,"本地推理 · 不发送至云端","",""+title);
         String detail="已接收 "+size(received)+"  ·  "+(last==0?"尚未收到数据":(now-last<1000?"刚收到数据":duration(context,now-last)+"前收到数据"));
         String note="";
         if(step==Stage.UPLOAD)detail="已上传 "+size(sent)+" / "+size(total);
@@ -126,6 +132,7 @@ final class AiTransfer implements ModelProvider.Observer {
     String checkpoint(){
         if(paused)return "等待继续";
         Stage step=stage;
+        if(local)return label(step);
         return label(step)+" · 已接收 "+size(received)+(chars>0?" · "+chars+" 个字符":"");
     }
 }

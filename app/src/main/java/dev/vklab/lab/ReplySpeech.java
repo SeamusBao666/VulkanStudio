@@ -59,6 +59,8 @@ final class ReplySpeech {
         return button;
     }
     void add(LinearLayout parent,String text,boolean fresh){
+        // Android's selected TTS engine can use a network voice even if Studio is offline.
+        if(LocalProfile.active())return;
         if(BuildConfig.PLAY)parent=PlayPrivacy.actions(a,ui,parent,text,this::stop);
         if(text.isBlank())return;
         var button=ui.action("",MUTED,"",v->{

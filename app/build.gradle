@@ -11,7 +11,22 @@ def webPreview = project.hasProperty('webPreview')
 def localCodex = project.hasProperty('localCodex')
 def driverTest = project.hasProperty('driverTest')
 def phone = project.hasProperty('phoneArm64')
-def lite = project.hasProperty('studioLite')
+def local4b = project.hasProperty('local4b')
+def localOffline = project.hasProperty('localOfflineTest')
+def localPersonal = local4b && phone && localCodex
+def localEmulator = project.hasProperty('localEmulator')
+def localLab = project.hasProperty('localLab')
+def localControl = project.hasProperty('localWithoutEngine')
+def localNoNetwork = project.hasProperty('localLabOffline')
+if (localNoNetwork && !(localLab && localPersonal))
+    throw new GradleException('Only the isolated ARM64 lab may select localLabOffline')
+if (localEmulator && (!local4b || !localCodex || phone || !localLab))
+    throw new GradleException('Use -Plocal4b -PlocalCodex -PlocalLab -PlocalEmulator for x86 UI checks')
+if (localLab && !(localPersonal || localEmulator))
+    throw new GradleException('The full device lab requires the personal build')
+if (localControl && !local4b) throw new GradleException('Engine comparison requires -Plocal4b')
+if (localOffline && !local4b) throw new GradleException('Use -Plocal4b -PlocalOfflineTest together')
+def lite = localOffline || project.hasProperty('studioLite')
 def preview = agentPreview || webPreview || hasProperty('controlLab') || hasProperty('controlProbe')
 def complete = !play && !preview && !lite && !localCodex
 def withCodex = complete || localCodex
@@ -21,7 +36,10 @@ if (lite && (play || preview || localCodex || driverTest || hasProperty('spatial
     throw new GradleException('Build studioLite on its own')
 if (driverTest && (!withCodex || hasProperty('spatialPreview')))
     throw new GradleException('driverTest requires a direct Codex build')
-if (lite) layout.buildDirectory.set(file('build/lite'))
+if (local4b && (play || preview || ((localCodex || phone) && !localPersonal && !localEmulator) || driverTest || hasProperty('studioLite') || hasProperty('spatialPreview') || hasProperty('feedbackTest')))
+    throw new GradleException('Use the isolated Local model profile on its own')
+if (local4b) layout.buildDirectory.set(file(localOffline ? 'build/local4b' : 'build/localProduct'))
+else if (lite) layout.buildDirectory.set(file('build/lite'))
 def feedbackTest = project.hasProperty('feedbackTest')
 // Direct installs only. No updater code or fallback in Google Play or isolated previews.
 def github = (complete || localCodex) && !feedbackTest && !driverTest && !hasProperty('spatialPreview')
@@ -37,6 +55,8 @@ if (localCodex && (play || agentPreview || webPreview || project.hasProperty('sp
 if (driverTest || localCodex) layout.buildDirectory.set(file(driverTest ? 'build/driverTest' : 'build/codex'))
 // These are only packaging identities. All build types share the same editor features.
 if (phone) layout.buildDirectory.set(file(localCodex ? 'build/phoneCodex' : 'build/phone'))
+if (localPersonal || localEmulator)
+    layout.buildDirectory.set(file(localEmulator ? 'build/localSim' : localLab ? 'build/localDevice' : 'build/localPersonal'))
 def controlLab = project.hasProperty('controlLab')
 def controlProbe = project.hasProperty('controlProbe')
 if ((controlLab || controlProbe) && (play || agentPreview || webPreview || localCodex || project.hasProperty('spatialPreview')))
@@ -123,6 +143,18 @@ android {
         minSdk 34
         targetSdk 36
         testInstrumentationRunner "dev.vklab.lab.StudioAiChecks"
+        buildConfigField 'boolean', 'LOCAL_4B', local4b.toString()
+        buildConfigField 'boolean', 'LOCAL_OFFLINE_TEST', localOffline.toString()
+        buildConfigField 'boolean', 'LOCAL_LAB', (localLab || localOffline).toString()
+        if (localLab) {
+            applicationIdSuffix localEmulator ? '.local4br2.sim' : '.local4br2'
+            testInstrumentationRunner 'dev.vklab.lab.LocalLlamaDeviceTest'
+            manifestPlaceholders.studioLabel = 'VicoFun Local R2'
+        } else if (local4b && !localPersonal) {
+            applicationIdSuffix localOffline ? '.local4br1' : '.local4br1.product'
+            testInstrumentationRunner 'dev.vklab.lab.LocalLlamaDeviceTest'
+            manifestPlaceholders.studioLabel = localOffline ? 'VicoFun Local QA' : 'VicoFun Local'
+        }
         versionCode controlLab ? 65 : 72
         versionName '0.19.1'
         if (play) {
@@ -137,8 +169,8 @@ android {
         buildConfigField 'String', 'PLAY_ORIGIN', '"' + playOrigin + '"'
         buildConfigField 'String', 'PLAY_CONTACT', '"' + playContact + '"'
         ndk {
-            abiFilters 'arm64-v8a'
-            if (!phone) abiFilters 'x86_64'
+            if (!localEmulator) abiFilters 'arm64-v8a'
+            if (localEmulator || (!phone && !local4b)) abiFilters 'x86_64'
         }
         externalNativeBuild {
             cmake {
@@ -209,7 +241,14 @@ android {
     }
     // The Play variants keep document export without the package installation permission.
     if (!play) {
-        sourceSets.debug.manifest.srcFile 'src/direct/AndroidManifest.xml'
+        sourceSets.debug.manifest.srcFile(localNoNetwork ? 'src/localLabOffline/AndroidManifest.xml' : localOffline ? 'src/local4b/AndroidManifest.xml' : 'src/direct/AndroidManifest.xml')
+        if (local4b && !localControl && !localEmulator) {
+            def engineDir = rootProject.file('../jniLibs')
+            def engine = new File(engineDir, 'arm64-v8a/libvicollm.so')
+            if (!engine.isFile() || fileTree(engineDir).files != ([engine] as Set))
+                throw new GradleException('Build and verify the dedicated ARM64 libvicollm.so first')
+            sourceSets.main.jniLibs.srcDir(engineDir)
+        }
         sourceSets.release.manifest.srcFile 'src/direct/AndroidManifest.xml'
     }
     sourceSets.main.jniLibs.srcDir(rootProject.file('native/Experiment/toolchain/jniLibs'))
@@ -223,6 +262,8 @@ android {
     }
     sourceSets.main.assets.setSrcDirs([layout.buildDirectory.dir('generated/device'), layout.buildDirectory.dir('generated/courses')])
     sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/lessons'))
+    if (local4b && !localControl && !localEmulator)
+        sourceSets.main.assets.srcDir(rootProject.file('tools/local-llama/notices'))
     sourceSets.androidTest.assets.srcDir(rootProject.file('samples/spatial'))
     sourceSets.androidTest.assets.srcDir(rootProject.file('samples/runtime'))
     // The editor never executes an ELF from
@@ -315,7 +356,7 @@ if (spatialEnabled) {
 
 // Allow using a python3 command on Unix while keeping Windows' python launcher.
 // Allow an unsigned personal phone build for external signing. Test identities stay debug-only.
-if ((localCodex && !phone) || driverTest) {
+if ((localCodex && !phone) || driverTest || (local4b && (!localPersonal || localLab))) {
     androidComponents.beforeVariants(androidComponents.selector().withBuildType('release')) { variant ->
         variant.enable = false
     }

@@ -11,6 +11,7 @@
 | 操作 | 授权和范围 | 结果与失败处理 | 回归入口 |
 |---|---|---|---|
 | 平面预览的 60 FPS 档位 | 复用已有运行、帧率、暂停、恢复、截帧和导出操作 | 不支持 VR 的预览按累计截止时间等待，暂停恢复或交换链重建后重新计时。支持 VR 的会话、空间面板和其他档位沿用原节奏。编辑器与导出 APK 分别核对实际呈现间隔 | `frames`、`viewport`、`glb`、`vr-rate`、`vr-switch`、`apk-xr`，另安装导出的 GLB 示例核对旋转和恢复 |
+| 独立候选包「本地模型」 | 用户从内置 AI 菜单选用，在前台手动下载或导入指定 GGUF、调整窗口和删除。Agent 复用 ADK、审批及原子执行器。4K 提供 read、edit、build、log、run 的必填字段和 read 的可选 offset 续读。8K 增加 state、find、write、execution_status。Chat 无工具。外部 MCP、分享和 App Functions 未增权 | 显式下载权重需要网络，推理无需云服务。完整验收包保留 INTERNET 并单独采集测试 UID 流量。拒绝图像、未就绪、超窗、重复 ID、截断和异常终态。停止取消本机推理，任务结束释放模型 | [安装、隔离与复验](../tools/local-llama/README.md)。主机合成测试、真实推理和未验组合分列 |
 | ChatGPT 登录、动态注册、重新授权与退出 | 仅限启用套餐的非 Play 个人版。本人阅读说明后直接进入官方授权。应用只使用一个订阅账号，不列出其他注册 | 账号显示经验证的遮罩邮箱，无法取得时显示「已登录」。旧版其他注册和历史保留。登录不发草稿，未授予套餐不推理。退出仅清当前账号的凭据和历史，远端撤销未确认时到 ChatGPT 设置断开 | [离线身份测试](AI-UPGRADE.md#升级短测)、`login-stop`、`driver-account-read` 及[本人核对路径](AI-OPERATOR.md#本机-chatgpt-接入范围) |
 | 套餐请求与后台同意 | 仅当前会话和本人选择的内容。后台传输需单独明示同意，自动审批不会代为同意。计费不自动切到 API | 未授权时离开前台停止请求。在通用设置中明确授权当前账号后，可延续已启动任务的模型请求、工程读写和编译。网页、交互和审批仍限前台。撤销授权立即停止，返回不自动重发。当前授权的选择在应用重启后保留，新的授权须重新同意 | `preview-foreground`、`driver-ui-plan-background`、`test_chatgpt_auth.py`、`test_chatgpt_responses.py` |
 | [问题反馈](FEEDBACK.md) | 内置 Agent、MCP、AppFunctions 可按原有界面授权发现更多菜单并导航到空白表单。表单内容、提交、导出和系统确认只供本人操作。Chat 和分享不提交 | 只须描述，附件默认未选。预览并确认发送才检查服务。只有校验成功的回执显示编号。拒绝过期预览、占位响应和重复提交，取消不自动重发 | `feedback`、`feedback-frame`、`tools/test_feedback.py`、Worker 合成协议 |

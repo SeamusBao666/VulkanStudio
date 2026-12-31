@@ -46,7 +46,7 @@ interface ModelProvider extends AutoCloseable {
     record Selection(String slug,String effort) {
         static final Selection AUTO=new Selection("","");
     }
-    enum Stage { PREPARING, OFFLINE, AUTH, MODELS, UPLOAD, WAITING, HEADERS, CREATED, QUEUED, WORKING, THINKING, OUTPUT, CHECKING, SAVING }
+    enum Stage { PREPARING, OFFLINE, AUTH, MODELS, UPLOAD, WAITING, HEADERS, CREATED, QUEUED, WORKING, THINKING, OUTPUT, CHECKING, SAVING, LOCAL_LOAD, LOCAL_PREFILL, LOCAL_DECODE }
     // Deltas are for display only. Commands must use the validated, completed response.
     interface Observer {
         default void stage(Stage stage){}

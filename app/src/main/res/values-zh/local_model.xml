@@ -1,0 +1,31 @@
+<resources>
+    <string name="local_model_title">本地模型</string>
+    <string name="local_model_detail">离线 · 仅 ADK</string>
+    <string name="local_model_ready">本地 · 4B · %1$d</string>
+    <string name="local_model_setup">本地 · 导入 4B</string>
+    <string name="local_model_hint">下载或导入模型后即可离线使用</string>
+    <string name="local_model_sub">2.74 GB · CPU · 仅文本 · Agent 仅支持 ADK</string>
+    <string name="local_download">下载模型 · 2.74 GB</string>
+    <string name="local_download_notice">从 Hugging Face 下载 Unsloth 的 Qwen3.5-4B Q4_K_M 到应用私有目录。模型采用 Apache 2.0 许可。下载不包含你的工程或对话。</string>
+    <string name="local_download_start">下载</string>
+    <string name="local_import">从文件导入 GGUF</string>
+    <string name="local_import_note">导入会保留原文件并复制 2.74 GB，需另有约 2.88 GB 可用空间。</string>
+    <string name="local_import_error">系统文件选择器不可用</string>
+    <string name="local_verify">重新校验已有文件</string>
+    <string name="local_window">上下文</string>
+    <string name="local_delete_model">删除模型</string>
+    <string name="local_delete">删除</string>
+    <string name="local_delete_info">仅移除本应用中的模型和未完成的临时文件，保留原始文件、工程及对话记录。</string>
+    <string name="local_history">记录对话</string>
+    <string name="local_busy">模型正在使用或释放，请稍后再试</string>
+    <string name="local_adk">本地模型仅支持 ADK，请在模式菜单选择 ADK。</string>
+    <string name="local_private">仅在设备上推理，代码和工具结果不发往云端。</string>
+    <string name="local_unsupported">本地模型仅支持文本，请移除图片。</string>
+    <string name="local_finish_transfer">请先完成或取消当前模型操作。</string>
+    <string name="local_dismiss">隐藏</string>
+    <string name="local_progress">查看进度</string>
+    <string name="local_status">本地 · %1$s</string>
+    <string name="local_unverified">需要校验</string>
+    <string name="local_import_start">选择文件</string>
+    <string name="local_licenses">模型与引擎许可</string>
+</resources>

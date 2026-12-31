@@ -1160,6 +1160,11 @@ public final class StudioActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(BuildConfig.LOCAL_4B&&request==LocalModel.PICK){
+            Uri selected=result==RESULT_OK&&data!=null?data.getData():null;
+            getWindow().getDecorView().post(()->assistant.codex.localPicked(selected));
+            return;
+        }
         if(FeedbackPanel.handles(request)){
             if(feedback!=null)feedback.saved(request,result==RESULT_OK?data:null);
             return;

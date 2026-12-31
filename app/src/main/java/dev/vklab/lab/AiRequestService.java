@@ -50,6 +50,7 @@ public final class AiRequestService extends Service {
     private final Runnable update=this::updateStatus;
     private static final class Job {
         final ApiVendor vendor=ApiVendor.selected;
+        final boolean local=LocalProfile.active();
         final ChatGptAuth auth;
         final long session;
         final Context app;
@@ -67,24 +68,26 @@ public final class AiRequestService extends Service {
         Job(Context app,Request input){
             this.app=app;
             this.input=input;
-            auth=vendor==null?new ChatGptAuth(app):null;
-            session=vendor==null?auth.planSession():vendor.generation();
+            auth=vendor==null&&!local?new ChatGptAuth(app):null;
+            session=local?LocalProfile.epoch():vendor==null?auth.planSession():vendor.generation();
             var store=new AiHistory(app,vendor);
             if(!input.conversation().isEmpty())try{store=store.scoped();}catch(IOException unavailable){
                 // Do not create a history slot for a different login.
                 throw new IllegalStateException("账号已变化，请重新登录。");
             }
             history=store;
-            transfer=new AiTransfer(()->online(app));
+            transfer=new AiTransfer(()->local||online(app),local);
             ai=new StudioAi(input.provider(),transfer);
         }
         boolean sameSession(){
+            if(local!=LocalProfile.active())return false;
+            if(local)return session==LocalProfile.epoch()&&LocalModel.ready(app);
             return session>=0&&(vendor==null?session==auth.planSession():vendor.ready()&&session==vendor.generation());
         }
         boolean authorized(){return ApiVendor.selected==vendor&&sameSession();}
         boolean allowed(){
             return StudioActivity.backgroundTasks(app)&&authorized()&&
-                (vendor!=null||Boolean.TRUE.equals(auth.backgroundChoice()));
+                (local||vendor!=null||Boolean.TRUE.equals(auth.backgroundChoice()));
         }
         void release(){
             serviceId=0; // A queued onStartCommand must not attach to a later grant.
@@ -168,7 +171,11 @@ public final class AiRequestService extends Service {
     static void restore(Context context){
         if(available()||agent!=null||context instanceof StudioActivity a&&a.operator!=null&&a.operator.chatting())return;
         ApiVendor vendor=ApiVendor.selected;
-        if(vendor==null){
+        boolean local=LocalProfile.active();
+        if(local){
+            if(checkedDisk||!LocalModel.ready(context))return;
+            checkedDisk=true;
+        }else if(vendor==null){
             if(!BuildConfig.CHATGPT_PLAN)return;
             var auth=new ChatGptAuth(context);
             if(checkedDisk||!auth.signedIn()||auth.locked())return;
@@ -188,9 +195,9 @@ public final class AiRequestService extends Service {
                 if(data.has("checkpoint")){
                     var at=java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT);
                     boolean wasAgent=data.optBoolean("agent",false);
-                    String info="上次连接已中断 · "+at.format(new java.util.Date(data.getLong("at")))+
+                    String info=(local?"上次本地任务未完成，可能被系统终止 · ":"上次连接已中断 · ")+at.format(new java.util.Date(data.getLong("at")))+
                         "\n最后记录："+data.getString("checkpoint")+
-                        (wasAgent?"\n未自动重发或重复执行工具。请先核对已完成的操作和工程修改，再描述剩余任务。":
+                        (wasAgent||local?"\n未自动重发或重复执行工具。请先核对已完成的操作和工程修改，再描述剩余任务。":
                             "\n无法查询原任务，未自动重发。重新发送可能重复消耗额度，请重新核对附件。");
                     result=new Reply(data.getString("prompt"),null,"",data.getString("scope"),
                         data.getString("revision"),new IOException(info),null,wasAgent);
@@ -273,7 +280,7 @@ public final class AiRequestService extends Service {
         job.transfer.cancel();
         if(!job.input.conversation().isEmpty())DISK.execute(job::remember);
         finish(job,new Reply(job.input.prompt(),null,"",job.input.scope(),job.input.revision(),
-            new IOException(reason+"，未自动重发。"+(job.transfer.submissionStarted()?"再次发送可能重复消耗额度。":""))));
+            new IOException(reason+"，未自动重发。"+(!job.local&&job.transfer.submissionStarted()?"再次发送可能重复消耗额度。":""))));
     }
 
     static void cancel(){
@@ -293,7 +300,7 @@ public final class AiRequestService extends Service {
         var editor=job.editor==null?null:job.editor.get();
         if(editor!=null&&!editor.isDestroyed())editor.chatActivityChanged();
         // A refresh may invalidate the account between a worker finishing and this callback.
-        ready=reply!=null&&!job.authorized()?Reply.failure(new IOException("当前账号授权已更改，请重新确认登录。")):reply;
+        ready=reply!=null&&!job.authorized()?Reply.failure(new IOException(job.local?"本地模型或任务已更改，请重新确认。":"当前账号授权已更改，请重新确认登录。")):reply;
         job.release();
     }
 
@@ -379,7 +386,8 @@ public final class AiRequestService extends Service {
             // original binding. For a chain of edits compare the whole candidate to the editor.
             Project project=answer.project()==null?input.draft():answer.project();
             boolean bound=answer.patch()||answer.project()==null&&input.draftBound();
-            Reply result=new Reply(answer.message(),project,job.ai.modelName()+" · 思考 "+CodexPanel.level(job.app,input.choice().effort()),
+            Reply result=new Reply(answer.message(),project,job.local?job.ai.modelName():
+                job.ai.modelName()+" · 思考 "+CodexPanel.level(job.app,input.choice().effort()),
                 input.scope(),input.revision(),null,new Transcript(input.prompt(),rows,input.images(),input.workspace(),
                     input.draft()==null?answer.edits():null,bound));
             MAIN.post(()->complete(job,result,history));

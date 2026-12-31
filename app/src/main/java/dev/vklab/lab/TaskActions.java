@@ -19,6 +19,7 @@ final class TaskActions implements AgentDriver.Actions,AutoCloseable {
     private final List<String> slots;
     private volatile boolean closed;
     private ToolMenu menu;
+    Set<String> localTools;
     private boolean onlyPages,pages,withDevice;
     private volatile java.util.function.BooleanSupplier canResume=()->false;
     synchronized void configureBrowser(boolean onlyPages,boolean pages){
@@ -34,7 +35,9 @@ final class TaskActions implements AgentDriver.Actions,AutoCloseable {
         // A browser session can become active during a task. That never grants ADB tools.
         boolean current=!pages&&hasViewport.getAsBoolean();
         if(menu==null||withDevice!=current){
-            menu=new ToolMenu(StudioActionSchema.agentTools(onlyPages,pages,current,slots));
+            var catalog=StudioActionSchema.agentTools(onlyPages,pages,current,slots);
+            if(localTools!=null)catalog=catalog.stream().filter(d->localTools.contains(d.name())).toList();
+            menu=new ToolMenu(catalog);
             withDevice=current;
         }
         return menu;
@@ -59,7 +62,10 @@ final class TaskActions implements AgentDriver.Actions,AutoCloseable {
         this.dispatch=dispatch;
     }
     @Override public List<AgentDriver.Definition> definitions(){
-        return menu().definitions;
+        var all=menu().definitions;
+        if(localTools!=LocalLlama.SHORT_TOOLS)return all;
+        // Required fields plus the existing read cursor. No new routes or privileges.
+        return all.stream().map(LocalLlama::shortDefinition).toList();
     }
 
     @Override public AgentDriver.Result call(String name,String arguments)throws IOException{
@@ -69,6 +75,16 @@ final class TaskActions implements AgentDriver.Actions,AutoCloseable {
             if(name==null||arguments==null)throw new IOException("无效工具参数");
             var args=StudioActionSchema.arguments(arguments,name);
             String action=menu().resolve(name,args);
+            if(localTools==LocalLlama.SHORT_TOOLS){
+                var definition=definitions().stream().filter(d->d.name().equals(name)).findFirst().orElseThrow();
+                var fields=new JSONObject(definition.inputSchema()).getJSONObject("properties");
+                // arguments() has already bound the action and rejects a duplicate from the model.
+                for(var keys=args.keys();keys.hasNext();){
+                    String field=keys.next();
+                    if(!field.equals("action")&&!fields.has(field))
+                        throw new IOException("Unexpected field for "+name);
+                }
+            }
             String op=StudioActionSchema.canonical(action);
             boolean page=StudioActionSchema.browsing(action);
             // An initial browser_view asks Studio for the selected tab. Validate the

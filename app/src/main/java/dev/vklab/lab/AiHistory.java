@@ -32,12 +32,13 @@ final class AiHistory {
     private final AiHistory legacy;
     private final SharedPreferences prefs;
 
-    AiHistory(Context context){this(context,null);}
-    AiHistory(Context context,ApiVendor vendor){
+    AiHistory(Context context){this(context,null,false);}
+    AiHistory(Context context,ApiVendor vendor){this(context,vendor,vendor==null&&LocalProfile.active());}
+    private AiHistory(Context context,ApiVendor vendor,boolean local){
         legacy=null;
-        auth=vendor==null?new ChatGptAuth(context):null;
-        profile=vendor==null?"":vendor.profile();
-        String suffix=vendor==null?"":"-"+vendor.name()+"-"+profile;
+        auth=vendor==null&&!local?new ChatGptAuth(context):null;
+        profile=local?LocalModel.SHA:vendor==null?"":vendor.profile();
+        String suffix=local?"-LOCAL-"+profile:vendor==null?"":"-"+vendor.name()+"-"+profile;
         alias="dev.vklab.lab.ai.history.v1"+suffix;
         dir=new File(context.getNoBackupFilesDir(),DIRECTORY+suffix);
         prefs=context.getSharedPreferences("ai-conversations"+suffix,Context.MODE_PRIVATE);
