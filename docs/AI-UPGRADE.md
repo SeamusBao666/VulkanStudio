@@ -13,7 +13,7 @@
 | `app/src/main/java/dev/vklab/lab/AgentDriver.java` | Java 接口。应用类加载器的 `ServiceLoader` 对所选接口必须恰好找到一个实现。Koog 和纯对话沿用原接口，ADK 使用 `AgentDriver.Adk`，直装版的 Codex 显式绑定未导出的隔离服务。Agent 使用限本任务的 Host。Chat 只取得 Transport，没有 Actions。对外不可指定加载类或服务地址。 |
 | `StudioOperator.Session`、`TaskActions`、`StudioActions`、`EditGuard`、`TaskUsage` | 授权、范围、前台、取消、修改保护、用量统计和执行。工具调用直到落地仍复核。Java 业务层不依赖 Koog 类型。 |
 | `studio-agent/src/main/kotlin/dev/vklab/lab/agent/` | `StudioProvider.kt` 共用已授权连接的消息编解码。两种框架分别由 `AdkDriver.kt`、`KoogDriver.kt` 对接，工具来自同一份声明。 |
-| `ApiProvider`、`ChatGptProvider`、`ChatGptResponses`、`StudioAi` | 模型目录和能力、原有认证及固定端点、传输生命周期、用量、Chat 的输入和回复。仅个人非 Play 本地 debug 启用的 ChatGPT 套餐连接与 OpenAI API 分离。没有密钥转交、自动改用付费 API 或旧 Agent 回退。 |
+| `ApiProvider`、`ChatGptProvider`、`ChatGptResponses`、`StudioAi` | 模型目录和能力、原有认证及固定端点、传输生命周期、用量、Chat 的输入和回复。仅个人非 Play 本地构建可启用的 ChatGPT 套餐连接与 OpenAI API 分离。没有密钥转交、自动改用付费 API 或旧 Agent 回退。 |
 | `McpServer`、`StudioFunctions`、`AiPackage` 和 `Project.incoming` | 外部由客户端管理自己的 Agent。App Functions 保留 Android 调用者权限。手工分享使用选定快照和本机审核，不发模型请求。修改 Koog 不应改变三条入口的权限。 |
 
 ## 升级依赖
@@ -88,7 +88,7 @@ int main() {
 }
 ~~~
 
-2. 仅在符合条件的[个人非 Play debug 版](BUILD-THREE-DRIVERS.md)中，通过「内置 AI → OpenAI」选择 ChatGPT，阅读披露后点「使用 ChatGPT 继续」，使用系统浏览器本人登录，选择 Agent、可用模型和强度。要求“先读 main.cpp，只把 17 改成 42，读回，保存并运行。报告实际输出、退出码和用量”。核对回执为 Agent 与 ChatGPT 和所选模型，检查差异、重开已保存工程、控制台 `AGENT-42` 和退出码 0。编译完成、口头答复或返回值 42 都不能代替输出。对有授权和额度的其他账户重复同一任务，记录实际模型、强度、次数、耗时、可见 token 及结果。不同供应商不作同模型基准。
+2. 仅在符合条件的[非 Play 个人版](BUILD-THREE-DRIVERS.md)中，通过「内置 AI → OpenAI」选择 ChatGPT，阅读披露后点「使用 ChatGPT 继续」，使用系统浏览器本人登录，选择 Agent、可用模型和强度。要求“先读 main.cpp，只把 17 改成 42，读回，保存并运行。报告实际输出、退出码和用量”。核对回执为 Agent 与 ChatGPT 和所选模型，检查差异、重开已保存工程、控制台 `AGENT-42` 和退出码 0。编译完成、口头答复或返回值 42 都不能代替输出。对有授权和额度的其他账户重复同一任务，记录实际模型、强度、次数、耗时、可见 token 及结果。不同供应商不作同模型基准。
 3. 手动模式拒绝一次试跑，再由本人切到自动审批，确认原范围内只需主动点发送。切账号、同名重载、扩大范围均重新核对。工具不能切审批或登录。补充指令、回答追问、Home 再返回、停止后迟到的结果不得覆盖新操作。
 4. 在有视觉能力的模型选择两张易区分的图，追问再附图。工具返回时点开图片，核对来源、调用和运行记录。拒绝一次输出访问，再允许当前任务自己的试跑。非视觉模型应明确提示。Chat 同样测试多图、取消、继续修改、过期补丁和完整工程另存。用实际接收应用核对多图分享，接收方不支持时另存 ZIP。
 5. 用真实 MCP 客户端从配对到授权读写和状态查询，再撤权。Android 16 专用环境核对序列号后用 `adb -s "$SERIAL" shell cmd app_function help` 判断平台工具能力。按系统支持情况检查注册，另用有平台权限的独立应用在用户授权下调用 `dev.vklab.lab.StudioFunctions#state` 和草稿编辑、构建、状态。应用自调用、第三方调用和系统助手语音三项分别记录。

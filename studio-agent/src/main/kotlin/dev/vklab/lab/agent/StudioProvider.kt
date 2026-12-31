@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.*
  * owns the connection. Never accept alternate routes, authorization or retry rules. */
 private class StudioHttp(
     private val host: AgentDriver.Transport, private val claude: ClaudeContinuation? = null,
+    private val glm: Boolean = false,
 ) : KoogHttpClient {
     override val clientName = "studio-api"
     override fun <T : Any, R : Any, O : Any> sse(
@@ -30,7 +31,8 @@ private class StudioHttp(
         check(requestBody is String)
         runInterruptible(Dispatchers.IO) {
             host.post(claude?.request(requestBody) ?: requestBody) { data ->
-                if (claude?.visible(data) != false && dataFilter(data)) trySendBlocking(data).getOrThrow()
+                if (claude?.visible(data) != false && dataFilter(data))
+                    trySendBlocking(if (glm) glmChunk(data) else data).getOrThrow()
             }
         }
     }.mapNotNull { processStreamingChunk(decodeStreamingResponse(it)) }
@@ -75,6 +77,7 @@ internal suspend fun <T> withProvider(
     val chat = host == null
     val provider = when (model.provider()) {
         "DEEPSEEK" -> LLMProvider.DeepSeek
+        "GLM" -> LLMProvider.ZhipuAI
         "OPENAI", "CHATGPT" -> LLMProvider.OpenAI
         "CLAUDE" -> LLMProvider.Anthropic
         "GEMINI" -> LLMProvider.Google
@@ -84,10 +87,10 @@ internal suspend fun <T> withProvider(
         add(LLMCapability.Completion)
         when (model.provider()) {
             "CHATGPT" -> add(LLMCapability.OpenAIEndpoint.Responses)
-            "OPENAI", "DEEPSEEK" -> add(LLMCapability.OpenAIEndpoint.Completions)
+            "OPENAI", "DEEPSEEK", "GLM" -> add(LLMCapability.OpenAIEndpoint.Completions)
         }
         if (!chat) add(LLMCapability.Tools)
-        add(LLMCapability.Thinking)
+        if (provider != LLMProvider.ZhipuAI) add(LLMCapability.Thinking)
         if (model.vision()) add(LLMCapability.Vision.Image)
         if (!chat && model.accepts("video/mp4")) add(LLMCapability.Vision.Video)
         if (!chat && model.accepts("application/pdf")) add(LLMCapability.Document)
@@ -116,7 +119,8 @@ internal suspend fun <T> withProvider(
             StudioHttp(transport, checkNotNull(claude)),
         ), events, chat)
         else -> StreamingExecutor(provider,
-            StudioChatClient(StudioHttp(transport), OpenAIClientSettings(), schemas, model.effort(), chat), events, chat)
+            StudioChatClient(StudioHttp(transport, glm = provider == LLMProvider.ZhipuAI),
+                OpenAIClientSettings(), schemas, model.effort(), chat), events, chat)
     }
     return executor.use { use(executor, llm, tools, events) }
 }

@@ -272,6 +272,8 @@ final class DriverChecks {
         }
         int posts=fixture.posts;
         var totals=task.totals();
+        if(!fixture.answered||!task.closed||totals.posts()!=posts||totals.reports()!=posts)
+            test.checkpoint("Driver terminal status posts="+posts+" reports="+totals.reports()+" closed="+task.closed+" answered="+fixture.answered);
         check(fixture.answered&&task.closed&&totals.posts()==posts&&totals.reports()==posts,"missing terminal event");
         check(task.receipt(0).contains("Agent · "+engine.title+" · "+fixture.modelName()+" · high"),"missing driver receipt");
         check(totals.input()==42L*posts&&totals.cached()==3L*posts&&totals.output()==8L*posts,"wrong token receipt");
@@ -338,7 +340,7 @@ final class DriverChecks {
         out.putString("console",result);
         test.checkpoint(result);
     }
-    private static AiImage color(int color)throws IOException{
+    static AiImage color(int color)throws IOException{
         var bitmap=Bitmap.createBitmap(16,16,Bitmap.Config.ARGB_8888);
         bitmap.eraseColor(color);
         try{return AiImage.freeze("fixture",bitmap);}finally{bitmap.recycle();}
@@ -625,6 +627,89 @@ final class DriverChecks {
         out.putString("output",proof+" · app rejected both hard links");
     }
 
+    private void runtime(Bundle out)throws Exception{
+        test.checkpoint(engine+" / runtime groups and output");
+        var png=color(Color.GREEN).png;
+        var bytes=new StringJoiner(",");
+        for(byte b:png)bytes.add(Integer.toString(b&255));
+        var source="""
+            #include <studio_files.hpp>
+            int main(){
+                const unsigned char data[]={%s};
+                studio::files::write_bytes(studio::files::output("tile.png"),data,sizeof(data));
+                return 17;
+            }
+            """.formatted(bytes);
+        String hash=HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(png));
+        var ids=new String[2];
+        var trial=new Fixture((n,r,images)->switch(n){
+            case 0 -> call("tools","name","output_stat");
+            case 1 -> {
+                check("runtime".equals(r.getString("tool"))&&"output_stat".equals(r.getString("op"))
+                    &&r.getJSONObject("inputSchema").getJSONArray("required").length()==2,"output schema");
+                yield call("output_stat","path","tile.png");
+            }
+            case 2 -> {check(r.getBoolean("isError"),"missing runId accepted");yield call("run","capture",0);}
+            case 3 -> {
+                ids[0]=r.getJSONObject("report").getString("id");
+                yield call("execution_status");
+            }
+            case 4 -> {
+                check(!r.optBoolean("isError")&&"finished".equals(r.getString("phase"))&&"error".equals(r.getString("status"))
+                    &&ids[0].equals(r.getString("id"))&&r.getInt("exitCode")==17,"failed program, successful status query");
+                yield call("output_list","runId",ids[0]);
+            }
+            case 5 -> {check(r.getBoolean("isError"),"failed run shared");yield read();}
+            case 6 -> call("edit","path",Project.ENTRY,"old","return 17;","text","return 0;");
+            case 7 -> call("run","capture",0);
+            case 8 -> {
+                ids[1]=r.getJSONObject("report").getString("id");
+                yield call("execution_status");
+            }
+            case 9 -> {
+                check(ids[1].equals(r.getString("id"))&&r.getInt("exitCode")==0,"retry status");
+                yield call("output_list","runId",ids[0]);
+            }
+            case 10 -> {check(r.getBoolean("isError"),"stale id accepted");yield call("output_list","runId",ids[1]);}
+            case 11 -> {
+                check(ids[1].equals(r.getString("run"))&&"tile.png".equals(r.getJSONArray("entries")
+                    .getJSONObject(0).getString("path")),"list");
+                yield call("output_stat","runId",ids[1],"path","missing.png");
+            }
+            case 12 -> {
+                check(r.getBoolean("isError")&&!r.toString().contains("/data/"),"missing file");
+                yield call("output_stat","runId",ids[1],"path","tile.png");
+            }
+            case 13 -> {
+                check(hash.equals(r.getString("sha256"))&&r.getLong("bytes")==png.length,"output bytes");
+                yield call("output_image","runId",ids[1],"path","tile.png");
+            }
+            case 14 -> {
+                check(ids[1].equals(r.getString("run"))&&r.getBoolean("imageAttached"),"output image");
+                pixel(images,1,Color.GREEN);
+                yield null;
+            }
+            default -> throw new AssertionError("replay");
+        });
+        var task=begin(project(tag+"Output",source),"编译运行，核对退出码，修改返回值为 0 后重试并核对输出图片。",false,trial,List.of());
+        test.awaitUi(()->{
+            try{return !a.operator.active()||field(field(a.operator,"current"),"confirmation")!=null;}
+            catch(Exception e){throw new AssertionError(e);}
+        },"output review");
+        if(trial.failure!=null)throw new AssertionError(trial.failure);
+        main(()->{
+            check(trial.posts==11&&ids[1]!=null&&a.operator.active(),"wrong approval step "+trial.posts);
+            var dialog=(android.app.AlertDialog)field(field(a.operator,"current"),"confirmation");
+            var message=(android.widget.TextView)dialog.findViewById(android.R.id.message);
+            check(dialog.isShowing()&&message.getText().toString().contains(ids[1]),"wrong run in review");
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+            return null;
+        });
+        completed(trial,task);
+        check(trial.posts==15,"runtime replay");
+        out.putString("runtime","PASS · 15 POSTs, exit 17/0, missing argument, failed/stale run, approved list, missing file, SHA-256, green PNG");
+    }
+
     private void render(Bundle out)throws Exception{
         test.checkpoint(engine+" / real Vulkan frame");
         var triangle=Project.sample(a,"ondevice/triangle",tag+"Triangle");
@@ -643,13 +728,18 @@ final class DriverChecks {
                         check(frame.compress(Bitmap.CompressFormat.PNG,100,stream),"write frame");
                     }
                 }finally{frame.recycle();}
+                yield call("frame");
+            }
+            case 2 -> {
+                check(r.getBoolean("imageAttached")&&images.size()==2&&images.get(0).equals(images.get(1))&&
+                    r.getString("run").equals(new JSONObject(out.getString("frame")).getString("run")),"cached frame or run");
                 yield null;
             }
             default -> throw new AssertionError("replay");
         });
         var task=begin(triangle,"编译运行三角形，读取应用画面。",false,trial,List.of());
         completed(trial,task);
-        check(task.totals().tools()==1&&out.containsKey("frame"),"missing rendered output");
+        check(task.totals().tools()==2&&out.containsKey("frame"),"missing rendered output");
     }
 
     private static void fits(android.widget.TextView label){
@@ -865,7 +955,7 @@ final class DriverChecks {
 
     void run(String mode,Bundle out)throws Exception{
         var ctx=test.getTargetContext();
-        check(mode.matches("driver-(licenses|picker|relay|upgrade-(save|read|stored|pick|persisted|mode)|auto-codex|tls|compact(-plan)?-codex|ui-(openai|deepseek|flash|plan(-picker)?|claude|gemini)|(render-)?(koog|adk|codex))")&&preview(ctx)
+        check(mode.matches("driver-(licenses|picker|relay|system-stop-(arm|read)|background-(openai|deepseek|claude|gemini|glm|seed|read)|account-(seed|read|glm|models)|upgrade-(save|read|stored|pick|persisted|mode)|auto-codex|tls|compact(-plan)?-codex|ui-(openai|deepseek|flash|plan(-picker|-background)?|claude|gemini|glm)|(render-|runtime-)?(koog|adk|codex))")&&preview(ctx)
             &&!new ChatGptAuth(ctx).signedIn(),"disposable preview AVD only");
         check(ApiVendor.selected==null&&Arrays.stream(ApiVendor.values()).noneMatch(ApiVendor::ready),"connected account");
         if(mode.equals("driver-licenses")){
@@ -912,10 +1002,33 @@ final class DriverChecks {
         a=(StudioActivity)test.startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         test.awaitUi(a::foreground,"foreground");
         ui=a.deviceUi();
+        if(mode.startsWith("driver-system-stop-")){
+            AgentBackgroundChecks.systemStop(test,a,mode.endsWith("-arm"));
+            out.putString(mode,"PASS · Android user-requested stop and manual Agent recovery");
+            return;
+        }
         var original=main(()->a.current().copy());
         check(main(()->a.approvalMode()==Approval.MANUAL&&!a.operator.active()
             &&((Examples)field(a,"examples")).originalCopy(original)),"requires unmodified default example");
         try{
+            if(mode.equals("driver-background-seed")||mode.equals("driver-background-read")){
+                AgentBackgroundChecks.recovery(test,a,mode.endsWith("-seed"));
+                out.putString(mode,"PASS · isolated Agent checkpoint "+(mode.endsWith("-seed")?"saved":"restored without replay"));
+                return;
+            }
+            if(mode.startsWith("driver-background-")){
+                var vendor=ApiVendor.valueOf(mode.substring("driver-background-".length()).toUpperCase(java.util.Locale.ROOT));
+                AgentBackgroundChecks.run(test,a,vendor);
+                out.putString(mode,"PASS · API Agent background tools, compile, gated Run, cancellation and Chat");
+                return;
+            }
+            if(mode.startsWith("driver-account-")){
+                AccountChecks.run(test,a,mode);
+                out.putString(mode,mode.equals("driver-account-models")?
+                    "PASS · five custom API IDs, refresh, key isolation, no plan override or inference":
+                    "PASS · isolated synthetic account controls and local history");
+                return;
+            }
             if(mode.startsWith("driver-upgrade-")){
                 boolean legacy=!mode.endsWith("-mode");
                 int version=ctx.getPackageManager().getPackageInfo(ctx.getPackageName(),0).versionCode;
@@ -997,14 +1110,23 @@ final class DriverChecks {
             if(mode.startsWith("driver-ui-")){
                 if(mode.equals("driver-ui-claude"))CodexUiChecks.api(test,a,ApiVendor.CLAUDE);
                 else if(mode.equals("driver-ui-gemini"))CodexUiChecks.api(test,a,ApiVendor.GEMINI);
-                else if(mode.startsWith("driver-ui-plan"))CodexPlanUiChecks.run(test,a,mode.endsWith("-picker"));
+                else if(mode.equals("driver-ui-glm"))CodexUiChecks.api(test,a,ApiVendor.GLM);
+                else if(mode.startsWith("driver-ui-plan"))CodexPlanUiChecks.run(test,a,mode.endsWith("-picker"),mode.endsWith("-background"));
                 else CodexUiChecks.run(test,a,!mode.endsWith("openai"),mode.endsWith("flash"));
                 out.putString(mode,"PASS");
                 return;
             }
             if(mode.equals("driver-picker")){picker(out);return;}
-            if(mode.equals("driver-relay")){relay(out);return;}
-            if(mode.startsWith("driver-render-")){
+            if(mode.equals("driver-relay")){
+                // This direct provider fixture is signed out. It has no OAuth history owner.
+                var history=new AiHistory(ctx);
+                boolean previous=history.enabled();
+                try{history.enabled(false);relay(out);}
+                finally{history.enabled(previous);}
+                return;
+            }
+            if(mode.startsWith("driver-runtime-"))runtime(out);
+            else if(mode.startsWith("driver-render-")){
                 outputBoundary(out);
                 render(out);
             }

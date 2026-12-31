@@ -2,6 +2,7 @@ package dev.vklab.lab;
 
 import android.app.*;
 import android.content.*;
+import android.content.pm.PackageManager;
 import android.os.*;
 import android.widget.*;
 import android.text.InputFilter;
@@ -18,6 +19,17 @@ final class Assistant {
     private final LocalBridge local;
     final CodexPanel codex;
     private boolean opening,expiredNotice;
+    // One in-memory decision, consumed by the first authenticated MCP peer only.
+    private record McpGrant(McpRoute route,Approval mode,Project origin,Project snapshot){}
+    private McpGrant pendingMcp;
+    boolean mcp(){return session.route!=null;}
+    private boolean valid(McpGrant grant,McpRoute route){
+        return grant!=null&&session.owner==this&&grant.route()==route&&grant.mode()==a.approvalMode()
+            &&grant.origin()==a.current()&&a.unchanged(grant.snapshot());
+    }
+    void approvalChanged(){
+        if(pendingMcp!=null)close();
+    }
     private String cutoff(){
         return new java.text.SimpleDateFormat("MM-dd HH:mm:ss z",Locale.getDefault()).format(new Date(local.expires()*1000));
     }
@@ -38,7 +50,9 @@ final class Assistant {
     // project library, but changing the target invalidates outstanding requests.
     void workspaceChanging(Project next){
         codex.workspaceChanging();
-        if(session.owner!=this||session.restoring||local.peer()==null)return;
+        if(session.owner!=this||session.restoring)return;
+        if(pendingMcp!=null||mcp()&&!a.operator.remote()){close();return;}
+        if(local.peer()==null)return;
         epoch++;
         dismissLinkDialogs();
         if(verified()){
@@ -79,14 +93,29 @@ final class Assistant {
             (waiting?a.getString(R.string.ui_pair_by)+cutoff():!verified()?a.getString(R.string.ui_verify):a.operator.remote()?a.getString(R.string.ui_connected_control):a.getString(R.string.ui_connected_read_only));
     }
     void paired(){
+        if(session.owner!=this||session.restoring)return;
         if(!connected()){close();return;}
         if(local.peer()==null||verified())return;
         AdbInvitation.revoke(session);
+        dismissTargets();
         session.secret=null;clearInvitation();
+        if(mcp()){
+            if(!inForeground())return;
+            var grant=pendingMcp;
+            pendingMcp=null;
+            if(!valid(grant,session.route)||a.controls.clicking()){
+                close();a.hint(a.getString(R.string.ui_mcp_start_changed));return;
+            }
+            if(pairing!=null){pairing.dismiss();pairing=null;}
+            session.project=a.current().key();
+            if(!a.operator.startExternal(StudioOperator.sendGrant(grant.mode()))){close();return;}
+            ui.indicator.setText(R.string.mcp_status);codex.refreshAccess();
+            return;
+        }
         ui.indicator.setText(a.getString(R.string.ui_verify));codex.refreshAccess();
         if(a.foreground())pair();
     }
-    private AlertDialog pairing,permission,requestEditor;
+    private AlertDialog pairing,permission,requestEditor,inviteTargets;
     Assistant(StudioActivity a,StudioUi ui){
         this.a=a;this.ui=ui;
         session=McpSession.attach(a,this);
@@ -204,7 +233,7 @@ final class Assistant {
         codex.refreshAccess();a.hint(a.getString(R.string.ui_request_cleared));
     }
     void changeExecution(boolean revoke){
-        if(!canRead()||revoke!=a.operator.remote())return;
+        if(a.controls.clicking()||!canRead()||revoke!=a.operator.remote()||mcp()&&!revoke)return;
         if(revoke)a.operator.interrupt(a.getString(R.string.ui_execution_revoked));
         else a.operator.requestExternal();
         codex.refreshAccess();
@@ -262,11 +291,50 @@ final class Assistant {
             session.copiedId=null;
         }catch(RuntimeException ignored){}
     }
-    private Intent shareInvitation(String text){
-        var intent=textIntent(text);
-        intent.setClipData(sensitiveClip(text,null));
-        return Intent.createChooser(intent,a.getString(R.string.ui_one_time_credential_share_only_with))
-            .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS,new ComponentName[]{a.getComponentName()});
+    private void dismissTargets(){
+        if(inviteTargets!=null){inviteTargets.dismiss();inviteTargets=null;}
+    }
+    Intent directedInvitation(ComponentName target,String data){
+        var send=textIntent(data).setComponent(Objects.requireNonNull(target));
+        send.setClipData(sensitiveClip(data,null));
+        return send;
+    }
+    // The Android sharesheet may preview EXTRA_TEXT even with a sensitive ClipData.
+    // Resolve an empty intent first. Only the chosen receiver ever gets the invitation.
+    private void shareInvitation(){
+        if(!inForeground()||a.controls.clicking()||inviteTargets!=null||pairing==null||
+                !pairing.isShowing()||!pairing.getWindow().getDecorView().hasWindowFocus())return;
+        var owner=pairing;
+        int opened=epoch;
+        var pm=a.getPackageManager();
+        var probe=new Intent(Intent.ACTION_SEND).setType(ShareFormat.TEXT.mime);
+        var targets=new ArrayList<ComponentName>();
+        var labels=new ArrayList<String>();
+        for(var match:pm.queryIntentActivities(probe,PackageManager.MATCH_DEFAULT_ONLY)){
+            var info=match.activityInfo;
+            if(info==null||!info.exported||info.packageName.equals(a.getPackageName())||info.packageName.equals("android")||
+                info.permission!=null&&a.checkSelfPermission(info.permission)!=PackageManager.PERMISSION_GRANTED)continue;
+            var component=new ComponentName(info.packageName,info.name);
+            if(targets.contains(component))continue;
+            targets.add(component);
+            String label=match.loadLabel(pm).toString().replaceAll("[\\p{Cc}\\p{Cf}]","").strip();
+            labels.add(label.isEmpty()||label.length()>40?info.packageName:label+"\n"+info.packageName);
+        }
+        if(targets.isEmpty()){a.hint(a.getString(R.string.ui_cannot_open_android_sharing));return;}
+        var chooser=StudioUi.safeDialog(new AlertDialog.Builder(a)
+            .setTitle(R.string.ui_one_time_credential_share_only_with)
+            .setItems(labels.toArray(new String[0]),(d,i)->{
+                if(inviteTargets!=d||pairing!=owner||opened!=epoch||!inForeground()||!owner.isShowing()||
+                    a.controls.clicking()||!inviteTargets.getListView().hasWindowFocus())return;
+                String data=invitation();
+                if(data==null)return;
+                try{a.startActivity(directedInvitation(targets.get(i),data));}
+                catch(RuntimeException unavailable){a.hint(a.getString(R.string.ui_cannot_open_android_sharing));}
+            }).setNegativeButton(R.string.ui_cancel,null),false);
+        inviteTargets=chooser;
+        chooser.setOnDismissListener(d->{if(inviteTargets==d)inviteTargets=null;});
+        chooser.show();
+        chooser.getListView().setFilterTouchesWhenObscured(true);
     }
     boolean copy(String s,boolean sensitive){
         if(s==null||s.length()>AiPackage.COPY_LIMIT){a.hint(a.getString(R.string.ui_too_long_use_share_to_send));return false;}
@@ -275,27 +343,46 @@ final class Assistant {
         catch(RuntimeException e){a.hint(a.getString(R.string.ui_clipboard_unavailable_use_share_to_send));return false;}
     }
     void startMcp(McpRoute target){
-        if(opening||connected())return;
-        new AlertDialog.Builder(a).setTitle(target.title)
-            .setMessage(target.guide+a.getString(R.string.ui_pairing_expiry_notice))
-            .setNegativeButton(a.getString(R.string.ui_cancel),null)
-            .setPositiveButton(a.getString(R.string.ui_start_mcp),(d,i)->start(target.lan,target)).show();
+        if(a.controls.clicking()||!inForeground()||session.owner!=this||opening||connected()||
+                a.operator.active()||busy()||pairing!=null&&pairing.isShowing())return;
+        int opened=epoch;
+        var grant=new McpGrant(target,a.approvalMode(),a.current(),a.current().copy());
+        String detail=a.getString(R.string.ui_pairing_control_notice,grant.snapshot().name)+"\n\n"+
+            OperatorPanel.scope(a,grant.mode())+"\n"+a.getString(R.string.ui_mcp_warning)+"\n"+
+            a.getString(R.string.permission_scope)+"\n\n"+target.guide+a.getString(R.string.ui_pairing_expiry_notice)+
+            a.getString(R.string.ui_background_access_notice);
+        var dialog=StudioUi.safeDialog(new AlertDialog.Builder(a).setTitle(target.title)
+            .setMessage(detail).setNegativeButton(R.string.ui_cancel,null).setPositiveButton(R.string.ui_start_mcp,null),false);
+        pairing=dialog;
+        dialog.setOnDismissListener(d->{if(pairing==d)pairing=null;});
+        dialog.show();
+        var allow=dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        allow.setFilterTouchesWhenObscured(true);
+        allow.setOnClickListener(v->{
+            if(a.controls.clicking()||pairing!=dialog||!dialog.isShowing()||!v.hasWindowFocus()||
+                    !inForeground()||opening||connected()||a.operator.active()||busy())return;
+            dialog.dismiss();
+            if(opened!=epoch||!valid(grant,target)){a.hint(a.getString(R.string.ui_mcp_start_changed));return;}
+            pendingMcp=grant;
+            start(target.lan,target);
+        });
     }
     private void start(boolean lan,McpRoute target){
-        if(a.controls.clicking())return;
+        if(a.controls.clicking()||!inForeground()||opening||connected()||a.operator.active()||busy())return;
+        if(target!=null&&(target.lan!=lan||!valid(pendingMcp,target)))return;
+        if(session.wifi!=null||session.secret!=null||session.route!=null){close();return;}
         if(android.os.Build.VERSION.SDK_INT>=36)StudioFunctions.revoke();
-        if(!a.foreground()||opening||connected()||a.operator.active()||busy())return;
-        if(session.wifi!=null||session.secret!=null||session.route!=null)close();
         if(!lan){launch(null,target);return;}
         opening=true;
         int started=epoch;
         WifiLink.prepare(a.getApplicationContext(),link->{
             opening=false;
-            if(started!=epoch||!inForeground()||a.operator.active()||busy()){
+            if(started!=epoch||!inForeground()||a.operator.active()||busy()||target!=null&&!valid(pendingMcp,target)){
+                pendingMcp=null;
                 if(link!=null)link.close();
                 return;
             }
-            if(link==null){a.hint(a.getString(R.string.ui_connect_to_wi_fi_with_a));return;}
+            if(link==null){pendingMcp=null;a.hint(a.getString(R.string.ui_connect_to_wi_fi_with_a));return;}
             launch(link,target);
         });
     }
@@ -321,7 +408,7 @@ final class Assistant {
         return session.route==McpRoute.ADB&&a.foreground()?invitation():null;
     }
     private String invitation(){
-        if(!connected()||session.secret==null||local.peer()!=null)return null;
+        if(!inForeground()||!connected()||session.secret==null||local.peer()!=null||mcp()&&!valid(pendingMcp,session.route))return null;
         if(session.route!=null)return obj("route",session.route.id,"transport","streamable-http","url",endpoint()+"/"+local.pairId(),
             "expires",local.expires(),"sha256",session.wifi==null?null:session.wifi.fingerprint,"certificateDer",session.wifi==null?null:session.wifi.certificateDer,
             "guide",a.getString(R.string.ui_pair_by)+cutoff()+"。"+session.route.instructions(local.port())).toString().replace("\\/","/");
@@ -336,13 +423,10 @@ final class Assistant {
         boolean lan=session.wifi!=null;
         String peer=local.peer();
         boolean confirm=peer!=null&&!verified();
-        if(confirm&&session.route!=null){
-            confirmClient(peer);
-            return;
-        }
+        if(confirm&&mcp()){paired();return;}
         String endpoint=endpoint();
         String details=peer==null?(session.route!=null?session.route.guide:
-            a.getString(R.string.ui_legacy_vks1_invitation_verify_six_digits)):(a.getString(R.string.ui_client_address_and_code_n)+peer+"\n\n"+
+            a.getString(R.string.ui_legacy_vks1_invitation_verify_six_digits)):mcp()?linkStatus():(a.getString(R.string.ui_client_address_and_code_n)+peer+"\n\n"+
             (confirm?a.getString(R.string.ui_match_the_six_digits_on_the):a.getString(R.string.ui_verified)+(a.operator.remote()?a.getString(R.string.ui_allow_execution):a.getString(R.string.ui_read_only))));
         var panel=ui.box(true,0);
         ui.pad(panel,24,12,24,4);
@@ -353,92 +437,61 @@ final class Assistant {
         detail.setSingleLine(false);detail.setEllipsize(null);
         ui.pad(detail,0,12,0,12);panel.addView(detail);
         var time=ui.label(peer==null?a.getString(R.string.ui_pair_by)+cutoff()+a.getString(R.string.ui_single_use_nincludes_address_and_credential):
-            a.getString(R.string.ui_backgrounding_pauses_project_access_but_keeps),13,MUTED,false);
+            a.getString(mcp()?a.operator.remote()?R.string.ui_mcp_executing:R.string.ui_mcp_stopped:
+                R.string.ui_backgrounding_pauses_project_access_but_keeps),13,MUTED,false);
         time.setSingleLine(false);
         ui.pad(time,0,0,0,16);panel.addView(time);
         if(peer==null){
-            var share=ui.action(a.getString(R.string.ui_share_connection),BG,"share",v->{
-                String data=invitation();
-                if(data!=null)try{a.startActivity(shareInvitation(data));}
-                catch(RuntimeException e){a.hint(a.getString(R.string.ui_cannot_open_android_sharing));}
-            });
+            var share=ui.action(a.getString(R.string.ui_share_connection),BG,"share",v->shareInvitation());
+            share.setFilterTouchesWhenObscured(true);
             share.setBackground(ui.touch(MINT,12));
             panel.addView(share,ui.params(-1,48));
             var copy=ui.action(a.getString(R.string.ui_copy_connection),MINT,"",v->{
                 String data=invitation();
                 if(data!=null&&copyInvitation(data))a.hint(a.getString(R.string.ui_invitation_copied_paste_into_a_trusted));
             });
+            copy.setFilterTouchesWhenObscured(true);
             panel.addView(copy,ui.params(-1,46));
         }
         var scroll=new ScrollView(a);scroll.addView(panel);
         AlertDialog.Builder dialog=new AlertDialog.Builder(a).setTitle(session.route!=null?session.route.title:lan?a.getString(R.string.ui_legacy_wi_fi):a.getString(R.string.ui_legacy_local_adb))
             .setView(scroll).setNeutralButton(a.getString(R.string.ui_disconnect),(d,i)->close()).setNegativeButton(a.getString(R.string.ui_hide),null);
-        if(confirm)dialog.setPositiveButton(a.getString(R.string.ui_allow_reading),(d,i)->{
+        if(confirm&&!mcp())dialog.setPositiveButton(a.getString(R.string.ui_allow_reading),(d,i)->{
             if(!a.controls.clicking()&&pairing==d&&inForeground()&&connected()&&peer.equals(local.peer())){
                 clearInvitation();
                 session.project=a.current().key();ui.indicator.setText(session.route!=null?R.string.mcp_status:R.string.wifi_status);codex.refreshAccess();a.hint(a.getString(R.string.ui_read_access_granted_authorize_control_separately));
             }
         });
-        pairing=StudioUi.privateDialog(dialog);
+        pairing=StudioUi.safeDialog(dialog,lan||!mcp());
+        pairing.setOnDismissListener(d->{
+            if(pairing==d){dismissTargets();pairing=null;}
+        });
         pairing.show();
         if(confirm)pairing.getWindow().getDecorView().post(this::windowFocused);
     }
-    private void confirmClient(String peer){
-        int opened=epoch;
-        Approval mode=a.approvalMode();
-        Project project=a.current().copy();
-        var panel=ui.box(true,0);ui.pad(panel,22,10,22,6);
-        var code=ui.label(peer,18,MINT,true);
-        code.setSingleLine(false);code.setEllipsize(null);panel.addView(code);
-        var detail=ui.label(a.getString(R.string.ui_verify_client_code)+project.name+a.getString(R.string.ui_source_requests_logs_and_screenshots)+
-            a.getString(R.string.ui_pairing_control_notice)+"\n"+OperatorPanel.scope(a,mode)+
-            a.getString(R.string.ui_background_access_notice),14,INK,false);
-        detail.setSingleLine(false);detail.setEllipsize(null);ui.pad(detail,0,10,0,8);panel.addView(detail);
-        var warning=ui.label(a.getString(OperatorPanel.WARNING)+"\n"+a.getString(R.string.permission_scope),13,0xffffbb94,false);
-        warning.setSingleLine(false);warning.setEllipsize(null);panel.addView(warning);
-        var scroll=new ScrollView(a);scroll.addView(panel);
-        DialogInterface.OnClickListener accept=(d,button)->{
-            if(a.controls.clicking()||pairing!=d||!pairing.isShowing()||!inForeground()||session.owner!=this||!connected()||
-                !peer.equals(local.peer())||verified())return;
-            if(opened!=epoch||mode!=a.approvalMode()||!a.unchanged(project)){
-                a.hint(a.getString(R.string.ui_project_or_access_changed_verify_again));pair();return;
-            }
-            boolean execute=button==AlertDialog.BUTTON_POSITIVE;
-            session.project=a.current().key();
-            if(execute&&!a.operator.startExternal(StudioOperator.sendGrant(mode))){
-                clearReadGrant();pair();return;
-            }
-            clearInvitation();ui.indicator.setText(R.string.mcp_status);
-            if(!execute)agentOptions();
-            codex.refreshAccess();
-        };
-        pairing=StudioUi.privateDialog(new AlertDialog.Builder(a).setTitle(session.route.title+a.getString(R.string.ui_verify_connection))
-            .setView(scroll).setNeutralButton(a.getString(R.string.ui_disconnect),(d,i)->{if(pairing==d)close();})
-            .setNegativeButton(a.getString(R.string.ui_read_only_action),accept).setPositiveButton(a.getString(R.string.ui_read_and_control),accept));
-        pairing.show();
-        for(int id:new int[]{AlertDialog.BUTTON_NEGATIVE,AlertDialog.BUTTON_POSITIVE})
-            pairing.getButton(id).setFilterTouchesWhenObscured(true);
-        pairing.getWindow().getDecorView().post(this::windowFocused);
-    }
     void onPause(){
+        dismissTargets();
         codex.onPause();epoch++;
+        if(!connected()&&pairing!=null){pairing.dismiss();pairing=null;}
         a.operator.revokeWeb();
         if(permission!=null){permission.dismiss();permission=null;}
         if(a.operator.remote())a.operator.interrupt(session.waitMessage());
     }
     void destroy(){
         resetPage();
-        if(a.isFinishing()||!connected()){close();return;}
+        if(a.isFinishing()||!connected()||pendingMcp!=null){close();return;}
         // Only the transport survives an Android UI recreation, never a View or a write grant.
         session.owner=null;
         dismissLinkDialogs();
     }
     private void dismissLinkDialogs(){
+        dismissTargets();
         if(pairing!=null){pairing.dismiss();pairing=null;}
         if(permission!=null){permission.dismiss();permission=null;}
         if(requestEditor!=null){requestEditor.dismiss();requestEditor=null;}
     }
     void close(){
+        pendingMcp=null;
         a.skills.revoke(ProjectSkills.Use.EXTERNAL);
         epoch++;
         if(a.operator!=null&&a.operator.remote())a.operator.interrupt(a.getString(R.string.ui_connection_closed));
@@ -456,13 +509,13 @@ final class Assistant {
     void control(String op,JSONObject body,LocalBridge.Reply reply){
         if(!reply.active()){reply.error(a.getString(R.string.ui_session_revoked));return;}
         if(!inForeground()){reply.error(session.waitMessage());return;}
-        if(!canRead()){reply.error(a.getString(R.string.ui_verify_the_client_and_allow_reading));return;}
+        if(!canRead()){reply.error(a.getString(mcp()?R.string.ui_mcp_start_changed:R.string.ui_verify_the_client_and_allow_reading));return;}
         if(a.operator.needsExternalState()&&!op.equals("operate")&&!op.equals("status")&&!op.equals("request")){
             reply.error(StudioOperator.CHECK_PROJECT);return;
         }
         if(session.wifi!=null&&op.equals("import")){reply.error(a.getString(R.string.ui_authorize_control_and_edit_using_operate));return;}
-        if(!a.operator.remote()&&op.equals("stop")){
-            reply.error(a.getString(R.string.ui_read_only_connection_grant_control_first));return;
+        if(!a.operator.remote()&&(op.equals("stop")||mcp()&&op.equals("import"))){
+            reply.error(a.getString(mcp()?R.string.ui_mcp_stopped:R.string.ui_read_only_connection_grant_control_first));return;
         }
         switch(op){
             case "operate" -> a.operator.external(body.optString("command"),reply);

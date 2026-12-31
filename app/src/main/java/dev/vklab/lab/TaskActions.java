@@ -93,8 +93,12 @@ final class TaskActions implements AgentDriver.Actions,AutoCloseable {
                 if(!name.equals("web_fetch")||reviewed.attachment()==null)throw new IOException("附件不可用");
                 return reviewed;
             }
-            if(raw instanceof JSONObject data)
-                return new AgentDriver.Result(data.toString(),"error".equals(data.opt("status"))||data.has("error"));
+            if(raw instanceof JSONObject data){
+                // A finished execution_status reports the program's outcome, including failed builds.
+                boolean report="execution_status".equals(command.opt("action"))&&"finished".equals(data.opt("phase"));
+                boolean failed=data.has("error")||!report&&"error".equals(data.opt("status"));
+                return new AgentDriver.Result(data.toString(),failed);
+            }
             // Use the same PNG ownership, size checks and background encoding as the bridge.
             LocalBridge.Result result=reply.resolve(raw,true);
             if(closed||Thread.currentThread().isInterrupted())throw new CancellationException();

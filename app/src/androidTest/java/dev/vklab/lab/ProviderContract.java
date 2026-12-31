@@ -47,7 +47,7 @@ class ProviderContract {
         }
         var data=new ArrayList<JSONObject>();
         data.add(obj("role","assistant"));
-        if(vendor==ApiVendor.DEEPSEEK)data.add(obj("reasoning_content","hidden-reasoning"));
+        if(vendor==ApiVendor.DEEPSEEK||vendor==ApiVendor.GLM)data.add(obj("reasoning_content","hidden-reasoning"));
         for(int i=0;i<2;i++){
             String part=i==0?text.substring(0,half):text.substring(half);
             var call=obj("index",0,"function",obj("arguments",part));
@@ -61,6 +61,10 @@ class ProviderContract {
                 "choices",new JSONArray().put(obj("index",0,"delta",data.get(i),"finish_reason",last?(tool?"tool_calls":"stop"):JSONObject.NULL)));
             if(last)row.put("usage",obj("prompt_tokens",10,"prompt_cache_hit_tokens",1,
                 "prompt_tokens_details",obj("cached_tokens",1),"completion_tokens",6,"total_tokens",16));
+            if(vendor==ApiVendor.GLM){
+                row.remove("object"); // Standard streams can omit the OpenAI chunk type.
+                if(last)row.getJSONObject("usage").remove("prompt_cache_hit_tokens");
+            }
             stream.append(event(row));
         }
         return stream+"data: [DONE]\n\n";
@@ -79,6 +83,7 @@ class ProviderContract {
         public Certificate[] getServerCertificates(){return null;}
         public OutputStream getOutputStream(){return sent;}
         public int getResponseCode(){return status;}
+        public InputStream getErrorStream(){return status>=400?new ByteArrayInputStream(data.getBytes(UTF_8)):null;}
         public String getContentType(){return data.startsWith("{")?"application/json":"text/event-stream; charset=UTF-8";}
         public InputStream getInputStream()throws IOException{
             entered.countDown();
@@ -95,18 +100,32 @@ class ProviderContract {
         public void usage(long in,long cached,long out){check(in==10&&cached==1&&out==6,"token accounting");usage++;}
     }
 
+    private static void missingUsage(ApiVendor v,String wire)throws Exception{
+        var events=new Events();
+        new ApiReply(v,events).forward(new ByteArrayInputStream(wire.getBytes(UTF_8)),
+            "text/event-stream",()->{},ignored->{});
+        check(events.usage==0,"incomplete usage reported as complete: "+v);
+    }
     static void contract(ApiVendor v)throws Exception{contract(v,AgentDriver.Engine.KOOG);}
     private static void contract(ApiVendor v,AgentDriver.Engine engine)throws Exception{
         v.configure(KEY+v.name());
         String first="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aZkAAAAASUVORK5CYII=";
         String last="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
         var images=List.of("data:image/png;base64,"+first,"data:image/png;base64,"+last);
-        String read=wire(v,obj("action","read","path","main.cpp").toString(),true);
-        String done=wire(v,"Checked",false);
+        var choice=new Selection(v.ids.get(v==ApiVendor.GLM?1:0),v==ApiVendor.GEMINI?"medium":"");
+        String read=wire(v,obj("action","read","path","main.cpp").toString(),true).replace(v.ids.get(0),choice.slug());
+        String done=wire(v,"Checked",false).replace(v.ids.get(0),choice.slug());
+        if(v==ApiVendor.GLM)missingUsage(v,done.replace("\"completion_tokens\":6","\"completion_tokens\":null"));
+        if(v==ApiVendor.CLAUDE){
+            missingUsage(v,done.replace("\"input_tokens\":9","\"input_tokens\":null"));
+            missingUsage(v,done.replace("\"output_tokens\":6","\"output_tokens\":null")
+                .replace("\"input_tokens\":9","\"input_tokens\":9,\"output_tokens\":1"));
+        }else if(v==ApiVendor.GEMINI){
+            missingUsage(v,done.replace("\"candidatesTokenCount\":4","\"candidatesTokenCount\":null"));
+        }
         var posts=new ArrayList<Mock>();
         var events=new Events();
         int[] calls={0};
-        var choice=new Selection(v.ids.get(0),v==ApiVendor.GEMINI?"medium":"");
         try(var provider=new ApiProvider(v,events,url->{
             check(url.toString().equals(v.url(choice.slug()))&&posts.size()<2,"wrong endpoint or replay");
             var mock=new Mock(url,posts.isEmpty()?read:done,false);
@@ -146,6 +165,14 @@ class ProviderContract {
         if(v==ApiVendor.GEMINI)check(second.contains("functionResponse")&&second.contains("hidden-signature")&&
             !second.contains("hidden-reasoning")&&second.contains("MEDIUM"),"signature or effort");
         if(v==ApiVendor.DEEPSEEK)check(second.contains("hidden-reasoning"),"continuation");
+        if(v==ApiVendor.GLM){
+            var followup=new JSONObject(second);
+            check(followup.length()==5&&followup.has("tools")&&followup.has("messages")&&followup.getBoolean("stream")&&
+                followup.getJSONObject("thinking").getString("type").equals("disabled")&&
+                followup.getString("model").equals(choice.slug())&&second.contains("tool_call_id")&&
+                !second.contains("hidden-reasoning")&&("Bearer "+KEY+v.name()).equals(posts.get(0).getRequestProperty("Authorization")),
+                "GLM tools, private metadata or authentication");
+        }
         var request=new Request("Return JSON","explain",List.of(),choice);
         var url=new URL(v.url(choice.slug()));
         var chat=new Mock(url,wire(v,ANSWER,false),false);
@@ -153,8 +180,8 @@ class ProviderContract {
         check(ANSWER.equals(new ApiProvider(v,observer,u->chat).complete(request))&&observer.usage==1&&
             !new JSONObject(chat.sent.toString("UTF-8")).has("tools"),"tool-free chat");
         check(ANSWER.contentEquals(observer.message),"chat delta");
-        if(v==ApiVendor.DEEPSEEK){
-            var textOnly=new Selection("deepseek-v4-pro","");
+        if(v==ApiVendor.DEEPSEEK||v==ApiVendor.GLM){
+            var textOnly=new Selection(v==ApiVendor.GLM?"glm-4.7-flash":"deepseek-v4-pro","");
             try(var noVision=new ApiProvider(v,events,u->{throw new AssertionError("image posted");})){
                 try{noVision.complete(new Request("chat","compare",images,textOnly));throw new AssertionError("nonvision");}
                 catch(Failure expected){check(expected.reason==Reason.NO_VISION,"false vision");}
@@ -163,7 +190,7 @@ class ProviderContract {
             }
             try(var limited=new ApiProvider(v,events,u->{throw new AssertionError("oversize posted");})){
                 try{
-                    limited.complete(new Request("chat","compare",Collections.nCopies(601,images.get(0)),choice));
+                    limited.complete(new Request("chat","compare",Collections.nCopies(v==ApiVendor.GLM?51:601,images.get(0)),choice));
                     throw new AssertionError("should reject before sending");
                 }catch(Failure expected){check(expected.getMessage().contains("图片数量"),"image count limit");}
             }
@@ -287,6 +314,180 @@ class ProviderContract {
         if(more||v==ApiVendor.DEEPSEEK)list.put(obj("id",id+"-text","input_modalities",text,"supports_tools",false));
         return obj("data",list,"has_more",more,"last_id",id);
     }
+    private static void customContract(ApiVendor v,AgentDriver.Engine engine)throws Exception{
+        var events=new Events();
+        String owner=KEY+"custom-"+v.name();
+        v.configure(null);
+        check(v.rememberCustom("locked-draft"),"unbound model");
+        v.configure(null);
+        v.configure(owner);
+        check(v.entry("locked-draft")==null,"locked key transferred a custom ID");
+        for(String bad:List.of("","..",".hidden","https://example.invalid/q","a?key=x","a/b","models/","models/models/x",
+                "models/../x","models/x?key=a","models/%2Fx","models/"+owner,"a#b","a b","x..y",
+                "x\\y","bad:streamGenerateContent","x%3Fy","x\ny","模型","a".repeat(193),"sk-test",owner)){
+            check(v.custom(bad)==null&&!v.rememberCustom(bad),"unsafe ID "+v);
+        }
+        check((v.custom("ft:gpt-test:fixture::v1")!=null)==(v==ApiVendor.OPENAI),"fine tune ID scope");
+        String id=v==ApiVendor.GLM?"glm-5.4":v.ids.get(0)+"-custom";
+        var choice=new Selection(id,"");
+        try{v.resolve(choice);throw new AssertionError("unregistered model");}catch(IOException expected){}
+        check(v.rememberCustom("models/"+id)==(v==ApiVendor.GEMINI),"resource name scope");
+        if(v==ApiVendor.GEMINI){
+            check(v.resolve(choice).equals(id)&&v.entry("models/"+id)==null&&v.custom("models/"+id).model().slug().equals(id)
+                &&v.url(id).equals("https://generativelanguage.googleapis.com/v1beta/models/"+id+":streamGenerateContent?alt=sse"),
+                "Gemini resource name must reduce to one bare ID");
+        }
+        check(v.rememberCustom(id)&&v.rememberCustom(id)&&v.models(false,true).stream().filter(m->id.equals(m.slug())).count()==1,
+            "custom ID missing or duplicated");
+        var unknown=v.custom(id);
+        check(unknown.image()==null&&unknown.tools()==null&&unknown.model().efforts().isEmpty()&&!v.codexSupported(id,"")
+            &&v.resolve(Selection.AUTO).equals(v.ids.get(0)),"model inferred capability or changed default");
+        try(var p=new ApiProvider(v,events,u->{throw new AssertionError("unexpected request");})){
+            try{p.agentSpec(choice,true);throw new AssertionError("custom image");}
+            catch(Failure e){check(e.reason==Reason.NO_VISION,"unknown vision");}
+            try{p.agentSpec(new Selection(id,"high"),false);throw new AssertionError("guessed effort");}catch(IOException expected){}
+            try{p.streamCodex(choice,"{}",s->{},(n,i)->{});throw new AssertionError("custom Codex");}
+            catch(Failure e){check(e.reason==Reason.OTHER,"Codex limit");}
+        }
+        var posts=new ArrayList<Mock>();
+        String read=wire(v,obj("action","read","path","main.cpp").toString(),true);
+        var bodies=List.of(wire(v,ANSWER,false),read,wire(v,"Checked",false));
+        try(var p=new ApiProvider(v,events,url->{
+            check(url.toString().equals(v.url(id))&&posts.size()<3,"custom endpoint or replay");
+            var mock=new Mock(url,bodies.get(posts.size()).replace(v.ids.get(0),id),false);
+            posts.add(mock);return mock;
+        });var driver=AgentDriver.open(engine)){
+            check(ANSWER.equals(p.complete(new Request("Return JSON","explain",List.of(),choice))),"custom chat "+v);
+            var spec=p.agentSpec(choice,false);
+            check(spec.id().equals(id)&&!spec.vision()&&spec.contextTokens()==0&&spec.outputTokens()==0,"guessed window");
+            var host=new AgentDriver.Host(){
+                public AgentDriver.Actions actions(){return new AgentDriver.Actions(){
+                    public List<AgentDriver.Definition> definitions(){return StudioActionSchema.builtIn();}
+                    public AgentDriver.Result call(String name,String json){
+                        check(name.equals("read")&&json.contains("main.cpp"),"custom tool");
+                        return new AgentDriver.Result(obj("text","return 42;").toString(),List.of(),false);
+                    }
+                };}
+                public void post(String body,java.util.function.Consumer<String> sink)throws Exception{p.stream(choice,body,sink);}
+                public void tool(String id,String name,AgentDriver.Phase phase){}
+                public AgentDriver.Turn update(){return null;}
+                public void text(String delta){events.delta(delta);}
+            };
+            check("Checked".equals(driver.run(host,spec,"Use Studio","Read main.cpp",List.of())),"custom agent "+v);
+            check(posts.size()==3&&events.posts==3&&events.usage==3&&!events.message.toString().contains("hidden-reasoning"),
+                "custom request accounting");
+            for(int i=0;i<posts.size();i++){
+                var body=new JSONObject(posts.get(i).sent.toString("UTF-8"));
+                check((v==ApiVendor.GEMINI||body.getString("model").equals(id))&&body.has("tools")==(i>0)
+                    &&!body.has("reasoning_effort")&&!body.toString().contains(owner),"custom model ignored or tools leaked "+v);
+                if(v==ApiVendor.GLM)check(!body.has("thinking")&&body.toString().contains("hidden-reasoning")==(i==2),
+                    "GLM forced thinking or lost continuation");
+            }
+            check(posts.get(2).sent.toString("UTF-8").contains("return 42;"),"custom tool result");
+            v.configure(KEY+"other");
+            check(v.entry(id)==null&&!p.sessionActive(),"custom model crossed accounts");
+            v.configure(owner);
+            check(id.equals(v.resolve(choice))&&!p.sessionActive(),"original key lost model or stale binding revived");
+        }
+        if(v!=ApiVendor.GLM){
+            var list=ApiCatalog.fetch(v,path->modelPage(v,id,false));
+            v.install(v.profile(),list);
+            check(Boolean.TRUE.equals(v.custom(id).image())&&v.models(false,true).stream().filter(m->id.equals(m.slug())).count()==1,
+                "live ID metadata or duplicate");
+            if(v==ApiVendor.GEMINI){
+                check(!v.rememberCustom("models/embed")&&!v.rememberCustom("embed"),"non-generative Gemini");
+                check(v.custom("models/"+id).tools()==null,"generateContent is not a tool declaration");
+            }
+            var reduced=ApiCatalog.fetch(v,path->{
+                var row=obj("id",id,"name","models/"+id,"supportedGenerationMethods",new JSONArray().put("generateContent"),
+                    "input_modalities",new JSONArray().put("text"),"supports_tools",false);
+                return obj(v==ApiVendor.GEMINI?"models":"data",new JSONArray().put(row));
+            });
+            v.install(v.profile(),reduced);
+            check(!v.custom(id).usable(true,false)&&!v.custom(id).usable(false,true)&&v.custom(id).usable(false,false),
+                "manual ID bypassed metadata");
+            try(var p=new ApiProvider(v,events,u->{throw new AssertionError("model rejected by catalog");})){
+                try{p.agentSpec(choice,false);throw new AssertionError("tool capability widened");}
+                catch(Failure e){check(e.reason==Reason.OTHER,"tool denial");}
+            }
+            v.install(v.profile(),ApiCatalog.fetch(v,path->modelPage(v,id+"-replacement",false)));
+            check(v.resolve(choice).equals(id)&&v.entry(id).image()==null,"manual ID vanished or kept stale vision");
+        }
+        System.out.println("PASS "+engine+" "+v+" custom Chat, tool, account, capability, URL, no implicit POST");
+    }
+
+    private static void glmCatalog()throws Exception{
+        var v=ApiVendor.GLM;
+        var events=new Events();
+        var text="glm-4.7-flash";
+        var vision="glm-4.6v-flash";
+        check(v.ids.equals(List.of(text,vision))&&v.resolve(Selection.AUTO).equals(text),"GLM free presets");
+        check(v.keyPage().equals("https://bigmodel.cn/usercenter/proj-mgmt/apikeys")&&
+            v.usagePage().equals("https://open.bigmodel.cn/finance/expensebill/list?active=detail"),"GLM official links");
+        for(String id:v.ids)check(v.url(id).equals("https://open.bigmodel.cn/api/paas/v4/chat/completions")&&
+            !v.codexSupported(id,"")&&v.preset(id).model().efforts().isEmpty(),"GLM standard API only");
+        check(!AgentDriver.Engine.CODEX.supports(v.name()),"unsupported Responses");
+        try(var p=new ApiProvider(v,events,url->{throw new AssertionError("unexpected model request");})){
+            check(p.models(false).stream().map(Model::slug).toList().equals(v.ids)&&
+                p.models(true).stream().map(Model::slug).toList().equals(List.of(vision)),"GLM offline catalog");
+            var auto=p.agentSpec(Selection.AUTO,false);
+            var visual=p.agentSpec(new Selection(vision,""),true);
+            check(auto.contextTokens()==200000&&auto.outputTokens()==128000&&
+                visual.contextTokens()==128000&&visual.outputTokens()==32000,"GLM windows");
+            for(var choice:List.of(new Selection("glm-4.7",""),new Selection("glm-4.6v",""),new Selection(text,"high"))){
+                try{p.agentSpec(choice,false);throw new AssertionError("unexpected GLM selection");}
+                catch(IOException expected){}
+            }
+            try{p.streamCodex(Selection.AUTO,"{}",ignored->{},(n,pic)->{});throw new AssertionError("GLM Codex");}
+            catch(Failure expected){check(expected.reason==Reason.OTHER,"Codex denial");}
+            var request=obj("model","glm-4.7","stream",true,"messages",new JSONArray());
+            try{p.stream(Selection.AUTO,request.toString(),ignored->{});throw new AssertionError("GLM model changed");}
+            catch(Failure expected){check(expected.reason==Reason.OTHER,"model pin");}
+            v.configure(null);
+            v.configure(KEY+v.name());
+            try{p.models(false);throw new AssertionError("revived GLM session");}catch(IOException expected){}
+        }
+        check(events.posts==0&&!v.cached(),"GLM implicit network access");
+        var chat=new Mock(new URL(v.url(text)),wire(v,ANSWER,false),false);
+        try(var p=new ApiProvider(v,events,u->chat)){
+            check(ANSWER.equals(p.complete(new Request("Return JSON","chat",List.of(),Selection.AUTO))),"GLM auto chat");
+            var request=new JSONObject(chat.sent.toString("UTF-8"));
+            check(request.length()==4&&request.has("messages")&&request.getBoolean("stream")&&
+                text.equals(request.getString("model"))&&"disabled".equals(request.getJSONObject("thinking").getString("type")),
+                "GLM chat parameters");
+        }
+        var limits=Map.of(1302,Reason.RATE_LIMIT,1305,Reason.OVERLOADED,1308,Reason.QUOTA,1113,Reason.QUOTA);
+        for(int code:limits.keySet())for(boolean sse:List.of(false,true)){
+            var error=obj("error",obj("code",sse?Integer.toString(code):code,"message",KEY));
+            try(var p=new ApiProvider(v,events,url->{
+                var mock=new Mock(url,sse?event(error):error.toString(),false);
+                mock.status=sse?200:429;return mock;
+            })){
+                try{p.complete(new Request("Return JSON","chat",List.of(),Selection.AUTO));throw new AssertionError("GLM limit");}
+                catch(Failure expected){
+                    check(expected.reason==limits.get(code)&&expected.getMessage().equals("GLM "+code)&&
+                        expected.display(id->"safe").equals("GLM "+code+" · safe"),"GLM error classification "+code);
+                }
+            }
+        }
+        check(events.posts==9&&events.usage==1,"GLM replay or estimated usage");
+        var imageChat=new Mock(new URL(v.url(vision)),wire(v,ANSWER,false).replace(text,vision),false);
+        try(var p=new ApiProvider(v,events,u->imageChat)){
+            check(p.contextTokens(Selection.AUTO,true)==128000&&p.contextTokens(Selection.AUTO,false)==200000,"auto history");
+            var image="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aZkAAAAASUVORK5CYII=";
+            check(ANSWER.equals(p.complete(new Request("Return JSON","compare",List.of(image),Selection.AUTO)))&&
+                vision.equals(new JSONObject(imageChat.sent.toString("UTF-8")).getString("model")),"GLM auto image chat");
+        }
+        var summary=new Mock(new URL(v.url(vision)),wire(v,"ok",false).replace(text,vision),false);
+        try(var p=new ApiProvider(v,events,u->summary)){
+            check(vision.equals(p.agentSpec(Selection.AUTO,true).id()),"GLM auto image agent");
+            var request=obj("model",vision,"stream",true,"messages",new JSONArray().put(obj("role","user","content","summary")));
+            p.stream(Selection.AUTO,request.toString(),ignored->{});
+            check(summary.sent.size()>0,"summary lost original model");
+            try{p.stream(Selection.AUTO,request.put("model",text).toString(),ignored->{});throw new AssertionError("model changed");}
+            catch(Failure expected){check(expected.reason==Reason.OTHER,"automatic task model pin");}
+        }
+    }
     static void catalogContracts()throws Exception{catalogContracts(AgentDriver.Engine.KOOG);}
     private static void catalogContracts(AgentDriver.Engine engine)throws Exception{
         for(ApiVendor v:ApiVendor.values()){
@@ -295,6 +496,7 @@ class ProviderContract {
                 contract(v,engine);
                 v.configure(KEY+v.name());
                 attachmentContracts(v,engine);
+                if(v==ApiVendor.GLM){glmCatalog();customContract(v,engine);continue;}
                 var calls=new ArrayList<Mock>();
                 String id=v.ids.get(0)+"-new";
                 var events=new Events();
@@ -347,6 +549,7 @@ class ProviderContract {
                 catch(IOException expected){}
                 check(!v.cached(),"cross-account cache");
                 try{v.install(owner,next);throw new AssertionError("stale catalog");}catch(IOException expected){}
+                customContract(v,engine);
             }finally{v.configure(null);}
         }
     }

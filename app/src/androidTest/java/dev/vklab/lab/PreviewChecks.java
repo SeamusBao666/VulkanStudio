@@ -120,6 +120,7 @@ final class PreviewChecks {
         AiRequestService.DISK.submit(()->{}).get();
         test.runOnMainSync(panel::onResume);
         test.waitForIdleSync();
+        AiRequestService.DISK.submit(()->{}).get();
         test.runOnMainSync(()->check(!AiRequestService.available()&&posts.size()==previous+1&&
             new ChatGptAuth(ctx).planGranted()&&field("draft")==null&&a.current().sameContents(original),
             "replayed or applied canceled plan turn, or lost the login"));
@@ -265,14 +266,33 @@ final class PreviewChecks {
             test.press(a.getString(R.string.ui_chat_mode));
             if(foregroundOnly){
                 pausePlan();
+                PlanBackgroundChecks.setting(test,a,panel,false,true);
                 var before=a.current().copy();
+                int previous=posts.size();
                 var reply=send("qa-preview");
-                check(!new JSONObject(reply.data.toString("UTF-8")).has("tools")&&!a.operator.active(),"Chat exposed tools");
-                reply.gate.countDown();
-                await("manual preview",()->field("draft")!=null&&field("send")==null);
+                var request=new JSONObject(reply.data.toString("UTF-8"));
+                check(!request.has("tools")&&!a.operator.active()&&request.getBoolean("stream")
+                    &&!request.has("background"),"invalid Chat transfer");
+                await("Chat partial stream",()->AiRequestService.status()!=null&&
+                    AiRequestService.status().note().contains("6 个字符"));
+                PlanBackgroundChecks.awake(test,a,true,"plan Chat in flight");
+                try{
+                    PlanBackgroundChecks.shell(test,"input keyevent KEYCODE_HOME");
+                    await("Chat Home",()->!a.foreground());
+                    PlanBackgroundChecks.awake(test,a,false,"plan Chat on Home");
+                    check(!reply.closed&&AiRequestService.busy(),"Home canceled opted-in Chat");
+                    reply.gate.countDown();
+                    await("Chat complete on Home",()->reply.closed&&!AiRequestService.busy()&&AiRequestService.available());
+                    check(!a.foreground()&&history.hasReply()&&posts.size()==previous+1,"missing or replayed Chat reply");
+                }finally{
+                    PlanBackgroundChecks.shell(test,"am start -W -n "+a.getPackageName()+"/"+StudioActivity.class.getName());
+                }
+                await("manual preview",()->a.foreground()&&field("draft")!=null&&field("send")==null);
                 test.runOnMainSync(()->check(a.current().sameContents(before)&&
                     ((Project)field("draft")).source().equals("int main(){return 0;}"),"draft was applied without confirmation"));
-                report("PASS · Chat foreground preview, synthetic SSE, no tools, editor unchanged");
+                check(posts.size()==previous+1&&ApiVendor.selected==null,"Chat replayed or switched provider on return");
+                PlanBackgroundChecks.awake(test,a,false,"plan Chat preview");
+                report("PASS · opted-in Chat awake only while visible, finished on Home, one SSE POST, manual preview, editor unchanged");
                 return;
             }
             check((boolean)field("previewOnly")&&((TextView)field("approval")).isShown(),"chat keeps global approval");
@@ -308,7 +328,7 @@ final class PreviewChecks {
             // Match actual serialized code rather than a localized section heading.
             String attached=JSONObject.quote(Project.sample(ctx,"ondevice/hello","QA chat").source());
             check(first.payload().getString("工程上下文").contains(attached),"missing explicitly selected source");
-            check(new JSONObject(first.data.toString("UTF-8")).getString("instructions").startsWith(SharePrompt.INTRO)
+            check(new JSONObject(first.data.toString("UTF-8")).getString("instructions").startsWith(SharePrompt.PREVIEW)
                 &&first.payload().getString("工程上下文").contains("spatialAvailable"),"ChatGPT preview environment");
             check(!first.payload().has("历史问答"),"fresh chat");
             String[] scope={""};
@@ -326,7 +346,7 @@ final class PreviewChecks {
             screen("answer");
             check(speech.spoken.isEmpty(),"spoke while auto-read disabled");
             check(history.turns(id).length()==1,"lost history");
-            byte[] record=java.nio.file.Files.readAllBytes(new File(ctx.getNoBackupFilesDir(),"ai-history/"+id).toPath());
+            byte[] record=java.nio.file.Files.readAllBytes(new File(ctx.getNoBackupFilesDir(),"ai-history-CHATGPT-"+new ChatGptAuth(ctx).historyOwner()+"/"+id).toPath());
             check(!new String(record,UTF_8).contains("local-question-751"),"plaintext history");
             report("PASS · one foreground plan request, encrypted history");
             next();
@@ -334,7 +354,7 @@ final class PreviewChecks {
             Mock second=send("second question");
             check(!second.payload().getString("工程上下文").contains(attached),"unselected source sent again");
             check(!second.payload().getString("工程上下文").contains("spatialAvailable")
-                &&new JSONObject(second.data.toString("UTF-8")).getString("instructions").startsWith(SharePrompt.INTRO),"static context only");
+                &&new JSONObject(second.data.toString("UTF-8")).getString("instructions").startsWith(SharePrompt.PREVIEW),"static context only");
             var rows=second.payload().getJSONArray("历史问答");
             check(rows.length()==1&&rows.getJSONObject(0).length()==2&&rows.getJSONObject(0).getString("user").equals("local-question-751")&&
                 rows.getJSONObject(0).getString("assistant").equals("local-answer-912"),"context");

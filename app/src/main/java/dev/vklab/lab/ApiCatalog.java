@@ -15,14 +15,29 @@ final class ApiCatalog {
         }
     }
     private final Map<String,Entry> entries;
-    private ApiCatalog(Map<String,Entry> source){entries=Collections.unmodifiableMap(new LinkedHashMap<>(source));}
-    Entry get(String id){return entries.get(id);}
+    private final Set<String> incompatible;
+    private final ApiVendor vendor;
+    private ApiCatalog(ApiVendor vendor,Map<String,Entry> source,Set<String> incompatible){
+        this.vendor=vendor;
+        entries=Collections.unmodifiableMap(new LinkedHashMap<>(source));
+        this.incompatible=Set.copyOf(incompatible);
+    }
+    boolean excludes(String id){return incompatible.contains(id);}
+    static boolean validId(ApiVendor vendor,String id){
+        if(id==null||id.contains("..")||!id.matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,191}"))return false;
+        // Gemini inserts the ID into a URL path. Only OpenAI fine-tune IDs need colons.
+        return !id.contains(":")||vendor==ApiVendor.OPENAI&&id.startsWith("ft:")&&id.length()>3;
+    }
+    // Keep metadata even for new model families which automatic discovery does not list yet.
+    Entry advertised(String id){return entries.get(id);}
+    Entry get(String id){return entries.containsKey(id)&&chat(vendor,id)?entries.get(id):null;}
     List<Model> list(boolean image,boolean agent){
-        return entries.values().stream().filter(e->e.usable(image,agent)).map(Entry::model).toList();
+        return entries.values().stream().filter(e->chat(vendor,e.model().slug())&&e.usable(image,agent)).map(Entry::model).toList();
     }
     interface Page { JSONObject read(String path)throws Exception; }
     static ApiCatalog fetch(ApiVendor vendor,Page page)throws Exception{
         var all=new LinkedHashMap<String,Entry>();
+        var incompatible=new HashSet<String>();
         var cursors=new HashSet<String>();
         String cursor="";
         for(int n=0;n<12;n++){
@@ -32,6 +47,7 @@ final class ApiCatalog {
                 case CLAUDE -> "/v1/models?limit=100"+(n==0?"":"&after_id="+encoded);
                 case GEMINI -> "/v1beta/models?pageSize=1000"+(n==0?"":"&pageToken="+encoded);
                 case DEEPSEEK -> "/models";
+                case GLM -> throw new IOException("GLM 无在线模型目录");
             };
             JSONObject root=page.read(path);
             boolean gemini=vendor==ApiVendor.GEMINI;
@@ -40,13 +56,18 @@ final class ApiCatalog {
                 var row=models.getJSONObject(i);
                 if(!(row.opt(gemini?"name":"id") instanceof String id))continue;
                 if(gemini){
-                    if(!id.startsWith("models/")||id.contains(":")||!contains(row.optJSONArray("supportedGenerationMethods"),"generateContent"))continue;
+                    if(!id.startsWith("models/"))continue;
                     id=id.substring(7);
+                    if(!contains(row.optJSONArray("supportedGenerationMethods"),"generateContent")){
+                        if(validId(vendor,id))incompatible.add(id);
+                        continue;
+                    }
                 }
                 // Never treat a returned identifier as a URL, query, path or instruction.
-                if(!id.matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,191}")||!chat(vendor,id))continue;
+                if(!validId(vendor,id))continue;
                 var entry=entry(vendor,id,row);
-                if(entry!=null)all.putIfAbsent(id,entry);
+                if(entry==null)incompatible.add(id);
+                else all.putIfAbsent(id,entry);
             }
             if(gemini)cursor=root.optString("nextPageToken","");
             else if(root.optBoolean("has_more")){
@@ -54,7 +75,8 @@ final class ApiCatalog {
                 if(cursor.isEmpty()||vendor==ApiVendor.DEEPSEEK)throw new IOException();
             }else cursor="";
             if(cursor.isEmpty()){
-                return new ApiCatalog(all);
+                incompatible.forEach(all::remove);
+                return new ApiCatalog(vendor,all,incompatible);
             }
             if(cursor.length()>4096||!cursors.add(cursor))throw new IOException();
         }

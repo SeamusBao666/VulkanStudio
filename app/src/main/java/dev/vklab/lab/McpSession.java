@@ -63,13 +63,19 @@ final class McpSession {
         if(active!=this||!reply.active()){reply.error("会话已撤销");return;}
         traffic.track(op,body,reply,()->{if(owner!=null)owner.trafficChanged();});
         boolean front=owner!=null&&owner.inForeground()&&!restoring;
+        // Only the transport can bind a peer. A first request may reach the UI
+        // queue before the connection indicator has processed the handshake.
+        if(front&&route!=null&&bridge.peer()!=null&&!owner.canRead()){
+            owner.paired();
+            if(active!=this||!reply.active()){reply.error("会话已撤销");return;}
+        }
         boolean read=front&&owner.canRead();
         boolean execute=read&&owner.executing();
         if(op.equals("lifecycle")){
             reply.json(obj("state",!front?"background":!read?"awaiting_consent":execute?"ready":"read_only",
                 "connected",true,"canRead",read,"canExecute",execute,
                 "projectChanged",execute&&owner.needsState(),
-                "next",!front?"wait_for_foreground":!read?"confirm_read":execute?"continue":"request_execution_if_needed"));
+                "next",!front?"wait_for_foreground":!read?"confirm_read":execute?"continue":route!=null?"restart_to_execute":"request_execution_if_needed"));
         }else if(op.equals("catalog"))reply.json(StudioActions.catalog(true));
         else if(!front)reply.error(waitMessage());
         else owner.control(op,body,reply);

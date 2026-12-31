@@ -2,6 +2,8 @@ package dev.vklab.lab;
 
 import android.app.LocaleManager;
 import android.os.*;
+import android.text.Spanned;
+import android.text.style.ImageSpan;
 import android.view.*;
 import android.widget.EditText;
 import android.widget.TextView;
@@ -16,6 +18,224 @@ final class LibraryChecks {
     private final StudioActivity a;
     private final StudioUi ui;
     LibraryChecks(RuntimeChecks r){runtime=r;test=r.test;a=r.a;ui=r.ui;}
+    static void projectActions(StudioAiChecks test,StudioActivity a)throws Exception{
+        var ui=a.deviceUi();
+        var before=a.current().copy();
+        if(!before.onDevice())return;
+        test.waitForUiFrame();
+        TextView[] buttons=new TextView[3];
+        test.runOnMainSync(()->{
+            int i=0;
+            for(int id:new int[]{R.string.window_settings,R.string.lib_button,R.string.ui_rename}){
+                var matches=new ArrayList<View>();
+                var label=a.getString(id);
+                ui.root.findViewsWithText(matches,label,View.FIND_VIEWS_WITH_TEXT);
+                for(var view:matches)if(view instanceof TextView t&&t.isShown()&&t.isClickable()&&
+                        (id==R.string.ui_rename?("\uFFFC\u2009"+label).contentEquals(t.getText()):label.contentEquals(t.getText()))){
+                    check(buttons[i]==null,"duplicate "+label);
+                    buttons[i]=t;
+                }
+                var button=buttons[i++];
+                var rect=new android.graphics.Rect();
+                check(button!=null&&button.isEnabled()&&button.getGlobalVisibleRect(rect)&&
+                    rect.width()==button.getWidth()&&rect.height()==button.getHeight(),"clipped "+label);
+                var layout=button.getLayout();
+                check(layout.getHeight()<=button.getHeight()&&layout.getLineCount()>0,"label height "+label);
+                for(int line=0;line<layout.getLineCount();line++)check(layout.getEllipsisCount(line)==0,"shortened "+label);
+            }
+            var row=(ViewGroup)buttons[0].getParent();
+            check(buttons[1].getParent()==row&&buttons[0].getRight()<=buttons[1].getLeft()&&
+                buttons[0].getTop()==buttons[1].getTop()&&row.getHeight()==ui.dp(34),"project button row");
+            var actions=(ViewGroup)buttons[2].getParent();
+            int[] labels={R.string.ui_save,R.string.ui_save_as,R.string.rename_project,R.string.ui_share_button,R.string.ui_discard};
+            check(actions.getHeight()==ui.dp(40)&&actions.getChildCount()==labels.length,"save row");
+            int right=0;
+            for(int j=0;j<labels.length;j++){
+                var action=(TextView)actions.getChildAt(j);
+                var label=a.getString(labels[j]);
+                check(label.contentEquals(action.getContentDescription())&&action.isClickable(),"action "+label);
+                var text=(Spanned)action.getText();
+                var icons=text.getSpans(0,text.length(),ImageSpan.class);
+                String title=j==2?a.getString(R.string.ui_rename):label;
+                check(icons.length==1&&text.getSpanStart(icons[0])==0&&text.getSpanEnd(icons[0])==1&&
+                    ("\uFFFC\u2009"+title).contentEquals(text)&&icons[0].getDrawable() instanceof StudioGlyph glyph&&
+                    glyph.getBounds().width()==ui.dp(16)&&glyph.getBounds().height()==ui.dp(16)&&
+                    action.getCompoundDrawables()[1]==null,"left project action icon "+label);
+                if(j==4&&!a.unsaved())continue;
+                check(action.getLayout().getHeight()+action.getCompoundPaddingTop()+action.getCompoundPaddingBottom()
+                    <=action.getHeight(),"project action height "+label);
+                check(action.isShown()&&action.getLeft()>=right&&action.getRight()<=actions.getWidth()&&
+                    action.getLineCount()==1&&action.getLayout().getEllipsisCount(0)==0&&
+                    action.getLayout().getLineWidth(0)<=action.getWidth()+1,"save row clipped "+label);
+                right=action.getRight();
+            }
+        });
+        for(int i=0;i<buttons.length;i++){
+            test.tapView(buttons[i]);
+            test.awaitUi(()->!a.hasWindowFocus(),"project action opened");
+            test.waitForUiFrame();
+            var title=a.getString(i==0?R.string.window_title:i==1?R.string.lib_choose:R.string.rename_project);
+            copyDialogItem(test,a,title);
+            test.checkpoint("opened "+title);
+            test.tapView(copyDialogItem(test,a,a.getString(R.string.ui_cancel)));
+            test.awaitUi(a::hasWindowFocus,"project action dismissed");
+        }
+        check(a.unchanged(before),"opening project actions changed the draft");
+        test.checkpoint("Window + libraries 34dp, 40dp actions with inline icons and single-line labels, taps and cancel at "+
+            a.getResources().getConfiguration().screenWidthDp+"dp");
+    }
+    private static StudioActivity projectEditor(StudioAiChecks test)throws Exception{
+        var ctx=test.getTargetContext();
+        check("dev.vklab.lab.drivers.lab30".equals(ctx.getPackageName())&&"x86_64".equals(Build.SUPPORTED_ABIS[0])&&
+            Set.of("ranchu","goldfish").contains(Build.HARDWARE)&&!new ChatGptAuth(ctx).signedIn()&&!ChatGptAuth.authorizing()&&
+            Arrays.stream(ApiVendor.values()).noneMatch(v->v.ready()||ApiKeyStorage.saved(ctx,v)),"signed-out phone AVD only");
+        var a=(StudioActivity)test.startActivitySync(new android.content.Intent(ctx,StudioActivity.class)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+        test.awaitUi(()->a.foreground()&&a.hasWindowFocus(),"editor foreground");
+        return a;
+    }
+    private static void tapSaved(StudioAiChecks test,StudioActivity a,Project source,boolean actions)throws Exception{
+        var ui=a.deviceUi();
+        test.awaitUi(()->ui.onPage(StudioUi.Page.PROJECTS)&&ui.root.findViewWithTag("project-search")!=null,"projects page");
+        test.runOnMainSync(()->((EditText)ui.root.findViewWithTag("project-search")).setText(source.name));
+        test.waitForUiFrame();
+        View[] target={null};
+        String label=a.getString(actions?R.string.ui_project_action_label:R.string.ui_open_project_prefix)+source.name;
+        test.awaitUi(()->{
+            var row=(ViewGroup)ui.root.findViewWithTag(source.key());
+            if(row==null||row.getWidth()==0)return false;
+            var item=target[0]=row.getChildAt(actions?2:0);
+            var rect=new android.graphics.Rect();
+            return item.isShown()&&item.getGlobalVisibleRect(rect)&&rect.height()==item.getHeight()&&
+                label.contentEquals(item.getContentDescription());
+        },"saved project row");
+        test.tapView(target[0]);
+    }
+    private static void removeFixtures(StudioActivity a,Project... projects){
+        for(var p:projects){
+            var saved=Project.load(a,p.key());
+            if(saved!=null&&saved.name.equals(p.name)&&saved.sameContents(p))a.deleteFile(p.key());
+        }
+    }
+    static void savedSelection(StudioAiChecks test,Bundle status)throws Exception{
+        var a=projectEditor(test);
+        var ui=a.deviceUi();
+        var original=a.current().copy();
+        String id=UUID.randomUUID().toString().substring(0,10);
+        var first=new Project("first"+id,"cpp",Map.of(Project.ENTRY,"int main(){return 41;}"));
+        var second=new Project("second"+id,"cpp",Map.of(Project.ENTRY,"int main(){return 82;}"));
+        var backup=a.getFileStreamPath("before.json").toPath();
+        byte[] previous=Files.exists(backup)?Files.readAllBytes(backup):null;
+        for(var p:List.of(first,second))check(!a.getFileStreamPath(p.key()).exists()&&
+            !a.getFileStreamPath(p.key()+".tmp").exists()&&!original.key().equals(p.key()),"selection fixture collision");
+        try{
+            first.store(a,first.key());second.store(a,second.key());
+            test.runOnMainSync(()->a.loadDraft(first.copy()));
+            for(var target:List.of(second,first)){
+                test.waitForUiFrame();
+                test.tapView(ui.tools.getChildAt(StudioUi.Page.PROJECTS.ordinal()));
+                tapSaved(test,a,target,false);
+                test.awaitUi(()->a.unchanged(target)&&a.hasWindowFocus(),"selected saved revision");
+                test.waitForUiFrame();
+                check(ui.onPage(StudioUi.Page.PROJECTS)&&ui.tools.getChildAt(0).isSelected()&&
+                    ui.root.findViewWithTag("project-search")!=null,"selection left Projects");
+                test.tapView(ui.tools.getChildAt(StudioUi.Page.CODE.ordinal()));
+                test.awaitUi(()->ui.onPage(StudioUi.Page.CODE)&&ui.editor.isShown()&&
+                    Project.ENTRY.equals(a.activePath())&&target.files.get(Project.ENTRY).contentEquals(ui.editor.getText()),
+                    "selected project source");
+            }
+            test.checkpoint("two saved row taps stayed in Projects, Code opened the matching main.cpp both times");
+            test.runOnMainSync(()->ui.editor.getText().append("\n// unsaved selection test"));
+            test.awaitUi(a::atRisk,"unsaved draft");
+            var dirty=a.current().copy();
+            test.tapView(ui.tools.getChildAt(StudioUi.Page.PROJECTS.ordinal()));
+            tapSaved(test,a,second,false);
+            copyDialogItem(test,a,a.getString(R.string.ui_unsaved_project));
+            test.tapView(copyDialogItem(test,a,a.getString(R.string.ui_cancel)));
+            test.awaitUi(a::hasWindowFocus,"switch cancelled");
+            check(ui.onPage(StudioUi.Page.PROJECTS)&&a.unchanged(dirty)&&a.unsaved()&&
+                first.sameContents(Project.load(a,first.key()))&&second.sameContents(Project.load(a,second.key())),
+                "cancel changed the draft or a named save");
+            status.putString("project-selection","PASS · two selections, explicit code navigation and dirty cancel at "+
+                a.getResources().getConfiguration().screenWidthDp+"dp");
+        }finally{
+            test.runOnMainSync(()->{a.loadDraft(original);a.persist();a.finish();});
+            var last=Project.load(a,"before.json");
+            if(last!=null&&(last.name.equals(first.name)||last.name.equals(second.name))){
+                if(previous==null)a.deleteFile("before.json");else Files.write(backup,previous);
+            }
+            removeFixtures(a,first,second);
+        }
+    }
+    // Exercise the saved row, not the similarly named action on the current draft.
+    static void savedCopy(StudioAiChecks test,Bundle status)throws Exception{
+        var a=projectEditor(test);
+        var ui=a.deviceUi();
+        var original=a.current().copy();
+        String id=UUID.randomUUID().toString().substring(0,10);
+        var source=new Project("row"+id,"cpp",Map.of(Project.ENTRY,"int main(){return 17;}",
+            "notes.hpp","// saved "+id),List.of("empty"));
+        source.window=new WindowSettings(WindowSettings.SENSOR,WindowSettings.EDGE,false,true);
+        var conflict=new Project(source.name+a.getString(R.string.ui_copy),"cpp",Map.of(Project.ENTRY,"int main(){return 42;}"));
+        var copy=source.renamed(Long.toString(System.nanoTime()));
+        var draft=new Project("draft"+id,"cpp",Map.of(Project.ENTRY,"int main(){return 73;}"));
+        for(var p:List.of(source,conflict,copy,draft))
+            check(!a.getFileStreamPath(p.key()).exists()&&!a.getFileStreamPath(p.key()+".tmp").exists()&&
+                !original.key().equals(p.key()),"fixture collision");
+        try{
+            source.store(a,source.key());
+            var draftSnapshot=draft.copy();
+            var prior=Files.readAllBytes(a.getFileStreamPath(source.key()).toPath());
+            test.runOnMainSync(()->a.loadDraft(draft));
+            test.waitForUiFrame();
+            test.tapView(ui.tools.getChildAt(0));
+            test.awaitUi(()->ui.onPage(StudioUi.Page.PROJECTS)&&ui.root.findViewWithTag("project-search")!=null,"projects page");
+            for(int step=0;step<3;step++){
+                if(step==1)conflict.store(a,conflict.key());
+                tapSaved(test,a,source,true);
+                test.tapView(copyDialogItem(test,a,a.getString(R.string.ui_save_as)));
+                var input=(EditText)copyDialogItem(test,a,conflict.name);
+                if(step==2){
+                    test.runOnMainSync(input::selectAll);
+                    test.sendStringSync(copy.name);
+                    test.awaitUi(()->copy.name.contentEquals(input.getText()),"new copy name");
+                }
+                test.press(a.getString(step==0?R.string.ui_cancel:R.string.ui_ok));
+                test.awaitUi(()->a.hasWindowFocus()&&ui.onPage(StudioUi.Page.PROJECTS),"return to project list");
+                check(a.current()==draft&&a.unsaved()&&a.unchanged(draftSnapshot)&&
+                    !a.getFileStreamPath(draft.key()).exists(),"active draft changed");
+                check(Arrays.equals(prior,Files.readAllBytes(a.getFileStreamPath(source.key()).toPath())),"original overwritten");
+                if(step==0)check(!a.getFileStreamPath(conflict.key()).exists(),"cancel created a copy");
+                else check(Project.load(a,conflict.key())!=null&&conflict.sameContents(Project.load(a,conflict.key())),"name collision overwritten");
+                if(step<2)check(!a.getFileStreamPath(copy.key()).exists(),"unexpected copy");
+                test.checkpoint(switch(step){case 0->"cancel preserved original";case 1->"conflict blocked";default->"other draft unchanged";});
+            }
+            var saved=Project.load(a,copy.key());
+            check(saved!=null&&copy.name.equals(saved.name)&&saved.sameContents(source)&&
+                !Files.isSameFile(a.getFileStreamPath(source.key()).toPath(),a.getFileStreamPath(copy.key()).toPath()),"independent copy");
+            status.putString("project-copy","PASS · row menu, cancel, conflict, files, folders, window and unrelated draft at "+
+                a.getResources().getConfiguration().screenWidthDp+"dp");
+        }finally{
+            test.runOnMainSync(()->{a.loadDraft(original);a.finish();});
+            removeFixtures(a,source,conflict,copy);
+        }
+    }
+    private static View copyDialogItem(StudioAiChecks test,StudioActivity a,String label)throws Exception{
+        View[] match={null};
+        test.awaitUi(()->{
+            for(var root:android.view.inspector.WindowInspector.getGlobalWindowViews()){
+                if(!root.hasWindowFocus()||root==a.getWindow().getDecorView())continue;
+                var items=new ArrayList<View>();
+                root.findViewsWithText(items,label,View.FIND_VIEWS_WITH_TEXT);
+                for(var item:items)if(item instanceof TextView text&&label.contentEquals(text.getText())&&
+                    item.isShown()&&item.getGlobalVisibleRect(new android.graphics.Rect())){
+                    match[0]=item;return true;
+                }
+            }
+            return false;
+        },"project dialog item");
+        return match[0];
+    }
     private View find(String id){return ui.root.findViewWithTag(id);}
     private int[] point(String id)throws Exception{
         int[] p=new int[2];
@@ -317,7 +537,7 @@ final class LibraryChecks {
             test.waitForIdleSync();
             check(point(first)[1]>point(second)[1],"order lost on page change");
             test.runOnMainSync(()->ui.bridge.performClick());
-            test.press("Language");
+            test.press("语言 / Language");
             test.uiScreen("language");
             test.press("简体中文");
             test.awaitUi(()->"工程".contentEquals(ui.tools.getChildAt(0).getContentDescription()),"menu language");

@@ -23,7 +23,7 @@
     <string name="device_task_note">%1$s\n\nAllow launch, private display images, switching, gestures, public text and navigation in these apps only. Images go to %2$s and can be sent again in context. Use clean apps. No login, payment or permissions. Only unfocused VicoFun exports get an extra press and cancel at (60,72), which can have side effects.\n\nMode · %3$s. Auto approval skips repeat prompts. The red Stop button, backgrounding, task end or 15 minutes ends control.</string>
     <string name="device_task_cancel">Cancel and disconnect</string>
     <string name="device_task_allow">Allow this task</string>
-    <string name="device_task_auto">Automatic model selection</string>
+    <string name="device_task_auto">Default model</string>
     <string name="device_secondary">Second app package (optional)</string>
     <string name="device_browser">Use default browser</string>
     <string name="device_active">Live · %1$s · Stop</string>

@@ -66,9 +66,16 @@ final class AiPackageChecks {
         for(String expected:List.of("VicoFun","Android","C++17","Vulkan","OpenXR","PICO Spatial","空白 C++","SDK 头文件",
                 "TinyGLTF","<tiny_gltf_v3.h>","glTF/GLB","studio_permissions.hpp"))
             check(SharePrompt.ENVIRONMENT.contains(expected),"missing environment detail "+expected);
-        for(String part:List.of(blank.copyText(),json.getString("开发规范"),new String(bare.get("开发规范.md"),UTF_8),
-                new String(bare.get("README.md"),UTF_8),ShareFormat.ZIP.caption(),ShareFormat.STUDIO.caption(),ShareFormat.JSON.caption()))
-            check(part.contains(SharePrompt.INTRO),"missing environment on AI export");
+        String zipGuide=new String(bare.get("README.md"),UTF_8)+new String(bare.get("开发规范.md"),UTF_8)+
+            new String(bare.get("交付说明.md"),UTF_8);
+        for(String part:List.of(blank.copyText(),ShareFormat.ZIP.caption()+zipGuide,
+                ShareFormat.STUDIO.caption()+json.getString("开发规范")+json.getString("交付说明"))){
+            check(part.contains(SharePrompt.PREVIEW)&&part.indexOf(SharePrompt.ENVIRONMENT)==part.lastIndexOf(SharePrompt.ENVIRONMENT)
+                &&!part.contains("terminal_pipe")&&!part.contains("Hello World")&&part.contains(SharePrompt.MISSING)
+                &&part.contains(SharePrompt.REPLY)&&part.getBytes(UTF_8).length<4096,"compact read-only environment");
+        }
+        check(ShareFormat.JSON.caption().equals(ShareFormat.STUDIO.caption()),"one document caption");
+        check(SharePrompt.DIRECT.contains("terminal_pipe")&&SharePrompt.DIRECT.contains("sdk_read"),"operator guide intact");
         check(prompt.equals(json.getString("prompt"))&&!json.has("project")&&!json.has("log")&&!json.has("screenshot"),"JSON opt-in");
         check(bare.keySet().equals(Set.of("创作需求.txt","开发规范.md","交付说明.md","README.md")),"no source, log or image");
         check(Arrays.equals(bare.get("创作需求.txt"),prompt.getBytes(UTF_8)),"verbatim request");
@@ -143,9 +150,14 @@ final class AiPackageChecks {
         var small=new AiPackage(prompt,tree,"",List.of());
         String base=AiPackage.revision(tree);
         var withImage=new AiPackage(prompt,tree,"",List.of(AiImage.freeze("one",pixel)));
+        String copy=small.copyText(),note="仅发送文字，未包含所选参考图。\n";
+        String photo=withImage.copyText(true);
+        check(copy.startsWith("需求\n"+prompt+"\n")&&copy.contains(tree.shareData().toString())&&copy.endsWith(small.delivery())
+            &&copy.contains("\"base\":\""+base+"\"")&&copy.indexOf(base)==copy.lastIndexOf(base),"one applicable revision");
+        check(photo.contains("随附参考图 1 张")&&!photo.contains(note)&&photo.endsWith(small.delivery()),"image delivery scope");
         var text=Assistant.textIntent(withImage.copyText());
         check(Intent.ACTION_SEND.equals(text.getAction())&&"text/plain".equals(text.getType())
-            &&text.getStringExtra(Intent.EXTRA_TEXT).startsWith(small.copyText())&&text.getStringExtra(Intent.EXTRA_TEXT).contains("未包含所选参考图")
+            &&text.getStringExtra(Intent.EXTRA_TEXT).contains(note)&&text.getStringExtra(Intent.EXTRA_TEXT).replace(note,"").equals(copy)
             &&!text.hasExtra(Intent.EXTRA_STREAM)&&text.getClipData()==null
             &&text.getComponent()==null&&text.getPackage()==null,"plain text only, no forced receiver");
         check(small.copyText().contains(base)&&small.copyText().contains("result.zip")&&

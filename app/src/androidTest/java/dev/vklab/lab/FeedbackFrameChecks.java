@@ -24,16 +24,7 @@ final class FeedbackFrameChecks {
             test.runOnMainSync(()->{a.loadDraft(triangle);a.runCurrent();});
             test.awaitUi(()->runner.hasFrame()&&a.previewRun()!=null,"rendering sample");
             Thread.sleep(1200);
-            test.runOnMainSync(()->a.deviceUi().bridge.performClick());
-            test.awaitUi(()->a.controls.focusedWindow()!=null&&!a.hasWindowFocus(),"overflow");
-            test.runOnMainSync(()->{
-                ListView list=a.controls.focusedWindow().findViewById(android.R.id.list);
-                if(list==null)list=find(a.controls.focusedWindow());
-                check(list!=null,"menu list");
-                int i=list.getCount()-1;
-                check(a.getString(R.string.feedback_title).equals(list.getItemAtPosition(i)),"feedback row");
-                list.performItemClick(list.getChildAt(i-list.getFirstVisiblePosition()),i,list.getItemIdAtPosition(i));
-            });
+            FeedbackChecks.openMenu(test,a);
             Thread.sleep(450);
             var panel=(FeedbackPanel)field(a,"feedback");
             var dialog=(AlertDialog)field(panel,"dialog");
@@ -74,12 +65,5 @@ final class FeedbackFrameChecks {
             });
         }
     }
-    private static ListView find(android.view.View v){
-        if(v instanceof ListView list)return list;
-        if(v instanceof android.view.ViewGroup group)for(int i=0;i<group.getChildCount();i++){
-            var child=find(group.getChildAt(i));
-            if(child!=null)return child;
-        }
-        return null;
-    }
+
 }

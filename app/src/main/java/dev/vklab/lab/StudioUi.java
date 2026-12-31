@@ -14,16 +14,77 @@ import android.text.style.ImageSpan;
 import java.util.*;
 
 final class StudioUi {
-    // Protect only the window carrying secrets or a private grant, before its first frame.
-    // The editor, Agent feed and render surfaces never inherit a dialog's window flags.
-    static AlertDialog privateDialog(AlertDialog.Builder builder){
+    // Keep screen capture separate from content capture and from execution authorization.
+    static AlertDialog privateDialog(AlertDialog.Builder builder){return safeDialog(builder,true);}
+    static AlertDialog safeDialog(AlertDialog.Builder builder,boolean sensitive){
         AlertDialog dialog=builder.create();
-        protectWindow(dialog);
+        protectWindow(dialog,sensitive);
         return dialog;
     }
-    static void protectWindow(android.app.Dialog dialog){
-        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+    static void protectWindow(android.app.Dialog dialog,boolean sensitive){
         dialog.getWindow().getDecorView().setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
+        capturePrivate(dialog,sensitive);
+    }
+    static void capturePrivate(android.app.Dialog dialog,boolean sensitive){
+        capturePrivate(dialog.getWindow(),sensitive);
+    }
+    // Main thread only. Never unprotect the last submitted buffer containing a secret.
+    // A renewed reveal (including one in this same frame) cancels a pending release.
+    private static final Map<Window,Object> pendingRelease=new WeakHashMap<>();
+    static void capturePrivate(Window window,boolean sensitive){
+        int flag=WindowManager.LayoutParams.FLAG_SECURE;
+        if(sensitive){
+            pendingRelease.remove(window);
+            if((window.getAttributes().flags&flag)==0){
+                window.addFlags(flag);
+                View root=window.getDecorView();
+                // The compositor can apply a relayout one frame after the flag
+                // changes. Keep the previous (safe) buffer until the next vsync.
+                if(root.isAttachedToWindow()){
+                    root.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener(){
+                        public boolean onPreDraw(){
+                            root.getViewTreeObserver().removeOnPreDrawListener(this);
+                            root.postInvalidateOnAnimation();
+                            return false;
+                        }
+                    });
+                }
+            }
+            return;
+        }
+        if((window.getAttributes().flags&flag)==0||pendingRelease.containsKey(window))return;
+        View root=window.getDecorView();
+        if(!root.isAttachedToWindow()){window.clearFlags(flag);return;}
+        Object ticket=new Object();
+        pendingRelease.put(window,ticket);
+        Runnable clear=()->{
+            if(pendingRelease.remove(window,ticket))window.clearFlags(flag);
+        };
+        // Submission is not presentation. An XR compositor may still be showing
+        // the previous buffer at commit time. Keep the shield through a second
+        // safe draw and release on a subsequent display tick.
+        afterDraw(root,()->{
+            if(pendingRelease.get(window)==ticket)afterDraw(root,clear);
+        });
+    }
+    private static void afterDraw(View root,Runnable next){
+        if(root.isHardwareAccelerated()){
+            root.getViewTreeObserver().registerFrameCommitCallback(()->root.postOnAnimation(next));
+        }else root.postOnAnimation(()->root.postOnAnimation(next));
+        root.invalidate();
+    }
+    static void privateWhileEditing(android.app.Dialog dialog,EditText... fields){
+        TextWatcher watcher=new TextWatcher(){
+            public void beforeTextChanged(CharSequence text,int start,int count,int after){
+                if(after>0)capturePrivate(dialog,true);
+            }
+            public void onTextChanged(CharSequence text,int start,int before,int count){}
+            public void afterTextChanged(Editable text){
+                capturePrivate(dialog,Arrays.stream(fields).anyMatch(field->field.length()!=0));
+            }
+        };
+        for(EditText field:fields)field.addTextChangedListener(watcher);
+        capturePrivate(dialog,Arrays.stream(fields).anyMatch(field->field.length()!=0));
     }
     static final int BG=0xff0d111a,PANEL=0xff181f2c,INK=0xffedf3ff,MUTED=0xffa3b1c6,
         LINE=0xff2a3344,MINT=0xff70e5ca,LILAC=0xffadbdff,RED=0xffff9696;
@@ -40,7 +101,7 @@ final class StudioUi {
     final TextView result,run,stop,bridge,indicator,device,exit,expand,console,heading,activeTab,title;
     final ScrollView terminal;
     final StudioTerminal commands;
-    private PopupMenu consoleMenu;
+    private PopupWindow consoleMenu;
     private boolean preferCommands;
     final TextView runtimeFiles;
     final TextView consoleTab,stdin,code,undo,redo,collapse,idle,fullRun;
@@ -365,7 +426,7 @@ final class StudioUi {
         button.setVisibility(View.GONE);
         return button;
     }
-    // A running program and an open VR window are independent states.
+    // A paused program still owns its VR window.
     void vrState(VrState state){
         vrState=state;
         vrMetric=NO_VR_RATE;
@@ -405,7 +466,8 @@ final class StudioUi {
         updateVrEnabled();
     }
     private void updateVrEnabled(){
-        boolean enabled=(!compiling||vrState!=VrState.IDLE)&&vrState!=VrState.LEAVING;
+        boolean enabled=vrState==VrState.ENTERING||vrState==VrState.ACTIVE||
+            (vrState==VrState.IDLE&&a.deviceRunning());
         for(RunButton button:List.of(vr,fullVr)){
             button.setEnabled(enabled);
             button.setAlpha(enabled?1f:.55f);
@@ -730,8 +792,8 @@ final class StudioUi {
             return;
         }
         if(!a.foreground()||a.gitVisible()||consoleMenu!=null)return;
-        if(consolePage)consoleChoices();
-        else selectConsole(preferCommands&&!a.operator.active());
+        if(!consolePage)selectConsole(preferCommands&&!a.operator.active());
+        consoleChoices();
     }
     private void selectConsole(boolean commandMode){
         if(commandMode&&a.operator.active()){a.hint(a.getString(R.string.ui_workspace_changed_or_busy));return;}
@@ -745,21 +807,13 @@ final class StudioUi {
         if(a.controls.clicking()){a.openConsole();return;}
         if(!a.foreground()||a.gitVisible()||consoleMenu!=null)return;
         a.hideKeyboard();
-        var menu=consoleMenu=new PopupMenu(a,consoleTab);
-        var choices=menu.getMenu();
-        choices.add(1,1,0,R.string.cli_output);
-        choices.add(1,2,1,R.string.cli_title);
-        choices.setGroupCheckable(1,true,true);
-        choices.findItem((consolePage?commandsVisible():preferCommands)?2:1).setChecked(true);
-        menu.setOnMenuItemClickListener(item->{
-            if(consoleMenu!=menu||!a.foreground()||a.gitVisible()||a.controls.clicking())return true;
-            boolean commands=item.getItemId()==2;
+        var menu=new AiMenus(a,this).console(consoleTab,consolePage?commandsVisible():preferCommands,commands->{
+            if(!a.foreground()||a.gitVisible()||a.controls.clicking())return;
             selectConsole(commands);
             if(consolePage&&commandsVisible()==commands)preferCommands=commands;
-            return true;
         });
-        menu.setOnDismissListener(m->{if(consoleMenu==m)consoleMenu=null;});
-        menu.show();
+        consoleMenu=menu;
+        menu.setOnDismissListener(()->{if(consoleMenu==menu)consoleMenu=null;});
     }
     void endConsoleSession(){
         if(consoleMenu!=null){consoleMenu.dismiss();consoleMenu=null;}
@@ -867,12 +921,10 @@ final class StudioUi {
         fullRun.setEnabled(true);fullRun.setText(a.getString(R.string.ui_pause));
         run.setText(a.getString(R.string.ui_pause));run.setEnabled(true);
         run.setTextSize(13.5f);
-        root.setKeepScreenOn(window.keepScreenOn());
         outline(MINT);
         stop.setEnabled(true);stop.setAlpha(1);
     }
     void paused(boolean waiting){
-        root.setKeepScreenOn(false);
         run.setText(a.getString(R.string.ui_resume));fullRun.setText(a.getString(R.string.ui_resume));
         outline(0);
         run.setStateDescription(waiting?a.getString(R.string.ui_pausing):a.getString(R.string.ui_paused));
@@ -885,7 +937,6 @@ final class StudioUi {
         fullRun.setEnabled(!on);
         run.setText(on?a.getString(R.string.ui_building):a.getString(R.string.ui_run));
         run.setTextSize(on?12:13.5f);run.setEnabled(!on);
-        root.setKeepScreenOn(false);
         outline(on?LILAC:0);
         stop.setEnabled(on);stop.setAlpha(on?1f:.45f);
         fullStop.setVisibility(full&&on?View.VISIBLE:View.GONE);

@@ -19,7 +19,7 @@ import kotlinx.serialization.json.*
 /** Protocol probe for a test invitation. A built-in task must never claim the external peer slot. */
 object McpProbe {
     @JvmStatic
-    fun verify(url: String, grantInFixture: Runnable?, expected: Set<String>?): String = runBlocking(Dispatchers.IO) {
+    fun verify(url: String, checkStarted: Runnable?, expected: Set<String>?): String = runBlocking(Dispatchers.IO) {
         require(url.matches(Regex("http://127[.]0[.]0[.]1:[0-9]+/mcp/[A-Za-z0-9_-]{43}")))
         HttpClient(CIO) {
             install(SSE)
@@ -62,11 +62,13 @@ object McpProbe {
                     check(spec.getValue("properties").jsonObject - "action" == direct.properties)
                     check(direct.required == listOf("path"))
                     val state = mapOf("command" to mapOf("action" to "state"))
-                    if (grantInFixture != null) {
-                        check(client.callTool("operate", state).isError == true)
-                        check(client.callTool("state", emptyMap()).isError == true)
-                        check(client.callTool("git", mapOf("op" to "git_status")).isError == true)
-                        grantInFixture.run()
+                    if (checkStarted != null) {
+                        val pairing = client.callTool("pairing", emptyMap())
+                        check(pairing.isError != true)
+                        val status = checkNotNull(pairing.structuredContent).jsonObject
+                        check(status.getValue("state").jsonPrimitive.content == "ready")
+                        check(status.getValue("canRead").jsonPrimitive.boolean && status.getValue("canExecute").jsonPrimitive.boolean)
+                        checkStarted.run()
                     }
                     check(setOf("git_init", "git_diff", "git_add", "git_commit", "git_restore", "open_git").all { routes[it] == "git" })
                     check(client.callTool("git_restore_file", mapOf("path" to "main.cpp")).isError == true)
@@ -84,7 +86,7 @@ object McpProbe {
                     val project = query("state", emptyMap())
                     val compat = query("operate", state)
                     check(project["source"] == compat["source"] && project["name"] == compat["name"])
-                    check((if (grantInFixture == null) "source" else "name") in project)
+                    check((if (checkStarted == null) "source" else "name") in project)
                     // ToolSchema exposes fields, while inspect also preserves cross-field constraints.
                     val schemas = listOf("sdk_read", "sdk_search").associateWith { name ->
                         val schema = query("inspect", mapOf("topic" to "schema", "action" to name))

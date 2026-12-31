@@ -28,17 +28,20 @@ final class ApiReply {
         switch(vendor){
             case CLAUDE -> {
                 cache=u.optLong("cache_read_input_tokens",cache);
-                if(u.has("input_tokens"))input=u.optLong("input_tokens")+cache+u.optLong("cache_creation_input_tokens");
-                output=u.optLong("output_tokens",output);
+                long tokens=u.optLong("input_tokens",-1);
+                if(tokens>=0)input=tokens+cache+u.optLong("cache_creation_input_tokens");
+                // message_start may contain only an initial count. Only the final delta is billable evidence.
+                if(finished)output=u.optLong("output_tokens",-1);
             }
             case GEMINI -> {
                 input=u.optLong("promptTokenCount",input);cache=u.optLong("cachedContentTokenCount",cache);
-                if(u.has("candidatesTokenCount"))output=u.optLong("candidatesTokenCount")+u.optLong("thoughtsTokenCount");
+                long candidates=u.optLong("candidatesTokenCount",-1);
+                if(candidates>=0)output=candidates+u.optLong("thoughtsTokenCount");
             }
-            case OPENAI,DEEPSEEK -> {
+            case OPENAI,DEEPSEEK,GLM -> {
                 input=u.optLong("prompt_tokens",input);
                 var details=u.optJSONObject("prompt_tokens_details");
-                if(vendor==ApiVendor.OPENAI){
+                if(vendor!=ApiVendor.DEEPSEEK){
                     if(details!=null)cache=details.optLong("cached_tokens",cache);
                 }else cache=u.optLong("prompt_cache_hit_tokens",cache);
                 output=u.optLong("completion_tokens",output);
@@ -48,7 +51,7 @@ final class ApiReply {
     // Transport framing and usage only. Koog owns all content and call assembly.
     private void event(String value,java.util.function.Consumer<String> sink)throws Exception{
         require(!ended);
-        if((vendor==ApiVendor.OPENAI||vendor==ApiVendor.DEEPSEEK)&&value.equals("[DONE]")){
+        if((vendor==ApiVendor.OPENAI||vendor==ApiVendor.DEEPSEEK||vendor==ApiVendor.GLM)&&value.equals("[DONE]")){
             ended=true;
             sink.accept(value);
             return;
@@ -57,6 +60,11 @@ final class ApiReply {
         if(row.has("error")){
             var error=row.optJSONObject("error");
             boolean quota=error!=null&&(error.optInt("code")==429||"rate_limit_error".equals(error.optString("type")));
+            if(vendor==ApiVendor.GLM){
+                var detail=ApiProvider.glmLimit(error);
+                if(detail!=null)throw detail;
+                if(error!=null&&error.optInt("code")==1310)quota=true;
+            }
             throw new Failure(vendor.title+(quota?" 额度或频率受限":" 服务中断，未执行"),quota?Reason.QUOTA:Reason.INTERRUPTED);
         }
         switch(vendor){

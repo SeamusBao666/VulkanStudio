@@ -64,6 +64,43 @@ final class RunFiles extends Binder {
         var list=base(c,p).resolve("input").toFile().list();
         return list!=null&&list.length>0;
     }
+    // Only reuse a decision if the full, bounded input tree was read successfully.
+    // A large tree or an unreadable/unstable entry always requires a fresh user decision.
+    static String inputIdentity(Context c,Scope p){
+        Path root=base(c,p).resolve("input");
+        try{
+            safe(root);
+            var digest=java.security.MessageDigest.getInstance("SHA-256");
+            var entries=new TreeMap<String,String>();
+            int left=1024*1024;
+            try(var walk=Files.walk(root,MAX_DEPTH+1)){
+                var paths=walk.iterator();
+                while(paths.hasNext()){
+                    Path path=paths.next();
+                    if(path.equals(root))continue;
+                    if(entries.size()>=64||root.relativize(path).getNameCount()>MAX_DEPTH)return null;
+                    safe(path);
+                    String name=root.relativize(path).toString();
+                    if(Files.isDirectory(path,NOFOLLOW_LINKS)){entries.put(name,"dir");continue;}
+                    if(!Files.isRegularFile(path,NOFOLLOW_LINKS)||Files.size(path)>left)return null;
+                    try(var in=Files.newInputStream(path,NOFOLLOW_LINKS)){
+                        byte[] bytes=in.readNBytes(left+1);
+                        if(bytes.length>left)return null;
+                        left-=bytes.length;
+                        entries.put(name,HexFormat.of().formatHex(digest.digest(bytes)));
+                    }
+                }
+            }
+            if(entries.isEmpty())return null;
+            for(var item:entries.entrySet()){
+                digest.update(item.getKey().getBytes(UTF_8));
+                digest.update((byte)0);
+                digest.update(item.getValue().getBytes(UTF_8));
+                digest.update((byte)0);
+            }
+            return HexFormat.of().formatHex(digest.digest());
+        }catch(Exception unavailable){return null;}
+    }
     RunFiles(Context c,Scope p,boolean authorized){this(c,p,authorized,null);}
     RunFiles(Context c,Scope p,boolean authorized,RunPicker.Launcher launcher){
         this.authorized=authorized;

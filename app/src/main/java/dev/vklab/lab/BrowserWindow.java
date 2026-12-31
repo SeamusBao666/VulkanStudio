@@ -45,14 +45,17 @@ final class BrowserWindow implements AutoCloseable {
         "frame-src 'none'; worker-src 'none'; form-action 'self'; media-src 'none'; connect-src 'self'";
     private static final String CLEAN="""
         (() => {
-          if(!document.body || document.querySelector('input[type=password],input[type=file],input[autocomplete*="cc-"],input[autocomplete="one-time-code"],input[autocomplete*="password"],object,embed'))return false;
+          if(!document.body)return false;
+          if(document.querySelector('input[type=password],input[autocomplete*="cc-" i],input[autocomplete~="one-time-code" i],input[autocomplete*="password" i],input[name="otp" i],input[name="api_key" i],input[name="apikey" i],input[name="access_token" i]')||
+             /(登录|登入|支付|验证码|付款|身份验证|sign in|log in|verify your|enter password|checkout)/i.test(document.title))return 'private';
+          if(document.querySelector('input[type=file],object,embed'))return false;
           // Hidden bookkeeping frames cannot receive a pointer. Keep rejecting offscreen,
           // transparent, focused and otherwise interactive frames before capture and input.
           for (const frame of document.querySelectorAll('iframe')) {
             if(document.activeElement===frame || getComputedStyle(frame).display!=='none' ||
                frame.getClientRects().length!==0)return false;
           }
-          return !/(登录|登入|支付|验证码|付款|身份验证|sign in|log in|verify your|enter password|checkout)/i.test(document.title);
+          return true;
         })()
         """;
     // Native lazy loading may start after onPageFinished. Ignore offscreen images and
@@ -180,6 +183,7 @@ final class BrowserWindow implements AutoCloseable {
         boolean desktop();
         WebView borrow(boolean continuing)throws IOException;
         void returned(boolean failed);
+        void privateContent();
         void discard();
     }
     private final Page page;
@@ -417,8 +421,19 @@ final class BrowserWindow implements AutoCloseable {
         ui(()->{if(action)current();else attached();web.evaluateJavascript(expression,reply::complete);return null;});
         return reply.get(3,TimeUnit.SECONDS);
     }
+    private boolean publicFrame(String result,int revision){
+        if(closed||failed||navigation!=revision||loading||web==null||!allowed.getAsBoolean())return false;
+        String url=web.getUrl();
+        if("\"private\"".equals(result)||PersonalWindow.privateUrl(url)){
+            if(page!=null)page.privateContent();
+            return false;
+        }
+        return "true".equals(result)&&accepts(url);
+    }
     private void safe()throws Exception{
-        if(!"true".equals(script(CLEAN)))throw new Refusal(R.string.device_protected);
+        int revision=navigation;
+        String result=script(CLEAN);
+        if(!ui(()->publicFrame(result,revision)))throw new Refusal(R.string.device_protected);
     }
     // ImageReader can report an unchanged compositing buffer before the document is painted.
     static boolean uniform(Bitmap image){
@@ -505,7 +520,16 @@ final class BrowserWindow implements AutoCloseable {
         attached();if(navigation!=seenNavigation||seenTouch!=touchRevision||touching)throw new Changed();
     }
     boolean preview(java.util.function.Consumer<Bitmap> done){
-        return !closed&&!failed&&allowed.getAsBoolean()&&screen.preview(done);
+        // The local viewer also samples between Agent captures. Never paint unchecked
+        // pixels from a transient credential page or a previous navigation.
+        if(closed||failed||!allowed.getAsBoolean())return false;
+        int revision=navigation;
+        return screen.preview(image->handler.post(()->{
+            if(image==null||closed||failed||navigation!=revision||loading||web==null||!allowed.getAsBoolean()){
+                done.accept(null);return;
+            }
+            web.evaluateJavascript(CLEAN,result->done.accept(publicFrame(result,revision)?image:null));
+        }));
     }
     // UI thread only. Local touch goes straight to this WebView on its own
     // presentation, never to Android's input service or to another display.

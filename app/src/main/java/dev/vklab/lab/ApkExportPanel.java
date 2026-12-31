@@ -136,8 +136,8 @@ final class ApkExportPanel {
         var note=new TextView(host);
         note.setText(host.getString(R.string.apk_note,host.getString(R.string.build_save_notice)));
         box.addView(note);
-        var dialog=StudioUi.privateDialog(new AlertDialog.Builder(host).setTitle(R.string.apk_export).setView(scroll)
-                .setNegativeButton(android.R.string.cancel,null).setPositiveButton(R.string.apk_sign,null));
+        var dialog=StudioUi.safeDialog(new AlertDialog.Builder(host).setTitle(R.string.apk_export).setView(scroll)
+                .setNegativeButton(android.R.string.cancel,null).setPositiveButton(R.string.apk_sign,null),false);
         signing=dialog;
         dialog.setOnDismissListener(d->{if(signing==dialog)signing=null;});
         dialog.show();
@@ -149,7 +149,13 @@ final class ApkExportPanel {
                 var abis=new ArrayList<String>();
                 targets.forEach((abi,choice)->{if(choice.isChecked())abis.add(abi);});
                 boolean create=key.getSelectedItemPosition()==0;
-                var options=new ApkExport.Options(value(id),value(title),value(version),Integer.parseInt(value(number)),
+                String applicationId=value(id);
+                if(!ApkExport.Options.validId(applicationId)){
+                    id.requestFocus();
+                    id.setError(host.getString(R.string.apk_invalid_id));
+                    return;
+                }
+                var options=new ApkExport.Options(applicationId,value(title),value(version),Integer.parseInt(value(number)),
                         icon.getSelectedItemPosition()==0?null:(String)icon.getSelectedItem(),
                         create?value(name):(String)key.getSelectedItem(),abis);
                 if(create&&ApkExport.keys().containsAlias(ApkExport.PREFIX+options.key())){
@@ -259,9 +265,10 @@ final class ApkExportPanel {
                     text.setTextDirection(View.TEXT_DIRECTION_LTR);
                     text.setText(note.isEmpty()?xml:note+"\n\n"+xml);
                     scroll.addView(text);
-                    progress=new AlertDialog.Builder(host).setTitle("AndroidManifest.xml").setView(scroll)
+                    progress=StudioUi.safeDialog(new AlertDialog.Builder(host).setTitle("AndroidManifest.xml").setView(scroll)
                             .setPositiveButton(android.R.string.ok,(d,i)->ready())
-                            .setOnCancelListener(d->ready()).show();
+                            .setOnCancelListener(d->ready()),xml.contains("<meta-data"));
+                    progress.show();
                 });
             }catch(Exception e){host.runOnUiThread(()->retry(e));}
         },"Studio-APK-preview").start();

@@ -28,14 +28,14 @@ final class CodexPlanUiChecks {
     private static final String MARKER="private-fixture-"+UUID.randomUUID();
     private final StudioAiChecks test;
     private final StudioActivity a;
-    private final CodexPanel panel;
-    private final ApiChecks ui;
+    final CodexPanel panel;
+    final ApiChecks ui;
     private final Project source=new Project("PlanUi"+Long.toHexString(android.os.SystemClock.elapsedRealtimeNanos()),
         "cpp",Map.of(Project.ENTRY,SOURCE));
     private record Reply(String mime,String body,boolean hold){}
     private final Queue<Reply> replies=new ConcurrentLinkedQueue<>();
-    private final List<ProviderContract.Mock> posts=new CopyOnWriteArrayList<>();
-    private final AtomicInteger catalogs=new AtomicInteger(),unexpected=new AtomicInteger();
+    final List<ProviderContract.Mock> posts=new CopyOnWriteArrayList<>();
+    final AtomicInteger catalogs=new AtomicInteger(),unexpected=new AtomicInteger();
     private volatile boolean textOnly;
 
     private CodexPlanUiChecks(StudioAiChecks test,StudioActivity a)throws Exception{
@@ -57,7 +57,7 @@ final class CodexPlanUiChecks {
             if(new File(a.getNoBackupFilesDir(),"chatgpt.session"+suffix).exists())return false;
         return true;
     }
-    static void run(StudioAiChecks test,StudioActivity a,boolean picker)throws Exception{
+    static void run(StudioAiChecks test,StudioActivity a,boolean picker,boolean background)throws Exception{
         var auth=new ChatGptAuth(a);
         check(BuildConfig.CODEX_ISOLATED&&DriverChecks.preview(a)&&"dev.vklab.lab.drivers.lab30".equals(a.getPackageName())
             &&"x86_64".equals(Build.SUPPORTED_ABIS[0])&&"x86_64".equals(System.getProperty("os.arch"))
@@ -86,9 +86,13 @@ final class CodexPlanUiChecks {
                 check(auth.temporary()&&auth.planGranted()&&emptyStore(a),"synthetic plan not memory-only");
             }
             history.enabled(false);
-            if(picker){
+            if(picker||background){
                 var old=fixture.panel.engine();
-                try{fixture.select();fixture.picker();}finally{fixture.restore(old);}
+                try{
+                    fixture.select();
+                    if(background)PlanBackgroundChecks.run(test,a,fixture);
+                    else fixture.picker();
+                }finally{fixture.restore(old);}
             }else fixture.exercise();
         }finally{
             try{
@@ -140,7 +144,7 @@ final class CodexPlanUiChecks {
         });
         check(new URL(CATALOG).openConnection() instanceof ProviderContract.Mock,"offline transport unavailable");
     }
-    private void option(String label)throws Exception{
+    void option(String label)throws Exception{
         main(()->{
             var window=(PopupWindow)field(field(panel,"menus"),"popup");
             var rows=(ViewGroup)((ViewGroup)window.getContentView()).getChildAt(0);
@@ -176,15 +180,17 @@ final class CodexPlanUiChecks {
                 var picker=(TextView)field(panel,"modelPicker");
                 var head=(View)field(panel,"head");
                 var layout=picker.getLayout();
-                var label=a.getString(R.string.plan_in_use);
-                check(picker.getText().toString().startsWith(label)&&picker.getContentDescription().toString()
-                    .contains(a.getString(R.string.plan_active_usage)),"missing active plan");
-                check(layout!=null&&layout.getLineCount()==2&&layout.getEllipsisCount(0)==0
-                    &&picker.getHeight()==head.getHeight()&&layout.getHeight()<=picker.getHeight(),"clipped plan label");
+                var model=a.getString(R.string.ai_model,a.getString(R.string.ai_model_auto));
+                check(model.contentEquals(picker.getText())&&model.contentEquals(picker.getContentDescription())
+                    &&model.contentEquals(picker.getTooltipText()),"unexpected model label");
+                check(layout!=null&&layout.getLineCount()==1&&layout.getEllipsisCount(0)==0
+                    &&picker.getHeight()==head.getHeight()&&layout.getHeight()<=picker.getHeight(),"clipped model");
                 test.checkpoint("Plan picker "+picker.getWidth()+"x"+picker.getHeight()+" screenDp="+
                     a.getResources().getConfiguration().screenWidthDp+" lines="+layout.getLineCount());
                 var usage=((AlertDialog)field(panel,"popup")).getButton(AlertDialog.BUTTON_POSITIVE);
-                check(usage.isShown()&&a.getString(R.string.ui_usage_link).contentEquals(usage.getText())&&
+                test.checkpoint("usage link "+usage.getWidth()+"x"+usage.getHeight()+" lines="+usage.getLineCount()
+                    +" ellipsis="+usage.getLayout().getEllipsisCount(0)+" textWidth="+usage.getPaint().measureText(usage.getLayout().getText().toString()));
+                check(usage.isShown()&&a.getString(R.string.plan_active_usage).contentEquals(usage.getText())&&
                     usage.getFilterTouchesWhenObscured()&&usage.performClick(),"missing plan usage");
                 return null;
             });
@@ -212,6 +218,15 @@ final class CodexPlanUiChecks {
         test.waitForIdleSync();
         check(catalogs.get()==2&&posts.isEmpty(),"unexpected requests during selection");
     }
+    StudioOperator.ProviderTask sendHeld(String prompt,String answer)throws Exception{
+        return send(prompt,pictureReply("held",answer));
+    }
+    StudioOperator.ProviderTask sendHeldRead(String prompt,String answer)throws Exception{
+        String scope=panel.engine()==AgentDriver.Engine.CODEX?"functions":"studio";
+        var read=response("resp_background_read",new JSONArray().put(call(false).put("namespace",scope)));
+        var done=pictureReply("background_done",answer);
+        return send(prompt,new Reply("text/event-stream",stream(read),true),new Reply(done.mime(),done.body(),false));
+    }
     private StudioOperator.ProviderTask send(Reply... script)throws Exception{
         return send(posts.isEmpty()?"发送测试消息":"读取当前 main.cpp，核对返回值。",script);
     }
@@ -225,12 +240,13 @@ final class CodexPlanUiChecks {
             var input=(EditText)field(panel,"input");
             if(prompt!=null)input.setText(prompt);
             var send=(View)field(panel,"send");
-            check(panel.engine()==AgentDriver.Engine.CODEX&&ApiVendor.selected==null&&panel.manualApproval()
+            check(ApiVendor.selected==null&&panel.manualApproval()
                 &&expected.equals(field(panel,"selection"))&&!a.operator.active()
                 &&send.isShown()&&send.isEnabled()&&"SEND".equals(send.getTag().toString()),"send state");
             check(send.performClick()&&a.operator.active(),"plan send ignored");
             var task=(StudioOperator.ProviderTask)field(field(a.operator,"current"),"modelTask");
-            check(field(task,"provider") instanceof ChatGptProvider&&field(task,"driver") instanceof CodexDriver,
+            check(field(task,"provider") instanceof ChatGptProvider&&field(task,"driver") instanceof AgentDriver driver
+                &&driver.engine()==panel.engine(),
                 "wrong provider or driver");
             return task;
         });
@@ -241,7 +257,7 @@ final class CodexPlanUiChecks {
         if(view instanceof ViewGroup rows)for(int n=0;n<rows.getChildCount();n++)result.append(text(rows.getChildAt(n)));
         return result.toString();
     }
-    private String feed()throws Exception{return main(()->text(((ChatFeed)field(panel,"feed")).view));}
+    String feed()throws Exception{return main(()->text(((ChatFeed)field(panel,"feed")).view));}
     private void finish(StudioOperator.ProviderTask task,int expected,int count,String label)throws Exception{
         test.awaitUi(()->!a.operator.active(),"plan "+label);
         test.waitForIdleSync();
@@ -483,6 +499,10 @@ final class CodexPlanUiChecks {
             return null;
         });
         test.waitForIdleSync();
+        var selected=(TextView)field(panel,"modelPicker");
+        check(a.getString(R.string.ai_model,MODEL).contentEquals(selected.getText())&&selected.getLineCount()==1
+            &&selected.getLayout().getEllipsisCount(0)==0,"selected model not visible");
+        test.checkpoint("Selected "+selected.getText()+" lines="+selected.getLineCount()+" ellipsis=0");
         retained(prompt,image);
         check(posts.size()==prior&&unexpected.get()==0,"automatic retry after model change");
         test.checkpoint("PASS synthetic NO_VISION, zero POST, draft and PNG retained through model selection");
@@ -599,10 +619,16 @@ final class CodexPlanUiChecks {
         var paused=send(new Reply("text/plain",stream(malicious),true));
         test.awaitUi(()->posts.size()>2||!a.operator.active(),"held plan on pause");
         check(posts.size()==3&&posts.get(2).entered.await(10,TimeUnit.SECONDS),"missing post before pause");
-        test.runOnMainSync(panel::onPause);
-        check(posts.get(2).gate.await(5,TimeUnit.SECONDS),"pause did not cancel plan request");
+        try{
+            PlanBackgroundChecks.shell(test,"input keyevent KEYCODE_HOME");
+            test.awaitUi(()->!a.foreground(),"Home without plan consent");
+            check(posts.get(2).gate.await(5,TimeUnit.SECONDS),"background request without consent");
+            test.awaitUi(()->paused.closed&&!a.operator.active(),"foreground-only request stopped");
+        }finally{
+            PlanBackgroundChecks.shell(test,"am start -W -n "+a.getPackageName()+"/"+StudioActivity.class.getName());
+            test.awaitUi(a::foreground,"return after cancellation");
+        }
         finish(paused,3,1,"background cancellation");
-        test.runOnMainSync(panel::onResume);
         check(paused.totals().tools()==0&&posts.size()==3,"late tool or automatic retry after pause");
         reject("text/html","<!doctype html><html>"+MARKER+"</html>","CX-BODY-102");
         reject("application/json",malicious.toString(),"CX-BODY-103");
@@ -618,8 +644,26 @@ final class CodexPlanUiChecks {
         var done=response("resp_done",new JSONArray().put(obj("type","message","role","assistant","id","msg_1",
             "phase","final_answer","status","completed","content",new JSONArray().put(obj("type","output_text","text",DONE)))));
         int prior=posts.size(),catalog=catalogs.get();
-        var task=send(new Reply("text/plain; charset=utf-8",stream(read),false),new Reply(null,stream(done),false));
+        PlanBackgroundChecks.setting(test,a,panel,false,true);
+        var task=send(new Reply("text/plain; charset=utf-8",stream(read),true),new Reply(null,stream(done),false));
+        test.awaitUi(()->posts.size()>prior,"held read request");
+        var held=posts.get(prior);
+        check(held.entered.await(10,TimeUnit.SECONDS),"read request not in flight");
+        var transfer=(AiRequestService.AgentTransfer)field(task,"transfer");
+        test.awaitUi(()->transfer!=null&&transfer.owner!=null,"plan foreground service");
+        try{
+            PlanBackgroundChecks.shell(test,"input keyevent KEYCODE_HOME");
+            test.awaitUi(()->!a.foreground(),"tool boundary Home");
+            held.gate.countDown();
+            test.awaitUi(()->task.closed&&!a.operator.active(),"background read and continuation");
+            check(!a.foreground()&&posts.size()==prior+2&&task.totals().tools()==1,"background read missing or repeated");
+        }finally{
+            PlanBackgroundChecks.shell(test,"am start -W -n "+a.getPackageName()+"/"+StudioActivity.class.getName());
+            test.awaitUi(a::foreground,"return after read");
+        }
         finish(task,prior+2,2,"plain + missing MIME");
+        PlanBackgroundChecks.setting(test,a,panel,true,true);
+        test.checkpoint("one read and one continuation completed before return from Home");
         var usage=task.totals();
         check(catalogs.get()==catalog+1&&usage.tools()==1&&usage.reports()==2&&usage.input()==84&&usage.output()==16,
             "plan accounting");

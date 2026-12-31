@@ -1,0 +1,19 @@
+<resources>
+    <string name="update_check">Check for updates</string>
+    <string name="update_checking">Checking for updates…</string>
+    <string name="update_current">No newer version is available</string>
+    <string name="update_version">VicoFun %1$s</string>
+    <string name="update_info">GitHub · %1$s\n\n%2$s</string>
+    <string name="update_download">Download</string>
+    <string name="update_downloading">Downloading…</string>
+    <string name="update_verifying">Verifying the package and signature…</string>
+    <string name="update_staging">Preparing Android installation…</string>
+    <string name="update_install">Verified. Android will ask you to confirm. Updating closes the editor.</string>
+    <string name="update_permission">Android needs permission to install apps from this source. You can return to confirm or cancel.</string>
+    <string name="update_settings">Open settings</string>
+    <string name="update_busy">Save your project and finish active tasks or connections before updating.</string>
+    <string name="update_check_failed">Could not check for a compatible update. Check your connection or try again later.</string>
+    <string name="update_download_failed">Download or verification failed. The package was discarded.</string>
+    <string name="update_retry">Retry</string>
+    <string name="update_unpublished">No public stable release found on GitHub.</string>
+</resources>

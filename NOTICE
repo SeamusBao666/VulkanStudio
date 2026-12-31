@@ -31,6 +31,7 @@ Third-party components retain their own terms. See [licenses/](licenses), indivi
 | SnakeYAML 2.7 | Project Skill metadata parsing | [licenses/SnakeYAML.txt](licenses/SnakeYAML.txt) |
 | LibADB Android 3.1.1, SPAKE2 Android 2.2.1, Conscrypt Android 2.5.3, Bouncy Castle 1.81 | Retired wireless debugging backend, excluded from current Studio builds | [Notices, versions, licenses and relinking](licenses/local-adb/NOTICE.md) |
 | Eclipse JGit 7.8.1, JavaEWAH 1.2.3, SLF4J API 2.0.19, Apache Commons Codec 1.22.1 | Editor Git repositories and smart HTTPS transport | [licenses/JGit.txt](licenses/JGit.txt) |
+| Google Gson 2.14.0 | Direct-install update metadata | [Apache 2.0](https://github.com/google/gson/blob/gson-parent-2.14.0/LICENSE) |
 | Android Open Source Project apksig 8.13.0 | Signing and verifying standalone applications in the editor | [licenses/apksig.txt](licenses/apksig.txt) |
 | PICO Spatial SDK public release loader and headers | Spatial volume support in Spatial-enabled builds | [File checksums](native/spatial-public.json) and [verification instructions](docs/PICO-SPATIAL.md). PICO's terms apply separately. |
 | libiconv and zstd runtime | On-device process support libraries | [licenses/libiconv-COPYING.LIB.txt](licenses/libiconv-COPYING.LIB.txt), [licenses/zstd-LICENSE.txt](licenses/zstd-LICENSE.txt), with corresponding source archives under [prebuilt/sources](prebuilt/sources) |

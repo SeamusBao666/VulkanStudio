@@ -54,7 +54,7 @@ def check_branding(apk):
     resources = subprocess.check_output([tool, 'dump', 'resources', apk], encoding='utf8')
     blocks = re.split(r'(?m)^\s*resource 0x\w+ ', resources)
     strings = {block.partition('\n')[0]: block for block in blocks if block.startswith('string/')}
-    for key in ('ui_about_app', 'ui_describe_task', 'play_report_notice', 'cli_intro', 'api_keep', 'ui_about_intro'):
+    for key in ('ui_about_app', 'ui_describe_task', 'play_report_notice', 'cli_intro', 'api_saved', 'ui_about_intro'):
         for locale in ('', 'zh'):
             expected = (SLOGAN if locale else 'Vibe Coding') if key == 'ui_about_intro' else BRAND
             require(re.search(r'(?m)^\s*\(' + locale + r'\) "[^\n]*' + re.escape(expected),
@@ -136,6 +136,13 @@ def check(file, preview):
         require(not bundle.testzip() and len(names) == len(bundle.infolist()), 'Invalid bundle ZIP')
         require('BundleConfig.pb' in names, 'Expected an AAB')
         check_editor(bundle, "base/")
+        for name in names:
+            if name.endswith(".dex"):
+                dex = bundle.read(name)
+                require(not any(marker in dex for marker in (
+                    b"Ldev/vklab/lab/GithubRelease;", b"Ldev/vklab/lab/UpdateApk;",
+                    b"Ldev/vklab/lab/UpdateSource;", b"vicofun-update.json")),
+                    "Direct updater found in Play bundle")
         manifest = bundle.read('base/manifest/AndroidManifest.xml')
         # AAPT2 can inspect the base module's compiled protobuf files without converting
         # the bundle or generating a signed APK. No code or assets are extracted.

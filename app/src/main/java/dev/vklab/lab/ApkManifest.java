@@ -2,6 +2,8 @@ package dev.vklab.lab;
 
 import android.content.Context;
 import android.content.pm.PackageInfo;
+import android.content.res.Resources;
+import android.util.TypedValue;
 import org.xmlpull.v1.XmlSerializer;
 import android.os.Bundle;
 import android.util.JsonReader;
@@ -203,13 +205,27 @@ final class ApkManifest {
     private static Set<String> readArchive(Context context,File apk,PackageInfo info,XmlSerializer out)throws Exception{
         var app=info.applicationInfo;
         app.publicSourceDir=app.sourceDir=apk.getAbsolutePath();
-        var assets=context.getPackageManager().getResourcesForApplication(app).getAssets();
+        return readManifest(context,context.getPackageManager().getResourcesForApplication(app),info,out);
+    }
+    static Set<String> readManifest(Context context,Resources resources,PackageInfo info,XmlSerializer out)throws Exception{
+        // A name-only lookup searches all APKs, including system overlays. The standalone
+        // template always supplies its own drawable/icon. Use its asset cookie for the XML.
+        int icon=info.applicationInfo.icon;
+        var value=new TypedValue();
+        try{
+            resources.getValue(icon,value,false);
+            if(value.assetCookie<=0||!info.packageName.equals(resources.getResourcePackageName(icon)))
+                throw new IOException(context.getString(R.string.apk_manifest_identity));
+        }catch(Resources.NotFoundException e){
+            throw new IOException(context.getString(R.string.apk_manifest_identity),e);
+        }
         var declared=new LinkedHashSet<String>();
-        try(var xml=assets.openXmlResourceParser("AndroidManifest.xml")){
+        try(var xml=resources.getAssets().openXmlResourceParser(value.assetCookie,"AndroidManifest.xml")){
             for(int e=xml.next();e!=xml.END_DOCUMENT;e=xml.next()){
                 if(e==xml.START_TAG){
-                    if(xml.getDepth()==1&&!info.packageName.equals(xml.getAttributeValue(null,"package")))
-                        throw problem("package");
+                    if(xml.getDepth()==1&&(!"manifest".equals(xml.getName())||
+                            !info.packageName.equals(xml.getAttributeValue(null,"package"))))
+                        throw new IOException(context.getString(R.string.apk_manifest_identity));
                     if(xml.getDepth()==2&&xml.getName().startsWith("uses-permission")){
                         String name=xml.getAttributeValue(ANDROID,"name");
                         if(!xml.getName().equals("uses-permission")||name==null||!declared.add(name))

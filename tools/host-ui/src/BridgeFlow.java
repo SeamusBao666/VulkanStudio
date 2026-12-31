@@ -101,17 +101,38 @@ final class BridgeFlow {
     private void ready(boolean changed)throws Exception{
         var status=pairing();
         assertEquals("ready",status.getString("state"));
-        assertTrue(status.getBoolean("canExecute"));
+        assertTrue(status.getBoolean("canRead")&&status.getBoolean("canExecute"));
         assertEquals(changed,status.getBoolean("projectChanged"));
     }
     private JSONObject operate(JSONObject command,boolean denied)throws Exception{
         var result=call("operate",obj("command",command),denied);
         return denied?result:result.getJSONObject("structuredContent");
     }
-    // Robolectric only. Seed each test session in memory, never press an authorization button.
+    // In-process Robolectric fixture. Use the same local start prompt as the phone.
     private McpSession connect()throws Exception{
         McpSession fixture=ReflectionHelpers.getField(assistant,"session");
-        fixture.start(null,McpRoute.ADB);
+        assistant.startMcp(McpRoute.ADB);
+        var prompt=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue(prompt.isShowing());
+        assertFalse(assistant.connected());
+        assertFalse(activity.operator.remote());
+        noScopeCheckbox(prompt.getWindow().getDecorView());
+        assertFalse(prompt.getButton(AlertDialog.BUTTON_NEUTRAL).isShown());
+        prompt.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+        pump(()->!prompt.isShowing());
+        assertFalse(assistant.connected());
+        assistant.startMcp(McpRoute.ADB);
+        var start=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue(start.isShowing());
+        // Robolectric's ActivityController only focuses the activity. Give the
+        // dialog its own focus event through the same ViewRoot shadow API.
+        var decor=start.getWindow().getDecorView();
+        pump(decor::isAttachedToWindow);
+        org.robolectric.shadows.ShadowViewRootImpl root=org.robolectric.shadow.api.Shadow.extract(decor.getParent());
+        root.callWindowFocusChanged(true);
+        var allow=start.getButton(AlertDialog.BUTTON_POSITIVE);
+        pump(allow::hasWindowFocus);
+        allow.performClick();
         pump(()->assistant.adbInvitation()!=null);
         invite=URI.create(new JSONObject(assistant.adbInvitation()).getString("url"));
         assertEquals("127.0.0.1",invite.getHost());
@@ -119,25 +140,11 @@ final class BridgeFlow {
             "clientInfo",obj("name","disposable-local-test","version","1.0")),++seq));
         assertNotNull(session);assertEquals("2025-11-25",hello.getString("protocolVersion"));
         end(post("notifications/initialized",obj(),null));
-        assertEquals("awaiting_consent",status());
-        call("image",obj("path","tile.png"),true);
-        operate(obj("action","projects"),true);
-        AlertDialog pairing=ReflectionHelpers.getField(assistant,"pairing");
-        assertTrue(pairing.isShowing());
-        noScopeCheckbox(pairing.getWindow().getDecorView());
-        pairing.dismiss();
-        fixture.project=activity.current().key();
-        assertEquals("read_only",status());
-        assistant.changeExecution(false);
-        OperatorPanel panel=ReflectionHelpers.getField(activity.operator,"panel");
-        AlertDialog request=ReflectionHelpers.getField(panel,"dialog");
-        assertTrue(request.isShowing());noScopeCheckbox(request.getWindow().getDecorView());
-        request.cancel();
-        assertEquals("read_only",status());
-        operate(obj("action","projects"),true);
-        operate(obj("action","tag","sample","triangle","target","list"),true);
-        assertTrue(activity.operator.startExternal(StudioOperator.sendGrant(activity.approvalMode())));
         ready(false);
+        assertTrue(activity.operator.remote());
+        assertNull(assistant.adbInvitation());
+        AlertDialog pairing=ReflectionHelpers.getField(assistant,"pairing");
+        assertTrue(pairing==null||!pairing.isShowing());
         return fixture;
     }
     void draftRoundTrip(boolean conflict)throws Exception{
@@ -243,8 +250,9 @@ final class BridgeFlow {
             assertEquals("read_only",status());
             operate(obj("action","projects"),true);
             activity.loadDraft(new Project("Unshared","cpp",Map.of("main.cpp","// private draft")));
-            assertEquals("awaiting_consent",status());
-            assertFalse(call("inspect",obj("topic","project"),true).toString().contains("private draft"));
+            pump(()->!assistant.connected());
+            assertFalse(assistant.canRead());
+            assertFalse(activity.operator.remote());
         }finally{assistant.close();}
     }
     void exercise(byte[] reference)throws Exception{

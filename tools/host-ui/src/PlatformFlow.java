@@ -32,6 +32,9 @@ public class PlatformFlow {
     @Before public void start(){
         System.setProperty("robolectric.createActivityContexts","true");
         ProjectStorage.init(org.robolectric.RuntimeEnvironment.getApplication());
+        // Existing manual-review scenarios model an explicit local preference.
+        org.robolectric.RuntimeEnvironment.getApplication().getSharedPreferences("agent_driver",0)
+            .edit().putString("approval",Approval.MANUAL.name()).apply();
         activity=Robolectric.buildActivity(StudioActivity.class).setup();
         a=activity.get();a.loadDraft(new Project("FunctionTrial","cpp",Map.of("main.cpp",BEFORE)));
         controller=Robolectric.buildService(StudioFunctions.class).create();service=controller.get();

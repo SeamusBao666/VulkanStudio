@@ -195,6 +195,27 @@ public class ComposerFlow {
         assertTrue(a.editHistory(false,null));
         assertFalse(a.current().files.containsKey("private/secret.md"));
     }
+    @Test public void approvalDefaultAndExplicitChoice(){
+        var prefs=a.getSharedPreferences("agent_driver",0);
+        var studio=(StudioUi)field(a,"ui");
+        var assistant=(Assistant)field(a,"assistant");
+        prefs.edit().remove("approval").apply();
+        assertEquals(Approval.AUTO,new CodexPanel(a,studio,assistant).approvalMode());
+        assertFalse(prefs.contains("approval"));
+        assertEquals(Approval.MANUAL,a.approvalMode());
+        mode(Approval.MANUAL);
+        assertEquals("MANUAL",prefs.getString("approval",""));
+        assertEquals(Approval.MANUAL,new CodexPanel(a,studio,assistant).approvalMode());
+        mode(Approval.AUTO);
+        assertEquals("AUTO",prefs.getString("approval",""));
+        var reopened=new CodexPanel(a,studio,assistant);
+        assertEquals(Approval.AUTO,reopened.approvalMode());
+        assertNull(field(reopened,"automaticScope"));
+        assertFalse(a.operator.active());assertTrue(requests.isEmpty());
+        prefs.edit().putString("approval","FUTURE").apply();
+        assertEquals(Approval.MANUAL,new CodexPanel(a,studio,assistant).approvalMode());
+        assertEquals("FUTURE",prefs.getString("approval",""));
+    }
     @Test public void engineUpgradePreservesExplicitSelections(){
         var prefs=a.getSharedPreferences("agent_driver",0);
         assertFalse(prefs.contains("engine"));
@@ -273,6 +294,9 @@ public class ComposerFlow {
         // Fresh Android sandbox. No model account, OAuth, billed request or device keystore.
         System.setProperty("robolectric.createActivityContexts","true");
         ProjectStorage.init(org.robolectric.RuntimeEnvironment.getApplication());
+        // Existing manual-review scenarios model an explicit local preference.
+        org.robolectric.RuntimeEnvironment.getApplication().getSharedPreferences("agent_driver",0)
+            .edit().putString("approval",Approval.MANUAL.name()).apply();
         ctrl=Robolectric.buildActivity(StudioActivity.class).setup();
         a=ctrl.get();
         boolean web=Boolean.getBoolean("studio.webPreview"),agent=Boolean.getBoolean("studio.preview");
@@ -301,6 +325,12 @@ public class ComposerFlow {
         try{
             if(a!=null){a.operator.interrupt("test finished");ctrl.pause().stop().destroy();}
         }finally{
+            // An assertion during Home may leave an interruption receipt in the
+            // process-wide Chat service. Do not let it block the next fixture.
+            if(chat&&panel!=null){
+                AiRequestService.cancel();
+                AiRequestService.take(field(panel,"history"));
+            }
             if(offlineVendor!=null){offlineVendor.configure(null);ApiVendor.selected=null;}
         }
         if(fixtureFailure!=null)throw fixtureFailure;
@@ -1331,20 +1361,29 @@ public class ComposerFlow {
     private Intent submitChat(String prompt,JSONObject answer,boolean code)throws Exception{
         script.add(answer);
         ((CheckBox)field(panel,"code")).setChecked(code);
-        enter(prompt);click("send");
+        enter(prompt);
+        // Check before idling the looper. A foreground fixture can already finish during idle().
+        View send=field(panel,"send");
+        assertTrue(send.isEnabled()&&send.performClick());
         assertTrue(AiRequestService.busy());
+        idle();
         Intent start=shadowOf(a.getApplication()).getNextStartedService();
+        if(ApiVendor.selected==null){
+            // The synthetic plan has no separate background grant.
+            assertFalse(panel.planBackground());
+            assertNull(start);assertFalse(AiRequestService.backgroundReady());
+            return null;
+        }
         assertNotNull(start);assertEquals(AiRequestService.class.getName(),start.getComponent().getClassName());
         assertEquals(Set.of("turn"),start.getExtras().keySet());
         return start;
     }
     private void chatTurn(String prompt,JSONObject answer,boolean code)throws Exception{
-        Intent start=submitChat(prompt,answer,code);
-        var service=Robolectric.buildService(AiRequestService.class).create();
-        service.get().onStartCommand(start,0,1);
+        int before=chatRequests.size();
+        assertNull(submitChat(prompt,answer,code));
         waitFor("preview reply",()->!AiRequestService.busy()&&field(panel,"send")==null);
+        assertEquals(before+1,chatRequests.size());
         assertFalse(a.operator.active());assertTrue(requests.isEmpty());
-        service.destroy();
     }
     private static JSONObject patch(Project base){
         return obj("action","patch","base",AiPackage.revision(base),"message","由 17 改为 42","edits",
@@ -1480,15 +1519,13 @@ public class ComposerFlow {
 
     @Test public void chatLatePatchAfterIdenticalReload()throws Exception{
         chooseChat();var base=a.current().copy();hold=new CountDownLatch(1);
-        var service=Robolectric.buildService(AiRequestService.class).create();
-        service.get().onStartCommand(submitChat("改成 42",patch(base),true),0,1);
+        assertNull(submitChat("改成 42",patch(base),true));
         waitFor("Chat submitted",()->chatRequests.size()==1);
         a.loadDraft(base.copy());a.ai();idle();
         hold.countDown();
         waitFor("late response",()->!AiRequestService.busy()&&field(panel,"draft")!=null);
         press(R.string.ui_apply_to_editor);
         assertNull(review());assertEquals(BEFORE,a.current().source());assertFalse(a.operator.active());
-        service.destroy();
     }
     @Test public void chatCompleteSourceAndNoPartialMutations()throws Exception{
         var p=a.current().copy();
@@ -1554,7 +1591,7 @@ public class ComposerFlow {
 
     // Only the native process is a fixture. The task, output directory, finish callback,
     // consent, Koog calls, tool metadata and in-app image card use production paths.
-    private Object completedOutput(boolean manual,boolean input,int code)throws Exception{
+    private Object runningTask(boolean manual,boolean input)throws Exception{
         DeviceRunner runner=field(a,"deviceRunner");
         var create=Class.forName(DeviceRunner.class.getName()+"$Task").getDeclaredConstructor(
             DeviceRunner.class,Project.class,String.class,boolean.class,boolean.class,boolean.class,Consumer.class);
@@ -1563,6 +1600,83 @@ public class ComposerFlow {
             (Consumer<JSONObject>)report->ReflectionHelpers.setField(a,"recent",report));
         ReflectionHelpers.setField(runner,"current",task);
         ReflectionHelpers.setField(task,"started",true);
+        return task;
+    }
+    @Test public void runtimePauseAndResumeBeforeAcknowledgement()throws Exception{
+        DeviceRunner runner=field(a,"deviceRunner");
+        var actions=new StudioActions(a,field(a,"ui"),runner,true);
+        var task=runningTask(false,false);
+        var sent=new ArrayList<Integer>();
+        var service=new android.os.Messenger(new android.os.Handler(Looper.getMainLooper(),m->sent.add(m.what)));
+        ReflectionHelpers.setField(task,"runner",service);
+        android.os.Messenger inbox=field(task,"inbox");
+        var pause=obj("action","pause");
+        var resume=obj("action","resume");
+        try{
+            String id=a.executionStatus().getString("id");
+            assertTrue(actions.execute(pause).getBoolean("pending"));
+            assertTrue(actions.execute(pause).getBoolean("pending"));
+            assertTrue(a.executionStatus().getBoolean("pauseRequested"));
+            assertEquals("running",a.executionStatus().getString("phase"));
+            assertFalse(actions.execute(resume).getBoolean("pending"));
+            inbox.send(android.os.Message.obtain(null,NativeRunService.PAUSED));idle();
+            assertFalse(runner.paused());
+            assertEquals(List.of(NativeRunService.PAUSE,NativeRunService.RESUME),sent);
+
+            actions.execute(pause);
+            inbox.send(android.os.Message.obtain(null,NativeRunService.PAUSED));idle();
+            assertEquals("paused",a.executionStatus().getString("phase"));
+            assertFalse(actions.execute(pause).getBoolean("pending"));
+            assertTrue(actions.execute(resume).getBoolean("pending"));
+            assertTrue(actions.execute(resume).getBoolean("pending"));
+            assertFalse(a.executionStatus().getBoolean("pauseRequested"));
+            inbox.send(android.os.Message.obtain(null,NativeRunService.RESUMED));idle();
+            assertFalse(actions.execute(resume).getBoolean("pending"));
+            assertEquals("running",a.executionStatus().getString("phase"));
+            assertEquals(id,a.executionStatus().getString("id"));
+            assertEquals(List.of(NativeRunService.PAUSE,NativeRunService.RESUME,
+                NativeRunService.PAUSE,NativeRunService.RESUME),sent);
+            actions.execute(obj("action","stop"));
+            actions.execute(obj("action","stop"));
+            assertEquals("stopped",a.executionStatus().getString("status"));
+            assertEquals(id,a.executionStatus().getString("id"));
+            assertThrows(IOException.class,()->actions.execute(resume));
+        }finally{runner.stop();}
+    }
+    @Test public void runtimeFrameFromLatestSample()throws Exception{runtimeFrame(false);}
+    @Test public void runtimeFrameAfterReplacement()throws Exception{runtimeFrame(true);}
+    private void runtimeFrame(boolean replace)throws Exception{
+        mode(Approval.AUTO);
+        hold=new CountDownLatch(1);
+        enter("检查刚刚的试跑画面和运行状态");click("send");
+        waitFor("first request",()->requests.size()==1);
+        DeviceRunner runner=field(a,"deviceRunner");
+        Object session=field(a.operator,"current"),first=runningTask(false,false);
+        runner.stop();
+        String sampled=runner.latestRunId();
+        ReflectionHelpers.setField(session,"ownRun",first);
+        ReflectionHelpers.setField(session,"initialFrame",color("sample",Color.GREEN).bitmap(64));
+        ReflectionHelpers.setField(session,"initialFrameId",sampled);
+        if(replace){
+            runner.reset();
+            runningTask(true,false);
+            runner.stop();
+            assertNotEquals(sampled,runner.latestRunId());
+        }
+        String expected=a.executionStatus().getString("id");
+        script.add(turn("frame","frame-check",obj()));
+        script.add(turn("execution_status","after-frame",obj()));
+        script.add(done());
+        hold.countDown();
+        waitFor("frame and status",()->!a.operator.active());
+        assertEquals(3,requests.size());
+        assertEquals(replace?0:1,attachments(1).size());
+        if(replace)assertTrue(toolResult(1,"frame-check").getBoolean("isError"));
+        else assertEquals(expected,toolResult(1,"frame-check").getString("run"));
+        assertEquals(expected,toolResult(2,"after-frame").getString("id"));
+    }
+    private Object completedOutput(boolean manual,boolean input,int code)throws Exception{
+        Object task=runningTask(manual,input);
         var files=(RunFiles)field(task,"files");
         // An isolated process cannot make links through the file broker.
         java.nio.file.Path path=java.nio.file.Files.createDirectories(files.run.resolve("output").resolve("gallery"));
@@ -1762,12 +1876,28 @@ public class ComposerFlow {
             total+=2;assertEquals(total,requests.size());
         }
     }
+    @Test public void runtimeElapsedOnExplicitStop()throws Exception{
+        hold=new CountDownLatch(1);
+        script.add(done());
+        enter("等我确认");click("send");waitFor("posted",()->requests.size()==1);
+        // Offset just this synthetic session. The actual Stop handler must report total elapsed time.
+        Object session=field(a.operator,"current");
+        ReflectionHelpers.setField(session,"startTime",android.os.SystemClock.elapsedRealtime()-125_000L);
+        assertEquals("STOP",String.valueOf(((View)field(panel,"send")).getTag()));
+        click("send");hold.countDown();
+        assertFalse(a.operator.active());
+        assertTrue(text(((ChatFeed)field(panel,"feed")).view,"总用时 2 分 05 秒"));
+        assertEquals(1,requests.size());
+    }
     @Test public void scopeAccountRevokedBeforeReply()throws Exception{
         mode(Approval.AUTO);hold=new CountDownLatch(1);
         script.add(turn("remove","retired",obj("path","extra.cpp")));
         enter("等待账号变化");click("send");waitFor("sent",()->requests.size()==1);
+        Object session=field(a.operator,"current");
+        ReflectionHelpers.setField(session,"startTime",android.os.SystemClock.elapsedRealtime()-3_723_000L);
         accountActive=false;hold.countDown();
         waitFor("session closed",()->!a.operator.active());
+        assertTrue(text(((ChatFeed)field(panel,"feed")).view,"总用时 1 小时 02 分 "));
         assertTrue(a.current().files.containsKey("extra.cpp"));assertEquals(1,requests.size());
     }
     @Test public void scopeSupplementAndHomeReturn()throws Exception{
@@ -1777,8 +1907,17 @@ public class ComposerFlow {
         geminiPart(obj("text","已核对"));
         enter("原要求");click("send");waitFor("active",()->requests.size()==1);
         enter("请保留 extra.cpp，改成 42 即可");click("send");
-        ctrl.pause().stop();hold.countDown();
-        waitFor("model callback",()->script.size()==2);
+        // Finish the POST in the foreground without pumping the main looper.
+        // Home now occurs between requests. An in-flight, ungranted POST must
+        // instead be interrupted, as checked by scopePlanAgentRequiresForeground.
+        StudioOperator.ProviderTask task=field(field(a.operator,"current"),"modelTask");
+        assertFalse(task.canTransfer());
+        assertTrue((boolean)field(task,"posting"));
+        hold.countDown();
+        long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+        while((boolean)field(task,"posting")&&System.nanoTime()<end)Thread.sleep(5);
+        assertFalse((boolean)field(task,"posting"));assertEquals(2,script.size());
+        ctrl.pause().stop();
         for(int i=0;i<30;i++)idle();
         assertTrue(a.operator.active());assertEquals(1,requests.size());
         assertEquals(BEFORE,a.current().source());
@@ -1827,14 +1966,18 @@ public class ComposerFlow {
         assertNull(ApiVendor.selected);
         if(BuildConfig.CHATGPT_PLAN){
             chooseChat();hold=new CountDownLatch(1);
-            var service=Robolectric.buildService(AiRequestService.class).create();
-            try{
-                service.get().onStartCommand(submitChat("仅预览",patch(a.current()),true),0,1);
-                waitFor("plan chat",()->chatRequests.size()==1);
-                ctrl.pause().stop();assertFalse(AiRequestService.available());hold.countDown();
-                ctrl.restart().start().resume().visible();idle();
-                assertEquals(1,chatRequests.size());
-            }finally{service.destroy();}
+            assertNull(submitChat("仅预览",patch(a.current()),true));
+            waitFor("plan chat",()->chatRequests.size()==1);
+            ctrl.pause().stop();
+            assertFalse(AiRequestService.busy());assertNull(AiRequestService.request());
+            assertFalse(AiRequestService.backgroundReady());
+            AiRequestService.Reply receipt=ReflectionHelpers.getStaticField(AiRequestService.class,"ready");
+            assertNotNull(receipt);assertNotNull(receipt.error());assertNull(receipt.project());
+            assertNull(field(panel,"draft"));
+            hold.countDown();
+            ctrl.restart().start().resume().visible();idle();
+            waitFor("interruption receipt consumed",()->!AiRequestService.available());
+            assertEquals(1,chatRequests.size());
         }else{
             assertNull(panel.sendScope());assertTrue(chatRequests.isEmpty());
         }
@@ -1846,6 +1989,7 @@ public class ComposerFlow {
         var start=submitChat("在后台生成待审核修改",patch(a.current()),true);
         var service=Robolectric.buildService(AiRequestService.class).create();
         service.get().onStartCommand(start,0,1);
+        assertTrue(AiRequestService.backgroundReady());
         waitFor("chat sent",()->chatRequests.size()==1);
         ctrl.pause().stop();hold.countDown();
         waitFor("background service complete",()->!AiRequestService.busy());

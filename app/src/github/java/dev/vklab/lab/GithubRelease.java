@@ -1,0 +1,335 @@
+package dev.vklab.lab;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonNull;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
+import com.google.gson.Strictness;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InterruptedIOException;
+import java.io.OutputStream;
+import java.io.StringReader;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
+
+import okhttp3.Call;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+
+/** One serial, cancellable update attempt. The APK still needs independent local verification. */
+final class GithubRelease {
+    private static final String API = "https://api.github.com/repos/SeamusBao666/VulkanStudio/releases/";
+    static final String LATEST = API + "latest";
+    static final String ASSETS = API + "assets/";
+    private static final String DESCRIPTOR = "vicofun-update.json";
+    private static final int MAX_DESCRIPTOR = 32 * 1024;
+    private static final long MAX_APK = 2_000_000_000L;
+    private static final Set<String> SUPPORTED = Set.of("arm64-v8a", "x86_64");
+
+    record Info(int code, String version, String packageName, String signerSha256, String abi,
+                String notes, String url, long size, String sha256) {}
+    interface Progress { void update(long done, long total); }
+    interface Transport { InputStream open(String url) throws IOException; }
+
+    private final Transport transport;
+    private volatile boolean cancelled;
+    private volatile Call active;
+
+    GithubRelease() { transport = this::open; }
+    GithubRelease(Transport transport) { this.transport = transport; }
+
+    static final class NoRelease extends IOException {}
+
+    void cancel() {
+        cancelled = true;
+        Call call = active;
+        if (call != null) call.cancel();
+    }
+
+    private void checkCancelled() throws InterruptedIOException {
+        if (cancelled || Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+    }
+
+    // No repository login, shared cookie jar, analytics, or automatic redirects.
+    private static final class Network {
+        static final OkHttpClient CLIENT = new OkHttpClient.Builder()
+                .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
+                .connectTimeout(10, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).build();
+    }
+
+    private InputStream open(String url) throws IOException {
+        boolean latest = LATEST.equals(url);
+        for (int hop = 0; hop <= 1; hop++) {
+            Request.Builder request = new Request.Builder().url(url)
+                    .header("User-Agent", "VicoFun-Update")
+                    .header("Accept-Encoding", "identity")
+                    .header("Accept", latest ? "application/vnd.github+json" : "application/octet-stream");
+            if (hop == 0) request.header("X-GitHub-Api-Version", "2026-03-10");
+            Call call = Network.CLIENT.newCall(request.build());
+            active = call;
+            checkCancelled();
+            call.timeout().timeout(latest ? 30 : 1200, TimeUnit.SECONDS);
+            Response response = call.execute();
+            if (response.code() == 200 && response.body() != null)
+                return response.body().byteStream(); // closed by copy()
+            try (response) {
+                if (latest && response.code() == 404) throw new NoRelease();
+                require(!latest && hop == 0 && response.code() == 302
+                        && response.headers("Location").size() == 1);
+                url = redirect(response.header("Location"));
+            }
+        }
+        throw invalid();
+    }
+
+    static String redirect(String location) throws IOException {
+        try {
+            URI uri = new URI(location);
+            require("https".equals(uri.getScheme())
+                    && "release-assets.githubusercontent.com".equals(uri.getRawAuthority())
+                    && uri.getRawFragment() == null
+                    && uri.getRawPath().matches("/github-production-release-asset/[0-9]+/[a-zA-Z0-9_-]+"));
+            return location;
+        } catch (URISyntaxException bad) {
+            throw invalid();
+        }
+    }
+
+    Info check(String packageName, long installedCode, String signerSha256, String[] deviceAbis)
+            throws IOException {
+        JsonObject release = readJson(LATEST, 512 * 1024, null);
+        require(new JsonPrimitive(false).equals(release.get("draft"))
+                && new JsonPrimitive(false).equals(release.get("prerelease")));
+        Map<Long, JsonObject> assets = new HashMap<>();
+        JsonObject descriptor = null;
+        for (JsonElement element : array(release, "assets")) {
+            JsonObject asset = object(element);
+            long id = positive(asset, "id", Long.MAX_VALUE);
+            require(assets.put(id, asset) == null);
+            if (DESCRIPTOR.equals(string(asset, "name"))) {
+                require(descriptor == null);
+                descriptor = asset;
+            }
+        }
+        require(descriptor != null);
+        String url = assetUrl(descriptor);
+        long size = positive(descriptor, "size", MAX_DESCRIPTOR);
+        JsonObject manifest = readJson(url, size, digest(descriptor));
+        require(manifest.size() == 8 && positive(manifest, "schema", 1) == 1
+                && "stable".equals(string(manifest, "channel"))
+                && packageName.equals(string(manifest, "packageName")));
+        int code = (int) positive(manifest, "versionCode", 2_100_000_000L);
+        String version = string(manifest, "versionName");
+        String signer = sha256(string(manifest, "signerSha256"));
+        String notes = string(manifest, "notes");
+        require(version.matches("[0-9A-Za-z][0-9A-Za-z._+-]{0,63}")
+                && ("v" + version).equals(string(release, "tag_name"))
+                && signer.equalsIgnoreCase(signerSha256)
+                && notes.length() <= 2000 && !notes.matches("(?s).*[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069].*"));
+
+        Map<String, Info> choices = new HashMap<>();
+        Set<Long> used = new HashSet<>();
+        for (JsonElement element : array(manifest, "apks")) {
+            JsonObject entry = object(element);
+            long id = positive(entry, "assetId", Long.MAX_VALUE);
+            JsonObject asset = assets.get(id);
+            String abi = string(entry, "abi");
+            String sha = sha256(string(entry, "sha256"));
+            long bytes = positive(entry, "size", MAX_APK);
+            require(entry.size() == 4 && asset != null && asset != descriptor && used.add(id)
+                    && ("universal".equals(abi) || SUPPORTED.contains(abi))
+                    && bytes == positive(asset, "size", MAX_APK) && sha.equals(digest(asset)));
+            Info choice = new Info(code, version, packageName, signer, abi, notes, assetUrl(asset), bytes, sha);
+            require(choices.put(abi, choice) == null);
+        }
+        Info selected = null;
+        for (String abi : deviceAbis) {
+            if (!SUPPORTED.contains(abi)) continue;
+            selected = choices.getOrDefault(abi, choices.get("universal"));
+            if (selected != null) break;
+        }
+        require(selected != null);
+        checkCancelled();
+        return code > installedCode ? selected : null;
+    }
+
+    private static String assetUrl(JsonObject asset) throws IOException {
+        String expected = ASSETS + positive(asset, "id", Long.MAX_VALUE);
+        require("uploaded".equals(string(asset, "state")) && expected.equals(string(asset, "url")));
+        return expected;
+    }
+
+    private static String digest(JsonObject asset) throws IOException {
+        String digest = string(asset, "digest");
+        require(digest.startsWith("sha256:"));
+        return sha256(digest.substring(7));
+    }
+
+    private static String sha256(String hex) throws IOException {
+        require(hex.matches("[0-9a-f]{64}"));
+        return hex;
+    }
+
+    /** Use a dedicated app-private cache directory. Caller owns a successful file until installation. */
+    File download(Info info, File directory, Progress progress) throws IOException {
+        require(info.url().startsWith(ASSETS)
+                && info.url().substring(ASSETS.length()).matches("[1-9][0-9]{0,18}")
+                && info.size() > 0 && info.size() <= MAX_APK);
+        sha256(info.sha256());
+        checkCancelled();
+        Path cache = Files.createDirectories(directory.toPath());
+        require(!Files.isSymbolicLink(cache));
+        Path temp = Files.createTempFile(cache, "vicofun-update-", ".apk");
+        boolean success = false;
+        try {
+            try (OutputStream out = Files.newOutputStream(temp, LinkOption.NOFOLLOW_LINKS)) {
+                copy(info.url(), out, info.size(), info.sha256(), progress);
+            }
+            checkCancelled();
+            success = true;
+            return temp.toFile();
+        } finally {
+            if (!success) Files.deleteIfExists(temp);
+        }
+    }
+
+    // Enforce the actual byte count regardless of Content-Length, even for chunked responses.
+    private void copy(String url, OutputStream out, long limit, String expected, Progress progress)
+            throws IOException {
+        MessageDigest digest;
+        try {
+            digest = MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new AssertionError(impossible);
+        }
+        checkCancelled();
+        long count = 0;
+        long tick = System.nanoTime();
+        try (InputStream in = transport.open(url)) {
+            byte[] buffer = new byte[65536];
+            while (true) {
+                checkCancelled();
+                int read = in.read(buffer);
+                if (read == -1) break;
+                count += read;
+                require(read > 0 && count <= limit);
+                out.write(buffer, 0, read);
+                digest.update(buffer, 0, read);
+                long now = System.nanoTime();
+                if (progress != null && count < limit && now - tick >= 100_000_000L) {
+                    progress.update(count, limit);
+                    tick = now;
+                }
+            }
+        } finally {
+            active = null;
+        }
+        checkCancelled();
+        if (expected != null) {
+            require(count == limit);
+            byte[] actual = digest.digest();
+            for (int i = 0; i < actual.length; i++)
+                require((actual[i] & 255) == Integer.parseInt(expected.substring(2 * i, 2 * i + 2), 16));
+        }
+        if (progress != null) progress.update(count, limit);
+    }
+
+    private JsonObject readJson(String url, long limit, String expected) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        copy(url, bytes, limit, expected, null);
+        String json = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes.toByteArray())).toString();
+        try (JsonReader reader = new JsonReader(new StringReader(json))) {
+            reader.setStrictness(Strictness.STRICT);
+            JsonObject result = object(value(reader, 0));
+            require(reader.peek() == JsonToken.END_DOCUMENT);
+            return result;
+        } catch (IllegalStateException | NumberFormatException bad) {
+            throw invalid();
+        }
+    }
+
+    // Gson's tree parser permits duplicate keys and primitive coercions. Keep strict wire types.
+    private static JsonElement value(JsonReader reader, int depth) throws IOException {
+        require(depth <= 16);
+        switch (reader.peek()) {
+            case BEGIN_OBJECT:
+                JsonObject object = new JsonObject();
+                reader.beginObject();
+                while (reader.hasNext()) {
+                    String name = reader.nextName();
+                    require(!object.has(name));
+                    object.add(name, value(reader, depth + 1));
+                }
+                reader.endObject();
+                return object;
+            case BEGIN_ARRAY:
+                JsonArray array = new JsonArray();
+                reader.beginArray();
+                while (reader.hasNext()) array.add(value(reader, depth + 1));
+                reader.endArray();
+                return array;
+            case STRING:
+                String s = reader.nextString();
+                require(StandardCharsets.UTF_8.newEncoder().canEncode(s));
+                return new JsonPrimitive(s);
+            case NUMBER:
+                String n = reader.nextString();
+                require(n.matches("0|[1-9][0-9]{0,18}"));
+                return new JsonPrimitive(Long.parseLong(n));
+            case BOOLEAN:
+                return new JsonPrimitive(reader.nextBoolean());
+            case NULL:
+                reader.nextNull();
+                return JsonNull.INSTANCE;
+            default:
+                throw invalid();
+        }
+    }
+
+    private static JsonObject object(JsonElement element) throws IOException {
+        require(element != null && element.isJsonObject());
+        return element.getAsJsonObject();
+    }
+
+    private static JsonArray array(JsonObject object, String key) throws IOException {
+        require(object.has(key) && object.get(key).isJsonArray());
+        return object.getAsJsonArray(key);
+    }
+
+    private static String string(JsonObject object, String key) throws IOException {
+        JsonElement value = object.get(key);
+        require(value instanceof JsonPrimitive && value.getAsJsonPrimitive().isString());
+        return value.getAsString();
+    }
+
+    private static long positive(JsonObject object, String key, long max) throws IOException {
+        JsonElement value = object.get(key);
+        require(value instanceof JsonPrimitive && value.getAsJsonPrimitive().isNumber());
+        long number = value.getAsLong();
+        require(number > 0 && number <= max);
+        return number;
+    }
+
+    private static IOException invalid() { return new IOException("Invalid update response"); }
+    private static void require(boolean ok) throws IOException { if (!ok) throw invalid(); }
+}

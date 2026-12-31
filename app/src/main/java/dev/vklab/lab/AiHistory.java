@@ -29,16 +29,37 @@ final class AiHistory {
     }
     private final File dir;
     private final ChatGptAuth auth;
+    private final AiHistory legacy;
     private final SharedPreferences prefs;
 
     AiHistory(Context context){this(context,null);}
     AiHistory(Context context,ApiVendor vendor){
+        legacy=null;
         auth=vendor==null?new ChatGptAuth(context):null;
         profile=vendor==null?"":vendor.profile();
         String suffix=vendor==null?"":"-"+vendor.name()+"-"+profile;
         alias="dev.vklab.lab.ai.history.v1"+suffix;
         dir=new File(context.getNoBackupFilesDir(),DIRECTORY+suffix);
         prefs=context.getSharedPreferences("ai-conversations"+suffix,Context.MODE_PRIVATE);
+    }
+    // Panels may exist before login. Resolve a plan store at the operation
+    // boundary, never pin the signed-out state or use a different user's slot.
+    private AiHistory(AiHistory root,String owner){
+        legacy=root;
+        auth=null;
+        profile=owner.matches("[a-f0-9]{64}")?owner:"";
+        prefs=root.prefs;
+        String suffix="-CHATGPT-"+profile;
+        alias=root.alias+suffix;
+        dir=new File(root.dir.getParentFile(),DIRECTORY+suffix);
+    }
+    static AiHistory forSignOut(Context context){
+        var root=new AiHistory(context);
+        return new AiHistory(root,root.auth.ownerForRemoval());
+    }
+    boolean identified(){return !profile.isEmpty();}
+    AiHistory scoped()throws IOException{
+        return auth==null?this:new AiHistory(this,auth.historyOwner());
     }
     private String owner()throws IOException{
         if(auth!=null)return auth.historyOwner();
@@ -56,11 +77,21 @@ final class AiHistory {
     }
     String selected(String scope){
         String key=selectionKey(scope);
-        if(!key.equals(scope)&&!prefs.contains(key))
-            prefs.edit().putString(key,prefs.getString(scope,"")).apply();
+        if(auth!=null&&key.equals(scope))return "";
+        if(!key.equals(scope)&&!prefs.contains(key)){
+            String old=prefs.getString(scope,"");
+            if(auth!=null&&!old.isEmpty())try{
+                var store=scoped();
+                if(!old.matches("[a-f0-9-]{36}")||!store.file(old).getBaseFile().isFile()&&!store.ownsLegacy(old))old="";
+            }catch(IOException unavailable){return "";}
+            prefs.edit().putString(key,old).apply();
+        }
         return prefs.getString(key,"");
     }
-    void select(String scope,String id){prefs.edit().putString(selectionKey(scope),id).apply();}
+    void select(String scope,String id){
+        String key=selectionKey(scope);
+        if(auth==null||!key.equals(scope))prefs.edit().putString(key,id).apply();
+    }
     String begin(String scope){
         if(!enabled())return "";
         String id=selected(scope);
@@ -117,8 +148,31 @@ final class AiHistory {
         return new JSONObject(new String(cipher.doFinal(record,12,record.length-12),UTF_8));
     }
 
+    // Older plan profiles shared a directory and key. Check the encrypted
+    // owner before reading, migrating or removing any legacy record.
+    private boolean ownsLegacy(String id){
+        if(legacy==null||!identified())return false;
+        try{
+            var old=legacy.file(id).getBaseFile();
+            return (old.exists()||new File(old+".bak").exists())&&profile.equals(legacy.read(id).getString("owner"));
+        }catch(Exception unknown){return false;}
+    }
+    private void migrate(String id)throws Exception{
+        if(legacy==null||!ownsLegacy(id))return;
+        if(!file(id).getBaseFile().exists()){
+            var record=legacy.read(id);
+            if(!profile.equals(record.getString("owner")))throw new IOException();
+            long timestamp=legacy.file(id).getBaseFile().lastModified();
+            write(id,record);
+            if(timestamp>0)file(id).getBaseFile().setLastModified(timestamp);
+        }
+        legacy.file(id).delete();
+    }
     JSONArray turns(String id)throws Exception{
-        if(id.isEmpty()||!file(id).getBaseFile().exists())return new JSONArray();
+        if(id.isEmpty())return new JSONArray();
+        if(auth!=null)return scoped().turns(id);
+        migrate(id);
+        if(!file(id).getBaseFile().exists())return new JSONArray();
         JSONObject data=read(id);
         if(!owner().equals(data.getString("owner")))throw new IOException();
         return data.getJSONArray("turns");
@@ -130,6 +184,7 @@ final class AiHistory {
         append(id,prompt,answer,dialogue,false,"",null);
     }
     void append(String id,String prompt,String answer,JSONArray dialogue,boolean interrupted,String usage,JSONArray changes)throws Exception{
+        if(auth!=null){scoped().append(id,prompt,answer,dialogue,interrupted,usage,changes);return;}
         JSONArray rows=turns(id);
         JSONObject row=obj("user",prompt,"assistant",answer);
         if(interrupted)row.put("interrupted",true);
@@ -218,6 +273,14 @@ final class AiHistory {
 
     record Entry(String id,String title,int count,long time){}
     List<Entry> list()throws Exception{
+        if(auth!=null){
+            if(!auth.signedIn()||auth.locked())return List.of();
+            return scoped().list();
+        }
+        if(legacy!=null){
+            File[] old=legacy.dir.listFiles();
+            if(old!=null)for(File f:old)if(f.getName().matches("[a-f0-9-]{36}"))migrate(f.getName());
+        }
         var items=new ArrayList<Entry>();
         File[] files=dir.listFiles();
         if(files!=null)for(File f:files){
@@ -240,24 +303,67 @@ final class AiHistory {
     }
 
     // The same encrypted slot holds the latest transfer status, then the complete unread reply.
-    boolean hasReply(){return file(REPLY).getBaseFile().isFile();}
-    void saveReply(JSONObject reply)throws Exception{write(REPLY,reply.put("owner",owner()));}
+    boolean hasReply(){
+        if(auth!=null)try{return scoped().hasReply();}catch(IOException unavailable){return false;}
+        return file(REPLY).getBaseFile().isFile()||ownsLegacy(REPLY);
+    }
+    void saveReply(JSONObject reply)throws Exception{
+        if(auth!=null){scoped().saveReply(reply);return;}
+        write(REPLY,reply.put("owner",owner()));
+        if(ownsLegacy(REPLY))legacy.file(REPLY).delete();
+    }
     JSONObject loadReply()throws Exception{
+        if(auth!=null)return scoped().loadReply();
+        migrate(REPLY);
         JSONObject data=read(REPLY);
         if(!owner().equals(data.getString("owner")))throw new IOException();
         return data;
     }
-    void forgetReply(){file(REPLY).delete();}
+    void forgetReply(){
+        if(auth!=null){
+            try{scoped().forgetReply();}catch(IOException unavailable){ /* No account to delete from. */ }
+            return;
+        }
+        file(REPLY).delete();
+        if(ownsLegacy(REPLY))legacy.file(REPLY).delete();
+    }
 
+    private boolean selection(String key){
+        return legacy==null||!key.startsWith("active-conversation/")||key.equals("active-conversation/"+profile);
+    }
     void delete(String id)throws IOException{
+        if(auth!=null){scoped().delete(id);return;}
+        if(ownsLegacy(id))legacy.file(id).delete();
+        else if(legacy!=null&&!file(id).getBaseFile().exists())return;
         file(id).delete();
         if(file(id).getBaseFile().exists())throw new IOException();
         var edit=prefs.edit();
-        prefs.getAll().forEach((k,v)->{if(id.equals(v))edit.remove(k);});
+        prefs.getAll().forEach((k,v)->{if(id.equals(v)&&selection(k))edit.remove(k);});
         edit.apply();
     }
     void clear()throws Exception{
-        prefs.edit().clear().putBoolean("remember",enabled()).apply();
+        if(auth!=null){
+            if(auth.signedIn()&&!auth.locked())scoped().clear();
+            return;
+        }
+        if(legacy==null)prefs.edit().clear().putBoolean("remember",enabled()).apply();
+        else{
+            if(!identified())return;
+            var edit=prefs.edit().remove("active-conversation/"+profile);
+            File[] old=legacy.dir.listFiles();
+            if(old==null&&legacy.dir.exists())throw new IOException();
+            if(old!=null)for(File item:old){
+                String id=item.getName().replaceFirst("[.](bak|new)$","");
+                if(!ownsLegacy(id))continue;
+                legacy.file(id).delete();
+                if(legacy.file(id).getBaseFile().exists())throw new IOException();
+                prefs.getAll().forEach((k,v)->{if(id.equals(v)&&selection(k))edit.remove(k);});
+            }
+            prefs.getAll().forEach((k,v)->{
+                if(selection(k)&&v instanceof String id&&id.matches("[a-f0-9-]{36}")&&file(id).getBaseFile().exists())edit.remove(k);
+            });
+            if(!edit.commit())throw new IOException();
+        }
         KeyStore store=KeyStore.getInstance("AndroidKeyStore");
         store.load(null);
         store.deleteEntry(alias);

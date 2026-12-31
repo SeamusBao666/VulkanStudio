@@ -109,7 +109,12 @@ final class WebDock extends WebPanel {
                 return true;
             }return false;
         });
-        address.setOnFocusChangeListener((v,focused)->capturePolicy());
+        address.setOnFocusChangeListener((v,focused)->{
+            if(v!=address)return;
+            // A cancelled edit can still contain the full pasted URL, including its query.
+            if(!focused){address.setError(null);address.setText(active==null?"":active.address);}
+            capturePolicy();
+        });
         address.setOnTouchListener((v,e)->{
             if(small&&human()&&e.getActionMasked()==MotionEvent.ACTION_DOWN){
                 size(false);
@@ -182,10 +187,7 @@ final class WebDock extends WebPanel {
         if(shell==null)return;
         // Ordinary page pixels can be recorded by the user. Never alter the Activity
         // or another dialog's flags. Keep credentials and an address being edited private.
-        var win=shell.getWindow();
-        int flag=WindowManager.LayoutParams.FLAG_SECURE;
-        boolean secure=active!=null&&(active.sensitive||address.hasFocus());
-        if(secure!=((win.getAttributes().flags&flag)!=0))win.setFlags(secure?flag:0,flag);
+        StudioUi.capturePrivate(shell,!strip&&active!=null&&(active.sensitive||address.hasFocus()));
     }
     private int width,height,maxX,maxY;
     private void position(){
@@ -297,8 +299,8 @@ final class WebDock extends WebPanel {
     private String start(){return owner==null?"":owner.publicStart();}
     void changed(PersonalWindow tab){
         if(tab!=active||shell==null)return;
-        capturePolicy();
         if(!address.hasFocus()&&!tab.address.contentEquals(address.getText()))address.setText(tab.address);
+        capturePolicy();
         load.setVisibility(strip?View.GONE:tab.progress>=100?View.INVISIBLE:View.VISIBLE);load.setProgress(tab.progress);
     }
     void crashed(PersonalWindow tab){
@@ -328,6 +330,7 @@ final class WebDock extends WebPanel {
     }
     private void hide(){
         if(hidden)return;
+        dismissSheet();
         if(preview!=null)preview.suspend();
         hidden=true;syncAudio();
         if(active!=null)active.visible(false);
@@ -621,15 +624,46 @@ final class WebDock extends WebPanel {
         if(!strip)small=false;
         show();
     }
+    // WebView's default JS dialogs are separate windows and do not inherit FLAG_SECURE.
+    boolean pageDialog(PersonalWindow source,String url,String message,String initial,
+                       android.webkit.JsResult result,boolean alert){
+        boolean prompt=result instanceof android.webkit.JsPromptResult;
+        if(!prompt&&!source.sensitive&&!PersonalWindow.privateUrl(url))return false;
+        if(!human()||hidden||strip||active!=source||sheet!=null){result.cancel();return true;}
+        String site=PersonalWindow.origin(url);
+        var builder=new AlertDialog.Builder(a).setTitle(site==null?tr("网页","Web page"):site).setMessage(message);
+        EditText input=prompt?new EditText(a):null;
+        if(input!=null){
+            input.setSaveEnabled(false);
+            input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+            input.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI|EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+            input.setText(initial);builder.setView(input);
+        }
+        if(!alert)builder.setNegativeButton(android.R.string.cancel,null);
+        long doc=source.document();
+        boolean[] confirmed={false};
+        sheet=StudioUi.privateDialog(builder.setPositiveButton(android.R.string.ok,(d,i)->{
+            if(sheet!=d||!human()||hidden||strip||active!=source||doc!=source.document())return;
+            confirmed[0]=true;
+            if(result instanceof android.webkit.JsPromptResult reply)reply.confirm(input.getText().toString());
+            else result.confirm();
+        }));
+        sheet.setOnDismissListener(d->{
+            if(sheet==d)sheet=null;
+            if(!confirmed[0])result.cancel();
+        });
+        sheet.show();sheet.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
+        return true;
+    }
     boolean offerLink(PersonalWindow source,String url){
         if(!human()||hidden||active!=source||sheet!=null)return false;
         String site=PersonalWindow.origin(url);
         if(site==null)return false;
-        sheet=StudioUi.privateDialog(new AlertDialog.Builder(a).setTitle(site)
+        sheet=StudioUi.safeDialog(new AlertDialog.Builder(a).setTitle(site)
             .setNegativeButton(android.R.string.cancel,null)
             .setPositiveButton(tr("在新标签页打开","Open in new tab"),(d,i)->{
                 if(sheet==d&&!hidden&&active==source&&human())addTab(url,true);
-            }));
+            }),source.sensitive||PersonalWindow.privateUrl(site));
         sheet.setOnDismissListener(d->{if(sheet==d)sheet=null;});
         sheet.show();sheet.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
         return true;
@@ -809,8 +843,9 @@ final class WebDock extends WebPanel {
                     tab.switchLayout();
             }),ui.params(-1,48));
         }
-        sheet=StudioUi.privateDialog(new AlertDialog.Builder(a)
-            .setView(panel).setNegativeButton(android.R.string.cancel,null));
+        boolean privateList=saved?!items.isEmpty():tabs.stream().anyMatch(page->!page.blankTab());
+        sheet=StudioUi.safeDialog(new AlertDialog.Builder(a)
+            .setView(panel).setNegativeButton(android.R.string.cancel,null),privateList);
         sheet.setOnDismissListener(d->{if(sheet==d)sheet=null;});sheet.show();
     }
     private void dismissSheet(){
@@ -825,13 +860,13 @@ final class WebDock extends WebPanel {
     }
     private void clear(){
         if(!human()||tabs.isEmpty())return;
-        sheet=StudioUi.privateDialog(new AlertDialog.Builder(a).setTitle(tr("清除浏览数据？","Clear browsing data?"))
+        sheet=StudioUi.safeDialog(new AlertDialog.Builder(a).setTitle(tr("清除浏览数据？","Clear browsing data?"))
             .setMessage(tr("会关闭全部标签、清除站点数据并退出这里的网站账号。书签保留。","Closes all tabs, clears site data and signs you out. Bookmarks are kept."))
             .setNegativeButton(android.R.string.cancel,null)
             .setPositiveButton(android.R.string.ok,(d,i)->{
                 if(!human()||tabs.isEmpty())return;
                 clearConfirmed();
-            }));
+            }),false);
         sheet.setOnDismissListener(d->{if(sheet==d)sheet=null;});
         sheet.show();sheet.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
     }

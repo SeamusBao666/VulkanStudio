@@ -35,6 +35,7 @@
 | 官方资料 | 单次请求检查 | 内置预设的上下文与输出 |
 |---|---|---|
 | [DeepSeek 视觉](https://api-docs.deepseek.com/guides/vision/) · [模型](https://api-docs.deepseek.com/quick_start/pricing) | 48 MiB，600 张。Flash 可用，V4 Pro 仅文本。 | 1M、384K |
+| [GLM 4.7 Flash](https://docs.bigmodel.cn/cn/guide/models/free/glm-4.7-flash) · [4.6V Flash](https://docs.bigmodel.cn/cn/guide/models/free/glm-4.6v-flash) | 应用内联请求预算 20 MB。仅视觉预设接收 PNG，单张小于 5 MB，最多 50 张。 | 文本 200K、128K。视觉 128K、32K。 |
 | [OpenAI API 视觉](https://developers.openai.com/api/docs/guides/images-vision/) | 512 MB，1,500 张 | GPT-5.4 mini 为 400K，GPT-5.4 为 1.05M。输出 128K。 |
 | [Claude 视觉](https://platform.claude.com/docs/en/build-with-claude/vision) · [模型](https://platform.claude.com/docs/en/about-claude/models/overview) | 128 MB，Base64 每张 10 MB。200K 窗口为 100 张，其他为 600 张。 | Sonnet 5.6 和 Haiku 5.5 为 1M、128K |
 | [Gemini 视觉](https://ai.google.dev/gemini-api/docs/image-understanding) · [3.1](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-lite) · [3.5](https://ai.google.dev/gemini-api/docs/models/gemini-3.5-flash-lite) | 应用内联请求预算 20 MB，3,600 张，见[供应商边界](PROVIDER-COMPATIBILITY.md) | 两个 Flash Lite 预设为 1,048,576、65,536 |

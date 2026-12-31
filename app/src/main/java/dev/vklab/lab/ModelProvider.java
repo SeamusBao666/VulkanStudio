@@ -28,14 +28,19 @@ interface ModelProvider extends AutoCloseable {
     String complete(Request request)throws Exception;
     String modelName();
     // Zero means the catalog did not report a window. Never infer a tokenizer from a model id.
-    default long contextTokens(Selection choice)throws IOException{return 0;}
+    default long contextTokens(Selection choice,boolean image)throws IOException{return 0;}
     default List<Model> models(boolean image)throws Exception{return List.of();}
     @Override void close();
 
-    enum Reason { QUOTA, NO_VISION, INTERRUPTED, OTHER }
+    enum Reason { QUOTA, RATE_LIMIT, OVERLOADED, NO_VISION, INTERRUPTED, OTHER }
     final class Failure extends IOException {
         final Reason reason;
-        Failure(String message,Reason reason){super(message);this.reason=reason;}
+        private final int hint;
+        Failure(String message,Reason reason){this(message,reason,0);}
+        Failure(String message,Reason reason,int hint){super(message);this.reason=reason;this.hint=hint;}
+        String display(java.util.function.IntFunction<String> strings){
+            return hint==0?getMessage():getMessage()+" · "+strings.apply(hint);
+        }
     }
     record Model(String slug,String title,List<String> efforts,String defaultEffort) {}
     record Selection(String slug,String effort) {

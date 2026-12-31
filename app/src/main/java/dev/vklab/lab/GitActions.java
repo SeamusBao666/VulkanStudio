@@ -18,6 +18,7 @@ final class GitActions {
     private boolean exposed;
     private final Map<String,String> reviewedRisks=new HashMap<>();
     static void imported(StudioActivity a,Project p){
+        a.resetRunConfirmation();
         a.getSharedPreferences("external-source",0).edit().putBoolean(p.key(),true).apply();
     }
     void observe(JSONObject result){

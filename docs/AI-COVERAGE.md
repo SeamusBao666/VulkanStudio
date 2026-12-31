@@ -10,10 +10,13 @@
 
 | 操作 | 授权和范围 | 结果与失败处理 | 回归入口 |
 |---|---|---|---|
-| ChatGPT 动态注册、重新授权、账号选择、忘记与退出 | 仅 `-PlocalCodex` 非 Play debug，由本人阅读说明、选择注册记录并在系统浏览器确认。授权、清除和系统解锁不开放给 AI 或外部调用方 | 核验登录不发草稿、拒绝套餐不推理、同邮箱不同注册分开、退出后可选原记录、忘记仅作用于本机。清除失败须提示重试，撤销未确认时到 ChatGPT 设置断开 | [离线身份测试](AI-UPGRADE.md#升级短测)及[本人核对路径](AI-OPERATOR.md#本机-chatgpt-接入范围) |
-| 套餐前台请求与账号边界 | 仅本人当前会话和所选内容，套餐不自动切换到 API 计费 | 分别在模型查询、对话和 Agent 期间切到后台，核对停止、回前台不重发。模拟续期失效和退出后切后台，换注册记录时检查旧图片、草稿、历史、审批与迟到调用均不沿用 | `test_chatgpt_auth.py`、`test_chatgpt_responses.py`，另按[设备说明](DRIVER-DEVICE-TESTS.md)手动核对生命周期与界面 |
+| ChatGPT 登录、动态注册、重新授权与退出 | 仅限启用套餐的非 Play 个人版。本人阅读说明后直接进入官方授权。应用只使用一个订阅账号，不列出其他注册 | 账号显示经验证的遮罩邮箱，无法取得时显示「已登录」。旧版其他注册和历史保留。登录不发草稿，未授予套餐不推理。退出仅清当前账号的凭据和历史，远端撤销未确认时到 ChatGPT 设置断开 | [离线身份测试](AI-UPGRADE.md#升级短测)、`login-stop`、`driver-account-read` 及[本人核对路径](AI-OPERATOR.md#本机-chatgpt-接入范围) |
+| 套餐请求与后台同意 | 仅当前会话和本人选择的内容。后台传输需单独明示同意，自动审批不会代为同意。计费不自动切到 API | 未授权时离开前台停止请求。在通用设置中明确授权当前账号后，可延续已启动任务的模型请求、工程读写和编译。网页、交互和审批仍限前台。撤销授权立即停止，返回不自动重发。当前授权的选择在应用重启后保留，新的授权须重新同意 | `preview-foreground`、`driver-ui-plan-background`、`test_chatgpt_auth.py`、`test_chatgpt_responses.py` |
 | [问题反馈](FEEDBACK.md) | 内置 Agent、MCP、AppFunctions 可按原有界面授权发现更多菜单并导航到空白表单。表单内容、提交、导出和系统确认只供本人操作。Chat 和分享不提交 | 只须描述，附件默认未选。预览并确认发送才检查服务。只有校验成功的回执显示编号。拒绝过期预览、占位响应和重复提交，取消不自动重发 | `feedback`、`feedback-frame`、`tools/test_feedback.py`、Worker 合成协议 |
-| 个人非 Play debug 构建中 Codex 使用本人 ChatGPT 套餐 | 只在用户选择的套餐会话、模型目录、工具和前台授权内执行。与对话、ADK、Koog 复用连接，其他账号与外部入口不继承权限 | 模型按钮标明套餐，菜单提供管理用量入口。HTTP 200 按正文识别事件流，完整结束并核对回执后才允许调用。拒绝网页、单段 JSON、错误流、截断、停止和过期请求，不自动重发。错误只显示本地分类 | `driver-ui-plan`、`driver-auto-codex`（合成身份与响应）、`CodexTransportChecks`、[隔离构建](CODEX-ISOLATED-BUILD.md) |
+| 标准 API 自定义模型 | 由本人从现有模型列表末项输入 ID。订阅无此入口，未授权 AI 代选付费渠道 | 确认不触发推理。按厂商与 Key 保留，刷新后采用明确的目录限制。未知图片能力、非生成模型和未支持的 Codex 组合拒绝发送。GLM 的「默认」仅用免费预设，过载不切换 | `driver-account-models`、`driver-ui-glm`、`ProviderContract` |
+| 厂商选择、API Key 与历史 | 「内置 AI」选择厂商和接入方式，齿轮只显示当前厂商设置。每厂商一把 Key。OpenAI API 可与一个 ChatGPT 订阅账号并存。只有本人可登录、显示、复制、移除和解锁 | 系统验证完成后在本机加密保存。已登录密钥遮罩只读，移除后才能换 Key。主动复制标记敏感。历史、选中会话与待恢复回复按厂商和密钥组合或 OAuth 身份隔离，移除 Key 保留历史 | [账号合成测试](DRIVER-DEVICE-TESTS.md#隔离服务和模型连接) `driver-account-seed`、`driver-account-read`。实际设备保护与解锁另验 |
+| 审批默认值和持久选择 | 新安装或没有明确选择时默认自动审批，已有选择保留。仅本人从「AI → 权限」改档。AI 工具无权列出、点击或修改审批选项 | 重启只恢复选择，不恢复旧任务授权。切换档位撤回旧执行权限。账号、系统权限、扩大数据共享和需要本人确认的高风险操作仍受保护 | 在[普通手机隔离包](DRIVER-DEVICE-TESTS.md#审批选择与重启)依次运行 `approval-default`、`approval-manual`、`approval-auto` |
+| 启用套餐的非 Play 个人版中 Codex 使用本人 ChatGPT 套餐 | 只在用户选择的套餐会话、模型目录、工具和前台授权内执行。与对话、ADK、Koog 复用连接，其他账号与外部入口不继承权限 | 模型按钮单行显示「模型 · 默认」或指定型号和思考强度，展开菜单显示套餐及管理用量入口。明确授权后可在后台继续请求及已授权的非界面操作。HTTP 200 按正文识别事件流，完整结束并核对回执后才允许调用。拒绝网页、单段 JSON、错误流、截断、停止和过期请求，不自动重发。错误只显示本地分类 | `driver-ui-plan`、`driver-ui-plan-background`、`driver-auto-codex`（合成身份与响应）、`CodexTransportChecks`、[隔离构建](CODEX-ISOLATED-BUILD.md) |
 | 运行中补充要求 | 本人在当前任务发送。图片须在模型能力和授权范围内，补充不扩大工具权限 | 编译运行期间保留原任务并核对后续请求。Codex 在原转次接收文字和图片，逐请求核对补充的顺序和次数，拒绝过期写入。原转次结束后未接收的补充留在输入框，等待主动发送。显式停止、撤权或手动换工程时拒绝旧调用 | [驱动设备测试](DRIVER-DEVICE-TESTS.md)中的 `driver-adk`、`driver-codex`、`driver-koog` |
 | Claude、Gemini API | ADK、Koog 使用本人所选的连接。纯对话无工具 | 双图按序返回，签名与调用 ID 配对。缺少必需签名、参数不完整或断流时禁止执行 | [供应商协议验证](PROVIDER-COMPATIBILITY.md)、`ProviderContinuationChecks` |
 | 内置 Agent 驱动选择 | 未保存驱动时默认 ADK，保留已有选择。内置 AI 用一个菜单平铺对话、Agent · Codex、Agent · ADK、Agent · Koog（已弃用）。在菜单查看当前选择及不可用原因。只在前台空闲时切换，不授予账号、工程或审批权限。MCP、AppFunctions 不继承驱动的会话 | 保留已选历史、附件和草稿。运行中先停止，加载或能力检查失败时明确拒绝。纯对话无动作接口 | `driver-picker`、`DriverChecks`、`AdkChecks`、[驱动与供应商](AGENT-DRIVERS.md) |
@@ -48,7 +51,7 @@
 
 | 手动流程与源码入口 | 内置 Agent | 外部 MCP | Android App Functions | 对话 / 分享 | 验收和仍需补齐 |
 |---|---|---|---|---|---|
-| AI → 通用设置 | 占位，模式菜单仅切换 Agent 与对话 | 无 | 无 | 无 | 无线 ADB 已下架。控制浏览器只使用内置网页动作。 |
+| AI → 通用设置 | 后台任务、订阅账号授权和 AI 任务常亮 | 仅本人 | 无 | awake、driver-ui-plan-background | 登录和自动审批不授予后台使用套餐的权限。 |
 | ⋮ → 浏览器（WebDock、PersonalWindow） | 新开窗口、操作任务标签或申请继续当前标签 | 无 | 无 | 无 | [统一网页窗口](DEVICE-CONTROL.md#统一网页窗口)。本人授权前不得读取现有标签。检查独立配置、手机和电脑布局、共享标签的直接输入、旧画面失效、任务暂停与恢复、收起和退出。 |
 | 内置浏览器 | browser_open、browser_navigate、browser_reload、browser_view、browser_click、browser_type、browser_scroll、browser_key、browser_tabs、browser_window、browser_bookmarks | 无 | 无 | 无 | [内置浏览器](DEVICE-CONTROL.md#构建和权限)可直接向视觉 Agent 发任务，无需打开设置。手动审批时核对站点、会话网络与接收方。验证自动审批公开网址、可拖动小条、跨任务续看、同源、文档变化和旧画面失效。 |
 | 工程 → 当前名称或列表菜单 → 重命名 | rename_project(name,to) | 无 | 无 | 无 | 保留存档与工作稿差异、标签、排序、运行文件、Git 目录与已有快捷方式标识。冲突停止。 |
@@ -102,9 +105,11 @@
 
 仅在一次性、已签出且没有私人资料的测试设备运行上述 instrumentation。完整命令见[操作指南](AI-OPERATOR.md#验证)。在 JVM 测试环境设置 `STUDIO_WRITE_AI_MATRIX=1`，运行 `python3 -B tools/test_agent.py -v JVMTests.test_platform_projection` 更新 [AI-ACTIONS.md](AI-ACTIONS.md)。正常测试只比对文档与真实目录。
 
-## 账号选择与本机登录
+手动运行的源码和输入授权只由本人确认。复用范围限定于前台的同一工程、完整版本、标准输入、受审来源及核对过内容的输入树。输入超过 64 项或 1 MiB、不可完整读取或含链接时不复用。AI 运行不继承手动副本授权，编译发现隔离范围扩大的入口需另外确认。见 `manual-run`。
 
-不支持套餐登录且尚未选择 API 连接时，发送、设置和历史会打开供应商菜单。账号切换、费用选择和清除旧登录均由本人操作。清除旧套餐登录不解锁连接，不能代替线上撤销。保留 API 账号的历史及设置。内置 Agent、MCP、AppFunctions 和分享导入均不能代办授权。
+## 厂商选择与本机登录
+
+不支持套餐登录且尚未选择 API 连接时，发送、设置和历史会打开供应商菜单。厂商切换、计费选择和清除旧登录均由本人操作。清除旧套餐登录不解锁连接，不能代替线上撤销。保留 API 账号的历史及设置。内置 Agent、MCP、AppFunctions 和分享导入均不能代办授权。
 
 ## 许可与源码
 

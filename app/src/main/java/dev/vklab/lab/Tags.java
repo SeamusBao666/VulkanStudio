@@ -16,10 +16,14 @@ final class Tags {
     private final StudioUi ui;
     private final SharedPreferences store;
     private final String selectionKey;
+    private final boolean examples;
     private final LibraryOrder order;
     private DragSort drag;
     private List<String> sorted;
-    private static final List<String> DEFAULTS=List.of(XR,"PICO Spatial",GAMES,LESSONS,"glTF");
+    private static final List<String> DEFAULTS=List.of(XR,"PICO Spatial",GAMES,LESSONS,"glTF","音频");
+    private static boolean builtIn(String name){
+        return DEFAULTS.stream().anyMatch(name::equalsIgnoreCase);
+    }
     private final LinearLayout chips;
     private final LinkedHashSet<String> selected=new LinkedHashSet<>();
     private Runnable changed=()->{};
@@ -30,6 +34,7 @@ final class Tags {
         store=host.getSharedPreferences(STORE,0);
         order=new LibraryOrder(host,LibraryOrder.TAGS);
         selectionKey="filter:"+collection;
+        examples=collection.equals("examples");
         chips=ui.box(false,PANEL);
         if(!store.contains("catalog")){
             var edit=store.edit().putStringSet("catalog",Set.of(GAMES));
@@ -61,7 +66,7 @@ final class Tags {
             addCategory("audio-v1","音频",audio);
         }
         selected.addAll(values(selectionKey));
-        selected.retainAll(values("catalog"));
+        selected.retainAll(labels());
     }
     private void addCategory(String marker,String name,List<String> stems){
         var catalog=new HashSet<>(values("catalog"));
@@ -77,7 +82,11 @@ final class Tags {
         edit.apply();
     }
     private Set<String> values(String key){return store.getStringSet(key,Collections.emptySet());}
-    List<String> labels(){return labels(store,order);}
+    List<String> labels(){
+        var names=labels(store,order);
+        if(examples)names.removeIf(name->!builtIn(name));
+        return names;
+    }
     private static List<String> labels(SharedPreferences store,LibraryOrder order){
         var names=new ArrayList<>(store.getStringSet("catalog",Set.of()));
         names.sort(String.CASE_INSENSITIVE_ORDER);
@@ -102,7 +111,7 @@ final class Tags {
         host.getSharedPreferences(STORE,0).edit().remove("item:"+key).apply();
     }
     boolean matches(String key){return values("item:"+key).containsAll(selected);}
-    String title(String name){return title(host,values("catalog"),name);}
+    String title(String name){return title(host,examples?DEFAULTS:values("catalog"),name);}
     private static String title(Context host,Collection<String> catalog,String name){
         String label=switch(name){
             case GAMES -> host.getString(R.string.tag_games);
@@ -126,7 +135,9 @@ final class Tags {
     private static String display(Context host,SharedPreferences store,List<String> catalog,String key){
         var names=new ArrayList<>(catalog);
         names.retainAll(store.getStringSet("item:"+key,Set.of()));
-        names.replaceAll(name->title(host,catalog,name));
+        boolean sample=key.startsWith("ondevice/");
+        if(sample)names.removeIf(name->!builtIn(name));
+        names.replaceAll(name->title(host,sample?DEFAULTS:catalog,name));
         return names.isEmpty()?"":"#"+String.join("  #",names);
     }
     void mount(LinearLayout parent,Runnable onChange){
@@ -147,7 +158,7 @@ final class Tags {
         chips.removeAllViews();
         chip("",selected.isEmpty());
         sorted=labels();
-        if(drag!=null)drag.items(sorted,sorted);
+        if(drag!=null)drag.items(examples?labels(store,order):sorted,sorted);
         for(String name:sorted)chip(name,selected.contains(name));
     }
     private static boolean category(String name){
@@ -158,11 +169,11 @@ final class Tags {
         TextView t=ui.action(all?host.getString(R.string.ui_all):"#"+title(name),active?MINT:MUTED,"",v->{
             if(all)selected.clear();
             else if(!selected.add(name))selected.remove(name);
-            else if(selectionKey.equals("filter:examples")&&category(name))
+            else if(examples&&category(name))
                 selected.removeIf(other->!other.equals(name)&&category(other));
             refresh();
         });
-        if(!all&&drag!=null)drag.bind(t,t,name,name,()->manage(name));
+        if(!all&&drag!=null)drag.bind(t,t,name,name,builtIn(name)?null:()->manage(name));
         t.setSelected(active);t.setTextSize(12.5f);t.setBackground(ui.touch(active?0xff203d40:BG,10));
         ui.pad(t,10,0,10,0);
         LinearLayout.LayoutParams lp=ui.params(ui.wrap,31);
@@ -179,18 +190,21 @@ final class Tags {
         return tag;
     }
     void bindButton(TextView tag,String key,String title){
-        tag.setText(values("item:"+key).isEmpty()?R.string.ui_tag:R.string.ui_tags);
+        tag.setText(display(key).isEmpty()?R.string.ui_tag:R.string.ui_tags);
         tag.setContentDescription(host.getString(R.string.ui_edit_tags_for)+title);
         tag.setOnClickListener(v->edit(key,title));
     }
     void edit(String key,String title){
+        boolean sample=examples||key.startsWith("ondevice/");
         Set<String> pending=new HashSet<>(values("item:"+key));
+        if(sample)pending.removeIf(name->!builtIn(name));
         LinearLayout box=ui.box(true,PANEL);
         EditText input=new EditText(host);
         input.setSingleLine();input.setHint(host.getString(R.string.ui_new_tag_name_e_g_work));
         input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         LinearLayout addLine=ui.box(false,PANEL);
-        addLine.addView(input,ui.weight(true,1));box.addView(addLine,ui.params(ui.match,48));
+        addLine.addView(input,ui.weight(true,1));
+        if(!sample)box.addView(addLine,ui.params(ui.match,48));
         LinearLayout entries=ui.box(true,PANEL);
         ScrollView scroll=new ScrollView(host){
             @Override protected void onMeasure(int width,int height){
@@ -200,17 +214,17 @@ final class Tags {
         };
         scroll.addView(entries);
         box.addView(scroll,ui.params(ui.match,ui.wrap));
-        for(String name:labels())addOption(entries,pending,name);
+        for(String name:labels())if(!sample||builtIn(name))addOption(entries,pending,name,sample);
         Runnable add=()->{
             String name=clean(input);if(name==null)return;
             for(String known:pending)if(known.equalsIgnoreCase(name)){input.setError(host.getString(R.string.ui_tag_already_selected));return;}
             for(int i=0;i<entries.getChildCount();i++){
-                CheckBox cb=(CheckBox)entries.getChildAt(i);
+                CheckBox cb=(CheckBox)((LinearLayout)entries.getChildAt(i)).getChildAt(0);
                 if(cb.getText().toString().equalsIgnoreCase(name)||name.equalsIgnoreCase((String)cb.getTag())){
                     cb.setChecked(true);input.setText("");return;
                 }
             }
-            pending.add(name);addOption(entries,pending,name);
+            pending.add(name);addOption(entries,pending,name,false);
             input.setText("");scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));
         };
         TextView create=ui.action(host.getString(R.string.ui_add),MINT,"",v->add.run());
@@ -219,10 +233,14 @@ final class Tags {
         AlertDialog d=ui.editDialog(host.getString(R.string.ui_tag_editor_title)+title,input,box,"")
             .setNegativeButton(host.getString(R.string.ui_cancel),null).setPositiveButton(host.getString(R.string.ui_save),null).create();
         d.setOnShowListener(ignored->d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
-            if(!input.getText().toString().trim().isEmpty()){
+            if(!sample&&!input.getText().toString().trim().isEmpty()){
                 add.run();if(input.getText().length()>0)return;
             }
-            var names=new HashSet<>(values("catalog"));names.addAll(pending);
+            var names=new HashSet<>(values("catalog"));
+            if(sample){
+                // Preserve hidden legacy associations, without restoring a deleted definition.
+                for(String old:values("item:"+key))if(!builtIn(old)&&names.contains(old))pending.add(old);
+            }else names.addAll(pending);
             store.edit().putStringSet("catalog",names).putStringSet("item:"+key,new HashSet<>(pending)).apply();
             d.dismiss();refresh();
         }));
@@ -233,9 +251,14 @@ final class Tags {
     }
     org.json.JSONObject operate(String key,String target,String text,String to)throws java.io.IOException{
         String tag=text.trim(),dest=to.trim();
+        boolean sample=examples||key.startsWith("ondevice/");
         if(!target.equals("list")){
             if(!valid(tag))throw new java.io.IOException(host.getString(R.string.ui_use_1_to_20_characters));
-            String existing=labels().stream().filter(v->tag.equalsIgnoreCase(v)||tag.equalsIgnoreCase(title(v))).findFirst().orElse(null);
+            String existing=labels().stream().filter(v->!sample||builtIn(v))
+                .filter(v->tag.equalsIgnoreCase(v)||tag.equalsIgnoreCase(sample?title(host,DEFAULTS,v):title(v))).findFirst().orElse(null);
+            if(sample&&existing==null)throw new java.io.IOException(host.getString(R.string.tag_samples_builtin));
+            if(existing!=null&&builtIn(existing)&&(target.equals("rename")||target.equals("delete")))
+                throw new java.io.IOException(host.getString(R.string.tag_builtin_fixed));
             if(existing==null&&!target.equals("add"))throw new java.io.IOException(host.getString(R.string.ui_tag_not_found));
             switch(target){
                 case "add","remove" -> {
@@ -258,7 +281,8 @@ final class Tags {
         }
         sorted=null;
         var names=labels();
-        names.replaceAll(this::title);
+        if(sample)names.removeIf(name->!builtIn(name));
+        names.replaceAll(name->sample?title(host,DEFAULTS,name):title(name));
         return Protocol.obj("tags",StudioActions.clip(display(key),500),"catalog",StudioActions.clip(String.join("、",names),900));
     }
     private String clean(EditText input){
@@ -268,19 +292,44 @@ final class Tags {
         }
         return name;
     }
-    private void addOption(LinearLayout entries,Set<String> pending,String name){
+    private void addOption(LinearLayout entries,Set<String> pending,String name,boolean sample){
         CheckBox option=new CheckBox(host);
         option.setText(title(name));option.setTag(name);option.setTextColor(INK);option.setChecked(pending.contains(name));
         option.setOnCheckedChangeListener((v,checked)->{if(checked)pending.add(name);else pending.remove(name);});
-        entries.addView(option,ui.params(ui.match,44));
+        var row=ui.box(false,PANEL);
+        option.setMinHeight(ui.dp(44));
+        row.addView(option,new LinearLayout.LayoutParams(0,ui.wrap,1));
+        if(!sample&&builtIn(name)){
+            row.addView(ui.label(host.getString(R.string.tag_builtin),12,MUTED,false),ui.params(64,44));
+        }else if(!sample&&values("catalog").contains(name)){
+            var remove=ui.action(host.getString(R.string.ui_delete),RED,"",v->confirmDelete(name,()->{
+                pending.remove(name);
+                entries.removeView(row);
+            }));
+            remove.setContentDescription(host.getString(R.string.ui_delete_tag)+" #"+name);
+            remove.setTextSize(13);remove.setFilterTouchesWhenObscured(true);
+            host.controls.protect(remove);
+            row.addView(remove,ui.params(64,44));
+        }
+        entries.addView(row,ui.params(ui.match,ui.wrap));
+    }
+    private void confirmDelete(String name,Runnable removed){
+        if(!host.foreground()||host.controls.clicking()||builtIn(name)||!values("catalog").contains(name))return;
+        // Keep irreversible deletion outside the controllable library dialog, even in auto mode.
+        var dialog=new AlertDialog.Builder(host).setTitle(host.getString(R.string.ui_delete_tag_prefix)+title(name))
+            .setMessage(R.string.tag_delete_notice)
+            .setNegativeButton(R.string.ui_cancel,null).setPositiveButton(R.string.ui_delete,(d,b)->{
+                if(!host.foreground()||host.controls.clicking()||!values("catalog").contains(name))return;
+                change(name,null);
+                removed.run();
+            }).show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
     }
     private void manage(String old){
         host.controlMenu("#"+title(old),List.of(host.getString(R.string.ui_rename),host.getString(R.string.ui_delete_tag),host.getString(R.string.ui_reorder)),StudioControls.LIBRARY,i->{
             if(i==2){drag.options(old,"#"+title(old));return;}
             if(i==1){
-                StudioControls.dialog(host,StudioControls.LIBRARY|StudioControls.RISK).setTitle(host.getString(R.string.ui_delete_tag_prefix)+title(old)+"？")
-                    .setMessage(host.getString(R.string.ui_remove_this_tag_from_all_samples))
-                    .setNegativeButton(host.getString(R.string.ui_cancel),null).setPositiveButton(host.getString(R.string.ui_delete),(d,b)->change(old,null)).show();
+                confirmDelete(old,()->{});
                 return;
             }
             EditText input=new EditText(host);input.setSingleLine();input.setText(title(old));input.selectAll();
@@ -298,14 +347,16 @@ final class Tags {
         });
     }
     private void change(String old,String next){
+        if(builtIn(old)||!values("catalog").contains(old))return;
         if(next==null)order.forget(old);else order.rename(labels(),old,next);
         var writer=store.edit();
         for(String key:store.getAll().keySet()){
+            if(!key.equals("catalog")&&!key.startsWith("filter:")&&!key.startsWith("item:"))continue;
             var names=new HashSet<>(values(key));
             if(!names.remove(old))continue;
             if(next!=null)names.add(next);
             writer.putStringSet(key,names);
         }
-        writer.apply();selected.clear();selected.addAll(values(selectionKey));refresh();
+        writer.apply();selected.clear();selected.addAll(values(selectionKey));selected.retainAll(labels());refresh();
     }
 }

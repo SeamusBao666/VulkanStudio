@@ -56,6 +56,10 @@ python -B tools/verify_agent_preview.py --complete --phone-arm64 app/build/phone
 python -B tools/verify_agent_preview.py --local-codex --phone-arm64 app/build/phoneCodex/outputs/apk/debug/app-debug.apk
 ```
 
+需单独签名时，在同一环境执行 `.\gradlew.bat -PphoneArm64 -PlocalCodex :app:assembleRelease`，生成 `app/build/phoneCodex/outputs/apk/release/app-release-unsigned.apk`。此文件禁用调试，不能直接安装。签名由发行人另行完成，签名后用上面的个人版校验命令检查最终 APK。密钥和密码不要写进源码、构建参数或日志。构建成功不代表获得第三方服务的公开分发资格。
+
+个人手机包从本仓库 GitHub Releases 检查公开稳定版本。发布清单与更新 APK 必须同属一条稳定版发布记录。清单名为 `vicofun-update.json`，校验规则见 [GithubRelease](../app/src/github/java/dev/vklab/lab/GithubRelease.java)。更新只接受相同包名、相同单签名和严格增长的版本号。签名前分别规划直装版和 Play 版的证书及版本号。签名不同的安装不能相互覆盖，应用也不会自动卸载旧版本。迁移前先验证工程导出和重新导入。
+
 两种手机包与通用直装包同为 `dev.vklab.lab`，版本 0.19.1（72），不能并装。核验 APK 可检查签名、包名、功能开关、原生库及许可材料，不能验证登录资格、远端推理或真机行为。通用交付请使用前面的双 ABI 命令。不要在手机包上安装测试插件。
 
 ## 构建选项
@@ -66,9 +70,9 @@ python -B tools/verify_agent_preview.py --local-codex --phone-arm64 app/build/ph
 | `-PstudioLite` | `app/build/lite` 下的轻量版，只含 ADK、Koog。版本名带 `-lite`。 |
 | `-PplayPreview :app:bundleRelease` | `app/build/play` 下的 Play 预览包（0.19.1-play-preview，版本码 73），只含 ADK、Koog。 |
 | `-PdriverTest` | 独立包名的[设备测试](DRIVER-DEVICE-TESTS.md)，仅用于无账号、无个人数据的空白模拟器，不能与 `-PphoneArm64` 组合。 |
-| `-PlocalCodex` | 仅限符合资格的个人本地 debug 实验，单独使用时产物在 `app/build/codex/outputs/apk/debug/app-debug.apk`，以 `--local-codex` 核验，使用常规包名，不得分享。 |
+| `-PlocalCodex` | 限符合资格的个人使用，单独使用时产物在 `app/build/codex/outputs/apk/debug/app-debug.apk`，以 `--local-codex` 核验，使用常规包名，不得分享。 |
 
-普通版、Lite 和 Play 均关闭 ChatGPT 套餐登录。免费分享、源码可见或订阅 ChatGPT 均不自动授予应用接入资格。请遵守 [Sign in with ChatGPT 条款](https://openai.com/policies/sign-in-with-chatgpt-terms/)和各服务商要求，不要复制桌面登录信息。个人实验和测试选项不用于正式打包。
+普通版、Lite 和 Play 均关闭 ChatGPT 套餐登录。免费分享、源码可见或订阅 ChatGPT 均不自动授予应用接入资格。请遵守 [Sign in with ChatGPT 条款](https://openai.com/policies/sign-in-with-chatgpt-terms/)和各服务商要求，不要复制桌面登录信息。测试插件不能随正式包分发。
 
 ## 原生输入和第三方材料
 

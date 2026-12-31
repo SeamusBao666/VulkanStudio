@@ -80,9 +80,10 @@ final class FeedbackPanel {
         context=option(R.string.feedback_context);
         frame=option(R.string.feedback_frame);
         form.addView(paragraph(a.getString(R.string.feedback_safety),13,MUTED));
-        dialog=privateDialog(new AlertDialog.Builder(a).setTitle(R.string.feedback_title)
+        dialog=safeDialog(new AlertDialog.Builder(a).setTitle(R.string.feedback_title)
             .setView(scroll).setPositiveButton(R.string.feedback_review,null)
-            .setNeutralButton(R.string.feedback_export,null).setNegativeButton(R.string.ui_cancel,null));
+            .setNeutralButton(R.string.feedback_export,null).setNegativeButton(R.string.ui_cancel,null),false);
+        privateWhileEditing(dialog,description,steps);
     }
     private TextView paragraph(String text,int size,int color){
         var view=ui.label(text,size,color,false);
@@ -122,6 +123,9 @@ final class FeedbackPanel {
         });
         dialog.setOnCancelListener(ignored->cancel());
         dialog.setCanceledOnTouchOutside(false);
+        // AlertDialog checks for text editors when it first installs the custom view.
+        // An empty container at show() would set FLAG_ALT_FOCUSABLE_IM.
+        showForm();
         ui.showPrivateEditor(dialog);
         back=dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
         next=dialog.getButton(AlertDialog.BUTTON_POSITIVE);
@@ -136,7 +140,7 @@ final class FeedbackPanel {
             if(body==null)preview();else if(confirmed())submit();
         });
         export.setOnClickListener(v->save());
-        edit();
+        export.setVisibility(View.GONE);
     }
     private boolean manual(){
         return a.foreground()&&!a.isFinishing()&&!a.isDestroyed()&&dialog.isShowing()&&!a.controls.clicking();
@@ -147,12 +151,16 @@ final class FeedbackPanel {
         status.setVisibility(View.GONE);
         scroll.scrollTo(0,0);
     }
+    private void showForm(){
+        reset();
+        content.addView(form);
+    }
     private void edit(){
         generation++;
         saving=null;
         body=null;baseline=origin=null;draftContext=null;reviewedMessage=null;confirm=null;
         dialog.setTitle(R.string.feedback_title);
-        reset();content.addView(form);
+        showForm();
         back.setText(R.string.ui_cancel);
         next.setText(R.string.feedback_review);
         next.setEnabled(true);
@@ -328,6 +336,7 @@ final class FeedbackPanel {
                 done=true;
                 body=null;baseline=origin=null;draftContext=null;reviewedMessage=null;
                 reset();
+                description.getText().clear();steps.getText().clear();
                 status.setTextColor(MINT);
                 status.setText(a.getString(R.string.feedback_success,id));
                 status.setVisibility(View.VISIBLE);

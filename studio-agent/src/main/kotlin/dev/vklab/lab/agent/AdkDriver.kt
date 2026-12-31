@@ -167,11 +167,9 @@ private class StudioModel(
                 admissions = calls.associate { call ->
                     val id = checkNotNull(call.id)
                     check(id.isNotBlank() && seen.add(id))
-                    val args = call.argsJson.mapValues { (_, raw) ->
-                        val field = raw.jsonPrimitive
-                        if (field.isString) field.content else field.long
-                    }
-                    add(Part(functionCall = FunctionCall(call.tool, args, "vf:$id")))
+                    // ADK accepts JsonElement values. Preserve the provider's types for
+                    // TaskActions so one bad field gets a normal, recoverable tool error.
+                    add(Part(functionCall = FunctionCall(call.tool, call.argsJson, "vf:$id")))
                     val admission = Admission(previous)
                     if (!independent) previous = admission.done
                     id to admission
@@ -208,6 +206,7 @@ private class AdkTool(private val action: StudioAction, private val binding: Stu
         currentCoroutineContext().ensureActive()
         val arguments = JsonObject(args.mapValues { (_, value) ->
             when (value) {
+                is JsonElement -> value
                 is String -> JsonPrimitive(value)
                 is Long -> JsonPrimitive(value)
                 is Int -> JsonPrimitive(value)

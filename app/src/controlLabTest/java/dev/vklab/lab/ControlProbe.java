@@ -101,7 +101,8 @@ public final class ControlProbe extends Instrumentation {
             catch(ClassNotFoundException good){}
         }
         var expected=Map.of(ApiVendor.OPENAI,"platform.openai.com/api-keys",ApiVendor.CLAUDE,"platform.claude.com/settings/keys",
-            ApiVendor.DEEPSEEK,"platform.deepseek.com/api_keys",ApiVendor.GEMINI,"aistudio.google.com/apikey");
+            ApiVendor.DEEPSEEK,"platform.deepseek.com/api_keys",ApiVendor.GEMINI,"aistudio.google.com/api-keys",
+            ApiVendor.GLM,"bigmodel.cn/usercenter/proj-mgmt/apikeys");
         ui(()->{
             a.ai();
             var codex=((Assistant)get(a,"assistant")).codex;
@@ -115,18 +116,23 @@ public final class ControlProbe extends Instrumentation {
                 show.invoke(codex);
                 var d=(AlertDialog)get(codex,"popup");
                 var root=d.getWindow().getDecorView();
-                check(d.isShowing()&&(d.getWindow().getAttributes().flags&android.view.WindowManager.LayoutParams.FLAG_SECURE)!=0,"private");
-                check(labels(root,a.getString(R.string.api_key_link)+"  ↗").size()==1,"official link");
-                check(labels(root,a.getString(R.string.ui_usage)+"  ▾").size()==1,"usage button");
-                var toggle=(android.widget.CheckBox)labels(root,a.getString(R.string.api_keep)).get(0);
-                check(!toggle.isChecked()&&!toggle.isSaveEnabled()&&toggle.getFilterTouchesWhenObscured(),"opt-in");
+                check(d.isShowing()&&(d.getWindow().getAttributes().flags&android.view.WindowManager.LayoutParams.FLAG_SECURE)==0
+                    &&root.getImportantForContentCapture()==android.view.View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS,
+                    "empty form capture policy");
+                check(labels(root,a.getString(R.string.api_get_key)+" ↗").size()==1,"official link");
+                check(labels(root,a.getString(BuildConfig.PLAY?R.string.ui_usage:R.string.api_local_usage)+"  ▾").size()==1,"usage button");
+                check(d.getButton(AlertDialog.BUTTON_POSITIVE).getText().toString().equals(a.getString(R.string.api_login)),"login action");
+                var reveal=(android.widget.CheckBox)labels(root,a.getString(R.string.api_show_key)).get(0);
+                check(!reveal.isChecked()&&!reveal.isSaveEnabled()&&reveal.getFilterTouchesWhenObscured(),"masked by default");
                 d.cancel();
             }
             bind.invoke(codex,(Object)null);
             var store=new ApiKeyStorage(a);
             var vendor=ApiVendor.GEMINI;
             String dummy=UUID.randomUUID().toString();
-            store.update(vendor,dummy,false,()->true,err->check(err==null,"session"));
+            store.update(vendor,dummy,false,()->true,err->check(err!=null,"no unsaved login"));
+            check(!vendor.ready()&&!ApiKeyStorage.saved(a,vendor),"temporary login refused");
+            vendor.configure(dummy);
             check(vendor.ready()&&!ApiKeyStorage.saved(a,vendor),"no saved key");
             store.update(vendor,null,false,()->true,err->check(err==null,"forget"));
             check(!vendor.ready()&&!ApiKeyStorage.saved(a,vendor),"cleared");
@@ -146,7 +152,7 @@ public final class ControlProbe extends Instrumentation {
         ui(()->{a.open(clean);a.runCurrent();check(Project.load(a,clean.key())!=null,"saved");return null;});
         for(int i=0;i<300&&ui(a::deviceActive);i++)Thread.sleep(100);
         check(ui(a::report).getInt("exitCode")==0,"clean run");
-        out.putString("verified","four private settings, exact official links (not opened), usage, opt-in off, ephemeral synthetic key, removal, overflow, manual save+run exit 0, wireless backend absent");
+        out.putString("verified","four private settings, exact official links (not opened), usage, mandatory storage, synthetic key, removal, overflow, manual save+run exit 0, wireless backend absent");
         out.putString("notTested","real biometric or screen lock, browser login, billing");
     }
     void libraries()throws Exception{

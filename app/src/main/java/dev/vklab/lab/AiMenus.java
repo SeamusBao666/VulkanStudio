@@ -41,7 +41,14 @@ final class AiMenus {
         name.setClickable(false);name.setFocusable(false);name.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
         name.setTextSize(15);
         row.addView(name,ui.weight(true,1));
-        if(detail!=null)row.addView(ui.label(detail,12,MUTED,false));
+        if(detail!=null){
+            var state=ui.label(detail,12,MUTED,false);
+            if(detail.contains("\n")){
+                state.setSingleLine(false);state.setMaxLines(2);
+                state.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+            }
+            row.addView(state);
+        }
         if(selected){
             var iconView=new ImageView(a);
             iconView.setImageDrawable(new StudioGlyph("check",MINT));row.addView(iconView,ui.params(20,20));
@@ -69,22 +76,46 @@ final class AiMenus {
         if(expose)a.controls.menu(popup);
         popup.showAsDropDown(anchor,0,above?-h-anchor.getHeight()-gap:gap,Gravity.START);
     }
-    void providers(View anchor,Consumer<ApiVendor> select,Runnable clearLocal){
+    // Only report local readiness. Never unlock a key, fetch an account label or contact a provider.
+    private String apiState(ApiVendor vendor){
+        if(vendor.ready())return a.getString(R.string.ui_configured);
+        return ApiKeyStorage.saved(a,vendor)?a.getString(R.string.ui_unlock):null;
+    }
+    private String planState(ChatGptAuth auth){
+        if(!BuildConfig.CHATGPT_PLAN||!auth.signedIn()||auth.cleanupPending())return null;
+        if(auth.locked())return a.getString(R.string.ui_unlock);
+        return a.getString(auth.planGranted()?R.string.ui_signed_in:R.string.ui_reauthorize);
+    }
+    void providers(View anchor,ChatGptAuth auth,Consumer<ApiVendor> select,Runnable clearLocal){
         var box=start(a.getString(R.string.ui_choose_built_in_ai));
         boolean openai=ApiVendor.selected==ApiVendor.OPENAI||BuildConfig.CHATGPT_PLAN&&ApiVendor.selected==null;
-        option(box,"OpenAI",BuildConfig.CHATGPT_PLAN?"ChatGPT / API":"API Key","ai",openai,()->openAi(anchor,select,clearLocal));
-        for(ApiVendor vendor:ApiVendor.values())if(vendor!=ApiVendor.OPENAI)
-            option(box,vendor.title,vendor.ready()?a.getString(R.string.ui_configured):"API Key","model",ApiVendor.selected==vendor,()->select.accept(vendor));
+        String plan=planState(auth),api=apiState(ApiVendor.OPENAI);
+        String detail=plan==null?"":"ChatGPT · "+plan;
+        if(api!=null)detail+=(detail.isEmpty()?"":"\n")+"API · "+api;
+        if(detail.isEmpty())detail=BuildConfig.CHATGPT_PLAN?"ChatGPT / API":"API Key";
+        option(box,"OpenAI",detail,"ai",openai,()->openAi(anchor,auth,select,clearLocal));
+        for(ApiVendor vendor:ApiVendor.values())if(vendor!=ApiVendor.OPENAI){
+            String state=apiState(vendor);
+            option(box,vendor.title,state==null?"API Key":"API · "+state,"model",ApiVendor.selected==vendor,()->select.accept(vendor));
+        }
         display(anchor,box,false,false);
     }
-    private void openAi(View anchor,Consumer<ApiVendor> select,Runnable clearLocal){
+    private void openAi(View anchor,ChatGptAuth auth,Consumer<ApiVendor> select,Runnable clearLocal){
         var box=start(a.getString(R.string.ai_openai_access));
+        String plan=planState(auth),api=apiState(ApiVendor.OPENAI);
         option(box,a.getString(R.string.ui_chatgpt_sign_in),
-            a.getString(BuildConfig.CHATGPT_PLAN?R.string.ui_plan:R.string.engine_unavailable),
+            plan!=null?plan:a.getString(BuildConfig.CHATGPT_PLAN?R.string.ui_plan:R.string.engine_unavailable),
             "ai",BuildConfig.CHATGPT_PLAN&&ApiVendor.selected==null,BuildConfig.CHATGPT_PLAN?()->select.accept(null):null);
-        option(box,"API Key",a.getString(R.string.ui_billed_separately),"model",ApiVendor.selected==ApiVendor.OPENAI,()->select.accept(ApiVendor.OPENAI));
+        option(box,"API Key",api!=null?api:a.getString(R.string.ui_billed_separately),"model",ApiVendor.selected==ApiVendor.OPENAI,()->select.accept(ApiVendor.OPENAI));
         if(clearLocal!=null)option(box,a.getString(R.string.ui_clear_local_login),"ChatGPT","",false,clearLocal);
         display(anchor,box,false,false);
+    }
+    PopupWindow console(View anchor,boolean commands,Consumer<Boolean> choose){
+        var box=start(a.getString(R.string.ui_console));
+        option(box,a.getString(R.string.cli_output),null,"stack",!commands,()->choose.accept(false));
+        option(box,a.getString(R.string.cli_title),null,"terminal",commands,()->choose.accept(true));
+        display(anchor,box,false,false);
+        return popup;
     }
     void external(View anchor,int active,Consumer<Integer> choose){
         var box=start(a.getString(R.string.ui_choose_external_ai));
@@ -172,7 +203,7 @@ final class AiMenus {
     }
     void approval(Approval mode,String notice,Consumer<Approval> choose){
         var box=sheet(a.getString(R.string.ui_approval_mode));
-        StudioUi.protectWindow(sheet);
+        StudioUi.protectWindow(sheet,false);
         a.controls.protect(box);
         var group=new RadioGroup(a);
         group.setOrientation(LinearLayout.VERTICAL);box.addView(group,ui.params(-1,ui.wrap));
@@ -203,18 +234,27 @@ final class AiMenus {
     }
 
     // Provider-specific rows are supplied by the selected integration.
-    void gpt(ChatGptAuth auth,AiHistory history,Runnable manage,Runnable usage,Runnable switchToApi,Consumer<Boolean> saveHistory){
+    void gpt(ChatGptAuth auth,AiHistory history,boolean working,
+             Runnable manage,Runnable usage,Runnable switchToApi,Consumer<Boolean> saveHistory){
         var box=sheet("OpenAI · ChatGPT");
+        String email=working?"":auth.label();
+        StudioUi.protectWindow(sheet,!email.isEmpty());
+        a.controls.protect(box);
         var card=ui.box(true,SURFACE);card.setBackground(ui.round(0xff222f42,14));
         ui.pad(card,12,4,12,4);box.addView(card,ui.params(-1,ui.wrap));
         String state=auth.locked()?a.getString(R.string.ui_locked):auth.signedIn()?a.getString(R.string.ui_signed_in):a.getString(R.string.ui_sign_in);
+        if(!email.isEmpty())state=email;
         var account=ui.action(a.getString(R.string.ui_chatgpt_account),INK,"",v->{dismiss();manage.run();});
         account.setText(a.getString(R.string.ai_gpt_account,state));account.setTextSize(15);
         account.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
-        card.addView(account,ui.params(-1,52));
-        var quota=ui.action(a.getString(BuildConfig.PLAY?R.string.ui_usage:R.string.ui_usage_and_limits),INK,"",v->{dismiss();usage.run();});
+        account.setSingleLine(false);account.setMinHeight(ui.dp(52));
+        if(!working)card.addView(account,ui.params(-1,ui.wrap));
+        String title=BuildConfig.PLAY?a.getString(R.string.ui_usage):a.getString(R.string.api_check_usage)+" ↗";
+        var quota=ui.action(title,INK,"",v->{dismiss();usage.run();});
+        if(!BuildConfig.PLAY)quota.setContentDescription(a.getString(R.string.ui_manage_usage));
         quota.setTextSize(15);quota.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
         card.addView(quota,ui.params(-1,52));
+        if(working){show(box);return;}
         var api=ui.action(a.getString(R.string.ai_use_api),LILAC,"",v->{dismiss();switchToApi.run();});
         api.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);api.setTextSize(15);
         card.addView(api,ui.params(-1,48));

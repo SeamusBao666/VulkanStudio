@@ -17,13 +17,13 @@ final class CodexUiChecks {
     private static final String PROMPT="只调用 read 读取 main.cpp，核对返回值。";
     private static final String DONE="已核对返回值 31415";
     private final StudioAiChecks test;
-    private final ApiChecks ui;
+    final ApiChecks ui;
     private final ApiVendor vendor;
-    private final String model,effort;
+    final String model,effort;
     private final boolean longTask;
     private final String opaque=UUID.randomUUID().toString(),call="call_"+UUID.randomUUID();
     private final List<ProviderContract.Mock> posts=new CopyOnWriteArrayList<>();
-    private final CodexPanel panel;
+    final CodexPanel panel;
     private final StudioActivity a;
 
     static void run(StudioAiChecks test,StudioActivity a,boolean deepseek,boolean flash)throws Exception{
@@ -38,7 +38,7 @@ final class CodexUiChecks {
             "requires empty signed-out emulator");
         new CodexUiChecks(test,a,vendor,false).api();
     }
-    private CodexUiChecks(StudioAiChecks test,StudioActivity a,ApiVendor vendor,boolean flash)throws Exception{
+    CodexUiChecks(StudioAiChecks test,StudioActivity a,ApiVendor vendor,boolean flash)throws Exception{
         this.test=test;this.a=a;
         ui=new ApiChecks(test);
         ui.activity=a;
@@ -53,7 +53,7 @@ final class CodexUiChecks {
         test.runOnMainSync(task);
         return task.get();
     }
-    private void option(String label)throws Exception{
+    void option(String label)throws Exception{
         main(()->{
             var popup=(PopupWindow)field(field(panel,"menus"),"popup");
             var rows=(ViewGroup)((ViewGroup)popup.getContentView()).getChildAt(0);
@@ -68,7 +68,7 @@ final class CodexUiChecks {
         });
         test.waitForIdleSync();
     }
-    private void choose(String value)throws Exception{
+    void choose(String value)throws Exception{
         main(()->{
             var rows=((AlertDialog)field(panel,"popup")).getListView();
             for(int i=0;i<rows.getCount();i++){
@@ -140,7 +140,7 @@ final class CodexUiChecks {
             "output_index",i,"item",items.get(i))));
         return body.append(frame(obj("type","response.completed","response",response))).toString();
     }
-    private static String text(View view){
+    static String text(View view){
         if(view instanceof TextView label)return label.getText().toString();
         var result=new StringBuilder();
         if(view instanceof ViewGroup rows)for(int i=0;i<rows.getChildCount();i++)result.append(text(rows.getChildAt(i)));
@@ -203,11 +203,20 @@ final class CodexUiChecks {
         String lookup=ProviderContract.wire(vendor,obj("action","read","path",Project.ENTRY).toString(),true);
         String result=ProviderContract.wire(vendor,DONE,false);
         String endpoint=vendor.url(model);
+        boolean glm=vendor==ApiVendor.GLM;
+        if(glm)check("https://open.bigmodel.cn/api/paas/v4/chat/completions".equals(endpoint)
+            &&vendor.ids.equals(List.of("glm-4.7-flash","glm-4.6v-flash")),"GLM endpoint or models");
+        var unexpected=new java.util.concurrent.atomic.AtomicInteger();
         java.net.URL.setURLStreamHandlerFactory(protocol->!Set.of("http","https").contains(protocol)?null:
             new java.net.URLStreamHandler(){
                 @Override protected java.net.URLConnection openConnection(java.net.URL url)throws IOException{
-                    if(!url.toString().equals(endpoint)||posts.size()>=4)throw new IOException("unexpected request");
-                    var mock=new ProviderContract.Mock(url,posts.size()%2==0?lookup:result,false);
+                    int index=posts.size();
+                    if(!url.toString().equals(endpoint)||index>=(glm?12:4)){
+                        unexpected.incrementAndGet();throw new IOException("unexpected request");
+                    }
+                    String body=index%2==0?lookup:result;
+                    if(glm&&index>=4)body=body.replace(model,vendor.ids.get(1));
+                    var mock=new ProviderContract.Mock(url,body,false);
                     posts.add(mock);return mock;
                 }
             });
@@ -219,43 +228,35 @@ final class CodexUiChecks {
         test.waitForIdleSync();
         try{
             ui.click("builtinTab");option(vendor.title);
-            ui.click("modelPicker");choose(model);
-            if(vendor==ApiVendor.GEMINI)choose(a.getString(R.string.ui_provider_default));
-            ui.enterKey();
-            check(ApiVendor.selected==vendor&&vendor.ready()&&posts.isEmpty()&&!ApiKeyStorage.saved(a,vendor)&&
-                model.equals(((ModelProvider.Selection)field(panel,"selection")).slug()),"account setup");
-            ((AiHistory)field(panel,"history")).enabled(false);
-            for(var engine:List.of(AgentDriver.Engine.ADK,AgentDriver.Engine.KOOG)){
-                ui.click("modePicker");
-                var rows=main(()->(ViewGroup)((ViewGroup)((PopupWindow)field(field(panel,"menus"),"popup"))
-                    .getContentView()).getChildAt(0));
-                check(main(()->{
-                    for(int i=0;i<rows.getChildCount();i++){
-                        var row=rows.getChildAt(i);
-                        if(Objects.toString(row.getContentDescription(),"").startsWith("Agent · Codex · "))
-                            return !row.isEnabled()&&text(row).contains(a.getString(R.string.engine_codex_account));
-                    }
-                    return false;
-                }),"unsupported Codex was offered");
-                option("Agent · "+engine.title);
-                int count=posts.size();
-                var task=main(()->{
-                    ((EditText)field(panel,"input")).setText(PROMPT);
-                    check(panel.engine()==engine&&((View)field(panel,"send")).performClick()&&a.operator.active(),"send");
-                    return (StudioOperator.ProviderTask)field(field(a.operator,"current"),"modelTask");
-                });
-                test.awaitUi(()->!a.operator.active(),"API tool receipt");
-                test.waitForIdleSync();
-                var usage=task.totals();
-                test.checkpoint(vendor.title+" "+engine.title+" posts="+usage.posts()+" tools="+usage.tools());
-                check(posts.size()==count+2&&usage.posts()==2&&usage.tools()==1&&usage.reports()==2,"API accounting");
-                String next=posts.get(count+1).sent.toString("UTF-8");
-                check(next.contains(SOURCE)&&!next.contains(ProviderContract.KEY)&&next.contains(
-                    vendor==ApiVendor.CLAUDE?"tool_use_id":"functionResponse"),"missing tool output");
-                String feed=main(()->text(((ChatFeed)field(panel,"feed")).view));
-                check(feed.contains(DONE)&&!feed.contains("hidden-signature")&&!feed.contains(ProviderContract.KEY)&&
-                    main(()->a.current().sameContents(source)&&a.approvalMode()==Approval.MANUAL),"reply, project or scope");
+            if(!glm){
+                ui.click("modelPicker");choose(model);
+                if(vendor==ApiVendor.GEMINI)choose(a.getString(R.string.ui_provider_default));
             }
+            ui.enterKey();
+            var selection=panel.choices().model();
+            check(ApiVendor.selected==vendor&&vendor.ready()&&posts.isEmpty()&&!ApiKeyStorage.saved(a,vendor)&&
+                (glm?ModelProvider.Selection.AUTO.equals(selection):model.equals(selection.slug())),"account setup");
+            var history=(AiHistory)field(panel,"history");
+            boolean remember=history.enabled();
+            history.enabled(false);
+            try{
+                if(glm)glmMenu(false,false);
+                agents(source,null);
+                if(glm){
+                    var image=DriverChecks.color(android.graphics.Color.CYAN);
+                    var refs=(AiScreenshot)field(panel,"screenshot");
+                    main(()->{refs.restoreSelection(List.of(image));return null;});
+                    glmMenu(true,false);
+                    agents(source,image);
+                    main(()->{refs.restoreSelection(List.of(image));return null;});
+                    glmMenu(true,true);
+                    ui.click("modePicker");test.press(a.getString(R.string.ui_chat_mode));
+                    check(panel.choices().preview()&&vendor.ids.get(1).equals(panel.choices().model().slug())
+                        &&refs.selected().equals(List.of(image)),"Chat lost GLM selection or image");
+                    agents(source,image);
+                }
+                check(unexpected.get()==0,"unexpected API request");
+            }finally{history.enabled(remember);}
             // Restore a Codex preference only after leaving the incompatible API.
             if(previous==AgentDriver.Engine.CODEX){
                 ui.click("builtinTab");option(ApiVendor.DEEPSEEK.title);
@@ -264,6 +265,87 @@ final class CodexUiChecks {
             check(a.getSharedPreferences("agent_driver",0).edit().commit(),"restore driver");
         }finally{
             main(()->{a.operator.interrupt("测试结束");vendor.configure(null);ApiVendor.selected=null;return null;});
+        }
+    }
+    private void glmMenu(boolean image,boolean manual)throws Exception{
+        int count=posts.size();
+        String automatic=a.getString(R.string.ui_auto_prefix)+vendor.ids.get(image?1:0);
+        String custom=a.getString(R.string.ui_custom_model);
+        String title=a.getString(R.string.ai_model,a.getString(R.string.ai_model_auto));
+        check(ModelProvider.Selection.AUTO.equals(panel.choices().model())
+            &&main(()->title.equals(text((View)field(panel,"modelPicker")))),"GLM default changed");
+        ui.click("modelPicker");
+        main(()->{
+            var dialog=(AlertDialog)field(panel,"popup");
+            var rows=dialog.getListView();
+            var expected=image?List.of(automatic,vendor.ids.get(1),custom):List.of(automatic,model,vendor.ids.get(1),custom);
+            check(rows.getCount()==expected.size()&&rows.getCheckedItemPosition()==0
+                &&!ApiChecks.visible(dialog.getButton(AlertDialog.BUTTON_NEUTRAL)),"GLM presets or refresh");
+            for(int i=0;i<rows.getCount();i++)check(expected.get(i).equals(rows.getItemAtPosition(i)),"GLM model order");
+            return null;
+        });
+        choose(manual?vendor.ids.get(1):automatic);
+        var choice=panel.choices().model();
+        check(posts.size()==count&&choice.effort().isEmpty()&&choice.slug().equals(manual?vendor.ids.get(1):""),
+            "GLM model, discovery or reasoning level");
+    }
+    private void glmPost(ProviderContract.Mock post,AiImage image)throws Exception{
+        var body=new JSONObject(post.sent.toString("UTF-8"));
+        String expected=vendor.ids.get(image==null?0:1);
+        check(expected.equals(body.getString("model"))&&body.getBoolean("stream")&&body.getJSONArray("tools").length()>0
+            &&!body.has("reasoning_effort")&&!body.has("response_format")
+            &&("Bearer "+ProviderContract.KEY+"ui").equals(post.getRequestProperty("Authorization")),"GLM request");
+        var messages=body.getJSONArray("messages");
+        var urls=new ArrayList<String>();
+        for(int i=0;i<messages.length();i++){
+            var parts=messages.getJSONObject(i).optJSONArray("content");
+            if(parts==null)continue;
+            for(int j=0;j<parts.length();j++){
+                var part=parts.getJSONObject(j);
+                if("image_url".equals(part.optString("type")))urls.add(part.getJSONObject("image_url").getString("url"));
+            }
+        }
+        check(urls.equals(image==null?List.of():List.of(image.dataUrl())),"GLM missing, duplicate or unselected image");
+    }
+    void codexUnavailable(int reason)throws Exception{
+        ui.click("modePicker");
+        var rows=main(()->(ViewGroup)((ViewGroup)((PopupWindow)field(field(panel,"menus"),"popup"))
+            .getContentView()).getChildAt(0));
+        check(main(()->{
+            for(int i=0;i<rows.getChildCount();i++){
+                var row=rows.getChildAt(i);
+                if(Objects.toString(row.getContentDescription(),"").startsWith("Agent · Codex · "))
+                    return !row.isEnabled()&&text(row).contains(a.getString(reason));
+            }
+            return false;
+        }),"unsupported Codex was offered");
+    }
+    private void agents(Project source,AiImage image)throws Exception{
+        for(var engine:List.of(AgentDriver.Engine.ADK,AgentDriver.Engine.KOOG)){
+            if(image!=null&&engine==AgentDriver.Engine.KOOG)
+                main(()->{((AiScreenshot)field(panel,"screenshot")).restoreSelection(List.of(image));return null;});
+            codexUnavailable(R.string.engine_codex_account);
+            option("Agent · "+engine.title);
+            int count=posts.size();
+            var task=main(()->{
+                ((EditText)field(panel,"input")).setText(PROMPT);
+                check(panel.engine()==engine&&((View)field(panel,"send")).performClick()&&a.operator.active(),"send");
+                return (StudioOperator.ProviderTask)field(field(a.operator,"current"),"modelTask");
+            });
+            test.awaitUi(()->!a.operator.active(),"API tool receipt");
+            test.waitForIdleSync();
+            var usage=task.totals();
+            check(posts.size()==count+2&&usage.posts()==2&&usage.tools()==1&&usage.reports()==2,"API accounting");
+            String selected=panel.choices().model().slug();
+            if(selected.isEmpty())selected="auto "+new JSONObject(posts.get(count).sent.toString("UTF-8")).getString("model");
+            test.checkpoint(vendor.title+" "+engine.title+" "+selected+" posts="+usage.posts()+" tools="+usage.tools());
+            String next=posts.get(count+1).sent.toString("UTF-8");
+            check(next.contains(SOURCE)&&!next.contains(ProviderContract.KEY)&&next.contains(
+                vendor==ApiVendor.CLAUDE?"tool_use_id":vendor==ApiVendor.GLM?"tool_call_id":"functionResponse"),"missing tool output");
+            if(vendor==ApiVendor.GLM)for(int i=count;i<count+2;i++)glmPost(posts.get(i),image);
+            String feed=main(()->text(((ChatFeed)field(panel,"feed")).view));
+            check(feed.contains(DONE)&&!feed.contains("hidden-signature")&&!feed.contains(ProviderContract.KEY)&&
+                main(()->a.current().sameContents(source)&&a.approvalMode()==Approval.MANUAL),"reply, project or scope");
         }
     }
     private void exercise()throws Exception{
@@ -288,11 +370,24 @@ final class CodexUiChecks {
         check(main(()->{
             var picker=(TextView)field(panel,"modelPicker");
             var label=picker.getText().toString();
-            return label.contains(vendor.title)&&!label.contains(a.getString(R.string.plan_in_use));
+            return label.equals(a.getString(R.string.ai_model,a.getString(R.string.ai_model_auto)))
+                &&label.contentEquals(picker.getContentDescription())&&label.contentEquals(picker.getTooltipText())
+                &&picker.getLineCount()==1&&picker.getLayout().getEllipsisCount(0)==0;
         }),"API selection mislabeled as plan");
         ui.click("modelPicker");choose(model);choose("("+effort+")");
         var expected=new ModelProvider.Selection(model,effort);
         check(expected.equals(field(panel,"selection")),"model not selected");
+        test.waitForIdleSync();
+        main(()->{
+            var picker=(TextView)field(panel,"modelPicker");
+            var label=a.getString(R.string.ai_selected_model,field(panel,"modelTitle"),CodexPanel.level(a,effort));
+            check(label.contentEquals(picker.getText())&&label.contentEquals(picker.getContentDescription())
+                &&label.contentEquals(picker.getTooltipText())&&picker.getLineCount()==1
+                &&picker.getLayout().getEllipsisCount(0)==0,"model and effort only");
+            test.checkpoint("API model "+label+" screenDp="+a.getResources().getConfiguration().screenWidthDp
+                +" lines="+picker.getLineCount()+" ellipsis="+picker.getLayout().getEllipsisCount(0));
+            return null;
+        });
         var factory=CodexPanel.class.getDeclaredField("builtin");factory.setAccessible(true);
         var original=(AiMenus.Provider)factory.get(panel);
         var history=CodexPanel.class.getDeclaredField("history");history.setAccessible(true);

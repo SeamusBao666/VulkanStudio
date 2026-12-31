@@ -38,19 +38,21 @@ public final class StudioAiChecks extends Instrumentation {
     private boolean providers,functions,localMcp,idleMcp,taskMcp,scopeMcp,sdkMcp,koogMcp,nativeWifi,adbPair,autoAdb,phoneWifi,sdkHeaders,gltfSdk;
     private String xrExercise,spatialExercise,upgrade;
     private String apkCheck;
+    boolean offlineClipboard;
     private boolean browserLab;
     private String browserMode;
     private int xrDisplay;
     @Override public void onCreate(Bundle extras){
         super.onCreate(extras);
         String mode=extras==null?null:extras.getString("exercise");
+        offlineClipboard=extras!=null&&"true".equals(extras.getString("offlineClipboard"));
         browserMode=mode;
         browserLab="browser-lab".equals(mode)||"browser-profile".equals(mode)||"browser-restore".equals(mode)||"browser-panel".equals(mode)||"browser-launch".equals(mode);
         if(mode!=null&&mode.startsWith("review-"))review=mode;
         if("device-tools".equals(mode)||"device-screen".equals(mode)||"device-live".equals(mode)||
             "device-input".equals(mode)||"device-display".equals(mode))deviceTrial=mode;
         if(extras!=null)xrDisplay=Integer.parseInt(extras.getString("xrDisplay","0"));
-        if("apk".equals(mode)||"apk-permissions".equals(mode)||"apk-window".equals(mode)||"apk-xr".equals(mode))apkCheck=mode;
+        if("apk".equals(mode)||"apk-archive-pair".equals(mode)||"apk-export-ui".equals(mode)||"apk-permissions".equals(mode)||"apk-window".equals(mode)||"apk-xr".equals(mode))apkCheck=mode;
         playOnly="play".equals(mode);
         gitCatalog="git-catalog".equals(mode);
         gitBoundaries="git-boundaries".equals(mode);
@@ -72,7 +74,7 @@ public final class StudioAiChecks extends Instrumentation {
         operatorOnly="operator".equals(mode);
         sdkHeaders="sdk-headers".equals(mode);
         providers="providers".equals(mode);
-        if(mode!=null&&(mode.startsWith("driver-")||
+        if(mode!=null&&(mode.startsWith("driver-")||mode.startsWith("approval-")||mode.equals("manual-run")||
             Set.of("agent-draft","agent-flow","agent-run","agent-permissions","draft-undo").contains(mode)))agentTrial=mode;
         functions="functions".equals(mode);
         idleMcp="mcp-idle".equals(mode);
@@ -315,6 +317,37 @@ public final class StudioAiChecks extends Instrumentation {
         Bundle status=new Bundle();
         try{
             Context ctx=getTargetContext();
+            if("project-tags".equals(browserMode)||"project-tags-read".equals(browserMode)){
+                ProjectTagChecks.run(this,status,"project-tags-read".equals(browserMode));
+                finish(Activity.RESULT_OK,status);return;
+            }
+            if("project-selection".equals(browserMode)){
+                LibraryChecks.savedSelection(this,status);
+                finish(Activity.RESULT_OK,status);return;
+            }
+            if("project-copy".equals(browserMode)){
+                LibraryChecks.savedCopy(this,status);
+                finish(Activity.RESULT_OK,status);return;
+            }
+            if("more-menu".equals(browserMode)){
+                var a=(StudioActivity)startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                try{
+                    awaitUi(()->a.foreground()&&a.hasWindowFocus(),"editor");
+                    CommonSettingsChecks.options(this,a);
+                    CommonSettingsChecks.languages(this,a);
+                    status.putString("more-menu","PASS · two columns and accessible actions");
+                }finally{runOnMainSync(a::finish);}
+                finish(Activity.RESULT_OK,status);return;
+            }
+            if("project-controls".equals(browserMode)){
+                new CommonSettingsChecks(this).controls(ctx);
+                status.putString("project-controls","PASS · project and console buttons");
+                finish(Activity.RESULT_OK,status);return;
+            }
+            if("feedback-ime".equals(browserMode)){
+                FeedbackChecks.ime(this,status);
+                finish(Activity.RESULT_OK,status);return;
+            }
             if("feedback-frame".equals(browserMode)){
                 FeedbackFrameChecks.run(this,status);
                 finish(Activity.RESULT_OK,status);return;
@@ -341,9 +374,14 @@ public final class StudioAiChecks extends Instrumentation {
                 status.putString(review,(String)kind.getDeclaredMethod("run",StudioAiChecks.class,String.class).invoke(null,this,review));
                 finish(Activity.RESULT_OK,status);return;
             }
+            if("awake".equals(browserMode)){
+                AwakeChecks.run(this,ctx);
+                status.putString("awake","PASS · manual run, AI task display, settings and stop");
+                finish(Activity.RESULT_OK,status);return;
+            }
             if(captureOnly){
                 CaptureChecks.run(this,ctx);
-                status.putString("capture","PASS · editor, synthetic Agent events, protected grant, restored Agent");
+                status.putString("capture","PASS · editor, feedback pixels, browser, synthetic Agent events, protected input and ordinary grant");
                 finish(Activity.RESULT_OK,status);return;
             }
             if(terminalOnly){
@@ -367,7 +405,9 @@ public final class StudioAiChecks extends Instrumentation {
                 finish(Activity.RESULT_OK,status);return;
             }
             if(apkCheck!=null){
-                if(apkCheck.equals("apk-window"))WindowChecks.run(this,ctx);
+                if(apkCheck.equals("apk-archive-pair"))ApkExportUiChecks.pair(this,ctx);
+                else if(apkCheck.equals("apk-export-ui"))ApkExportUiChecks.run(this,ctx);
+                else if(apkCheck.equals("apk-window"))WindowChecks.run(this,ctx);
                 else if(apkCheck.equals("apk-permissions"))status.putString("permissions",ApkChecks.permissions(ctx));
                 else ApkChecks.run(ctx,apkCheck.equals("apk-xr"));
                 if(apkCheck.equals("apk"))DeliveryChecks.run(this,ctx);
@@ -460,6 +500,16 @@ public final class StudioAiChecks extends Instrumentation {
                     new DraftUndoChecks(this).run(status);
                     finish(Activity.RESULT_OK,status);return;
                 }
+                if(agentTrial.equals("manual-run")){
+                    ManualRunChecks.run(this);
+                    status.putString(agentTrial,"PASS · manual run trust and revocation");
+                    finish(Activity.RESULT_OK,status);return;
+                }
+                if(agentTrial.startsWith("approval-")){
+                    ApprovalChecks.run(this,agentTrial);
+                    status.putString(agentTrial,"PASS · approval and restart");
+                    finish(Activity.RESULT_OK,status);return;
+                }
                 if(agentTrial.startsWith("driver-")){
                     new DriverChecks(this).run(agentTrial,status);
                     finish(Activity.RESULT_OK,status);return;
@@ -470,7 +520,7 @@ public final class StudioAiChecks extends Instrumentation {
             }
             if(providers){
                 new ApiChecks(this).run();
-                status.putString("providers","PASS · four synthetic HTTPS adapters, tools, images, SSE and JSON, error and cancellation, key isolation, Agent pause/resume, OpenAI Agent and no-code manual preview, retained chat mode");
+                status.putString("providers","PASS · five synthetic HTTPS adapters, tools, images, SSE and JSON, error and cancellation, key isolation, Agent pause/resume, OpenAI Agent and no-code manual preview, retained chat mode");
                 finish(Activity.RESULT_OK,status);return;
             }
             if(functions||wifiPort!=0||localMcp){
@@ -573,17 +623,21 @@ public final class StudioAiChecks extends Instrumentation {
             }
             if(preview){
                 new PreviewChecks(this).run(slowChat,foregroundPreview);
-                status.putString("preview",foregroundPreview?"PASS · foreground cancellation and unapplied draft":"PASS");
+                status.putString("preview",foregroundPreview?"PASS · default cancellation, opted-in background completion and unapplied draft":"PASS");
                 finish(Activity.RESULT_OK,status);
                 return;
             }
             if(chat){
                 new ConversationChecks(this).run(slowChat);
+                status.putString("chat","PASS · conversation and account controls");
                 finish(Activity.RESULT_OK,status);
                 return;
             }
-            if(exercise&&!treeOnly&&!framesOnly)check(new AiHistory(ctx).list().isEmpty()&&!new AiHistory(ctx).hasReply(),
-                "requires an empty chat history on the dedicated AVD");
+            if(exercise&&!treeOnly&&!framesOnly){
+                var dirs=ctx.getNoBackupFilesDir().listFiles((d,n)->n.equals("ai-history")||n.startsWith("ai-history-CHATGPT-"));
+                check(dirs!=null&&java.util.Arrays.stream(dirs).allMatch(d->d.list()!=null&&d.list().length==0),
+                    "requires an empty chat history on the dedicated AVD");
+            }
             authChecks(ctx);
             status.putString("auth",BuildConfig.CHATGPT_PLAN?
                 "PASS · Keystore, browser intent, PKCE, random state, loopback rejection and access_denied twice":
@@ -643,8 +697,8 @@ public final class StudioAiChecks extends Instrumentation {
             if(exercise)exerciseCatalog(ctx,treeOnly?new String[0]:rows,tree);
             finish(Activity.RESULT_OK,status);
         }catch(Throwable e){
-            if(browserLab||gitOnly||terminalOnly||captureOnly||agentTrial!=null||koogMcp||loginOnly||
-                "feedback".equals(browserMode)||"feedback-frame".equals(browserMode)){
+            if(browserLab||gitOnly||terminalOnly||captureOnly||"awake".equals(browserMode)||agentTrial!=null||koogMcp||loginOnly||
+                "feedback-ime".equals(browserMode)||"feedback".equals(browserMode)||"feedback-frame".equals(browserMode)){
                 // Class and line numbers only, including failures inside Android transport adapters.
                 StringBuilder trace=new StringBuilder();
                 for(Throwable t=e;t!=null&&trace.length()<1500;t=t.getCause()){
@@ -900,14 +954,6 @@ public final class StudioAiChecks extends Instrumentation {
     void press(String label)throws Exception{
         clickButton(label);
         waitForUiFrame();
-    }
-    private static Button findAccept(android.view.View v){
-        if(v instanceof Button b && b.isShown() && "信任并运行".contentEquals(b.getText()))return b;
-        if(v instanceof android.view.ViewGroup g)for(int i=0;i<g.getChildCount();i++){
-            Button result=findAccept(g.getChildAt(i));
-            if(result!=null)return result;
-        }
-        return null;
     }
     // Use only in a disposable, signed-out test environment.
     private static void checkXrLink(Context ctx,Project project,ElfEntry.Entry entry,boolean usesLoader)throws Exception{
@@ -1380,8 +1426,10 @@ public final class StudioAiChecks extends Instrumentation {
                         runner.start(p,"",results::offer);
                     });
                 }else{
-                    runOnMainSync(()->{a.loadDraft(p);a.runCurrent();});
-                    clickButton("信任并运行");
+                    runOnMainSync(()->{
+                        a.loadDraft(p);a.runCurrent();
+                        check(a.deviceActive(),"bundled Spatial source unexpectedly blocked");
+                    });
                 }
                 awaitUi(()->(!runner.active()&&(independent?!results.isEmpty():a.report().has("exitCode")))||
                     ui.console.getText().toString().contains("vkQueuePresentKHR=0"),id+" launch");
@@ -1395,7 +1443,7 @@ public final class StudioAiChecks extends Instrumentation {
                     check(log.contains("Spatial unavailable. Vulkan continues.")&&log.contains("vkQueuePresentKHR=0"),log);
                     if(!independent&&id.equals("spatial_xr")){
                         runOnMainSync(ui.vr::performClick);
-                        press("知道了");
+                        awaitUi(()->ui.console.getText().toString().contains(a.getString(R.string.ui_openxr_support)),"VR support guidance");
                     }
                     Thread.sleep(5000);
                     runOnMainSync(()->check(runner.running()&&!runner.paused()&&!runner.inXr(),id+" lost preview"));
@@ -1840,11 +1888,7 @@ public final class StudioAiChecks extends Instrumentation {
                 check(ui.bar.indexOfChild(ui.vr)==ui.bar.indexOfChild(ui.run)+1,"VR after playback");
                 check(ui.expand.getParent()==ui.projectRow&&ui.projectRow.getParent()==
                     (ui.tools.getParent()==ui.body?ui.bar:ui.monitor),"fullscreen action follows project controls");
-                runOnMainSync(ui.vr::performClick);
-                awaitUi(()->runner.inXr()&&!runner.active()&&visitReady(runner),"empty Activity");
-                check(ui.vr.isSelected()&&ui.fullVr.isSelected(),"empty VR highlight");
-                runOnMainSync(ui.vr::performClick);
-                awaitUi(()->!runner.inXr()&&!runner.active()&&a.foreground()&&!ui.vr.isSelected(),"empty exit");
+                runOnMainSync(()->verifyVrLocked(ui,runner));
             }
             // Supply only this bundled in-memory fixture. Never replace the editor draft or backup.
             runOnMainSync(()->runner.start(prepared,"",r->{}));
@@ -1861,7 +1905,7 @@ public final class StudioAiChecks extends Instrumentation {
                     runOnMainSync(()->{a.setRate(30);runner.enterXr();});
                     awaitUi(()->ui.console.getText().toString().contains("switch open 1"),"ship joystick active");
                     Thread.sleep(750);
-                    if(xrDisplay!=0)focusPreview((android.view.View)field(runner,"screen"));
+                    if(xrDisplay!=0)tapView((android.view.View)field(runner,"screen"));
                     for(int fps:new int[]{30,60,30,0}){
                         runOnMainSync(()->a.setRate(fps));
                         checkRateDialog(a,fps==0?a.getString(R.string.ui_display_refresh_limit):fps+" FPS");
@@ -1920,7 +1964,7 @@ public final class StudioAiChecks extends Instrumentation {
                     awaitUi(()->ui.vr.isSelected() && ui.console.getText().toString().split("switch open 1",-1).length==3,"toolbar enter");
                     if(xrDisplay!=0){
                         awaitUi(()->a.foreground()&&screen.isShown()&&runner.hasFrame(),"both windows visible");
-                        focusPreview(screen);
+                        tapView(screen);
                     }
                     awaitUi(()->a.foreground()&&screen.hasWindowFocus()&&runner.hasFrame(),"flat window available during VR, use -e xrDisplay on phones");
                     clickVrInGame(screen);
@@ -1957,7 +2001,7 @@ public final class StudioAiChecks extends Instrumentation {
                 }finally{shot.recycle();}
                 if(!ui.xrAvailable){
                     clickVrInGame((android.view.View)field(runner,"screen"));
-                    press("知道了");
+                    awaitUi(()->ui.console.getText().toString().contains(a.getString(R.string.ui_openxr_support)),"VR support guidance");
                     check(runner.running()&&!runner.inXr()&&!runner.paused(),"VR guidance preserves 2D playback");
                 }
                 return;
@@ -2196,14 +2240,25 @@ public final class StudioAiChecks extends Instrumentation {
         });
         check(expected.equals(selected[0]),"expected "+expected+" in rate menu, got "+selected[0]);
     }
+    private void verifyVrLocked(StudioUi ui,DeviceRunner runner){
+        check(!runner.running()&&!ui.vr.isEnabled()&&!ui.fullVr.isEnabled(),"VR disabled until program starts");
+        ui.vr.performClick();
+        ui.fullVr.performClick();
+        runner.enterXr();
+        check(!runner.inXr()&&!ui.vr.isSelected()&&!ui.fullVr.isSelected(),"idle and build cannot enter VR");
+    }
     private void verifyVrPlayback(StudioActivity a,StudioUi ui,DeviceRunner runner,Project fixture)throws Exception{
-        runOnMainSync(ui.vr::performClick);
-        awaitUi(()->ui.vr.isSelected()&&visitReady(runner),"empty first");
-        Object original=field(runner,"visit");
-        runOnMainSync(()->runner.start(fixture,"",r->{}));
-        awaitUi(()->ui.console.getText().toString().contains("XR tick 4")||!runner.active(),"play while VR active");
-        check(runner.running()&&ui.console.getText().toString().contains("Activity and VM valid"),"VR context");
-        check(original==field(runner,"visit"),"window reused on play");
+        runOnMainSync(()->{
+            verifyVrLocked(ui,runner);
+            runner.start(fixture,"",r->{});
+            check(runner.active(),"VR fixture compiling");
+            verifyVrLocked(ui,runner);
+        });
+        awaitUi(()->runner.running()&&ui.vr.isEnabled()&&ui.fullVr.isEnabled(),"VR enabled after program start");
+        tapView(ui.vr);
+        awaitUi(()->ui.console.getText().toString().contains("XR tick 4")||!runner.active(),"enter after play");
+        check(runner.running()&&ui.vr.isSelected()&&ui.console.getText().toString().contains("Activity and VM valid"),"VR context");
+        checkpoint("VR disabled during idle and compilation, enabled on program start");
         runOnMainSync(ui.run::performClick);
         awaitUi(runner::paused,"pause VR worker");
         Thread.sleep(250);
@@ -2224,17 +2279,69 @@ public final class StudioAiChecks extends Instrumentation {
         check(ui.console.getText().toString().split("Activity and VM valid",-1).length==2,"started while paused");
         runOnMainSync(ui.run::performClick);
         awaitUi(()->ui.console.getText().toString().split("Activity and VM valid",-1).length==3,"attach after resume");
-        Object beforeStop=field(runner,"visit");
         runOnMainSync(ui.stop::performClick);
-        awaitUi(()->!runner.active()&&runner.inXr()&&visitReady(runner)&&ui.vr.isSelected()
-                &&visitActivity(runner)!=beforeStop,"stop keeps VR");
+        awaitUi(()->!runner.active()&&!runner.inXr()&&a.foreground()&&!ui.vr.isSelected()
+                &&!ui.fullVr.isSelected(),"stop exits VR");
+        runOnMainSync(()->verifyVrLocked(ui,runner));
         int stopped=ui.console.length();
         Thread.sleep(400);
-        check(stopped==ui.console.length(),"VR ticking after stop");
+        check(stopped==ui.console.length()&&!runner.inXr(),"VR restarted after stop");
+        checkpoint("Stop left VR, editor foreground, paused and resumed callbacks preserved");
+
         runOnMainSync(()->runner.start(fixture,"",r->{}));
-        awaitUi(()->ui.console.getText().toString().split("Activity and VM valid",-1).length==4,"new run in VR");
-        runOnMainSync(ui.vr::performClick);
-        awaitUi(()->!runner.inXr()&&runner.running(),"return from second run");
+        awaitUi(runner::running,"flat restart");
+        runOnMainSync(()->{
+            check(!runner.inXr(),"flat restart inherited VR");
+            ui.vr.performClick();
+            check(runner.inXr()&&!runner.vrReady(),"entering VR");
+            ui.stop.performClick();
+        });
+        awaitUi(()->!runner.active()&&!runner.inXr()&&a.foreground(),"stop during entry");
+        Thread.sleep(900);
+        awaitUi(()->a.foreground()&&a.hasWindowFocus()&&!runner.inXr()&&!ui.vr.isSelected(),"late VR window closed");
+        checkpoint("Stop while entering VR, no late attach or reopen");
+
+        // Use the same native app request for Stop, a normal return and an error return.
+        var automatic=new Project("VrAutoExit","cpp",Map.of(Project.ENTRY,"""
+            #include <studio_vr.hpp>
+            #include <atomic>
+            #include <unistd.h>
+            #include <cstdio>
+            struct ANativeWindow;
+            std::atomic<bool> entered{false};
+            extern "C" void studio_vr_enter(const StudioVrContext*){
+                entered=true;
+            }
+            extern "C" int studio_main(ANativeWindow*){
+                int mode=getchar();
+                studio::enter_vr();
+                for(int i=0;i<1500&&!entered;i++)usleep(10000);
+                if(!entered)return 42;
+                printf("auto VR callback %c\\n",mode);
+                if(mode=='S')sleep(15);
+                usleep(800000);
+                return mode=='E'?17:0;
+            }
+            """)).check();
+        for(String mode:List.of("S","N","E")){
+            int expected=mode.equals("S")?130:mode.equals("E")?17:0;
+            var results=new ArrayBlockingQueue<JSONObject>(1);
+            runOnMainSync(()->runner.start(automatic,mode,results::offer));
+            String marker="auto VR callback "+mode;
+            awaitUi(()->!results.isEmpty()||(runner.vrReady()&&ui.vr.isSelected()
+                &&ui.console.getText().toString().contains(marker)),"app entered VR "+mode);
+            if(mode.equals("S"))runOnMainSync(()->{
+                check(runner.running()&&runner.vrReady()&&ui.vr.isSelected(),"Stop during app-requested VR");
+                ui.stop.performClick();
+            });
+            var result=results.poll(25,TimeUnit.SECONDS);
+            check(result!=null&&result.optInt("exitCode",-1)==expected&&ui.console.getText().toString().contains(marker),
+                "app requested VR and exited "+expected);
+            awaitUi(()->!runner.active()&&!runner.inXr()&&a.foreground()&&!ui.vr.isSelected()
+                &&!ui.fullVr.isSelected(),"program exit leaves VR "+expected);
+            runOnMainSync(()->verifyVrLocked(ui,runner));
+            checkpoint("Program requested VR, entered callback and returned to the editor, exit="+expected);
+        }
     }
 
     // Keep the actual flat surface interactive during the second visit. A phone's
@@ -2255,7 +2362,7 @@ public final class StudioAiChecks extends Instrumentation {
         }
         public void close(){if(xrDisplay!=0)removeMonitor(this);}
     }
-    private void focusPreview(android.view.View view){
+    void tapView(android.view.View view){
         int[] xy=new int[2];
         runOnMainSync(()->{
             view.getLocationOnScreen(xy);
@@ -2306,9 +2413,6 @@ public final class StudioAiChecks extends Instrumentation {
     }
     private static boolean visitReady(DeviceRunner runner){
         return runner.vrReady();
-    }
-    private static Object visitActivity(DeviceRunner runner){
-        try{return field(runner,"visit");}catch(Exception e){return null;}
     }
     void awaitUi(java.util.function.BooleanSupplier check,String label)throws Exception{
         boolean[] ready={false};
@@ -2374,7 +2478,7 @@ public final class StudioAiChecks extends Instrumentation {
         try{
             var d=(android.app.AlertDialog)field(panel,"popup");
             return d!=null&&d.isShowing()&&d.getWindow().getDecorView().hasWindowFocus()&&
-                (d.getWindow().getAttributes().flags&android.view.WindowManager.LayoutParams.FLAG_SECURE)!=0;
+                (d.getWindow().getAttributes().flags&android.view.WindowManager.LayoutParams.FLAG_SECURE)==0;
         }catch(Exception e){throw new AssertionError(e);}
     }
     private void verifyLoginStop(StudioActivity a,Object panel,TextView send)throws Exception{
@@ -2395,7 +2499,7 @@ public final class StudioAiChecks extends Instrumentation {
         var monitor=addMonitor(browser,new ActivityResult(Activity.RESULT_CANCELED,null),true);
         try{
             runOnMainSync(()->{input.setText("未登录草稿");send.performClick();});
-            awaitUi(()->popupVisible(panel),"protected plan disclosure");
+            awaitUi(()->popupVisible(panel),"recordable plan disclosure");
             check(!ChatGptAuth.authorizing()&&monitor.getHits()==0,"authorization before disclosure");
             press(a.getString(R.string.plan_continue));
             awaitUi(()->monitor.getHits()==1&&ChatGptAuth.authorizing()&&status.isShown()&&
@@ -2441,14 +2545,13 @@ public final class StudioAiChecks extends Instrumentation {
             uiScreen("portrait-cover");
             check(ui.canvas.getChildAt(0) instanceof ImageView image&&image.getDrawable()!=null
                 &&ui.vr.isShown()&&!ui.xrAvailable&&!a.deviceActive(),"offline cover and VR entry without runtime");
-            awaitUi(a::hasWindowFocus,"portrait VR window");
+            awaitUi(()->a.hasWindowFocus()&&!ui.vr.isEnabled(),"idle portrait VR disabled");
             runOnMainSync(ui.vr::performClick);
-            press("知道了");
-            check(!a.deviceActive()&&!ui.vr.isSelected(),"unsupported VR did not start a program");
+            check(!a.deviceActive()&&!ui.vr.isSelected(),"idle VR did not start a program");
             runOnMainSync(a::projects);
             uiScreen("portrait-projects");
             var projectPage=getUiAutomation().getRootInActiveWindow();
-            for(String label:List.of("保存","另存为","分享","丢弃"))
+            for(String label:List.of("保存",a.getString(R.string.ui_save_as),"分享","丢弃"))
                 check(projectPage.findAccessibilityNodeInfosByText(label).stream().anyMatch(node->
                     label.equals(node.getContentDescription())&&node.isVisibleToUser()&&node.isClickable()),
                     "project action "+label);
@@ -2586,10 +2689,10 @@ public final class StudioAiChecks extends Instrumentation {
                     }
                 }
             }
-            awaitUi(()->a.hasWindowFocus()&&ui.fullVr.isEnabled(),"full VR window");
+            awaitUi(()->a.hasWindowFocus()&&!ui.fullVr.isEnabled(),"idle fullscreen VR disabled");
             runOnMainSync(ui.fullVr::performClick);
             uiScreen("wide-vr-unavailable");
-            press("知道了");
+            check(a.hasWindowFocus(),"unsupported VR interrupted the flat preview");
             check(ui.full&&!ui.fullVr.isSelected(),"unsupported VR stays in fullscreen");
             runOnMainSync(()->a.full(false));
             check(automation.setRotation(UiAutomation.ROTATION_FREEZE_0),"back to portrait");
@@ -2770,8 +2873,10 @@ public final class StudioAiChecks extends Instrumentation {
                     Protocol.obj("action","ask_user","message","继续吗？").toString(),null);
             });
             awaitUi(a.operator::waiting,"question before manual run");
-            runOnMainSync(a::runCurrent);
-            press("信任并运行");
+            runOnMainSync(()->{
+                a.runCurrent();
+                check(a.deviceActive(),"local Run blocked during Agent question");
+            });
             awaitUi(()->ui.onPage(StudioUi.Page.CODE)&&ui.consolePage&&a.operator.waiting(),"manual console hidden by chat");
             runOnMainSync(()->a.operator.interrupt("test manual run"));
             awaitUi(()->!a.deviceActive()&&a.report().optInt("exitCode",-1)==0,"manual build cancelled with chat");
@@ -3438,7 +3543,7 @@ public final class StudioAiChecks extends Instrumentation {
     private void checkModelUi(StudioActivity a)throws Exception{
         // Test the real dialogs with an in-memory catalog. No query, login or inference is issued.
         var codex=(CodexPanel)field(field(a,"assistant"),"codex");
-        var choose=CodexPanel.class.getDeclaredMethod("chooseModel",List.class,boolean.class);
+        var choose=CodexPanel.class.getDeclaredMethod("chooseModel",List.class,boolean.class,String.class);
         choose.setAccessible(true);
         var prefs=a.getPreferences(0);
         boolean external=prefs.getBoolean("external-ai",false);
@@ -3450,7 +3555,7 @@ public final class StudioAiChecks extends Instrumentation {
             check(picker.isShown(),"model selector");
             var model=new ModelProvider.Model("test-example","Test Example",List.of("low","high"),"low");
             runOnMainSync(()->{
-                try{choose.invoke(codex,List.of(model),false);}
+                try{choose.invoke(codex,List.of(model),false,"");}
                 catch(Exception e){throw new AssertionError(e);}
             });
             for(int index:new int[]{1,2}){
@@ -3462,10 +3567,11 @@ public final class StudioAiChecks extends Instrumentation {
                 });
             }
             Thread.sleep(400);
-            check(picker.getText().toString().contains("Test Example / 高"),"choice not shown");
+            check(a.getString(R.string.ai_selected_model,model.title(),a.getString(R.string.ui_high))
+                .contentEquals(picker.getText()),"choice not shown");
             var button=(android.widget.TextView)field(codex,"account");
             runOnMainSync(button::performClick);
-            press("ChatGPT 账号");
+            press(a.getString(R.string.ui_chatgpt_account));
             Thread.sleep(400);
             var dialog=(AlertDialog)field(codex,"popup");
             runOnMainSync(()->dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick());
@@ -3546,10 +3652,9 @@ public final class StudioAiChecks extends Instrumentation {
                     check(!a.getFileStreamPath(a.current().key()).exists(),"copy overwrites a save");
                 }
                 a.runCurrent();
+                check(a.deviceActive(),"local sample should start without a trust prompt");
             });
-            // The running indicator keeps invalidating the view. Wait for the actual
-            // program result below, not for a continuously drawing UI to become idle.
-            clickButton("信任并运行");
+            // The running indicator keeps invalidating the view. Wait for the actual program result.
             long t=android.os.SystemClock.uptimeMillis();
             long end=t+30000;
             String[] output={""};
@@ -3559,8 +3664,7 @@ public final class StudioAiChecks extends Instrumentation {
                 Thread.sleep(130);
                 runOnMainSync(()->{
                     output[0]=ui.console.getText().toString();
-                    // A queued dialog click can arrive after the first poll. Only an
-                    // actual terminal result means this particular run has ended.
+                    // Require a terminal result for this particular run.
                     done[0]=!a.deviceActive()&&a.report().has("exitCode");
                     presented[0]=output[0].contains("vkQueuePresentKHR=0");
                 });
@@ -3616,7 +3720,7 @@ public final class StudioAiChecks extends Instrumentation {
                 rotated.recycle();
                 if(!ui.xrAvailable){
                     clickVrInGame(screen);
-                    press("知道了");
+                    awaitUi(()->ui.console.getText().toString().contains(a.getString(R.string.ui_openxr_support)),"VR support guidance");
                     check(runner.running()&&!runner.inXr()&&!runner.paused(),"VR guidance preserves GLB preview");
                 }
             }

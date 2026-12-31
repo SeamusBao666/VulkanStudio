@@ -286,6 +286,13 @@ final class StudioTerminal {
         for(String file:p.files.keySet())if(FileExplorer.parent(file).equals(dir))names.add(file.substring(dir.isEmpty()?0:dir.length()+1));
         write(names.isEmpty()?"∅":String.join("\n",names));
     }
+    // Suppress our command echo and recall for explicit credential arguments only.
+    // Do not alter the command passed to sh or try to classify arbitrary program output.
+    private static final java.util.regex.Pattern CREDENTIAL_ARGUMENT=java.util.regex.Pattern.compile(
+        "(?i)(?:^|[\\s;&|])['\"]?(?:--(?:password|token|api-key|access-token|client-secret)(?:=|\\s+)|"+
+        "(?:API_KEY|OPENAI_API_KEY|ANTHROPIC_API_KEY|DEEPSEEK_API_KEY|GEMINI_API_KEY|GLM_API_KEY|ZHIPUAI_API_KEY|GITHUB_TOKEN|GH_TOKEN|ACCESS_TOKEN|PASSWORD|TOKEN)="+
+        "|Authorization:\\s*(?:Bearer|Basic)\\s+)\\S");
+    static boolean credentialArgument(String line){return CREDENTIAL_ARGUMENT.matcher(line).find();}
     private void execute(){
         if(!allowed())return;
         retainedScroll=-1;
@@ -294,7 +301,7 @@ final class StudioTerminal {
             if(line.strip().equals("clear")){transcript.setText("");input.setText("");return;}
             if(!shell.line(line)){fail(R.string.sh_line);return;}
             input.setText("");
-            print("$ "+line,MINT);
+            print(credentialArgument(line)?"$ …":"$ "+line,MINT);
             return;
         }
         if(line.strip().equals("sh")){openShell();return;}
@@ -308,7 +315,7 @@ final class StudioTerminal {
                 try{
                     var query=ProjectFilters.command(parts,line,0);
                     var result=new ProjectFilters(a.current(),cwd).execute(query);
-                    print("❯ "+line,MINT);
+                    print(credentialArgument(line)?"❯ …":"❯ "+line,MINT);
                     String text=result.getString("text").stripTrailing();
                     write((text.isEmpty()?"∅":text)+(result.has("next")?"\n…":""));
                 }catch(Exception invalid){fail(R.string.cli_invalid);}
@@ -322,11 +329,12 @@ final class StudioTerminal {
             // Do not echo arbitrary Git arguments, credentials or message text into scrollback.
             boolean remember=!git||Set.of("git status","git log","git branch","git diff","git help",
                 "git init","git add .","git diff --staged","git log --oneline","git status -s").contains(line.strip());
-            if(remember){
+            if(remember&&!credentialArgument(line)){
                 if(history.size()==40)history.remove(0);
                 history.add(line);
                 print("❯ "+line,MINT);
-            }else if(args.size()>1&&Set.of("add","restore","diff","commit","switch","checkout","branch","log","status").contains(args.get(1))){
+            }else if(!git)print("❯ …",MINT);
+            else if(args.size()>1&&Set.of("add","restore","diff","commit","switch","checkout","branch","log","status").contains(args.get(1))){
                 print("❯ git "+args.get(1)+" …",MINT);
             }
             cursor=history.size();pending="";

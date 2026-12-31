@@ -61,17 +61,20 @@ final class AgentAccess {
         activity.addView(recent);
         var slot=ui.params(-1,-2);slot.bottomMargin=ui.dp(8);body.addView(activity,slot);
         updateTraffic();
-        var access=actions();
-        button(access,running?a.getString(R.string.ui_revoke_execution):a.getString(R.string.ui_allow_external_ai_control),running?0xffffcc91:0xff0e2a26,
-            running?0xff483629:MINT,read,()->assistant.changeExecution(running));
+        if(!assistant.mcp()){
+            var access=actions();
+            button(access,running?a.getString(R.string.ui_revoke_execution):a.getString(R.string.ui_allow_external_ai_control),running?0xffffcc91:0xff0e2a26,
+                running?0xff483629:MINT,read,()->assistant.changeExecution(running));
+        }
         var request=actions();
         button(request,a.getString(R.string.ui_write_request),INK,0xff2b4056,read,assistant::compose);
         button(request,a.getString(R.string.ui_clear_request),INK,0xff2b4056,read&&assistant.hasRequest(),assistant::clearRequest);
         var link=actions();
         button(link,a.getString(R.string.ui_connection),LILAC,0xff262d42,true,assistant::pair);
         button(link,a.getString(R.string.ui_disconnect),RED,0xff422933,true,assistant::close);
-        note(read?a.getString(R.string.ui_backgrounding_keeps_the_connection_but_suspends):
-            a.getString(R.string.ui_open_connection_to_copy_or_share),MUTED);
+        int notice=!read?R.string.ui_open_connection_to_copy_or_share:!assistant.mcp()?
+            R.string.ui_backgrounding_keeps_the_connection_but_suspends:running?R.string.ui_mcp_executing:R.string.ui_mcp_stopped;
+        note(a.getString(notice),MUTED);
     }
     View page(boolean mcp){
         if(mcp){

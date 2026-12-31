@@ -40,7 +40,7 @@ final class PersonalWindow implements BrowserWindow.Page {
         if(closing||loaned||sensitive||exitMovie!=null||view.getProgress()!=100)return null;
         String url=view.getUrl();
         if(BrowserWindow.DEMO.equals(url)||"https://studio.invalid/next".equals(url))return BrowserWindow.DEMO;
-        if(url==null||BrowserPolicy.sensitive(url)||PublicAddress.normalize(url)==null&&!dev.vklab.lab.web.BrowserTransport.publicResult(url))return null;
+        if(url==null||privateUrl(url)||PublicAddress.normalize(url)==null&&!dev.vklab.lab.web.BrowserTransport.publicResult(url))return null;
         return origin(url);
     }
     @Override public boolean desktop(){
@@ -62,15 +62,27 @@ final class PersonalWindow implements BrowserWindow.Page {
         setup();
         String url=view.getUrl();
         String site=origin(url);
+        if(privateUrl(url))pendingSensitive=sensitive=true;
         address=site!=null?site:BrowserWindow.DEMO.equals(url)?url:"";
         title=address.isEmpty()?tr("标签页","Tab"):address;
         progress=view.getProgress();document++;
         visible(false);
     }
     @Override public void discard(){dock.discard(this);}
+    @Override public void privateContent(){
+        if(!loaned||closing)return;
+        pendingSensitive=sensitive=true;
+    }
 
     boolean sensitive;
     private boolean pendingSensitive;
+    static boolean privateUrl(String url){
+        if(url==null||!url.startsWith("https://"))return false;
+        if(url.length()>8192)return true;
+        String decoded=Uri.decode(url).replace('\r',' ').replace('\n',' ');
+        return BrowserPolicy.sensitive(decoded)||decoded.matches(
+            "(?i).*(?:api[-_]?keys?|access[-_]?(?:key|token)|secret|oauth|passport[.]|[?&#](?:auth|token|session|code|key|otp|signature)=).*");
+    }
     static boolean password(int type){
         int field=type&(android.text.InputType.TYPE_MASK_CLASS|android.text.InputType.TYPE_MASK_VARIATION);
         return switch(field){
@@ -124,7 +136,8 @@ final class PersonalWindow implements BrowserWindow.Page {
         if(BrowserWindow.DEMO.equals(start)){demo(false);return;}
         homePage=true;
         String recent=remember?prefs().getString("home",""):"";
-        address=origin(recent)!=null?recent:"";
+        String site=origin(recent);
+        address=site!=null?site:"";
         title=tr("新标签页","New tab");
         String message=tr("输入网址，或点「前往」回到上次的站点。","Enter a URL or tap Go to return to the previous site.");
         String content="<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"+
@@ -204,17 +217,24 @@ final class PersonalWindow implements BrowserWindow.Page {
                 if(closing)return;
                 document++;
                 String site=origin(url);
-                pendingSensitive=site!=null&&(BrowserPolicy.sensitive(url)||
-                    url.matches("(?i).*(?:api[-_]?key|access[-_]?token|secret|oauth|passport[.]).*"));
+                pendingSensitive=privateUrl(url);
                 sensitive|=pendingSensitive;
                 if(site!=null){address=site;title=site;}
                 else if(url.startsWith("data:")){address="";title=tr("新标签页","New tab");}
                 dock.changed(PersonalWindow.this);
             }
+            @Override public void doUpdateVisitedHistory(WebView v,String url,boolean reload){
+                // Same-document navigation may reveal a form without onPageStarted.
+                // Dropping a fragment alone is not proof that the form went away.
+                if(!closing&&privateUrl(url)&&url.equals(v.getUrl())){
+                    pendingSensitive=sensitive=true;
+                    dock.changed(PersonalWindow.this);
+                }
+            }
             @Override public void onPageCommitVisible(WebView v,String url){
                 if(closing||url==null||!url.equals(v.getUrl()))return;
                 // Don't clear the flag until the previous document has left the window.
-                sensitive=pendingSensitive;
+                sensitive=pendingSensitive||privateUrl(url);
                 dock.changed(PersonalWindow.this);
             }
             @Override public void onPageFinished(WebView v,String url){
@@ -229,6 +249,18 @@ final class PersonalWindow implements BrowserWindow.Page {
             }
         });
         view.setWebChromeClient(new WebChromeClient(){
+            @Override public boolean onJsAlert(WebView v,String url,String message,JsResult result){
+                return dock.pageDialog(PersonalWindow.this,url,message,null,result,true);
+            }
+            @Override public boolean onJsConfirm(WebView v,String url,String message,JsResult result){
+                return dock.pageDialog(PersonalWindow.this,url,message,null,result,false);
+            }
+            @Override public boolean onJsPrompt(WebView v,String url,String message,String initial,JsPromptResult result){
+                return dock.pageDialog(PersonalWindow.this,url,message,initial,result,false);
+            }
+            @Override public boolean onJsBeforeUnload(WebView v,String url,String message,JsResult result){
+                return dock.pageDialog(PersonalWindow.this,url,message,null,result,false);
+            }
             @Override public void onReceivedTitle(WebView v,String name){
                 if(!closing&&name!=null&&!name.isBlank()&&!name.startsWith("data:")&&!name.contains("://"))
                     title=name.substring(0,Math.min(64,name.length())).replaceAll("[\\p{Cc}\\p{Cf}]","");

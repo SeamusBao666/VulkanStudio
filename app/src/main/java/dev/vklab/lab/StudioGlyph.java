@@ -88,6 +88,42 @@ import android.graphics.drawable.Drawable;
                     p.moveTo(8,17);p.lineTo(8,6);p.lineTo(20,3);p.lineTo(20,14);c.drawPath(p,ink);
                     ink.setStyle(Paint.Style.FILL);c.drawOval(2,15,9,21,ink);c.drawOval(14,12,21,18,ink);
                 }
+                case "headset" -> {
+                    p.moveTo(5,5);p.lineTo(19,5);p.quadTo(22,5,22,8);p.lineTo(22,15);p.quadTo(22,18,19,18);
+                    p.lineTo(16,18);p.lineTo(13,15);p.lineTo(11,15);p.lineTo(8,18);p.lineTo(5,18);
+                    p.quadTo(2,18,2,15);p.lineTo(2,8);p.quadTo(2,5,5,5);c.drawPath(p,ink);
+                    c.drawCircle(7,11,1.8f,ink);c.drawCircle(17,11,1.8f,ink);
+                }
+                case "language" -> {
+                    c.drawLine(2,5,14,5,ink);c.drawLine(8,2,8,5,ink);
+                    p.moveTo(12,5);p.quadTo(10,13,3,16);p.moveTo(5,9);p.quadTo(7,12,10,14);
+                    p.moveTo(12,21);p.lineTo(17,9);p.lineTo(22,21);p.moveTo(14,17);p.lineTo(20,17);c.drawPath(p,ink);
+                }
+                case "about" -> {
+                    c.drawCircle(12,12,9.5f,ink);c.drawLine(12,11,12,17,ink);c.drawPoint(12,7,ink);
+                }
+                case "update" -> {
+                    c.drawLine(12,3,12,15,ink);
+                    p.moveTo(7,10);p.lineTo(12,15);p.lineTo(17,10);c.drawPath(p,ink);
+                    p.reset();p.moveTo(4,16);p.lineTo(4,20);p.lineTo(20,20);p.lineTo(20,16);c.drawPath(p,ink);
+                }
+                case "rebuild" -> {
+                    c.drawArc(2.5f,2.5f,21.5f,21.5f,-45,302,false,ink);
+                    p.moveTo(15,5);p.lineTo(19,5);p.lineTo(19,1);
+                    p.moveTo(10,8);p.lineTo(16,12);p.lineTo(10,16);p.close();c.drawPath(p,ink);
+                }
+                case "branch" -> {
+                    c.drawCircle(6,5,2.5f,ink);c.drawCircle(6,19,2.5f,ink);c.drawCircle(18,5,2.5f,ink);
+                    c.drawLine(6,7.5f,6,16.5f,ink);p.moveTo(18,7.5f);p.cubicTo(18,15,9,9,6,16);c.drawPath(p,ink);
+                }
+                case "world" -> {
+                    c.drawCircle(12,12,9.5f,ink);c.drawOval(8,2.5f,16,21.5f,ink);c.drawLine(3,12,21,12,ink);
+                }
+                case "feedback" -> {
+                    p.moveTo(6,3);p.lineTo(18,3);p.quadTo(21,3,21,6);p.lineTo(21,14);p.quadTo(21,17,18,17);
+                    p.lineTo(11,17);p.lineTo(5,21);p.lineTo(5,17);p.quadTo(2,17,2,14);p.lineTo(2,6);
+                    p.quadTo(2,3,6,3);c.drawPath(p,ink);c.drawLine(7,8,16,8,ink);c.drawLine(7,12,13,12,ink);
+                }
                 case "model" -> {
                     p.moveTo(12,2);p.lineTo(21,7);p.lineTo(21,17);p.lineTo(12,22);p.lineTo(3,17);p.lineTo(3,7);p.close();
                     p.moveTo(3,7);p.lineTo(12,12);p.lineTo(21,7);p.moveTo(12,12);p.lineTo(12,22);c.drawPath(p,ink);
@@ -138,6 +174,16 @@ import android.graphics.drawable.Drawable;
                     p.moveTo(8,4);p.lineTo(3,9);p.lineTo(8,14);
                     p.moveTo(4,9);p.lineTo(14,9);p.cubicTo(23,9,23,20,15,20);p.lineTo(10,20);
                     c.drawPath(p,ink);
+                }
+                case "copy" -> {
+                    c.drawRoundRect(8,8,21,21,2,2,ink);
+                    p.moveTo(5,16);p.quadTo(3,16,3,14);p.lineTo(3,5);p.quadTo(3,3,5,3);
+                    p.lineTo(14,3);p.quadTo(16,3,16,5);c.drawPath(p,ink);
+                }
+                case "discard" -> {
+                    c.drawLine(3,6,21,6,ink);c.drawLine(9,3,15,3,ink);
+                    p.moveTo(5,6);p.lineTo(6,21);p.lineTo(18,21);p.lineTo(19,6);c.drawPath(p,ink);
+                    c.drawLine(10,10,10,17,ink);c.drawLine(14,10,14,17,ink);
                 }
                 case "save" -> {
                     ink.setStyle(Paint.Style.STROKE);

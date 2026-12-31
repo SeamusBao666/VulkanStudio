@@ -20,17 +20,19 @@ final class ApkExport {
     static final List<String> ABIS=List.of("arm64-v8a","x86_64");
     private static final List<String> LOADERS=List.of("libopenxr_loader.so","libspatial_pack_loader.so");
     record Options(String id,String label,String version,int code,String icon,String key,List<String> abis) {
+        static boolean validId(String id){
+            return id!=null&&id.length()<=127&&id.matches("[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+")
+                    &&!id.equals("dev.vklab.lab")&&!id.equals("dev.vklab.lab.spatial")&&!id.equals("dev.vklab.lab.koog")
+                    &&!id.equals("dev.vklab.lab.koog.protest")&&!id.equals("dev.vklab.lab.agent.preview")
+                    &&!id.equals("dev.vklab.lab.web.preview")&&!id.equals("dev.vklab.lab.web.media")
+                    &&!id.equals("dev.vklab.lab.atoms.preview")&&!id.equals("dev.vklab.lab.review.dec28")
+                    &&!id.equals(BuildConfig.APPLICATION_ID);
+        }
         Options {
             abis=List.copyOf(abis);
             if(abis.isEmpty()||!ABIS.containsAll(abis)||new HashSet<>(abis).size()!=abis.size())
                 throw new IllegalArgumentException("ABI");
-            if(!id.matches("[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+")||id.length()>127
-                    ||id.equals("dev.vklab.lab")||id.equals("dev.vklab.lab.spatial")||id.equals("dev.vklab.lab.koog")
-                    ||id.equals("dev.vklab.lab.koog.protest")||id.equals("dev.vklab.lab.agent.preview")
-                    ||id.equals("dev.vklab.lab.web.preview")||id.equals("dev.vklab.lab.web.media")
-                    ||id.equals("dev.vklab.lab.atoms.preview")||id.equals("dev.vklab.lab.review.dec28")
-                    ||id.equals(BuildConfig.APPLICATION_ID))
-                throw new IllegalArgumentException("applicationId");
+            if(!validId(id))throw new IllegalArgumentException("applicationId");
             if(label.isBlank()||label.length()>80||version.isBlank()||version.length()>64||
                     (label+version).matches("(?s).*[\\p{Cntrl}].*")||code<1||code>2100000000)
                 throw new IllegalArgumentException("label / versionName / versionCode");
