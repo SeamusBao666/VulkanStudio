@@ -33,6 +33,13 @@ abstract class XrVisit {
         try{host.startActivity(i);}
         catch(RuntimeException e){finish(host.getString(R.string.ui_cannot_open_vr_window)+e.getMessage(),false);}
     }
+    private boolean awake;
+    final void requestAwake(boolean enabled){
+        if(!editorControls||!ready()||cancelling||awake==enabled)return;
+        awake=enabled;
+        try{activity.send(Message.obtain(null,XrRunActivity.AWAKE,enabled?1:0,0));}
+        catch(RemoteException e){disconnected();}
+    }
     final void attach(String runId){
         if(!ready()||cancelling||runId.equals(attachedRun))return;
         Message m=Message.obtain(null,XrRunActivity.ATTACH);

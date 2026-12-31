@@ -117,7 +117,7 @@ adb -s emulator-5566 shell am instrument -w -e exercise terminal dev.vklab.lab.t
 
 第三项仅用于专用手机模拟器。每个随包示例均在独立临时仓库中提交，读回、ZIP 导入、核对内容，再交给设备编译器和运行器。控制台检查退出码，图形工程检查 Vulkan 提交显示结果。
 
-第四项在未登录、未配对、默认手动审批的 Android 16 模拟器上检查驱动加载、未授权的 MCP 请求和两项 App Functions 的取消，不授予权限。
+第四项在未登录、未配对、已选择手动审批的 Android 16 模拟器上检查驱动加载、未授权的 MCP 请求和两项 App Functions 的取消，不授予权限。
 
 第五项从带有大模型文件、贴图和嵌套目录的普通工程开始，检查流式 ZIP、源码补丁、大文件的 Git 读回和实际运行输出。
 

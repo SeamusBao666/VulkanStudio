@@ -385,6 +385,11 @@ final class GitChecks {
     @SuppressWarnings("unchecked")
     static void terminal(StudioAiChecks test,Context ctx)throws Exception{
         check(android.os.Build.MODEL.contains("sdk_gphone"),"phone AVD only");
+        for(String line:List.of("tool --token=fixture","tool --api-key fixture","tool --password fixture",
+                "OPENAI_API_KEY=fixture tool","GLM_API_KEY=fixture tool","ZHIPUAI_API_KEY=fixture tool","tool -H 'Authorization: Bearer fixture'"))
+            check(StudioTerminal.credentialArgument(line),"explicit secret echoed");
+        for(String line:List.of("cat tokens.cpp","git diff","echo 'token and password'","tool --tokenizer demo"))
+            check(!StudioTerminal.credentialArgument(line),"ordinary command suppressed");
         check(StudioTerminal.words("git commit -m \"two words\"").equals(List.of("git","commit","-m","two words")),"quoted words");
         for(String line:List.of("ls | cat","build;run","cd 'broken","pwd\nrun","ls > x","$(ls)","x".repeat(4097))){
             try{StudioTerminal.words(line);throw new AssertionError("unsupported syntax");}
@@ -466,14 +471,9 @@ final class GitChecks {
             }
             void show(boolean command)throws Exception{
                 ready();
-                if(!ui.consolePage){
-                    tap(ui.consoleTab);
-                    test.awaitUi(()->a.hasWindowFocus()&&ui.consolePage,"one tap restores console");
-                    test.waitForUiFrame();
-                    if(ui.commandsVisible()==command)return;
-                }
+                boolean entering=!ui.consolePage;
                 tap(ui.consoleTab);
-                test.awaitUi(()->!a.hasWindowFocus(),"console menu");
+                test.awaitUi(()->ui.consolePage&&!a.hasWindowFocus(),"one tap opens console and menu");
                 test.waitForUiFrame();
                 String title=a.getString(command?R.string.cli_title:R.string.cli_output);
                 var target=new TextView[1];
@@ -488,7 +488,7 @@ final class GitChecks {
                     }
                     return false;
                 },"visible menu row");
-                if(!ui.consolePage)test.uiScreen("cli-menu");
+                if(entering)test.uiScreen("cli-menu");
                 else if(ui.root.getWidth()>ui.root.getHeight())test.uiScreen("cli-wide-menu");
                 tap(target[0]);
                 test.awaitUi(()->a.hasWindowFocus()&&ui.consolePage&&ui.commandsVisible()==command,"selected console");
@@ -529,6 +529,10 @@ final class GitChecks {
                 input.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_GO);
             });
             cli.expect("lib/");
+            cli.send("cat --token=synthetic-terminal-only");
+            cli.expect("❯ …");
+            check(!text.getText().toString().contains("synthetic-terminal-only")&&
+                !field(ui.commands,"history").toString().contains("synthetic-terminal-only"),"secret remained in scrollback or recall");
             cli.send("cd lib");cli.send("cat value.hpp");cli.expect("cli round trip");
             test.uiScreen("cli-browse");
             boolean touch=input.isInTouchMode();

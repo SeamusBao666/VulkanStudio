@@ -1,6 +1,6 @@
-# Claude 与 Gemini 兼容性复核
+# Claude、Gemini 与 GLM 兼容性复核
 
-0.19.1 默认使用 ADK，Koog（已弃用）仍可选。覆盖 ADK 与 Koog 的共用供应商适配，普通 Chat 仍走无工具入口。两个驱动均使用原有账号、模型选择、附件检查和用量统计。[直装版中的 Codex](BUILD-THREE-DRIVERS.md) 不支持 Claude 或 Gemini。驱动和渠道见[内置 Agent 驱动](AGENT-DRIVERS.md)。
+0.19.1 默认使用 ADK，Koog（已弃用）仍可选。覆盖 ADK 与 Koog 的共用供应商适配，普通 Chat 仍走无工具入口。两个驱动均使用原有账号、模型选择、附件检查和用量统计。[直装版中的 Codex](BUILD-THREE-DRIVERS.md) 不支持 Claude、Gemini 或 GLM。驱动和渠道见[内置 Agent 驱动](AGENT-DRIVERS.md)。
 
 ## Claude Messages
 
@@ -24,6 +24,14 @@ Gemini 3 和 4 的首个函数调用需要带原始签名，多个调用依次�
 
 Gemini 官方文件输入指南给出的内联请求预算为 100 MB，PDF 为 50 MB。VicoFun 沿用更小的 20 MB 请求预算和设备内存检查，不通过文件托管绕过预算。已有工具附件仍需用户核准，且每个二进制文件最多 1 MiB。[Google 文件输入说明](https://aistudio.google.com/docs/file-input-methods?generate-content=true)
 
+## GLM 标准 Chat Completions
+
+只向 `https://open.bigmodel.cn/api/paas/v4/chat/completions` 提交[所选模型](AI-OPERATOR.md#glm-标准-api)的请求。应用控制密钥、模型、图片和请求预算。Koog 共用客户端组装消息，ADK 与 Koog 使用相同的本地函数定义。普通 Chat 不传工具。不发送 OpenAI 专用参数或平台托管工具。两款免费 Flash 预设关闭思考，省略推理内容。自定义型号使用服务默认设置，避免向[不支持关闭思考的型号](https://docs.bigmodel.cn/cn/guide/start/migrate-to-glm-new)发送禁用参数。按[交错思考要求](https://docs.bigmodel.cn/cn/guide/capabilities/thinking-mode)保留同一任务的工具续轮推理字段，界面和持久历史不显示这些字段。
+
+[流式回复](https://docs.bigmodel.cn/cn/guide/capabilities/streaming)可能没有 `object`。仅在解码前补上事件类型，不推断完成状态。工具调用须有完整 ID、参数、匹配的结束原因和 `[DONE]`。用量按 `prompt_tokens`、`prompt_tokens_details.cached_tokens`、`completion_tokens` 统计，缓存命中已包含在输入中。缺少完整用量时不补估，断流、配额错误不会自动重发。[官方费用说明](https://docs.bigmodel.cn/cn/faq/fee-issues)
+
+同为 HTTP 429 时按[业务码](https://docs.bigmodel.cn/cn/api/api-code)区分 1302 请求限流、1305 模型过载、1308 用量上限和 1113 余额不足。流式错误也按相同代码分类。只显示本地提示，避免把服务端正文带入历史。任务完成部分操作后遇到限流或过载，请先核对编辑和输出。启用历史时可点「继续任务」准备草稿，确认后手动发送。
+
 ## 验证
 
 按照 [ADK 构建和复验](ADK-DRIVER.md#复验) 准备 Android 应用类、`clientClasspath` 和 `STUDIO_TEST_JARS`。在工作树根目录运行
@@ -38,7 +46,7 @@ python -B tools/test_agent.py -v JVMTests.test_provider_adk JVMTests.test_provid
 
 | 套件 | 覆盖与结果 |
 | --- | --- |
-| `ProviderContract` | Claude、Gemini、OpenAI API、DeepSeek 的合成 HTTPS 和流式回复通过。包括初始双图与工具双图顺序、普通 Chat 无工具、用量、HTTP 错误与取消。Gemini 另检查获准的 PDF 和视频字节。 |
+| `ProviderContract` | Claude、Gemini、OpenAI API、DeepSeek、GLM 的合成 HTTPS 和流式回复通过。包括初始双图与工具双图顺序、普通 Chat 无工具、用量、HTTP 错误与取消。Gemini 另检查获准的 PDF 和视频字节。五家自定义 ID 分别测试 Chat、工具回传、账号边界、目录刷新和能力限制。 |
 | `ProviderContinuationChecks` | Claude 的签名、空块与密文块按序续接，Gemini 的首项签名和有无 ID 的调用正确配对。每轮两个调用中一个工具失败，两个供应商均收到失败结果。缺签名、断流、Claude 重复 ID 或 Gemini 片段参数均只发起一次请求，工具执行次数为零。 |
 
 证据为真实本地框架与合成协议。没有访问付费账号，未验证在线模型响应、账号资格、密文的服务端校验或真实图片理解质量。

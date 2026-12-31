@@ -88,9 +88,14 @@ final class ChatGptAuth {
     private static SessionLock sessionLock;
     private static android.os.CancellationSignal unlocking;
     private static String memoryRecord;
+    // Stored only with the current sealed authorization, never in the registration index.
+    private static final String BACKGROUND="allowBackgroundRequests";
+    private static Boolean background;
+    private static boolean choiceLoaded;
     private static native boolean limitInspection();
     private final AtomicFile file;
     private final AtomicFile registrations;
+    private final AtomicFile historyBinding;
     private final File pendingClear;
     private static boolean clearFailed;
     private byte[] damagedIndex;
@@ -100,6 +105,7 @@ final class ChatGptAuth {
         app = context.getApplicationContext();
         file = new AtomicFile(new File(app.getNoBackupFilesDir(), "chatgpt.session"));
         registrations = new AtomicFile(new File(app.getNoBackupFilesDir(), "chatgpt.registrations"));
+        historyBinding = new AtomicFile(new File(app.getNoBackupFilesDir(), "chatgpt.history-owner"));
         pendingClear = new File(app.getNoBackupFilesDir(),"chatgpt.session.clearing");
     }
 
@@ -163,9 +169,11 @@ final class ChatGptAuth {
                 if(!data.has("access"))throw new IOException();
                 if(data.has("host"))saveIndex(index(data));
                 memoryRecord=data.toString();
+                loadChoice(data);
                 masked=mask(data);
                 flags=granted(data)?3:1;
                 sessionLock=lock;
+                rememberOwner(data);
             }finally{Arrays.fill(clear,(byte)0);}
         }else{
             JSONObject account=read();
@@ -217,6 +225,29 @@ final class ChatGptAuth {
         }
     }
 
+    // Bind the opaque history owner to this exact sealed session. A locked
+    // sign-out can remove just its conversations without opening any tokens.
+    private String sealedId()throws Exception{
+        return encode(MessageDigest.getInstance("SHA-256").digest(file.readFully()));
+    }
+    private void rememberOwner(JSONObject data){
+        try{
+            var binding=new JSONObject().put("owner",ChatGptOAuth.owner(data)).put("sealed",sealedId());
+            seal(historyBinding,binding,new byte[]{4,0},key(true));
+        }catch(Exception unavailable){ /* Never invalidate a rotated session for a missing cleanup hint. */ }
+    }
+    String ownerForRemoval(){
+        synchronized(STORE){
+            try{
+                if(BuildConfig.CHATGPT_PLAN&&!locked()&&signedIn())return historyOwner();
+                var binding=readProtected(historyBinding,4);
+                if(binding.has("sealed")&&same(binding.getString("sealed"),sealedId()))
+                    return binding.getString("owner");
+            }catch(Exception unavailable){ /* No deletion by guessed account or label. */ }
+            return "";
+        }
+    }
+
     boolean planGranted() { return BuildConfig.CHATGPT_PLAN&&(status() & 3) == 3; }
 
     // A login, logout or revoked refresh invalidates a running task, even for the same user.
@@ -226,27 +257,61 @@ final class ChatGptAuth {
         synchronized(STORE){return planGranted()&&!locked()&&!authorizing()?generation:-1;}
     }
 
-    String label() {
-        if (!signedIn()) return "";
-        synchronized (STORE) {
-            try {
-                if (masked == null) masked = mask(read());
-                return masked;
-            } catch (Exception e) { return "ChatGPT 账号"; }
+    private static void loadChoice(JSONObject data){
+        background=data.opt(BACKGROUND) instanceof Boolean b?b:null;
+        choiceLoaded=true;
+    }
+    Boolean backgroundChoice(){
+        synchronized(STORE){
+            if(planSession()<0)return null;
+            if(cleanupStore().getBoolean("backgroundRevoked",false))return false;
+            if(!choiceLoaded)try{loadChoice(read());}catch(Problem e){return null;}
+            return background;
+        }
+    }
+    boolean setBackground(long session,boolean allowed){
+        synchronized(STORE){
+            if(session<0||session!=planSession())return false;
+            if(!allowed){
+                background=false;choiceLoaded=true;
+                // Fail closed if the encrypted session cannot be updated before a restart.
+                cleanupStore().edit().putBoolean("backgroundRevoked",true).commit();
+            }
+            try{
+                var data=read();
+                if(!data.has("access")||!granted(data))return false;
+                write(data.put(BACKGROUND,allowed));
+                if(cleanupStore().getBoolean("backgroundRevoked",false))
+                    return cleanupStore().edit().remove("backgroundRevoked").commit();
+                return true;
+            }catch(Exception e){return false;}
         }
     }
 
-    private String mask(JSONObject state) {
-        if(state.has("label"))return state.optString("label");
-        if(state.has("client")&&state.has("subject")&&state.has("host")){
-            try{
-                var index=index(state);
-                var info=index.remember(state.getString("client"),state.getString("subject"));
-                saveIndex(index);
-                return info.getString("label");
-            }catch(Exception unavailable){ /* Never fall back to account fields. */ }
+    String label() {
+        synchronized (STORE) {
+            if(!signedIn()||locked())return "";
+            try {
+                if (masked == null) masked = mask(read());
+                return masked;
+            } catch (Exception e) { return ""; }
         }
-        return "ChatGPT 账号";
+    }
+
+    // Only claims from verify() may populate this presentation field. Keep
+    // the registration's opaque label for owner compatibility, never for UI.
+    private static final String DOMAIN="[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+";
+    private static String maskedEmail(JSONObject identity){
+        if(!(identity.opt("email") instanceof String email)||email.length()>254
+                ||identity.has("email_verified")&&!Boolean.TRUE.equals(identity.opt("email_verified"))
+                ||!email.matches("[A-Za-z0-9_+.-]{1,64}@"+DOMAIN))return "";
+        int at=email.indexOf('@');
+        if(email.startsWith(".")||email.contains("..")||email.charAt(at-1)=='.')return "";
+        return email.substring(0,Math.min(2,at-1))+"***"+email.substring(at);
+    }
+    private static String mask(JSONObject state){
+        return state.opt("displayEmail") instanceof String value&&value.length()<=258
+            &&value.matches("[A-Za-z0-9_+.-]{0,2}\\*\\*\\*@"+DOMAIN)?value:"";
     }
 
     private static final class Problem extends IOException {
@@ -375,11 +440,11 @@ final class ChatGptAuth {
         ChatGptOAuth index;
         synchronized (STORE) {
             attempt.check();
-            if(locked()||unlocking!=null||selecting&&signedIn())throw new Problem(LOGIN);
+            if(signingOut||locked()||unlocking!=null||selecting&&signedIn())throw new Problem(LOGIN);
             var active=read();
             index=index(active);
             saveIndex(index);
-            previous=active.has("access")?active:index.select(registration);
+            previous=active.has("access")?active:selecting?index.select(registration):index.preferred();
         }
         String existing = previous.optString("client");
         if(previous.has("client")&&!ChatGptOAuth.issued(existing))throw new Problem(INVALID);
@@ -448,11 +513,12 @@ final class ChatGptAuth {
         JSONObject identity = verify(id, client, nonce, attempt);
         String subject = required(identity, "sub");
         if (previous.has("subject") && !subject.equals(previous.getString("subject")))
-            throw new Problem("账号与上次登录不符，请选择原账号或清除本机账号");
+            throw new Problem("账号与上次登录不符，请在浏览器使用原账号重新登录");
         var registrationInfo=index.remember(client,subject);
         JSONObject session = new JSONObject().put("host", index.host)
             .put("client", client).put("subject", subject).put("id", id)
             .put("label",registrationInfo.getString("label"))
+            .put("displayEmail",maskedEmail(identity))
             .put("legacyHistory",registrationInfo.optBoolean("legacyHistory"));
         update(session, response.body, false);
         synchronized (STORE) {
@@ -502,7 +568,12 @@ final class ChatGptAuth {
                     if (remaining > 90 || (remaining > 0 &&
                         (!account.has("refresh") || account.optLong("earliest") > now())))
                         return account.getString("access");
-                    if(!account.has("refresh")||!ChatGptOAuth.issued(account.optString("client")))throw new Problem(LOGIN);
+                    if(!account.has("refresh")||!ChatGptOAuth.issued(account.optString("client"))){
+                        // An expired non-renewable grant cannot be repaired by retrying inference.
+                        try{if(account.has("host"))saveIndex(index(account));}
+                        finally{clearSession();}
+                        throw new Problem(LOGIN);
+                    }
                     if(account.optLong("earliest")>now())throw new Problem("尚未到续期时间，请核对系统时间后重试");
                 }
                 Response r = request(TOKEN, form("grant_type", "refresh_token",
@@ -528,6 +599,8 @@ final class ChatGptAuth {
                         }
                     }
                     // Keep the original verified identity. Never adopt unverified refresh claims.
+                    // The user can revoke background access during an in-flight refresh.
+                    if(choiceLoaded)account.put(BACKGROUND,background);
                     update(account, r.body, true);
                     write(account);
                     if (!granted(account)) throw new Problem(NO_PLAN);
@@ -627,8 +700,9 @@ final class ChatGptAuth {
             return current!=null&&MessageDigest.isEqual(reviewed,current)&&removeAll(registrations);
         }
     }
-    private boolean clearSession(){
+    private void blockSession(){
         ++generation;
+        background=null;choiceLoaded=false;
         // A process restart must not cause AtomicFile.openRead() to revive a stale .bak.
         clearFailed=true;
         flags=5;
@@ -637,14 +711,21 @@ final class ChatGptAuth {
             // If the no-backup directory is temporarily unwritable, retain the block elsewhere.
             cleanupStore().edit().putBoolean("pending",true).commit();
         }
+    }
+    private boolean clearSession(){
+        blockSession();
+        return eraseSession();
+    }
+    private boolean eraseSession(){
         SessionLock.forget();
         sessionLock=null;
         memoryRecord=null;
         masked=null;
-        if(!removeAll(file))return false;
+        if(!removeAll(file)||!removeAll(historyBinding))return false;
         try{if(pendingClear.exists()&&!pendingClear.delete())return false;}
         catch(SecurityException denied){return false;}
-        if(cleanupStore().getBoolean("pending",false)&&!cleanupStore().edit().remove("pending").commit())return false;
+        if((cleanupStore().getBoolean("pending",false)||cleanupStore().getBoolean("backgroundRevoked",false))
+            &&!cleanupStore().edit().remove("pending").remove("backgroundRevoked").commit())return false;
         clearFailed=false;
         flags=0;
         return true;
@@ -664,11 +745,16 @@ final class ChatGptAuth {
         }
     }
 
-    boolean deleteAccount() {
+    boolean deleteAccount(){return signOut();}
+
+    // Run on the history executor. Block access first, wait for any rotating
+    // refresh, revoke with its latest token, then discard local material.
+    private static boolean signingOut;
+    boolean signOut() {
         Revocation pending=null;
         long epoch;
-        boolean cleared;
         synchronized (STORE) {
+            if(signingOut)return false;
             cancel();
             cancelUnlock();
             // A direct build may replace a personal one. Local removal must not
@@ -684,16 +770,25 @@ final class ChatGptAuth {
                 try{if(old.has("host"))saveIndex(index(old));}
                 catch(Exception unavailable){MAIN.post(()->Toast.makeText(app,STORAGE,Toast.LENGTH_LONG).show());}
             }catch(Exception unavailable){warn();}
-            finally{cleared=clearSession();}
+            signingOut=true;
+            blockSession();
         }
-        if(pending!=null)new Thread(()->revoke(epoch),"ChatGPT-revoke").start();
-        return cleared;
+        boolean removed;
+        try{
+            if(pending!=null)revoke(epoch);
+        }finally{
+            synchronized(STORE){
+                signingOut=false;
+                removed=eraseSession();
+            }
+        }
+        return removed;
     }
 
     private void revoke(long epoch){
         Revocation job;
-        // Wait for any in-flight refresh off the main thread. Only the renewable token
-        // and its issued client ID survive local sign-out, solely to revoke this grant.
+        // A concurrent refresh may rotate this grant. Wait outside STORE
+        // for its response before submitting the final revocation token.
         synchronized(REFRESH){
             synchronized(STORE){job=revoking.remove(epoch);}
         }
@@ -1012,12 +1107,15 @@ final class ChatGptAuth {
             }
             if (memoryRecord != null && sessionLock==null) {
                 memoryRecord = bits == 0 ? null : data.toString();
+                loadChoice(data);
                 masked = bits == 0 ? null : mask(data);
                 flags = bits;
                 return;
             }
             byte[] header = sessionLock==null?new byte[]{1,(byte)bits}:sessionLock.header(bits);
             seal(file,data,header,sessionLock==null?key(true):sessionLock.key());
+            loadChoice(data);
+            if(bits!=0)rememberOwner(data);
             if(sessionLock!=null)memoryRecord=data.toString();
             masked = bits == 0 ? null : mask(data);
             flags = bits;

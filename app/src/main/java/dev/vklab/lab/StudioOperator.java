@@ -149,11 +149,29 @@ final class StudioOperator {
     void dictate(EditText target){assistant.codex.speech.stop();panel.dictate(target);}
     void dictated(int code,Intent data){panel.dictated(code,data);}
     boolean chatting(){return active()&&!remote();}
+    boolean backgroundTransfer(){return chatting()&&current.modelTask.canTransfer();}
+    boolean ownsBuild(){
+        return chatting()&&current.ownRun!=null&&current.ownRun==runner.runToken()&&runner.compilingOnly();
+    }
+    void backgroundChanged(){
+        AiRequestService.backgroundChanged(a);
+        if(chatting())current.modelTask.updateTransfer();
+    }
+    void resumeForeground(){
+        if(chatting()&&current.valid())current.modelTask.updateTransfer();
+    }
     boolean waiting(){return chatting()&&current.question!=null;}
     boolean preserveEditor(){return chatting()&&current.applying;}
     void pageChanged(){panel.pageChanged();}
     void leaveForeground(){
-        if(current!=null&&current.pagePlan!=null)interrupt("已离开前台，本次网页请求已取消");
+        if(chatting()){
+            var task=current.modelTask;
+            if(current.pagePlan!=null||task.page!=null||task.device!=null)
+                interrupt("页面或设备授权已过期，返回后请核对进度并重新授权。未自动重发。");
+            else if(current.confirmation!=null)current.deferConfirmation();
+            else if(current.question!=null)task.releaseTransfer();
+            else task.checkTransfer();
+        }
         browser.stop();
         devices.stop();
     }
@@ -257,6 +275,8 @@ final class StudioOperator {
         a.libraries.cancel();
         if(current.modelTask.surface()!=null)current.modelTask.surface().invalidate();
         current.question=null;
+        if(answer)current.modelTask.updateTransfer();
+        current.modelTask.checkpoint(current.instructions(),a.current().id());
         assistant.codex.supplement(prompt,answer,images);
         current.web.user(prompt);
         if(!chatting())return true;
@@ -272,7 +292,11 @@ final class StudioOperator {
         if(current!=null)current.finish(reason,false,false);
     }
     void destroy(){
-        interrupt("已结束");main.removeCallbacksAndMessages(null);panel.destroy();
+        if(chatting()){
+            current.windowClosed=true;
+            AiRequestService.planChanged();
+        }
+        interrupt("工作窗口已关闭，请检查进度后继续。未自动重发。");main.removeCallbacksAndMessages(null);panel.destroy();
     }
     boolean canUndo(){
         return !active()&&undo!=null&&after.input().equals(a.standardInput())&&after.fps()==a.ratePreference()
@@ -336,7 +360,7 @@ final class StudioOperator {
         return assistant.canRead()&&grant.manual()==(a.approvalMode()==Approval.MANUAL)&&beginTask("外部 AI",grant,null,List.of());
     }
     void external(String command,LocalBridge.Reply reply){
-        if(!remote()){reply.error("请在 MCP 页点「允许外部 AI 操作」");return;}
+        if(!remote()){reply.error(assistant.mcp()?a.getString(R.string.ui_mcp_stopped):"请在 MCP 页点「允许外部 AI 操作」");return;}
         if(!current.needsState&&!a.projectName().equals(current.expected.name)){
             externalWorkspaceChanging();
             reply.error(CHECK_PROJECT);return;
@@ -356,6 +380,7 @@ final class StudioOperator {
                 (modelTask!=null&&assistant.connected())||runner.inXr()){
             a.hint("请先结束其他请求、连接或 VR 窗口");return false;
         }
+        a.resetRunConfirmation();
         if(modelTask!=null){
             if(!a.checkpointForAgent()){if(device!=null)devices.stop();return false;}
             forgetPreview();
@@ -369,9 +394,12 @@ final class StudioOperator {
         Session session=new Session(prompt,grant,modelTask);
         a.skills.begin();
         current=session;
+        runner.updateAwake();
         ui.updateHistory();
         if(modelTask==null){session.progress("外部 AI 已连接");assistant.codex.refreshAccess();}
         else{
+            modelTask.updateTransfer();
+            modelTask.checkpoint(prompt,a.current().id());
             assistant.codex.started(prompt,images);
             session.host.start(images);
         }
@@ -406,16 +434,87 @@ final class StudioOperator {
         boolean hasSurface(){var target=surface();return target!=null&&target.active();}
         private final AgentDriver driver;
         private final AgentProvider provider;
+        private volatile AiRequestService.AgentTransfer transfer;
+        private boolean checkpointed; // Accessed only by DISK.
+        private final ApiVendor vendor=ApiVendor.selected;
+        private volatile boolean posting;
+        // Only the visible activity can acquire the service. A preference alone
+        // cannot authorize a plan, a different key or an external session.
+        private boolean permitted(){
+            return !closed&&device==null&&page==null&&provider.sessionActive()
+                &&vendor==ApiVendor.selected&&StudioActivity.backgroundTasks(a)
+                &&(provider instanceof ApiProvider?vendor!=null:
+                    provider instanceof ChatGptProvider&&assistant.codex.planBackground());
+        }
+        boolean canTransfer(){
+            var token=transfer;
+            return token!=null&&token.ready()&&permitted();
+        }
+        void releaseTransfer(){
+            var token=transfer;
+            transfer=null;
+            if(token!=null)token.close();
+        }
+        void checkTransfer(){
+            if(!a.foreground()&&posting&&!canTransfer())
+                interrupt(permitted()?a.getString(R.string.plan_background_unavailable):
+                    "当前仅允许前台请求。已中断传输，请核对进度后继续，未自动重发。");
+        }
+        void updateTransfer(){
+            if(!permitted()||current.question!=null||current.confirmation!=null){
+                releaseTransfer();
+                checkTransfer();
+            }else if(a.foreground()&&transfer==null){
+                transfer=AiRequestService.supportAgent(a,()->{
+                    transfer=null;
+                    if(current!=null&&current.modelTask==this)checkTransfer();
+                });
+                if(transfer==null)a.hint(a.getString(R.string.ai_foreground_only).trim());
+            }
+        }
+        // Wait before sending only. Never replay a POST whose delivery is ambiguous.
+        void awaitProvider(boolean submit)throws IOException{
+            int delay=200;
+            long start=SystemClock.elapsedRealtime();
+            while(!closed&&provider.sessionActive()){
+                var token=transfer;
+                // Give the service a chance to enter foreground before a fast Home.
+                boolean starting=token!=null&&!token.ready()&&SystemClock.elapsedRealtime()-start<2000;
+                if(!starting&&(a.foreground()||canTransfer())&&!browser.pages.paused()){
+                    if(AiRequestService.online(a)){
+                        posting=submit;
+                        // Close the race with onPause: it will either observe posting,
+                        // or this second check will see the loss of authorization.
+                        if(!closed&&(a.foreground()||canTransfer())&&!browser.pages.paused())return;
+                        posting=false;
+                    }else{
+                        stage=ModelProvider.Stage.OFFLINE;
+                        delay=Math.min(5000,delay*2);
+                    }
+                }else delay=200;
+                try{Thread.sleep(delay);}
+                catch(InterruptedException cancelled){Thread.currentThread().interrupt();throw new IOException("已取消");}
+            }
+            throw new IOException("任务已取消或账号已变化");
+        }
+        void checkpoint(String prompt,String revision){
+            if(conversation.isEmpty())return;
+            AiRequestService.DISK.execute(()->{
+                try{
+                    if(closed||!checkpointed&&history.hasReply()||!provider.sessionActive())return;
+                    history.saveReply(obj("checkpoint","Agent · "+driver.engine().title,"agent",true,"at",System.currentTimeMillis(),
+                        "prompt",prompt,"scope",origin,"revision",revision));
+                    checkpointed=true;
+                }catch(Exception ignored){ /* No automatic retry or plaintext fallback. */ }
+            });
+        }
         private volatile ModelProvider.Failure failure;
-        private final AiHistory history=new AiHistory(a,ApiVendor.selected);
+        private final AiHistory history;
         private final Usage usage=new Usage();
         private final ModelProvider.Observer observer=new ModelProvider.Observer(){
             @Override public void stage(ModelProvider.Stage next){stage=next;}
             @Override public void beforePost()throws IOException{
-                // A worker may still be preparing an attachment when the activity pauses.
-                while(!closed&&(!a.foreground()||browser.pages.paused())){
-                    try{Thread.sleep(200);}catch(InterruptedException e){throw new IOException("已取消");}
-                }
+                awaitProvider(true);
                 if(closed||device!=null&&!device.active()||!provider.sessionActive())
                     throw new IOException("任务已取消或账号已变化");
                 usage.post();
@@ -434,7 +533,12 @@ final class StudioOperator {
         ProviderTask(ModelProvider.Factory factory,ModelProvider.Selection choice,AgentDriver driver){
             this.driver=Objects.requireNonNull(driver);
             provider=(AgentProvider)factory.open(observer);
-            selection=choice;scope=origin=a.current().key();conversation=history.begin(origin);
+            selection=choice;scope=origin=a.current().key();
+            // A late disk callback must never resolve a different signed-in account.
+            var store=new AiHistory(a,vendor);
+            String id=store.begin(origin);
+            if(!id.isEmpty())try{store=store.scoped();}catch(IOException locked){id="";}
+            history=store;conversation=id;
         }
         void prepare(JSONObject request)throws Exception{
             request.put("sourceLibraryPresets",new JSONArray(a.libraries.names()));
@@ -453,6 +557,7 @@ final class StudioOperator {
         }
         void close(){
             closed=true;
+            releaseTransfer();
             if(page!=null)browser.stop();
             if(device!=null)devices.stop();
             provider.close();driver.close();
@@ -465,7 +570,7 @@ final class StudioOperator {
             if(model.isBlank())model=selection.slug();
             if(!model.isBlank())title.add(model);
             if(!selection.effort().isBlank())title.add(selection.effort());
-            title.add(a.getString(R.string.ai_task_elapsed,elapsed/1000.0));
+            title.add(a.getString(R.string.ai_task_elapsed,AiTransfer.duration(a,elapsed)));
             return title+"\n"+stats();
         }
         Usage.Totals totals(){return usage.totals();}
@@ -489,7 +594,7 @@ final class StudioOperator {
         private int createdBookmark;
         private boolean inheritedSource,createdProject;
         private boolean automatic(){
-            return host!=null&&!grant.manual()&&sent==revision&&a.foreground();
+            return host!=null&&!grant.manual()&&sent==revision&&(a.foreground()||modelTask.canTransfer());
         }
         private boolean requestedBuild(String op){
             if(!automatic()||!request.build(op)||!a.unchanged(expected)||inheritedSource)return false;
@@ -530,8 +635,9 @@ final class StudioOperator {
         String question;
         final TaskUsage usage;
         android.app.AlertDialog confirmation;
+        Runnable freshReview;
         boolean quota;
-        boolean progressed;
+        boolean progressed,windowClosed;
         Project expected;
         String expectedInput;
         int expectedFps;
@@ -576,10 +682,11 @@ final class StudioOperator {
         String instructions(){
             return updates.isEmpty()?prompt:prompt+"\n补充："+String.join("\n补充：",updates);
         }
-        void sendFrame(Bitmap frame,String source){
-            if(frame==null){failed("frame","当前没有可读取的视口画面");return;}
+        void sendFrame(Bitmap frame,String source,String run){
+            if(frame==null||run==null){failed("frame","当前没有可读取的视口画面");return;}
+            if(!run.equals(runner.latestRunId())){failed("frame","运行已切换，请重新核对 execution_status");return;}
             assistant.codex.step("已附上"+source+"  ·  "+frame.getWidth()+" × "+frame.getHeight());
-            deliver("frame",obj("imageAttached",true,"source",source,"run",frame==initialFrame?initialFrameId:runner.previewRunId()),frame);
+            deliver("frame",obj("imageAttached",true,"source",source,"run",run.substring(0,8)),frame);
         }
         boolean valid(){
             if(current!=this)return false;
@@ -598,14 +705,29 @@ final class StudioOperator {
             return true;
         }
         // Wait only at an action boundary. Browsing and editing are independent of the HTTP request.
-        void advance(Runnable action){
+        void advance(Runnable action){advance(action,false);}
+        // Only non-interactive operations on the current project. The normal
+        // edit, revision, trust and manual approval checks still follow dispatch.
+        private boolean localAction(JSONObject command){
+            if(command==null||command.has("then")||host==null||needsState||!currentTarget())return false;
+            String op=command.optString("action");
+            return SdkReads.supports(op)||ProjectFilters.tool(op)||switch(op){
+                case "state","list","read","find","stat","diff","tools","help","recall","skill_list","skill_read",
+                    "write","edit","mkdir","terminal_pwd","terminal_ls","terminal_cd","library_list" -> true;
+                case "build" -> !runner.active()&&requestedBuild(op);
+                case "overwrite","terminal_save" -> request.save();
+                default -> false;
+            };
+        }
+        void advance(Runnable action,boolean transfer){
             if(!valid())return;
             // Hold the Koog turn boundary too. A reply already in flight cannot finish
             // the task or act on the old image while the user is operating the page.
-            if(host!=null&&browser.pages.paused()){later(action,180);return;}
-            if(!a.foreground()||!a.projectName().equals(expected.name)){
+            if(host!=null&&browser.pages.paused()){main.postDelayed(()->advance(action,transfer),this,180);return;}
+            if((!a.foreground()&&!(transfer&&modelTask!=null&&modelTask.canTransfer()))||!a.projectName().equals(expected.name)){
+                if(!transfer&&modelTask!=null&&!modelTask.posting)modelTask.releaseTransfer();
                 progress(!a.foreground()?"等待回到前台":"等待返回「"+expected.name+"」");
-                later(action,350);return;
+                main.postDelayed(()->advance(action,transfer),this,350);return;
             }
             action.run();
         }
@@ -638,7 +760,7 @@ final class StudioOperator {
                 phase=sent!=revision?"已收到补充，等待本次回复结束":"第 "+usage.steps()+" 步 · "+AiTransfer.label(stage);
             }
             if(host!=null&&browser.pages.paused())phase="网页操作已暂停 · 点「继续 AI」恢复";
-            String status=phase+" · "+AiTransfer.duration(SystemClock.elapsedRealtime()-startTime);
+            String status=phase+" · "+AiTransfer.duration(a,SystemClock.elapsedRealtime()-startTime);
             panel.progress(status);
             if(modelTask!=null)assistant.codex.running(status);
         }
@@ -656,6 +778,7 @@ final class StudioOperator {
             String notice=leaveVisit();
             if(!notice.isEmpty())message+="\n"+notice;
             current=null;
+            runner.updateAwake();
             ui.updateHistory();
             ui.endTaskTerminal();
             if(modelTask==null)assistant.codex.refreshAccess();
@@ -681,8 +804,13 @@ final class StudioOperator {
                 String receipt=modelTask.receipt(SystemClock.elapsedRealtime()-startTime)+web.receipt();
                 stats=receipt;
                 if(!a.skills.used().isEmpty())stats+="\nSkill "+a.skills.used();
-                if(interrupted)message="任务已中断 · "+message;
+                if(interrupted&&!message.equals(a.getString(R.string.ui_task_stopped)))message="任务已中断 · "+message;
                 if(ok||interrupted)modelTask.save(instructions(),message,dialogue,interrupted,changes.archive(),receipt);
+                // When the activity itself disappears before a turn can be saved,
+                // leave the encrypted draft for manual review on the next launch.
+                if(!modelTask.conversation.isEmpty()&&(!windowClosed||interrupted))AiRequestService.DISK.execute(()->{
+                    if(modelTask.checkpointed)modelTask.history.forgetReply();
+                });
             }
             if(!ok&&ownRun!=null&&runner.runToken()==ownRun)a.stop();
             if(reply!=null&&reply.active())reply.json(obj("status",ok?"ok":"error","message",message,"taskBudget",usage.state()));
@@ -735,7 +863,7 @@ final class StudioOperator {
                 pageTask=pageHint&&browser.pages.demo(prompt);
                 suggestedPage=pageHint?browser.pages.suggested(prompt):"";
                 taskActions=new TaskActions(main,(command,pending)->
-                    advance(()->dispatch(command,pending,null)),this::preview,
+                    advance(()->dispatch(command,pending,null),localAction(command)),this::preview,
                     ()->vision&&agent.hasSurface(),
                     agent.device!=null?agent.device.slots():null);
             }
@@ -751,6 +879,7 @@ final class StudioOperator {
                 progress("正在准备任务");
                 thread=new Thread(()->{
                     try{
+                        agent.awaitProvider(false);
                         var model=agent.provider.agentSpec(agent.selection,!images.isEmpty()||agent.device!=null||pageTask);
                         if(!agent.driver.engine().supports(model.provider())){
                             main.post(()->finish(a.getString(R.string.engine_unsupported_account),false));return;
@@ -772,7 +901,7 @@ final class StudioOperator {
                         }
                         agent.prepare(packet);
                         boolean pages=vision&&agent.device==null;
-                        boolean ready=pages&&(!grant.manual()&&foreground(Session.this::continuingPage)||
+                        boolean ready=pages&&(!grant.manual()&&admitted(true,()->a.foreground()&&continuingPage())||
                             browser.pages.currentRequest(prompt));
                         taskActions.configureBrowser(pageTask,pages,()->(ready||selectedLocalTab)&&agent.device==null);
                         if(ready)packet.put("browserReady",true);
@@ -785,7 +914,7 @@ final class StudioOperator {
                             if(pageTask&&!sawPage&&!windowOpened){finish(a.getString(R.string.browser_not_viewed),false);return;}
                             if(answer==null||answer.isBlank()){finish("模型未返回总结",false);return;}
                             finish(answer,true,true,answer);
-                        }));
+                        },true));
                     }catch(Exception|LinkageError failure){
                         // Library exceptions may contain private request data. Only display
                         // failures produced by Studio's account-bound provider.
@@ -800,8 +929,8 @@ final class StudioOperator {
                                 failure instanceof AgentDriver.IterationLimit?failure.getMessage():"Agent 请求未完成，请检查进度后继续";
                             if(agent.driver instanceof CodexDriver codex){
                                 finish(codex.describe(failure,error,agent.stage),false);
-                            }else finish(error==null?reason:error.getMessage(),false);
-                        }));
+                            }else finish(error==null?reason:error.display(a::getString),false);
+                        },error==null||error.reason!=ModelProvider.Reason.NO_VISION));
                     }
                 },"Studio-Agent");
                 thread.start();
@@ -814,12 +943,12 @@ final class StudioOperator {
 
             // The driver runs on cancellable IO workers. Stop interrupts these waits,
             // including approvals, a paused activity and an unanswered question.
-            private <T> T foreground(Supplier<T> admission)throws IOException{
+            private <T> T admitted(boolean transfer,Supplier<T> admission)throws IOException{
                 var done=new CompletableFuture<T>();
                 main.postAtTime(()->advance(()->{
                     try{done.complete(admission.get());}
                     catch(RuntimeException failure){done.completeExceptionally(failure);}
-                }),Session.this,SystemClock.uptimeMillis());
+                },transfer),Session.this,SystemClock.uptimeMillis());
                 try{return done.get();}
                 catch(InterruptedException cancelled){
                     Thread.currentThread().interrupt();
@@ -828,9 +957,10 @@ final class StudioOperator {
             }
             @Override public void post(String payload,Consumer<String> event)throws Exception{
                 try{
+                    agent.awaitProvider(false);
                     boolean codex=agent.driver.engine()==AgentDriver.Engine.CODEX;
                     AgentProvider.Admission admission=(characters,image)->{
-                        if(!foreground(()->{
+                        if(!admitted(true,()->{
                             if(codex){
                                 if(pendingSteer()&&((CodexDriver)agent.driver).delivered()==revision){
                                     sent=revision;
@@ -855,6 +985,7 @@ final class StudioOperator {
                     if(codex)agent.provider.streamCodex(agent.selection,payload,event,admission);
                     else agent.provider.stream(agent.selection,payload,event,admission);
                 }catch(ModelProvider.Failure failure){agent.failure=failure;throw failure;}
+                finally{agent.posting=false;}
             }
             @Override public void text(String delta){
                 main.postAtTime(()->{
@@ -868,7 +999,7 @@ final class StudioOperator {
             }
             @Override public AgentDriver.Turn update()throws IOException{
                 record Addition(String text,List<AiImage> images){}
-                Addition addition=foreground(()->{
+                Addition addition=admitted(true,()->{
                     agent.stage=null;
                     if(sent==revision&&queued.isEmpty()&&!webReturned&&!webClosed)return null;
                     // The isolated worker consumes supplements via turn/steer.
@@ -916,7 +1047,7 @@ final class StudioOperator {
                     (run.isEmpty()?"":" · #"+run);
                 var image=new AiImage(label,png);
                 // The card remains useful on the phone even for text-only models.
-                boolean send=foreground(()->{
+                boolean send=admitted(false,()->{
                     boolean include=vision&&sent==revision&&reserve(List.of(image));
                     if(result.has("deviceFrame"))include=include&&agent.surfaceValid()&&!browser.pages.paused()&&
                         agent.surface().shared(result.optString("deviceFrame"));
@@ -958,10 +1089,8 @@ final class StudioOperator {
                 return;
             }
             if(!incoming.active())return;
-            if(browser.pages.paused()){
-                main.postDelayed(()->{
-                    if(current==this&&incoming.active())dispatch(c,incoming,problem);
-                },this,180);
+            if(browser.pages.paused()||!a.foreground()&&(!localAction(c)||!modelTask.canTransfer())){
+                advance(()->dispatch(c,incoming,problem),localAction(c));
                 return;
             }
             if(reply!=null){incoming.error("上一条指令尚未完成");return;}
@@ -996,7 +1125,7 @@ final class StudioOperator {
                 !Set.of("library_import","web_search","web_fetch","projects","capabilities","sdk_list","export_check").contains(op))return;
             var stale=reply;
             reply=null;
-            if(confirmation!=null){confirmation.dismiss();confirmation=null;}
+            if(confirmation!=null){confirmation.dismiss();confirmation=null;freshReview=null;}
             question=null;
             if(worker!=null){worker.interrupt();worker=null;}
             stale.error("工程已手动切换，旧请求作废。请重新核对当前工程。");
@@ -1152,7 +1281,8 @@ final class StudioOperator {
                 boolean source=!StudioActionSchema.device(op)&&actions.git.needsReview(a,expected,op);
                 if((untrusted()||source)&&warning==null)warning=a.controls.webWarning(c);
                 boolean removing=host!=null&&Set.of("delete_saved","library_remove","rename_project").contains(op);
-                boolean destructive=toolbar(c,"clear","close")||
+                boolean destructive=op.equals("tag")&&c.optString("target").equals("delete")||
+                    toolbar(c,"clear","close")||
                     op.equals("browser_tabs")&&(c.optString("target").equals("close_all")||
                         c.optString("target").equals("close")&&browser.pages.localTab(c.optInt("tab")));
                 // No second review for reversible local presentation, ordering,
@@ -1192,23 +1322,63 @@ final class StudioOperator {
         }
         boolean requireReview(){return grant.manual()||untrusted();}
         boolean untrusted(){return importedLibrary||web!=null&&web.received()||host!=null&&host.sawPage&&!host.pageTask;}
+        void deferConfirmation(){
+            // onPause invalidates the old foreground epoch. A pending human
+            // decision is never an approval, even when we can ask again.
+            var review=freshReview;
+            freshReview=null;
+            confirmation.dismiss();
+            confirmation=null;
+            modelTask.releaseTransfer();
+            if(review!=null)advance(review);
+            else finish("操作授权已过期，请回到前台检查后重新授权。",false,false);
+        }
         void confirm(JSONObject command,String warning){confirm(command,warning,null);}
         void confirm(JSONObject command,String warning,RunFiles outputs){
+            if(modelTask!=null&&!modelTask.posting)modelTask.releaseTransfer();
+            if(!a.foreground()){
+                var ticket=reply;
+                advance(()->{
+                    if(reply!=ticket)return;
+                    if(sent!=revision||!a.unchanged(expected)){failed(command.optString("action"),"操作已失效，请重新核对工程");return;}
+                    confirm(command,warning,outputs);
+                });
+                return;
+            }
             Project base=a.current().copy();
             String input=a.standardInput(),tab=a.activePath();
             int fps=a.ratePreference(),epoch=assistant.grantEpoch();
+            var ticket=reply;
+            int version=revision;
+            String op=command.optString("action");
+            freshReview=outputs==null&&Set.of("build","run","play","overwrite","save","write","edit","mkdir","move","remove").contains(op)?()->{
+                if(reply!=ticket)return;
+                if(sent!=revision||revision!=version||!a.unchanged(base)||!input.equals(a.standardInput())||
+                        fps!=a.ratePreference()||!tab.equals(a.activePath())){
+                    failed(op,"工程或请求已变化，未执行旧操作。");return;
+                }
+                confirm(command,warning,null);
+            }:null;
             progress("等待你确认");
-            confirmation=StudioUi.privateDialog(new android.app.AlertDialog.Builder(a).setTitle("确认 Agent 操作")
+            // Only fixed descriptions of ordinary operations. URL, UI text, external
+            // tool arguments and output-sharing prompts remain private.
+            boolean sensitive=outputs!=null||switch(command.optString("action")){
+                case "build","run","play","vr","handoff","undo","redo","overwrite","restore","discard" -> false;
+                default -> true;
+            };
+            confirmation=StudioUi.safeDialog(new android.app.AlertDialog.Builder(a).setTitle("确认 Agent 操作")
                 .setMessage(warning)
                 .setPositiveButton("确认操作",(d,i)->{
                     if(confirmation!=d||a.controls.clicking()||!valid())return;
                     confirmation=null;
+                    freshReview=null;
                     Runnable approved=()->{
                         if(!valid())return;
                         if(!a.foreground()||epoch!=assistant.grantEpoch()||sent!=revision||!a.unchanged(base)||
                            !input.equals(a.standardInput())||fps!=a.ratePreference()||!tab.equals(a.activePath())){
                             finish("操作已失效，未执行。请重新检查工程。",false);return;
                         }
+                        if(modelTask!=null)modelTask.updateTransfer();
                         actions.git.reviewed(a,base,command.optString("action"));
                         if(outputs!=null){approvedOutputs=outputs;outputEpoch=epoch;}
                         execute(command);
@@ -1217,8 +1387,8 @@ final class StudioOperator {
                         d.dismiss(); // The underlying dialog must regain focus before a click.
                         main.postDelayed(approved,this,100);
                     }else approved.run();
-                }).setNegativeButton("取消操作",(d,i)->decline())
-                .setOnCancelListener(d->decline()));
+                }).setNegativeButton("取消操作",(d,i)->{if(d==confirmation)decline();})
+                .setOnCancelListener(d->{if(d==confirmation)decline();}),sensitive);
             confirmation.show();
             confirmation.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
         }
@@ -1262,14 +1432,17 @@ final class StudioOperator {
                             if(!value.isEmpty()&&value.length()<=120)choices.add(value);
                         }
                         question=text;
+                        modelTask.releaseTransfer();
                         dialogue.put(obj("assistant",text));
                         assistant.codex.question(text,List.copyOf(choices));
                         progress("等待你回复");
                     }
                     case "frame" -> {
                         if(modelTask==null)throw new IOException("请使用 screenshot");
-                        if(initialFrame!=null&&!runner.active())sendFrame(initialFrame,"最近试跑的画面");
-                        else a.currentFrame(frame->advance(()->sendFrame(frame,"最近的视口画面")));
+                        String run=runner.latestRunId();
+                        if(initialFrame!=null&&!runner.active()&&initialFrameId.equals(run))
+                            sendFrame(initialFrame,"最近试跑的画面",run);
+                        else a.currentFrame(frame->advance(()->sendFrame(frame,"最近的视口画面",run)));
                     }
                     case "recall" -> {
                         if(modelTask==null)throw new IOException("仅内置任务可读取所选对话");
@@ -1381,6 +1554,7 @@ final class StudioOperator {
                     case "tap" -> gesture(c,ok->deliver(op,obj("sent",ok),null));
                     case "vr" -> {
                         if(modelTask!=null||!ui.xrAvailable)throw new IOException("需要外部操作授权与 OpenXR 设备");
+                        if(!runner.running()&&!runner.inXr())throw new IOException(a.getString(R.string.ui_tap_run_to_load_then_vr));
                         deliver(op,obj("requested",true),null);a.runVr();
                     }
                     case "library_import" -> importLibrary(c);
@@ -1674,7 +1848,7 @@ final class StudioOperator {
                             modelTask==null&&(epoch!=assistant.grantEpoch()||!assistant.canRead())){
                         pending.error("SDK 查询已失效");return;
                     }
-                    advance(()->toolResult(pending,op,command,result,null));
+                    advance(()->toolResult(pending,op,command,result,null),host!=null);
                 });
                 return;
             }
@@ -1722,7 +1896,10 @@ final class StudioOperator {
                 JSONObject out=actions.output();
                 deliver(op,out,null);return;
             }
-            if(!runner.running()){later(()->waitForRun(c,0),120);return;}
+            if(!runner.running()){
+                main.postDelayed(()->advance(()->waitForRun(c,0),op.equals("build")),this,120);
+                return;
+            }
             if(op.equals("play")){
                 deliver(op,obj("started",true,"execution",a.executionStatus(),"next","execution_status"),null);return;
             }
@@ -1738,13 +1915,14 @@ final class StudioOperator {
             if(!valid())return;
             if(!runner.ownsReport(ownRun)){deliver("run",obj("status","运行已替换"),null);return;}
             if(!runner.active()){deliver("run",actions.output(),null);return;}
+            String run=runner.latestRunId();
             Consumer<Bitmap> complete=image->advance(()->{
-                if(ownRun!=runner.runToken()){deliver("run",obj("status","运行已切换或结束"),null);return;}
+                if(!run.equals(runner.latestRunId())){deliver("run",obj("status","运行已替换"),null);return;}
                 JSONObject result=actions.output();
                 boolean stop=runner.running()&&c.optInt("keep")==0;
-                String run=runner.previewRunId();
-                if(stop){initialFrame=image;initialFrameId=run;a.stop();}
-                deliver("run",obj("result",result,"run",run,"stoppedAfterSample",stop,"imageAttached",image!=null,
+                if(stop||!runner.active()){initialFrame=image;initialFrameId=run;}
+                if(stop)a.stop();
+                deliver("run",obj("result",result,"run",run.substring(0,8),"stoppedAfterSample",stop,"imageAttached",image!=null,
                     "gestureRequested",attempted,"gestureSent",touched),image);
             });
             if(c.optInt("capture",1)==0)complete.accept(null);
@@ -1774,7 +1952,10 @@ final class StudioOperator {
                 result.put("taskBudget",host!=null?usage.agentState():usage.state());
             }
             catch(JSONException impossible){throw new IllegalStateException(impossible);}
-            if(!result.has("error"))progressed=true;
+            if(!result.has("error")){
+                if(!progressed&&modelTask!=null)modelTask.checkpoint(instructions(),expected.id());
+                progressed=true;
+            }
             if(web!=null)web.observed(op,result);
             if(file!=null&&host!=null)host.taskActions.reviewed(pending,result,file);
             else if(png!=null)pending.previewPng(result,png);

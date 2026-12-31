@@ -15,9 +15,10 @@ OpenAI 的订阅与 API Key 各有授权、配额和计费方式。下表记录�
 | DeepSeek · API Key | Chat Completions | Responses | Chat Completions |
 | Google · Gemini API | GenerateContent | 不支持 | GenerateContent |
 | Anthropic · Claude API | Messages | 不支持 | Messages |
+| GLM · 标准 API Key | Chat Completions | 不支持 | Chat Completions |
 
-- [Claude 与 Gemini 续接](PROVIDER-COMPATIBILITY.md)覆盖调用 ID、签名、工具结果、图片、错误和截断。Codex 仅开放通过检查的 Responses 组合，参见 [DeepSeek 官方说明](https://api-docs.deepseek.com/quick_start/agent_integrations/codex/)。
-- ChatGPT 套餐仅用于符合资格的非 Play 个人本地 debug 构建。按 [OpenAI 资格说明](https://developers.openai.com/siwc/token-sharing-open-source)复核用途和许可。仓库可以公开查看不代表已获得发行资格。release 和 Play 不使用套餐。不要复制其他应用的登录信息或在代码中放入凭据。
+- [Claude、Gemini 与 GLM 续接](PROVIDER-COMPATIBILITY.md)覆盖调用 ID、签名、工具结果、图片、错误和截断。Codex 仅开放通过检查的 Responses 组合，参见 [DeepSeek 官方说明](https://api-docs.deepseek.com/quick_start/agent_integrations/codex/)。
+- ChatGPT 套餐仅用于符合资格的[非 Play 个人本地构建](BUILD-THREE-DRIVERS.md)（`-PlocalCodex`，含自行签名的 ARM64 个人版）。按 [OpenAI 资格说明](https://developers.openai.com/siwc/token-sharing-open-source)复核用途和许可。仓库可以公开查看不代表已获得发行资格。普通直装版、Lite 和 Play 不使用套餐。不要复制其他应用的登录信息或在代码中放入凭据。
 - 普通直装构建包含 ADK、Codex 和 Koog。Lite 与 Play 只含 ADK 和 Koog。没有隔离库时仍显示 Codex 及禁用原因。渠道限制优先于表中的协议支持。
 
 ## 运行和编辑边界

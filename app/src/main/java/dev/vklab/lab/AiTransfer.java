@@ -1,5 +1,6 @@
 package dev.vklab.lab;
 
+import android.content.Context;
 import android.os.SystemClock;
 import java.io.IOException;
 import java.util.Locale;
@@ -13,7 +14,7 @@ final class AiTransfer implements ModelProvider.Observer {
     private volatile Stage stage=Stage.PREPARING;
     private volatile int sent,total,chars;
     private volatile long received,lastData;
-    private volatile boolean cancelled;
+    private volatile boolean cancelled,paused,posting;
 
     AiTransfer(BooleanSupplier online){this.online=online;}
     @Override public void stage(Stage value){stage=value;}
@@ -29,13 +30,27 @@ final class AiTransfer implements ModelProvider.Observer {
     }
     synchronized void cancel(){cancelled=true;notifyAll();}
 
-    // Only wait before sending. Losing the default network never closes a live stream.
-    @Override public void beforePost()throws IOException{awaitNetwork();}
-    synchronized void awaitNetwork()throws IOException{
+    // Pause only before authentication or between network attempts, never replay a live turn.
+    synchronized boolean pause(){
+        if(stage==Stage.CHECKING||stage==Stage.SAVING)return true;
+        if(posting||stage!=Stage.PREPARING&&stage!=Stage.OFFLINE)return false;
+        paused=true;
+        return true;
+    }
+    synchronized void resume(){paused=false;notifyAll();}
+    synchronized void prepare()throws IOException{
+        awaitNetwork();
+        stage=Stage.AUTH;
+    }
+    @Override public synchronized void beforePost()throws IOException{
+        awaitNetwork();
+        posting=true;
+    }
+    private void awaitNetwork()throws IOException{
         int delay=1000;
-        while(!cancelled&&!connected()){
-            stage=Stage.OFFLINE;
-            try{wait(delay);}
+        while(!cancelled&&(paused||!connected())){
+            if(!paused)stage=Stage.OFFLINE;
+            try{wait(paused?0:delay);}
             catch(InterruptedException e){Thread.currentThread().interrupt();throw new IOException("等待网络时被中断");}
             delay=Math.min(10000,delay*2);
         }
@@ -46,9 +61,11 @@ final class AiTransfer implements ModelProvider.Observer {
         if(bytes<1024)return bytes+" B";
         return String.format(Locale.ROOT,"%.1f %s",bytes<1048576?bytes/1024d:bytes/1048576d,bytes<1048576?"KiB":"MiB");
     }
-    static String duration(long millis){
+    static String duration(Context context,long millis){
         long s=Math.max(0,millis/1000);
-        return s<60?s+" 秒":String.format(Locale.ROOT,"%d 分 %02d 秒",s/60,s%60);
+        if(s<60)return context.getString(R.string.ai_duration_seconds,s);
+        if(s<3600)return context.getString(R.string.ai_duration_minutes,s/60,s%60);
+        return context.getString(R.string.ai_duration_hours,s/3600,s/60%60,s%60);
     }
     static String label(Stage step){
         return switch(step){
@@ -71,11 +88,12 @@ final class AiTransfer implements ModelProvider.Observer {
     record Status(String title,String detail,String note,String line){
         String description(){return title+"\n"+detail+(note.isEmpty()?"":"\n"+note);}
     }
-    Status status(){
+    Status status(Context context){
+        if(paused)return new Status("等待继续","尚未提交生成请求","","等待继续");
         Stage step=stage;
         long now=SystemClock.elapsedRealtime(),last=lastData;
-        String title=label(step)+"  ·  "+duration(now-started);
-        String detail="已接收 "+size(received)+"  ·  "+(last==0?"尚未收到数据":(now-last<1000?"刚收到数据":duration(now-last)+"前收到数据"));
+        String title=label(step)+"  ·  "+duration(context,now-started);
+        String detail="已接收 "+size(received)+"  ·  "+(last==0?"尚未收到数据":(now-last<1000?"刚收到数据":duration(context,now-last)+"前收到数据"));
         String note="";
         if(step==Stage.UPLOAD)detail="已上传 "+size(sent)+" / "+size(total);
         else if(step==Stage.OFFLINE)detail="网络恢复后将自动发送，可随时取消";
@@ -102,10 +120,11 @@ final class AiTransfer implements ModelProvider.Observer {
         return new Status(title,detail,note,phase+String.format(Locale.ROOT," · %d:%02d",seconds/60,seconds%60));
     }
 
-    boolean submissionStarted(){return total>0;}
+    boolean submissionStarted(){return posting||total>0;}
 
     // A checkpoint records what was actually observed, not a claim that the server is still working.
     String checkpoint(){
+        if(paused)return "等待继续";
         Stage step=stage;
         return label(step)+" · 已接收 "+size(received)+(chars>0?" · "+chars+" 个字符":"");
     }

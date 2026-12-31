@@ -15,12 +15,16 @@ import android.view.Gravity;
 
 /** One visit, independent of Run/Stop. No project or callbacks is a valid visit. */
 public final class XrRunActivity extends Activity {
-    static final int READY=20, LEAVE=21, CLOSED=22, ATTACH=23;
+    static final int READY=20, LEAVE=21, CLOSED=22, ATTACH=23, AWAKE=24;
     static final String HMD = "org.khronos.openxr.intent.category.IMMERSIVE_HMD";
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Messenger inbox = new Messenger(new Handler(Looper.getMainLooper(),m->{
         if(m.sendingUid!=Process.myUid())return true;
         if(m.what==LEAVE)leave();
+        if(m.what==AWAKE&&this.editorControls){
+            awake=m.arg1!=0;
+            updateAwake();
+        }
         if(m.what==ATTACH)attachProject(m.getData().getString("runId"));
         return true;
     }));
@@ -28,6 +32,13 @@ public final class XrRunActivity extends Activity {
     private Messenger editor;
     private static boolean workerBusy;
     private boolean ready,leaving,dispatching;
+    private boolean editorControls,resumed,awake;
+    private void updateAwake(){
+        if(!editorControls)return;
+        int flag=WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
+        if(awake&&resumed&&!leaving&&!isFinishing())getWindow().addFlags(flag);
+        else getWindow().clearFlags(flag);
+    }
     private long cpuAtReady;
     private String closeError;
     private static native void prepareVisit();
@@ -50,10 +61,11 @@ public final class XrRunActivity extends Activity {
         if(editor==null){finish();return;}
         try{editor.getBinder().linkToDeath(disconnected,0);}
         catch(RemoteException e){finish();return;}
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        editorControls=getIntent().getBooleanExtra("editorControls",false);
+        if(!editorControls)getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
             OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::leave);
-        if(!getIntent().getBooleanExtra("editorControls",false))return;
+        if(!editorControls)return;
         var root=new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
         var back=new Button(this);
@@ -64,11 +76,18 @@ public final class XrRunActivity extends Activity {
     }
     @Override protected void onResume(){
         super.onResume();
+        resumed=true;
+        updateAwake();
         if(ready || isFinishing() || editor==null)return;
         ready=true;
         cpuAtReady=Process.getElapsedCpuTime();
         if(!post(READY,null)){finish();return;}
         android.util.Log.i("VS","[XR] VR window ready");
+    }
+    @Override protected void onPause(){
+        resumed=false;
+        updateAwake();
+        super.onPause();
     }
     private void attachProject(String id){
         if(!ready||leaving||isFinishing()||dispatching||!NativeRunService.loaded(id))return;
@@ -92,6 +111,7 @@ public final class XrRunActivity extends Activity {
     private void leave(){
         if(leaving||isFinishing())return;
         leaving=true;
+        updateAwake();
         if(!dispatching){close(null);return;}
         requestExit();
         // Bad project code must not trap the wearer or kill the 2D program.
@@ -103,6 +123,8 @@ public final class XrRunActivity extends Activity {
         // finish() is asynchronous. The editor can still receive onStop or
         // lose its Surface during this transition, even on a very short visit.
         // Keep the visit alive until Android has actually removed this window.
+        leaving=true;
+        updateAwake();
         closeError=error;
         finish();
     }

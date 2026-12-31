@@ -34,7 +34,7 @@ final class ApiProvider implements AgentProvider {
                 connection.setRequestProperty("anthropic-version","2026-10-21");
             }
             case GEMINI -> connection.setRequestProperty("x-goog-api-key",key);
-            case OPENAI,DEEPSEEK -> connection.setRequestProperty("Authorization","Bearer "+key);
+            case OPENAI,DEEPSEEK,GLM -> connection.setRequestProperty("Authorization","Bearer "+key);
         }
     }
     @Override public List<Model> models(boolean image)throws Exception{
@@ -42,6 +42,7 @@ final class ApiProvider implements AgentProvider {
         synchronized(vendor){
             check();
             key=vendor.credential();
+            if(vendor==ApiVendor.GLM)return vendor.models(image,false);
         }
         try{
             check();
@@ -49,10 +50,12 @@ final class ApiProvider implements AgentProvider {
             events.stage(Stage.MODELS);
             ApiCatalog catalog=ApiCatalog.fetch(vendor,path->readPage(path,key));
             synchronized(this){
-                check();
-                vendor.install(owner,catalog);
+                synchronized(vendor){
+                    check();
+                    vendor.install(owner,catalog);
+                    return vendor.models(image,false);
+                }
             }
-            return catalog.list(image,false);
         }catch(Failure safe){throw safe;}
         catch(Exception bad){
             throw new Failure(vendor.title+(closed?" 已取消":" 模型目录未更新，请检查网络和模型权限"),Reason.INTERRUPTED);
@@ -70,7 +73,7 @@ final class ApiProvider implements AgentProvider {
             connection.setRequestMethod("GET");connection.setRequestProperty("Accept","application/json");
             authenticate(connection,key);
             int status=connection.getResponseCode();
-            if(status!=200)throw http(status);
+            if(status!=200)throw http(status,connection);
             try(var in=connection.getInputStream();var out=new ByteArrayOutputStream()){
                 byte[] buffer=new byte[8192];
                 for(int n;(n=in.read(buffer))!=-1;){
@@ -96,7 +99,29 @@ final class ApiProvider implements AgentProvider {
         if(closed||Thread.currentThread().isInterrupted())throw new InterruptedIOException();
         if(!sessionActive())throw new IOException("账号已切换，请重新提交");
     }
-    private Failure http(int status){
+    // Only allowlisted business codes may leave the transport. Never display the response body.
+    static Failure glmLimit(JSONObject error){
+        if(error==null)return null;
+        return switch(error.optString("code","")){
+            case "1302" -> new Failure("GLM 1302",Reason.RATE_LIMIT,R.string.glm_rate_limit);
+            case "1305" -> new Failure("GLM 1305",Reason.OVERLOADED,R.string.glm_busy);
+            case "1308" -> new Failure("GLM 1308",Reason.QUOTA,R.string.glm_usage_limit);
+            case "1113" -> new Failure("GLM 1113",Reason.QUOTA,R.string.glm_balance);
+            default -> null;
+        };
+    }
+    private Failure http(int status,HttpsURLConnection connection){
+        if(vendor==ApiVendor.GLM&&status==429){
+            try(var in=connection.getErrorStream()){
+                if(in!=null){
+                    byte[] data=in.readNBytes(8193);
+                    if(data.length<=8192){
+                        var detail=glmLimit(ApiReply.strict(new String(data,UTF_8)).optJSONObject("error"));
+                        if(detail!=null)return detail;
+                    }
+                }
+            }catch(Exception ignored){} // A malformed error body must not turn a 429 into a transport retry.
+        }
         String why=switch(status){
             case 401,403 -> "请检查 API Key、地区和模型权限";
             case 402,429 -> "余额、配额或请求频率受限，请查看提供方控制台";
@@ -111,18 +136,18 @@ final class ApiProvider implements AgentProvider {
     private String resolve(Selection choice,boolean image,boolean tools)throws IOException{
         synchronized(vendor){
             check();
-            String model=vendor.resolve(choice);
+            String model=vendor.resolve(choice,image);
             var entry=vendor.entry(model);
             if(image&&!Boolean.TRUE.equals(entry.image()))
-                throw new Failure("该模型仅支持文字，请取消图片或切换模型",Reason.NO_VISION);
+                throw new Failure("未确认该模型支持图片，请取消图片或切换模型",Reason.NO_VISION);
             if(tools&&Boolean.FALSE.equals(entry.tools()))
                 throw new Failure("该模型不支持工具调用，请切换到对话或选择其他模型",Reason.OTHER);
             name=vendor.title+" · "+model;
             return model;
         }
     }
-    @Override public long contextTokens(Selection choice)throws IOException{
-        return vendor.agentSpec(resolve(choice,false,false),choice.effort()).contextTokens();
+    @Override public long contextTokens(Selection choice,boolean image)throws IOException{
+        return vendor.agentSpec(resolve(choice,image,false),choice.effort()).contextTokens();
     }
     public String complete(Request request)throws Exception{
         var choice=request.choice();
@@ -143,8 +168,12 @@ final class ApiProvider implements AgentProvider {
         }
     }
 
+    // One provider per Agent task. Summaries and follow-ups can omit the initial images.
+    private volatile Selection automatic;
     @Override public AgentDriver.Model agentSpec(Selection choice,boolean image)throws IOException{
-        return vendor.agentSpec(resolve(choice,image,true),choice.effort());
+        String id=resolve(choice,image,true);
+        if(choice.slug().isEmpty())automatic=new Selection(id,choice.effort());
+        return vendor.agentSpec(id,choice.effort());
     }
     void stream(Selection choice,String body,java.util.function.Consumer<String> sink)throws Exception{
         stream(choice,body,sink,(length,image)->{});
@@ -188,8 +217,15 @@ final class ApiProvider implements AgentProvider {
                 if("image_url".equals(item.optString("type"))){
                     String url=item.getJSONObject("image_url").getString("url");
                     if(!url.startsWith("data:image/png;base64,"))throw invalidImage();
+                    if(vendor==ApiVendor.GLM){
+                        int padding=url.endsWith("==")?2:url.endsWith("=")?1:0;
+                        int encoded=url.length()-"data:image/png;base64,".length();
+                        if(encoded<=0||encoded%4!=0||encoded/4*3-padding>=5_000_000)
+                            throw new Failure("GLM 单张图片须小于 5 MB，未发送",Reason.OTHER);
+                    }
                     images+=url.length();imageCount++;
                 }else if("image".equals(item.optString("type"))||item.has("inlineData")){
+                    if(vendor==ApiVendor.GLM)throw invalidImage();
                     var data=item.getJSONObject(google?"inlineData":"source");
                     String mime=data.optString(google?"mimeType":"media_type");
                     int length=data.getString("data").length();
@@ -205,6 +241,7 @@ final class ApiProvider implements AgentProvider {
                 }
             }
         }
+        if(agent&&choice.slug().isEmpty()&&automatic!=null)choice=automatic;
         String model=resolve(choice,images>0,agent);
         if(attachment!=null&&!vendor.agentSpec(model,choice.effort()).accepts(attachment))throw invalidImage();
         if(!google&&(!model.equals(request.opt("model"))||!Boolean.TRUE.equals(request.opt("stream")))||
@@ -246,7 +283,7 @@ final class ApiProvider implements AgentProvider {
             }
             events.stage(Stage.WAITING);
             int status=connection.getResponseCode();
-            if(status!=200)throw http(status);
+            if(status!=200)throw http(status,connection);
             check();events.stage(Stage.HEADERS);
             try(InputStream in=connection.getInputStream()){
                 String result=decoder.read(in,connection.getContentType());

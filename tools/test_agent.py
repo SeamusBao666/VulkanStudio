@@ -236,7 +236,7 @@ class AgentTests(unittest.TestCase):
         link = {"route": "adb", "transport": "streamable-http", "guide": "",
                 "expires": int(time.time()) + 300, "url": "http://127.0.0.1:1245/mcp/" + "R" * 43}
         run.return_value = SimpleNamespace(stdout=agent.encode(link), returncode=0)
-        for chosen in ("dev.vklab.lab.review.dec28", "dev.vklab.lab.atoms.preview", "dev.vklab.lab", "dev.vklab.lab.koog", "dev.vklab.lab.spatial", "dev.vklab.lab.koog.protest", "dev.vklab.lab.agent.preview", "dev.vklab.lab.web.preview", "dev.vklab.lab.web.media"):
+        for chosen in ("dev.vklab.lab.drivers.lab30", "dev.vklab.lab.review.dec28", "dev.vklab.lab.atoms.preview", "dev.vklab.lab", "dev.vklab.lab.koog", "dev.vklab.lab.spatial", "dev.vklab.lab.koog.protest", "dev.vklab.lab.agent.preview", "dev.vklab.lab.web.preview", "dev.vklab.lab.web.media"):
             args.adb_package = chosen
             run.reset_mock()
             self.assertEqual(json.loads(agent.adb_invitation(args)), link)

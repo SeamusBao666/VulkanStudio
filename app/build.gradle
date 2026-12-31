@@ -7,7 +7,7 @@ def play = previewPlay || storePlay
 def agentPreview = project.hasProperty('agentPreview')
 def webPreview = project.hasProperty('webPreview')
 // Direct installs use the isolated runtime. Plan sign-in is an independent,
-// explicit personal debug build and is never enabled by a normal build.
+// explicit personal build option and is never enabled by a normal build.
 def localCodex = project.hasProperty('localCodex')
 def driverTest = project.hasProperty('driverTest')
 def phone = project.hasProperty('phoneArm64')
@@ -23,6 +23,8 @@ if (driverTest && (!withCodex || hasProperty('spatialPreview')))
     throw new GradleException('driverTest requires a direct Codex build')
 if (lite) layout.buildDirectory.set(file('build/lite'))
 def feedbackTest = project.hasProperty('feedbackTest')
+// Direct installs only. No updater code or fallback in Google Play or isolated previews.
+def github = (complete || localCodex) && !feedbackTest && !driverTest && !hasProperty('spatialPreview')
 if (feedbackTest) {
     if (!complete || driverTest || phone || hasProperty('spatialPreview'))
         throw new GradleException('Build feedbackTest separately')
@@ -76,6 +78,7 @@ dependencies {
     runtimeOnly project(':studio-agent')
     implementation project(':studio-web')
     implementation "com.squareup.okhttp3:okhttp:$okhttpVersion"
+    if (github) implementation 'com.google.code.gson:gson:2.14.0'
     implementation 'androidx.webkit:webkit:1.14.0'
     androidTestRuntimeOnly project(path: ':studio-agent', configuration: 'androidProbes')
     implementation 'org.eclipse.jgit:org.eclipse.jgit:7.8.1.202611041320-r'
@@ -126,9 +129,9 @@ android {
             versionCode 73
             versionName previewPlay ? '0.19.1-play-preview' : '0.19.1'
         }
-        manifestPlaceholders.codexEnabled = complete.toString()
-        buildConfigField 'boolean', 'CODEX_ISOLATED', complete.toString()
-        buildConfigField 'boolean', 'CHATGPT_PLAN', 'false'
+        manifestPlaceholders.codexEnabled = withCodex.toString()
+        buildConfigField 'boolean', 'CODEX_ISOLATED', withCodex.toString()
+        buildConfigField 'boolean', 'CHATGPT_PLAN', localCodex.toString()
         buildConfigField 'boolean', 'PLAY', play.toString()
         buildConfigField 'boolean', 'CONTROL_LAB', 'false'
         buildConfigField 'String', 'PLAY_ORIGIN', '"' + playOrigin + '"'
@@ -179,11 +182,6 @@ android {
     if (withCodex) {
         buildTypes.debug {
             if (driverTest) applicationIdSuffix '.drivers.lab30' // signed-out AVD tests only
-            if (localCodex) {
-                manifestPlaceholders.codexEnabled = 'true'
-                buildConfigField 'boolean', 'CODEX_ISOLATED', 'true'
-                buildConfigField 'boolean', 'CHATGPT_PLAN', 'true'
-            }
             debuggable false
             jniDebuggable false
         }
@@ -202,6 +200,13 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
     androidResources { noCompress += ['zip'] }
+    sourceSets.main.java.srcDir(github ? 'src/github/java' : 'src/noGithub/java')
+    defaultConfig.buildConfigField 'boolean', 'CHECK_UPDATES', 'false'
+    if (github) {
+        sourceSets.main.java.srcDir('src/githubLive/java')
+        buildTypes.release.buildConfigField 'boolean', 'CHECK_UPDATES', 'true'
+        if (localCodex && phone) buildTypes.debug.buildConfigField 'boolean', 'CHECK_UPDATES', 'true'
+    }
     // The Play variants keep document export without the package installation permission.
     if (!play) {
         sourceSets.debug.manifest.srcFile 'src/direct/AndroidManifest.xml'
@@ -268,9 +273,9 @@ android {
             into layout.buildDirectory.dir('generated/codex')
         }
         tasks.named('preBuild').configure { dependsOn binaries }
-        def application = complete ? sourceSets.main : sourceSets.debug
-        application.jniLibs.srcDir(layout.buildDirectory.dir('generated/codex/jni'))
-        application.assets.srcDir(layout.buildDirectory.dir('generated/codex/assets'))
+        // Both personal phone build types require the same pinned server and license materials.
+        sourceSets.main.jniLibs.srcDir(layout.buildDirectory.dir('generated/codex/jni'))
+        sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/codex/assets'))
         packagingOptions.jniLibs.keepDebugSymbols += ['**/libcodex_app_server.so']
     }
     // Optional generated test-only media. These are never part of the application APK.
@@ -309,7 +314,8 @@ if (spatialEnabled) {
 }
 
 // Allow using a python3 command on Unix while keeping Windows' python launcher.
-if (localCodex || driverTest) {
+// Allow an unsigned personal phone build for external signing. Test identities stay debug-only.
+if ((localCodex && !phone) || driverTest) {
     androidComponents.beforeVariants(androidComponents.selector().withBuildType('release')) { variant ->
         variant.enable = false
     }

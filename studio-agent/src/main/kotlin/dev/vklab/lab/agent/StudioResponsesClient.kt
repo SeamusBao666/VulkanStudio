@@ -136,8 +136,7 @@ internal class StudioResponsesClient(
                         val name = item.string("name")
                         val args = item.string("arguments")
                         check(item.string("namespace") == "studio" && name in tools && id.isNotBlank() && ids.add(id))
-                        check(Json.parseToJsonElement(args) is JsonObject)
-                        parts += MessagePart.Tool.Call(id = id, tool = name, args = args)
+                        parts += MessagePart.Tool.Call(id = id, tool = name, args = mapArguments(args))
                         add(item)
                     }
                     "reasoning" -> {

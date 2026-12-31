@@ -34,17 +34,22 @@ final class ConversationChecks {
             "x86_64".equals(Build.SUPPORTED_ABIS[0])&&"x86_64".equals(System.getProperty("os.arch"))&&
             !context.getSystemService(KeyguardManager.class).isDeviceSecure(),
             "requires the disposable x86_64 plan test AVD without a secure lock");
-        for(String suffix:List.of("",".bak",".new"))
-            check(!new File(context.getNoBackupFilesDir(),"chatgpt.session"+suffix).exists(),"existing login record");
+        var storage=context.getNoBackupFilesDir();
+        for(String suffix:List.of("",".bak",".new")){
+            for(String name:List.of("chatgpt.session","chatgpt.history-owner"))
+                check(!new File(storage,name+suffix).exists(),"existing login record");
+            for(var v:ApiVendor.values())check(!v.ready()&&
+                !new File(storage,"api-"+v.name()+".sealed"+suffix).exists(),"existing API account");
+        }
         var auth=new ChatGptAuth(context);
         check(!auth.signedIn()&&!auth.temporary()&&!auth.kept()&&!ChatGptAuth.authorizing()&&
-            !AiRequestService.available()&&ApiVendor.selected==null&&
-            Arrays.stream(ApiVendor.values()).noneMatch(v->v.ready()||ApiKeyStorage.saved(context,v)),
-            "requires a signed-out AVD without API accounts");
-        File chats=new File(context.getNoBackupFilesDir(),"ai-history");
-        String[] files=chats.list();
-        check((!chats.exists()||files!=null&&files.length==0)&&history.list().isEmpty()&&!history.hasReply(),
-            "requires an empty conversation store");
+            !AiRequestService.available()&&ApiVendor.selected==null,"requires a signed-out AVD");
+        File[] chats=storage.listFiles((p,n)->n.equals("ai-history")||n.startsWith("ai-history-CHATGPT-"));
+        check(chats!=null&&history.list().isEmpty()&&!history.hasReply(),"unavailable conversation store");
+        for(var dir:chats){
+            String[] files=dir.list();
+            check(files!=null&&files.length==0,"requires an empty ChatGPT history");
+        }
     }
     private static final class Mock extends HttpsURLConnection {
         final ByteArrayOutputStream data=new ByteArrayOutputStream();
@@ -196,7 +201,6 @@ final class ConversationChecks {
     private void send(String prompt)throws Exception{
         test.runOnMainSync(()->((EditText)field("input")).setText(prompt));
         click("send");
-        if(panel.manualApproval())test.press("允许执行");
     }
     private void screen(String name)throws Exception{
         test.waitForIdleSync();
@@ -305,6 +309,7 @@ final class ConversationChecks {
             click("modePicker");test.press("Agent · Koog");
             check(panel.engine()==AgentDriver.Engine.KOOG&&("Agent · Koog · "+a.getString(R.string.engine_deprecated))
                 .contentEquals(((TextView)field("modePicker")).getContentDescription()),"explicit deprecated Koog selection");
+            check(panel.manualApproval(),"manual approval before first Send");
             send("在控制台打印一行文字，运行并检查结果");
             await("draft before run",()->posts.size()>=2);
             screen("manual");

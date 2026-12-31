@@ -62,7 +62,7 @@ final class LibraryPanel implements AutoCloseable {
         try{
             if(!manifest.isEmpty()){
                 if(!name.isEmpty()){finish(null,"ambiguous_manifest");return;}
-                try{review(SourceLibrary.parse(manifest),auto);}
+                try{review(SourceLibrary.parse(manifest),auto,false);}
                 catch(IOException invalid){finish(null,invalid.getMessage());}
                 return;
             }
@@ -76,7 +76,7 @@ final class LibraryPanel implements AutoCloseable {
             }
             if(!name.isEmpty()){
                 if(!presets.containsKey(name)){finish(null,"unknown_preset");return;}
-                review(presets.get(name),auto);return;
+                review(presets.get(name),auto,true);return;
             }
             var specs=new ArrayList<>(presets.values());
             var labels=new ArrayList<String>();
@@ -88,7 +88,7 @@ final class LibraryPanel implements AutoCloseable {
             }
             showDialog(builder(R.string.lib_choose).setItems(labels.toArray(String[]::new),(d,i)->{
                 if(dialog!=d||!allowed())return;
-                if(i<specs.size())review(specs.get(i));
+                if(i<specs.size())review(specs.get(i),false,true);
                 else if(i==specs.size())custom();
                 else if(editor&&i==specs.size()+1)localInstructions();
                 else if(editor)remove();
@@ -116,32 +116,33 @@ final class LibraryPanel implements AutoCloseable {
         edit.setHint(R.string.lib_manifest_hint);
         edit.setMaxLines(10);
         a.controls.protect(edit);
-        showDialog(StudioUi.privateDialog(builder(R.string.lib_custom).setMessage(R.string.lib_format).setView(edit)
-            .setPositiveButton(R.string.lib_review,null)));
+        var entry=StudioUi.safeDialog(builder(R.string.lib_custom).setMessage(R.string.lib_format).setView(edit)
+            .setPositiveButton(R.string.lib_review,null),false);
+        StudioUi.privateWhileEditing(entry,edit);
+        showDialog(entry);
         var prompt=dialog;
         prompt.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             if(dialog!=prompt||!allowed())return;
-            try{review(SourceLibrary.parse(edit.getText().toString()));}
+            try{review(SourceLibrary.parse(edit.getText().toString()),false,false);}
             catch(IOException bad){edit.setError(a.getString(R.string.lib_failed,explain(bad.getMessage())));}
         });
     }
-    private void review(SourceLibrary spec){review(spec,false);}
-    private void review(SourceLibrary spec,boolean auto){
+    private void review(SourceLibrary spec,boolean auto,boolean preset){
         if(!allowed())return;
         try{spec.checkTarget(base);}
         catch(IOException invalid){finish(null,invalid.getMessage());return;}
-        if(auto){download(spec,true);return;}
+        if(auto){download(spec,true,preset);return;}
         var details=new StringBuilder(a.getString(R.string.lib_scope,base.name,spec.baseUrl()));
         if(!spec.requires().isEmpty())details.append("\nrequires ").append(spec.requires());
         for(var item:spec.files())
             details.append("\n\n").append(item.from()).append(" → ").append(item.path(spec.name()))
                 .append("\nSHA-256 ").append(item.sha256());
-        showDialog(StudioUi.privateDialog(builder(R.string.lib_review).setTitle(label(spec)).setMessage(details)
-            .setPositiveButton(R.string.lib_fetch,(d,i)->{if(dialog==d&&allowed())download(spec,false);})));
+        showDialog(StudioUi.safeDialog(builder(R.string.lib_review).setTitle(label(spec)).setMessage(details)
+            .setPositiveButton(R.string.lib_fetch,(d,i)->{if(dialog==d&&allowed())download(spec,false,preset);}),!preset));
     }
     private String label(SourceLibrary spec){return spec.name()+" "+spec.version()+" · "+spec.license()+
         (spec.abis().isEmpty()?"":"\n"+String.join(" / ",spec.abis()));}
-    private void download(SourceLibrary spec,boolean auto){
+    private void download(SourceLibrary spec,boolean auto,boolean preset){
         if(!auto)showDialog(builder(R.string.lib_fetching).setMessage(label(spec)));
         Project snapshot=base;
         pending=new WebRequest<>(a.webClient,60_000,web->spec.download(snapshot,web),(candidate,failure)->{
@@ -152,7 +153,7 @@ final class LibraryPanel implements AutoCloseable {
             }
             var ready=new Ready(spec,candidate);
             if(auto)finish(ready,null);
-            else confirm(ready,false,false);
+            else confirm(ready,false,false,preset);
         });
     }
     private void localInstructions(){
@@ -223,10 +224,10 @@ final class LibraryPanel implements AutoCloseable {
             if(!allowed())return;
             main.removeCallbacksAndMessages(null);
             if(candidate==null){finish(null,error);return;}
-            confirm(new Ready(spec,candidate),true,archive.declared()==null);
+            confirm(new Ready(spec,candidate),true,archive.declared()==null,false);
         });
     }
-    private void confirm(Ready ready,boolean local,boolean calculated){
+    private void confirm(Ready ready,boolean local,boolean calculated,boolean preset){
         var spec=ready.spec();
         var body=new StringBuilder(a.getString(calculated?R.string.lib_calculated:R.string.lib_verified,base.name,spec.files().size()));
         if(local){
@@ -241,8 +242,8 @@ final class LibraryPanel implements AutoCloseable {
             if(local)body.append("\nSHA-256 ").append(item.sha256());
         }
         body.append("\n").append(spec.receipt()).append("\n\n").append(ready.candidate().files.get(spec.root()+"LICENSE.txt"));
-        showDialog(StudioUi.privateDialog(builder(R.string.lib_add).setTitle(label(spec)).setMessage(body)
-            .setPositiveButton(R.string.lib_add,(d,i)->{if(dialog==d&&allowed())finish(ready,null);})));
+        showDialog(StudioUi.safeDialog(builder(R.string.lib_add).setTitle(label(spec)).setMessage(body)
+            .setPositiveButton(R.string.lib_add,(d,i)->{if(dialog==d&&allowed())finish(ready,null);}),!preset));
     }
     private void remove(){
         String[] names=SourceLibrary.installed(base).toArray(String[]::new);

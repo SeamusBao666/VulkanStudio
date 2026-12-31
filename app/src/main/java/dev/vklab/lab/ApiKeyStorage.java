@@ -8,7 +8,7 @@ import java.util.Arrays;
 import java.util.function.Consumer;
 import static java.nio.charset.StandardCharsets.US_ASCII;
 
-/** An optional app-installation-local, biometric/device-credential protected record.
+/** One biometric/device-credential protected record per provider on this installation.
  * No unattended decryption by native programs that share the graphics UID. */
 final class ApiKeyStorage {
     private final StudioActivity activity;
@@ -51,18 +51,20 @@ final class ApiKeyStorage {
         if(busy()||!valid.getAsBoolean())return;
         var file=file(activity,vendor);
         try{
-            if(value!=null)ApiVendor.validate(value);
+            if(value!=null){
+                if(!keep||vendor.ready()||saved(activity,vendor))throw new IOException();
+                ApiVendor.validate(value);
+            }
             if(!keep){
-                if(saved(activity,vendor)||value==null)forget(file,vendor);
-                vendor.configure(value);result.accept(null);return;
+                forget(file,vendor);
+                vendor.configure(null);result.accept(null);return;
             }
             boolean unlocking=value==null;
             byte[] old=saved(activity,vendor)?record(file):null;
             if(unlocking&&old==null)throw new IOException();
-            if(!unlocking&&old!=null&&vendor.ready()&&value.equals(vendor.credential())){result.accept(null);return;}
             ChatGptAuth.protectProcess();
-            // New enrollment never destroys the last usable wrapping key until publication succeeds.
-            int slot=unlocking?old[1]:old==null?0:1-old[1];
+            // Honor either slot of an older record. Enrolling a new key requires prior removal.
+            int slot=unlocking?old[1]:0;
             var signal=pending=new CancellationSignal();
             String title=activity.getString(unlocking?R.string.api_unlock:R.string.api_save_title,vendor.title);
             SessionLock.authenticate(activity,unlocking?old:null,signal,alias(vendor,slot),title,lock->{
@@ -77,6 +79,7 @@ final class ApiKeyStorage {
                         plain=lock.open(old);
                         vendor.configure(new String(plain,US_ASCII));
                     }else{
+                        if(saved(activity,vendor)||vendor.ready())throw new IOException();
                         plain=value.getBytes(US_ASCII);
                         write(file,lock.seal(plain,slot));
                         vendor.configure(value);

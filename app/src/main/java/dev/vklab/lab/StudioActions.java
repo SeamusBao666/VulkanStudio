@@ -279,9 +279,11 @@ final class StudioActions {
             case "restore" -> "恢复上一个工程？"+(a.atRisk()?a.draftNotice():"当前工程会先备份。");
             case "discard" -> "丢弃「"+a.projectName()+"」的草稿改动并恢复工程？";
             case "remove" -> a.current().folders.contains(path)?"删除目录 "+clip(path,180)+" 及全部内容？":"删除文件 "+clip(path,180)+"？";
-            case "tag" -> Set.of("delete","rename").contains(target)?
-                "对所有工程和示例"+(target.equals("delete")?"删除标签 ":"重命名标签 ")+clip(c.optString("text"),40)+
-                (target.equals("rename")?" → "+clip(c.optString("to"),40):"")+"？":null;
+            case "tag" -> switch(target){
+                case "delete" -> "永久删除自定义标签「"+clip(c.optString("text"),40)+"」并解除与所有工程的关联？工程、文件和其他标签都会保留。";
+                case "rename" -> "将所有工程的自定义标签「"+clip(c.optString("text"),40)+"」改名为「"+clip(c.optString("to"),40)+"」？";
+                default -> null;
+            };
             default -> null;
         };
     }
@@ -328,6 +330,7 @@ final class StudioActions {
             }
             case "vr" -> {
                 if(!ui.xrAvailable)throw new IOException("当前设备没有 OpenXR 运行时");
+                if(!runner.running()&&!runner.inXr())throw new IOException(a.getString(R.string.ui_tap_run_to_load_then_vr));
                 yield a::runVr;
             }
             default -> throw new IOException("未知交接页面");
@@ -410,7 +413,9 @@ final class StudioActions {
         if(!target.equals("status"))a.language(target);
         String language=a.language();
         String actual=a.getResources().getConfiguration().getLocales().get(0).getLanguage();
-        return obj("language",language,"activeLocale",actual,"applied",
+        return obj("language",language,"activeLocale",actual,
+            "updates",obj("channel",BuildConfig.PLAY?"play":BuildConfig.CHECK_UPDATES?"github":"disabled",
+                    "stage",a.updates.stage(),"result",a.updates.result()),"applied",
             (target.equals("status")||target.equals(language))&&(language.equals("system")||language.equals(actual)));
     }
     JSONObject execute(JSONObject c)throws Exception{return execute(c,this);}
@@ -638,8 +643,10 @@ final class StudioActions {
             case "stop":a.stop();break;
             case "pause","resume":{
                 if(!runner.running())throw new IOException("程序未启动");
-                if(runner.paused()==op.equals("resume"))runner.toggle();
-                break;
+                boolean pause=op.equals("pause");
+                runner.requestPause(pause);
+                if(!runner.running())throw new IOException("程序已结束，请用 execution_status 核对");
+                return obj("ok",true,"pending",runner.paused()!=pause);
             }
             case "view":{
                 String target=c.getString("target");

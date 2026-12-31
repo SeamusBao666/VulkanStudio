@@ -76,7 +76,20 @@ object DriverProbe {
                     2 -> {
                         check(updates in messages.toString() && "stale" !in messages.toString())
                         buildList {
-                            add(call("new", "read", buildJsonObject { put("path", "main.cpp") }))
+                            // Invalid group arguments produce individual errors without aborting the batch.
+                            add(buildJsonObject {
+                                put("id", "duplicate"); put("type", "function")
+                                putJsonObject("function") {
+                                    put("name", "runtime")
+                                    put("arguments", """{"op":"output_list","o\u0070":"frame"}""")
+                                }
+                            })
+                            add(call("bad-op", "runtime", buildJsonObject { putJsonObject("op") { put("name", "stop") } }))
+                            add(call("bad-id", "runtime", buildJsonObject { put("op", "output_list"); put("runId", true) }))
+                            add(call("bad-offset", "runtime", buildJsonObject {
+                                put("op", "output_list"); put("runId", "abcd1234"); put("offset", 1.5)
+                            }))
+                            add(call("new", "read", buildJsonObject { put("path", "main.cpp"); put("offset", 0.0) }))
                             if (vision) {
                                 add(call("picture", "runtime", buildJsonObject { put("op", "frame") }))
                                 add(call("second", "runtime", buildJsonObject { put("op", "frame") }))
@@ -86,6 +99,12 @@ object DriverProbe {
                     }
                     3 -> {
                         fun tool(id: String) = messages.single { it["tool_call_id"]?.jsonPrimitive?.content == id }
+                        for (id in listOf("duplicate", "bad-op", "bad-id", "bad-offset")) {
+                            val error = Json.parseToJsonElement(tool(id).getValue("content").jsonPrimitive.content).jsonObject
+                            check(error.getValue("isError").jsonPrimitive.boolean)
+                            val reason = error.getValue("message").jsonPrimitive.content
+                            check(if (id == "duplicate") reason == "重复参数" else reason.startsWith("需要"))
+                        }
                         check("return 17" in tool("new").toString())
                         if (vision) {
                             check("compileMs" in tool("picture").toString())
@@ -115,7 +134,10 @@ object DriverProbe {
             check(runCatching { driver.run(host, model, "test", "repeat", emptyList()) }.isFailure)
         }
         check(posts == 3 && changes == 4 && visible.toString() == "Checked.")
-        val expected = mutableListOf("new/read/STARTED", "new/read/COMPLETED")
+        val expected = mutableListOf<String>()
+        for (id in listOf("duplicate", "bad-op", "bad-id", "bad-offset"))
+            expected.addAll(listOf("$id/runtime/STARTED", "$id/runtime/FAILED"))
+        expected.addAll(listOf("new/read/STARTED", "new/read/COMPLETED"))
         if (vision) expected.addAll(listOf("picture/runtime/STARTED", "picture/runtime/COMPLETED", "second/runtime/STARTED", "second/runtime/COMPLETED"))
         expected.addAll(listOf("missing/workspace/STARTED", "missing/workspace/FAILED"))
         check(phases == expected)

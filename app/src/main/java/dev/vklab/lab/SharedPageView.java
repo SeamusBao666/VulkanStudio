@@ -47,7 +47,8 @@ final class SharedPageView extends ImageView {
         int ticket=generation;
         if(target!=null&&target.preview(picture->post(()->{
             if(ticket!=generation||!isShown())return;
-            if(picture!=null&&target==dock.interactive()){
+            if(target==dock.interactive()){
+                if(picture==null){cancelGesture();endTyping();}
                 display(picture);
             }
             postDelayed(redraw,gesture==null?80:32);

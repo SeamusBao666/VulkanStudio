@@ -4,6 +4,9 @@ import android.app.AlertDialog;
 import android.graphics.Typeface;
 import android.text.Editable;
 import android.text.TextWatcher;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.ImageSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -23,10 +26,20 @@ final class ProjectPanel {
     private TextView button(String text,String icon,int color,Runnable action){
         return ui.action(text,color,icon,v->action.run());
     }
-    private void addAction(LinearLayout row,TextView button,int background){
+    private void addAction(LinearLayout row,TextView button,String icon,int background){
+        // Center the icon and label together, including when Discard is hidden.
+        var glyph=new StudioGlyph(icon,button.getCurrentTextColor());
+        glyph.setBounds(0,0,ui.dp(16),ui.dp(16));
+        var label=new SpannableString("\uFFFC\u2009"+button.getText());
+        label.setSpan(new ImageSpan(glyph,ImageSpan.ALIGN_CENTER),0,1,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        button.setText(label);
+        button.setIncludeFontPadding(false);
         button.setBackground(ui.touch(background,9));
-        var slot=ui.weight(true,1);
-        if(row.getChildCount()>0)slot.setMarginStart(ui.dp(6));
+        button.setHorizontallyScrolling(false);
+        button.setAutoSizeTextTypeUniformWithConfiguration(ui.dp(10),ui.dp(13),1,android.util.TypedValue.COMPLEX_UNIT_PX);
+        // Reserve proportionally more room for the longer localized names.
+        var slot=ui.weight(true,android.text.Layout.getDesiredWidth(label,button.getPaint()));
+        if(row.getChildCount()>0)slot.setMarginStart(ui.dp(3));
         row.addView(button,slot);
     }
     private RadioGroup choices(LinearLayout body,int title,int selected,int... labels){
@@ -107,45 +120,44 @@ final class ProjectPanel {
         current.setBackground(ui.round(0xff202e40,12));
         ui.pad(current,10,6,10,6);
         LinearLayout meta=ui.box(false,0);
-        meta.addView(saved.state,ui.weight(true,1));
+        meta.addView(saved.state,new LinearLayout.LayoutParams(ui.wrap,ui.match,1));
         if(active.onDevice()){
             var settings=button(a.getString(R.string.window_settings),"",MINT,this::windowSettings);
             settings.setTextSize(13);
-            meta.addView(settings,ui.params(66,32));
+            meta.addView(settings,ui.params(56,32));
+            var libraries=button(a.getString(R.string.lib_button),"",MINT,a.libraries::show);
+            libraries.setTextSize(13);
+            libraries.setSingleLine(false);libraries.setMaxLines(2);libraries.setIncludeFontPadding(false);
+            a.controls.protect(libraries);
+            meta.addView(libraries,new LinearLayout.LayoutParams(ui.dp(72),ui.dp(32),1));
             var apk=button("APK","",MINT,a.apkExport::show);
             apk.setTextSize(13);
             apk.setContentDescription(a.getString(R.string.apk_export));
             apk.setTooltipText(a.getString(R.string.apk_export));
             a.controls.protect(apk);
-            meta.addView(apk,ui.params(48,32));
+            meta.addView(apk,ui.params(44,32));
             var skills=button("Skills","",MINT,a.skillPanel::manage);
             skills.setTextSize(13);
             a.controls.protect(skills);
-            meta.addView(skills,ui.params(64,32));
+            meta.addView(skills,ui.params(48,32));
         }
         current.addView(meta,ui.params(ui.match,34));
         var nameRow=ui.box(false,0);
         nameRow.addView(saved.editingName,ui.weight(true,1));
-        var rename=button(a.getString(R.string.ui_rename),"",MINT,()->a.renameDialog(active.name));
-        rename.setTextSize(12);rename.setContentDescription(a.getString(R.string.rename_project));
-        a.controls.library(rename);
-        nameRow.addView(rename,ui.params(72,ui.match));
         nameRow.addView(ui.label(describe(active.onDevice(),active.files.size()),12,MUTED,false),ui.params(ui.wrap,22));
         current.addView(nameRow,ui.params(ui.match,42));
         LinearLayout actions=ui.box(false,0);
-        var save=button(a.getString(R.string.ui_save),"save",INK,()->{a.save();saved.refresh();});
+        var save=button(a.getString(R.string.ui_save),"",INK,()->{a.save();saved.refresh();});
         a.controls.saveButton(save);
-        addAction(actions,save,0xff344762);
-        addAction(actions,button(a.getString(R.string.ui_save_as),"",INK,()->a.named(null)),0xff344762);
-        addAction(actions,button(a.getString(R.string.ui_share_button),"share",MINT,()->a.share(active,true)),0xff23454b);
-        addAction(actions,saved.discard,0xff49323f);
+        addAction(actions,save,"save",0xff344762);
+        addAction(actions,button(a.getString(R.string.ui_save_as),"",INK,()->a.named(null)),"copy",0xff344762);
+        var rename=button(a.getString(R.string.ui_rename),"",INK,()->a.renameDialog(active.name));
+        rename.setContentDescription(a.getString(R.string.rename_project));
+        a.controls.library(rename);
+        addAction(actions,rename,"compose",0xff344762);
+        addAction(actions,button(a.getString(R.string.ui_share_button),"",MINT,()->a.share(active,true)),"share",0xff23454b);
+        addAction(actions,saved.discard,"discard",0xff49323f);
         current.addView(actions,ui.params(ui.match,40));
-        if(active.onDevice()){
-            var libraries=button(a.getString(R.string.lib_button),"",MINT,a.libraries::show);
-            libraries.setTextSize(13);
-            a.controls.protect(libraries);
-            current.addView(libraries,ui.params(ui.match,38));
-        }
         cover.addView(current,ui.params(ui.match,ui.wrap));
         LinearLayout section=ui.box(false,PANEL);
         ui.pad(section,5,4,0,0);
@@ -324,15 +336,22 @@ final class ProjectPanel {
         void use(Saved item,boolean share){
             Project p=Project.load(a,item.key);
             if(p==null){a.hint(a.getString(R.string.ui_cannot_read_project)+item.name);refresh();return;}
-            if(share)a.share(p,false);else a.openSaved(p);
+            if(share)a.share(p,false);else a.openSaved(p,true);
         }
         void options(Saved item){
             a.controlMenu(item.name,List.of(a.getString(R.string.ui_share_project),a.getString(R.string.pin_project),
-                a.getString(R.string.rename_project),a.getString(R.string.ui_delete_project)),StudioControls.LIBRARY,i->{
+                a.getString(R.string.rename_project),a.getString(R.string.ui_save_as),a.getString(R.string.ui_delete_project)),StudioControls.LIBRARY,i->{
                 if(i==0)use(item,true);
                 else if(i==1)ProjectShortcuts.pin(a,item.key);
                 else if(i==2)a.renameDialog(item.name);
-                else confirmDelete(item);
+                else if(i==3){
+                    if(!rows.isAttachedToWindow())return;
+                    Project saved=Project.load(a,item.key);
+                    if(saved==null||!saved.name.equals(item.name)||!saved.key().equals(item.key)){
+                        a.hint(a.getString(R.string.ui_cannot_read_project)+item.name);refresh();return;
+                    }
+                    a.saveAsSaved(saved,this::refresh);
+                }else confirmDelete(item);
             });
         }
         void confirmDiscard(){

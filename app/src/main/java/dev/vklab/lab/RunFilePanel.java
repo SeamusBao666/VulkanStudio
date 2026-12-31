@@ -206,6 +206,7 @@ final class RunFilePanel {
     }
     private interface Job {Intent run(RunDocuments io)throws Exception;}
     private void work(String title,Job job,String message,String failure){
+        a.resetRunConfirmation();
         var io=transfer=new RunDocuments(a.getContentResolver());
         var dialog=new AlertDialog.Builder(a).setTitle(title).setCancelable(false);
         if(!failure.isEmpty())dialog.setNegativeButton(a.getString(R.string.ui_cancel),(d,i)->io.cancelled=true);

@@ -35,7 +35,7 @@ else:
 
 HOST = "127.0.0.1"
 # Never probe other installations or consume an invitation from a different app.
-ADB_PACKAGES = ("dev.vklab.lab", "dev.vklab.lab.koog", "dev.vklab.lab.spatial", "dev.vklab.lab.koog.protest", "dev.vklab.lab.agent.preview", "dev.vklab.lab.web.preview", "dev.vklab.lab.web.media", "dev.vklab.lab.atoms.preview", "dev.vklab.lab.review.dec28")
+ADB_PACKAGES = ("dev.vklab.lab", "dev.vklab.lab.koog", "dev.vklab.lab.spatial", "dev.vklab.lab.koog.protest", "dev.vklab.lab.agent.preview", "dev.vklab.lab.web.preview", "dev.vklab.lab.web.media", "dev.vklab.lab.atoms.preview", "dev.vklab.lab.review.dec28", "dev.vklab.lab.drivers.lab30")
 # The standalone stdio adapter also works with older hosts. test_agent checks
 # this public description against the one shipped by the Android app.
 ENVIRONMENT = "VicoFun · Android 空白 C++17、C17、源码库、.so、Vulkan、OpenXR、PICO Spatial 可按需组合。SDK 头文件 studio_input.hpp window_info() poll_motion() viewport，studio_window.hpp。TinyGLTF<tiny_gltf_v3.h> glTF/GLB。studio_files.hpp open_fd，文件输入输出，手动授权 pick_file 另存 save_file。AI 运行 input 为空。MediaMuxer。studio_permissions.hpp 仅手动申请。手动编译先保存，Agent 试跑用草稿。apk-manifest.json 仅导出，手动签名预览。"
@@ -398,7 +398,8 @@ class NativeMcp:
                     headers["Authorization"] = "Bearer " + self.link["key"]
                 self.watch = ConnectionWatch(self.port, self.link["path"], headers, self.link)
             self.tools = {tool["name"]: tool for tool in self.rpc("tools/list")["tools"]}
-            self.check = self.pairing()
+            display, self.initial_state = self.pairing_state()
+            self.check = display[:6]
             return self
         except BaseException:
             self.close()
@@ -423,7 +424,7 @@ class NativeMcp:
         # Only relay known states, never arbitrary text from a remote endpoint.
         states = {"background": "等待用户回到前台。操作已暂停，不要重连、反复轮询或自动重放写入。",
                   "awaiting_consent": "请本人在手机核对并选择「允许读取并操作」或「仅读取」。允许执行后可管理所有工程和标签。",
-                  "read_only": "可继续读取。管理工程与标签、编辑或运行前请用户允许执行。",
+                  "read_only": "当前只读。需要执行时请本人在手机重新开启会话。",
                   "ready": "已允许执行。请先核实上一操作结果，切换工程后重查 state，勿重放旧指令。"}
         state = info.get("state") if isinstance(info, dict) else None
         if not isinstance(state, str) or state not in states:
@@ -432,7 +433,7 @@ class NativeMcp:
         for key in ("connected", "canRead", "canExecute", "projectChanged"):
             if type(info.get(key)) is bool:
                 safe[key] = info[key]
-        if info.get("next") in ("wait_for_foreground", "confirm_read", "continue", "request_execution_if_needed"):
+        if info.get("next") in ("wait_for_foreground", "confirm_read", "continue", "request_execution_if_needed", "restart_to_execute"):
             safe["next"] = info["next"]
         message = states[state]
         if state == "ready" and safe.get("projectChanged"):
@@ -708,7 +709,7 @@ def serve_mcp(call, stdin, stdout, catalog=None, pairing=None, native=None):
         visible = ("inspect", "operate", "screenshot", "stop") if catalog else available
         tools = [tool(name, catalog) for name in visible]
         if pairing:
-            tools.insert(0, {"name": "pairing", "description": "查询前后台、授权状态及核对码。切后台时暂停，用户返回后再查。",
+            tools.insert(0, {"name": "pairing", "description": "查询前后台和授权状态。切后台时暂停，用户返回后再查。",
                              "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
                              "annotations": {"readOnlyHint": True, "openWorldHint": False}})
 
@@ -747,7 +748,11 @@ def serve_mcp(call, stdin, stdout, catalog=None, pairing=None, native=None):
                 return
             if name == "pairing":
                 code, state = pairing()
-                text = "核对码 " + code + ("。在手机核对并选择权限，仅 ready 时可操作。" if code.isdigit() else "")
+                # Older servers still wait for a code comparison on the phone.
+                if state.get("state") in ("ready", "read_only", "background") and " · " in code:
+                    text = code.split(" · ", 1)[1]
+                else:
+                    text = "核对码 " + code + ("。请查看手机上的授权提示。" if code.isdigit() else "")
                 value = {"content": [{"type": "text", "text": text}], "isError": False}
                 if state and version in VERSIONS[:2]:
                     value["structuredContent"] = state
@@ -1040,7 +1045,8 @@ def connect(args):
             if link["mode"] == "wifi-tls" and (args.serial or args.adb):
                 raise ValueError("Wi-Fi 使用直连 HTTPS，请移除 ADB 选项")
             with endpoint(args) as port, NativeMcp(link, port, stdio=getattr(args, "op", None) == "mcp") as client:
-                if getattr(args, "op", None) != "mcp":
+                if (getattr(args, "op", None) != "mcp" and
+                        client.initial_state.get("state") not in ("ready", "read_only", "background")):
                     show_check(client.check, False)
                 yield client
             return

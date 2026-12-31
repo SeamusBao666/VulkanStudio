@@ -601,9 +601,10 @@ final class BrowserLaunchChecks {
             ui(test,()->{
                 var hand=(TextView)field(dock,"hand");
                 check(hand.performClick()&&field(dock,"active")==null&&!dock.paused(),"other tab handback");
-                check(!secure((Dialog)field(dock,"shell")),"returned window");
                 return null;
             });
+            for(int i=0;i<60&&ui(test,()->secure((Dialog)field(dock,"shell")));i++)Thread.sleep(50);
+            check(ui(test,()->!secure((Dialog)field(dock,"shell"))),"returned after a safe frame");
             for(int i=0;i<160&&ui(test,a.operator::active);i++)Thread.sleep(100);
             check(script.step==6&&!ui(test,a.operator::active)&&!dock.paused(),"completed after handback "+script.step);
             ui(test,()->{

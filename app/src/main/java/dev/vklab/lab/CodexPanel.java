@@ -22,7 +22,6 @@ import static dev.vklab.lab.StudioUi.*;
 /** The AI tab launches a foreground task. File exchange and recovery of old replies stay manual. */
 final class CodexPanel {
     private static final String USAGE="https://chatgpt.com/settings/usage";
-    private static final String WELCOME="chatgpt-plan-introduced";
     private final Handler main=new Handler(Looper.getMainLooper());
     private final StudioActivity a;
     private final StudioUi ui;
@@ -69,6 +68,13 @@ final class CodexPanel {
     private boolean usingPlan(){
         return send!=null&&!external&&!signingIn&&ApiVendor.selected==null&&auth.planSession()==displayedSession;
     }
+    boolean planBackground(){
+        return ApiVendor.selected==null&&displayedSession==auth.planSession()
+            &&Boolean.TRUE.equals(auth.backgroundChoice());
+    }
+    private boolean canRevokeBackground(){
+        return usingPlan()&&planBackground()&&(a.operator.chatting()||AiRequestService.request()!=null);
+    }
     private boolean needsProvider(){return ApiVendor.selected==null&&!BuildConfig.CHATGPT_PLAN;}
     private String settingsLabel(){
         return needsProvider()?a.getString(R.string.ui_choose_built_in_ai):builtin.name()+a.getString(R.string.ui_settings);
@@ -77,15 +83,17 @@ final class CodexPanel {
         if(a.controls.clicking()||!a.foreground()||busy()||assistant.preparing()||a.operator.chatting())return;
         if(external||accessOpen())mode(false,previewOnly);
         a.hideKeyboard();
-        menus.providers(builtinTab,this::selectProvider,
+        menus.providers(builtinTab,auth,this::selectProvider,
             !BuildConfig.CHATGPT_PLAN&&auth.signedIn()?this::clearPreviousLogin:null);
     }
     private void bind(ApiVendor vendor){
+        maskApiKey();
         if(feed!=null)feed.clearFeedback();
         ApiVendor.selected=vendor;
         if(vendor==null)displayedSession=auth.sessionRevision();
         history=new AiHistory(a,vendor);
-        builtin=vendor==null?new AiMenus.Provider("ChatGPT",observer->new ChatGptProvider(auth,observer),this::gptSettings):
+        var plan=auth; // An in-flight Chat keeps the application auth handle, not this Activity.
+        builtin=vendor==null?new AiMenus.Provider("ChatGPT",observer->new ChatGptProvider(plan,observer),this::gptSettings):
             new AiMenus.Provider(vendor==ApiVendor.OPENAI?"OpenAI API":vendor.title,observer->new ApiProvider(vendor,observer),this::apiSettings);
     }
     private void selectProvider(ApiVendor vendor){
@@ -133,42 +141,58 @@ final class CodexPanel {
         apiKeys.update(vendor,null,true,()->a.foreground()&&!a.isDestroyed()&&!a.controls.clicking()&&
                 ApiVendor.selected==vendor&&!a.operator.active()&&!assistant.connected()&&!a.deviceActive()&&!AiRequestService.busy(),error->{
             if(error!=null){a.hint(error);return;}
-            bind(vendor);resetAccount(prompt,true);
+            rebindKey(vendor,"",prompt);
             message(a.getString(R.string.ui_unlocked),MINT);
         });
     }
+    private CheckBox keyVisibility;
+    private void maskApiKey(){if(keyVisibility!=null)keyVisibility.setChecked(false);}
+    private TextView officialLink(ApiVendor vendor,int label,String page){
+        var link=ui.action(a.getString(label)+" ↗",LILAC,"",v->{
+            if(a.controls.clicking()||!a.foreground()||a.operator.active()||assistant.connected()||
+                    busy()||vendor!=ApiVendor.selected||!v.isShown()||!v.hasWindowFocus())return;
+            maskApiKey();
+            try{a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(page)).addCategory(Intent.CATEGORY_BROWSABLE));}
+            catch(RuntimeException unavailable){a.hint(page);}
+        });
+        a.controls.protect(link);
+        link.setFilterTouchesWhenObscured(true);
+        link.setMinHeight(ui.dp(48));
+        return link;
+    }
+
     private void apiSettings(){
         var vendor=ApiVendor.selected;
         if(vendor==null||a.controls.clicking()||!a.foreground()||busy()||a.operator.active()||AiRequestService.available())return;
         if(!readyForRequest(a.getString(R.string.ui_set_api_key),this::apiSettings))return;
         if(android.os.Build.VERSION.SDK_INT>=36)StudioFunctions.revoke();
         var box=ui.box(true,0);ui.pad(box,22,8,22,6);
-        boolean saved=ApiKeyStorage.saved(a,vendor),locked=lockedKey(vendor);
-        var info=ui.label(vendor.host+" · "+a.getString(locked?R.string.api_locked:saved?R.string.api_saved:
-                vendor.ready()?R.string.ui_configured_for_this_process:R.string.ui_not_configured)+
-            (vendor==ApiVendor.OPENAI?a.getString(R.string.ui_nopenai_api_usage_is_billed_separately):"")+
-            a.getString(R.string.ui_personal_key_notice)+
-            a.getString(R.string.ui_history_encryption_notice),14,MUTED,false);
+        boolean ready=vendor.ready(),locked=lockedKey(vendor),configured=ready||locked;
+        long generation=vendor.generation();
+        var info=ui.label(vendor.host+" · "+a.getString(locked?R.string.api_locked:ready?R.string.ui_signed_in:R.string.ui_not_configured),
+            14,ready?MINT:MUTED,false);
         info.setSingleLine(false);info.setEllipsize(null);box.addView(info);
-        var quota=ui.action(a.getString(R.string.ui_usage)+"  ▾",MINT,"",v->{
+        var quota=ui.action(a.getString(BuildConfig.PLAY?R.string.ui_usage:R.string.api_local_usage)+"  ▾",MINT,"",v->{
             if(a.controls.clicking()||!a.foreground()||vendor!=ApiVendor.selected)return;
             manageUsage();
         });
         quota.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);quota.setFilterTouchesWhenObscured(true);
-        box.addView(quota,ui.params(-1,44));
-        var keyLink=ui.action(a.getString(R.string.api_key_link)+"  ↗",LILAC,"",v->{
-            if(a.controls.clicking()||!a.foreground()||a.operator.active()||assistant.connected()||
-                    busy()||vendor!=ApiVendor.selected||!v.isShown())return;
-            try{a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(vendor.keyPage()))
-                .addCategory(Intent.CATEGORY_BROWSABLE));}
-            catch(RuntimeException unavailable){a.hint(vendor.keyPage());}
-        });
-        a.controls.protect(keyLink);
-        keyLink.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
-        keyLink.setFilterTouchesWhenObscured(true);
-        box.addView(keyLink,ui.params(-1,48));
-        EditText secret=new EditText(a);
-        secret.setHint(vendor.ready()?a.getString(R.string.ui_leave_blank_to_keep_current_key):"API Key");secret.setSingleLine();
+
+        // Never populate an editable buffer (or its IME) with a saved credential.
+        EditText secret=new EditText(a){
+            @Override public boolean onTextContextMenuItem(int id){
+                return (id==android.R.id.paste||id==android.R.id.pasteAsPlainText)
+                    &&super.onTextContextMenuItem(id);
+            }
+            @Override public void onInitializeAccessibilityNodeInfo(android.view.accessibility.AccessibilityNodeInfo info){
+                super.onInitializeAccessibilityNodeInfo(info);
+                info.setText(null);info.setPassword(true);
+            }
+            @Override public void sendAccessibilityEventUnchecked(android.view.accessibility.AccessibilityEvent event){}
+        };
+        secret.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        secret.setFilterTouchesWhenObscured(true);a.controls.protect(secret);
+        secret.setHint("API Key");secret.setSingleLine();
         secret.setContentDescription(vendor.title+" API Key");
         secret.setSaveEnabled(false);secret.setLongClickable(true);
         secret.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
@@ -176,83 +200,202 @@ final class CodexPanel {
         secret.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI|EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         secret.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         secret.setFilters(new InputFilter[]{new InputFilter.LengthFilter(513)});
-        box.addView(secret,ui.params(-1,56));
-        var keep=new CheckBox(a);keep.setText(R.string.api_keep);
-        keep.setChecked(saved);keep.setFilterTouchesWhenObscured(true);keep.setSaveEnabled(false);
-        a.controls.protect(keep);box.addView(keep);
-        var remember=new CheckBox(a);remember.setText(a.getString(R.string.ui_remember_chats));remember.setChecked(history.enabled());box.addView(remember);
-        if(locked){
-            secret.setVisibility(View.GONE);keep.setVisibility(View.GONE);remember.setVisibility(View.GONE);
+        var field=new FrameLayout(a);
+        field.addView(secret,new FrameLayout.LayoutParams(-1,ui.dp(56)));
+        box.addView(field,ui.params(-1,ui.wrap));
+        if(configured){
+            secret.setKeyListener(null);secret.setFocusable(false);secret.setClickable(false);
+            secret.setLongClickable(false);secret.setCursorVisible(false);
+            secret.setText("••••••••••••");
+            secret.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance());
         }
+        var visibilityRow=ui.box(false,0);
+        box.addView(visibilityRow,ui.params(-1,48));
+        var show=new CheckBox(a);show.setText(R.string.api_show_key);
+        show.setFilterTouchesWhenObscured(true);show.setSaveEnabled(false);
+        a.controls.protect(show);visibilityRow.addView(show,ui.weight(true,1f));
+        if(locked)visibilityRow.setVisibility(View.GONE);
+        if(ready){
+            var copy=ui.action(a.getString(R.string.api_copy_key),MINT,"",v->{
+                if(!a.foreground()||a.controls.clicking()||!v.isShown()||!v.hasWindowFocus()||
+                    a.operator.active()||a.deviceActive()||assistant.connected()||busy()||
+                    vendor!=ApiVendor.selected||vendor.generation()!=generation||!vendor.ready())return;
+                try{
+                    var clip=android.content.ClipData.newPlainText("API Key",vendor.credential());
+                    var meta=new android.os.PersistableBundle();
+                    meta.putBoolean("android.content.extra.IS_SENSITIVE",true);
+                    clip.getDescription().setExtras(meta);
+                    a.getSystemService(android.content.ClipboardManager.class).setPrimaryClip(clip);
+                    if(android.os.Build.VERSION.SDK_INT<33)a.hint(a.getString(R.string.api_copied));
+                }catch(IOException|RuntimeException unavailable){a.hint(a.getString(R.string.api_copy_failed));}
+            });
+            a.controls.protect(copy);copy.setFilterTouchesWhenObscured(true);
+            visibilityRow.addView(copy,ui.params(ui.wrap,-1));
+        }
+        // A read-only drawing has no selectable text, clipboard action or accessibility text.
+        class KeyPreview extends View {
+            private final android.text.TextPaint paint=new android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            private android.text.StaticLayout lines;
+            KeyPreview(){
+                super(a);
+                paint.setTypeface(Typeface.MONOSPACE);paint.setTextSize(info.getTextSize());paint.setColor(INK);
+                setTag(R.string.api_show_key);setVisibility(GONE);setSaveEnabled(false);
+                setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+                setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+                setImportantForContentCapture(IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
+            }
+            private boolean allowed(){
+                return show.isChecked()&&show.isShown()&&show.hasWindowFocus()&&a.foreground()&&!a.controls.clicking()
+                    &&vendor==ApiVendor.selected&&vendor.generation()==generation&&!busy()&&!a.operator.active()
+                    &&!assistant.connected()&&!a.deviceActive();
+            }
+            CharSequence value(){
+                if(!allowed())return "";
+                if(!configured)return secret.getText();
+                try{return vendor.ready()?vendor.credential():"";}catch(IOException unavailable){return "";}
+            }
+            void refresh(){
+                lines=null;
+                setVisibility(show.isChecked()?VISIBLE:GONE);
+                secret.setTextColor(show.isChecked()?android.graphics.Color.TRANSPARENT:INK);
+                secret.setCursorVisible(!configured&&!show.isChecked());
+                requestLayout();invalidate();
+            }
+            @Override protected void onMeasure(int width,int height){
+                int w=MeasureSpec.getSize(width);
+                CharSequence value=value();
+                int widthPx=Math.max(1,w-getPaddingLeft()-getPaddingRight());
+                lines=value.length()==0?null:android.text.StaticLayout.Builder.obtain(value,0,value.length(),paint,widthPx).build();
+                setMeasuredDimension(w,lines==null?0:Math.max(ui.dp(56),lines.getHeight()+getPaddingTop()+getPaddingBottom()));
+            }
+            @Override protected void onDraw(android.graphics.Canvas canvas){
+                if(lines==null||!allowed())return;
+                canvas.save();canvas.translate(getPaddingLeft(),(getHeight()-lines.getHeight())/2f);
+                lines.draw(canvas);canvas.restore();
+            }
+            @Override public void onWindowFocusChanged(boolean focused){
+                super.onWindowFocusChanged(focused);
+                if(!focused)show.setChecked(false);
+            }
+        }
+        var preview=new KeyPreview();
+        ui.pad(preview,5,8,5,8);
+        a.controls.protect(preview);field.addView(preview,new FrameLayout.LayoutParams(-1,ui.wrap));
+        if(ready&&!BuildConfig.PLAY){
+            var links=ui.box(false,0);
+            links.addView(officialLink(vendor,R.string.api_manage_key,vendor.keyPage()),ui.weight(true,1));
+            links.addView(officialLink(vendor,R.string.api_check_usage,vendor.usagePage()),ui.weight(true,1));
+            box.addView(links,ui.params(-1,48));
+        }else if(!configured||!BuildConfig.PLAY){
+            box.addView(officialLink(vendor,R.string.api_get_key,vendor.keyPage()),ui.params(-1,48));
+        }
+        box.addView(quota,ui.params(-1,44));
+        if(ready){
+            var remember=new CheckBox(a);
+            remember.setText(R.string.ui_remember_chats);remember.setChecked(history.enabled());
+            remember.setFilterTouchesWhenObscured(true);a.controls.protect(remember);
+            remember.setOnClickListener(v->{
+                if(a.controls.clicking()||!a.foreground()||vendor!=ApiVendor.selected||generation!=vendor.generation())return;
+                history.enabled(remember.isChecked());
+                if(remember.isChecked()&&feed!=null&&feed.empty())loadHistory();
+                if(send!=null)attachmentsChanged();
+            });
+            box.addView(remember,ui.params(-1,48));
+        }
+        String pricing=vendor==ApiVendor.GLM?a.getString(R.string.ui_glm_key_notice,vendor.ids.get(1)):
+            a.getString(R.string.ui_api_pricing);
+        var notice=ui.label(pricing+a.getString(R.string.ui_personal_key_notice)+
+            (vendor==ApiVendor.OPENAI?a.getString(R.string.ui_nopenai_api_usage_is_billed_separately):"")+
+            a.getString(R.string.ui_history_encryption_notice),13,MUTED,false);
+        notice.setSingleLine(false);notice.setEllipsize(null);box.addView(notice);
         var scrollBox=new ScrollView(a);scrollBox.addView(box);
         var builder=new AlertDialog.Builder(a).setTitle(builtin.name()+a.getString(R.string.ui_settings)).setView(scrollBox)
-            .setNegativeButton(a.getString(R.string.ui_cancel),null).setPositiveButton(a.getString(R.string.ui_done),null);
-        if(locked)builder.setPositiveButton(R.string.ui_unlock,null);
-        if(vendor.ready()||saved)builder.setNeutralButton(a.getString(R.string.ui_remove_key),null);
-        var dialog=StudioUi.privateDialog(builder);popup=dialog;
+            .setNegativeButton(ready?R.string.ui_close:R.string.ui_cancel,null);
+        if(!ready)builder.setPositiveButton(locked?R.string.ui_unlock:R.string.api_login,null);
+        if(configured)builder.setNeutralButton(R.string.ui_remove_key,null);
+        var dialog=StudioUi.safeDialog(builder,false);popup=dialog;
+        show.setOnCheckedChangeListener((button,visible)->{
+            if(visible&&!preview.allowed())show.setChecked(false);
+            if(show.isChecked()&&(configured||secret.length()>0))StudioUi.capturePrivate(dialog,true);
+            preview.refresh();
+            if(!show.isChecked()&&(configured||secret.length()==0))StudioUi.capturePrivate(dialog,false);
+        });
+        // Android may show the last character of a password briefly. Shield before the
+        // first edit and until this editable draft is empty. Saved keys use fixed dots.
+        if(!configured){
+            StudioUi.privateWhileEditing(dialog,secret);
+            secret.addTextChangedListener(new android.text.TextWatcher(){
+                public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+                public void onTextChanged(CharSequence s,int start,int before,int count){}
+                public void afterTextChanged(android.text.Editable value){if(show.isChecked())preview.refresh();}
+            });
+        }
         if(vendor==ApiVendor.OPENAI&&BuildConfig.CHATGPT_PLAN){
             var chat=ui.action(a.getString(R.string.ai_use_chatgpt),LILAC,"",v->{
                 if(!a.foreground()||vendor!=ApiVendor.selected)return;
-                if(secret.length()!=0){secret.setError(a.getString(R.string.ui_save_or_clear_the_entered_key));return;}
+                if(!configured&&secret.length()!=0){secret.setError(a.getString(R.string.ui_save_or_clear_the_entered_key));return;}
                 dialog.dismiss();selectProvider(null);
             });
             chat.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);chat.setTextSize(15);
             box.addView(chat,ui.params(-1,48));
         }
-        dialog.setOnDismissListener(ignored->secret.getText().clear());
+        maskApiKey();keyVisibility=show;
+        dialog.setOnDismissListener(ignored->{
+            show.setChecked(false);
+            if(keyVisibility==show)keyVisibility=null;
+            secret.getText().clear();
+        });
         dialog.setOnShowListener(ignored->{
             for(int id:new int[]{AlertDialog.BUTTON_POSITIVE,AlertDialog.BUTTON_NEUTRAL}){
-                var button=dialog.getButton(id);if(button==null)continue;
+                var button=dialog.getButton(id);if(button==null||button.getVisibility()!=View.VISIBLE)continue;
+                a.controls.protect(button);
                 button.setFilterTouchesWhenObscured(true);
                 button.setOnClickListener(v->{
                     if(a.controls.clicking()||!a.foreground()||a.deviceActive()||busy()||a.operator.active()||assistant.connected()
-                            ||AiRequestService.available()||vendor!=ApiVendor.selected||!dialog.isShowing())return;
+                            ||AiRequestService.available()||vendor!=ApiVendor.selected||vendor.generation()!=generation||!dialog.isShowing())return;
+                    show.setChecked(false);
                     boolean remove=id==AlertDialog.BUTTON_NEUTRAL;
                     if(locked&&!remove){dialog.dismiss();unlockKey(vendor);return;}
-                    String value=secret.getText().toString().strip();
-                    if(!remove&&value.isEmpty()&&vendor.ready()){
-                        try{value=vendor.credential();}catch(IOException unavailable){return;}
-                    }
+                    if(remove!=configured)return;
+                    String value=remove?null:secret.getText().toString().strip();
                     if(!remove&&!value.matches("[!-~]{12,512}")){secret.setError(a.getString(R.string.api_invalid));return;}
                     String before=vendor.profile();
-                    boolean persist=!remove&&keep.isChecked();
-                    apiKeys.update(vendor,remove?null:value,persist,()->!a.controls.clicking()&&a.foreground()&&
+                    apiKeys.update(vendor,value,!remove,()->!a.controls.clicking()&&a.foreground()&&
                             !a.deviceActive()&&!a.operator.active()&&!assistant.connected()&&!AiRequestService.available()&&
-                            vendor==ApiVendor.selected&&dialog.isShowing()&&!a.isDestroyed(),error->{
-                    if(error!=null){if(locked)a.hint(error);else secret.setError(error);return;}
-                    if(locked&&remove){
-                        dialog.dismiss();bind(vendor);if(send!=null)controls();
-                        a.hint(a.getString(R.string.ui_key_removed_from_memory));return;
-                    }
-                    dialog.dismiss();
-                    if(before.equals(vendor.profile())){
-                        history.enabled(remember.isChecked());if(send!=null)controls();
-                        if(saved!=persist)a.hint(a.getString(persist?R.string.api_saved:R.string.ui_configured_for_this_process));
-                        return;
-                    }
-                    String prompt=before.isEmpty()&&send!=null?input.getText().toString():"";
-                    String oldId=vendor.name()+before;
-                    promptsByAccount.remove(oldId);
-                    if(!before.isEmpty()){
-                        modelsByAccount.put(oldId,selection);
-                        titlesByAccount.put(oldId,modelTitle);
-                    }
-                    bind(vendor);
-                    if(before.isEmpty()&&(!selection.slug().isEmpty()||!modelsByAccount.containsKey(accountId()))){
-                        modelsByAccount.put(accountId(),selection);
-                        titlesByAccount.put(accountId(),modelTitle);
-                    }
-                    // An unchecked preference for this key survives process death and key removal.
-                    if(vendor.ready()&&!remember.isChecked())history.enabled(false);
-                    resetAccount(prompt,before.isEmpty()&&vendor.ready());
-                    message(vendor.ready()?a.getString(persist?R.string.api_saved:R.string.ui_key_stored_in_memory_not_yet):a.getString(R.string.ui_key_removed_from_memory),MUTED);
+                            vendor==ApiVendor.selected&&generation==vendor.generation()&&dialog.isShowing()&&!a.isDestroyed(),error->{
+                        if(error!=null){if(configured)a.hint(error);else secret.setError(error);return;}
+                        dialog.dismiss();
+                        keyChanged(vendor,before);
                     });
                 });
             }
         });
         dialog.show();
     }
-    // Memory only. Automatic approval never comes from a saved Bundle or external intent.
+    private void keyChanged(ApiVendor vendor,String before){
+        boolean login=vendor.ready();
+        rebindKey(vendor,before,login&&send!=null?input.getText().toString():"");
+        message(a.getString(login?R.string.api_saved:R.string.ui_key_removed_from_memory),MUTED);
+    }
+    private void rebindKey(ApiVendor vendor,String before,String prompt){
+        String oldId=vendor.name()+before;
+        promptsByAccount.remove(oldId);
+        bind(vendor);
+        if(!before.isEmpty()){
+            modelsByAccount.put(oldId,selection);
+            titlesByAccount.put(oldId,modelTitle);
+        }else{
+            // A preset chosen while signed out or locked belongs only to this login.
+            modelsByAccount.remove(oldId);
+            titlesByAccount.remove(oldId);
+            if(vendor.ready()&&!selection.slug().isEmpty()){
+                modelsByAccount.put(accountId(),selection);
+                titlesByAccount.put(accountId(),modelTitle);
+            }
+        }
+        resetAccount(prompt,vendor.ready());
+    }
+    // Preserve live choices across configuration changes. Never restore grants from disk or an Intent.
     record Choices(Approval approval,Selection model,String title,boolean preview){}
     Choices choices(){return new Choices(policyMode,selection,modelTitle,previewOnly);}
     void restoreChoices(Choices choices){
@@ -261,7 +404,7 @@ final class CodexPanel {
         modelTitle=choices.title();
         previewOnly=choices.preview();
     }
-    private Approval policyMode=Approval.MANUAL;
+    private Approval policyMode;
     private Object workspace=new Object();
     private Approval.Scope automaticScope;
     void workspaceChanging(){
@@ -293,9 +436,13 @@ final class CodexPanel {
             if(mode==Approval.AUTO&&(epoch!=assistant.grantEpoch()||!java.util.Objects.equals(scope,sendScope()))){
                 a.hint(a.getString(R.string.ui_project_or_access_changed_verify_again));return;
             }
+            // Save only the human's choice. Task scope and execution grants stay in memory.
+            a.getSharedPreferences("agent_driver",0).edit().putString("approval",mode.name()).apply();
             automaticScope=mode==Approval.AUTO?scope:null;
             if(mode==policyMode)return;
             policyMode=mode;
+            assistant.approvalChanged();
+            a.resetRunConfirmation();
             a.operator.browser.pages.forgetContinuation();
             a.controls.clear();
             if(android.os.Build.VERSION.SDK_INT>=36)StudioFunctions.revoke();
@@ -378,6 +525,7 @@ final class CodexPanel {
         // Only a missing selection takes the default. A saved unavailable or
         // newer driver must never silently start a different upstream loop.
         var preferences=a.getSharedPreferences("agent_driver",0).getAll();
+        policyMode=Approval.preference(preferences.get("approval"));
         previewOnly=Boolean.TRUE.equals(preferences.get("chat"));
         Object saved=preferences.get("engine");
         if(saved==null)engine=AgentDriver.Engine.ADK;
@@ -424,8 +572,9 @@ final class CodexPanel {
             a.controls.protect(approval);
             approval.setFilterTouchesWhenObscured(true);
             var general=ui.action(a.getString(R.string.ai_general),LILAC,"",v->{
-                a.hint(a.getString(R.string.agent_general_placeholder));
+                if(a.foreground()&&!a.controls.clicking())a.generalSettings();
             });
+            a.controls.protect(general);
             general.setFilterTouchesWhenObscured(true);
             routes.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
                 boolean compact=r-l<ui.dp(340);
@@ -456,13 +605,14 @@ final class CodexPanel {
             head=ui.box(false,PANEL);
             modePicker=ui.action("",MINT,"",this::modes);
             modelPicker=ui.action("",INK,"",v->models());
-            // Keep the billing route and selected model in the same 42dp shortcut.
-            modelPicker.setSingleLine(false);
+            modelPicker.setSingleLine(true);
+            if(a.getResources().getConfiguration().screenWidthDp<360)
+                modelPicker.setTypeface(android.graphics.Typeface.create("sans-serif-condensed",android.graphics.Typeface.BOLD));
             modelPicker.setIncludeFontPadding(false);
-            modelPicker.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            modelPicker.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
             for(TextView item:List.of(modePicker,modelPicker)){
                 item.setHorizontallyScrolling(false);
-                item.setAutoSizeTextTypeUniformWithConfiguration(11,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+                item.setAutoSizeTextTypeUniformWithConfiguration(item==modelPicker?10:11,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
                 head.addView(item,ui.weight(true,item==modelPicker?1.25f:1f));
             }
             account=icon(settingsLabel(),"gear",INK,v->builtin.settings().run());
@@ -501,7 +651,7 @@ final class CodexPanel {
     private void fitComposer(){
         boolean compact=ui.ime&&panel.getHeight()<ui.dp(300);
         boolean working=a.operator.chatting();
-        routes.setVisibility((compact&&!accessOpen())||working&&panel.getHeight()<ui.dp(340)?View.GONE:View.VISIBLE);
+        routes.setVisibility(compact&&!accessOpen()?View.GONE:View.VISIBLE);
         head.setVisibility(accessOpen()||external||compact&&(panel.getHeight()<ui.dp(173)||working)?View.GONE:View.VISIBLE);
         if(input==null)return;
         if(external&&send!=null){
@@ -557,7 +707,8 @@ final class CodexPanel {
     void imagePicked(int code,Intent data){if(screenshot!=null)screenshot.picked(code,data);}
     void cameraPermission(boolean granted){if(screenshot!=null)screenshot.cameraPermission(granted);}
     void onResume(){
-        if(panel!=null){if(BuildConfig.CHATGPT_PLAN&&ApiVendor.selected==null)controls();loginStatus();refreshRequest();panel.post(this::welcome);}
+        AiRequestService.backgroundChanged(a);
+        if(panel!=null){controls();loginStatus();refreshRequest();panel.post(this::welcome);}
     }
     void showAccess(boolean mcp){
         if(busy()||assistant.preparing()||a.operator.chatting())return;
@@ -651,25 +802,25 @@ final class CodexPanel {
         modePicker.setTooltipText(modePicker.getContentDescription());
         modePicker.setEnabled(!locked&&!assistant.preparing());
         modePicker.setAlpha(modePicker.isEnabled()?1:.65f);
-        account.setEnabled(!locked);account.setAlpha(locked?.65f:1);
+        account.setEnabled(!locked||canRevokeBackground());account.setAlpha(account.isEnabled()?1:.65f);
         // The result viewer has no active request composer or cancellation control.
         modelPicker.setEnabled(send!=null&&!locked&&(ApiVendor.selected!=null||configured()));
         modelPicker.setAlpha(modelPicker.isEnabled()?1:.62f);
-        boolean plan=usingPlan();
-        String route=plan?a.getString(R.string.plan_in_use):ApiVendor.selected==null?"":a.getString(R.string.ai_api_provider,ApiVendor.selected.title);
-        String model=selection.slug().isEmpty()?a.getString(R.string.ai_model,a.getString(R.string.ui_approval_auto_short)):
+        String model=selection.effort().isEmpty()?a.getString(R.string.ai_model,
+            selection.slug().isEmpty()?a.getString(R.string.ai_model_auto):modelTitle):
             a.getString(R.string.ai_selected_model,modelTitle,level(a,selection.effort()));
-        modelPicker.setMaxLines(route.isEmpty()?1:2);
-        modelPicker.setText(route.isEmpty()?model:route+"\n"+model);
-        modelPicker.setContentDescription(plan?a.getString(R.string.plan_active_usage)+" · "+model:modelPicker.getText());
+        modelPicker.setText(model);
+        modelPicker.setContentDescription(model);
         modelPicker.setTooltipText(modelPicker.getContentDescription());
         account.setContentDescription(settingsLabel());account.setTooltipText(settingsLabel());
     }
     private void gptSettings(){
-        if(panel==null||busy()||a.operator.chatting())return;
+        if(panel==null||a.controls.clicking()||!a.foreground()||ApiVendor.selected!=null)return;
+        boolean working=busy()||a.operator.chatting();
+        if(working&&!canRevokeBackground())return;
         if(needsProvider()){providers();return;}
         a.hideKeyboard();
-        menus.gpt(auth,history,()->{
+        menus.gpt(auth,history,working,()->{
             if(auth.signedIn())accounts();else signIn();
         },this::manageUsage,()->selectProvider(ApiVendor.OPENAI),on->{
             history.enabled(on);
@@ -749,7 +900,9 @@ final class CodexPanel {
         dialog.show();
     }
 
+    private boolean backgroundHint;
     private void showTransfer(AiTransfer.Status transfer){
+        if(backgroundHint!=AiRequestService.backgroundReady())attachmentsChanged();
         progress.setVisibility(View.GONE);
         status.setMaxLines(1);
         status.setText(transfer.line());
@@ -997,6 +1150,7 @@ final class CodexPanel {
         if(show)activity.setVisibility(View.GONE);
         else if(!external&&!progressActive())activity.setVisibility(View.INVISIBLE);
         if(active!=null){
+            backgroundHint=AiRequestService.backgroundReady();
             var included=new java.util.ArrayList<String>();
             if(active.selectedSkills().length()>0)included.add("Skill × "+active.selectedSkills().length());
             if(active.code())included.add(a.getString(R.string.ui_project_code));
@@ -1005,7 +1159,8 @@ final class CodexPanel {
             info=(active.scope().equals(a.current().key())?"":a.getString(R.string.ui_waiting_for_a_reply_for_another))+
                 (included.isEmpty()?a.getString(R.string.ui_no_attachments):a.getString(R.string.ui_attached)+String.join("、",included))+
                 (active.conversation().isEmpty()?a.getString(R.string.ui_history_off):"")+
-                a.getString(ApiVendor.selected==null?R.string.plan_foreground:R.string.ui_background_request_hint);
+                a.getString(backgroundHint?R.string.ui_background_request_hint:
+                    ApiVendor.selected==null&&!planBackground()?R.string.plan_foreground:R.string.ai_foreground_only);
         }
         policy.setText(info);
         policy.setVisibility(info.isEmpty()||a.operator.chatting()?View.GONE:View.VISIBLE);
@@ -1093,6 +1248,7 @@ final class CodexPanel {
         if(ApiVendor.selected!=null||signingIn||panel==null||displayedSession==auth.sessionRevision())return false;
         String old="ChatGPT/"+displayedSession;
         displayedSession=auth.sessionRevision();
+        AiRequestService.planChanged();
         modelsByAccount.remove(old);
         titlesByAccount.remove(old);
         promptsByAccount.remove(old);
@@ -1169,7 +1325,7 @@ final class CodexPanel {
     }
 
     private void showStage(int label,long since){
-        var duration=AiTransfer.duration(SystemClock.elapsedRealtime()-since);
+        var duration=AiTransfer.duration(a,SystemClock.elapsedRealtime()-since);
         status.setText(a.getString(R.string.ai_stage_elapsed,a.getString(label),duration));
     }
 
@@ -1200,29 +1356,28 @@ final class CodexPanel {
         }
         resetChangedSession();
         if(!canSignIn())return;
-        if(auth.signedIn())disclose(null,true);
-        else disk(()->new Registrations(auth.registrations(),auth.registrationIndexUnreadable()),choices->{
+        if(auth.signedIn())disclose(true);
+        else disk(auth::registrationIndexUnreadable,damaged->{
             if(!canSignIn()||auth.signedIn())return;
-            if(choices.damaged()){
+            if(damaged){
                 accountDialog(new AlertDialog.Builder(a).setTitle(R.string.ui_chatgpt_account)
                     .setMessage(R.string.plan_reset_notice).setNegativeButton(R.string.ui_cancel,null)
                     .setPositiveButton(R.string.plan_forget,(d,i)->{
                         if(canSignIn()&&!auth.signedIn())disk(auth::clearUnreadableRegistrations,ok->
                             a.hint(a.getString(ok?R.string.plan_forgot:R.string.plan_no_change)));
                     }));
-            }else if(choices.names().isEmpty())disclose(null,false);
-            else chooseRegistration(choices.names());
+            }else disclose(false);
         });
     }
 
-    private record Registrations(List<String> names,boolean damaged){}
     private boolean canSignIn(){
         return BuildConfig.CHATGPT_PLAN&&ApiVendor.selected==null&&!auth.locked()&&!a.controls.clicking()&&
             panel!=null&&panel.isShown()&&!external&&a.foreground()&&!a.isFinishing()&&!a.isDestroyed()&&
             !busy()&&!assistant.preparing()&&!assistant.connected()&&!a.deviceActive()&&!a.operator.active()&&!AiRequestService.available();
     }
-    private void accountDialog(AlertDialog.Builder builder){
-        var dialog=StudioUi.privateDialog(builder);
+    private void accountDialog(AlertDialog.Builder builder){accountDialog(builder,false);}
+    private void accountDialog(AlertDialog.Builder builder,boolean identified){
+        var dialog=StudioUi.safeDialog(builder,identified);
         popup=dialog;
         dialog.show();
         for(int which:new int[]{AlertDialog.BUTTON_POSITIVE,AlertDialog.BUTTON_NEGATIVE,AlertDialog.BUTTON_NEUTRAL}){
@@ -1231,33 +1386,16 @@ final class CodexPanel {
         }
         if(dialog.getListView()!=null)dialog.getListView().setFilterTouchesWhenObscured(true);
     }
-    private void chooseRegistration(List<String> names){
-        var rows=new java.util.ArrayList<>(names);
-        rows.add(a.getString(R.string.plan_new));
-        accountDialog(new AlertDialog.Builder(a).setTitle(R.string.ui_chatgpt_account)
-            .setItems(rows.toArray(new String[0]),(d,i)->{
-                if(canSignIn()&&!auth.signedIn())disclose(i==names.size()?null:names.get(i),false);
-            }).setNegativeButton(R.string.ui_cancel,null));
-    }
-    private void disclose(String name,boolean active){
+    private void disclose(boolean active){
         if(!canSignIn()||auth.signedIn()!=active)return;
-        var builder=new AlertDialog.Builder(a).setTitle(name==null?a.getString(R.string.ui_chatgpt_account):name)
+        accountDialog(new AlertDialog.Builder(a).setTitle(R.string.ui_chatgpt_account)
             .setMessage(R.string.plan_disclosure)
             .setNegativeButton(R.string.ui_cancel,null)
             .setPositiveButton(R.string.plan_continue,(d,i)->{
-                if(canSignIn()&&auth.signedIn()==active)beginSignIn(name,active);
-            });
-        if(name!=null)builder.setNeutralButton(R.string.plan_forget,(d,i)->{
-            if(!canSignIn()||auth.signedIn())return;
-            accountDialog(new AlertDialog.Builder(a).setTitle(name).setMessage(R.string.plan_forget_notice)
-                .setNegativeButton(R.string.ui_cancel,null).setPositiveButton(R.string.plan_forget,(confirm,j)->{
-                    if(canSignIn()&&!auth.signedIn())disk(()->auth.forgetRegistration(name),ok->
-                        a.hint(a.getString(ok?R.string.plan_forgot:R.string.plan_no_change)));
-                }));
-        });
-        accountDialog(builder);
+                if(canSignIn()&&auth.signedIn()==active)beginSignIn(active);
+            }));
     }
-    private void beginSignIn(String name,boolean active){
+    private void beginSignIn(boolean active){
         chatCatalog.clear();
         selection=Selection.AUTO;
         modelTitle="";
@@ -1283,7 +1421,10 @@ final class CodexPanel {
                 displayedSession=auth.sessionRevision();
                 feedbackOwner=accountId();
             }
-            if(error==null)clearAccountAccess();
+            if(error==null){
+                AiRequestService.planChanged();
+                clearAccountAccess();
+            }
             signingIn=false;
             main.removeCallbacks(loginTick);
             controls();
@@ -1296,19 +1437,62 @@ final class CodexPanel {
                 welcome();
             }else message(a.getString(R.string.ui_allow_access_to_your_chatgpt_plan),RED);
         };
-        if(active)auth.signIn(a,update,complete);
-        else auth.signIn(a,update,complete,name);
+        auth.signIn(a,update,complete);
     }
 
     private void welcome(){
         if(ApiVendor.selected!=null||!showWelcome||!a.foreground()||panel==null||!panel.isShown())return;
         showWelcome=false;
-        var prefs=a.getPreferences(0);
-        if(prefs.getBoolean(WELCOME,false))return;
-        popup=new AlertDialog.Builder(a).setTitle(a.getString(R.string.ui_using_your_chatgpt_plan))
-            .setMessage(a.getString(BuildConfig.PLAY?R.string.play_usage_notice:R.string.ui_eligible_requests_use_your_chatgpt_plan))
-            .setPositiveButton(a.getString(R.string.ui_got_it),null).show();
-        prefs.edit().putBoolean(WELCOME,true).apply();
+        long session=displayedSession;
+        if(session<0||session!=auth.planSession())return;
+        Runnable protect=()->{
+            if(panel==null||!a.foreground()||!panel.isShown()||a.controls.clicking()||a.operator.active()
+                ||ApiVendor.selected!=null||session!=auth.planSession()||auth.kept())return;
+            verifyLogin();
+        };
+        // The one-time plan notice is informational. Dismissing it never grants background access.
+        var prefs=a.getSharedPreferences("studio_settings",0);
+        if(prefs.getBoolean("plan_welcome_seen",false)||auth.backgroundChoice()!=null){
+            prefs.edit().putBoolean("plan_welcome_seen",true).apply();
+            protect.run();
+            return;
+        }
+        accountDialog(new AlertDialog.Builder(a).setTitle(R.string.ui_using_your_chatgpt_plan)
+            .setMessage(BuildConfig.PLAY?R.string.play_usage_notice:R.string.ui_eligible_requests_use_your_chatgpt_plan)
+            .setPositiveButton(R.string.ui_got_it,null));
+        prefs.edit().putBoolean("plan_welcome_seen",true).apply();
+        popup.setOnDismissListener(d->main.post(protect));
+    }
+
+    void planPermission(LinearLayout body,AlertDialog dialog){
+        long session=displayedSession;
+        if(session<0||session!=auth.planSession()||ApiVendor.selected!=null||external||signingIn)return;
+        var notice=ui.label(a.getString(R.string.plan_background_notice),13,MUTED,false);
+        notice.setSingleLine(false);notice.setEllipsize(null);
+        ui.pad(notice,4,0,4,0);
+        body.addView(notice,ui.params(ui.match,ui.wrap));
+        var action=ui.label("",14,MINT,true);
+        action.setTag(R.string.plan_background);
+        action.setSingleLine(false);action.setEllipsize(null);
+        action.setMinHeight(ui.dp(48));action.setGravity(Gravity.CENTER_VERTICAL);
+        ui.pad(action,4,4,4,4);
+        action.setFilterTouchesWhenObscured(true);
+        action.setFocusable(true);
+        a.controls.protect(action);
+        action.setSelected(planBackground());
+        action.setText(action.isSelected()?R.string.plan_background_revoke:R.string.plan_background);
+        action.setOnClickListener(v->{
+            if(!a.foreground()||a.controls.clicking()||!dialog.isShowing()||!v.hasWindowFocus()||signingIn
+                ||external||ApiVendor.selected!=null||session!=auth.planSession()||planBackground()!=v.isSelected())return;
+            boolean allow=!v.isSelected();
+            boolean saved=auth.setBackground(session,allow);
+            if(!allow)stopPlan(a.getString(R.string.plan_background_revoked));
+            else if(saved)a.operator.backgroundChanged();
+            if(!saved)a.hint(a.getString(R.string.plan_background_save_failed));
+            controls();
+            dialog.dismiss();
+        });
+        body.addView(action,ui.params(ui.match,ui.wrap));
     }
 
     void manageUsage(){
@@ -1319,10 +1503,10 @@ final class CodexPanel {
         }
         if(ApiVendor.selected!=null){
             String usage=latestUsage.getOrDefault(accountId(),a.getString(R.string.ai_usage_missing));
-            StudioUi.privateDialog(new AlertDialog.Builder(a).setTitle(builtin.name()+" · "+a.getString(R.string.ui_usage))
+            StudioUi.safeDialog(new AlertDialog.Builder(a).setTitle(builtin.name()+" · "+a.getString(R.string.ui_usage))
                 .setMessage(a.getString(R.string.agent_last_usage)+"\n"+usage+"\n\n"+
                     a.getString(R.string.ui_only_returned_token_usage_is_shown)+builtin.name()+a.getString(R.string.ui_console_suffix))
-                .setPositiveButton(R.string.ui_close,null)).show();
+                .setPositiveButton(R.string.ui_close,null),false).show();
             return;
         }
         if(needsProvider()){a.hint(a.getString(R.string.ai_choose_api));return;}
@@ -1347,16 +1531,34 @@ final class CodexPanel {
     private ModelProvider.Factory provider(){
         return builtin.factory();
     }
+    // A provider can be selected again, or the same key re-entered, while a dialog is stale.
+    private final class ModelScope {
+        final ApiVendor vendor=ApiVendor.selected;
+        final AiMenus.Provider binding=builtin;
+        final long generation=vendor==null?displayedSession:vendor.generation();
+        final View composer=send;
+        final AgentDriver.Engine driver=engine;
+        final boolean chat=previewOnly,image=picture.isChecked();
+        boolean current(){
+            return !modeLocked()&&!a.controls.clicking()&&panel!=null&&panel.isShown()&&send==composer&&
+                vendor==ApiVendor.selected&&binding==builtin&&driver==engine&&chat==previewOnly&&image==picture.isChecked()&&
+                (vendor==null?usingPlan()&&generation==displayedSession:generation==vendor.generation());
+        }
+        boolean current(android.content.DialogInterface dialog){
+            return popup==dialog&&popup.isShowing()&&current();
+        }
+    }
     private void models(){
-        if(send==null||busy()||a.operator.chatting()||!a.foreground()||external)return;
-        var vendor=ApiVendor.selected;
-        boolean image=picture.isChecked();
-        if(vendor!=null&&!vendor.ready()){
+        if(send==null||modeLocked()||a.controls.clicking())return;
+        var scope=new ModelScope();
+        var vendor=scope.vendor;
+        boolean image=scope.image;
+        if(vendor!=null&&(!vendor.ready()||vendor==ApiVendor.GLM)){
             chooseModel(vendor.models(image,!previewOnly),image,a.getString(R.string.ui_preset));
             return;
         }
         if(vendor==null&&!auth.planGranted())return;
-        if(!readyForRequest(a.getString(R.string.ui_query_models),this::models))return;
+        if(!readyForRequest(a.getString(R.string.ui_query_models),()->{if(scope.current())models();}))return;
         a.hideKeyboard();
         ModelProvider ai=provider().open(new ModelProvider.Observer(){});
         pending=ai;listing=true;
@@ -1368,17 +1570,17 @@ final class CodexPanel {
                 if(pending!=ai)return;
                 List<Model> available=ai.models(image);
                 main.post(()->{
-                    if(!complete(ai)||vendor!=ApiVendor.selected)return;
+                    if(!complete(ai))return;
                     progress.setVisibility(View.GONE);
+                    if(!scope.current())return;
                     if(vendor==null)chatCatalog.put(image,available);
-                    if(panel.isShown()&&a.foreground()&&!external)
-                        chooseModel(vendor==null?available:vendor.models(image,!previewOnly),image,"");
+                    chooseModel(vendor==null?available:vendor.models(image,!previewOnly),image,"");
                 });
             }catch(Exception e){
                 main.post(()->{
-                    if(!complete(ai)||vendor!=ApiVendor.selected)return;
+                    if(!complete(ai))return;
                     progress.setVisibility(View.GONE);
-                    if(!panel.isShown()||!a.foreground()||external)return;
+                    if(!scope.current())return;
                     if(vendor==null){
                         if(auth.signedIn()&&!auth.locked()&&chatCatalog.containsKey(image)
                                 &&e instanceof ModelProvider.Failure f&&f.reason==ModelProvider.Reason.INTERRUPTED){
@@ -1395,11 +1597,14 @@ final class CodexPanel {
     }
 
     private void chooseModel(List<Model> available,boolean image,String source){
-        var vendor=ApiVendor.selected;
-        String autoId=vendor==null?"":vendor.ids.get(0);
+        var scope=new ModelScope();
+        var vendor=scope.vendor;
+        String autoId=vendor==null?"":vendor.defaultId(image);
         boolean automatic=vendor==null||available.stream().anyMatch(m->m.slug().equals(autoId));
         int offset=automatic?1:0;
-        String[] labels=new String[available.size()+offset];
+        int custom=vendor==null?-1:available.size()+offset;
+        String[] labels=new String[available.size()+offset+(vendor==null?0:1)];
+        if(custom>=0)labels[custom]=a.getString(R.string.ui_custom_model);
         if(automatic)labels[0]=vendor==null?a.getString(R.string.ui_auto_select):a.getString(R.string.ui_auto_prefix)+autoId;
         int checked=selection.slug().isEmpty()&&automatic?0:-1;
         for(int i=0;i<available.size();i++){
@@ -1407,13 +1612,17 @@ final class CodexPanel {
             labels[i+offset]=m.title();
             if(m.slug().equals(selection.slug()))checked=i+offset;
         }
-        var dialog=new AlertDialog.Builder(a).setTitle(a.getString(R.string.ui_choose_model)+(source.isEmpty()?"":" · "+source))
+        String title=vendor==ApiVendor.GLM?a.getString(R.string.ui_glm_models):
+            a.getString(R.string.ui_choose_model)+(source.isEmpty()?"":" · "+source);
+        var dialog=new AlertDialog.Builder(a).setTitle(title)
             .setNegativeButton(a.getString(R.string.ui_cancel),null);
-        if(configured())dialog.setNeutralButton(R.string.ai_refresh_models,(d,i)->models());
+        if(configured()&&vendor!=ApiVendor.GLM)dialog.setNeutralButton(R.string.ai_refresh_models,(d,i)->{
+            if(scope.current(d))models();
+        });
         boolean plan=usingPlan();
         if(plan){
             long session=displayedSession;
-            dialog.setPositiveButton(R.string.ui_usage_link,(d,i)->{
+            dialog.setPositiveButton(R.string.plan_active_usage,(d,i)->{
                 if(!a.controls.clicking()&&a.foreground()&&usingPlan()&&session==displayedSession)manageUsage();
             });
         }
@@ -1421,16 +1630,17 @@ final class CodexPanel {
         else{
             if(checked<0)a.hint(a.getString(R.string.ui_selection_unavailable_choose_another_model));
             dialog.setSingleChoiceItems(labels,checked,(d,index)->{
+                if(!scope.current(d)){d.dismiss();return;}
                 d.dismiss();
-                if(vendor!=ApiVendor.selected||!a.foreground())return;
-                if(automatic&&index==0){
+                if(index==custom)customModel(scope);
+                else if(automatic&&index==0){
                     selection=Selection.AUTO;
                     modelTitle="";
                     controls();
-                }else chooseEffort(available.get(index-offset));
+                }else chooseEffort(scope,available.get(index-offset),false);
             });
         }
-        popup=dialog.show();
+        accountDialog(dialog);
         if(plan){
             var usage=popup.getButton(AlertDialog.BUTTON_POSITIVE);
             usage.setFilterTouchesWhenObscured(true);
@@ -1438,9 +1648,40 @@ final class CodexPanel {
         }
     }
 
-    private void chooseEffort(Model model){
+    private void customModel(ModelScope scope){
+        var id=new EditText(a);
+        id.setHint(R.string.ui_model_id);
+        id.setSingleLine(true);
+        id.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        id.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI|EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        id.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        id.setSaveEnabled(false);id.setFilterTouchesWhenObscured(true);
+        a.controls.protect(id);
+        var box=ui.box(true,0);ui.pad(box,22,4,22,0);
+        box.addView(id,ui.params(-1,ui.wrap));
+        accountDialog(new AlertDialog.Builder(a).setTitle(R.string.ui_custom_model)
+            .setMessage(a.getString(R.string.ui_custom_model_notice,scope.vendor.title)).setView(box)
+            .setNegativeButton(R.string.ui_cancel,null).setPositiveButton(R.string.ui_ok,null));
+        var dialog=popup;
+        var ok=dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        a.controls.protect(ok);
+        ok.setOnClickListener(v->{
+            if(!scope.current(dialog)){dialog.dismiss();return;}
+            var entry=scope.vendor.custom(id.getText().toString().strip());
+            if(entry==null){id.setError(a.getString(R.string.ui_custom_model_invalid));return;}
+            if(!entry.usable(scope.image,!scope.chat)){
+                id.setError(a.getString(scope.image&&!Boolean.TRUE.equals(entry.image())?
+                    R.string.ui_custom_model_images:R.string.ui_custom_model_tools));
+                return;
+            }
+            dialog.dismiss();
+            chooseEffort(scope,entry.model(),true);
+        });
+    }
+
+    private void chooseEffort(ModelScope scope,Model model,boolean custom){
         if(model.efforts().isEmpty()){
-            setModel(model,"");
+            setModel(scope,model,"",custom);
             return;
         }
         String[] labels=new String[model.efforts().size()+1];
@@ -1451,14 +1692,18 @@ final class CodexPanel {
             labels[i+1]=level(a,value)+"  ("+value+")";
             if(model.slug().equals(selection.slug())&&value.equals(selection.effort()))checked=i+1;
         }
-        popup=new AlertDialog.Builder(a).setTitle(model.title()+a.getString(R.string.ui_reasoning_effort_nhigher_levels_usually_take))
+        accountDialog(new AlertDialog.Builder(a).setTitle(model.title()+a.getString(R.string.ui_reasoning_effort_nhigher_levels_usually_take))
             .setSingleChoiceItems(labels,checked,(d,index)->{
+                if(!scope.current(d)){d.dismiss();return;}
                 d.dismiss();
-                setModel(model,index==0?"":model.efforts().get(index-1));
-            }).setNegativeButton(a.getString(R.string.ui_cancel),null).show();
+                setModel(scope,model,index==0?"":model.efforts().get(index-1),custom);
+            }).setNegativeButton(R.string.ui_cancel,null));
     }
 
-    private void setModel(Model model,String effort){
+    private void setModel(ModelScope scope,Model model,String effort,boolean custom){
+        if(custom&&!scope.vendor.rememberCustom(model.slug())){
+            a.hint(a.getString(R.string.ui_custom_model_invalid));return;
+        }
         selection=new Selection(model.slug(),effort);
         modelTitle=model.title();
         controls();
@@ -1494,10 +1739,20 @@ final class CodexPanel {
             .setNegativeButton(R.string.ui_cancel,null)
             .setPositiveButton(R.string.ui_clear_local_login,(d,i)->{
                 if(!canClearPreviousLogin())return;
-                if(!auth.deleteAccount()){a.hint(a.getString(R.string.plan_remove_failed));return;}
-                // The active history may belong to an API profile. Clear only the old plan store.
-                disk(()->{new AiHistory(a).clear();return true;},ok->a.hint(a.getString(R.string.ui_signed_out)));
+                signOut();
             }));
+    }
+    private void signOut(){
+        var previous=AiHistory.forSignOut(a);
+        disk(()->{
+            boolean removed=auth.signOut();
+            if(previous.identified())previous.clear();
+            return removed;
+        },removed->{
+            resetChangedSession();
+            a.hint(a.getString(!removed?R.string.plan_remove_failed:previous.identified()?
+                R.string.ui_signed_out:R.string.plan_owner_unknown));
+        });
     }
     private void accounts(){
         if(a.controls.clicking()||!auth.signedIn())return;
@@ -1505,19 +1760,16 @@ final class CodexPanel {
             auth.kept()?a.getString(R.string.ui_stay_signed_in_enabled_authenticate_after):
             a.getString(R.string.ui_stay_signed_in_keeps_encrypted_login);
         if(!a.foreground()||busy()||a.operator.active()||AiRequestService.available())return;
-        var dialog=new AlertDialog.Builder(a).setTitle(auth.locked()?a.getString(R.string.ui_chatgpt_account):auth.label())
+        String identity=auth.locked()?"":auth.label();
+        var dialog=new AlertDialog.Builder(a).setTitle(identity.isEmpty()?a.getString(R.string.ui_chatgpt_account):identity)
             .setMessage(state+a.getString(R.string.ui_sign_out_notice))
             .setPositiveButton(auth.locked()?a.getString(R.string.ui_clear_local_login):a.getString(R.string.ui_sign_out),(d,i)->{
                 if(a.controls.clicking()||!a.foreground()||ApiVendor.selected!=null||busy()||
                         a.operator.active()||AiRequestService.available())return;
-                boolean removed=auth.deleteAccount();
-                resetChangedSession();
-                if(!removed){a.hint(a.getString(R.string.plan_remove_failed));return;}
-                AiHistory previous=history;
-                disk(()->{previous.clear();return true;},ok->a.hint(a.getString(R.string.ui_signed_out)));
+                signOut();
             }).setNegativeButton(a.getString(R.string.ui_back),null);
         if(!auth.cleanupPending()&&(!auth.kept()||auth.locked()))dialog.setNeutralButton(auth.locked()?a.getString(R.string.ui_unlock):a.getString(R.string.ui_stay_signed_in),(d,i)->verifyLogin());
-        accountDialog(dialog);
+        accountDialog(dialog,!identity.isEmpty());
     }
 
     private void cancelLogin(){
@@ -1605,8 +1857,8 @@ final class CodexPanel {
         if(!a.operator.canSee()){a.hint(a.getString(R.string.ai_images_no_vision));return;}
         // The task was authorized without personal images. Allow this expansion
         // only for this session, never silently change the saved approval scope.
-        var dialog=StudioUi.privateDialog(new AlertDialog.Builder(a).setMessage(a.getString(R.string.ai_images_more,images.size(),builtin.name()))
-            .setNegativeButton(R.string.ui_cancel,null).setPositiveButton(R.string.ui_send,(d,i)->add.run()));
+        var dialog=StudioUi.safeDialog(new AlertDialog.Builder(a).setMessage(a.getString(R.string.ai_images_more,images.size(),builtin.name()))
+            .setNegativeButton(R.string.ui_cancel,null).setPositiveButton(R.string.ui_send,(d,i)->add.run()),false);
         popup=dialog;
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
@@ -1670,6 +1922,7 @@ final class CodexPanel {
             // Only a new foreground turn can auto-play. Recovered and reopened replies stay silent.
             boolean fresh=awaitingReply;
             awaitingReply=false;
+            previewOnly=!reply.agent();
             controls();
             if(reply.error()!=null){
                 // Put recovery details above the draft, where the IME cannot hide them.
@@ -1713,7 +1966,7 @@ final class CodexPanel {
     }
 
     private void failed(Exception e){
-        String text=e.getMessage();
+        String text=e instanceof ModelProvider.Failure failure?failure.display(a::getString):e.getMessage();
         if(!(e instanceof IOException)||text==null||text.isBlank())text=a.getString(R.string.ui_request_failed_check_your_connection_and);
         if(ApiVendor.selected==null&&e instanceof ModelProvider.Failure f&&f.reason==ModelProvider.Reason.QUOTA){
             message(text,RED);
@@ -1987,15 +2240,23 @@ final class CodexPanel {
     }
 
     void onPause(){
+        maskApiKey();
         speech.stop();awaitingReply=false;main.removeCallbacks(tick);main.removeCallbacks(loginTick);menus.dismiss();
-        // Signing in must survive the system browser. Plan inference is foreground only.
-        if(BuildConfig.CHATGPT_PLAN&&ApiVendor.selected==null){
-            if(pending!=null)stopRequest();
-            if(AiRequestService.request()!=null&&!AiRequestService.saving())AiRequestService.cancel();
-            if(a.operator.chatting())a.operator.interrupt(a.getString(R.string.plan_paused));
+        // Catalogues are UI work. Keep sign-in alive for the system browser.
+        if(pending!=null)stopRequest();
+        AiRequestService.paused();
+    }
+    private void stopPlan(String reason){
+        if(AiRequestService.request()!=null&&!AiRequestService.saving()){
+            awaitingReply=false;
+            AiRequestService.cancel();
+            main.removeCallbacks(tick);
+            message(reason,MUTED);
         }
+        if(a.operator.chatting())a.operator.interrupt(reason);
     }
     void close(){
+        maskApiKey();
         speech.stop();awaitingReply=false;
         menus.dismiss();
         promptsByAccount.clear();

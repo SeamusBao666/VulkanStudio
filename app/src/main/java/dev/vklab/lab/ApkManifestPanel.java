@@ -5,7 +5,6 @@ import android.text.InputType;
 import android.widget.*;
 import java.io.IOException;
 import java.util.*;
-import org.json.JSONObject;
 import static dev.vklab.lab.ApkManifest.Scope;
 
 /** The checkboxes and advanced rows edit the same project file. No signing identity goes into it. */
@@ -96,7 +95,9 @@ final class ApkManifestPanel {
         button.setGravity(android.view.Gravity.START|android.view.Gravity.CENTER_VERTICAL);
         String where=item.scope==null?"uses-permission":host.getString(item.scope.title);
         String what=item.kind==GUARD?" · android:permission":item.kind==META?" · meta-data":"";
-        String value=item.value instanceof String s?JSONObject.quote(s):String.valueOf(item.value);
+        // Keep custom strings out of the general signing form. The protected editor
+        // and the signed XML preview still show the original, unmodified values.
+        String value=item.value instanceof String?"••••":String.valueOf(item.value);
         button.setText(where+what+"\n"+item.name+(item.kind==META?" = "+value:""));
         button.setOnClickListener(v->edit(item));
         rows.addView(button);
@@ -138,7 +139,9 @@ final class ApkManifestPanel {
         if(original.name!=null)dialog.setNeutralButton(R.string.ui_delete,(d,i)->{
             remove(config,original);modified();render();
         });
-        var editor=dialog.show();
+        var editor=StudioUi.safeDialog(dialog,false);
+        if(kind==META)StudioUi.privateWhileEditing(editor,value);
+        editor.show();
         editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             try{
                 String key=name.getText().toString().trim();

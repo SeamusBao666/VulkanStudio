@@ -19,7 +19,7 @@ public interface AgentDriver extends AutoCloseable {
             return switch(this){
                 case CODEX -> "CHATGPT".equals(provider)||"OPENAI".equals(provider)||"DEEPSEEK".equals(provider);
                 case ADK, KOOG -> "CHATGPT".equals(provider)||"OPENAI".equals(provider)||"DEEPSEEK".equals(provider)
-                    ||"GEMINI".equals(provider)||"CLAUDE".equals(provider);
+                    ||"GEMINI".equals(provider)||"CLAUDE".equals(provider)||"GLM".equals(provider);
             };
         }
     }

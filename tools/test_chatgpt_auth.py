@@ -25,7 +25,9 @@ final class AuthTest {
     static final String CLIENT="oaiapp_synthetic", ISS="https://auth.openai.com", DIRECT="chatgpt.tokens.use.direct";
     static JSONObject keys;
     static KeyPair pair;
-    static int revocations;
+    static int revocations,renewals;
+    static Path duringLogout;
+    static ChatGptAuth signingOut;
     static String posted;
     static Object call(String method,Object... args)throws Exception{
         for(var m:ChatGptAuth.class.getDeclaredMethods())if(m.getName().equals(method)&&m.getParameterCount()==args.length){
@@ -81,6 +83,34 @@ final class AuthTest {
         Files.write(staged,new byte[]{3});
         check(auth.registrationIndexUnreadable()&&auth.clearUnreadableRegistrations());
         check(!Files.exists(index)&&!Files.exists(staged));
+        // Synthetic memory-only account. Refresh and revoke without reading
+        // an Android credential, opening a socket or using an actual account.
+        var login=obj("client",CLIENT,"subject","session-A","label","fixture",
+            "scope","offline_access "+DIRECT,"expires",1,"access","synthetic","refresh","old");
+        field("memoryRecord",login.toString());field("flags",3);
+        check(auth.label().isEmpty());
+        login.put("displayEmail","se***@example.com");
+        field("masked",null);field("memoryRecord",login.toString());
+        check(auth.label().equals("se***@example.com"));
+        field("flags",5);check(auth.label().isEmpty());field("flags",3);
+        String owner=auth.historyOwner();
+        long epoch=auth.planSession();
+        check(auth.accessToken().equals("updated")&&renewals==1&&auth.planSession()==epoch);
+        check(auth.accessToken().equals("updated")&&renewals==1&&auth.ownerForRemoval().equals(owner));
+        check(auth.label().equals("se***@example.com"));
+        signingOut=auth;
+        duringLogout=Files.write(dir.resolve("chatgpt.session"),new byte[]{1,3});
+        check(auth.signOut()&&!auth.signedIn()&&!auth.cleanupPending()&&!Files.exists(duringLogout));
+        check(revocations==3&&posted.equals("client_id="+CLIENT+"&token=rotated&token_type_hint=refresh_token"));
+        check(auth.sessionRevision()!=epoch&&auth.ownerForRemoval().isEmpty()&&auth.label().isEmpty());
+        duringLogout=null;
+        field("memoryRecord",login.toString());field("flags",3);
+        rejected(auth::accessToken);
+        check(!auth.signedIn()&&renewals==2);
+        login.remove("refresh");
+        field("memoryRecord",login.toString());field("flags",3);
+        rejected(auth::accessToken);
+        check(!auth.signedIn()&&renewals==2);
         for(String suffix:List.of("",".bak",".new")){
             for(String name:List.of("",".bak",".new"))Files.write(dir.resolve("chatgpt.session"+name),new byte[]{2,3});
             field("flags",5);field("memoryRecord","{}");
@@ -102,7 +132,8 @@ final class AuthTest {
             return new URLStreamHandler(){
                 protected URLConnection openConnection(URL url){
                     boolean revoke=url.toString().equals(ISS+"/api/accounts/oauth/revoke");
-                    check(revoke||url.toString().equals(ISS+"/.well-known/jwks.json"));
+                    boolean renew=url.toString().equals(ISS+"/api/accounts/oauth/token");
+                    check(renew||revoke||url.toString().equals(ISS+"/.well-known/jwks.json"));
                     return new HttpsURLConnection(url){
                         final ByteArrayOutputStream body=new ByteArrayOutputStream();
                         public void connect(){}
@@ -111,21 +142,37 @@ final class AuthTest {
                         public String getCipherSuite(){throw new AssertionError();}
                         public java.security.cert.Certificate[] getLocalCertificates(){throw new AssertionError();}
                         public java.security.cert.Certificate[] getServerCertificates(){throw new AssertionError();}
-                        public OutputStream getOutputStream(){check(revoke);return body;}
+                        public OutputStream getOutputStream(){check(revoke||renew);return body;}
                         public int getResponseCode(){
                             check(!getInstanceFollowRedirects());
+                            if(renew){
+                                check("POST".equals(getRequestMethod()));
+                                check(body.toString(UTF_8).equals("grant_type=refresh_token&client_id="+CLIENT+
+                                    "&refresh_token=old&resource=https%3A%2F%2Fapi.openai.com%2Fv1"));
+                                return ++renewals==1?200:400;
+                            }
                             if(!revoke)return 200;
+                            if(duringLogout!=null)check(signingOut.cleanupPending()&&signingOut.planSession()<0&&
+                                Files.exists(duringLogout)&&Files.exists(Path.of(duringLogout+".clearing")));
                             check("POST".equals(getRequestMethod()));
                             posted=body.toString(UTF_8);
                             return ++revocations==1?503:200;
                         }
-                        public InputStream getInputStream(){return new ByteArrayInputStream(keys.toString().getBytes(UTF_8));}
+                        public InputStream getInputStream(){
+                            var response=renew?obj("token_type","Bearer","access_token","updated",
+                                "refresh_token","rotated","expires_in",3600):keys;
+                            return new ByteArrayInputStream(response.toString().getBytes(UTF_8));
+                        }
+                        public InputStream getErrorStream(){
+                            check(renew);return new ByteArrayInputStream(obj("error","invalid_grant").toString().getBytes(UTF_8));
+                        }
                     };
                 }
             };
         });
         var index=new ChatGptOAuth(obj(),obj());
         check(index.host.startsWith("urn:uuid:")&&index.labels().isEmpty());
+        check(!index.preferred().has("client"));
         var first=index.remember(CLIENT,"same");
         String label=first.getString("label");
         index.remember("oaiapp_two","same");
@@ -135,6 +182,21 @@ final class AuthTest {
         check(again.labels().equals(index.labels())&&again.host.equals(index.host)&&!label.contains("same"));
         check(!ChatGptOAuth.owner(first).equals(ChatGptOAuth.owner(again.remember("oaiapp_two","same"))));
         check(again.select(label).getString("client").equals(CLIENT)&&again.labels().size()==2);
+        check(again.preferred().getString("client").equals("oaiapp_two"));
+        var legacyIndex=new JSONObject(index.index().toString());
+        legacyIndex.remove("preferred");
+        var recent=new ChatGptOAuth(legacyIndex,obj());
+        recent.remember("pending_client","");
+        check(recent.preferred().getString("client").equals("oaiapp_two"));
+        var active=obj("access","not-a-token","label",label,"client",CLIENT,"subject","same",
+            "displayEmail","se***@example.com","host",index.host);
+        var migrated=new ChatGptOAuth(legacyIndex,active);
+        check(migrated.changed&&migrated.labels().size()==3&&migrated.preferred().getString("client").equals(CLIENT));
+        var restored=new ChatGptOAuth(new JSONObject(migrated.index().toString()),obj());
+        check(restored.preferred().getString("subject").equals("same")&&restored.preferred().getString("client").equals(CLIENT));
+        check(restored.host.equals(index.host)&&!restored.index().toString().contains("@")
+            &&!restored.index().toString().contains("not-a-token"));
+        rejected(()->new ChatGptOAuth(legacyIndex,new JSONObject(active.toString()).put("subject","another")));
         check(!again.select(null).has("client")&&again.forget(label)&&again.labels().size()==1);
         rejected(()->again.select(label));
         var previous=obj("host",index.host,"client",CLIENT,"subject","same","refresh","not-a-token",
@@ -173,6 +235,14 @@ final class AuthTest {
         var claims=obj("iss",ISS,"sub","same","aud",CLIENT,"nonce","random","iat",now,"exp",now+3600);
         String signed=jwt(claims);
         check(((JSONObject)call("verify",signed,CLIENT,"random",null)).getString("sub").equals("same"));
+        var emailClaims=new JSONObject(claims.toString()).put("email","second@example.com").put("email_verified",true);
+        var identity=(JSONObject)call("verify",jwt(emailClaims),CLIENT,"random",null);
+        check(call("maskedEmail",identity).equals("se***@example.com"));
+        check(call("maskedEmail",identity.put("email_verified",false)).equals(""));
+        check(call("maskedEmail",obj("email","a@example.com")).equals("***@example.com"));
+        for(String bad:List.of("opaque-subject","@example.com","se@bad@site.com","he"+(char)10+"@example.com","a@bad..com"))
+            check(call("maskedEmail",obj("email",bad)).equals(""));
+        check(call("mask",obj("label","ChatGPT fixture","displayEmail","second@example.com","subject","same")).equals(""));
         rejected(()->call("verify",signed,CLIENT,"wrong",null));
         rejected(()->call("verify",signed,"other","random",null));
         for(String field:List.of("iss","sub","exp","iat","nonce","aud")){
@@ -189,7 +259,7 @@ final class AuthTest {
         pair=generator.generateKeyPair();
         rejected(()->call("verify",jwt(claims),CLIENT,"random",null));
         recovery(Path.of(args[0]));
-        System.out.println("PASS offline SIWC registration, migration, identity, loopback, scopes, rotation, revocation retry, signed ID tokens, index recovery and failed local clear");
+        System.out.println("PASS offline SIWC single active registration, preferred login, masked email, migration, identity, loopback, scopes, rotation, invalid grant, revocation order and retry, signed ID tokens, index recovery and failed local clear");
     }
 }
 '''

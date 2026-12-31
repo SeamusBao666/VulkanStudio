@@ -1,0 +1,19 @@
+<resources>
+    <string name="update_check">检查更新</string>
+    <string name="update_checking">正在检查更新…</string>
+    <string name="update_current">已是最新版本</string>
+    <string name="update_version">VicoFun %1$s</string>
+    <string name="update_info">GitHub · %1$s\n\n%2$s</string>
+    <string name="update_download">下载</string>
+    <string name="update_downloading">正在下载…</string>
+    <string name="update_verifying">正在核验安装包和签名…</string>
+    <string name="update_staging">正在准备系统安装…</string>
+    <string name="update_install">校验通过。下一步由系统确认，更新会关闭编辑器。</string>
+    <string name="update_permission">请在系统设置中决定是否允许此来源安装应用。返回后仍需确认安装。</string>
+    <string name="update_settings">打开设置</string>
+    <string name="update_busy">请先保存工程，结束运行、编译、AI 任务或连接，再检查更新。</string>
+    <string name="update_check_failed">未能确认可用更新，请检查网络或稍后重试。</string>
+    <string name="update_download_failed">下载或校验失败，已丢弃安装包。</string>
+    <string name="update_retry">重试</string>
+    <string name="update_unpublished">GitHub 上暂未找到公开的稳定版本。</string>
+</resources>

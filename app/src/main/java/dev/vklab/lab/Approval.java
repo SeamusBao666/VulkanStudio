@@ -8,6 +8,11 @@ enum Approval {
     final String title;
     Approval(String title){this.title=title;}
 
+    // Missing means first use. Never treat an unknown stored choice as automatic.
+    static Approval preference(Object saved){
+        return saved==null||AUTO.name().equals(saved)?AUTO:MANUAL;
+    }
+
     // Disclosure of attachments and selected context, independent of project
     // management. A reload starts a new workspace even with identical contents.
     record Scope(Object workspace,String project,String account,long session,boolean history,

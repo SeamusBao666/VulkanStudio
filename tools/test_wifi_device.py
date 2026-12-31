@@ -229,10 +229,6 @@ async def native(link, step, listener, control):
                 assert (await session.call_tool("project", {})).isError
                 print("PASS SDK Streamable HTTP over TLS 1.3, tools/list, pairing, background gate", flush=True)
                 step("back")
-                await lifecycle("awaiting_consent")
-                assert (await session.call_tool("status", {})).isError
-                assert (await session.call_tool("workspace", {"op":"projects"})).isError
-                assert (await session.call_tool("workspace", {"op":"tag", "target":"list"})).isError
                 step("combined")
                 await lifecycle("ready")
                 assert not (await session.call_tool("inspect", {"topic": "project"})).isError

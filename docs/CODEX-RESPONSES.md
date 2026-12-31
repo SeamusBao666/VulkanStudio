@@ -6,17 +6,18 @@ VicoFun 0.19.1（versionCode 72）在普通直装版中启用 Codex。空白模�
 
 | 供应商 | 用户选择 | Codex 的 HTTPS 目标与能力 | 已验证范围 |
 | --- | --- | --- | --- |
-| OpenAI | ChatGPT 套餐 | `api.openai.com/v1/models` 中允许显示的文本模型，按目录确认思考档位与图片支持。只发送到 `api.openai.com/v1/responses` | 真 CLI 与合成 SIWC，自动选择且不指定思考档位、显式 high。模拟换令牌、目录拒绝和撤权 |
+| OpenAI | ChatGPT 套餐 | `api.openai.com/v1/models` 中允许显示的文本模型，按目录确认思考档位与图片支持。只发送到 `api.openai.com/v1/responses` | 真 CLI 与合成 SIWC，使用默认模型且不指定思考档位、显式 high。模拟换令牌、目录拒绝和撤权 |
 | OpenAI | 用户 API Key | `api.openai.com/v1/responses`。仅 [gpt-5.4-mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini) 与 [gpt-5.4](https://developers.openai.com/api/docs/models/gpt-5.4)，支持图片，none、low、medium、high、xhigh，未选时用 none | 真 CLI 与合成 mini/high、5.4/none，JDK 合成双图 |
 | DeepSeek | 用户 API Key | `api.deepseek.com/responses`。[deepseek-flash 与 deepseek-v4-pro](https://api-docs.deepseek.com/guides/responses_api/)，仅 Flash 支持图片。none、low、high、max，未选时用 high | 真 CLI 与合成 Pro/high、Flash/max，JDK 合成 Flash/low 双图、Pro/max 与拒绝图片 |
 | Google | Gemini API Key | 此版本的 Codex 无原生接入 | 拒绝，不发送 |
 | Anthropic | Claude API Key | 此版本的 Codex 无原生接入 | 拒绝，不发送 |
+| GLM | 标准 API Key | 两个免费 Flash 预设未验证标准 Responses 兼容性，不使用 Coding Plan 端点 | 拒绝，不发送 |
 
 用户选择仍受实时目录和凭据约束。表中支持项不代表本人有额度、所在地区可访问或线上请求成功。未实现通用协议网关。不会自动改用其他驱动、账号或模型。
 
 ## ChatGPT 登录、身份与续期
 
-VicoFun 自有代码采用 [Apache-2.0](../LICENSE)，第三方组件按其[原许可](../NOTICE)处理。OpenAI 的 [SIWC 说明](https://developers.openai.com/siwc/token-sharing-open-source)区分开源及本地运行的应用、收费或远程托管的应用。账号、工作区、地区、所选模型和套餐权限需分别满足服务条件。代码许可不授予模型使用权。请核对 [SIWC 条款](https://openai.com/policies/sign-in-with-chatgpt-terms/)及[界面指引](https://developers.openai.com/siwc/ui-ux-guidelines)。仅个人本地非 Play debug 构建可启用套餐入口，参见[操作和权限](AI-OPERATOR.md#本机-chatgpt-接入范围)。
+VicoFun 自有代码采用 [Apache-2.0](../LICENSE)，第三方组件按其[原许可](../NOTICE)处理。OpenAI 的 [SIWC 说明](https://developers.openai.com/siwc/token-sharing-open-source)区分开源及本地运行的应用、收费或远程托管的应用。账号、工作区、地区、所选模型和套餐权限需分别满足服务条件。代码许可不授予模型使用权。请核对 [SIWC 条款](https://openai.com/policies/sign-in-with-chatgpt-terms/)及[界面指引](https://developers.openai.com/siwc/ui-ux-guidelines)。仅符合条件的个人本地非 Play 构建可启用套餐入口，参见[操作和权限](AI-OPERATOR.md#本机-chatgpt-接入范围)。
 
 沿用编辑器的 [SIWC 动态注册与浏览器授权](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)。应用名是 VicoFun，安装有独立的 `ext_agent_host_id`。首次注册用 `dynamic_agent_client`，后续使用返回的客户端 ID。原有 `ChatGptAuth` 负责 PKCE、身份校验、`chatgpt.tokens.use.direct` 范围、密钥存储和刷新轮换。本人须在浏览器同意套餐用量。仅登录身份、授权过期、权限失效或切换用户均不足以继续任务。
 
@@ -57,7 +58,7 @@ python -B tools/codex_android/test_transport.py --codex build/probes/package/ven
 
 2026-12-30 主机测试通过。单独 JVM 的 HTTPS 测试只监听 `127.0.0.1` 随机端口。临时测试证书仅含该 IP 的 SAN，测试客户端单独信任后能收到回复。默认信任库拒绝该证书，测试库信任但用 localhost 时主机名不符，两项反例均未到达 HTTP 处理器。没有改动系统信任库。这些证据限于 JDK，不能代替 Android 证书链验证。另见[模拟器回环证书正反例](DRIVER-DEVICE-TESTS.md#android-tls-夹具)。
 
-加上 `--codex` 后，测试通过固定版 Windows App Server 调用合成供应商，核对自动选模、两种工具声明、媒体类型误标、用量缺项、令牌轮换与授权失效。普通回合对内存工程执行读、写、读、编辑、读，最终核对 `main.cpp` 的返回值由 17 变为 42。临时线程不支持恢复。
+加上 `--codex` 后，测试通过固定版 Windows App Server 调用合成供应商，核对默认模型、两种工具声明、媒体类型误标、用量缺项、令牌轮换与授权失效。普通回合对内存工程执行读、写、读、编辑、读，最终核对 `main.cpp` 的返回值由 17 变为 42。临时线程不支持恢复。
 
 图片用例发送两张不同的 1×1 PNG，再由工具回传第三张，核对后续请求的内容和归属。主机测试不在设备上编译 C++。测试夹具不得随主 APK 打包。
 

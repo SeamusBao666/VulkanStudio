@@ -99,7 +99,7 @@ def check_codex(editor, *, phone=False):
                 print("PASS isolated app-server JNI", abi, archive.getinfo(path).file_size, digest)
 
 
-def check_classes(tools, apk, package, *, personal=False):
+def check_classes(tools, apk, package, *, personal=False, phone=False):
     # Check constants in the delivered DEX, independent of the builder's current Gradle variant.
     expected = {
         f"L{DRIVER.replace('.', '/')};", "Ldev/vklab/lab/agent/StudioResponsesClient;",
@@ -123,6 +123,9 @@ def check_classes(tools, apk, package, *, personal=False):
                          "Ldev/vklab/lab/WebVideo;", "Ldev/vklab/lab/web/DocumentReader;",
                          "Lio/modelcontextprotocol/kotlin/sdk/client/Client;", "Lorg/jsoup/Jsoup;",
                          "Ldev/vklab/lab/GitStore;", "Lorg/eclipse/jgit/lib/Repository;"})
+    if personal and phone:
+        expected.update("Ldev/vklab/lab/" + name + ";" for name in
+                        ("AppUpdates", "GithubRelease", "UpdateApk", "UpdateSource", "UpdateSchedule"))
     fields = {}
     # Windows build-tools 36 dexdump cannot mmap compressed entries inside
     # an APK. Check each DEX in the signed archive as an ordinary file.
@@ -131,6 +134,8 @@ def check_classes(tools, apk, package, *, personal=False):
                  if re.fullmatch(r"classes[0-9]*\.dex", entry.filename)]
         require(files and len(set(files)) == len(files), "Missing or duplicate DEX")
         inspect_dex(tools, files, fields, expected)
+    if personal and phone:
+        require(fields.get("CHECK_UPDATES") == "true", "Missing direct updater")
     if package in (LOCAL, CODEX):
         require(fields.get("CODEX_ISOLATED") == "true" and
                 fields.get("CHATGPT_PLAN") == str(personal).lower(), "Incorrect Codex or plan flags")
@@ -230,7 +235,7 @@ def check(tools, apk, previous, alongside=None, web=False, drivers=False, codex=
         if not phone:
             require(libs["arm64-v8a"] == libs["x86_64"], "ABI mismatch")
         print("PASS 16 KiB ELF loads and APK alignment", {k: len(v) for k, v in libs.items()})
-    check_classes(tools, apk, package, personal=personal)
+    check_classes(tools, apk, package, personal=personal, phone=phone)
     package_check(apk, phone=phone)
     print("PASS isolated build. Device, login and model interaction require separate checks.")
 

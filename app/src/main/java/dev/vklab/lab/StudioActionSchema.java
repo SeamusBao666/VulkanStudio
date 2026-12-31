@@ -422,7 +422,8 @@ final class StudioActionSchema {
     }
     private static String description(String name,boolean external){
         if(name.equals("tag"))return ACTIONS.get(name).description+
-            (external?" 仅限查询及增减单项关联，不能全局重命名或删除。":" rename 需要新标签 to，rename、delete 会影响全部工程和示例。");
+            " 示例只使用内置标签，内置标签不能改名或删除。"+
+            (external?" 仅限查询及增减单项关联，不能全局重命名或删除。":" rename 需要新标签 to，rename、delete 影响所有使用该自定义标签的工程。");
         if(name.equals("diff"))return ACTIONS.get(name).description+
             (external?" 仅本次授权、当前工程，手动重载后清空。":" 仅本轮当前工程，下一轮从新的保存基准开始。")+
             " 在同一任务中用 open 返回暂存工程可继续比较。";

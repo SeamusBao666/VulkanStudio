@@ -22,6 +22,6 @@ enum McpRoute {
             "，将 url 的端口替换为输出的电脑端口，路径保持不变。多设备时先用 -s 指定手机。断开后用 adb forward --remove tcp:<电脑端口> 清理。":
             lan?"使用 url，信任范围仅限本次 certificateDer，校验 sha256（Base64URL）。":"直接使用 url，无需转发。";
         return guide+setup+"用 Streamable HTTP 连接，无需账号或 Bearer。initialize 一次，保存返回的 Mcp-Session-Id，发送 notifications/initialized，"+
-            "用同一会话保持 GET 事件流（Accept: text/event-stream），调用 pairing 核对六位码。在手机选择允许读取并操作或仅读取，以 pairing 状态为准。多轮共用连接，退出时 DELETE 同一地址并丢弃会话标识。断开后请索取新邀请。勿转发邀请。";
+            "用同一会话保持 GET 事件流（Accept: text/event-stream），用 pairing 查看本次启动授权，只有 ready 可操作。多轮共用连接，退出时 DELETE 同一地址并丢弃会话标识。断开后请索取新邀请。勿转发邀请。";
     }
 }

@@ -1,4 +1,5 @@
 """Exercise the operator's real loopback bridge on the disposable, signed-out API36 AVD only."""
+import os
 import socket
 import sys
 import contextlib
@@ -9,9 +10,10 @@ from types import SimpleNamespace
 
 import studio_agent as client
 
+DRIVERS = "--drivers" in sys.argv
 REVIEW = "--review" in sys.argv
-SERIAL = "emulator-5574" if REVIEW else "emulator-5566"
-PACKAGE = "dev.vklab.lab.review.dec28" if REVIEW else "dev.vklab.lab"
+SERIAL = os.environ.get("STUDIO_TEST_SERIAL", "") if DRIVERS else "emulator-5574" if REVIEW else "emulator-5566"
+PACKAGE = "dev.vklab.lab.drivers.lab30" if DRIVERS else "dev.vklab.lab.review.dec28" if REVIEW else "dev.vklab.lab"
 
 
 def adb(*args):
@@ -51,8 +53,9 @@ def paired_test(native=False, *, codex=False):
                         assert b"INSTRUMENTATION_CODE: -1" in run.communicate(timeout=timeout)[0]
                         return
                     from unittest.mock import patch
-                    with patch.object(client, "show_check"), client.connect(args) as mcp:
-                        assert client.is_failure(mcp("status",{}))
+                    with patch.object(client, "show_check", side_effect=AssertionError("unexpected code prompt")), client.connect(args) as mcp:
+                        assert mcp.initial_state.get("state")=="ready" and mcp.initial_state.get("canExecute")
+                        assert mcp("status",{})["status"]=="ok"
                         try:
                             client.adb_invitation(args)
                             raise AssertionError("ADB invite reused")
@@ -90,6 +93,11 @@ def require_test_device(codex):
     allowed = (b"VulkanStudio_API36", b"StudioMcp36") if codex else (b"VulkanStudio_API36",)
     if REVIEW:
         allowed = (b"VulkanStudio_Git36",)
+    if DRIVERS:
+        name = os.environ.get("STUDIO_TEST_AVD", "")
+        if not name or not SERIAL.startswith("emulator-") or not SERIAL[9:].isdigit():
+            raise RuntimeError("Set STUDIO_TEST_SERIAL and STUDIO_TEST_AVD for the disposable AVD")
+        allowed = (name.encode("ascii"),)
     if (not __debug__ or adb("emu", "avd", "name").splitlines()[0].strip() not in allowed
             or adb("shell", "getprop", "ro.boot.qemu").strip() != b"1"
             or adb("shell", "getprop", "ro.build.version.sdk").strip() != b"36"
@@ -137,14 +145,16 @@ def check():
             assert mcp.sid == sid and mcp("status", {})["status"] == "ok"
             assert not mcp.watch.ended.is_set()
             print("PASS 190s idle and same session after done", flush=True)
-        step("again")
-        assert action()["runAllowed"]
-        print("PASS second task without a new invitation", flush=True)
+        state = mcp.pairing_state()[1]
+        assert state["state"] == "read_only" and state["canRead"] and not state["canExecute"]
+        print("PASS execution ended without regrant", flush=True)
         if "--idle" in sys.argv:
             mcp.watch.close()  # Simulate client exit without sending DELETE.
             mcp.sid = None  # paired_test verifies phone cleanup before ending the test.
     print("PASS USB MCP auto-pair, single use, consent, status, execution gate and",
           "abrupt disconnect" if "--idle" in sys.argv else "DELETE")
+    if DRIVERS:
+        return
     with paired_test() as (forward, token, step):
         def call(op, body, ws=False):
             return (client.call_ws if ws else client.call_http)(forward, token, op, body)
@@ -205,6 +215,10 @@ def check():
 
 
 if __name__ == "__main__":
+    if DRIVERS:
+        if REVIEW or sys.argv[1:] != ["--drivers"]:
+            raise SystemExit("Use --drivers alone for the isolated three-driver AVD")
+        sys.argv.remove("--drivers")
     if REVIEW:
         sys.argv.remove("--review")
     if sys.argv[1:] not in ([], ["--idle"], ["--codex"]):

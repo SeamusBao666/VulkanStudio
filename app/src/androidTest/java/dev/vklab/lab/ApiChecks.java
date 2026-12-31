@@ -31,22 +31,69 @@ final class ApiChecks extends ProviderContract {
     void switchTo(String label)throws Exception{
         click("builtinTab");
         if(label.equals("ChatGPT")||label.equals("OpenAI")){
-            test.press("OpenAI");test.press(label.equals("ChatGPT")?"ChatGPT 登录":"API Key");
+            test.press("OpenAI");test.press(label.equals("ChatGPT")?test.getTargetContext().getString(R.string.ui_chatgpt_sign_in):"API Key");
         }else test.press(label);
     }
     private static final String GENERATED="int main(){return 17;}";
     private volatile boolean preview;
+    static CheckBox option(View root,int text){
+        var matches=new ArrayList<View>();
+        String label=root.getContext().getString(text);
+        root.findViewsWithText(matches,label,View.FIND_VIEWS_WITH_TEXT);
+        for(var match:matches)if(match instanceof CheckBox item&&label.contentEquals(item.getText()))return item;
+        throw new AssertionError("missing API account option");
+    }
+    static EditText keyField(View root){
+        if(root instanceof EditText key)return key;
+        if(root instanceof ViewGroup group)for(int i=0;i<group.getChildCount();i++){
+            var key=keyField(group.getChildAt(i));
+            if(key!=null)return key;
+        }
+        return null;
+    }
+    static boolean visible(View v){return v!=null&&v.isShown();}
+    // Exercise the real form and its fail-closed path first. The dedicated AVD has no
+    // secure lock, so no credential prompt, authentication result or real key is used.
+    void loginFixture(AlertDialog dialog,EditText input,String value)throws Exception{
+        var vendor=ApiVendor.selected;
+        check(DriverChecks.preview(activity)&&value.startsWith(KEY)&&vendor!=null&&!vendor.ready()&&
+            !ApiKeyStorage.saved(activity,vendor)&&!activity.getSystemService(android.app.KeyguardManager.class).isDeviceSecure(),
+            "requires a signed-out preview AVD without a device lock");
+        var login=dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        check(visible(login)&&activity.getString(R.string.api_login).contentEquals(login.getText())
+            &&!visible(dialog.getButton(AlertDialog.BUTTON_NEUTRAL))&&input!=null&&input.isFocusable()
+            &&input.getKeyListener()!=null&&!input.isSaveEnabled(),"expected editable sign-in form");
+        test.runOnMainSync(()->{
+            input.setText(value);
+            check((dialog.getWindow().getAttributes().flags&WindowManager.LayoutParams.FLAG_SECURE)!=0,"unprotected key entry");
+            login.performClick();
+        });
+        test.waitForIdleSync();
+        check(!vendor.ready()&&!ApiKeyStorage.saved(activity,vendor)&&dialog.isShowing()&&input.getError()!=null,
+            "unsecured device accepted API login");
+        test.runOnMainSync(dialog::dismiss);
+        test.waitForIdleSync();
+        check(input.length()==0,"credential left in dismissed input");
+        // Feed the same post-login UI path a synthetic, process-only provider.
+        // This is not a successful Android Keystore enrollment.
+        var change=CodexPanel.class.getDeclaredMethod("keyChanged",ApiVendor.class,String.class);
+        change.setAccessible(true);
+        var activate=new FutureTask<Void>(()->{
+            check(vendor==ApiVendor.selected&&!vendor.ready(),"provider changed during fixture setup");
+            vendor.configure(value);
+            change.invoke(panel,vendor,"");
+            return null;
+        });
+        test.runOnMainSync(activate);
+        activate.get();
+        test.waitForIdleSync();
+        check(vendor.ready()&&!ApiKeyStorage.saved(activity,vendor),"unexpected persistent test key");
+    }
     void enterKey()throws Exception{
         click("account");
         var dialog=(AlertDialog)field(panel,"popup");
-        check((dialog.getWindow().getAttributes().flags&WindowManager.LayoutParams.FLAG_SECURE)!=0,"insecure settings");
-        test.runOnMainSync(()->{
-            var views=new ArrayList<View>();dialog.getWindow().getDecorView().addFocusables(views,View.FOCUS_FORWARD);
-            var input=(EditText)views.stream().filter(v->v instanceof EditText).findFirst().orElseThrow();
-            check(!input.isSaveEnabled(),"saved key");input.setText(KEY+"ui");
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
-        });
-        test.waitForIdleSync();
+        check((dialog.getWindow().getAttributes().flags&WindowManager.LayoutParams.FLAG_SECURE)==0,"empty form blocks capture");
+        loginFixture(dialog,keyField(dialog.getWindow().getDecorView()),KEY+"ui");
     }
     private void openAi()throws Exception{
         test.runOnMainSync(()->{
@@ -77,7 +124,7 @@ final class ApiChecks extends ProviderContract {
         check(panel.engine()==AgentDriver.Engine.KOOG&&field(panel,"feed")==transcript&&
             ((CheckBox)field(panel,"code")).isChecked(),"Agent lost selection, attachments or transcript");
         test.runOnMainSync(()->input.setText("test Agent"));
-        click("send");test.press("允许执行");
+        check(panel.manualApproval(),"manual approval before Send");click("send");
         test.awaitUi(()->activity.operator.waiting()||!activity.operator.active(),"OpenAI Agent at step 20");
         test.runOnMainSync(()->check(posts.size()==22&&activity.operator.waiting()&&activity.operator.add("继续"),
             "could not answer at step 20, requests "+(posts.size()-2)));
@@ -110,8 +157,8 @@ final class ApiChecks extends ProviderContract {
         String context=data.getString("工程上下文");
         check(!body.has("tools")&&!body.toString().contains("private-marker-168")&&!body.toString().contains("PrivateFixture")
             &&!data.has("历史问答")&&!context.contains("发送时的工程与运行时状态"),"no-code attachment isolation");
-        check(instructions.startsWith(SharePrompt.INTRO)&&instructions.contains("\"action\":\"project\"")
-            &&instructions.contains("studio_files.hpp")&&context.contains("最小文件示例")&&context.contains("studio_main")
+        check(instructions.startsWith(SharePrompt.PREVIEW)&&!instructions.contains("terminal_pipe")&&instructions.contains("\"action\":\"project\"")
+            &&instructions.contains("studio_files.hpp")&&context.contains(SharePrompt.MISSING)&&!context.contains("Hello World")&&context.contains("studio_main")
             &&!context.contains("请交付完整工程文件"),"no-code preview format");
         test.runOnMainSync(()->check(activity.current().source().contains("private-marker-168"),"automatic overwrite"));
         test.press("丢弃");
@@ -176,7 +223,9 @@ final class ApiChecks extends ProviderContract {
             click("modelPicker");
             test.awaitUi(()->gets.get()==3&&!panel.busy(),"catalog fallback");
             var dialog=(AlertDialog)field(panel,"popup");
-            check(dialog.getListView().getCount()==3,"did not reuse cached models");
+            var rows=dialog.getListView();
+            check(rows.getCount()==4&&a.getString(R.string.ui_custom_model).equals(rows.getItemAtPosition(3)),
+                "cached models or custom entry lost");
             test.runOnMainSync(()->dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick());
             check(selected.equals(field(panel,"selection")),"refresh overwrote selection");
         }finally{
@@ -190,6 +239,25 @@ final class ApiChecks extends ProviderContract {
         test.waitForIdleSync();
         panel=(CodexPanel)field(field(activity,"assistant"),"codex");
     }
+    void chooseApproval(Approval mode)throws Exception{
+        if(activity.approvalMode()==mode)return;
+        var tab=(View)field(panel,"approval");
+        test.awaitUi(()->tab.isShown()&&tab.hasWindowFocus()&&tab.getWidth()>0,"provider approval tab");
+        test.tapView(tab);
+        test.press(mode.title);
+        var sheet=(android.app.Dialog)field(field(panel,"menus"),"sheet");
+        // The automatic disclosure can push Done below the visible part of the sheet.
+        String label=activity.getString(R.string.ui_done);
+        test.runOnMainSync(()->{
+            var buttons=new ArrayList<View>();
+            sheet.getWindow().getDecorView().findViewsWithText(buttons,label,View.FIND_VIEWS_WITH_TEXT);
+            var done=buttons.stream().filter(View::isClickable).findFirst().orElseThrow();
+            done.requestRectangleOnScreen(new android.graphics.Rect(0,0,done.getWidth(),done.getHeight()),true);
+        });
+        test.press(label);
+        test.awaitUi(()->activity.approvalMode()==mode&&activity.hasWindowFocus(),"provider approval selection");
+        check(!sheet.isShowing()&&!activity.operator.active(),"approval unexpectedly started a task");
+    }
     void run()throws Exception{
         Context ctx=signedOut();
         URL.setURLStreamHandlerFactory(protocol->!"https".equals(protocol)?null:new URLStreamHandler(){
@@ -198,7 +266,7 @@ final class ApiChecks extends ProviderContract {
                     var vendor=ApiVendor.selected;
                     check(url.getHost().equals(vendor.host),"wrong endpoint");
                     String answer=preview?obj("action","cpp","name","Generated","files",new JSONArray().put(
-                        obj("path","main.cpp","source",GENERATED))).toString():posts.isEmpty()?"{\"action\":\"fps\",\"value\":30}":DONE;
+                        obj("path","main.cpp","source",GENERATED))).toString():posts.isEmpty()?obj("action","runtime","op","fps","value",30).toString():DONE;
                     if(vendor==ApiVendor.OPENAI&&!preview){
                         int step=posts.size()-1;
                         if(step==20)answer=obj("action","ask_user","message","要继续吗？").toString();
@@ -209,14 +277,17 @@ final class ApiChecks extends ProviderContract {
                 }catch(Exception e){throw new IOException();}
             }
         });
-        for(var vendor:ApiVendor.values())contract(vendor);
+        // The direct wire checks configure in-memory keys. Start the UI phase signed out.
+        for(var vendor:ApiVendor.values())try{contract(vendor);}finally{vendor.configure(null);}
         ApiVendor.CLAUDE.configure(KEY+"ui");
         new AiHistory(ctx,ApiVendor.CLAUDE).enabled(false);
         ApiVendor.CLAUDE.configure(null);
         launch(ctx);
         int rate=activity.ratePreference();
+        var originalApproval=activity.approvalMode();
         try{
             test.runOnMainSync(()->{activity.setRate(60);activity.ai();});
+            chooseApproval(Approval.MANUAL);
             click("builtinTab");test.uiScreen("providers");test.press("Claude");
             check(ApiVendor.selected==ApiVendor.CLAUDE,"selection");
             click("modelPicker");test.press("claude-haiku-5-5");
@@ -226,14 +297,23 @@ final class ApiChecks extends ProviderContract {
             check(!history.enabled(),"restored key re-enabled history");
             check(((Selection)field(panel,"selection")).slug().equals("claude-haiku-5-5"),"lost preselected model");
             history.enabled(true);
+            // This fixture exercises the Koog compatibility wire, including its first state packet.
+            click("modePicker");test.press("Agent · Koog");
+            check(panel.engine()==AgentDriver.Engine.KOOG,"Claude compatibility driver");
             test.uiScreen("claude");
             var input=(EditText)field(panel,"input");
             test.runOnMainSync(()->input.setText("offline test"));
-            click("send");test.press("允许执行");
+            check(panel.manualApproval(),"manual approval before Send");click("send");
             test.awaitUi(()->posts.size()==1,"synthetic agent POST");
             check(posts.get(0).entered.await(3,TimeUnit.SECONDS),"waiting for first response");
             String first=posts.get(0).sent.toString("UTF-8");
-            check(new JSONObject(first).get("system").toString().contains(SharePrompt.INTRO.lines().findFirst().orElseThrow())&&first.contains("vrAvailable")&&first.contains("spatialAvailable"),"first Agent request");
+            Object system=new JSONObject(first).get("system");
+            StringBuilder instructions=new StringBuilder();
+            if(system instanceof JSONArray parts){
+                for(int i=0;i<parts.length();i++)instructions.append(parts.getJSONObject(i).getString("text"));
+            }else instructions.append((String)system);
+            check(instructions.toString().contains(SharePrompt.ENVIRONMENT),"Claude system environment");
+            check(first.contains("vrAvailable")&&first.contains("spatialAvailable"),"Claude first request device state");
             test.runOnMainSync(()->activity.startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
             test.awaitUi(()->!activity.foreground(),"background");
@@ -242,9 +322,14 @@ final class ApiChecks extends ProviderContract {
             try(var in=new ParcelFileDescriptor.AutoCloseInputStream(test.getUiAutomation().executeShellCommand(
                 "am start -W -n "+ctx.getPackageName()+"/dev.vklab.lab.StudioActivity"))){in.readAllBytes();}
             test.awaitUi(()->activity.foreground()&&!activity.operator.active(),"resume");
-            check(activity.ratePreference()==30&&posts.size()==2&&posts.get(1).sent.toString("UTF-8").contains("tool_use_id"),"resume packet");
+            check(activity.ratePreference()==30&&posts.size()==2&&posts.get(1).sent.toString("UTF-8").contains("tool_use_id"),"resume packet, fps="+activity.ratePreference()+", posts="+posts.size());
             check(AiRequestService.DISK.submit(history::list).get().size()==1,"history");
-            switchTo("Gemini");click("modelPicker");test.press("gemini-3.1-flash-lite");test.press("服务默认");
+            switchTo("Gemini");click("modelPicker");
+            // Accessibility substring search also matches the automatic row for this model.
+            var gemini=((AlertDialog)field(panel,"popup")).getListView();
+            test.runOnMainSync(()->check("gemini-3.1-flash-lite".equals(gemini.getItemAtPosition(1))
+                &&gemini.performItemClick(gemini.getChildAt(1),1,gemini.getItemIdAtPosition(1)),"specific Gemini model"));
+            test.press(activity.getString(R.string.ui_provider_default));
             check(((AiHistory)field(panel,"history")).list().isEmpty(),"cross provider history");
             switchTo("DeepSeek");click("modelPicker");test.press("deepseek-v4-pro");test.press("高  (high)");
             check(((Selection)field(panel,"selection")).effort().equals("high"),"effort");
@@ -258,12 +343,16 @@ final class ApiChecks extends ProviderContract {
                 switchTo("ChatGPT");
                 check(ApiVendor.selected==null&&((Selection)field(panel,"selection")).slug().isEmpty(),"ChatGPT selection");
             }else check(ApiVendor.selected==ApiVendor.CLAUDE,"implicit account change");
-            check(new AiHistory(ctx).list().isEmpty()&&posts.size()==2,"ChatGPT isolation");
+            check(new AiHistory(ctx).list().isEmpty(),"foreign history in signed-out ChatGPT");
+            check(posts.size()==2,"unexpected connections after provider switch");
             openAi();
         }finally{
-            for(var v:ApiVendor.values())v.configure(null);
-            ApiVendor.selected=null;
-            test.runOnMainSync(()->{activity.setRate(rate);activity.finish();});
+            try{chooseApproval(originalApproval);}
+            finally{
+                for(var v:ApiVendor.values())v.configure(null);
+                ApiVendor.selected=null;
+                test.runOnMainSync(()->{activity.setRate(rate);activity.finish();});
+            }
         }
     }
 }

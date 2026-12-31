@@ -71,6 +71,29 @@ public final class TaskActionChecks {
             check(task.call("browser",view).error()&&calls.get()==2);
         }
     }
+    private static void runtime()throws Exception{
+        var count=new AtomicInteger();
+        try(var task=new TaskActions(new Handler(),(command,pending)->{
+            check(!command.has("op")&&"execution_status".equals(command.optString("action")));
+            pending.json(switch(count.incrementAndGet()){
+                case 1 -> obj("phase","finished","operation","run","status","error","executed",true,"exitCode",17);
+                case 2 -> obj("phase","finished","operation","build","status","error","executed",false);
+                case 3 -> obj("status","error","message","request expired");
+                default -> obj("phase","finished","status","error","error","denied");
+            });
+        })){
+            for(String bad:List.of("{}","{\"op\":\"run\"}","{\"op\":\"vr\"}","{\"op\":\"output_image\",\"path\":\"x.png\"}",
+                    "{\"op\":\"execution_status\",\"op\":\"stop\"}","{\"op\":\"frame\",\"runId\":\"12345678\"}"))
+                check(task.call("runtime",bad).error());
+            check(count.get()==0);
+            var args=obj("op","execution_status").toString();
+            var run=task.call("runtime",args);
+            check(!run.error()&&new JSONObject(run.content()).getInt("exitCode")==17);
+            var build=task.call("runtime",args);
+            check(!build.error()&&new JSONObject(build.content()).getString("status").equals("error"));
+            check(task.call("runtime",args).error()&&task.call("runtime",args).error()&&count.get()==4);
+        }
+    }
     private static void lifecycle()throws Exception{
         var count=new AtomicInteger();
         var queue=new LinkedBlockingQueue<LocalBridge.Reply>();
@@ -231,6 +254,7 @@ public final class TaskActionChecks {
     private static void run(String[] args)throws Exception{
         approval();
         scopeChanges();
+        runtime();
         lifecycle();
         if(args.length==0)return;
         var engine=AgentDriver.Engine.valueOf(args[0].toUpperCase(java.util.Locale.ROOT));

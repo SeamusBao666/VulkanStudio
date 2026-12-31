@@ -399,7 +399,11 @@ public final class StudioFunctions extends AppFunctionService {
             }
             // Retain only a weak reference to the target window across user confirmation.
             var previous=new java.lang.ref.WeakReference<View>(ui||tap?a.controls.focusedWindow():null);
-            AlertDialog dialog=StudioUi.privateDialog(builder.setNegativeButton("拒绝",(d,i)->d.cancel())
+            boolean sensitive=switch(operation){
+                case "state","list","log","tap","ui_list","build","run" -> false;
+                default -> true;
+            };
+            AlertDialog dialog=StudioUi.safeDialog(builder.setNegativeButton("拒绝",(d,i)->d.cancel())
                 .setPositiveButton(once?"允许一次":"允许本次前台",(d,i)->{
                     if(pending!=d)return;
                     if(a.controls.clicking()){d.cancel();return;}
@@ -422,7 +426,7 @@ public final class StudioFunctions extends AppFunctionService {
                     if(pending!=d)return;
                     pending=null;
                     reply.onError(new AppFunctionException(cancel.isCanceled()?ERROR_CANCELLED:ERROR_DENIED,"已取消"));
-                }));
+                }),sensitive);
             pending=dialog;
             Runnable timeout=dialog::cancel;
             dialog.setOnDismissListener(d->{main.removeCallbacks(timeout);cancel.setOnCancelListener(null);});

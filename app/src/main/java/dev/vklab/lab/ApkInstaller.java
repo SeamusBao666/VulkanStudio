@@ -12,7 +12,7 @@ import java.util.function.BooleanSupplier;
 /** Only the direct distribution declares this private receiver. Android owns the staged bytes
  * and the final confirmation. No external file paths, URI grant or saved APK are needed. */
 public final class ApkInstaller extends BroadcastReceiver {
-    private record Request(int session,WeakReference<StudioActivity> owner,PendingIntent callback){}
+    private record Request(int session,WeakReference<StudioActivity> owner,PendingIntent callback,boolean update){}
     private static final Map<String,Request> requests=new HashMap<>(); // main thread
 
     static boolean available(Context context){
@@ -25,7 +25,13 @@ public final class ApkInstaller extends BroadcastReceiver {
 
     // Worker thread, no commit. Closing a session does not abandon its staged content.
     static int stage(Context context,File apk,String packageName,BooleanSupplier cancelled)throws IOException{
+        return stage(context,apk,packageName,cancelled,null);
+    }
+    static int stage(Context context,File apk,String packageName,BooleanSupplier cancelled,String sha)throws IOException{
         if(BuildConfig.PLAY)throw new IOException("Direct installation unavailable");
+        java.security.MessageDigest digest;
+        try{digest=sha==null?null:java.security.MessageDigest.getInstance("SHA-256");}
+        catch(java.security.NoSuchAlgorithmException e){throw new IOException(e);}
         var installer=context.getPackageManager().getPackageInstaller();
         var params=new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
         params.setAppPackageName(packageName);
@@ -42,10 +48,13 @@ public final class ApkInstaller extends BroadcastReceiver {
                 long copied=0;
                 for(int n;(n=input.read(buffer))>=0;){
                     if(cancelled.getAsBoolean())throw new InterruptedIOException();
+                    if(digest!=null)digest.update(buffer,0,n);
                     out.write(buffer,0,n);
                     copied+=n;
                 }
                 if(size<=0||copied!=size)throw new IOException("Incomplete APK");
+                if(digest!=null&&!HexFormat.of().formatHex(digest.digest()).equals(sha))
+                    throw new IOException("Staged APK changed");
                 session.fsync(out);
             }
             complete=true;
@@ -54,15 +63,18 @@ public final class ApkInstaller extends BroadcastReceiver {
     }
 
     static void submit(StudioActivity owner,int id)throws IOException{
+        submit(owner,id,false);
+    }
+    static void submit(StudioActivity owner,int id,boolean update)throws IOException{
         boolean submitted=false;
         String token=UUID.randomUUID().toString();
         try{
-            if(!owner.foreground()||!available(owner))throw new IOException(owner.getString(R.string.apk_install_unavailable));
+            if(!owner.foreground()||!available(owner)||update&&!owner.updateIdle())throw new IOException(owner.getString(R.string.apk_install_unavailable));
             // The installer fills the status extras. Restrict the mutable PendingIntent to this
             // receiver and to a single request. It may deliver both pending and terminal events.
             var result=PendingIntent.getBroadcast(owner,id,new Intent(owner,ApkInstaller.class).setAction(token),
                     PendingIntent.FLAG_MUTABLE|PendingIntent.FLAG_CANCEL_CURRENT);
-            requests.put(token,new Request(id,new WeakReference<>(owner),result));
+            requests.put(token,new Request(id,new WeakReference<>(owner),result,update));
             try(var session=owner.getPackageManager().getPackageInstaller().openSession(id)){
                 session.commit(result.getIntentSender());
                 submitted=true;
@@ -90,7 +102,8 @@ public final class ApkInstaller extends BroadcastReceiver {
         if(status==PackageInstaller.STATUS_PENDING_USER_ACTION){
             var owner=request.owner.get();
             Intent prompt=intent.getParcelableExtra(Intent.EXTRA_INTENT,Intent.class);
-            if(owner!=null&&owner.foreground()&&!owner.isFinishing()&&prompt!=null){
+            if(owner!=null&&owner.foreground()&&!owner.isFinishing()&&prompt!=null
+                    &&(!request.update||owner.updateIdle()&&available(owner))){
                 try{owner.startActivity(prompt);return;}
                 catch(ActivityNotFoundException|SecurityException ignored){}
             }

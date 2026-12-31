@@ -2,8 +2,6 @@
     <string name="ai_choose_api">请先选择提供方并配置 API Key，准备好后再点发送。</string>
     <string name="ai_clear_previous_plan">此版本无法使用先前的 ChatGPT 登录。清除本机记录不会撤销服务端授权，也不会影响 API Key 账号。</string>
     <string name="plan_continue">使用 ChatGPT 继续</string>
-    <string name="plan_in_use">使用 ChatGPT 套餐</string>
-    <string name="ai_api_provider">%1$s API</string>
     <string name="plan_active_usage">使用 ChatGPT 套餐 · 管理用量 ↗</string>
     <string name="plan_new">添加其他账号或工作区</string>
     <string name="plan_forget">忘记</string>
@@ -12,7 +10,14 @@
     <string name="plan_remove_failed">未能完成本机退出。请重试清除本机登录，完成后才能重新登录。</string>
     <string name="plan_no_change">无法移除此注册记录。</string>
     <string name="plan_forgot">已移除本机注册记录。</string>
+    <string name="plan_background">仅前台 · 允许当前 ChatGPT 账号后台请求</string>
+    <string name="plan_background_revoke">ChatGPT 已授权 · 撤销后台请求</string>
+    <string name="plan_background_save_failed">无法保存后台设置，请在通用设置中重试。</string>
+    <string name="plan_background_notice">开启后台任务并授权后，当前 ChatGPT 账号可在切换应用或锁屏时继续向 OpenAI 发送消息、所选内容和工具结果，消耗套餐额度。撤销会停止当前任务。</string>
+    <string name="ai_foreground_only">\n仅限前台，请保持 VicoFun 可见。</string>
+    <string name="plan_background_revoked">已关闭后台请求并停止当前任务，未自动重发。</string>
+    <string name="plan_background_unavailable">系统未允许后台传输，任务已停止，未自动重发。</string>
     <string name="plan_paused">已离开前台，ChatGPT 套餐请求已停止。</string>
     <string name="plan_foreground">\n使用 ChatGPT 套餐时请保持 VicoFun 在前台。</string>
-    <string name="plan_disclosure">VicoFun 免费。符合条件的请求使用你的 ChatGPT 套餐额度或点数，不会开通单独的 API 计费。\n\n系统浏览器将打开 OpenAI 登录与授权页面。OpenAI 会收到本次安装的标识和请求的权限。账号注册记录与凭据在本机受保护。你可以在这里退出，并在 ChatGPT 设置中断开 VicoFun。\n\n点发送后，OpenAI 会处理消息、选定的上下文和已授权的工具结果。请只发送有权分享的材料。离开前台会停止套餐请求。登录不会发送草稿。</string>
+    <string name="plan_disclosure">VicoFun 免费。符合条件的请求使用你的 ChatGPT 套餐额度或点数，不会开通单独的 API 计费。\n\n系统浏览器将打开 OpenAI 登录与授权页面。OpenAI 会收到本次安装的标识和请求的权限。账号注册记录与凭据在本机受保护。你可以在这里退出，并在 ChatGPT 设置中断开 VicoFun。\n\n点发送后，OpenAI 会处理消息、选定的上下文和已授权的工具结果。请只发送有权分享的材料。后台使用套餐须在通用设置中另行授权。登录不会发送草稿。</string>
 </resources>

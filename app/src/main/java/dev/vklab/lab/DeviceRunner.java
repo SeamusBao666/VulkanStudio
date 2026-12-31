@@ -22,7 +22,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
     private final StudioUi ui;
     private final Handler main = new Handler(Looper.getMainLooper());
     private Task current;
-    private boolean editorVisible;
+    private boolean editorVisible,keepAwake;
     private Preview screen;
     // An IME changes editor space, not the program's render target. Scale the
     // whole SurfaceView uniformly so Android also inverts the transform for input.
@@ -96,6 +96,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
     DeviceRunner(StudioActivity host, StudioUi ui) {
         this.host=host;
         this.ui=ui;
+        keepAwake=StudioActivity.keepAwake(host);
         var tree=ui.root.getViewTreeObserver();
         tree.addOnGlobalLayoutListener(()->{
             if(screen!=null)screen.fit();
@@ -110,6 +111,22 @@ final class DeviceRunner implements SurfaceHolder.Callback {
     }
     void refreshViewport(){
         if(current!=null&&current.graphics&&screen!=null)current.updateViewport();
+        updateAwake();
+    }
+    void keepAwake(boolean enabled){
+        keepAwake=enabled;
+        updateAwake();
+    }
+    void updateAwake(){
+        // The editor and its XR visit follow a submitted AI turn. A preview,
+        // an idle connection or an unread reply has no screen policy of its own.
+        boolean requested=keepAwake&&!host.isFinishing()&&!host.isDestroyed()&&
+            (host.operator!=null&&host.operator.chatting()||AiRequestService.request()!=null);
+        // In-app dialogs can take focus while the task still needs the visible window.
+        boolean visible=requested&&!inXr()&&editorVisible&&host.foreground();
+        if(ui.root.getKeepScreenOn()!=visible)ui.root.setKeepScreenOn(visible);
+        // The XR activity gates the request by its own resume/pause lifecycle.
+        if(visit!=null)visit.requestAwake(requested);
     }
     JSONObject viewport(){
         refreshViewport();
@@ -127,7 +144,10 @@ final class DeviceRunner implements SurfaceHolder.Callback {
         return Viewport.capture(host,ui.root,screen!=null?screen:ui.canvas,screen!=null&&attached,ui.full,host.foreground()).json(0);
     }
     Object runToken(){return current;}
+    boolean compilingOnly(){return current!=null&&current.compileOnly;}
     private String completedOutput,completedReport;
+    // Keep the full identity across natural exit and a late PixelCopy callback.
+    String latestRunId(){return current==null?completedReport:current.runId;}
     boolean ownsReport(Object owner){
         return owner instanceof Task task && (current==null?task.runId.equals(completedReport):current==task);
     }
@@ -142,7 +162,8 @@ final class DeviceRunner implements SurfaceHolder.Callback {
         if(current==null)return null;
         String phase=running()?(paused()?"paused":"running"):(current.compiled==0?"building":"starting");
         return obj("id",previewRunId(),"operation",current.compileOnly?"build":"run","phase",phase,
-            "executed",current.started,"runMs",current.executionTime(SystemClock.elapsedRealtime()));
+            "executed",current.started,"pauseRequested",current.started?current.wantPause:null,
+            "runMs",current.executionTime(SystemClock.elapsedRealtime()));
     }
     String previewRunId(){return current==null?"":current.runId.substring(0,8);}
     boolean active() { return current != null; }
@@ -250,13 +271,10 @@ final class DeviceRunner implements SurfaceHolder.Callback {
         return vrReady()?2:1;
     }
     void enterXr(){
-        if(inXr() || !host.foreground())return;
+        if(inXr() || !running() || !host.foreground())return;
         if(!ui.xrAvailable){host.vrUnavailable();return;}
-        if(active()&&!running()){host.hint(host.getString(R.string.ui_wait_for_the_build_to_finish));return;}
-        openVisit();
-    }
-    private void openVisit(){
         visit=new Visit();
+        updateAwake();
         ui.vrState(VrState.ENTERING);
         visit.open();
     }
@@ -268,24 +286,20 @@ final class DeviceRunner implements SurfaceHolder.Callback {
     }
 
     private final class Visit extends XrVisit {
-        boolean replacing;
         Visit(){super(DeviceRunner.this.host,true);}
         void attach(){
-            if(!replacing&&running()&&current.events&&!current.wantPause)attach(current.runId);
+            if(running()&&current.events&&!current.wantPause)attach(current.runId);
         }
         @Override void onReady(){
             ui.vrState(VrState.ACTIVE);
+            updateAwake();
             if(current!=null)current.notifyVrWindow();
             attach();
         }
         @Override void onClosed(String issue,boolean disconnected){
             if(visit!=this)return;
-            // A replacement run tears down its one-shot process. Restore the window alone.
-            if(disconnected&&replacing&&!cancelling&&!host.isFinishing()&&!host.isDestroyed()){
-                openVisit();
-                return;
-            }
             visit=null;
+            updateAwake();
             ui.vrState(VrState.IDLE);
             if(current!=null)current.notifyVrWindow();
             if(issue!=null&&!host.isDestroyed())host.hint(issue);
@@ -295,14 +309,20 @@ final class DeviceRunner implements SurfaceHolder.Callback {
     void visibilityLost() {
         if (inXr()) return; // The XR Activity now owns the foreground lifecycle.
         if (running()) current.pause();
-        else stop();
+        else if(!host.operator.ownsBuild())stop();
     }
     void toggle() {
-        if (!running()) return;
-        if (current.wantPause) {
+        if (running()) requestPause(!current.wantPause);
+    }
+    // PAUSED/RESUMED arrive asynchronously. Repeated explicit requests must
+    // follow the requested state even while paused() still reports the old one.
+    void requestPause(boolean pause) {
+        if (!running() || current.wantPause == pause) return;
+        if (pause) current.pause();
+        else {
             if (current.graphics && ui.collapsed) ui.setCollapsed(false);
             current.resume();
-        } else current.pause();
+        }
     }
     boolean hasFrame(){return screen!=null&&attached&&buffer!=null&&buffer.isValid();}
     // A late callback must not attach another project's image.
@@ -339,6 +359,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
     void editorVisible(boolean visible){
         if(editorVisible==visible)return;
         editorVisible=visible;
+        updateAwake();
         if(current!=null)current.updateMonitoring();
     }
     void rateChanged(){
@@ -437,6 +458,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
         void pause(){
             if(wantPause||!started)return;
             wantPause=true;
+            updateAwake();
             resetSample();
             if(screen!=null)screen.hold();
             pointers.reset();
@@ -480,7 +502,6 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                 projectDisplay=true;
                 host.presentWindow(next.display());
             }
-            if(op==WindowSettings.AWAKE)ui.root.setKeepScreenOn(next.keepScreenOn());
             ui.root.requestApplyInsets();
             refreshViewport();
         }
@@ -627,11 +648,18 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                     events=launch.events();
                     if ((window && !graphics) || (eventsOnly && !p.vr() && !graphics) || (spatial && !p.spatial())) {
                         // A newly discovered graphics entry point changes the program's isolation.
+                        host.resetRunConfirmation();
                         permission = new android.app.AlertDialog.Builder(host).setTitle(host.getString(R.string.ui_graphics_spatial_or_vr_entry_point))
                             .setMessage(host.getString(R.string.ui_graphics_and_spatial_processes_can_access)+"\n"+host.getString(R.string.permission_scope))
                             .setNegativeButton(host.getString(R.string.ui_cancel),(d,i)->finish(130,null))
                             .setOnCancelListener(d->finish(130,null))
-                            .setPositiveButton(host.getString(R.string.ui_trust_and_run),(d,i)->prepare(window)).show();
+                            .setPositiveButton(host.getString(R.string.ui_trust_and_run),(d,i)->{
+                                if(current!=this||!host.foreground()||host.controls.clicking()||!host.unchanged(p)){
+                                    finish(130,null);return;
+                                }
+                                prepare(window);
+                            }).show();
+                        permission.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
                     } else prepare(window);
                 });
             } catch (Exception | LinkageError e) {
@@ -754,6 +782,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                     tick();
                     ui.note(text, LILAC);
                     ui.playing();
+                    updateAwake();
                     ui.device.setTextColor(MINT);
                     ui.report(host.getString(R.string.ui_running_status), "", MINT);
                     if(graphics)ui.idle.setVisibility(View.GONE);
@@ -782,6 +811,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                         main.removeCallbacks(timer);
                         tick();
                         ui.playing();
+                        updateAwake();
                         ui.device.setTextColor(MINT);
                         ui.report(host.getString(R.string.ui_running_status),"",MINT);
                     }
@@ -841,6 +871,8 @@ final class DeviceRunner implements SurfaceHolder.Callback {
             if (current != this) return;
             resetSample();
             current = null;
+            // Close the run's VR window before releasing its one-shot graphics process.
+            if(started)exitXr();
             if(windowPrepared){
                 if(projectDisplay&&ui.full)host.presentWindow(WindowSettings.NORMAL);
                 if(host.getRequestedOrientation()!=priorOrientation)host.setRequestedOrientation(priorOrientation);
@@ -855,11 +887,7 @@ final class DeviceRunner implements SurfaceHolder.Callback {
                 try { runner.getBinder().unlinkToDeath(death, 0); } catch (RuntimeException ignored) {}
             }
             // Spatial gets a bounded cleanup interval. All processes are single-use.
-            if (binding.requested()) {
-                if(visit!=null && visit.ready() && (graphics||events) &&
-                        !visit.cancelling && (code==130||code==0))visit.replacing=true;
-                binding.release(host);
-            }
+            if (binding.requested()) binding.release(host);
             if (screen != null){
                 screen.hold();
                 screen.setOnTouchListener(null);

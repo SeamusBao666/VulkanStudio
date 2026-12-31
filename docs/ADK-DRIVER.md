@@ -1,6 +1,6 @@
 # 在 Android 接入 Google ADK Kotlin
 
-0.19.1 未保存驱动时默认使用 ADK，已有选择保持不变。Koog 已弃用，仍可手动选用。两者均支持 OpenAI API、DeepSeek、[Claude 与 Gemini](PROVIDER-COMPATIBILITY.md)。ChatGPT 套餐连接仅开放给个人从源码构建的非 Play debug 版本。详见[驱动与渠道](AGENT-DRIVERS.md)。
+0.19.1 未保存驱动时默认使用 ADK，已有选择保持不变。Koog 已弃用，仍可手动选用。两者均支持 OpenAI API、DeepSeek、[Claude、Gemini 与 GLM](PROVIDER-COMPATIBILITY.md)。ChatGPT 套餐连接仅开放给符合条件并从源码启用套餐的非 Play 个人版。详见[驱动与渠道](AGENT-DRIVERS.md)。
 
 ## 版本与依赖
 
@@ -41,6 +41,6 @@ python -B tools/test_agent.py -v JVMTests.test_task_adk JVMTests.test_driver_adk
 | `AdkChecks` | 192 MiB JVM 堆，503 轮、505 次工具调用，多次上游摘要后校验保留的调用结果与加密项。并发读、有序改读、停止阻止已排队编辑、抛错只报一次失败。 |
 | `DriverProbe` | DeepSeek 80 轮工具调用、用户更正、附件与工具结果顺序、失败计数。OpenAI API 和 DeepSeek 在收到完整写操作参数后缺失结束帧或 `[DONE]`，均不得执行或重发。 |
 | `ChatGptDriverChecks` | 模拟 HTTPS 和账号，5 次 Responses 请求，用户修正、问答、读改读、授权变化、预算、断流、重复 ID、命名空间、取消。 |
-| `ProviderContract` | OpenAI API、Claude、Gemini、DeepSeek。模型列表、普通 Chat、工具结果和双图顺序、续接字段、用量、拒绝与停止。Gemini 的 PDF、视频只核对协议字节，媒体解码另验。 |
+| `ProviderContract` | OpenAI API、Claude、Gemini、DeepSeek、GLM。模型列表、普通 Chat、工具结果和双图顺序、续接字段、用量、拒绝与停止。Gemini 的 PDF、视频只核对协议字节，媒体解码另验。 |
 
 设备验收范围见[驱动说明](AGENT-DRIVERS.md)。供应商测试使用模拟认证，不代表真实订阅资格或真实模型质量。

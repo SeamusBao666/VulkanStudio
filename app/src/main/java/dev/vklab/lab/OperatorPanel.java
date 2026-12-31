@@ -113,12 +113,12 @@ final class OperatorPanel {
         warning.setSingleLine(false);warning.setEllipsize(null);
         ui.pad(warning,0,12,0,8);panel.addView(warning);
         var scroll=new ScrollView(a);scroll.addView(panel);
-        dialog=StudioUi.privateDialog(new AlertDialog.Builder(a).setTitle(R.string.ui_external_control_confirmation)
+        dialog=StudioUi.safeDialog(new AlertDialog.Builder(a).setTitle(R.string.ui_external_control_confirmation)
             .setView(scroll).setNegativeButton(a.getString(R.string.ui_cancel),null)
             .setPositiveButton(a.getString(R.string.ui_allow_execution),(d,i)->{
                 if(dialog==d&&!a.controls.clicking()&&a.foreground()&&a.approvalMode()==mode)
                     start.accept(StudioOperator.sendGrant(mode));
-            }));
+            }),false);
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
     }

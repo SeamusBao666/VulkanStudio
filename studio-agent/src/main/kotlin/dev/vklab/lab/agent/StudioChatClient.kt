@@ -22,8 +22,12 @@ import kotlin.reflect.KClass
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
+import kotlinx.serialization.DeserializationStrategy
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.encoding.*
 import kotlinx.serialization.json.*
 
 /** Preserve Studio's full JSON Schema, including constraints not modeled by ToolDescriptor. */
@@ -52,6 +56,15 @@ private class ChatTransport(private val upstream: KoogHttpClient) : KoogHttpClie
     }
 }
 
+// Koog 1.5 requires the OpenAI chunk type. GLM can omit it on an otherwise
+// complete event (https://docs.bigmodel.cn/cn/guide/capabilities/streaming).
+// Do not infer completion or usage. Remove when the codec accepts both forms.
+internal fun glmChunk(data: String): String {
+    val row = Json.parseToJsonElement(data).jsonObject
+    if ("object" in row) return data
+    return JsonObject(row + ("object" to JsonPrimitive("chat.completion.chunk"))).toString()
+}
+
 /** Only account-level request options. Koog owns messages, including opaque tool-turn metadata. */
 internal class StudioChatClient(
     http: KoogHttpClient,
@@ -66,6 +79,21 @@ internal class StudioChatClient(
     ): String {
         val raw = super.serializeProviderChatRequest(messages, model, tools, toolChoice, params, stream)
         val body = Json.parseToJsonElement(raw).jsonObject.toMutableMap()
+        if (model.provider == LLMProvider.ZhipuAI) {
+            require(effort.isEmpty() && (!chat || tools.isNullOrEmpty()))
+            return buildJsonObject {
+                put("model", model.id)
+                put("stream", stream)
+                // Only the two Flash presets opt out. GLM-5.4 rejects disabled
+                // thinking and needs the original reasoning on tool continuations.
+                val history = body.getValue("messages")
+                if (model.id == "glm-4.7-flash" || model.id == "glm-4.6v-flash") {
+                    putJsonObject("thinking") { put("type", "disabled") }
+                    put("messages", JsonArray(history.jsonArray.map { JsonObject(it.jsonObject - "reasoning_content") }))
+                } else put("messages", history)
+                if (!tools.isNullOrEmpty()) put("tools", body.getValue("tools"))
+            }.toString()
+        }
         if (model.provider == LLMProvider.DeepSeek) {
             if (effort.isNotEmpty()) body["thinking"] = buildJsonObject {
                 put("type", if (effort == "none") "disabled" else "enabled")
@@ -89,15 +117,40 @@ internal class StudioChatClient(
     }
 }
 
+// Koog 1.5 merges duplicate names when converting a completed call to a map.
+// Check the wire keys first. Studio pre-binds "action" for every call, so a
+// collision projects the same recoverable duplicate-parameter error, with no
+// last-value-wins operation. Remove when upstream preserves duplicate failures.
+private object UniqueFields : DeserializationStrategy<Boolean> {
+    override val descriptor = MapSerializer(String.serializer(), JsonElement.serializer()).descriptor
+    override fun deserialize(decoder: Decoder) = decoder.decodeStructure(descriptor) {
+        val keys = hashSetOf<String>()
+        var unique = true
+        while (true) {
+            val index = decodeElementIndex(descriptor)
+            if (index == CompositeDecoder.DECODE_DONE) break
+            if (!keys.add(decodeStringElement(descriptor, index))) unique = false
+            val value = decodeElementIndex(descriptor)
+            check(value == index + 1)
+            decodeSerializableElement(descriptor, value, JsonElement.serializer())
+        }
+        unique
+    }
+}
+
+internal fun mapArguments(raw: String): String =
+    if (Json.decodeFromString(UniqueFields, raw)) raw else """{"action":null}"""
+
 /** Only visible text is forwarded to the UI. The upstream decoder assembles complete calls. */
 internal class StreamingExecutor(
     private val provider: LLMProvider, client: LLMClient, private val events: AgentEvents, private val chat: Boolean = false,
 ) :
     MultiLLMPromptExecutor(mapOf(provider to client)) {
     override suspend fun execute(prompt: Prompt, model: LLModel, tools: List<ToolDescriptor>): Message.Assistant =
-        executeStreaming(prompt, model, tools).requireEndFrame().onEach { frame ->
+        executeStreaming(prompt, model, tools).requireEndFrame().map { frame ->
             // Koog's tool-free history summarization call is internal to the session.
             if ((chat || tools.isNotEmpty()) && frame is StreamFrame.TextDelta) events.text(frame.text)
+            if (frame is StreamFrame.ToolCallComplete) frame.copy(content = mapArguments(frame.content)) else frame
         }.toList().toMessageResponse().also {
             // An upstream End frame can also be synthesized at EOF. Only a completed
             // provider turn may dispatch tools, even if partial JSON happens to parse.
