@@ -87,6 +87,13 @@ extern "C" int studio_main(ANativeWindow* window){
         using Clock=std::chrono::steady_clock;
         auto last=Clock::now();
         unsigned resume=studio::resume_count();
+        // XR availability is set before studio_main. Keep the original cadence for
+        // the entire XR-capable run, including the asynchronous entry and exit.
+#ifdef PICO_VOLUME_DEMO
+        constexpr bool flatOnly=false;
+#else
+        const bool flatOnly=!studio::vr_available();
+#endif
         float time=0;
         bool first=true;
 #ifdef DAWN_GLB
@@ -128,6 +135,8 @@ extern "C" int studio_main(ANativeWindow* window){
             float h=.55f*std::max(1.f,1.f/aspect),width=h*aspect;
             Drag drag;
             controls.publish({});
+            Clock::time_point deadline{};
+            bool deadlineValid=false;
             for(;;){
                 auto now=Clock::now();
 #ifdef PICO_VOLUME_DEMO
@@ -135,6 +144,7 @@ extern "C" int studio_main(ANativeWindow* window){
 #endif
                 auto resumed=studio::resume_count();
                 if(resume==resumed)time+=std::chrono::duration<float>(now-last).count();
+                else deadlineValid=false;
                 resume=resumed;last=now;
                 sceneSeconds.store(time);
                 auto next=studio::window_size();
@@ -200,7 +210,19 @@ extern "C" int studio_main(ANativeWindow* window){
                 if(first){printf("vkQueuePresentKHR=%d · preview\n",r);first=false;}
                 // 平面预览和摇杆共用用户选择的档位，双目由 OpenXR 独立控帧。
                 const unsigned fps=studio::target_fps();
-                std::this_thread::sleep_until(now+std::chrono::nanoseconds(1000000000/fps));
+                const auto step=std::chrono::nanoseconds(1000000000/fps);
+                if(!flatOnly||panel||fps!=60){
+                    deadlineValid=false;
+                    std::this_thread::sleep_until(now+step);
+                }else{
+                    // 平面 60 FPS 累加截止时间，避免每次唤醒的延迟逐帧累积。
+                    if(!deadlineValid||now>=deadline+step)deadline=now;
+                    deadline+=step;
+                    const auto done=Clock::now();
+                    // 落后一整帧就放弃追赶，下一帧从实际开始时间重新计时。
+                    deadlineValid=done<deadline+step;
+                    if(done<deadline)std::this_thread::sleep_until(deadline);
+                }
             }
         }
     }catch(int result){return result;}
