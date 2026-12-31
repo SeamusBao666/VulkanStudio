@@ -30,6 +30,19 @@ public final class ProgramActivity extends Activity implements ServiceConnection
     private File program,assets;
     private SurfaceControl layer;
     private Surface surface;
+    private boolean graphicsProducer;
+    // singleTask can create the next Activity before the finishing one unbinds.
+    // Graphics accepts one RUN per process. Only the remote token survives a run.
+    private static IBinder lastProducer;
+    private IBinder waitingFor;
+    private final IBinder.DeathRecipient producerDied=()->main.post(()->{
+        if(waitingFor==null)return;
+        if(lastProducer==waitingFor)lastProducer=null;
+        if(!visible||!attached)main.removeCallbacks(startupTimeout);
+        waitingFor=null;
+        bind();
+    });
+    private int bufferWidth,bufferHeight;
     private SurfaceView view;
     private TouchPacket pointers;
     private TextView console;
@@ -66,7 +79,11 @@ public final class ProgramActivity extends Activity implements ServiceConnection
         setContentView(root);
         program=new File(getApplicationInfo().nativeLibraryDir,"libstudio_user.so");
         try{
-            var launch=ElfEntry.launch(ElfEntry.read(program),SpatialContainerActivity.available(this));
+            var entries=ElfEntry.read(program);
+            var launch=ElfEntry.launch(entries,SpatialContainerActivity.available(this));
+            // Keep the original handoff for any project with VR or Spatial hooks,
+            // even if its optional runtime is not installed on this device.
+            graphicsProducer=entries.equals(java.util.EnumSet.of(ElfEntry.Entry.WINDOW))&&onlyWindowActivity();
             window=launch.window();
             spatial=launch.spatial();
             eventsOnly=launch.eventsOnly();
@@ -105,6 +122,15 @@ public final class ProgramActivity extends Activity implements ServiceConnection
             new Thread(this::prepare,"Program-assets").start();
         }catch(Exception e){end(e.toString());}
     }
+    // Exported components reflect dependencies and entries across all packaged ABIs.
+    private boolean onlyWindowActivity(){
+        try{
+            var flags=android.content.pm.PackageManager.PackageInfoFlags.of(
+                android.content.pm.PackageManager.GET_ACTIVITIES|android.content.pm.PackageManager.MATCH_DISABLED_COMPONENTS);
+            var activities=getPackageManager().getPackageInfo(getPackageName(),flags).activities;
+            return activities!=null&&activities.length==1&&getClass().getName().equals(activities[0].name);
+        }catch(android.content.pm.PackageManager.NameNotFoundException|RuntimeException ignored){return false;}
+    }
     private void prepare(){
         try{
             String pack="studio-assets.pack";
@@ -134,14 +160,28 @@ public final class ProgramActivity extends Activity implements ServiceConnection
         if(permissions!=null)permissions.result(request);
     }
     private void bind(){
-        if(finished||binding.requested()||!visible||!prepared||(window&&!attached))return;
+        if(finished||isFinishing()||binding.requested()||waitingFor!=null||!visible||!prepared||(window&&!attached))return;
         try{
+            if(!main.hasCallbacks(startupTimeout))main.postDelayed(startupTimeout,15000);
+            if(graphicsProducer&&lastProducer!=null){
+                waitingFor=lastProducer;
+                try{
+                    waitingFor.linkToDeath(producerDied,0);
+                    return;
+                }catch(RemoteException dead){
+                    waitingFor=null;
+                    lastProducer=null;
+                }
+            }
             binding.request(this,this,runId,window||eventsOnly,spatial);
-            main.postDelayed(startupTimeout,15000);
         }catch(RuntimeException e){end(e.toString());}
     }
     @Override public void onServiceConnected(ComponentName name,IBinder binder){
-        if(finished||runner!=null)return;
+        if(finished||isFinishing()||runner!=null)return;
+        if(graphicsProducer){
+            if(lastProducer!=null){end(getString(R.string.binding_rejected));return;}
+            lastProducer=binder;
+        }
         runner=new Messenger(binder);
         try(var elf=ParcelFileDescriptor.open(program,MODE_READ_ONLY);
             var pack=assets==null?null:ParcelFileDescriptor.open(assets,MODE_READ_ONLY)){
@@ -157,13 +197,13 @@ public final class ProgramActivity extends Activity implements ServiceConnection
             data.putInt("vrState",xr?1:0);
             data.putBoolean("monitor",window||eventsOnly);
             if(window){
-                data.putParcelable("surface",surface);
+                if(graphicsProducer)data.putParcelable("layer",layer);
+                else data.putParcelable("surface",surface);
                 sample();
-                data.putIntArray("viewport",viewport.packet(generation));
-                data.putInt("windowState",windowState);
+                putWindow(data);
             }
             runner.send(m);
-            if(!visible)send(PAUSE);
+            if(!visible||(graphicsProducer&&!attached))send(PAUSE);
         }catch(Exception e){end(e.toString());}
         finally{if(assets!=null)assets.delete();}
     }
@@ -237,11 +277,17 @@ public final class ProgramActivity extends Activity implements ServiceConnection
     }
     private void send(int what){send(Message.obtain(null,what));}
     private void send(Message m){
+        if(graphicsProducer){
+            m.replyTo=inbox;
+            m.arg2=generation;
+        }
         if(runner!=null&&!finished)try{runner.send(m);}catch(RemoteException e){end(e.toString());}
     }
     private boolean motion(MotionEvent e,boolean touch){
         if(!ready||!attached||!visible||finished||viewport==null||!viewport.visible()||!viewport.focused())return false;
         var m=Message.obtain(null,TOUCH);
+        // Do not start a gesture in the gap between layout and producer resize.
+        if(graphicsProducer&&(view.getWidth()!=bufferWidth||view.getHeight()!=bufferHeight))return false;
         if(touch){
             if(!pointers.active()&&e.getActionMasked()!=MotionEvent.ACTION_DOWN)return false;
             m.getData().putLongArray("p",pointers.encode(e,view.getWidth(),view.getHeight()));
@@ -262,38 +308,60 @@ public final class ProgramActivity extends Activity implements ServiceConnection
         generation++;
         return true;
     }
-    private void resize(){
+    private void putWindow(Bundle data){
+        data.putInt("windowState",windowState);
+        int[] packet=viewport.packet(generation);
+        if(graphicsProducer){
+            // A layout can arrive before surfaceChanged. Keep the buffer size
+            // authoritative for window_size(), and preserve the view rectangle.
+            packet[0]=bufferWidth;
+            packet[1]=bufferHeight;
+        }
+        data.putIntArray("viewport",packet);
+    }
+    private void resize(){resize(false);}
+    private void resize(boolean surfaceChanged){
         if(runner==null||view==null||finished)return;
         var previous=viewport;
-        if(!sample())return;
-        boolean reset=previous!=null&&!viewport.sameInputSpace(previous);
+        if(!sample()){
+            if(!surfaceChanged)return;
+            generation++;
+        }
+        boolean reset=surfaceChanged||(previous!=null&&!viewport.sameInputSpace(previous));
         if(reset)pointers.reset();
         var m=Message.obtain(null,RESIZE,reset?1:0,0);
-        m.getData().putInt("windowState",windowState);
-        m.getData().putIntArray("viewport",viewport.packet(generation));
+        putWindow(m.getData());
         send(m);
     }
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);resize();}
     @Override public void surfaceCreated(SurfaceHolder h){}
     @Override public void surfaceChanged(SurfaceHolder holder,int format,int w,int h){
-        if(finished||w<1||h<1)return;
+        if(finished||w<1||h<1||holder!=view.getHolder())return;
         var parent=view.getSurfaceControl();
+        if(parent==null||!parent.isValid())return;
+        // The callback carries buffer dimensions. Layout and inset updates may arrive earlier.
+        boolean changed=graphicsProducer&&(!attached||bufferWidth!=w||bufferHeight!=h);
+        bufferWidth=w;
+        bufferHeight=h;
         if(layer==null){
             layer=new SurfaceControl.Builder().setName("Program").setParent(parent)
                     .setBufferSize(w,h).setHidden(false).build();
-            surface=new Surface(layer);
+            if(!graphicsProducer)surface=new Surface(layer);
         }
         try(var tx=new SurfaceControl.Transaction()){
-            tx.reparent(layer,parent).setLayer(layer,1).setBufferSize(layer,w,h).apply();
+            tx.reparent(layer,parent).setLayer(layer,1);
+            if(!graphicsProducer)tx.setBufferSize(layer,w,h);
+            tx.apply();
         }
         attached=true;
-        resize();
+        resize(changed);
         if(visible&&visit==null)send(RESUME);
         bind();
     }
     @Override public void surfaceDestroyed(SurfaceHolder holder){
+        if(holder!=view.getHolder())return;
         attached=false;
-        resize();
+        resize(graphicsProducer);
         if(visit==null)send(PAUSE);
         if(layer!=null&&layer.isValid())try(var tx=new SurfaceControl.Transaction()){
             tx.reparent(layer,null).apply();
@@ -325,6 +393,10 @@ public final class ProgramActivity extends Activity implements ServiceConnection
             }
         }
         main.removeCallbacks(startupTimeout);
+        if(waitingFor!=null){
+            waitingFor.unlinkToDeath(producerDied,0);
+            waitingFor=null;
+        }
         leave();
         binding.release(this);
         if(files!=null)files.finish("exit=0".equals(result));

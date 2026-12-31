@@ -85,6 +85,7 @@ final class OperatorPanel {
         };
     }
     private static String sharing(StudioActivity a){
+        if(LocalProfile.active())return a.getString(R.string.local_private);
         var vendor=ApiVendor.selected;
         return a.getString(R.string.ui_share_with)+(vendor==null?"ChatGPT":vendor.title)+
             a.getString(R.string.ui_as_needed_project_code_file_names)+

@@ -1,0 +1,31 @@
+<resources>
+    <string name="local_model_title">Local model</string>
+    <string name="local_model_detail">Offline · ADK only</string>
+    <string name="local_model_ready">Local · 4B · %1$d</string>
+    <string name="local_model_setup">Local · Set up 4B</string>
+    <string name="local_model_hint">Download or import the model to work offline</string>
+    <string name="local_model_sub">2.74 GB · CPU · Text only · ADK agents only</string>
+    <string name="local_download">Download model · 2.74 GB</string>
+    <string name="local_download_notice">Download Unsloth’s Qwen3.5-4B Q4_K_M from Hugging Face into private app storage. The model is licensed under Apache 2.0. Your projects and chats are not sent.</string>
+    <string name="local_download_start">Download</string>
+    <string name="local_import">Import a GGUF file</string>
+    <string name="local_import_note">Import keeps the original and copies 2.74 GB. Allow about 2.88 GB of extra free space.</string>
+    <string name="local_import_error">File picker unavailable</string>
+    <string name="local_verify">Verify existing file</string>
+    <string name="local_window">Context</string>
+    <string name="local_delete_model">Delete model</string>
+    <string name="local_delete">Delete</string>
+    <string name="local_delete_info">Remove the app’s private model and incomplete transfers. Keep the original, projects and chat history.</string>
+    <string name="local_history">Remember chats</string>
+    <string name="local_busy">Model in use or unloading. Try again shortly.</string>
+    <string name="local_adk">Local agents require ADK. Select ADK in the mode menu.</string>
+    <string name="local_private">Inference stays on this device. Code and tool results stay local.</string>
+    <string name="local_unsupported">Local models support text only. Remove attached images.</string>
+    <string name="local_finish_transfer">Finish or cancel the current model operation first.</string>
+    <string name="local_dismiss">Hide</string>
+    <string name="local_progress">View progress</string>
+    <string name="local_status">Local · %1$s</string>
+    <string name="local_unverified">Verification required</string>
+    <string name="local_import_start">Choose file</string>
+    <string name="local_licenses">Model and engine licenses</string>
+</resources>

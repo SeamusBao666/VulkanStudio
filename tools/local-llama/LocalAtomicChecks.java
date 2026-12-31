@@ -1,0 +1,88 @@
+package dev.vklab.lab;
+
+import android.os.Handler;
+import java.util.*;
+import org.json.*;
+import static dev.vklab.lab.Protocol.obj;
+
+/** Run with the existing tools/test_agent.py JVM fixtures. No device or model. */
+public final class LocalAtomicChecks {
+    private static void require(boolean ok){if(!ok)throw new AssertionError();}
+    public static void main(String[] args)throws Exception{
+        long ample=6L<<30,threshold=200L<<20;
+        require(LocalLlama.resourceProblem(ample,threshold,false,-1,true)==null);
+        require(LocalLlama.resourceProblem(ample,threshold,false,2,true)==null);
+        require(LocalLlama.resourceProblem(ample,threshold,false,3,false).contains("过热"));
+        require(LocalLlama.resourceProblem(ample,threshold,true,0,false).contains("内存"));
+        require(LocalLlama.resourceProblem(threshold,threshold,false,0,false).contains("内存"));
+        require(LocalLlama.resourceProblem(3L<<30,threshold,false,0,true).contains("内存"));
+        require(LocalLlama.resourceProblem(3L<<30,threshold,false,0,false)==null);
+        var rows=new JSONArray();
+        for(int i=0;i<80;i++)rows.put(obj("user","第"+i+"轮","assistant","历史内容".repeat(80)));
+        var attachment=obj("activeFile","main.cpp","log","keep me");
+        for(int window:List.of(4096,8192)){
+            var packet=obj("task","continue","attachments",attachment);
+            LocalLlama.addHistory(packet,rows,window);
+            var recent=packet.getJSONArray("history");
+            require(recent.length()>0&&recent.length()+packet.getInt("historyOmitted")==rows.length());
+            require(recent.getJSONObject(recent.length()-1).getString("user").equals("第79轮"));
+            require(recent.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length<=window/4);
+            String large="任务".repeat(window);
+            var full=obj("task",large,"attachments",attachment);
+            LocalLlama.addHistory(full,rows,window);
+            require(!full.has("history")&&full.getInt("historyOmitted")==rows.length());
+            require(full.getString("task").equals(large)&&full.getJSONObject("attachments")==attachment);
+        }
+        require(rows.getJSONObject(79).getString("assistant").equals("历史内容".repeat(80)));
+        var actions=new ArrayList<String>();
+        var offsets=new ArrayList<Integer>();
+        try(var task=new TaskActions(new Handler(),(command,pending)->{
+            actions.add(command.optString("action"));
+            if(command.has("offset"))offsets.add(command.optInt("offset"));
+            pending.json(obj("accepted",true));
+        })){
+            task.localTools=LocalLlama.SHORT_TOOLS;
+            require(task.definitions().stream().map(AgentDriver.Definition::name).collect(
+                java.util.stream.Collectors.toSet()).equals(LocalLlama.SHORT_TOOLS));
+            var edit=obj("path","main.cpp","old","anser","text","answer");
+            require(!task.call("log","{}").error());
+            require(!task.call("read","{\"path\":\"main.cpp\"}").error());
+            require(!task.call("read",obj("path","main.cpp","offset",1800).toString()).error());
+            require(offsets.equals(List.of(1800)));
+            require(task.call("read",obj("path","main.cpp","offset",-1).toString()).error());
+            require(task.call("read",obj("path","main.cpp","line",2).toString()).error());
+            require(task.call("log",obj("offset",0).toString()).error());
+            require(!task.call("edit",edit.toString()).error());
+            require(!task.call("build","{}").error());
+            require(!task.call("run","{}").error());
+            require(task.call("log","{\"action\":\"run\"}").error());
+            require(task.call("edit",edit.put("then","run").toString()).error());
+            require(task.call("write","{\"path\":\"main.cpp\",\"text\":\"\"}").error());
+            require(actions.equals(List.of("log","read","read","edit","build","run")));
+        }
+        try(var task=new TaskActions(new Handler(),(command,pending)->pending.json(obj("accepted",true)))){
+            task.localTools=LocalLlama.TOOLS;
+            require(!task.call("read",obj("path","main.cpp","offset",1800,"limit",512).toString()).error());
+            require(!task.call("read",obj("path","main.cpp","line",2,"limit",512).toString()).error());
+            require(task.call("read",obj("path","main.cpp","line",2,"offset",1).toString()).error());
+            require(!task.call("log",obj("offset",0,"limit",512).toString()).error());
+        }
+        for(var engine:AgentDriver.Engine.values())require(engine.supports("LOCAL")==(engine==AgentDriver.Engine.ADK));
+        var diagnostics=new JSONArray();
+        for(int i=0;i<12;i++)diagnostics.put(obj("severity","warning","message","notice "+"x".repeat(200)));
+        diagnostics.put(obj("severity","error","file","main.cpp","line",6,"message","unknown identifier"));
+        var report=obj("exitCode",1,"diagnostics",diagnostics);
+        var log="notice ".repeat(270)+"error: unknown identifier\n"+"tail ".repeat(580);
+        var receipt=obj("report",report,"log",log);
+        LocalContext.limit(receipt);
+        require(receipt.getString("log").length()<520&&receipt.getString("log").contains("error:"));
+        require(receipt.getJSONObject("report").getJSONArray("diagnostics").getJSONObject(0).getInt("line")==6);
+        require(receipt.getJSONObject("report").getJSONArray("diagnostics").length()==2);
+        require(report.getJSONArray("diagnostics").length()==13);
+        var page=obj("log",log,"next",log.length()+1000);
+        LocalContext.limit(page);
+        require(page.getInt("next")==1512);
+        System.out.println("PASS five bound tools, read paging, bounded history, injected/hidden arguments, LOCAL driver matrix and bounded logs");
+        System.exit(0);
+    }
+}

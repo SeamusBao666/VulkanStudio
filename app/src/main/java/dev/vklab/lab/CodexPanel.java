@@ -44,7 +44,7 @@ final class CodexPanel {
     private ChatFeed feed;
     private String feedbackOwner="";
     private boolean feedbackCurrent(){
-        return !external&&feed!=null&&!signingIn&&feedbackOwner.equals(accountId())&&
+        return !LocalProfile.active()&&!external&&feed!=null&&!signingIn&&feedbackOwner.equals(accountId())&&
             (ApiVendor.selected!=null?!lockedKey(ApiVendor.selected):displayedSession==auth.sessionRevision()&&!auth.locked());
     }
     Object feedbackMessage(){return feedbackCurrent()?feed.feedbackMessage():null;}
@@ -59,32 +59,166 @@ final class CodexPanel {
     private final java.util.Map<String,String> promptsByAccount=new java.util.HashMap<>();
     private long displayedSession;
     private String accountId(){
+        if(LocalProfile.active())return "LOCAL/"+LocalModel.SHA;
         var vendor=ApiVendor.selected;
         return vendor==null?"ChatGPT/"+auth.sessionRevision():vendor.name()+vendor.profile();
     }
     private boolean configured(){
+        if(LocalProfile.active())return LocalModel.ready(a);
         return ApiVendor.selected==null?auth.planGranted()&&auth.signedIn():ApiVendor.selected.ready();
     }
     private boolean usingPlan(){
-        return send!=null&&!external&&!signingIn&&ApiVendor.selected==null&&auth.planSession()==displayedSession;
+        return !LocalProfile.active()&&send!=null&&!external&&!signingIn&&ApiVendor.selected==null&&auth.planSession()==displayedSession;
     }
     boolean planBackground(){
-        return ApiVendor.selected==null&&displayedSession==auth.planSession()
+        return !LocalProfile.active()&&ApiVendor.selected==null&&displayedSession==auth.planSession()
             &&Boolean.TRUE.equals(auth.backgroundChoice());
     }
     private boolean canRevokeBackground(){
         return usingPlan()&&planBackground()&&(a.operator.chatting()||AiRequestService.request()!=null);
     }
-    private boolean needsProvider(){return ApiVendor.selected==null&&!BuildConfig.CHATGPT_PLAN;}
+    private boolean needsProvider(){return !LocalProfile.active()&&ApiVendor.selected==null&&!BuildConfig.CHATGPT_PLAN;}
     private String settingsLabel(){
         return needsProvider()?a.getString(R.string.ui_choose_built_in_ai):builtin.name()+a.getString(R.string.ui_settings);
+    }
+    private boolean localSafe(){
+        return LocalProfile.active()&&a.foreground()&&!a.controls.clicking()&&!busy()&&!a.operator.active()
+            &&!assistant.connected()&&!assistant.preparing()&&panel!=null;
+    }
+    private long picking=-1;
+    private AlertDialog transferDialog;
+    private void localSettings(){
+        if(!localSafe())return;
+        a.hideKeyboard();
+        if(LocalModel.transferring()){showTransfer();return;}
+        if(LocalModel.busy()){a.hint(a.getString(R.string.local_busy));return;}
+        boolean ready=LocalModel.ready(a),partial=LocalModel.hasFile(a);
+        var labels=new java.util.ArrayList<String>();
+        var actions=new java.util.ArrayList<Runnable>();
+        if(ready){
+            labels.add(a.getString(R.string.local_window)+" · "+LocalModel.window(a)+" → "+(LocalModel.window(a)==4096?8192:4096));
+            actions.add(()->{LocalModel.toggle(a);clearAccountAccess();controls();});
+            labels.add(a.getString(R.string.local_history)+(history.enabled()?"  ✓":""));
+            actions.add(()->{
+                history.enabled(!history.enabled());
+                if(history.enabled()&&feed!=null&&feed.empty())loadHistory();
+                if(send!=null)attachmentsChanged();
+                localSettings();
+            });
+        }else if(LocalModel.file(a).isFile()){
+            labels.add(a.getString(R.string.local_verify));
+            actions.add(()->localAction(done->LocalModel.verify(a.getApplicationContext(),done)));
+        }else{
+            if(!BuildConfig.LOCAL_OFFLINE_TEST){
+                labels.add(a.getString(R.string.local_download));
+                actions.add(()->localConfirm(R.string.local_download_notice,R.string.local_download_start,
+                    ()->localAction(done->LocalModel.download(a.getApplicationContext(),done))));
+            }
+            labels.add(a.getString(R.string.local_import));
+            actions.add(()->localConfirm(R.string.local_import_note,R.string.local_import_start,this::pickLocal));
+            if(BuildConfig.LOCAL_LAB){
+                labels.add("导入已传入文件");
+                actions.add(()->localImport(null,false));
+            }
+        }
+        if(partial){
+            labels.add(a.getString(R.string.local_delete_model));
+            actions.add(()->localConfirm(R.string.local_delete_info,R.string.local_delete,()->localImport(null,true)));
+        }
+        labels.add(a.getString(R.string.local_licenses));
+        actions.add(this::localLicenses);
+        long profile=LocalProfile.epoch();
+        popup=StudioUi.safeDialog(new AlertDialog.Builder(a)
+            .setTitle("Qwen3.5-4B · Q4_K_M\n"+a.getString(R.string.local_model_sub))
+            .setItems(labels.toArray(new String[0]),(d,index)->{
+                if(!localSafe()||LocalModel.busy()||profile!=LocalProfile.epoch())return;
+                actions.get(index).run();
+            }).setNegativeButton(R.string.ui_close,null),false);
+        popup.show();
+        popup.getListView().setFilterTouchesWhenObscured(true);
+    }
+    private void localLicenses(){
+        try(var input=a.getAssets().open("LocalLlama-NOTICES.txt")){
+            var text=new String(input.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
+            popup=StudioUi.safeDialog(new AlertDialog.Builder(a).setTitle(R.string.local_licenses)
+                .setMessage(text).setPositiveButton(R.string.ui_close,null),false);
+            popup.show();
+        }catch(java.io.IOException missing){a.hint(a.getString(R.string.codex_notices_error));}
+    }
+    private void localConfirm(int message,int positive,Runnable action){
+        long profile=LocalProfile.epoch();
+        popup=StudioUi.safeDialog(new AlertDialog.Builder(a).setTitle("Qwen3.5-4B · Q4_K_M")
+            .setMessage(message).setNegativeButton(R.string.ui_cancel,null)
+            .setPositiveButton(positive,(d,i)->{
+                if(localSafe()&&!LocalModel.busy()&&profile==LocalProfile.epoch())action.run();
+            }),false);
+        popup.show();
+        popup.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
+    }
+    private void pickLocal(){
+        picking=LocalProfile.epoch();
+        try{
+            a.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),LocalModel.PICK);
+        }catch(android.content.ActivityNotFoundException unavailable){
+            picking=-1;a.hint(a.getString(R.string.local_import_error));
+        }
+    }
+    void localPicked(Uri uri){
+        long request=picking;picking=-1;
+        if(uri!=null&&request==LocalProfile.epoch()&&localSafe())localImport(uri,false);
+    }
+    private void localImport(Uri uri,boolean remove){
+        localAction(done->LocalModel.install(a.getApplicationContext(),uri,remove,done));
+    }
+    private void localAction(java.util.function.Consumer<java.util.function.Consumer<String>> start){
+        if(!localSafe()||LocalModel.busy())return;
+        clearAccountAccess();
+        var owner=new java.lang.ref.WeakReference<>(this);
+        var handler=main;
+        start.accept(status->handler.post(()->{
+            var panel=owner.get();
+            if(panel!=null)panel.localDone(status);
+        }));
+        controls();
+        if(LocalModel.transferring())showTransfer();
+    }
+    private void localDone(String status){
+        if(transferDialog!=null){transferDialog.dismiss();transferDialog=null;}
+        if(a.isDestroyed()||panel==null||!LocalProfile.active())return;
+        if(a.foreground())a.hint(status);
+        controls();
+        if(LocalModel.ready(a)){AiRequestService.restore(a);refreshRequest();}
+    }
+    private void showTransfer(){
+        if(transferDialog!=null&&transferDialog.isShowing())return;
+        var dialog=StudioUi.safeDialog(new AlertDialog.Builder(a)
+            .setTitle("Qwen3.5-4B · Q4_K_M").setMessage(LocalModel.progress())
+            .setNegativeButton(R.string.ui_cancel,null).setPositiveButton(R.string.local_dismiss,null),false);
+        popup=transferDialog=dialog;
+        dialog.show();
+        var cancel=dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
+        cancel.setFilterTouchesWhenObscured(true);
+        cancel.setOnClickListener(v->{
+            if(localSafe()&&dialog==transferDialog&&LocalModel.cancel())cancel.setEnabled(false);
+        });
+        main.post(new Runnable(){
+            @Override public void run(){
+                if(a.isDestroyed()||!dialog.isShowing()||dialog!=transferDialog)return;
+                if(!LocalModel.busy()){dialog.dismiss();controls();return;}
+                dialog.setMessage(LocalModel.progress());
+                cancel.setEnabled(LocalModel.transferring());
+                main.postDelayed(this,300);
+            }
+        });
     }
     private void providers(){
         if(a.controls.clicking()||!a.foreground()||busy()||assistant.preparing()||a.operator.chatting())return;
         if(external||accessOpen())mode(false,previewOnly);
         a.hideKeyboard();
+        if(LocalModel.transferring()){localSettings();return;}
         menus.providers(builtinTab,auth,this::selectProvider,
-            !BuildConfig.CHATGPT_PLAN&&auth.signedIn()?this::clearPreviousLogin:null);
+            !BuildConfig.CHATGPT_PLAN&&auth.signedIn()?this::clearPreviousLogin:null,()->selectProvider(null,true));
     }
     private void bind(ApiVendor vendor){
         maskApiKey();
@@ -93,25 +227,35 @@ final class CodexPanel {
         if(vendor==null)displayedSession=auth.sessionRevision();
         history=new AiHistory(a,vendor);
         var plan=auth; // An in-flight Chat keeps the application auth handle, not this Activity.
+        if(LocalProfile.active()){
+            var context=a.getApplicationContext();
+            builtin=new AiMenus.Provider(a.getString(R.string.local_model_title),observer->new LocalLlama(context,observer),this::localSettings);
+            selection=new Selection(LocalModel.ID,"");
+            modelTitle="Qwen3.5-4B";
+            return;
+        }
         builtin=vendor==null?new AiMenus.Provider("ChatGPT",observer->new ChatGptProvider(plan,observer),this::gptSettings):
             new AiMenus.Provider(vendor==ApiVendor.OPENAI?"OpenAI API":vendor.title,observer->new ApiProvider(vendor,observer),this::apiSettings);
     }
-    private void selectProvider(ApiVendor vendor){
-        if(vendor==null&&!BuildConfig.CHATGPT_PLAN)return;
+    private void selectProvider(ApiVendor vendor){selectProvider(vendor,false);}
+    private void selectProvider(ApiVendor vendor,boolean local){
+        if(local?(!BuildConfig.LOCAL_4B||vendor!=null):(vendor==null&&!BuildConfig.CHATGPT_PLAN))return;
+        if(LocalModel.transferring())return;
         if(a.controls.clicking()||!a.foreground()||busy()||a.operator.active()||AiRequestService.available())return;
         resetChangedSession();
-        if(vendor==ApiVendor.selected){mode(false,previewOnly);return;}
+        if(vendor==ApiVendor.selected&&local==LocalProfile.active()){mode(false,previewOnly);return;}
         if(draft!=null){
             popup=new AlertDialog.Builder(a).setTitle(a.getString(R.string.ui_leave_this_preview))
                 .setMessage(a.getString(R.string.ui_switching_closes_the_unapplied_preview_attachments))
                 .setNegativeButton(a.getString(R.string.ui_cancel),null).setPositiveButton(a.getString(R.string.ui_switch),(d,i)->{
-                    if(a.foreground()){draft=null;selectProvider(vendor);}
+                    if(a.foreground()){draft=null;selectProvider(vendor,local);}
                 }).show();return;
         }
         modelsByAccount.put(accountId(),selection);titlesByAccount.put(accountId(),modelTitle);
         var draftText=send==null?"":input.getText().toString();
         boolean first=needsProvider();
         if(send!=null&&!first)promptsByAccount.put(accountId(),draftText);
+        LocalProfile.select(a,local);
         bind(vendor);resetAccount(promptsByAccount.getOrDefault(accountId(),first?draftText:""),false);
     }
     private void clearAccountAccess(){
@@ -123,8 +267,8 @@ final class CodexPanel {
     private void resetAccount(String text,boolean firstSetup){
         clearAccountAccess();
         a.operator.forgetPreview();
-        selection=modelsByAccount.getOrDefault(accountId(),Selection.AUTO);
-        modelTitle=titlesByAccount.getOrDefault(accountId(),"");
+        selection=LocalProfile.active()?new Selection(LocalModel.ID,""):modelsByAccount.getOrDefault(accountId(),Selection.AUTO);
+        modelTitle=LocalProfile.active()?LocalModel.ID:titlesByAccount.getOrDefault(accountId(),"");
         lastModel=lastSummary=replyScope=replyRevision="";draft=null;
         showWelcome=false;external=false;leaveAccess();
         compose(false,false);input.setText(text);input.setSelection(input.length());
@@ -415,7 +559,7 @@ final class CodexPanel {
     }
     Approval.Scope sendScope(){
         var vendor=ApiVendor.selected;
-        long session=vendor==null?auth.planSession():0;
+        long session=LocalProfile.active()?LocalProfile.epoch():vendor==null?auth.planSession():0;
         if(session<0||vendor!=null&&!vendor.ready())return null;
         return new Approval.Scope(workspace,a.current().key(),accountId(),session,history.enabled(),
             screenshot!=null&&!screenshot.selected().isEmpty(),a.skills.names(ProjectSkills.Use.ATTACH),
@@ -531,6 +675,7 @@ final class CodexPanel {
         if(saved==null)engine=AgentDriver.Engine.ADK;
         else for(var candidate:AgentDriver.Engine.values())if(candidate.name().equals(saved))engine=candidate;
         apiKeys=new ApiKeyStorage(a);
+        LocalProfile.restore(a);
         bind(ApiVendor.selected);
     }
 
@@ -757,7 +902,7 @@ final class CodexPanel {
     }
     private void updateTabs(){
         activate(builtinTab,!accessOpen()&&!external);
-        speaker.setVisibility(!accessOpen()&&!external?View.VISIBLE:View.GONE);
+        speaker.setVisibility(!accessOpen()&&!external&&!LocalProfile.active()?View.VISIBLE:View.GONE);
         activate(externalTab,accessOpen());
         activate(exchangeTab,external&&!accessOpen());
         approval.setText(manualApproval()?R.string.ai_approval_manual:R.string.ai_approval_auto);
@@ -804,17 +949,20 @@ final class CodexPanel {
         modePicker.setAlpha(modePicker.isEnabled()?1:.65f);
         account.setEnabled(!locked||canRevokeBackground());account.setAlpha(account.isEnabled()?1:.65f);
         // The result viewer has no active request composer or cancellation control.
-        modelPicker.setEnabled(send!=null&&!locked&&(ApiVendor.selected!=null||configured()));
+        modelPicker.setEnabled(send!=null&&!locked&&(LocalProfile.active()||ApiVendor.selected!=null||configured()));
         modelPicker.setAlpha(modelPicker.isEnabled()?1:.62f);
         String model=selection.effort().isEmpty()?a.getString(R.string.ai_model,
             selection.slug().isEmpty()?a.getString(R.string.ai_model_auto):modelTitle):
             a.getString(R.string.ai_selected_model,modelTitle,level(a,selection.effort()));
+        if(LocalProfile.active())model=LocalModel.transferring()?a.getString(R.string.local_progress):configured()?
+            a.getString(R.string.local_model_ready,LocalModel.window(a)):a.getString(R.string.local_model_setup);
         modelPicker.setText(model);
         modelPicker.setContentDescription(model);
         modelPicker.setTooltipText(modelPicker.getContentDescription());
         account.setContentDescription(settingsLabel());account.setTooltipText(settingsLabel());
     }
     private void gptSettings(){
+        if(LocalProfile.active()){localSettings();return;}
         if(panel==null||a.controls.clicking()||!a.foreground()||ApiVendor.selected!=null)return;
         boolean working=busy()||a.operator.chatting();
         if(working&&!canRevokeBackground())return;
@@ -884,9 +1032,11 @@ final class CodexPanel {
         var actions=new java.util.LinkedHashMap<String,Runnable>();
         if(!adding)actions.put(a.getString(R.string.skill_manage),()->a.skillPanel.choose(ProjectSkills.Use.ATTACH,this::attachmentsChanged));
         if(!adding&&!previewOnly)actions.put(a.getString(R.string.skill_auto),()->a.skillPanel.choose(ProjectSkills.Use.AUTO,this::attachmentsChanged));
-        actions.put(a.getString(R.string.ui_capture_viewport),target::capture);
-        actions.put(a.getString(R.string.ui_choose_image),target::pick);
-        actions.put(a.getString(R.string.ai_camera),target::camera);
+        if(external||!LocalProfile.active()){
+            actions.put(a.getString(R.string.ui_capture_viewport),target::capture);
+            actions.put(a.getString(R.string.ui_choose_image),target::pick);
+            actions.put(a.getString(R.string.ai_camera),target::camera);
+        }
         if(picture.isChecked())actions.put(a.getString(R.string.ui_remove_image),target::clear);
         actions.forEach((label,action)->{
             var item=ui.action(label,LILAC,"",v->{
@@ -1036,7 +1186,7 @@ final class CodexPanel {
     private void loadHistory(){
         if(needsProvider())return;
         String id=history.selected(a.current().key());
-        if(feed==null||id.isEmpty()||!history.enabled()||!configured()||ApiVendor.selected==null&&auth.locked())return;
+        if(feed==null||id.isEmpty()||!history.enabled()||!configured()||!LocalProfile.active()&&ApiVendor.selected==null&&auth.locked())return;
         ChatFeed target=feed;
         String owner=accountId();
         AiHistory source=history;
@@ -1160,7 +1310,7 @@ final class CodexPanel {
                 (included.isEmpty()?a.getString(R.string.ui_no_attachments):a.getString(R.string.ui_attached)+String.join("、",included))+
                 (active.conversation().isEmpty()?a.getString(R.string.ui_history_off):"")+
                 a.getString(backgroundHint?R.string.ui_background_request_hint:
-                    ApiVendor.selected==null&&!planBackground()?R.string.plan_foreground:R.string.ai_foreground_only);
+                    !LocalProfile.active()&&ApiVendor.selected==null&&!planBackground()?R.string.plan_foreground:R.string.ai_foreground_only);
         }
         policy.setText(info);
         policy.setVisibility(info.isEmpty()||a.operator.chatting()?View.GONE:View.VISIBLE);
@@ -1191,7 +1341,7 @@ final class CodexPanel {
             case STOP -> a.getString(R.string.ui_stop);
             case FOLLOW_UP -> a.getString(R.string.ui_add_request);
             case SHARE -> a.getString(R.string.ui_share_with_ai);
-            case ACCOUNT -> needsProvider()?settingsLabel():lockedKey(ApiVendor.selected)?a.getString(R.string.api_unlock,ApiVendor.selected.title):ApiVendor.selected!=null?a.getString(R.string.ui_set_up)+builtin.name():auth.locked()&&auth.cleanupPending()?a.getString(R.string.ui_clear_local_login):auth.locked()?a.getString(R.string.ui_unlock_chatgpt):auth.signedIn()?a.getString(R.string.ui_reauthorize):a.getString(R.string.ui_sign_in_to_chatgpt);
+            case ACCOUNT -> LocalProfile.active()?a.getString(R.string.local_model_setup):needsProvider()?settingsLabel():lockedKey(ApiVendor.selected)?a.getString(R.string.api_unlock,ApiVendor.selected.title):ApiVendor.selected!=null?a.getString(R.string.ui_set_up)+builtin.name():auth.locked()&&auth.cleanupPending()?a.getString(R.string.ui_clear_local_login):auth.locked()?a.getString(R.string.ui_unlock_chatgpt):auth.signedIn()?a.getString(R.string.ui_reauthorize):a.getString(R.string.ui_sign_in_to_chatgpt);
             case SEND -> a.getString(R.string.ui_send);
         };
         send.setEnabled(enabled);send.setAlpha(enabled?1:.4f);
@@ -1215,7 +1365,8 @@ final class CodexPanel {
             case STOP -> a.operator.interrupt(a.getString(R.string.ui_task_stopped));
             case FOLLOW_UP, SHARE, SEND -> submit();
             case ACCOUNT -> {
-                if(needsProvider())providers();
+                if(LocalProfile.active())localSettings();
+                else if(needsProvider())providers();
                 else if(lockedKey(ApiVendor.selected))unlockKey(ApiVendor.selected);
                 else if(ApiVendor.selected!=null)apiSettings();else if(auth.locked())verifyLogin();else signIn();
             }
@@ -1245,7 +1396,7 @@ final class CodexPanel {
         return outline;
     }
     private boolean resetChangedSession(){
-        if(ApiVendor.selected!=null||signingIn||panel==null||displayedSession==auth.sessionRevision())return false;
+        if(LocalProfile.active()||ApiVendor.selected!=null||signingIn||panel==null||displayedSession==auth.sessionRevision())return false;
         String old="ChatGPT/"+displayedSession;
         displayedSession=auth.sessionRevision();
         AiRequestService.planChanged();
@@ -1298,8 +1449,8 @@ final class CodexPanel {
         exchangeTab.setEnabled(!busy&&!working&&!assistant.preparing());
         input.setEnabled(!busy);
         input.setHint(external?a.getString(R.string.ui_add_details_optional):a.operator.waiting()?a.getString(R.string.ui_reply_or_choose_an_option_above):
-            working?a.getString(R.string.ui_ask_a_follow_up_or_add):!allowed?(needsProvider()?a.getString(R.string.ai_choose_api):lockedKey(ApiVendor.selected)?a.getString(R.string.api_unlock,ApiVendor.selected.title):ApiVendor.selected!=null?a.getString(R.string.ui_tap_send_to_set_up)+ApiVendor.selected.title+" API Key…":auth.locked()?a.getString(R.string.ui_tap_the_arrow_to_unlock_chatgpt):a.getString(R.string.ui_enter_a_request_and_tap_send)):previewOnly?a.getString(R.string.ui_ask_a_question_or_describe_a):a.getString(R.string.ui_describe_a_task_or_ask_a));
-        code.setEnabled(!busy);screenshot.enabled(!busy);
+            working?a.getString(R.string.ui_ask_a_follow_up_or_add):!allowed?(LocalProfile.active()?a.getString(R.string.local_model_hint):needsProvider()?a.getString(R.string.ai_choose_api):lockedKey(ApiVendor.selected)?a.getString(R.string.api_unlock,ApiVendor.selected.title):ApiVendor.selected!=null?a.getString(R.string.ui_tap_send_to_set_up)+ApiVendor.selected.title+" API Key…":auth.locked()?a.getString(R.string.ui_tap_the_arrow_to_unlock_chatgpt):a.getString(R.string.ui_enter_a_request_and_tap_send)):previewOnly?a.getString(R.string.ui_ask_a_question_or_describe_a):a.getString(R.string.ui_describe_a_task_or_ask_a));
+        code.setEnabled(!busy);screenshot.enabled(!busy&&(external||!LocalProfile.active()));
         logChanged();
         cancel.setText(working?a.getString(R.string.ui_stop):external?a.getString(R.string.ui_import_reply):a.getString(R.string.ui_back_to_preview));
         cancel.setContentDescription(cancel.getText());
@@ -1371,7 +1522,7 @@ final class CodexPanel {
     }
 
     private boolean canSignIn(){
-        return BuildConfig.CHATGPT_PLAN&&ApiVendor.selected==null&&!auth.locked()&&!a.controls.clicking()&&
+        return !LocalProfile.active()&&BuildConfig.CHATGPT_PLAN&&ApiVendor.selected==null&&!auth.locked()&&!a.controls.clicking()&&
             panel!=null&&panel.isShown()&&!external&&a.foreground()&&!a.isFinishing()&&!a.isDestroyed()&&
             !busy()&&!assistant.preparing()&&!assistant.connected()&&!a.deviceActive()&&!a.operator.active()&&!AiRequestService.available();
     }
@@ -1441,10 +1592,10 @@ final class CodexPanel {
     }
 
     private void welcome(){
-        if(ApiVendor.selected!=null||!showWelcome||!a.foreground()||panel==null||!panel.isShown())return;
+        if(LocalProfile.active()||ApiVendor.selected!=null||!showWelcome||!a.foreground()||panel==null||!panel.isShown())return;
         showWelcome=false;
         long session=displayedSession;
-        if(session<0||session!=auth.planSession())return;
+        if(LocalProfile.active()||session<0||session!=auth.planSession())return;
         Runnable protect=()->{
             if(panel==null||!a.foreground()||!panel.isShown()||a.controls.clicking()||a.operator.active()
                 ||ApiVendor.selected!=null||session!=auth.planSession()||auth.kept())return;
@@ -1466,7 +1617,7 @@ final class CodexPanel {
 
     void planPermission(LinearLayout body,AlertDialog dialog){
         long session=displayedSession;
-        if(session<0||session!=auth.planSession()||ApiVendor.selected!=null||external||signingIn)return;
+        if(LocalProfile.active()||session<0||session!=auth.planSession()||ApiVendor.selected!=null||external||signingIn)return;
         var notice=ui.label(a.getString(R.string.plan_background_notice),13,MUTED,false);
         notice.setSingleLine(false);notice.setEllipsize(null);
         ui.pad(notice,4,0,4,0);
@@ -1483,7 +1634,7 @@ final class CodexPanel {
         action.setText(action.isSelected()?R.string.plan_background_revoke:R.string.plan_background);
         action.setOnClickListener(v->{
             if(!a.foreground()||a.controls.clicking()||!dialog.isShowing()||!v.hasWindowFocus()||signingIn
-                ||external||ApiVendor.selected!=null||session!=auth.planSession()||planBackground()!=v.isSelected())return;
+                ||external||LocalProfile.active()||ApiVendor.selected!=null||session!=auth.planSession()||planBackground()!=v.isSelected())return;
             boolean allow=!v.isSelected();
             boolean saved=auth.setBackground(session,allow);
             if(!allow)stopPlan(a.getString(R.string.plan_background_revoked));
@@ -1509,6 +1660,7 @@ final class CodexPanel {
                 .setPositiveButton(R.string.ui_close,null),false).show();
             return;
         }
+        if(LocalProfile.active()){localSettings();return;}
         if(needsProvider()){a.hint(a.getString(R.string.ai_choose_api));return;}
         try{a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(USAGE)));}
         catch(RuntimeException e){a.hint(a.getString(R.string.ui_cannot_open_browser_check_usage_in));}
@@ -1549,6 +1701,7 @@ final class CodexPanel {
         }
     }
     private void models(){
+        if(LocalProfile.active()){localSettings();return;}
         if(send==null||modeLocked()||a.controls.clicking())return;
         var scope=new ModelScope();
         var vendor=scope.vendor;
@@ -1784,7 +1937,7 @@ final class CodexPanel {
         if(assistant.connected()){message(a.getString(R.string.ui_tap_disconnect_on_the_mcp_page),RED);return false;}
         if(!a.deviceActive())return true;
         popup=new AlertDialog.Builder(a).setTitle(a.getString(R.string.ui_stop_program_and)+purpose+"？")
-            .setMessage(a.getString(R.string.ui_to_protect_your_account_using)+(ApiVendor.selected==null?"ChatGPT":builtin.name())+a.getString(R.string.ui_requires_stopping_the_program_selected_screenshots))
+            .setMessage(a.getString(R.string.ui_to_protect_your_account_using)+builtin.name()+a.getString(R.string.ui_requires_stopping_the_program_selected_screenshots))
             .setNegativeButton(a.getString(R.string.ui_cancel),null)
             .setPositiveButton(a.getString(R.string.ui_stop_and)+purpose,(d,i)->{
                 if(panel==null||!panel.isShown()||!a.foreground())return;
@@ -1824,6 +1977,7 @@ final class CodexPanel {
             return;
         }
         if(busy()||!a.foreground())return;
+        if(LocalProfile.active()&&!screenshot.selected().isEmpty()){a.hint(a.getString(R.string.local_unsupported));return;}
         if(screenshot.preparing()){a.hint(a.getString(R.string.ui_preparing_screenshot));return;}
         String prompt=input.getText().toString().strip();
         if(prompt.isEmpty()){input.requestFocus();a.hint(a.getString(R.string.ui_enter_a_request_first));return;}
@@ -1872,6 +2026,7 @@ final class CodexPanel {
         }
         Project p=includeCode?(draft==null?a.current():draft).copy():null;
         String logs=log.isChecked()?a.debugText():"";
+        if(LocalProfile.active())logs=LocalContext.excerpt(logs);
         Project current=a.current();
         // A follow-up on a preview still describes the snapshot that produced it.
         // Editing the workspace in the meantime must not remove the replacement warning.

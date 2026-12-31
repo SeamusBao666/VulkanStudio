@@ -100,6 +100,7 @@ final class CodexDriver implements AgentDriver, ServiceConnection {
     }
     static int unavailable(Engine engine,ApiVendor vendor,ModelProvider.Selection choice){
         if(engine==null)return R.string.ai_agent_unavailable;
+        if(LocalProfile.active())return engine.supports("LOCAL")?0:R.string.local_adk;
         if(engine!=Engine.CODEX)return engine.supports(vendor==null?"CHATGPT":vendor.name())?0:R.string.engine_unsupported_account;
         if(!BuildConfig.CODEX_ISOLATED)return BuildConfig.PLAY?R.string.engine_no_play:R.string.engine_no_server;
         if(vendor==null)return 0; // SIWC enrollment and model list are verified by ChatGptProvider.

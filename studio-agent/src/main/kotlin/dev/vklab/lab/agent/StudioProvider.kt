@@ -78,7 +78,7 @@ internal suspend fun <T> withProvider(
     val provider = when (model.provider()) {
         "DEEPSEEK" -> LLMProvider.DeepSeek
         "GLM" -> LLMProvider.ZhipuAI
-        "OPENAI", "CHATGPT" -> LLMProvider.OpenAI
+        "OPENAI", "CHATGPT", "LOCAL" -> LLMProvider.OpenAI
         "CLAUDE" -> LLMProvider.Anthropic
         "GEMINI" -> LLMProvider.Google
         else -> error("Unsupported provider")
@@ -87,10 +87,10 @@ internal suspend fun <T> withProvider(
         add(LLMCapability.Completion)
         when (model.provider()) {
             "CHATGPT" -> add(LLMCapability.OpenAIEndpoint.Responses)
-            "OPENAI", "DEEPSEEK", "GLM" -> add(LLMCapability.OpenAIEndpoint.Completions)
+            "OPENAI", "DEEPSEEK", "GLM", "LOCAL" -> add(LLMCapability.OpenAIEndpoint.Completions)
         }
         if (!chat) add(LLMCapability.Tools)
-        if (provider != LLMProvider.ZhipuAI) add(LLMCapability.Thinking)
+        if (model.provider() != "LOCAL" && provider != LLMProvider.ZhipuAI) add(LLMCapability.Thinking)
         if (model.vision()) add(LLMCapability.Vision.Image)
         if (!chat && model.accepts("video/mp4")) add(LLMCapability.Vision.Video)
         if (!chat && model.accepts("application/pdf")) add(LLMCapability.Document)

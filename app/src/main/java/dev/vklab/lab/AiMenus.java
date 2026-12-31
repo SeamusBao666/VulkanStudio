@@ -86,9 +86,9 @@ final class AiMenus {
         if(auth.locked())return a.getString(R.string.ui_unlock);
         return a.getString(auth.planGranted()?R.string.ui_signed_in:R.string.ui_reauthorize);
     }
-    void providers(View anchor,ChatGptAuth auth,Consumer<ApiVendor> select,Runnable clearLocal){
+    void providers(View anchor,ChatGptAuth auth,Consumer<ApiVendor> select,Runnable clearLocal,Runnable chooseLocal){
         var box=start(a.getString(R.string.ui_choose_built_in_ai));
-        boolean openai=ApiVendor.selected==ApiVendor.OPENAI||BuildConfig.CHATGPT_PLAN&&ApiVendor.selected==null;
+        boolean openai=ApiVendor.selected==ApiVendor.OPENAI||!LocalProfile.active()&&BuildConfig.CHATGPT_PLAN&&ApiVendor.selected==null;
         String plan=planState(auth),api=apiState(ApiVendor.OPENAI);
         String detail=plan==null?"":"ChatGPT · "+plan;
         if(api!=null)detail+=(detail.isEmpty()?"":"\n")+"API · "+api;
@@ -98,6 +98,8 @@ final class AiMenus {
             String state=apiState(vendor);
             option(box,vendor.title,state==null?"API Key":"API · "+state,"model",ApiVendor.selected==vendor,()->select.accept(vendor));
         }
+        if(BuildConfig.LOCAL_4B)option(box,a.getString(R.string.local_model_title),
+            a.getString(R.string.local_model_detail),"model",LocalProfile.active(),chooseLocal);
         display(anchor,box,false,false);
     }
     private void openAi(View anchor,ChatGptAuth auth,Consumer<ApiVendor> select,Runnable clearLocal){
@@ -105,7 +107,7 @@ final class AiMenus {
         String plan=planState(auth),api=apiState(ApiVendor.OPENAI);
         option(box,a.getString(R.string.ui_chatgpt_sign_in),
             plan!=null?plan:a.getString(BuildConfig.CHATGPT_PLAN?R.string.ui_plan:R.string.engine_unavailable),
-            "ai",BuildConfig.CHATGPT_PLAN&&ApiVendor.selected==null,BuildConfig.CHATGPT_PLAN?()->select.accept(null):null);
+            "ai",!LocalProfile.active()&&BuildConfig.CHATGPT_PLAN&&ApiVendor.selected==null,BuildConfig.CHATGPT_PLAN?()->select.accept(null):null);
         option(box,"API Key",api!=null?api:a.getString(R.string.ui_billed_separately),"model",ApiVendor.selected==ApiVendor.OPENAI,()->select.accept(ApiVendor.OPENAI));
         if(clearLocal!=null)option(box,a.getString(R.string.ui_clear_local_login),"ChatGPT","",false,clearLocal);
         display(anchor,box,false,false);

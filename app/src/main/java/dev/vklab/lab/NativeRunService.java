@@ -15,6 +15,7 @@ import android.os.Process;
 import android.os.RemoteException;
 import android.os.SystemClock;
 import android.view.Surface;
+import android.view.SurfaceControl;
 
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -24,7 +25,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * One run per service process. The graphics process also hosts windowless Spatial runs. The controller must bind with a
  * fresh instance name, observe Binder death and unbind on all terminal paths.
- * RUN carries "elf" (read-only PFD), optionally "surface". The foreground binding owns the run lifetime.
+ * RUN carries "elf" (read-only PFD) and, for a window, either "surface" or "layer".
+ * The foreground binding owns the run lifetime.
  * replyTo receives OUTPUT (arg1 1/2), ERROR ("text"), then EXIT (arg1 status).
  */
 public class NativeRunService extends Service {
@@ -193,6 +195,11 @@ public class NativeRunService extends Service {
 
     private boolean receive(Message msg) {
         if (!allowedProcess()) return true;
+        if(producerLayer!=null){
+            // The reply binder identifies this run, even across same-UID rebinds.
+            if(msg.sendingUid!=owner||!reply.equals(msg.replyTo))return true;
+            if((msg.what==TOUCH||msg.what==PAUSE||msg.what==RESUME)&&msg.arg2!=generation)return true;
+        }
         if (msg.what == STOP && (owner == -1 || msg.sendingUid == owner)) {
             untilStop.countDown();
             if (reply == null) terminate();
@@ -234,20 +241,23 @@ public class NativeRunService extends Service {
             return true;
         }
         if(msg.what==RESIZE && this instanceof Graphics && msg.sendingUid==owner && !finished.get()){
-            windowState=msg.getData().getInt("windowState");
-            resizeWindow(msg.getData().getIntArray("viewport"),msg.arg1!=0);
+            try {
+                updateWindow(msg.getData(),msg.arg1!=0);
+            } catch (RuntimeException e) {
+                complete(126,"窗口尺寸更新失败",1500);
+            }
             return true;
         }
         if (msg.what != RUN || msg.replyTo == null || reply != null || finished.get()) return true;
         owner = msg.sendingUid;
         reply = msg.replyTo;
+        Surface pending = null;
         try {
             reply.getBinder().linkToDeath(this::terminate, 0);
             Bundle data = msg.getData();
             files=data.getBinder("files");
             ParcelFileDescriptor elf = data.getParcelable("elf", ParcelFileDescriptor.class);
             ParcelFileDescriptor assets = data.getParcelable("assets", ParcelFileDescriptor.class);
-            Surface surface = data.getParcelable("surface", Surface.class);
             if (elf == null) {
                 complete(126, "缺少程序文件描述符", 1500);
                 return true;
@@ -255,10 +265,11 @@ public class NativeRunService extends Service {
             byte[] input = data.getByteArray("stdin");
             if (input != null && input.length > 16384) throw new IllegalArgumentException();
             System.loadLibrary("native_runner");
+            pending = runSurface(data);
+            Surface surface = pending;
             if(surface!=null){
                 setTargetFps(data.getInt("targetFps",60));
-                windowState=data.getInt("windowState");
-                resizeWindow(data.getIntArray("viewport"),false);
+                updateWindow(data,false);
             }
             if(this instanceof Graphics){
                 runId=data.getString("runId");
@@ -273,12 +284,61 @@ public class NativeRunService extends Service {
             var libraries=data.getParcelableArrayList("libraries",ParcelFileDescriptor.class);
             if(libraries!=null&&libraries.size()>32)throw new IllegalArgumentException();
             new Thread(() -> execute(elf,libraries,assets,surface,input), "Native-entry").start();
+            pending = null; // execute now owns the reference, including on failure.
         } catch (RemoteException e) {
             terminate();
         } catch (RuntimeException | LinkageError e) {
             complete(126, "运行参数无效", 1500);
+        } finally {
+            if(pending!=null)pending.release();
         }
         return true;
+    }
+
+    // Only used by flat exports. A parcelled SurfaceControl does not share the
+    // producer's local BLAST queue. Resize the creating handle on this Looper
+    // before exposing the new dimensions to ANativeWindow and Vulkan callers.
+    private SurfaceControl producerLayer;
+    private int bufferWidth,bufferHeight,generation;
+
+    private void updateWindow(Bundle data,boolean resetInput) {
+        int[] viewport=data.getIntArray("viewport");
+        if(producerLayer!=null){
+            if(viewport==null||viewport.length!=23)throw new IllegalArgumentException("Invalid viewport");
+            int next=viewport[22];
+            if(bufferWidth!=0&&next-generation<=0)return;
+            int w=viewport[0],h=viewport[1];
+            if(w<=0||h<=0)throw new IllegalArgumentException("Invalid producer size");
+            if(w!=bufferWidth||h!=bufferHeight){
+                try(var tx=new SurfaceControl.Transaction()){
+                    tx.setBufferSize(producerLayer,w,h).apply();
+                }
+                bufferWidth=w;
+                bufferHeight=h;
+            }
+            generation=next;
+        }
+        windowState=data.getInt("windowState");
+        resizeWindow(viewport,resetInput);
+    }
+
+    private Surface runSurface(Bundle data) {
+        boolean fromSurface=data.containsKey("surface"), fromLayer=data.containsKey("layer");
+        if(!fromSurface&&!fromLayer&&!data.containsKey("viewport"))return null;
+        if(!(this instanceof Graphics)||fromSurface==fromLayer||!data.containsKey("viewport"))
+            throw new IllegalArgumentException("Invalid window target");
+        if(fromSurface){
+            // The editor retains this producer for PixelCopy, including after the run exits.
+            Surface surface=data.getParcelable("surface",Surface.class);
+            if(surface==null)throw new IllegalArgumentException("Missing surface");
+            return surface;
+        }
+        // Construct BLAST here so buffer dequeue/queue stay in the graphics process.
+        SurfaceControl layer=data.getParcelable("layer",SurfaceControl.class);
+        if(layer==null)throw new IllegalArgumentException("Missing layer");
+        producerLayer=layer;
+        if(!layer.isValid())throw new IllegalArgumentException("Invalid layer");
+        return new Surface(layer);
     }
 
     private void execute(ParcelFileDescriptor elf, java.util.List<ParcelFileDescriptor> libraries, ParcelFileDescriptor assets, Surface surface, byte[] input) {
@@ -351,6 +411,12 @@ public class NativeRunService extends Service {
 
     private synchronized void complete(int code, String error, int graceMs) {
         if (!finished.compareAndSet(false, true)) return;
+        main.post(()->{
+            if(producerLayer!=null){
+                producerLayer.release();
+                producerLayer=null;
+            }
+        });
         if (error != null) post(ERROR, 0, error);
         post(EXIT, code, null);
         // Usually the controller unbinds first. Do not leave a loaded ELF in a cached process.

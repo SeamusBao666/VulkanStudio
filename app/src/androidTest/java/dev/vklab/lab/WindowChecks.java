@@ -16,13 +16,14 @@ final class WindowChecks {
         #include <cstdio>
         #include <unistd.h>
         using namespace studio;
-        bool observe(bool landscape, DisplayMode mode){
+        bool observe(ANativeWindow* window,bool landscape, DisplayMode mode){
             for(int i=0;i<240;i++){
                 auto w=window_info();
                 auto s=window_state();
                 bool horizontal=w.rotation==90||w.rotation==270;
                 bool bars=s.status_bar_visible||s.navigation_bar_visible;
                 if(w.focused && w.visible && s.insets_known && w.width>0 && w.height>0 &&
+                    ANativeWindow_getWidth(window)==w.width && ANativeWindow_getHeight(window)==w.height &&
                     w.rotation%90==0 && horizontal==landscape && (w.window_width>w.window_height)==landscape &&
                     s.requested_display==mode && bars==(mode!=DisplayMode::Immersive) &&
                     (mode==DisplayMode::Normal || (w.width>w.height)==landscape) &&
@@ -41,18 +42,20 @@ final class WindowChecks {
             printf("timeout %dx%d rot%d full%d focus%d\\n",w.width,w.height,w.rotation,w.fullscreen,w.focused);
             return false;
         }
-        extern "C" int studio_main(ANativeWindow*){
+        extern "C" int studio_main(ANativeWindow* window){
+            // A valid viewport packet alone does not prove that the producer reached native code.
+            if(!window || ANativeWindow_getWidth(window)<=0 || ANativeWindow_getHeight(window)<=0)return 9;
             auto s=window_state();
             if(!s.can_orient || !s.can_set_display || !s.can_avoid_cutout || !s.can_keep_screen_on ||
                 s.requested_orientation!=Orientation::Landscape || s.keep_screen_on || !s.avoid_cutout)return 10;
-            if(!observe(true,DisplayMode::Immersive))return 11;
+            if(!observe(window,true,DisplayMode::Immersive))return 11;
             if(set_orientation(Orientation(9))!=WindowRequest::Invalid)return 12;
             if(set_orientation(Orientation::Portrait)!=WindowRequest::Queued ||
                 set_display_mode(DisplayMode::EdgeToEdge)!=WindowRequest::Queued ||
                 avoid_cutout(false)!=WindowRequest::Queued || keep_screen_on(true)!=WindowRequest::Queued)return 13;
-            if(!observe(false,DisplayMode::EdgeToEdge))return 14;
+            if(!observe(window,false,DisplayMode::EdgeToEdge))return 14;
             if(!window_state().keep_screen_on||window_state().avoid_cutout)return 15;
-            if(set_fullscreen(false)!=WindowRequest::Queued||!observe(false,DisplayMode::Normal))return 16;
+            if(set_fullscreen(false)!=WindowRequest::Queued||!observe(window,false,DisplayMode::Normal))return 16;
             puts("window PASS");
             return 0;
         }
