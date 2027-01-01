@@ -16,6 +16,25 @@ final class CodexNotices {
         if(text==null||text.isBlank())throw new IOException(name);
         return text;
     }
+    // The component is independently installable. Never extract paths or execute embedded files.
+    private static void runtimeNotices(android.content.res.AssetManager runtime,List<Document> docs)throws IOException{
+        int remaining=16*1024*1024;
+        var seen=new HashSet<String>();
+        try(var zip=new ZipInputStream(new BufferedInputStream(runtime.open("runtime/runtime-notices.zip")))){
+            for(var entry=zip.getNextEntry();entry!=null;entry=zip.getNextEntry()){
+                if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
+                String path=entry.getName();
+                if(seen.size()>=2048||!seen.add(path)||path.length()>512)throw new IOException("Notice index");
+                int limit=Math.min(remaining,2*1024*1024);
+                byte[] bytes=zip.readNBytes(limit+1);
+                if(bytes.length>limit)throw new IOException("Notice size");
+                remaining-=bytes.length;
+                if(!entry.isDirectory()&&!path.startsWith("rust/sources/"))
+                    docs.add(new Document("VicoFun Runtime · "+path,new String(bytes,UTF_8)));
+            }
+        }
+        if(!seen.contains("README.txt")||!seen.contains("NOTICE"))throw new IOException("Incomplete notices");
+    }
     static List<Document> read(Context context)throws IOException,JSONException{
         var docs=new ArrayList<Document>();
         var assets=context.getAssets();
@@ -28,10 +47,11 @@ final class CodexNotices {
         if(BuildConfig.CLI_RUNTIME&&RuntimePeer.available(context)){
             try{
                 var runtime=context.createPackageContext(context.getPackageName()+".runtime",0).getAssets();
-                for(String name:List.of("LICENSE","NOTICE","MANIFEST.json"))
+                for(String name:List.of("LICENSE","NOTICE","MODIFICATIONS.txt","MANIFEST.json"))
                     try(var in=runtime.open("runtime/"+name)){
                         docs.add(new Document("VicoFun Runtime · "+name,new String(in.readAllBytes(),UTF_8)));
                     }
+                runtimeNotices(runtime,docs);
             }catch(android.content.pm.PackageManager.NameNotFoundException removed){/* independently uninstalled */}
         }
         String[] bundled=assets.list("licenses");

@@ -6,17 +6,22 @@
 
 使用 Python 3.11+、JDK 17+、Android SDK 36、build-tools 36.0.0 和 NDK 27.2.12479018。设置 JAVA_HOME、ANDROID_HOME。离线输入为 Termux aarch64 的 codex 0.180.0 归档和 openssl 1:4.1.1 归档，分别命名为 `codex.deb` 和 `openssl.deb`。只解出脚本固定的普通文件，校验两份归档、四个原生文件及授权文本的 SHA-256，不运行包内安装脚本。未将可执行代码放入应用可写目录。
 
-当前打包入口只接受独立 QA 包名、专用测试签名及版本号至少为 10 的源码产物。历史 v9 曾直接试改主程序同级资源名，仅作为设备行为对照，不再生成。固定 [Codex 0.180.0](https://github.com/openai/codex/tree/rust-v0.180.0) 和 Termux 补丁后，`android-apk-helper.patch` 仅对 Android 将安装目录内的同级 helper 名设为 `libcodexmodehost0.so`。原厂 stdio 和资源定位顺序不变。
+从组件 10 开始，打包入口要求源码产物、独立复核的构建清单及声明包摘要。独立 QA 包使用专用测试签名，个人预览模式只生成未签名的指定包名。宿主拒绝 9 及更早组件。历史 v9 曾直接试改主程序同级资源名，仅作为设备行为对照，不再生成。固定 [Codex 0.180.0](https://github.com/openai/codex/tree/rust-v0.180.0) 和 Termux 补丁后，`android-apk-helper.patch` 仅对 Android 将安装目录内的同级 helper 名设为 `libcodexmodehost0.so`。原厂 stdio 和资源定位顺序不变。
 
 `source_cli.py` 是离线重建配方。它要求已有原生 Linux x86_64 构建机、Python 3.12+、固定 Rust 1.99.1 与 Android ARM64 标准库、NDK r27c、审阅过的 archives 和 cargo 缓存。以上只用于构建。Android 端使用 Bionic。先验证目标依赖图、编译和链接输出、许可材料以及同版本 helper 的互通性，再由独立审核人锁定 provenance.json 的 SHA-256。缺少这些输入时应停止，不用旧二进制冒充重建结果。
 
 ```sh
-python3 -B tools/cli_runtime/source_cli.py "$out" --cache "$cache"
+python3 -B tools/cli_runtime/source_cli.py "$out" --cache "$cache" --audit "$audit" --jobs 8
 ```
 
 ```powershell
-python -B tools/cli_runtime/pack.py --input $inputs --source $sourceOut --reviewed-provenance-sha256 $reviewedSha --out "$output/runtime-test.apk" --version 10 --host dev.vklab.lab.cliproof --debug-keystore $testKeystore
+$packageArgs = @('--input',$inputs,'--source',$sourceOut,'--reviewed-provenance-sha256',$reviewedSha,
+    '--notices',$noticesZip,'--reviewed-notices-sha256',$noticesSha,'--version','10')
+python -B tools/cli_runtime/pack.py @packageArgs --out "$output/runtime-test.apk" --host dev.vklab.lab.cliproof --debug-keystore $testKeystore
+python -B tools/cli_runtime/pack.py @packageArgs --out "$output/runtime-unsigned.apk" --host dev.vklab.lab --personal-preview
 ```
+
+输出与审计目录是同一父目录下的新路径。设置 CODEX_RUST_HOME、ANDROID_NDK_HOME，固定原生工具链绝对路径和工作目录。构建只读入校验过的上游归档，Cargo 使用本轮缓存且以 frozen 模式编译。缓存缺失时先在隔离目录对固定锁文件运行 cargo tree 和 cargo metadata，核对锁及归档后再离线编译。目标依赖树不等于最终链接结果。复核 metadata.json、cargo.jsonl、link.map 和 why.tsv，再核对实际目标段、标准库及工具链。完整链接材料保留在私有审计区，不能写入 APK。更改构建路径可能改变原生字符串和二进制摘要。
 
 管道编解码的离线回归可以使用 JDK 单独执行。`WireCheck.java` 不打进 APK。测试涵盖超过 1 MiB 的源文件快照、目录和文件名、越界、重复、损坏输入及预算限制。它不验证实际 Binder 或 Android 进程行为。
 
@@ -41,7 +46,7 @@ if ($LASTEXITCODE) { throw 'wire' }
 
 组件包内 `assets/runtime/MANIFEST.json` 记录 ABI 文件摘要、构建来源与工具能力。基础 Shell 使用 `/system/bin/sh`，依赖系统现有命令，QA 组件附带 Code Mode 辅助程序，Git 和 rg 尚未随组件提供。扩展时按 ABI、版本、摘要和依赖闭包去重，校验 SONAME、许可证和系统可执行路径。新的 CLI 可复用签名入口、生命周期与工作区接口，使用各自的原厂协议。不同供应商不能借此共享凭据。终端界面、PTY 和扩展运行时不在本目录内。
 
-APK 含来自社区归档的 LICENSE、NOTICE 和 Apache-2.0 正文。配方固定在 [Termux 提交](https://github.com/termux/termux-packages/tree/a388fb4a9aa7c97e8cdef802f4ef769503266aa8/packages/codex)。这些材料只用于审查，正式分发前仍须复核二进制来源、静态依赖以及对应的授权和声明要求。
+APK 在 `assets/runtime/` 保留原版 LICENSE、NOTICE、修改说明、Apache-2.0 正文及 `runtime-notices.zip`。后者包含声明索引、组件和工具链条款及所需对应源码。可在宿主许可页搜索文本，或打开 APK 提取这个 ZIP 再按 README.txt 找到相应源文件。配方固定在 [Termux 提交](https://github.com/termux/termux-packages/tree/a388fb4a9aa7c97e8cdef802f4ef769503266aa8/packages/codex)。这些材料只用于审查，正式分发前仍须复核二进制来源、静态依赖以及对应的授权和声明要求。
 
 
 ## 个人版构建与真机回归
@@ -52,7 +57,7 @@ APK 含来自社区归档的 LICENSE、NOTICE 和 Apache-2.0 正文。配方固�
 $flags = @('-PphoneArm64','-PlocalCodex','-Plocal4b','-PcliProduct')
 .\gradlew.bat @flags -PcliProof :app:assembleDebug :app:assembleDebugAndroidTest
 $probe = @('tools/cli_runtime/device.py','--serial',$serial,'--runtime',"$output/runtime-test.apk",'--log',"$output/device")
-python -B @probe install absent pair sizes
+python -B @probe install absent pair notices sizes
 python -B @probe astra-mode-surface astra-mode-wait astra-mode-child-read astra-mode-mcp astra-mode-resume
 python -B @probe astra-native astra-mode-multi astra-mode-no-proof astra-mode-edit siwc-native siwc-review
 python -B @probe astra-mode-image astra-mode-write astra-mode-break recover

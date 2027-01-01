@@ -104,8 +104,8 @@ public final class RuntimeUpdateTest {
         try{
             ok(m.transfers==2&&received.length()==runtime.length());
             var info=RuntimeUpdate.verify(received,offer,PKG,73,VERSION,signer,0,3,ARM,36);
-            ok(info.code()==9&&info.version().equals("0.180.0.9")&&info.packageName().equals(PKG+".runtime"));
-            blocked(()->RuntimeUpdate.verify(received,offer,PKG,73,VERSION,signer,9,3,ARM,36));
+            ok(info.code()==10&&info.version().equals("0.180.0.10")&&info.packageName().equals(PKG+".runtime"));
+            blocked(()->RuntimeUpdate.verify(received,offer,PKG,73,VERSION,signer,11,3,ARM,36));
             blocked(()->RuntimeUpdate.verify(received,offer,PKG,73,VERSION,signer,10,3,ARM,36));
             blocked(()->RuntimeUpdate.verify(received,offer,PKG,73,VERSION,signer,0,4,ARM,36));
             blocked(()->RuntimeUpdate.verify(received,offer,PKG,73,VERSION,"a".repeat(64),0,3,ARM,36));

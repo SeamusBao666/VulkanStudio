@@ -35,6 +35,14 @@ final class CliDeviceChecks {
         var ctx=test.getTargetContext();
         check("dev.vklab.lab.cliproof".equals(ctx.getPackageName())&&!new ChatGptAuth(ctx).signedIn()&&
              ApiVendor.selected==null&&Arrays.stream(ApiVendor.values()).noneMatch(v->v.ready()||ApiKeyStorage.saved(ctx,v)),"signed out QA only");
+        if(mode.equals("cli-proof-notices")){
+            check(RuntimePeer.available(ctx),"no verified runtime");
+            var docs=CodexNotices.read(ctx).stream().filter(d->d.title().startsWith("VicoFun Runtime · ")).toList();
+            for(var item:List.of("README.txt","NOTICE","MODIFICATIONS.txt","rust/index.tsv","rust/sources.json"))
+                check(docs.stream().anyMatch(d->d.title().endsWith(" · "+item)&&!d.text().isBlank()),"missing "+item);
+            check(docs.stream().noneMatch(d->d.title().contains("rust/sources/")),"binary source archives");
+            status.putInt("runtimeNotices",docs.size());return;
+        }
         if(mode.equals("cli-proof-wire")){
             try{CliCloudChecks.receive(test,false);status.putBoolean("handoff",ApiVendor.DEEPSEEK.ready());}
             finally{ApiVendor.DEEPSEEK.configure(null);}

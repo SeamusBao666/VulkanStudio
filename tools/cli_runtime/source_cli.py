@@ -1,5 +1,6 @@
 """Offline Codex CLI-only build and independent QA input verification. No APK signing or downloads."""
 import argparse
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -213,7 +214,13 @@ def cross_build(args):
     for parent in output.parents:
         require(not any((parent / ".cargo" / n).exists() for n in ("config", "config.toml")),
                 "Inherited Cargo configuration")
-    with tempfile.TemporaryDirectory(dir=output.parent, prefix=".cli-") as temp:
+    temporary = tempfile.TemporaryDirectory(dir=output.parent, prefix=".cli-") if not args.audit else None
+    if args.audit:
+        audit = args.audit.resolve()
+        require(audit.parent == output.parent and not audit.exists(), "Use a fresh audit directory beside output")
+        audit.mkdir(mode=0o700)
+    jobs = str(max(1,min(16,args.jobs)))
+    with (temporary or contextlib.nullcontext(audit)) as temp:
         tmp = Path(temp)
         out, work = tmp / "result", tmp / "work"
         out.mkdir()
@@ -263,7 +270,14 @@ def cross_build(args):
         (out / "dependencies.txt").write_text("\n".join(deps) + "\n")
         protoc, = (home / "registry/src").glob("*/protoc-bin-vendored-linux-x86_64-3.2.0/bin/protoc")
         pin(protoc, "caaf8517e57c57d34a7d6f0544172d9051abf58556aa35c70d3fb0d824b8cfbb")
-        subprocess.run([cargo, "build", *args, "--bin", "codex", "--release", "-j", "2"], cwd=root, check=True)
+        with (tmp / "metadata.json").open("wb") as stream:
+            subprocess.run([cargo, "metadata", "--frozen", "--format-version=1", "--filter-platform", TARGET],
+                           cwd=root, check=True, stdout=stream)
+        with (tmp / "cargo.jsonl").open("wb") as stream:
+            subprocess.run([cargo, "rustc", *args, "--bin", "codex", "--release", "-j", jobs,
+                            "--message-format=json-render-diagnostics", "--",
+                            "-C", f"link-arg=-Wl,-Map={tmp}/link.map,--why-extract={tmp}/why.tsv,--no-demangle"],
+                           cwd=root, check=True, stdout=stream)
         pin(root / "Cargo.lock", SOURCES["Cargo.lock"])
         pin(root / "install-context/src/lib.rs", SOURCES["lib.rs"])
         shutil.copyfile(work / "target" / TARGET / "release/codex", out / "codex")
@@ -278,6 +292,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--cache", type=Path, required=True, help="Existing archives/ and cargo/ download stores")
+    parser.add_argument("--audit", type=Path, help="Preserve private build and link evidence in a new sibling directory")
+    parser.add_argument("--jobs", type=int, default=2)
     options = parser.parse_args()
     try:
         cross_build(options)

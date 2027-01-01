@@ -1,4 +1,4 @@
-"""Package only the privately reviewed source-built ARM64 QA runtime. No network or release signing."""
+"""Package a source-built ARM64 runtime for QA or unsigned private preview. Never access release keys."""
 import argparse
 import hashlib
 import json
@@ -92,9 +92,22 @@ def stage_native(options, temp, readelf):
 
 
 def build(options, temp):
-    check(options.host == "dev.vklab.lab.cliproof" and options.package == options.host + ".runtime"
-          and options.debug_keystore and options.debug_keystore.name == "debug.keystore"
-          and options.version >= 10, "Private QA only")
+    qa = options.host == "dev.vklab.lab.cliproof" and options.debug_keystore and not options.personal_preview
+    preview = options.host == DEFAULT and options.personal_preview and not options.debug_keystore
+    check((qa or preview) and options.package == options.host + ".runtime" and options.version >= 10,
+          "Expected dedicated QA or unsigned personal preview")
+    check(re.fullmatch("[a-f0-9]{64}", options.reviewed_notices_sha256), "Pin the reviewed notices archive")
+    source_cli.pin(options.notices, options.reviewed_notices_sha256)
+    with zipfile.ZipFile(options.notices) as notices:
+        members = notices.infolist()
+        names = {m.filename for m in members}
+        check(len(members) == len(names) <= 2048 and
+              sum(m.file_size for m in members) <= 16 * 1024 * 1024 and
+              all(m.file_size <= 2 * 1024 * 1024 and len(m.filename) <= 512 and
+                  not m.filename.startswith("/") and ".." not in Path(m.filename).parts for m in members),
+              "Unexpected notices layout")
+        check({"README.txt", "NOTICE", "SHA256SUMS", "CHANGES.txt", "rust/sources.json", "rust/index.tsv"} <= names
+              and notices.testzip() is None, "Missing or corrupt notices")
     source_cli.pin(options.source / "provenance.json", options.reviewed_provenance_sha256)
     protocol = int(re.search(r"static final int VERSION=(\d+);", PEER.read_text(encoding="utf8")).group(1))
     sdk = Path(os.environ["ANDROID_HOME"])
@@ -144,11 +157,13 @@ def build(options, temp):
                                 compressed=apk.getinfo(dest).compress_size)
         for name in ("LICENSE", "NOTICE"):
             apk.write(temp / name, "assets/runtime/" + name)
-        apk.writestr("assets/runtime/MODIFICATIONS.txt", "VicoFun private QA. Codex CLI 0.180.0 built with Android source patches for resolver, daemon, MXC, TLS and updates. Code Mode helper and OpenSSL from pinned original archives. Not cleared for redistribution.")
+        apk.write(options.notices, "assets/runtime/runtime-notices.zip", compress_type=zipfile.ZIP_STORED)
+        apk.writestr("assets/runtime/MODIFICATIONS.txt", "VicoFun private preview. Codex CLI 0.180.0 built with Android source patches for resolver, daemon, MXC, TLS and updates. Code Mode helper and OpenSSL from pinned original archives. For license texts and corresponding source see runtime-notices.zip.")
         apk.write(ROOT / "LICENSE", "assets/runtime/Apache-2.0.txt")
         record = dict(package=options.package, host=options.host, version=options.version, protocol=protocol,
                       codex="0.180.0", termuxRecipe=REV, openssl="1:4.1.1 (Apache-2.0)",
-                      note="Private QA. Third-party notices and helper RUNPATH still require release review.",
+                      note="Private preview. This build is not a public release.",
+                      noticesSha256=options.reviewed_notices_sha256,
                       sourceProvenance=provenance, provenanceSha256=options.reviewed_provenance_sha256,
                       shell="/system/bin/sh", tools={"git": False, "rg": False, "codeModeHost": True},
                       archives={k: v[0] for k, v in ARCHIVES.items()}, native=native)
@@ -164,6 +179,8 @@ def build(options, temp):
         run(*signer, "verify", "--print-certs", artifact)
     run(bt / ("zipalign" + EXT), "-c", "-P", "16", "4", artifact)
     with zipfile.ZipFile(artifact) as apk:
+        check(hashlib.sha256(apk.read("assets/runtime/runtime-notices.zip")).hexdigest() ==
+              options.reviewed_notices_sha256, "Notices changed while packaging")
         for item, meta in native.items():
             with apk.open(item) as stream:
                 check(hashlib.file_digest(stream, "sha256").hexdigest() == meta["sha256"], item)
@@ -186,8 +203,10 @@ def main():
     parser.add_argument("--reviewed-provenance-sha256", required=True, help="Independent SHA-256 pin for provenance.json")
     parser.add_argument("--version", type=int, default=10)
     parser.add_argument("--debug-keystore", type=Path, help="For separate test package names only")
+    parser.add_argument("--personal-preview", action="store_true", help="Only produce unsigned dev.vklab.lab.runtime")
+    parser.add_argument("--notices", type=Path, required=True)
+    parser.add_argument("--reviewed-notices-sha256", required=True)
     opt = parser.parse_args()
-    check(opt.host=="dev.vklab.lab.cliproof" and opt.debug_keystore and opt.version>=10, "Private QA only")
     opt.package = opt.package or opt.host + ".runtime"
     check(re.fullmatch(r"dev\.vklab\.lab(?:\.[a-z][a-z0-9_]*)*", opt.host), "Unexpected editor package")
     check(opt.package == opt.host + ".runtime" and 0 < opt.version <= 2_100_000_000, "Unexpected package or version")

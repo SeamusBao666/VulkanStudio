@@ -30,7 +30,7 @@ final class RuntimeUpdate {
                 var buf=ByteBuffer.wrap(xml);
                 require(pkg.equals(ApkUtils.getPackageNameFromBinaryAndroidManifest(buf.duplicate())));
                 long code=ApkUtils.getLongVersionCodeFromBinaryAndroidManifest(buf.duplicate());
-                if(code<9||code<=installedCode||code>2_100_000_000L)throw new IOException("Runtime version");
+                if(code<10||code<=installedCode||code>2_100_000_000L)throw new IOException("Runtime version");
                 require(ApkUtils.getMinSdkVersionFromBinaryAndroidManifest(buf.duplicate())<=sdk
                     &&ApkUtils.getTargetSdkVersionFromBinaryAndroidManifest(buf.duplicate())>=36
                     &&!ApkUtils.getDebuggableFromBinaryAndroidManifest(buf.duplicate()));
