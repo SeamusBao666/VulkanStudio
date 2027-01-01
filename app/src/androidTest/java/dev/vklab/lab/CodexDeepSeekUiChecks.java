@@ -132,11 +132,17 @@ final class CodexDeepSeekUiChecks {
         ui.ui.click("modelPicker");
         var menu=(AlertDialog)field(panel,"popup");
         var rows=menu.getListView();
-        check(rows!=null&&rows.getCount()==3&&!ApiChecks.visible(menu.getButton(AlertDialog.BUTTON_NEUTRAL))
+        check(rows!=null&&rows.getCount()==4&&a.getString(R.string.ui_custom_needs_key).equals(rows.getItemAtPosition(3))&&!ApiChecks.visible(menu.getButton(AlertDialog.BUTTON_NEUTRAL))
             &&(a.getString(R.string.ui_auto_prefix)+"glm-4.7-flash").equals(rows.getItemAtPosition(0))
             &&"glm-4.7-flash".equals(rows.getItemAtPosition(1))&&"glm-4.6v-flash".equals(rows.getItemAtPosition(2)),
             "expected only default and two signed-out GLM presets");
-        ui.choose("glm-4.6v-flash");
+        ui.choose(a.getString(R.string.ui_custom_needs_key));
+        var account=(AlertDialog)field(panel,"popup");
+        check(account!=menu&&account.isShowing()&&ApiChecks.keyField(account.getWindow().getDecorView())!=null&&
+            a.getString(R.string.api_login).contentEquals(account.getButton(AlertDialog.BUTTON_POSITIVE).getText())&&
+            !glm.ready()&&!glm.attempted(),"empty GLM custom entry requires account");
+        test.runOnMainSync(account::dismiss);test.waitForIdleSync();
+        ui.ui.click("modelPicker");ui.choose("glm-4.6v-flash");
         var input=(EditText)field(panel,"input");
         test.runOnMainSync(()->input.setText("Offline GLM draft"));
         test.waitForIdleSync();

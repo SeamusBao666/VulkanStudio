@@ -30,6 +30,11 @@ final class TaskRequest {
     boolean nativeImport(){
         return matches("导入|集成|引入|接入|添加.{0,32}(库|SDK)|使用.{0,32}(库|SDK|[.]so)|\\b(import|integrate|link|add)\\b");
     }
+    // Explicit, standalone test instruction only. Never infer execution from an edit,
+    // ordinary follow-up, a file name, a question, a negation or a quoted example.
+    boolean testDraft(){
+        return instruction("(?:继续|重新|再)?测试(?:一下)?(?:当前工程|本工程|当前程序)?");
+    }
     boolean build(String op){
         if(!op.equals("run")&&!op.equals("play")&&!op.equals("build"))return false;
         if(op.equals("build")&&matches("编译|构建|\\b(?:compile|build)\\b"))return true;

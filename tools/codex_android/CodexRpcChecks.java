@@ -307,6 +307,19 @@ final class CodexRpcChecks implements Host,Actions {
             }
             return;
         }
+        var verifier=new CodexRpcChecks(Test.SUCCESS);
+        for(var op:List.of("delete_saved","git_commit","git_restore","remove","output_image","undo","browser_open","cli"))
+            for(var name:List.of("terminal","git","editor","runtime","workspace","external"))
+                verifier.check(!CodexStdio.ordinaryQuery(name,obj("op",op)));
+        for(var arg:List.of("ls;rm","ls -a","ls /"," ls","LS","cat main.cpp","run","git status","ls\\n"))
+            verifier.check(!CodexStdio.ordinaryQuery("terminal",obj("op","terminal_command","text",arg)));
+        verifier.check(CodexStdio.ordinaryQuery("terminal",obj("op","terminal_command","text","ls")));
+        verifier.check(!CodexStdio.ordinaryQuery("terminal",obj("op","terminal_command","text","ls","path","/")));
+        verifier.check(!CodexStdio.ordinaryQuery("runtime",obj("op","execution_status","runId",1)));
+        for(var word:List.of("测试","继续测试","请测试一下当前程序"))verifier.check(new TaskRequest(word).testDraft());
+        for(var word:List.of("不要运行","不测试","测试之前不要运行","继续测试？","说明如何测试","放大点","只读","test.cpp","继续测试，不要运行"))
+            verifier.check(!new TaskRequest(word).testDraft());
+        System.out.println("PASS read-only query shape and explicit test intent negatives");
         for(boolean replay:new boolean[]{false,true})new CodexRpcChecks(Test.SUCCESS).approvals(replay);
         System.out.println("PASS native approval identity, scoped config, typed replies, rejection and replay");
         for(var test:Test.values())new CodexRpcChecks(test).run();

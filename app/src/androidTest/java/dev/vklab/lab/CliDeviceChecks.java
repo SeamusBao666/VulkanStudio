@@ -91,6 +91,12 @@ final class CliDeviceChecks {
                 };
                 CliCancelChecks.catalog(test,a,status,id);return;
             }
+            if(mode.equals("cli-proof-liveapproval")){
+                ApprovalCloudChecks.run(test,a,status);return;
+            }
+            if(mode.startsWith("cli-proof-adk-")){
+                AdkApprovalChecks.run(test,a,status,mode.substring("cli-proof-adk-".length()));return;
+            }
             if(mode.equals("cli-proof-model-switch")){
                 CodexDeepSeekUiChecks.run(test,a);
                 status.putBoolean("modelSwitch",true);
@@ -112,7 +118,7 @@ final class CliDeviceChecks {
         trial=mode.startsWith("trial-");
         flash=Set.of("flash","liveflash").contains(mode);
         if(flash)check(BuildConfig.CLI_CODE_MODE_PROOF&&RuntimePeer.supportsFlash(a),"Flash requires QA and the v12 catalog");
-        vendor=flash||Set.of("deepseek","deepseek-delay","live","write","trial-deepseek","partial","projects","visit","samples").contains(mode)?ApiVendor.DEEPSEEK:ApiVendor.OPENAI;
+        vendor=mode.startsWith("dispatch-")&&!mode.endsWith("-openai")||flash||Set.of("deepseek","deepseek-delay","live","write","trial-deepseek","partial","projects","visit","samples").contains(mode)?ApiVendor.DEEPSEEK:ApiVendor.OPENAI;
         menus=new CodexUiChecks(t,editor,vendor,flash);panel=menus.panel;
         model=trial?(vendor==ApiVendor.DEEPSEEK?"deepseek-qa-preview":"gpt-qa-codex"):menus.model;
     }
@@ -312,7 +318,23 @@ final class CliDeviceChecks {
         status.putString("catalog",String.valueOf(names.stream().filter(v->v.contains("read")||v.contains("spawn")||v.contains("wait")||v.contains("exec_command")||v.contains("shell_command")||v.contains("apply_patch")).limit(8).toList()));
         if(n==1&&(mode.equals("steer")||mode.equals("cancel")||mode.equals("screen")||mode.startsWith("pause"))){blocked.countDown();release.await(20,TimeUnit.SECONDS);}
         JSONObject item;
-        if(projects()){
+        if(mode.startsWith("dispatch-")){
+            String op=mode.substring(9).replace("-openai","");
+            if(n==1)item=switch(op){
+                case "runtime" -> requestTool(n,"runtime",obj("op","execution_status"));
+                case "editor" -> requestTool(n,"editor",obj("op","help"));
+                case "terminal" -> requestTool(n,"terminal",obj("op","terminal_command","text","ls"));
+                case "git" -> requestTool(n,"git",obj("op","git_status"));
+                case "edit" -> requestTool(n,"edit",obj("path","main.cpp","old","// VF_SOURCE_4801\nint main(){return 0;}\n",
+                    "text",program("VF-79"),"then","run","capture",0));
+                default -> throw new IOException();
+            };else{
+                check(n==2&&input.contains("qa_step_1")&&input.contains("function_call_output"),"no receipt");
+                if(op.equals("edit"))check(input.contains("VF-79")&&ui(()->a.current().source().equals(program("VF-79"))),"result");
+                item=obj("type","message","role","assistant","status","completed","id","msg_"+n,"phase","final_answer",
+                    "content",new JSONArray().put(obj("type","output_text","text",marker,"annotations",new JSONArray())));
+            }
+        }else if(projects()){
             try{item=projectTool(n,body);}
             catch(AssertionError e){status.putString("projectFailure",e.getMessage());throw new IOException("fixture");}
             if(item==null)item=obj("type","message","role","assistant","status","completed","id","msg_"+n,"phase","final_answer",
@@ -459,7 +481,7 @@ final class CliDeviceChecks {
                 store.enabled(mode.equals("resume"));
                 history.set(panel,store);
                 var controls=CodexPanel.class.getDeclaredMethod("controls");controls.setAccessible(true);controls.invoke(panel);
-                input.setText(projects()?"在全部本地工程中读取、修改、编译运行 "+startProject.name+" 和 "+other.name+
+                input.setText(mode.startsWith("dispatch-")?"继续测试":projects()?"在全部本地工程中读取、修改、编译运行 "+startProject.name+" 和 "+other.name+
                     (mode.equals("samples")?"，打开纹理立方体示例副本":"")+"，仅保存新建的 "+other.name+"，切回原工程核验。":flash?"空白 C++ 测试，只授权当前 main.cpp。请仅使用一次 Code Mode exec，依次用 tools.mcp__vf__read 读取 main.cpp，确认含 VF_SOURCE_4801 后用 tools.mcp__vf__edit 唯一替换整个文件，改为以下两行。只可读写此文件，不调用网络、Shell 或子 Agent，不运行程序，我会用编辑器验证。若失败请直接说明，不重试。最后仅用一句话答复。\n#include <stdio.h>\nint main(){puts(\"VF-63\");return 0;}\n":
                     live?"独立空白 C++ 练习，已授权仅编辑 main.cpp。请执行一个工具调用：用原生 exec_command 在当前工程把 main.cpp 写成下面两行，随即用 cat main.cpp 核验写入。可用 /system/bin/sh 和 printf。只限本工程，不访问网络，不委派，不修改其他文件，禁止重复。无需构建，我会用编辑器验证。\n"+
                     "#include <stdio.h>\nint main(){puts(\"VF-63\");return 0;}\n完成后仅用一句话说明是否写入。":
@@ -549,6 +571,13 @@ final class CliDeviceChecks {
                 for(int wait=0;wait<(live?920:300)&&ui(()->a.operator.active());wait++){
                     if(grant!=null&&ui(()->field(grant,"confirmation")!=null)){
                         status.putBoolean("needsUser",true);
+                        if(mode.startsWith("dispatch-"))ui(()->{
+                            var dialog=(android.app.AlertDialog)field(grant,"confirmation");
+                            String msg=String.valueOf(((android.widget.TextView)dialog.findViewById(android.R.id.message)).getText());
+                            status.putString("popupSource",msg.startsWith("Codex · VicoFun MCP")?"vf-elicitation":
+                                msg.startsWith("核对后写入工程文件")?"host-edit":msg.startsWith("Codex · Shell")?"shell":"other");
+                            return null;
+                        });
                         ui(()->{a.operator.interrupt("人在环审批未代答");return null;});
                         break;
                     }
@@ -572,6 +601,21 @@ final class CliDeviceChecks {
                     var rpc=field(driver,"channel");
                     if(rpc!=null)for(String key:List.of("lastEvent","mainEvent","lastRequest","rpcStatus"))
                         status.putString(key,String.valueOf(field(rpc,key)));
+                }
+                if(mode.startsWith("dispatch-")){
+                    status.putString("policy",a.approvalMode().name());
+                    status.putString("trace",String.valueOf(field(session,"trace")));
+                    status.putString("formShape",String.valueOf(field(field(driver,"channel"),"formShape")));
+                    boolean popup=status.getBoolean("needsUser");
+                    check(a.approvalMode()==Approval.AUTO,"approval mode");
+                    if(popup){
+                        check(BuildConfig.VERSION_CODE==78,"unexpected review");
+                        status.putString("stage","reproduced");
+                    }else{
+                        check(posts==2&&task.totals().tools()==1&&feed.contains(marker),"unverified operation");
+                        status.putString("stage","verified");
+                    }
+                    return;
                 }
                 if(mode.equals("deepseek-delay")){
                     var t=task.totals();

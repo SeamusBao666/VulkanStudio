@@ -2,13 +2,15 @@ param(
     [Parameter(Mandatory)][string]$Serial,
     [Parameter(Mandatory)][string]$Receipt,
     [string]$ProtectedInput,
+    [switch]$ApprovalChecks,
     [switch]$Flash
 )
 # PowerShell 7 on the Windows account holding the one-time DPAPI file.
 # Pipe only an encrypted challenge response to the verified QA instrumentation.
 $ErrorActionPreference='Stop'
 $live=$PSBoundParameters.ContainsKey('ProtectedInput')
-$mode=if($live -and $Flash){'liveflash'}elseif($live){'live'}else{'wire'}
+if($ApprovalChecks -and (!$live -or $Flash)){throw 'One live QA mode required'}
+$mode=if($ApprovalChecks){'liveapproval'}elseif($live -and $Flash){'liveflash'}elseif($live){'live'}else{'wire'}
 $state=Get-Content -LiteralPath $Receipt -Raw|ConvertFrom-Json
 $bridge=Join-Path $env:ANDROID_HOME 'platform-tools\adb.exe'
 function Invoke-QABridge {
@@ -35,12 +37,12 @@ $start.RedirectStandardOutput=$true
 $start.RedirectStandardError=$true
 $start.Arguments="-s $Serial shell am instrument -w -r -e exercise cli-proof-$mode $hostId.test/dev.vklab.lab.StudioAiChecks"
 $proc=[Diagnostics.Process]::Start($start)
-$deadline=[DateTime]::UtcNow.AddSeconds(160)
+$deadline=[DateTime]::UtcNow.AddSeconds(235)
 $sent=$false
 $complete=$false
 try {
     while([DateTime]::UtcNow -lt $deadline){
-        $line=$proc.StandardOutput.ReadLineAsync().WaitAsync([TimeSpan]::FromSeconds(125)).GetAwaiter().GetResult()
+        $line=$proc.StandardOutput.ReadLineAsync().WaitAsync([TimeSpan]::FromSeconds(212)).GetAwaiter().GetResult()
         if($null -eq $line){break}
         if($line -match '^INSTRUMENTATION_STATUS: challenge=(vfproof[a-f0-9]{32})\.([a-zA-Z0-9+/=]{300,450})$'){
             if($sent){throw 'Duplicate challenge'}
@@ -76,9 +78,11 @@ try {
                 $client.Dispose()
                 if($port -match '^[1-9][0-9]{3,4}$'){$null=Invoke-QABridge forward --remove "tcp:$port"}
             }
+        }elseif($ApprovalChecks -and $line -match '^INSTRUMENTATION_RESULT: (gets|listed|(?:flash|next|pro)(?:Http|Code|Call|Exec|Direct|Resume|Target|Compiled|Final|Tools|Prompts|Posts|Routes|Request|Awake))=([A-Za-z0-9_./-]{0,136})$'){
+            $Matches[1]+'='+$Matches[2]
         }elseif($line -match '^INSTRUMENTATION_RESULT: (handoff|stage|worker|posts|tools|providerPosts|code|http|edited|echoLiteral|undone|redone|canUndo|console|signedOut|needsUser|rpcStatus|mcp|failure|verifiedRun|finalText|providerStatus|codeMode|twoMcp)=([A-Za-z0-9_./-]{1,64})$'){
             $Matches[1]+'='+$Matches[2]
-        }elseif($line -match '^INSTRUMENTATION_RESULT: location=.*?Cli(Cloud|Device)Checks\.java:(\d+)'){
+        }elseif($line -match '^INSTRUMENTATION_RESULT: location=.*?(CliCloud|CliDevice|ApprovalCloud)Checks\.java:(\d+)'){
             'line='+$Matches[1]+$Matches[2]
         }elseif($line -match '^INSTRUMENTATION_CODE: -1$'){$complete=$true}
     }

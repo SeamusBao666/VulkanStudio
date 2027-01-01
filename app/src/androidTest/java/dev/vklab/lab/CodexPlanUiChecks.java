@@ -34,6 +34,9 @@ final class CodexPlanUiChecks {
         "cpp",Map.of(Project.ENTRY,SOURCE));
     private record Reply(String mime,String body,boolean hold){}
     private final Queue<Reply> replies=new ConcurrentLinkedQueue<>();
+    void adkReplies(String... bodies){
+        for(String body:bodies)replies.add(new Reply("text/event-stream",body,true));
+    }
     final List<ProviderContract.Mock> posts=new CopyOnWriteArrayList<>();
     final AtomicInteger catalogs=new AtomicInteger(),unexpected=new AtomicInteger();
     private volatile boolean textOnly;
@@ -104,7 +107,8 @@ final class CodexPlanUiChecks {
             }
             history.enabled("astra-mode-resume".equals(mode)||"astra-mode-child-read".equals(mode)||"astra-background".equals(mode));
             if(report!=null){
-                fixture.cliExercise(report,mode);
+                if("adk-siwc".equals(mode))AdkApprovalChecks.plan(test,a,report,fixture);
+                else fixture.cliExercise(report,mode);
                 report.putInt("catalogs",fixture.catalogs.get());
                 check(fixture.catalogs.get()==1,"additional catalog GET during a single SIWC login");
             }
@@ -201,7 +205,7 @@ final class CodexPlanUiChecks {
         String selected=mcp?"gpt-5.5":MODEL;
         boolean childCase=readNonce!=null||mode.equals("astra-mode-child");
         boolean probe=mode.startsWith("astra-mode-")||mode.equals("astra-native");
-        boolean trial=mode.equals("astra-mode-edit-run"),boundary=mode.equals("astra-mode-edit-boundary");
+        boolean trial=mode.equals("astra-mode-edit-run")||mode.equals("astra-mode-edit-test"),boundary=mode.equals("astra-mode-edit-boundary");
         boolean separate=mode.equals("astra-mode-workspace-run");
         boolean modify=mode.equals("astra-mode-edit")||trial||boundary||separate;
         boolean interrupt=mode.equals("astra-mode-break");
@@ -234,7 +238,7 @@ final class CodexPlanUiChecks {
                     "text(await tools.mcp__vf__edit({path:'main.cpp',old:'int main(){return 31415;}',"+
                     "text:'#include <stdio.h>\\nint main(){puts(\"VF_RUN_7\");return 0;}'}));"+
                     "text(await tools.mcp__vf__run({capture:0}));";
-                case "astra-mode-edit-run","astra-mode-edit-boundary" ->
+                case "astra-mode-edit-run","astra-mode-edit-boundary","astra-mode-edit-test" ->
                     "text(await tools.mcp__vf__edit({path:'main.cpp',old:'int main(){return 31415;}',"+
                     "text:'#include <stdio.h>\\nint main(){puts(\"VF_RUN_7\");return 0;}',then:'run',capture:0}));";
                 case "astra-mode-edit" -> "text(await tools.mcp__vf__edit({path:'main.cpp',old:'return 31415;',text:'return 7;'}));";
@@ -266,7 +270,7 @@ final class CodexPlanUiChecks {
             replies.clear();
             for(int n=0;n<8;n++)replies.add(new Reply(null,"CHILD_FIXTURE",false));
         }
-        var task=send(manualRun?"$vf-project 编译运行当前工程。":trial||separate?"$vf-project 把 main.cpp 改成打印 VF_RUN_7，编译运行。":probe&&!mode.equals("astra-native")?"$vf-project 测试":"测试",replies.toArray(Reply[]::new));
+        var task=send(manualRun?"$vf-project 编译运行当前工程。":mode.equals("astra-mode-edit-test")?"继续测试":boundary?"只改代码，先不要运行":trial||separate?"$vf-project 把 main.cpp 改成打印 VF_RUN_7，编译运行。":probe&&!mode.equals("astra-native")?"$vf-project 测试":"测试",replies.toArray(Reply[]::new));
         var grant=field(a.operator,"current");
         int prompts=0;
         for(int n=0;n<200&&main(()->a.operator.active());n++){

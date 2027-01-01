@@ -623,8 +623,11 @@ final class StudioOperator {
         private boolean automatic(){
             return host!=null&&!grant.manual()&&sent==revision&&(a.foreground()||modelTask.canTransfer());
         }
-        private boolean requestedBuild(String op){
-            if(!automatic()||!request.build(op)||!a.unchanged(expected)||inheritedSource)return false;
+        private boolean requestedBuild(String op){return requestedBuild(op,false);}
+        private boolean requestedBuild(String op,boolean testingDraft){
+            if(!automatic()||!a.unchanged(expected)||inheritedSource)return false;
+            if(!request.build(op)&&!(testingDraft&&op.equals("run")&&request.testDraft()&&!untrusted()&&
+                    !actions.git.needsReview(a,expected,op)&&!GitActions.incoming(a,expected)))return false;
             // Git restore/switch and earlier external imports require their own trust decision.
             if(GitActions.incoming(a,expected)&&importedSources.isEmpty())return false;
             for(var spec:importedSources)if(!spec.intact(expected))return false;
@@ -1518,7 +1521,7 @@ final class StudioOperator {
                 if(modelTask!=null&&modelTask.driver instanceof CodexDriver&&Set.of("edit","write").contains(op)&&!grant.manual()&&
                     (!automatic()||needsState||!expected.key().equals(modelTask.scope)||source||untrusted()||inheritedSource||
                      actions.git.needsReview(a,expected,"write")||Project.document(path)||
-                     c.has("then")&&!requestedBuild("run")||c.optInt("capture",0)!=0)){
+                     c.has("then")&&!requestedBuild("run",true)||c.optInt("capture",0)!=0)){
                     confirm(c,"核对后写入工程文件 "+path+(c.has("then")?"，并编译试跑":"")+
                         (c.optInt("capture",0)!=0?"，返回画面":"")+(warning==null?"":"\n"+warning));
                     return;

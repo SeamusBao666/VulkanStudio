@@ -44,6 +44,8 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
     private final Set<Request> seen=new HashSet<>();
     private McpServer server;
     private String mcpStage="";
+    // Only bounded local schema names, no data values, shell text or JSON-RPC IDs.
+    private final Set<String> audit=Collections.synchronizedSet(new LinkedHashSet<>());
     private final StringBuffer trace=new StringBuffer();
     private final CliMcpBindings bindings=new CliMcpBindings();
     private volatile String shape="";
@@ -334,6 +336,12 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
         }
         if(key==null){mark("denied");return McpServer.error(seq,-32602,"No matching action").toString();}
         mark("consumed");
+        if(BuildConfig.CLI_CODE_MODE_PROOF){
+            String op=args.optString("op","");
+            if(!StudioActionSchema.names(false).contains(op))op="";
+            if(menu.stream().anyMatch(d->d.name().equals(name)))
+                audit.add(name+(op.isEmpty()?"":"."+op)+(args.has("then")?".then":""));
+        }
         boolean success=false;
         try{
             String origin=meta.getString("itemId");

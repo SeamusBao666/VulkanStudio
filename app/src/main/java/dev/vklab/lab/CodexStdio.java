@@ -37,6 +37,40 @@ final class CodexStdio implements AgentDriver {
     private final Set<String> children=new HashSet<>();
     private record ChildWork(String thread,String turn,String type){}
     private final Map<String,ChildWork> childWork=new HashMap<>();
+    private String formShape="";
+    private final Set<String> reviewedQueries=new HashSet<>();
+    // The upstream form has no item id. A matching, unique in-flight read is required.
+    // This does not execute the call. CliMcpBindings and the editor must both admit it.
+    private boolean pendingQuery(JSONObject meta)throws Exception{
+        if(!runtime.localApproval()||meta==null||!"mcp_tool_call".equals(meta.opt("codex_approval_kind"))||
+                !meta.isNull("codex_requires_user_input")||!meta.isNull("codex_sensitive_action")||
+                !meta.isNull("codex_strict_auto_review"))return false;
+        if(!(meta.opt("tool_name") instanceof String name)||!menu.containsKey(name))return false;
+        var args=meta.optJSONObject("tool_params");
+        if(!ordinaryQuery(name,args))return false;
+        String key=null;
+        for(var entry:nativeItems.entrySet()){
+            var item=entry.getValue();
+            if(!"mcpToolCall".equals(item.opt("type")))continue;
+            if(key!=null||!"vf".equals(item.opt("server"))||!name.equals(item.opt("tool"))||
+                    item.optJSONObject("arguments")==null||!CodexResponses.same(item.getJSONObject("arguments"),args))return false;
+            key=entry.getKey();
+        }
+        return key!=null&&reviewedQueries.add(key);
+    }
+    static boolean ordinaryQuery(String name,JSONObject args){
+        if(args==null||!(args.opt("op") instanceof String op))return false;
+        // No paths, output files, script arguments, shell, Git mutations or arbitrary commands.
+        if("terminal".equals(name)&&"terminal_command".equals(op))
+            return args.length()==2&&"ls".equals(args.opt("text"));
+        return args.length()==1&&switch(name){
+            case "runtime" -> "execution_status".equals(op);
+            case "editor" -> "help".equals(op)||"selection".equals(op);
+            case "git" -> "git_status".equals(op);
+            case "terminal" -> Set.of("terminal_pwd","terminal_ls","terminal_tree").contains(op);
+            default -> false;
+        };
+    }
     private final Map<String,JSONObject> nativeItems=new HashMap<>();
     static final class Changed extends IOException {
         Changed(){super("任务输入或工程已变化，Codex 已停止。请核对草稿后重新发送。");}
@@ -475,13 +509,25 @@ final class CodexStdio implements AgentDriver {
             runtime.mark("request"+kind);
             // No login, arbitrary forms, URL launch, extra scopes or session-wide approval.
             var schema=p.optJSONObject("requestedSchema");
+            if(BuildConfig.CLI_CODE_MODE_PROOF){
+                var meta=p.optJSONObject("_meta");
+                var shape=new StringBuilder();
+                for(String field:List.of("tool_name","tool_params","codex_approval_kind","codex_requires_user_input",
+                    "codex_strict_auto_review","codex_sensitive_action","toolName","toolParams")){
+                    if(meta!=null&&!meta.isNull(field))shape.append(field).append("_").append(meta.opt(field).getClass().getSimpleName()).append(".");
+                }
+                formShape=shape+"active"+nativeItems.values().stream().filter(v->"mcpToolCall".equals(v.opt("type"))).count();
+            }
             var props=schema==null?null:schema.optJSONObject("properties");
             var required=schema==null?null:schema.optJSONArray("required");
             if(active&&thread.equals(p.opt("threadId"))&&turn.equals(p.opt("turnId"))&&"vf".equals(p.opt("serverName"))&&
                 "form".equals(p.opt("mode"))&&schema!=null&&"object".equals(schema.opt("type"))&&
                 props!=null&&props.length()==0&&(schema.isNull("required")||required!=null&&required.length()==0)&&
                 p.opt("message") instanceof String message&&!message.isBlank()&&message.length()<=2500)
-                ok=runtime.approve("Codex · VicoFun MCP\n"+message,null);
+                {
+                    if(pendingQuery(p.optJSONObject("_meta"))){runtime.mark("readQuery");ok=true;}
+                    else ok=runtime.approve("Codex · VicoFun MCP\n"+message,null);
+                }
             send(obj("id",request,"result",obj("action",ok?"accept":"decline","content",ok?obj():JSONObject.NULL)));
             runtime.mark((ok?"accepted":"declined")+kind);
             return;

@@ -1946,10 +1946,12 @@ final class CodexPanel {
         boolean automatic=!autoId.isEmpty()&&(vendor==null||vendor.listed(autoId))&&available.stream().anyMatch(m->m.slug().equals(autoId)&&
             (scope.chat||engine!=null&&compatibility.get(engine,m.slug()).issue()==0));
         int offset=automatic?1:0;
-        int custom=vendor==null||!vendor.ready()?-1:available.size()+offset;
+        // GLM can show its two public presets before login. Keep the manual ID
+        // entry discoverable too, but open account setup before accepting a custom choice.
+        int custom=vendor==null||vendor!=ApiVendor.GLM&&!vendor.ready()?-1:available.size()+offset;
         String[] labels=new String[available.size()+offset+(custom<0?0:1)];
         int[] issues=new int[labels.length];
-        if(custom>=0)labels[custom]=a.getString(R.string.ui_custom_model);
+        if(custom>=0)labels[custom]=a.getString(vendor.ready()?R.string.ui_custom_model:R.string.ui_custom_needs_key);
         if(automatic)labels[0]=vendor==null?a.getString(R.string.ui_auto_select):a.getString(R.string.ui_auto_prefix)+autoId;
         int checked=automaticModel&&selection.slug().equals(autoId)&&automatic?0:-1;
         for(int i=0;i<available.size();i++){
@@ -1988,7 +1990,10 @@ final class CodexPanel {
                 if(!scope.current(d)){d.dismiss();return;}
                 if(issues[index]!=0)return;
                 d.dismiss();
-                if(index==custom)customModel(scope);
+                if(index==custom){
+                    if(vendor.ready())customModel(scope);
+                    else apiSettings();
+                }
                 else if(automatic&&index==0){
                     if(!autoId.equals(defaultModel(engine))||cli&&codexIssue(new Selection(autoId,""),false,false)!=0){
                         a.hint(a.getString(R.string.ui_selection_unavailable_choose_another_model));return;
