@@ -680,6 +680,7 @@ final class StudioOperator {
             usage=modelTask!=null?modelTask.counters:new TaskUsage();
             dialogue.put(obj("user",prompt));
             actions=new StudioActions(a,ui,runner,true);
+            actions.localSources=modelTask!=null&&modelTask.provider instanceof LocalLlama;
             before=capture(a.current().copy());
             host=modelTask!=null?new DriverHost(modelTask):null;
         }
@@ -877,7 +878,8 @@ final class StudioOperator {
             void start(List<AiImage> images){
                 selectedImagesAllowed=!images.isEmpty();
                 if(!reserve(images)){finish(a.getString(R.string.ai_images_too_large),false);return;}
-                var packet=agent.provider instanceof LocalLlama?obj("task",prompt,"project",expected.name):
+                var packet=actions.localSources?obj("task",prompt,"project",expected.name,
+                    "sources",LocalContext.sources(expected,0)):
                     obj("task",prompt,"state",actions.state(),"taskBudget",usage.agentState(),
                     "imageAttached",!images.isEmpty(),"referenceImages",AiImage.metadata(images),"library",true);
                 if(!suggestedPage.isEmpty())try{packet.put("suggestedPage",suggestedPage);}
@@ -1948,6 +1950,11 @@ final class StudioOperator {
         }
         void failed(String op,String why){
             if(!valid())return;
+            if(actions.localSources&&"read".equals(op)){
+                String path=lastCommand==null?"":lastCommand.optString("path");
+                if(!expected.files.containsKey(path)||Project.document(path)||Project.binaryFile(path))
+                    why=LocalLlama.READ_HINT;
+            }
             if(modelTask!=null)assistant.codex.step(clip(why,160));
             deliver(op,obj("status","error","error",clip(why,300)),null);
         }

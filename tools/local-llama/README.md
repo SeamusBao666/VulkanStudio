@@ -10,7 +10,7 @@
 - 流式复制或下载到同目录临时文件，校验后原子安装。需可用空间至少为文件大小加 128 MiB，约 2.88 GB。直接下载只存一份。从本机导入时保留外部原件和私有副本，合计约 5.48 GB。崩溃残留可从设置删除或重试清理。重启检查私有凭据和文件属性，不匹配时须重新核验。
 - [llama.cpp v1.2.0 固定源码](https://github.com/ggml-org/llama.cpp/tree/7b923e60af99239b876f33c192b736623ab573cf) 由构建脚本校验，使用 NDK 27.2.12479018 和 CMake 3.22.1。应用要求 API 34 及以上。CPU 需要 ARM64、FP16、点积和 I8MM。正式兼容范围需逐机型检查。[许可和版权声明](notices/LocalLlama-NOTICES.txt) 随引擎打包，入口在模型设置。
 - JNI 薄封装在进程内调用上游 `post_chat_completions`，不启动端口。4 线程，单槽，批量 96，单检查点，开启任务内前缀缓存，不转交媒体、文件地址或服务器扩展。模板关闭 thinking 和并行工具，单次最大生成 768 token。并非 Responses 协议，不为本地启用 Codex 或 Koog。升级上游时复查三处链接包装、模型模板、取消和阶段。上游提供同等 Android 加载、取消和阶段接口后可删除包装。
-- 4K 描述现有 read、edit、build、log、run 的必填字段，并保留 read 的可选 offset 续读。8K 增加 state、find、write、execution_status。模型读取日志时优先给出至多两条结构诊断和约 512 字符相关片段，编辑器保留完整结果。本机 Agent 历史摘要按剩余空间缩减，4K 和 8K 分别至多 1,024 和 2,048 个 UTF-8 字节。增设的历史预算不裁剪新指令与附件。短窗口和工具子集属于本组合的约束，未修改全局工具上限。
+- 4K 提供 list、read、edit、build、log、run。请求附当前工程可读文本路径首页，list 和 read 可按 next 返回的 offset 续读。每页至多 10 条路径，按 320 字节预算分段，单个长路径保持完整。8K 增加 state、find、write、execution_status。模型读取日志时优先给出至多两条结构诊断和约 512 字符相关片段，编辑器保留完整结果。本机 Agent 历史摘要按剩余空间缩减，4K 和 8K 分别至多 1,024 和 2,048 个 UTF-8 字节。增设的历史预算不裁剪新指令与附件。短窗口和工具子集属于本组合的约束，未修改全局工具上限。
 
 ## 构建和隔离
 
@@ -61,7 +61,7 @@ Invoke-LocalProbe download-arm
 
 确认 download 中断标志后依次执行 partial-safe、download、restart。picker 只验证系统选择器启动和返回，不选取用户文件。直接下载无需外部副本。若改测已有权重，确保未安装模型，设置 VICO_LOCAL_MODEL_DIR 后依次执行 stage、cancel-import、import。stage 将核验过的文件写入测试包专属目录，和真实 SAF 授权分开统计。store-fault 仅模拟短流和容量不足。
 
-逐项确认空闲和温控 0 或 1 后再测 multi、undo、cancel-loading、cancel、cancel-decode、overflow、background、flat、xr-nohands、long-pair。低内存、过热或系统提示时停止，不改变保护和权限。crash-arm 后检查 agent 中断标志并执行 restart-safe。用 window8、restart、chat、window4、restart 验证上下文切换和持久性。重建测试程序后可用 update 更新已校验的实验包。结束时执行 delete、uninstall、check 和 python -I -B tools/local-llama/summarize.py。私有结果在上一级 results。
+逐项确认空闲和温控 0 或 1 后再测 discover（无文件名、无日志的多文件费率修改、运行与撤销）、multi、undo、cancel-loading、cancel、cancel-decode、overflow、background、flat、xr-nohands、long-pair。低内存、过热或系统提示时停止，不改变保护和权限。crash-arm 后检查 agent 中断标志并执行 restart-safe。用 window8、restart、chat、window4、restart 验证上下文切换和持久性。重建测试程序后可用 update 更新已校验的实验包。结束时执行 delete、uninstall、check 和 python -I -B tools/local-llama/summarize.py。私有结果在上一级 results。
 
 完整隔离包成功安装权重后，可执行 update --no-network，保留原模型，改用仅清单移除 INTERNET 的实验包。后续每个用例继续带 --no-network，端侧会核对该权限被拒绝。用 update 切回原完整实验包。仅在独占、无安全锁、确认允许短暂熄屏的 PICO 上运行 screen --exclusive-screen。探针核对当前焦点，熄屏约 3 秒再唤醒，不尝试解锁。
 

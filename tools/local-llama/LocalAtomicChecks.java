@@ -34,6 +34,26 @@ public final class LocalAtomicChecks {
             require(full.getString("task").equals(large)&&full.getJSONObject("attachments")==attachment);
         }
         require(rows.getJSONObject(79).getString("assistant").equals("历史内容".repeat(80)));
+        var files=new LinkedHashMap<String,String>();
+        String longPath=("目录".repeat(31)+"/").repeat(3)+"a.cpp";
+        files.put("private.md",""); files.put(".agents/skills/x/n.txt","");files.put("mesh.glb","");
+        files.put("../private.cpp",""); files.put(longPath,""); files.put("数学/计算器/unit.hpp","");
+        for(int i=0;i<24;i++)files.put("nested/rate_"+i+".cpp","");
+        var project=new Project("测试","cpp",files,List.of("directory"));
+        var listed=new ArrayList<String>();
+        for(int offset=0;;){
+            var page=LocalContext.sources(project,offset);
+            var paths=page.getJSONArray("paths");
+            require(paths.length()>0&&paths.length()<=10);
+            for(int i=0;i<paths.length();i++)listed.add(paths.getString(i));
+            if(!page.has("next"))break;
+            require(page.getInt("next")==listed.size());
+            offset=listed.size();
+        }
+        require(listed.equals(new ArrayList<>(files.keySet()).subList(4,files.size())));
+        require(LocalContext.sources(project,listed.size()).getJSONArray("paths").length()==0);
+        var other=new Project("切换","cpp",Map.of("other.cpp",""));
+        require(LocalContext.sources(other,0).getJSONArray("paths").getString(0).equals("other.cpp"));
         var actions=new ArrayList<String>();
         var offsets=new ArrayList<Integer>();
         try(var task=new TaskActions(new Handler(),(command,pending)->{
@@ -45,10 +65,14 @@ public final class LocalAtomicChecks {
             require(task.definitions().stream().map(AgentDriver.Definition::name).collect(
                 java.util.stream.Collectors.toSet()).equals(LocalLlama.SHORT_TOOLS));
             var edit=obj("path","main.cpp","old","anser","text","answer");
+            require(!task.call("list","{}").error());
+            require(task.call("read","{}").content().contains("list"));
             require(!task.call("log","{}").error());
             require(!task.call("read","{\"path\":\"main.cpp\"}").error());
             require(!task.call("read",obj("path","main.cpp","offset",1800).toString()).error());
-            require(offsets.equals(List.of(1800)));
+            require(!task.call("list",obj("offset",10).toString()).error());
+            require(task.call("list",obj("offset",-1).toString()).error());
+            require(offsets.equals(List.of(1800,10)));
             require(task.call("read",obj("path","main.cpp","offset",-1).toString()).error());
             require(task.call("read",obj("path","main.cpp","line",2).toString()).error());
             require(task.call("log",obj("offset",0).toString()).error());
@@ -58,10 +82,12 @@ public final class LocalAtomicChecks {
             require(task.call("log","{\"action\":\"run\"}").error());
             require(task.call("edit",edit.put("then","run").toString()).error());
             require(task.call("write","{\"path\":\"main.cpp\",\"text\":\"\"}").error());
-            require(actions.equals(List.of("log","read","read","edit","build","run")));
+            require(actions.equals(List.of("list","log","read","read","list","edit","build","run")));
         }
         try(var task=new TaskActions(new Handler(),(command,pending)->pending.json(obj("accepted",true)))){
             task.localTools=LocalLlama.TOOLS;
+            require(!task.call("list",obj("offset",1).toString()).error());
+            require(!task.call("state","{}").error());
             require(!task.call("read",obj("path","main.cpp","offset",1800,"limit",512).toString()).error());
             require(!task.call("read",obj("path","main.cpp","line",2,"limit",512).toString()).error());
             require(task.call("read",obj("path","main.cpp","line",2,"offset",1).toString()).error());
@@ -82,7 +108,7 @@ public final class LocalAtomicChecks {
         var page=obj("log",log,"next",log.length()+1000);
         LocalContext.limit(page);
         require(page.getInt("next")==1512);
-        System.out.println("PASS five bound tools, read paging, bounded history, injected/hidden arguments, LOCAL driver matrix and bounded logs");
+        System.out.println("PASS source discovery, six bound tools, read paging, bounded history, injected/hidden arguments, LOCAL driver matrix and bounded logs");
         System.exit(0);
     }
 }

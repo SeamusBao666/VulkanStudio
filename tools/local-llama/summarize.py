@@ -46,15 +46,16 @@ def trial(folder,report,start,first,signals,complete,elapsed,malformed):
     verified=one('verified_run')
     ok=complete
     verified_trial=None
-    if case in ('repair','long','long-pair','multi','undo'):
+    if case in ('repair','long','long-pair','multi','undo','discover'):
         # Keep the combined outcome failed when the second trial is interrupted.
         # A preceding native run can still be proven from its own instrumented readback.
         verified_trial=bool(not malformed and start.get('case')==case and matched and clean
             and one('finish').get('ok') and one('release') and not any(r.get('reasoningChars') for r in responses)
-            and {'log','read','edit','run'}<=set(names) and names.count('edit')==1
+            and {'read','edit','run'}<=set(names) and names.count('edit')==1
+            and (case!='discover' or (one('discover_read').get('matchedIds')==len(calls) and names.count('run')==1))
             and (case!='multi' or one('multi_read').get('header') and one('multi_read').get('entry'))
-            and (case!='undo' or one('undo').get('restored'))
-            and one('diagnostic') and verified.get('exitCode')==0 and verified.get('outputMatched'))
+            and (case not in ('undo','discover') or one('undo').get('restored'))
+            and (case=='discover' or ('log' in names and one('diagnostic'))) and verified.get('exitCode')==0 and verified.get('outputMatched'))
         ok=bool(ok and verified_trial)
     timings=[r.get('timings') or {} for r in responses]
     t=timings[0] if timings else {}

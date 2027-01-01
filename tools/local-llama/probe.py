@@ -13,7 +13,7 @@ app=root/'apks'/'local4b.apk'
 runner=root/'apks'/'local4b-test.apk'
 out=root/'results'
 source=Path(os.getenv('VICO_LOCAL_MODEL_DIR',root/'models'))/model
-heavy_cases={'screen','xr-nohands','xr','multi','undo','cancel-loading','background','crash-arm','repair','chat','flat','cancel','cancel-decode','long','long-pair','overflow'}
+heavy_cases={'discover','screen','xr-nohands','xr','multi','undo','cancel-loading','background','crash-arm','repair','chat','flat','cancel','cancel-decode','long','long-pair','overflow'}
 cases=heavy_cases|{'store-fault','picker','download-cancel','download','restart-safe','partial-safe','import-arm','download-arm','import','cancel-import','delete','window','window4','window8','restart','vendors'}
 def require(ok,message):
     if not ok:raise RuntimeError(message)
