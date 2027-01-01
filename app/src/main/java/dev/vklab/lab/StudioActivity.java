@@ -815,13 +815,23 @@ public final class StudioActivity extends Activity {
         }
     }
     boolean modify(Project p,String name){return modify(p,name,null);}
-    boolean modify(Project p,String name,EditGuard author){
+    boolean modify(Project p,String name,EditGuard author){return modify(p,name,author,false);}
+    boolean publishDraft(Project p,EditGuard author){
+        return modify(p,p.files.containsKey(tab)?tab:Project.ENTRY,author,true);
+    }
+    private boolean modify(Project p,String name,EditGuard author,boolean durable){
         if(controls.clicking()){
             Project before=current();
             if(before.files.entrySet().stream().anyMatch(e->Project.document(e.getKey())&&!e.getValue().equals(p.files.get(e.getKey()))))return false;
             if(!operator.prepareUiEdit(p))return false;
         }
         try{p.check();}catch(IOException e){hint(e.getMessage());return false;}
+        // One atomic work.json publication. A failed write must not advance
+        // the editor, its undo cursor, or the task's visible change summary.
+        if(durable){
+            if(!store(p,"work.json"))return false;
+            main.removeCallbacks(autosave);
+        }
         var before=replaying?null:editorState();
         boolean keepEditing=operator.preserveEditor()&&p.files.containsKey(tab);
         boolean keepDiff=keepEditing&&ui.diff.active(),stacked=ui.diff.split;
@@ -851,7 +861,7 @@ public final class StudioActivity extends Activity {
         assistant.codex.refreshSkills(p);
         if(keepDiff)showFileDiff(stacked);
         if(before!=null)recordEdit(before);
-        persist();
+        if(!durable)persist();
         if(metadataOnly)return true;
         ui.device.setText(getString(R.string.ui_idle));
         ui.report(getResources().getQuantityString(R.plurals.file_count,p.files.size(),p.files.size()),getString(R.string.ui_rebuild_on_next_run),LILAC);

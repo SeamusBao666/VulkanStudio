@@ -25,6 +25,15 @@ final class CodexNotices {
             }
         }
         if(BuildConfig.CODEX_ISOLATED)docs.addAll(codex(context));
+        if(BuildConfig.CLI_RUNTIME&&RuntimePeer.available(context)){
+            try{
+                var runtime=context.createPackageContext(context.getPackageName()+".runtime",0).getAssets();
+                for(String name:List.of("LICENSE","NOTICE","MANIFEST.json"))
+                    try(var in=runtime.open("runtime/"+name)){
+                        docs.add(new Document("VicoFun Runtime · "+name,new String(in.readAllBytes(),UTF_8)));
+                    }
+            }catch(android.content.pm.PackageManager.NameNotFoundException removed){/* independently uninstalled */}
+        }
         String[] bundled=assets.list("licenses");
         if(bundled==null)throw new IOException("licenses");
         Arrays.sort(bundled);

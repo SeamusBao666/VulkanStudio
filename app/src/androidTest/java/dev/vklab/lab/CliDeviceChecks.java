@@ -1,0 +1,327 @@
+package dev.vklab.lab;
+
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.os.*;
+import android.view.View;
+import android.widget.*;
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.*;
+import org.json.*;
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static dev.vklab.lab.Protocol.obj;
+import static dev.vklab.lab.StudioAiChecks.*;
+
+/** Actual composer and provider adapter. Only the last HTTPS connection is a local test double. */
+final class CliDeviceChecks {
+    private final StudioAiChecks test;
+    private final StudioActivity a;
+    private final Bundle status;
+    private final String mode;
+    private final ApiVendor vendor;
+    private final CodexUiChecks menus;
+    private final CodexPanel panel;
+    private final String marker="VF_CLI_"+UUID.randomUUID().toString().substring(0,7);
+    private final CountDownLatch blocked=new CountDownLatch(1),release=new CountDownLatch(1);
+    private final List<String> names=new ArrayList<>();
+    private int posts;
+    private boolean read,skill,image,steered,child,spawned,command,shell,dispatched;
+    private String picture="";
+    private String mcp,readName;
+    static void run(StudioAiChecks test,Bundle status,String mode)throws Exception{
+        if(mode.equals("cli-proof-reap")){CliCancelChecks.run(test,status);return;}
+        if(mode.equals("cli-proof-native")){CliDraftChecks.runNative(test,status);return;}
+        var ctx=test.getTargetContext();
+        check("dev.vklab.lab.cliproof".equals(ctx.getPackageName())&&!new ChatGptAuth(ctx).signedIn()&&
+             ApiVendor.selected==null&&Arrays.stream(ApiVendor.values()).noneMatch(v->v.ready()||ApiKeyStorage.saved(ctx,v)),"signed out QA only");
+        if(mode.equals("cli-proof-wire")){
+            try{CliCloudChecks.receive(test,false);status.putBoolean("handoff",ApiVendor.DEEPSEEK.ready());}
+            finally{ApiVendor.DEEPSEEK.configure(null);}
+            return;
+        }
+        if(mode.equals("cli-proof-absent")){
+            check(!RuntimePeer.available(ctx),"runtime present");
+            ctx.getSharedPreferences("agent_driver",0).edit().putString("engine","KOOG").commit();
+        }
+        var a=(StudioActivity)test.startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try{
+            test.awaitUi(a::foreground,"foreground");
+            new CliDeviceChecks(test,a,status,mode.substring("cli-proof-".length())).exercise();
+        }finally{
+            if(mode.startsWith("cli-proof-pause"))ctx.getSharedPreferences("studio_settings",0).edit().remove("background_tasks").commit();
+            test.runOnMainSync(a::finish);
+        }
+    }
+    private CliDeviceChecks(StudioAiChecks t,StudioActivity editor,Bundle result,String which)throws Exception{
+        test=t;a=editor;status=result;mode=which;
+        vendor=Set.of("deepseek","live","write").contains(mode)?ApiVendor.DEEPSEEK:ApiVendor.OPENAI;
+        menus=new CodexUiChecks(t,editor,vendor,false);panel=menus.panel;
+    }
+    private <T>T ui(Callable<T> f)throws Exception{
+        var task=new FutureTask<>(f);test.runOnMainSync(task);return task.get(10,TimeUnit.SECONDS);
+    }
+    private void inspect(JSONArray tools,String ns)throws Exception{
+        if(tools==null)return;
+        for(int i=0;i<tools.length();i++){
+            var t=tools.getJSONObject(i);
+            String name=t.optString("name");
+            if("namespace".equals(t.getString("type"))){inspect(t.getJSONArray("tools"),name);continue;}
+            names.add(ns+"."+name);
+            if(name.equals("find")||name.endsWith("__find")){mcp=ns;readName=name;}
+        }
+    }
+    private String fixture(JSONObject body)throws Exception{
+        int n=++posts;
+        String childId=null;
+        check(n<=14,"unexpected loop");
+        check(menus.model.equals(body.getString("model"))&&!body.getBoolean("store")&&body.getBoolean("stream"),"provider identity");
+        String input=body.getJSONArray("input").toString();
+        for(int z=0;z<body.getJSONArray("input").length();z++){
+            var in=body.getJSONArray("input").getJSONObject(z);
+            if("function_call_output".equals(in.opt("type"))&&"qa_child".equals(in.opt("call_id"))){
+                String value=in.optString("output","");
+                var id=java.util.regex.Pattern.compile("[a-f0-9-]{8}-[a-f0-9-]{27}").matcher(value);
+                if(id.find())childId=id.group();
+            }
+            if("function_call_output".equals(in.opt("type"))&&"qa_read".equals(in.opt("call_id"))){
+                var err=in.optString("output","");
+                if(!err.contains("VF_SOURCE_4801"))status.putString("toolStatus",
+                    err.substring(0,Math.min(200,err.length())).replaceAll("[a-zA-Z0-9-]{24,}","[id]"));
+            }
+        }
+        if(!picture.isEmpty()&&input.replace("\\/","/").contains(picture))image=true;
+        skill|=input.contains("Inspect the current source tree first");
+        boolean delegated=input.contains("QA_CHILD_REQUEST")&&!input.contains("qa_child");
+        if(mode.equals("child"))status.putString("childPost"+n,"task="+input.contains("QA_CHILD_REQUEST")+" parent="+input.contains("qa_child")+" result="+input.contains("QA_CHILD_FINISHED"));
+        child|=delegated;
+        spawned|=input.contains("QA_CHILD_FINISHED");
+        read|=input.contains("VF_SOURCE_4801");
+        shell|=input.contains("QA_SHELL_OK");
+        steered|=input.contains("VF_STEER_61");
+        names.clear();inspect(body.optJSONArray("tools"),"");
+        status.putString("catalog",String.valueOf(names.stream().filter(v->v.contains("read")||v.contains("spawn")||v.contains("wait")||v.contains("exec_command")||v.contains("shell_command")||v.contains("apply_patch")).limit(8).toList()));
+        if(n==1&&(mode.equals("steer")||mode.equals("cancel")||mode.equals("screen")||mode.startsWith("pause"))){blocked.countDown();release.await(20,TimeUnit.SECONDS);}
+        JSONObject item;
+        if(n==1&&mode.equals("child")){
+            item=obj("type","function_call","namespace","multi_agent_v1","name","spawn_agent","call_id","qa_child","id","fc_a",
+                "arguments",obj("message","QA_CHILD_REQUEST","fork_context",false).toString(),"status","completed");
+        }else if(mode.equals("child")&&childId!=null&&!spawned&&!input.contains("qa_wait")&&names.contains("multi_agent_v1.wait_agent")){
+            item=obj("type","function_call","namespace","multi_agent_v1","name","wait_agent","call_id","qa_wait","id","fc_wait",
+                "arguments",obj("ids",new JSONArray().put(childId),"timeout_ms",10000).toString(),"status","completed");
+        }else if(n==1&&mode.equals("write")){
+            check(names.contains(".exec_command"),"no exec_command");
+            String cmd="printf '%s"+(char)92+"n' '#include <stdio.h>' 'int main(){puts("+ (char)34+"VF-63"+(char)34+");return 0;}' >main.cpp && cat main.cpp";
+            item=obj("type","function_call","name","exec_command","call_id","qa_write","id","fc_write","status","completed",
+                "arguments",obj("cmd",cmd,"shell","/system/bin/sh","login",false).toString());
+        }else if(n==1&&mode.equals("shell")){
+            String name=names.contains(".exec_command")?"exec_command":"shell_command";
+            var args=name.equals("exec_command")?obj("cmd","/system/bin/cat src/visible.h","shell","/system/bin/sh","login",false)
+                :obj("command","/system/bin/cat src/visible.h","login",false);
+            item=obj("type","function_call","name",name,"call_id","qa_cmd","id","fc_cmd","arguments",args.toString(),"status","completed");
+            command=true;
+        }else if(n==1&&Set.of("openai","deepseek").contains(mode)||n==2&&mode.equals("resume")){
+            if(readName==null)throw new IOException("missing MCP");
+            item=obj("type","function_call","name",readName,"call_id","qa_read","id","fc_read","status","completed",
+                     "arguments",obj("text","4801").toString());
+            if(!mcp.isEmpty())item.put("namespace",mcp);
+            dispatched=true;
+        }else{
+            String answer=mode.equals("child")&&delegated?"QA_CHILD_FINISHED":marker;
+            item=obj("type","message","role","assistant","status","completed","id","msg_"+n,"phase","final_answer",
+                "content",new JSONArray().put(obj("type","output_text","text",answer,"annotations",new JSONArray())));
+        }
+        String rid="response_"+n;
+        var output=obj("id",rid,"model",menus.model,"output",new JSONArray().put(item),"status","completed",
+                "usage",obj("input_tokens",42,"output_tokens",8,"total_tokens",50));
+        return "data: "+obj("type","response.created","response",obj("id",rid))+"\n\n"+
+               "data: "+obj("type","response.output_item.done","item",item,"output_index",0)+"\n\n"+
+               "data: "+obj("type","response.completed","response",output)+"\n\n";
+    }
+    private void exercise()throws Exception{
+        if(mode.equals("absent")){
+            check(!ApiVendor.DEEPSEEK.codexSupported("","")&&!ApiVendor.DEEPSEEK.codexSupported("deepseek-flash","high")
+                    &&ApiVendor.DEEPSEEK.codexSupported("deepseek-v4-pro","high"),"provider scope");
+            check(panel.engine()==AgentDriver.Engine.ADK&&BuildConfig.LOCAL_4B&&!BuildConfig.CODEX_ISOLATED,"migration");
+            check(CodexDriver.unavailable(a,AgentDriver.Engine.CODEX,ApiVendor.OPENAI,ModelProvider.Selection.AUTO)==R.string.runtime_missing,"missing");
+            try(var adk=AgentDriver.open()){check(adk.engine()==AgentDriver.Engine.ADK,"default");}
+            status.putBoolean("adkWithNoRuntime",true);return;
+        }
+        if(mode.startsWith("pause"))a.getSharedPreferences("studio_settings",0).edit()
+            .putBoolean("background_tasks",mode.equals("pauseon")).commit();
+        boolean live=mode.equals("live");
+        var project=new Project("Runtime"+Long.toHexString(SystemClock.elapsedRealtimeNanos()),"cpp",
+            Map.of(Project.ENTRY,"// VF_SOURCE_4801\nint main(){return 0;}\n","src/visible.h","// QA_SHELL_OK\n","private.md","NO_TRANSFER_2266")).check();
+        ui(()->{a.loadDraft(project);a.ai();return null;});test.waitForIdleSync();
+        status.putString("stage","account");
+        menus.ui.click("builtinTab");menus.option(vendor.title);
+        if(vendor==ApiVendor.OPENAI)menus.option("API Key");
+        menus.ui.click("modelPicker");menus.choose(menus.model);menus.choose(live?"(high)":"("+menus.effort+")");
+        var factory=CodexPanel.class.getDeclaredField("builtin");factory.setAccessible(true);
+        var original=(AiMenus.Provider)factory.get(panel);
+        var offline=new AiMenus.Provider(original.name(),events->new ApiProvider(vendor,events,url->{
+            if(!vendor.codexUrl().equals(url.toString()))throw new IOException("wrong endpoint");
+            return new ProviderContract.Mock(url,"",false){
+                public InputStream getInputStream()throws IOException{
+                    try{
+                        String text=sent.toString("UTF-8");
+                        if(text.contains("NO_TRANSFER_2266")||text.contains("offline-test-"))throw new IOException();
+                        return new ByteArrayInputStream(fixture(new JSONObject(text)).getBytes(UTF_8));
+                    }catch(Exception e){throw new IOException("fixture",e);}
+                }
+                public void disconnect(){release.countDown();super.disconnect();}
+            };
+        }),()->{throw new AssertionError("unexpected settings");});
+        var active=live?new AiMenus.Provider(original.name(),events->new ApiProvider(vendor,events,url->{
+            if(!"https://api.deepseek.com/responses".equals(url.toString())||posts>=2)throw new IOException("QA budget");
+            posts++;
+            return (javax.net.ssl.HttpsURLConnection)url.openConnection(java.net.Proxy.NO_PROXY);
+        }),()->{throw new AssertionError("unexpected settings");}):offline;
+        try{
+            var input=(EditText)field(panel,"input");
+            if(live)CliCloudChecks.receive(test,true);
+            ui(()->{
+                factory.set(panel,active);if(!live)vendor.configure("offline-test-"+UUID.randomUUID());
+                var history=CodexPanel.class.getDeclaredField("history");history.setAccessible(true);
+                var store=new AiHistory(a,vendor);
+                store.enabled(mode.equals("resume"));
+                history.set(panel,store);
+                var controls=CodexPanel.class.getDeclaredMethod("controls");controls.setAccessible(true);controls.invoke(panel);
+                input.setText(live?"独立空白 C++ 练习，已授权仅编辑 main.cpp。请执行一个工具调用：用原生 exec_command 在当前工程把 main.cpp 写成下面两行，随即用 cat main.cpp 核验写入。可用 /system/bin/sh 和 printf。只限本工程，不访问网络，不委派，不修改其他文件，禁止重复。无需构建，我会用编辑器验证。\n"+
+                    "#include <stdio.h>\nint main(){puts(\"VF-63\");return 0;}\n完成后仅用一句话说明是否写入。":
+                    "$vf-project Inspect this project with the editor.");return null;
+            });
+            menus.ui.click("modePicker");menus.option("Agent · ADK");
+            menus.ui.click("modePicker");menus.option("Agent · Codex");
+            if(mode.equals("image")){
+                var bmp=Bitmap.createBitmap(6,6,Bitmap.Config.ARGB_8888);bmp.eraseColor(0xff127a78);
+                var pic=AiImage.freeze("test",bmp);picture=pic.dataUrl();bmp.recycle();
+                ui(()->{((AiScreenshot)field(panel,"screenshot")).restoreSelection(List.of(pic));return null;});
+            }
+            String previous=null;
+            for(int turn=0;turn<(mode.equals("resume")?2:1);turn++){
+                if(turn>0)ui(()->{input.setText("Continue in this project.");return null;});
+                status.putString("stage","composer");
+                var task=ui(()->{
+                    check(panel.engine()==AgentDriver.Engine.CODEX&&field(panel,"builtin")==active,"profile");
+                    var v=(View)field(panel,"send");
+                    check("SEND".equals(String.valueOf(v.getTag()))&&v.performClick()&&a.operator.active(),"send");
+                    return (StudioOperator.ProviderTask)field(field(a.operator,"current"),"modelTask");
+                });
+                if(mode.equals("screen")){
+                    check(blocked.await(14,TimeUnit.SECONDS),"first POST");
+                    test.awaitUi(a.operator::backgroundTransfer,"transfer");
+                    var stage=new Bundle();stage.putBoolean("screenReady",true);test.sendStatus(1,stage);
+                    test.awaitUi(()->!a.foreground()&&!a.getSystemService(PowerManager.class).isInteractive(),"sleep");
+                    status.putBoolean("off",true);
+                    status.putBoolean("transfer",ui(a.operator::backgroundTransfer));
+                    release.countDown();
+                    test.awaitUi(()->a.foreground()&&a.getSystemService(PowerManager.class).isInteractive(),"wake");
+                    status.putBoolean("restored",true);
+                }
+                if(mode.startsWith("pause")){
+                    check(blocked.await(14,TimeUnit.SECONDS),"first POST");
+                    boolean enabled=mode.equals("pauseon");
+                    if(enabled)test.awaitUi(a.operator::backgroundTransfer,"transfer");
+                    ui(()->{a.startActivity(new Intent().setClassName(a,"dev.vklab.lab.CliCurtain"));return null;});
+                    test.awaitUi(()->!a.foreground(),"covered");
+                    Thread.sleep(500);
+                    status.putBoolean("covered",true);
+                    status.putBoolean("transfer",ui(a.operator::backgroundTransfer));
+                    check(ui(a.operator::backgroundTransfer)==enabled,"unexpected authorization");
+                    release.countDown();
+                    test.awaitUi(a::foreground,"uncovered");
+                    status.putBoolean("restored",true);
+                }
+                if(mode.equals("steer")||mode.equals("cancel")){
+                    check(blocked.await(14,TimeUnit.SECONDS),"first POST");
+                    if(mode.equals("steer"))ui(()->{input.setText("VF_STEER_61");return null;});
+                    menus.ui.click("send");Thread.sleep(400);release.countDown();
+                }
+                var grant=field(a.operator,"current");
+                for(int wait=0;wait<(live?920:300)&&ui(()->a.operator.active());wait++){
+                    if(grant!=null&&ui(()->field(grant,"confirmation")!=null)){
+                        status.putBoolean("needsUser",true);
+                        ui(()->{a.operator.interrupt("人在环审批未代答");return null;});
+                        break;
+                    }
+                    Thread.sleep(100);
+                }
+                test.awaitUi(()->!a.operator.active(),"turn");
+                var driver=(CodexDriver)field(task,"driver");
+                String feed=ui(()->CodexUiChecks.text(((ChatFeed)field(panel,"feed")).view));
+                status.putInt("posts",posts);status.putInt("tools",task.totals().tools());
+                status.putInt("worker",driver.workerUid());
+                status.putBoolean("readback",read);status.putBoolean("skill",skill);
+                status.putBoolean("image",image);status.putBoolean("steer",steered);
+                status.putBoolean("child",child);status.putBoolean("returned",spawned);status.putBoolean("shell",shell);
+                var fail=java.util.regex.Pattern.compile("CX-[A-Z0-9_-]+").matcher(feed);
+                if(fail.find())status.putString("code",fail.group());
+                var session=field(driver,"session");
+                if(session!=null){
+                    status.putBoolean("bound",field(session,"id")!=null);
+                    status.putString("mcp",(String)field(session,"mcpStage"));
+                    var rpc=field(driver,"channel");
+                    if(rpc!=null)for(String key:List.of("lastEvent","mainEvent","lastRequest","rpcStatus"))
+                        status.putString(key,String.valueOf(field(rpc,key)));
+                }
+                if(live||mode.equals("write")){
+                    status.putInt("providerPosts",task.totals().posts());
+                    var channel=field(driver,"channel");
+                    status.putBoolean("finalText",channel!=null&&!((String)field(channel,"answer")).isBlank());
+                    var fault=field(driver,"failure");
+                    if(fault!=null)status.putString("providerStatus",fault.getClass().getSimpleName());
+                    var http=java.util.regex.Pattern.compile("HTTP ([0-9]{3})").matcher(feed);
+                    if(http.find())status.putString("http",http.group(1));
+                    boolean edited=ui(()->a.current().files.get(Project.ENTRY).contains("VF-63")&&!a.current().sameContents(project));
+                    status.putBoolean("edited",edited);
+                    status.putBoolean("echoLiteral",feed.lastIndexOf("VF-63")>feed.indexOf("VF-63")||feed.lastIndexOf("VF-STOP")>feed.indexOf("VF-STOP"));
+                    if(edited){
+                        String written=ui(()->a.current().files.get(Project.ENTRY));
+                        if(written.replaceAll("\\s","").equals("#include<stdio.h>intmain(){puts(\"VF-63\");return0;}")){
+                            var controls=a.deviceUi();
+                            if(ui(()->controls.run.isEnabled()&&controls.run.performClick())){
+                                test.awaitUi(()->!a.deviceActive()&&controls.console.getText().toString().contains("VF-63"),"compiled output");
+                                status.putBoolean("verifiedRun",true);
+                            }
+                        }
+                        var tabs=a.deviceUi();
+                        status.putBoolean("console",ui(()->tabs.consolePage));
+                        status.putBoolean("canUndo",ui(()->a.canEditHistory(false)));
+                        status.putBoolean("undoControl",ui(()->tabs.undo.isEnabled()));
+                        if(ui(()->tabs.consolePage||tabs.diff.active()))check(ui(tabs.code::performClick),"return to code");
+                        test.awaitUi(()->tabs.undo.isEnabled(),"undo available");
+                        check(ui(tabs.undo::performClick),"undo");
+                        test.awaitUi(()->a.current().sameContents(project),"restored");
+                        status.putBoolean("undone",true);
+                        check(ui(()->tabs.redo.isEnabled()&&tabs.redo.performClick()),"redo");
+                        test.awaitUi(()->written.equals(a.current().files.get(Project.ENTRY)),"reapplied");
+                        status.putBoolean("redone",true);
+                    }
+                    if(!live)check(edited&&status.getBoolean("verifiedRun")&&status.getBoolean("redone")&&posts==2,"offline edit-run-undo-redo");
+                    status.putString("stage",live?"observed":"verified");
+                    return;
+                }
+                if(mode.equals("cancel")||mode.equals("pauseoff")){
+                    check(posts==1&&!feed.contains(marker),"cancelled turn");status.putBoolean("stopped",true);return;
+                }
+                check(posts>turn&&feed.contains(marker)&&task.totals().posts()>0,"no final message");
+                check(ui(()->a.current().sameContents(project)),"unexpected edits");
+                if(mode.equals("resume")){
+                    String thread=(String)field(session,"id");
+                    if(turn>0){
+                        check(thread!=null&&thread.equals(previous)&&thread.equals(field(session,"prior")),"wrong thread");
+                        status.putBoolean("resumed",true);
+                    }
+                    previous=thread;
+                }
+            }
+            check(!dispatched||read,"readback");
+            if(mode.equals("child"))check(child&&spawned,"missing child request or result");
+            if(mode.equals("image"))check(image,"missing image");
+            if(mode.equals("steer"))check(steered,"missing steer");
+            if(command)check(shell,"missing shell output");
+            status.putString("stage","verified");
+        }finally{release.countDown();ui(()->{vendor.configure(null);factory.set(panel,original);status.putBoolean("signedOut",!vendor.ready()&&!ApiKeyStorage.saved(a,vendor));return null;});}
+    }
+}

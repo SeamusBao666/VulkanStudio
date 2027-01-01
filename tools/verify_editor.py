@@ -9,15 +9,14 @@ else:
     from codex_android.distribution import verify_apk
 
 
-def check_editor(archive: ZipFile, prefix: str = "", *, codex=False):
+def check_editor(archive: ZipFile, prefix: str = "", *, codex=False, abis=("arm64-v8a", "x86_64")):
     files = {n[len(prefix):] for n in archive.namelist() if n.startswith(prefix)}
-    for abi in ("arm64-v8a", "x86_64"):
+    for abi in abis:
         if f"lib/{abi}/libstudio_terminal.so" not in files:
             raise ValueError(f"Missing interactive terminal for {abi}")
-    for suffix, name in (("", "KoogDriver"), ("$Adk", "AdkDriver")):
-        service = "META-INF/services/dev.vklab.lab.AgentDriver" + suffix
-        if archive.read(prefix + ("root/" if prefix else "") + service).decode().strip() != "dev.vklab.lab.agent." + name:
-            raise ValueError("Incorrect Agent service " + name)
+    service = ("root/" if prefix else "") + "META-INF/services/dev.vklab.lab.AgentDriver"
+    if service in files or archive.read(prefix + service + "$Adk").decode().strip() != "dev.vklab.lab.agent.AdkDriver":
+        raise ValueError("Unexpected or missing built-in Agent service")
     if "assets/licenses/ADK.txt" not in files:
         raise ValueError("Missing ADK license")
     for name in ("NOTICE", "NOTICE.toolchain"):
@@ -66,7 +65,8 @@ def check_editor(archive: ZipFile, prefix: str = "", *, codex=False):
         if not name.endswith(".dex"):
             continue
         dex = archive.read(prefix + name)
-        if b"Lio/github/muntashirakon/adb/" in dex or any(descriptor(t) in dex for t in forbidden):
+        if (b"Lio/github/muntashirakon/adb/" in dex or b"Lai/koog/" in dex
+                or descriptor("agent/KoogDriver") in dex or any(descriptor(t) in dex for t in forbidden)):
             raise ValueError(f"Retired driver or probe in {name}")
         missing = {t for t in missing if descriptor(t) not in dex}
     if missing:

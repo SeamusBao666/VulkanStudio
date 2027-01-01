@@ -262,7 +262,6 @@ public final class TaskActionChecks {
         driver(true,0,engine);
         driver(false,80,engine);
         System.out.println("PASS provider port · amendment · screenshot · "+engine);
-        if(engine==AgentDriver.Engine.ADK)System.exit(0);
         var main=new Handler();
         var reads=new SdkReads(main);
         var assets=new AssetManager();

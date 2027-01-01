@@ -234,7 +234,7 @@ public final class ChatGptDriverChecks implements AgentDriver.Host,AutoCloseable
         try{
             intercept();
             gates();
-            var engine=args.length==0?AgentDriver.Engine.KOOG:AgentDriver.Engine.valueOf(args[0]);
+            var engine=args.length==0?AgentDriver.Engine.ADK:AgentDriver.Engine.valueOf(args[0]);
             try(var ok=new ChatGptDriverChecks("",engine)){
                 check(ok.run().equals("Checked.")&&ok.display.toString().equals("Checked."));
                 check(ok.actions.equals(List.of("ask_user","read","edit","read")));

@@ -106,7 +106,7 @@ class ProviderContract {
             "text/event-stream",()->{},ignored->{});
         check(events.usage==0,"incomplete usage reported as complete: "+v);
     }
-    static void contract(ApiVendor v)throws Exception{contract(v,AgentDriver.Engine.KOOG);}
+    static void contract(ApiVendor v)throws Exception{contract(v,AgentDriver.Engine.ADK);}
     private static void contract(ApiVendor v,AgentDriver.Engine engine)throws Exception{
         v.configure(KEY+v.name());
         String first="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aZkAAAAASUVORK5CYII=";
@@ -294,7 +294,7 @@ class ProviderContract {
         }
     }
     public static void main(String[] args)throws Exception{
-        catalogContracts(args.length==0?AgentDriver.Engine.KOOG:AgentDriver.Engine.valueOf(args[0]));
+        catalogContracts(args.length==0?AgentDriver.Engine.ADK:AgentDriver.Engine.valueOf(args[0]));
     }
     private static JSONObject modelPage(ApiVendor v,String id,boolean more)throws Exception{
         var text=new JSONArray().put("text");
@@ -488,7 +488,7 @@ class ProviderContract {
             catch(Failure expected){check(expected.reason==Reason.OTHER,"automatic task model pin");}
         }
     }
-    static void catalogContracts()throws Exception{catalogContracts(AgentDriver.Engine.KOOG);}
+    static void catalogContracts()throws Exception{catalogContracts(AgentDriver.Engine.ADK);}
     private static void catalogContracts(AgentDriver.Engine engine)throws Exception{
         for(ApiVendor v:ApiVendor.values()){
             check(!v.ready(),"requires a fresh test process");

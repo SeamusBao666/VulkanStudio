@@ -10,7 +10,7 @@ import static dev.vklab.lab.Protocol.obj;
 
 /**
  * App Server 0.180.0 owns the model loop, tool ordering, state and compaction.
- * This adapter serves one fresh isolated turn. Never resume, fork or reconfigure it.
+ * The signed component owns native tools and persistent rollouts. The isolated baseline stays ephemeral.
  */
 final class CodexStdio implements AgentDriver {
     /** Consume one matching tool call from a validated terminal Responses event. */
@@ -18,6 +18,21 @@ final class CodexStdio implements AgentDriver {
         void consume(String id,String name,JSONObject args)throws IOException;
         default void result(String id,List<String> images){}
     }
+    interface Native extends Proof {
+        String cwd();
+        String previous();
+        boolean remember();
+        void started(String thread);
+        boolean approve(String summary,Set<String> paths)throws IOException;
+        void sync()throws IOException;
+        void nativeWork(String id,boolean start,boolean ok)throws IOException;
+    }
+    private Native runtime;
+    private String lastEvent="",lastRequest="";
+    private String rpcStatus="";
+    private boolean mainEvent=true;
+    private final Set<String> children=new HashSet<>();
+    private final Map<String,JSONObject> nativeItems=new HashMap<>();
     static final class Changed extends IOException {
         Changed(){super("任务输入或工程已变化，Codex 已停止。请核对草稿后重新发送。");}
     }
@@ -75,6 +90,7 @@ final class CodexStdio implements AgentDriver {
         output=new BufferedWriter(new OutputStreamWriter(toServer,UTF_8.newEncoder()));
         this.terminate=Objects.requireNonNull(terminate);
         this.proof=proof;
+        if(proof instanceof Native live)runtime=live;
         this.provider=provider;
     }
     @Override public Engine engine(){return Engine.CODEX;}
@@ -158,6 +174,8 @@ final class CodexStdio implements AgentDriver {
             JSONObject frame;
             try{frame=ApiReply.strict(line.toString());}
             catch(Exception e){throw failure(Problem.JSON);}
+            lastEvent=frame.optString("method","ack");
+            if(frame.has("method")&&frame.has("id"))lastRequest=lastEvent;
             if(frame.has("error")){
                 var error=frame.optJSONObject("error");
                 throw failure(error!=null&&error.optInt("code")==-32602?Problem.PARAMS:Problem.RPC);
@@ -194,15 +212,32 @@ final class CodexStdio implements AgentDriver {
         require("0.180.0".equals(t.opt("cliVersion")),Problem.VERSION);
         require(model.id().equals(t.opt("model")),Problem.MODEL);
         require(provider.equals(t.opt("modelProvider")),Problem.PROVIDER);
+        if(runtime!=null){
+            require(Boolean.valueOf(!runtime.remember()).equals(t.opt("ephemeral"))&&t.isNull("parentThreadId")&&t.isNull("forkedFromId"),Problem.ISOLATION);
+            var env=t.getJSONArray("environments");
+            require(env.length()==1&&runtime.cwd().equals(t.opt("cwd"))&&runtime.cwd().equals(env.getJSONObject(0).opt("cwd"))
+                &&root(env.getJSONObject(0)),Problem.ENVIRONMENT);
+            return;
+        }
         require(t.getJSONArray("environments").length()==0,Problem.ENVIRONMENT);
         require(Boolean.TRUE.equals(t.opt("ephemeral"))&&
             t.isNull("path")&&t.isNull("parentThreadId")&&t.isNull("forkedFromId")&&t.isNull("attachedToThreadId")&&
             t.getJSONArray("turns").length()==0,Problem.ISOLATION);
     }
+    private boolean root(JSONObject o){
+        var paths=o.optJSONArray("runtimeWorkspaceRoots");
+        return paths!=null&&paths.length()==1&&runtime.cwd().equals(paths.opt(0));
+    }
     private void checkSettings(JSONObject settings,boolean initial)throws IOException,JSONException{
         var sandbox=settings.getJSONObject(initial?"sandbox":"sandboxPolicy");
         require(model.id().equals(settings.opt("model"))&&settings.isNull("serviceTier"),Problem.MODEL);
         require(provider.equals(settings.opt("modelProvider")),Problem.PROVIDER);
+        if(runtime!=null){
+            require("workspaceWrite".equals(sandbox.opt("type"))&&!sandbox.optBoolean("networkAccess",true),Problem.SANDBOX);
+            require("on-request".equals(settings.opt("approvalPolicy"))&&"user".equals(settings.opt("approvalsReviewer")),Problem.APPROVAL);
+            if(initial)require(runtime.cwd().equals(settings.opt("cwd"))&&root(settings)&&!settings.optBoolean("isolatedDynamicTools"),Problem.ENVIRONMENT);
+            return;
+        }
         require("readOnly".equals(sandbox.opt("type"))&&Boolean.FALSE.equals(sandbox.opt("networkAccess")),Problem.SANDBOX);
         require("on-request".equals(settings.opt("approvalPolicy"))&&
             "user".equals(settings.opt("approvalsReviewer")),Problem.APPROVAL);
@@ -237,7 +272,8 @@ final class CodexStdio implements AgentDriver {
                 "thread/compacted","item/reasoning/summaryTextDelta","item/reasoning/summaryPartAdded",
                 "item/reasoning/textDelta","model/verification","model/safetyBuffering/updated" -> {}
             case "error" -> throw failure(Problem.SERVER);
-            default -> throw failure(Problem.NOTIFICATION);
+            // Native informational and progress notifications have no operation authority.
+            default -> {if(runtime==null)throw failure(Problem.NOTIFICATION);}
         }
     }
     private void png(String url)throws IOException{
@@ -337,19 +373,47 @@ final class CodexStdio implements AgentDriver {
                 tools.put(obj("type","function","name",d.name(),"description",d.description(),
                     "inputSchema",new JSONObject(d.inputSchema()),"deferLoading",false));
             }
+            JSONObject started;
+            if(runtime==null){
             // Only static instructions and the menu precede the isolation acknowledgement.
-            var started=request(2,"thread/start",obj("isolatedDynamicTools",true,"ephemeral",true,"approvalPolicy","on-request",
+            started=request(2,"thread/start",obj("isolatedDynamicTools",true,"ephemeral",true,"approvalPolicy","on-request",
                 "sandbox","read-only","allowProviderModelFallback",false,"modelProvider",provider,
                 "environments",new JSONArray(),"model",model.id(),"config",obj("features.instant_interrupt",false),
                 "baseInstructions","Use only provided Studio tools.",
                 "developerInstructions",guide,"dynamicTools",tools));
+            }else{
+                var options=obj("cwd",runtime.cwd(),"runtimeWorkspaceRoots",new JSONArray().put(runtime.cwd()),
+                    "approvalPolicy","on-request","sandbox","workspace-write","allowProviderModelFallback",false,
+                    "model",model.id(),"modelProvider",provider,"developerInstructions",guide+
+                    "\nUse the vf MCP server for VicoFun editor actions, project builds, run and output checks. "+
+                    "Only work on this authorized project. Never access credentials or use another project. "+
+                    "Use relative source paths. The terminal in the editor and native shell are distinct.");
+                if(runtime.previous()==null)started=request(2,"thread/start",options.put("ephemeral",!runtime.remember()));
+                else started=request(2,"thread/resume",options.put("threadId",runtime.previous()));
+            }
             checkSettings(started,true);
             var t=started.getJSONObject("thread");
             thread=id(t,"id");
             checkThread(t);
+            if(runtime!=null){
+                require(runtime.previous()==null||runtime.previous().equals(thread),Problem.ID);
+                runtime.started(thread);
+            }
             while(!beforeAck.isEmpty())notification(beforeAck.remove());
             stage=Stage.TURN;
-            var params=obj("threadId",thread,"input",userInput(task,images));
+            var parts=userInput(task,images);
+            if(runtime!=null&&task.contains("$vf-project")){
+                var groups=request(1000000,"skills/list",obj("cwds",new JSONArray().put(runtime.cwd()))).getJSONArray("data");
+                for(int i=0;i<groups.length();i++){
+                    var skills=groups.getJSONObject(i).getJSONArray("skills");
+                    for(int k=0;k<skills.length();k++){
+                        var skill=skills.getJSONObject(k);
+                        if("vf-project".equals(skill.opt("name"))&&skill.getString("path").endsWith("/skills/vf-project/SKILL.md"))
+                            parts.put(obj("type","skill","name","vf-project","path",skill.getString("path")));
+                    }
+                }
+            }
+            var params=obj("threadId",thread,"input",parts);
             if(!model.effort().isBlank())params.put("effort",model.effort());
             current(host);
             var ack=request(3,"turn/start",params).getJSONObject("turn");
@@ -363,6 +427,101 @@ final class CodexStdio implements AgentDriver {
             close();
             throw failure(stage==Stage.TOOL?Problem.ACTION:Problem.INVALID);
         }
+    }
+    private void nativeRequest(JSONObject frame,String method)throws Exception{
+        var p=frame.getJSONObject("params");
+        Object request=frame.get("id");
+        require(request instanceof BigDecimal n&&requests.add(n.longValueExact()),Problem.REPLAY);
+        boolean ok=false;
+        if(method.equals("mcpServer/elicitation/request")){
+            // No login, arbitrary forms, URL launch, extra scopes or session-wide approval.
+            var schema=p.optJSONObject("requestedSchema");
+            var props=schema==null?null:schema.optJSONObject("properties");
+            var required=schema==null?null:schema.optJSONArray("required");
+            String message=p.optString("message","");
+            if(active&&thread.equals(p.opt("threadId"))&&turn.equals(p.opt("turnId"))&&"vf".equals(p.opt("serverName"))&&
+                "form".equals(p.opt("mode"))&&schema!=null&&"object".equals(schema.opt("type"))&&
+                (props==null||props.length()==0)&&(required==null||required.length()==0)&&!message.isBlank()&&message.length()<=2500)
+                ok=runtime.approve("Codex · VicoFun MCP\n"+message,null);
+            send(obj("id",request,"result",obj("action",ok?"accept":"decline","content",ok?obj():JSONObject.NULL)));
+            return;
+        }
+        String item=p.optString("itemId","");
+        var action=nativeItems.get(item);
+        if(action!=null&&active&&thread.equals(p.opt("threadId"))&&turn.equals(p.opt("turnId"))){
+            if("item/commandExecution/requestApproval".equals(method)&&"commandExecution".equals(action.opt("type"))&&
+                runtime.cwd().equals(p.optString("cwd"))&&p.isNull("networkApprovalContext")&&p.isNull("additionalPermissions")){
+                String command=p.optString("command","");
+                if(!command.isBlank()&&command.length()<=2048)ok=runtime.approve("Codex · Shell\n"+command,null);
+            }
+            if("item/fileChange/requestApproval".equals(method)&&"fileChange".equals(action.opt("type"))&&p.isNull("grantRoot")){
+                var changes=action.getJSONArray("changes");
+                var paths=new TreeSet<String>();
+                for(int n=0;n<changes.length();n++){
+                    var change=changes.getJSONObject(n);
+                    var kind=change.optJSONObject("kind");
+                    for(String name:List.of(change.getString("path"),kind==null?"":kind.optString("move_path",""))){
+                        if(name.isEmpty())continue;
+                        var f=new File(name);
+                        String root=runtime.cwd()+"/";
+                        String path=f.isAbsolute()?name:root+name;
+                        require(path.startsWith(root)&&!path.contains("/../")&&!path.contains("/./"),Problem.ENVIRONMENT);
+                        paths.add(path.substring(root.length()));
+                    }
+                }
+                if(!paths.isEmpty())ok=runtime.approve("Codex · 工程修改\n"+String.join("\n",paths),paths);
+            }
+        }
+        if(method.equals("item/commandExecution/requestApproval")||method.equals("item/fileChange/requestApproval"))
+            send(obj("id",request,"result",obj("decision",ok?"accept":"decline")));
+        else send(obj("id",request,"error",obj("code",-32601,"message","Unsupported request")));
+    }
+    private boolean nativeEvent(Host host,JSONObject data,String method)throws Exception{
+        lastEvent=method;
+        mainEvent=data.isNull("threadId")||thread.equals(data.opt("threadId"));
+        if(method.equals("thread/started")){
+            var t=data.getJSONObject("thread");
+            String child=id(t,"id");
+            if(!thread.equals(child)){
+                var source=t.optJSONObject("source");
+                var sub=source==null?null:source.optJSONObject("subAgent");
+                var spawn=sub==null?null:sub.optJSONObject("thread_spawn");
+                String parent=spawn==null?t.optString("parentThreadId"):spawn.optString("parent_thread_id");
+                if(thread.equals(parent)||children.contains(parent))children.add(child);
+                return true;
+            }
+        }
+        if(!mainEvent){
+            // The server emits lifecycle and tool progress before it announces a new child.
+            // No off-thread event can complete the parent, change its binding or grant a tool.
+            if(method.equals("warning")||children.contains(data.opt("threadId"))||method.startsWith("thread/")||method.startsWith("item/")||method.startsWith("turn/"))return true;
+        }
+        if(method.equals("thread/tokenUsage/updated")&&!turn.equals(data.opt("turnId")))return true;
+        if(!method.equals("item/started")&&!method.equals("item/completed"))return false;
+        var action=data.getJSONObject("item");
+        String type=id(action,"type");
+        if(Set.of("agentMessage","userMessage","reasoning","contextCompaction").contains(type))return false;
+        sameTurn(data);
+        String key=id(action,"id");
+        boolean start=method.equals("item/started");
+        if(start)require(nativeItems.putIfAbsent(key,action)==null,Problem.REPLAY);
+        else {
+            var initial=nativeItems.remove(key);
+            require(initial!=null&&type.equals(initial.opt("type")),Problem.ITEM);
+            rpcStatus=type+"."+action.optString("status");
+            if(type.equals("collabAgentToolCall")&&thread.equals(action.opt("senderThreadId"))){
+                var receivers=action.optJSONArray("receiverThreadIds");
+                for(int n=0;receivers!=null&&n<receivers.length();n++)children.add(receivers.getString(n));
+            }
+        }
+        if(Set.of("commandExecution","fileChange").contains(type)){
+            boolean ok="completed".equals(action.opt("status"))&&(!type.equals("commandExecution")||action.optInt("exitCode",-1)==0);
+            runtime.nativeWork(key,start,ok);
+        }
+        // Studio MCP already reports its own operation names and tool count.
+        if(!type.equals("mcpToolCall"))
+            host.tool(key,"cli."+type,start?Phase.STARTED:"failed".equals(action.opt("status"))?Phase.FAILED:Phase.COMPLETED);
+        return true;
     }
     private String dispatch(Host host)throws Exception{
         for(;;){
@@ -379,11 +538,13 @@ final class CodexStdio implements AgentDriver {
             String method=id(frame,"method");
             if(frame.has("id")){
                 stage=Stage.TOOL;
+                if(runtime!=null){nativeRequest(frame,method);continue;}
                 require(method.equals("item/tool/call"),Problem.REQUEST);
                 tool(frame,host);
                 continue;
             }
             var data=frame.getJSONObject("params");
+            if(runtime!=null&&nativeEvent(host,data,method))continue;
             switch(method){
                 case "turn/started" -> {
                     var started=data.getJSONObject("turn");
@@ -400,7 +561,7 @@ final class CodexStdio implements AgentDriver {
                         require(steering.isEmpty(),Problem.ACK);
                     }
                     require("completed".equals(result.opt("status"))&&result.isNull("error")&&
-                        compaction==null&&pending.isEmpty()&&messages.isEmpty()&&!answer.isBlank(),Problem.INCOMPLETE);
+                        compaction==null&&pending.isEmpty()&&nativeItems.isEmpty()&&messages.isEmpty()&&!answer.isBlank(),Problem.INCOMPLETE);
                     var summary=result.getJSONArray("items");
                     require(summary.length()>0,Problem.MESSAGE);
                     var last=summary.getJSONObject(summary.length()-1);

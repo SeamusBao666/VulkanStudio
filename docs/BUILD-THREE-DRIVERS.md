@@ -1,6 +1,6 @@
 # 从源码构建 VicoFun 直装 APK
 
-普通直装包可在 Android 14 及以上设备使用。默认驱动为 ADK，可在内置 AI 的模式按钮选择 Codex 或 Koog（已弃用）。手机无需安装 Termux、虚拟机或另行下载 Codex。编译和运行 C++ 工程可以离线进行。模型请求需要本人配置有权使用的连接并承担相应费用。支持的协议见[驱动表](AGENT-DRIVERS.md)。
+普通直装包可在 Android 14 及以上设备使用。默认驱动为 ADK，可在内置 AI 的模式按钮选择 Codex。下文默认直装基准使用内置 JNI。独立签名运行组件仅适用于[个人 CLI 候选配置](AGENT-DRIVERS.md#个人-arm64-候选包)。编译和运行 C++ 工程可以离线进行。模型请求需要本人配置有权使用的连接并承担相应费用。支持的协议见[驱动表](AGENT-DRIVERS.md)。
 
 ## 首次准备
 
@@ -66,9 +66,9 @@ python -B tools/verify_agent_preview.py --local-codex --phone-arm64 app/build/ph
 
 | 入口 | 产物与可用功能 |
 | --- | --- |
-| 默认直装 | ADK、Codex、Koog。Codex 支持兼容的 OpenAI API 和 DeepSeek Responses 连接。 |
-| `-PstudioLite` | `app/build/lite` 下的轻量版，只含 ADK、Koog。版本名带 `-lite`。 |
-| `-PplayPreview :app:bundleRelease` | `app/build/play` 下的 Play 预览包（0.19.1-play-preview，版本码 73），只含 ADK、Koog。 |
+| 默认直装 | ADK、Codex。Codex 支持兼容的 OpenAI API 和 DeepSeek Responses 连接。 |
+| `-PstudioLite` | `app/build/lite` 下的轻量版，只含 ADK。版本名带 `-lite`。 |
+| `-PplayPreview :app:bundleRelease` | `app/build/play` 下的 Play 预览包（0.19.1-play-preview，版本码 73），只含 ADK。 |
 | `-PdriverTest` | 独立包名的[设备测试](DRIVER-DEVICE-TESTS.md)，仅用于无账号、无个人数据的空白模拟器，不能与 `-PphoneArm64` 组合。 |
 | `-PlocalCodex` | 限符合资格的个人使用，单独使用时产物在 `app/build/codex/outputs/apk/debug/app-debug.apk`，以 `--local-codex` 核验，使用常规包名，不得分享。 |
 

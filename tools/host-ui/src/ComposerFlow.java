@@ -113,7 +113,7 @@ public class ComposerFlow {
         if(v instanceof ViewGroup g)for(int i=0;i<g.getChildCount();i++)if(text(g.getChildAt(i),token))return true;
         return false;
     }
-    private void chooseAgent(){chooseAgent(AgentDriver.Engine.KOOG);}
+    private void chooseAgent(){chooseAgent(AgentDriver.Engine.ADK);}
     private void chooseAgent(AgentDriver.Engine engine){
         click("modePicker");
         PopupWindow popup=field(menus,"popup");
@@ -125,12 +125,12 @@ public class ComposerFlow {
             String title="Agent · "+option.title;
             assertNotNull(title,labelled(root,title));
         }
-        assertTrue(text(root,a.getString(R.string.engine_deprecated)));
+        assertNull(labelled(root,"Agent · Koog"));
         assertFalse(text(root,"任务上限"));
         assertFalse(text(root,"Task limits"));
         var label=labelled(root,"Agent · "+engine.title);
         assertTrue(((View)label.getParent()).performClick());idle();
-        var note=engine==AgentDriver.Engine.KOOG?R.string.engine_deprecated:R.string.engine_default;
+        var note=R.string.engine_default;
         assertEquals("Agent · "+engine.title+" · "+a.getString(note),((View)field(panel,"modePicker")).getContentDescription());
         assertEquals(engine,panel.engine());
         chat=false;
@@ -140,29 +140,28 @@ public class ComposerFlow {
     @Test @Config(qualifiers="en-rUS-w320dp-h640dp")
     public void engineNarrowEnglish(){checkNarrowModes();}
     private void checkNarrowModes(){
-        for(var engine:List.of(AgentDriver.Engine.KOOG,AgentDriver.Engine.ADK)){
-            chooseAgent(engine);
-            TextView picker=field(panel,"modePicker");
-            assertTrue(picker.isShown());
-            assertEquals(0,picker.getLayout().getEllipsisCount(0));
-            assertTrue(picker.getPaint().measureText(picker.getText().toString())<=picker.getWidth()+1);
-            click("modePicker");
-            PopupWindow popup=field(menus,"popup");
-            var root=popup.getContentView();
-            var titles=List.of(a.getString(R.string.ui_chat_mode),"Agent · Codex","Agent · ADK","Agent · Koog");
-            for(String title:titles){
-                var label=(TextView)labelled(root,title);
-                assertNotNull(label);
-                assertTrue(label.getWidth()>0);
-                for(int i=0;i<label.getLineCount();i++)assertEquals(0,label.getLayout().getEllipsisCount(i));
-                if(title.equals("Agent · Codex")&&!BuildConfig.CODEX_ISOLATED){
-                    var row=(View)label.getParent();
-                    assertFalse(row.isEnabled());
-                    assertTrue(row.getContentDescription().toString().contains(a.getString(R.string.engine_no_server)));
-                }
+        var engine=AgentDriver.Engine.ADK;
+        chooseAgent(engine);
+        TextView picker=field(panel,"modePicker");
+        assertTrue(picker.isShown());
+        assertEquals(0,picker.getLayout().getEllipsisCount(0));
+        assertTrue(picker.getPaint().measureText(picker.getText().toString())<=picker.getWidth()+1);
+        click("modePicker");
+        PopupWindow popup=field(menus,"popup");
+        var root=popup.getContentView();
+        var titles=List.of(a.getString(R.string.ui_chat_mode),"Agent · Codex","Agent · ADK");
+        for(String title:titles){
+            var label=(TextView)labelled(root,title);
+            assertNotNull(label);
+            assertTrue(label.getWidth()>0);
+            for(int i=0;i<label.getLineCount();i++)assertEquals(0,label.getLayout().getEllipsisCount(i));
+            if(title.equals("Agent · Codex")&&!BuildConfig.CODEX_ISOLATED){
+                var row=(View)label.getParent();
+                assertFalse(row.isEnabled());
+                assertTrue(row.getContentDescription().toString().contains(a.getString(BuildConfig.CLI_RUNTIME?R.string.runtime_missing:R.string.engine_no_server)));
             }
-            menus.dismiss();idle();
         }
+        menus.dismiss();idle();
     }
     @Test public void editorHistoryBoundaries()throws Exception{
         StudioUi ui=field(a,"ui");
@@ -229,10 +228,11 @@ public class ComposerFlow {
         }
         prefs.edit().putString("engine","FUTURE").apply();
         assertNull(new CodexPanel(a,studio,assistant).engine());
-        chooseAgent(AgentDriver.Engine.KOOG);
-        chooseChat();
+        prefs.edit().putString("engine","KOOG").putBoolean("chat",true).apply();
         var restored=new CodexPanel(a,studio,assistant);
-        assertEquals(AgentDriver.Engine.KOOG,restored.engine());
+        assertEquals(AgentDriver.Engine.ADK,restored.engine());
+        assertEquals("ADK",prefs.getString("engine",""));
+        assertEquals(Approval.MANUAL,restored.approvalMode());
         assertTrue((boolean)field(restored,"previewOnly"));
         chooseAgent(AgentDriver.Engine.ADK);
         var selected=new CodexPanel(a,studio,assistant);
@@ -247,29 +247,26 @@ public class ComposerFlow {
         assertFalse(AgentDriver.Engine.ADK.supports("UNKNOWN"));
         assertFalse(AgentDriver.Engine.CODEX.supports("CLAUDE"));
         var owner=new Object();
-        for(var engine:List.of(AgentDriver.Engine.ADK,AgentDriver.Engine.KOOG)){
-            String prompt="读取当前文件 "+engine.title;
-            enter(prompt);
-            if(engine==AgentDriver.Engine.ADK){
-                chooseChat();
-                assertEquals(AgentDriver.Engine.ADK,panel.engine());
-                assertEquals(prompt,((EditText)field(panel,"input")).getText().toString());
-            }
-            chooseAgent(engine);
-            assertEquals(engine.name(),a.getSharedPreferences("agent_driver",0).getString("engine",""));
-            assertEquals(prompt,((EditText)field(panel,"input")).getText().toString());
-            assertEquals(Approval.MANUAL,a.approvalMode());
-            ctrl.windowFocusChanged(true);idle();
-            var list=a.controls.perform(obj("action","ui_list"),owner,false);
-            assertTrue(list.toString(),list.toString().contains(engine.title));
-            script.add(turn("read","read"+engine.name(),obj("path","main.cpp")));
-            script.add(done());
-            int initial=requests.size();
-            click("send");waitFor("driver task",()->!a.operator.active());
-            assertEquals(initial+2,requests.size());
-            assertTrue(requests.get(initial+1).toString().contains("read"+engine.name()));
-            assertTrue(requests.get(initial+1).toString().contains("return 17;"));
-        }
+        var engine=AgentDriver.Engine.ADK;
+        String prompt="读取当前文件 "+engine.title;
+        enter(prompt);
+        chooseChat();
+        assertEquals(AgentDriver.Engine.ADK,panel.engine());
+        assertEquals(prompt,((EditText)field(panel,"input")).getText().toString());
+        chooseAgent(engine);
+        assertEquals(engine.name(),a.getSharedPreferences("agent_driver",0).getString("engine",""));
+        assertEquals(prompt,((EditText)field(panel,"input")).getText().toString());
+        assertEquals(Approval.MANUAL,a.approvalMode());
+        ctrl.windowFocusChanged(true);idle();
+        var list=a.controls.perform(obj("action","ui_list"),owner,false);
+        assertTrue(list.toString(),list.toString().contains(engine.title));
+        script.add(turn("read","read"+engine.name(),obj("path","main.cpp")));
+        script.add(done());
+        int initial=requests.size();
+        click("send");waitFor("driver task",()->!a.operator.active());
+        assertEquals(initial+2,requests.size());
+        assertTrue(requests.get(initial+1).toString().contains("read"+engine.name()));
+        assertTrue(requests.get(initial+1).toString().contains("return 17;"));
     }
     private void mode(Approval mode){mode(mode,"ChatGPT");}
     private void mode(Approval mode,String provider){
@@ -374,8 +371,7 @@ public class ComposerFlow {
         // Use the app's runtime provider and packaged resource, without adding a test logging backend.
         var get=Class.forName("org.slf4j.LoggerFactory").getMethod("getLogger",String.class);
         var enabled=Class.forName("org.slf4j.Logger").getMethod("isErrorEnabled");
-        for(String name:List.of("ai.koog.agents.core.agent.GraphAIAgent",
-                "io.modelcontextprotocol.kotlin.sdk.shared.Protocol","io.ktor.client.HttpClient"))
+        for(String name:List.of("io.modelcontextprotocol.kotlin.sdk.shared.Protocol","io.ktor.client.HttpClient"))
             assertEquals(name,false,enabled.invoke(get.invoke(null,name)));
     }
     private void fetch(String url){
@@ -462,7 +458,7 @@ public class ComposerFlow {
             System.out.println("LIVE MDN · adjacent cells with "+changed+" changed pixels in sampled area");
         }
         assertTrue(PublicReads.openCitation(a.getWindow().getDecorView(),HostMedia.FLOWER));
-        System.out.println("LIVE W3C PDF and MDN MP4 · pinned bytes · Poppler and FFmpeg host codecs · Koog synthetic provider");
+        System.out.println("LIVE W3C PDF and MDN MP4 · pinned bytes · Poppler and FFmpeg host codecs · ADK synthetic provider");
     }
     @Test public void webMediaPdfPageCacheAndTextOnly()throws Exception{
         var calls=HostMedia.install(a);
@@ -631,7 +627,7 @@ public class ComposerFlow {
             assertEquals(a.getString(R.string.web_send_file),webDialog().getButton(AlertDialog.BUTTON_POSITIVE).getText());
         }
         webChoice(AlertDialog.BUTTON_POSITIVE);
-        waitFor("Koog attachment in Google request",()->!a.operator.active());
+        waitFor("ADK attachment in Google request",()->!a.operator.active());
         assertEquals(2,requests.size());
         var contents=requests.get(1).getJSONArray("contents");
         var parts=contents.getJSONObject(contents.length()-1).getJSONArray("parts");
@@ -948,7 +944,7 @@ public class ComposerFlow {
         webChoice(AlertDialog.BUTTON_NEUTRAL);   // Just the design brief text
         webChoice(AlertDialog.BUTTON_POSITIVE);
         preview();
-        webChoice(AlertDialog.BUTTON_POSITIVE);  // Actual local PNG via Koog
+        webChoice(AlertDialog.BUTTON_POSITIVE);  // Actual local PNG via ADK
         waitFor("Agent requests pinned Earcut",()->libraryDialog()!=null||!a.operator.active());
         assertNotNull(libraryDialog());
         assertEquals(3,reads.size());
@@ -977,7 +973,7 @@ public class ComposerFlow {
         java.nio.file.Files.write(HostMedia.evidence().resolve("Aperture-offline.zip"),zip);
         assertTrue(text(a.getWindow().getDecorView(),citation));
         assertTrue(PublicReads.openCitation(a.getWindow().getDecorView(),READBACK));
-        System.out.println("LIVE Khronos + pinned Earcut; local PDF/PNG fixture; synthetic Responses; Koog + VicoFun saved and compiled; no Android execution");
+        System.out.println("LIVE Khronos + pinned Earcut; local PDF/PNG fixture; synthetic Responses; ADK + VicoFun saved and compiled; no Android execution");
         System.out.println("Reference colors "+palette+" approved readback "+citation);
     }
 
@@ -1590,7 +1586,7 @@ public class ComposerFlow {
 
 
     // Only the native process is a fixture. The task, output directory, finish callback,
-    // consent, Koog calls, tool metadata and in-app image card use production paths.
+    // consent, ADK calls, tool metadata and in-app image card use production paths.
     private Object runningTask(boolean manual,boolean input)throws Exception{
         DeviceRunner runner=field(a,"deviceRunner");
         var create=Class.forName(DeviceRunner.class.getName()+"$Task").getDeclaredConstructor(

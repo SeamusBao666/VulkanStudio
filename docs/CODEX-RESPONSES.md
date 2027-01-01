@@ -37,7 +37,7 @@ VicoFun 自有代码采用 [Apache-2.0](../LICENSE)，第三方组件按其[原�
 
 ### 套餐响应识别
 
-ChatGPT 返回 HTTP 200 后，Codex 与 ADK、Koog 共用 `ChatGptResponses.envelope` 识别 UTF-8 正文。缺失或误标的媒体类型只作为诊断线索。正文必须包含完整事件流，包含工具的单段 JSON、HTML、截断或流内报错一律不交出工具。用量和授权错误复用固定的本地提示。OpenAI API Key 与 DeepSeek 的 Codex 请求仍检查事件流媒体类型。
+ChatGPT 返回 HTTP 200 后，Codex 与 ADK 共用 `ChatGptResponses.envelope` 识别 UTF-8 正文。缺失或误标的媒体类型只作为诊断线索。正文必须包含完整事件流，包含工具的单段 JSON、HTML、截断或流内报错一律不交出工具。用量和授权错误复用固定的本地提示。OpenAI API Key 与 DeepSeek 的 Codex 请求仍检查事件流媒体类型。
 
 ### 工具声明和续接
 

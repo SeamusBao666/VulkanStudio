@@ -21,7 +21,34 @@ final class CodexResponses {
     private final Set<String> receipts=new HashSet<>();
     private final Set<String> menu=new HashSet<>();
     private AgentDriver.Model pinned;
+    private final boolean nativeTools;
+    CodexResponses(){this(false);}
+    CodexResponses(boolean nativeTools){this.nativeTools=nativeTools;}
     private boolean summaryOnly;
+    private void nativeMenu(JSONArray list,String namespace)throws Exception{
+        for(int i=0;i<list.length();i++){
+            var def=list.getJSONObject(i);
+            switch(def.getString("type")){
+                case "namespace" -> {
+                    String name=string(def,"name");
+                    require(namespace.isEmpty()&&name.matches("[a-zA-Z0-9_.-]{1,128}"));
+                    nativeMenu(def.getJSONArray("tools"),name);
+                }
+                case "function","custom" -> {
+                    String name=string(def,"name");
+                    require(name.matches("[a-zA-Z0-9_.-]{1,128}"));
+                    menu.add(namespace+"::"+name);
+                }
+                case "tool_search" -> menu.add("::tool_search");
+                default -> throw Issue.MENU.failure();
+            }
+        }
+    }
+    private boolean nativeDeclared(JSONObject item){
+        String name=item.optString("name");
+        String ns=item.isNull("namespace")?"":item.optString("namespace");
+        return !summaryOnly&&(menu.contains(ns+"::"+name)||"functions".equals(ns)&&menu.contains("::"+name));
+    }
     private long imageChars;
     private int imageCount;
     // Only fixed, local diagnostics may reach the task history. Never copy
@@ -116,7 +143,22 @@ final class CodexResponses {
             }
             issue=Issue.MENU;
             var names=new HashSet<String>();
+            if(nativeTools&&!body.has("tools")&&plan()){
+                var in=body.getJSONArray("input");
+                if(in.length()>0&&"additional_tools".equals(in.getJSONObject(0).opt("type"))){
+                    var declaration=in.getJSONObject(0);
+                    require("developer".equals(declaration.opt("role")));
+                    body.put("tools",declaration.getJSONArray("tools"));
+                    in.remove(0);
+                }else body.put("tools",new JSONArray());
+            }
             var tools=body.getJSONArray("tools");
+            if(nativeTools){
+                menu.clear();
+                nativeMenu(tools,"");
+                summaryOnly=tools.length()==0;
+                if(summaryOnly)require(Boolean.FALSE.equals(body.opt("parallel_tool_calls")));
+            }else{
             for(int i=0;i<tools.length();i++){
                 var tool=tools.getJSONObject(i);
                 if(tool.isNull("namespace"))tool.remove("namespace");
@@ -140,6 +182,7 @@ final class CodexResponses {
                     .put("type","namespace").put("name","functions")
                     .put("description","VicoFun operations for the current authorized task")
                     .put("tools",tools)));
+            }
             }
             issue=Issue.INPUT;
             var input=body.getJSONArray("input");
@@ -174,6 +217,15 @@ final class CodexResponses {
                 case "function_call" -> {
                     issue=Issue.CALL;
                     normalizeNamespace(item);
+                    if(nativeTools){
+                        only(item,Set.of("type","name","call_id","arguments","id","status","namespace"));
+                        String key=string(item,"call_id");
+                        require(ids.add(key)&&pending.add(key));
+                        ApiReply.strict(string(item,"arguments"));
+                        if(calls.containsKey(key))require(invocation(item).equals(calls.get(key)));
+                        if(thinking.containsKey(key))rebuilt.put(new JSONObject().put("type","reasoning").put("content",thinking.get(key)));
+                        break;
+                    }
                     only(item,Set.of("type","name","call_id","arguments","id","status"));
                     String id=string(item,"call_id");
                     require(menu.contains(item.opt("name"))&&invocation(item).equals(calls.get(id))&&ids.add(id));
@@ -185,6 +237,15 @@ final class CodexResponses {
                     // Restore it only for its own prior call within the same task/account.
                     if(thinking.containsKey(id))
                         rebuilt.put(new JSONObject().put("type","reasoning").put("content",thinking.get(id)));
+                }
+                case "custom_tool_call","tool_search_call" -> {
+                    require(nativeTools);
+                    String key=string(item,"call_id");
+                    require(ids.add(key)&&pending.add(key));
+                    if("custom_tool_call".equals(item.opt("type")))require("apply_patch".equals(item.opt("name"))&&item.opt("input") instanceof String);
+                }
+                case "custom_tool_call_output","tool_search_output" -> {
+                    require(nativeTools&&pending.remove(string(item,"call_id")));
                 }
                 case "function_call_output" -> {
                     issue=Issue.RECEIPT;
@@ -199,7 +260,7 @@ final class CodexResponses {
                     item.remove("content");
                     if(deep())continue;
                     if(!item.isNull("encrypted_content"))
-                        require(opaque.contains(Protocol.hash(string(item,"encrypted_content"))));
+                        require(nativeTools||opaque.contains(Protocol.hash(string(item,"encrypted_content"))));
                     item.put("summary",new JSONArray());
                 }
                 default -> throw new IOException();
@@ -207,7 +268,7 @@ final class CodexResponses {
             rebuilt.put(item);
         }
         issue=Issue.RECEIPT;
-        require(pending.isEmpty()&&ids.containsAll(receipts)&&rebuilt.length()>0);
+        require(pending.isEmpty()&&(nativeTools||ids.containsAll(receipts))&&rebuilt.length()>0);
         thinking.keySet().retainAll(ids);
         return rebuilt;
     }
@@ -476,12 +537,22 @@ final class CodexResponses {
                 case "function_call" -> {
                     issue=Issue.TOOL;
                     String call=string(item,"call_id");
-                    require(!summaryOnly&&!calls.containsKey(call)&&menu.contains(item.opt("name"))&&item.isNull("namespace"));
+                    require(!summaryOnly&&!calls.containsKey(call)&&(nativeTools?nativeDeclared(item):menu.contains(item.opt("name"))&&item.isNull("namespace")));
                     issue=Issue.ARGUMENTS;
                     ApiReply.strict(string(item,"arguments"));
                     calls.put(call,invocation(item));
                     receipts.add(call);
                     if(previous!=null){thinking.put(call,previous);previous=null;}
+                    reply=true;
+                }
+                case "custom_tool_call","tool_search_call" -> {
+                    issue=Issue.TOOL;
+                    require(nativeTools&&!summaryOnly);
+                    String key=string(item,"call_id");
+                    if("custom_tool_call".equals(item.opt("type")))
+                        require(nativeDeclared(item)&&"apply_patch".equals(item.opt("name"))&&item.opt("input") instanceof String);
+                    else require(menu.contains("::tool_search"));
+                    require(calls.putIfAbsent(key,Protocol.hash(item.toString()))==null);
                     reply=true;
                 }
                 case "message" -> {
@@ -542,7 +613,7 @@ final class CodexResponses {
     // still match the task menu and receipt.
     private void normalizeNamespace(JSONObject item){
         var ns=item.opt("namespace");
-        if(item.isNull("namespace")||"CHATGPT".equals(pinned.provider())&&
+        if(item.isNull("namespace")||!nativeTools&&"CHATGPT".equals(pinned.provider())&&
             "function_call".equals(item.opt("type"))&&("".equals(ns)||"functions".equals(ns)))
             item.remove("namespace");
     }

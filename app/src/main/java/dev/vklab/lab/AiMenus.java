@@ -153,7 +153,6 @@ final class AiMenus {
     static int engineNote(AgentDriver.Engine engine,int why){
         if(why!=0)return why;
         return switch(engine){
-            case KOOG -> R.string.engine_deprecated;
             case ADK -> R.string.engine_default;
             case CODEX -> R.string.engine_codex_providers;
         };
@@ -163,7 +162,7 @@ final class AiMenus {
         var box=start(a.getString(R.string.ui_mode));
         modeOption(box,a.getString(R.string.ui_chat_mode),a.getString(R.string.ui_apply_manually),chat,chooseChat);
         for(var engine:AgentDriver.Engine.values()){
-            int why=CodexDriver.unavailable(engine,vendor,model);
+            int why=CodexDriver.unavailable(a,engine,vendor,model);
             String status=a.getString(engineNote(engine,why));
             modeOption(box,"Agent · "+engine.title,status,!chat&&engine==current,why==0?()->choose.accept(engine):null);
         }

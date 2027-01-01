@@ -447,7 +447,7 @@ final class StudioActionSchema {
     static boolean adbLabInput(String value){
         return !value.matches("[+0-9 =.-]{4,}")&&publicInput(value.replace('+','_').replace('=','_'));
     }
-    // Koog sees browser-specific names. Inputs and execution use the existing frame-bound actions.
+    // ADK sees browser-specific names. Inputs and execution use the existing frame-bound actions.
     static final List<String> WEB_SLOT=List.of("web");
     private static final Map<String,String> PAGE_ACTIONS=Map.of(
         "browser_view","device_view","browser_click","device_tap","browser_type","device_text",

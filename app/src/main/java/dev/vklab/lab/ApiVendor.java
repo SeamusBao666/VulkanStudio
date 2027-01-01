@@ -85,6 +85,8 @@ enum ApiVendor {
     boolean codexSupported(String id,String effort){
         if(this!=OPENAI&&this!=DEEPSEEK)return false;
         if(id.isEmpty())id=ids.get(0);
+        // Flash requires the optional Code Mode runtime. The ordinary ADK provider is unaffected.
+        if(BuildConfig.CLI_RUNTIME&&this==DEEPSEEK&&"deepseek-flash".equals(id))return false;
         // Manual model names cannot grant access to native Responses or override a live catalog.
         var live=catalog;
         var entry=live==null?preset(id):live.get(id);

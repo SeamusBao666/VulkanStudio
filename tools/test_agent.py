@@ -29,6 +29,7 @@ else:
 
 
 TOOLS = Path(__file__).resolve().parent
+APP_BUILD = Path(os.environ.get("STUDIO_TEST_BUILD", TOOLS.parent / "app/build")).resolve()
 HELLO = {"protocolVersion":"2025-11-25", "capabilities":{}, "clientInfo":{"name":"test","version":"1"}}
 CONSOLE = {"name": "编译测试", "mode": "console", "files": {
     "main.cpp": '#include "util.hpp"\nint main(){return add(2,3)-5;}',
@@ -807,7 +808,7 @@ class JVMTests(unittest.TestCase):
         output = tempfile.TemporaryDirectory()
         cls.addClassCleanup(output.cleanup)
         # LocalBridge uses the real project filename rules. Assemble the app before the JVM tests.
-        classes = TOOLS.parent / "app/build/intermediates/javac/debug/compileDebugJavaWithJavac/classes"
+        classes = APP_BUILD / "intermediates/javac/debug/compileDebugJavaWithJavac/classes"
         deps = os.environ["STUDIO_TEST_JARS"]
         if classes.is_dir():
             deps += os.pathsep + str(classes)
@@ -857,7 +858,7 @@ class JVMTests(unittest.TestCase):
     def test_shared_limits_and_edits(self):
         root = TOOLS.parent
         sdk = Path(os.environ["ANDROID_HOME"]) / "platforms/android-36/android.jar"
-        jar = root / "app/build/intermediates/compile_and_runtime_not_namespaced_r_class_jar/debug/processDebugResources/R.jar"
+        jar = APP_BUILD / "intermediates/compile_and_runtime_not_namespaced_r_class_jar/debug/processDebugResources/R.jar"
         checks = root / "app/src/androidTest/java/dev/vklab/lab/SharedChecks.java"
         with tempfile.TemporaryDirectory() as output:
             cp = os.pathsep.join((output, self.cp, str(jar), str(sdk)))
@@ -873,7 +874,7 @@ class JVMTests(unittest.TestCase):
         ids = [item.text for item in ET.parse(xml).findall("./appfunction/function_id")]
         self.assertEqual(len(ids), len(set(ids)))
         sdk = Path(os.environ["ANDROID_HOME"]) / "platforms/android-36/android.jar"
-        jar = root / "app/build/intermediates/compile_and_runtime_not_namespaced_r_class_jar/debug/processDebugResources/R.jar"
+        jar = APP_BUILD / "intermediates/compile_and_runtime_not_namespaced_r_class_jar/debug/processDebugResources/R.jar"
         with tempfile.TemporaryDirectory() as output:
             cp = os.pathsep.join((output, self.cp, str(jar), str(sdk)))
             subprocess.run([str(self.java/"javac"), "-encoding", "UTF-8", "-classpath", cp, "-d", output,
@@ -967,7 +968,7 @@ class JVMTests(unittest.TestCase):
             from . import codex_mcp_check
         else:
             import codex_mcp_check
-        size, actions, byte_count = codex_mcp_check.check(str(self.java/"java"), self.cp, TOOLS.parent / "app/build/generated")
+        size, actions, byte_count = codex_mcp_check.check(str(self.java/"java"), self.cp, APP_BUILD / "generated")
         self.assertGreaterEqual(actions,48)
         self.assertEqual(size, 20)
         print(f"Codex MCP: {size} tools, {actions} actions, {byte_count} UTF-8 bytes")
@@ -979,7 +980,7 @@ class JVMTests(unittest.TestCase):
         sdk = Path(os.environ["ANDROID_HOME"]) / "platforms/android-36/android.jar"
         with tempfile.TemporaryDirectory() as out:
             # Retired transport fixtures only exist in the instrumentation APK.
-            fixtures = root/"app/build/intermediates/javac/debugAndroidTest/compileDebugAndroidTestJavaWithJavac/classes"
+            fixtures = APP_BUILD / "intermediates/javac/debugAndroidTest/compileDebugAndroidTestJavaWithJavac/classes"
             cp = os.pathsep.join((out, self.cp, str(fixtures), str(sdk)))
             subprocess.run([str(self.java/"javac"), "-encoding", "UTF-8", "-classpath", cp,
                             "-d", out, str(TOOLS/"ControlLabChecks.java")], check=True, timeout=40)
@@ -987,7 +988,7 @@ class JVMTests(unittest.TestCase):
 
     def test_task_actions(self):
         subprocess.run([str(self.java/"java"), "-cp", self.cp, "dev.vklab.lab.TaskActionChecks"],
-                       cwd=TOOLS.parent / "app/build/generated", check=True, timeout=30)
+                       cwd=APP_BUILD / "generated", check=True, timeout=30)
 
     @unittest.skipUnless(os.environ.get("STUDIO_TEST_ADK") == "1", "Opt in to ADK checks")
     def test_task_adk(self):
@@ -1001,11 +1002,7 @@ class JVMTests(unittest.TestCase):
 
     def test_sdk_reads(self):
         subprocess.run([str(self.java/"java"), "-cp", self.cp, "dev.vklab.lab.SdkReadChecks"],
-                       cwd=TOOLS.parent / "app/build/generated", check=True, timeout=30)
-
-    @unittest.skipUnless(os.environ.get("STUDIO_TEST_KOOG") == "1", "Opt in to Kotlin client checks")
-    def test_provider_contract(self):
-        self._provider_contract("KOOG")
+                       cwd=APP_BUILD / "generated", check=True, timeout=30)
 
     @unittest.skipUnless(os.environ.get("STUDIO_TEST_ADK") == "1", "Opt in to ADK checks")
     def test_provider_adk(self):
@@ -1025,10 +1022,6 @@ class JVMTests(unittest.TestCase):
             for suite in ("ProviderContract", "ProviderContinuationChecks"):
                 subprocess.run([str(self.java/"java"), "-cp", runtime, "dev.vklab.lab." + suite, engine],
                                check=True, timeout=75)
-
-    @unittest.skipUnless(os.environ.get("STUDIO_TEST_KOOG") == "1", "Opt in to Kotlin client checks")
-    def test_chatgpt_koog(self):
-        self._chatgpt("KOOG")
 
     @unittest.skipUnless(os.environ.get("STUDIO_TEST_ADK") == "1", "Opt in to ADK checks")
     def test_chatgpt_adk(self):
@@ -1054,17 +1047,12 @@ class JVMTests(unittest.TestCase):
             self.assertEqual(run.returncode, 0)
             self.assertIn("PASS ChatGPT", run.stdout)
 
-    @unittest.skipUnless(os.environ.get("STUDIO_TEST_KOOG") == "1", "Opt in to Kotlin client checks")
-    def test_task_koog(self):
-        output = self._driver_probe("KOOG")
-        # TaskProbe compares exact identities with the live catalog. Keep no second tool count here.
-        self.assertRegex(output, r"PASS direct tools · [1-9]\d* actions · Koog")
-        self.assertIn("ordered edit/read", output)
-        self.assertIn("SSE + disconnect + cancellation + compression", output)
-
     @unittest.skipUnless(os.environ.get("STUDIO_TEST_ADK") == "1", "Opt in to ADK checks")
     def test_driver_adk(self):
-        self._driver_probe("ADK")
+        output = self._driver_probe("ADK")
+        self.assertRegex(output, r"PASS direct tools · [1-9]\d* actions · ADK")
+        self.assertIn("ordered edit/read", output)
+        self.assertIn("SSE + disconnect + cancellation", output)
 
     def _driver_probe(self, engine):
         cp = (TOOLS.parent / "studio-agent/build/client-classpath.txt").read_text()
@@ -1073,17 +1061,17 @@ class JVMTests(unittest.TestCase):
         runtime = os.pathsep.join((cp, self.cp, str(android)))
         run = subprocess.run([str(self.java/"java"), "-Dfile.encoding=UTF-8", "-cp", runtime,
                               "dev.vklab.lab.TaskActionChecks", engine],
-                             cwd=TOOLS.parent / "app/build/generated", encoding="utf-8",
+                             cwd=APP_BUILD / "generated", encoding="utf-8",
                              capture_output=True, timeout=100)
         self.assertEqual(run.returncode, 0, "Embedded client failure")
         self.assertIn("PASS provider port · amendment · screenshot · " + engine, run.stdout)
         return run.stdout
 
-    @unittest.skipUnless(os.environ.get("STUDIO_TEST_KOOG") == "1", "Opt in to Kotlin client checks")
+    @unittest.skipUnless(os.environ.get("STUDIO_TEST_ADK") == "1", "Opt in to Kotlin client checks")
     def test_kotlin_mcp(self):
         cp = (TOOLS.parent / "studio-agent/build/client-classpath.txt").read_text()
         with subprocess.Popen([str(self.java/"java"), "-cp", self.cp, "dev.vklab.lab.StudioContractChecks", "serve"],
-                              cwd=TOOLS.parent / "app/build/generated", text=True, stdin=subprocess.PIPE,
+                              cwd=APP_BUILD / "generated", text=True, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE) as fixture:
             try:
                 url = fixture.stdout.readline()
@@ -1095,9 +1083,9 @@ class JVMTests(unittest.TestCase):
                 self.assertIsNotNone(count)
                 self.assertGreaterEqual(int(count[2]),48)
                 self.assertEqual(int(count[1]),20)
-                self.assertIn("Koog · GPT API 2 simulated model turns · 2 tool calls", reply.stdout)
+                self.assertIn("ADK · GPT API 2 simulated model turns · 2 tool calls", reply.stdout)
                 self.assertIn("DeepSeek 3 simulated model turns · 3 tool calls", reply.stdout)
-                self.assertIn("SSE + disconnect + cancellation + compression", reply.stdout)
+                self.assertIn("SSE + disconnect + cancellation", reply.stdout)
             finally:
                 fixture.stdin.close()
 

@@ -10,7 +10,7 @@ final class ChatGptProvider implements AgentProvider {
     private final Observer observer;
     private final long session;
     private volatile AgentDriver.Model pinned;
-    private final CodexResponses codex=new CodexResponses();
+    private final CodexResponses codex=new CodexResponses(BuildConfig.CLI_RUNTIME);
     private volatile boolean closed;
     ChatGptProvider(ChatGptAuth auth,Observer observer){
         this.auth=auth;this.observer=observer;

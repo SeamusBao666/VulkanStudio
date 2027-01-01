@@ -200,7 +200,7 @@ final class ReviewChecks {
         });
         test.awaitUi(()->!a.operator.active(),"image response");
         check(reply.count==1&&received.equals(colors),"missing, reordered or changed image");
-        return "PASS real Koog with two synthetic images, decoded pixels in order, single synthetic request";
+        return "PASS real ADK with two synthetic images, decoded pixels in order, single synthetic request";
     }
 
     private String agent()throws Exception{
@@ -241,8 +241,8 @@ final class ReviewChecks {
             a.loadDraft(draft);
             ProviderChecks.begin(a,"初始化并仅提交 main.cpp",new StudioOperator.Grant(false),script,null);
         });
-        test.awaitUi(()->!a.operator.active(),"Koog task");
-        check(script.step==7,"Koog stopped before result "+script.step);
+        test.awaitUi(()->!a.operator.active(),"ADK task");
+        check(script.step==7,"ADK stopped before result "+script.step);
         try(var repo=GitStore.open(a,draft.key())){
             var head=repo.head();
             var stored=repo.read(draft.name,head.id()).project();
@@ -250,7 +250,7 @@ final class ReviewChecks {
             check(head.id().name().equals(script.commit)&&stored.files.keySet().equals(Set.of("main.cpp"))&&
                 stored.files.get("main.cpp").equals(draft.files.get("main.cpp"))&&
                 changes.size()==1&&changes.get(0).path().equals("other.cpp"),"HEAD or diff");
-            return "PASS synthetic provider, Koog 7 requests, JGit "+script.commit+" HEAD=main.cpp diff=other.cpp";
+            return "PASS synthetic provider, ADK 7 requests, JGit "+script.commit+" HEAD=main.cpp diff=other.cpp";
         }
     }
 
@@ -369,7 +369,7 @@ final class ReviewChecks {
         });
         test.awaitUi(()->!a.operator.active(),"cancel review");
         check(script.step==2&&!a.deviceActive()&&a.approvalMode()==Approval.MANUAL,"review revoked");
-        return "PASS pre/post HEAD, delete rollback, protected sheet, unknown capability, retry, sensitive input, Koog history to run stopped";
+        return "PASS pre/post HEAD, delete rollback, protected sheet, unknown capability, retry, sensitive input, ADK history to run stopped";
     }
     private static boolean contains(android.view.View view,String s){
         if(view instanceof android.widget.TextView text&&text.getText().toString().contains(s))return true;

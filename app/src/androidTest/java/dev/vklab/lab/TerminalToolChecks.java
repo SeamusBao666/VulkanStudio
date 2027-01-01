@@ -7,7 +7,7 @@ import org.json.JSONObject;
 import static dev.vklab.lab.Protocol.obj;
 import static dev.vklab.lab.StudioAiChecks.check;
 
-/** Disposable project only. The synthetic provider sees native Koog tool receipts. No human input. */
+/** Disposable project only. The synthetic provider sees native ADK tool receipts. No human input. */
 final class TerminalToolChecks {
     private static <T> T ui(Instrumentation test,java.util.concurrent.Callable<T> action)throws Exception{
         var call=new java.util.concurrent.FutureTask<>(action);
@@ -66,7 +66,7 @@ final class TerminalToolChecks {
         });
         for(int i=0;i<600&&ui(test,a.operator::active);i++)Thread.sleep(100);
         check(!a.operator.active()&&script.done,"terminal tool #"+script.step);
-        out.putString("atoms","PASS 2 discovery + 15 grouped simulated deepseek-flash calls through real Koog and Studio project tools");
+        out.putString("atoms","PASS 2 discovery + 15 grouped simulated deepseek-flash calls through real ADK and Studio project tools");
         for(String raw:List.of("cat notes.md | wc","cat ../main.cpp | wc","cat main.cpp | sh","cat main.cpp | head; ls",
             "tree | grep a | adb","sh","id","git push","cat main.cpp | grep $HOME","cat main.cpp | wc > file")){
             try{

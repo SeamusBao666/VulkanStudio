@@ -38,7 +38,6 @@ public final class LocalProtocolCheck implements AgentDriver.Host,AgentDriver.Ac
     }
     public static void main(String[] args)throws Exception{
         require(AgentDriver.Engine.ADK.supports("LOCAL")&&!AgentDriver.Engine.CODEX.supports("LOCAL"));
-        require(!AgentDriver.Engine.KOOG.supports("LOCAL"));
         // Same codec as Android Chat. It must not make tools available.
         try(var codec=AgentDriver.open()){
             var chat=new AgentDriver.Transport(){

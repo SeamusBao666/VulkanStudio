@@ -59,6 +59,7 @@ final class AiHistory {
         return new AiHistory(root,root.auth.ownerForRemoval());
     }
     boolean identified(){return !profile.isEmpty();}
+    String profileId(){return profile;} // Already scoped, opaque account identity. Never opens credentials.
     AiHistory scoped()throws IOException{
         return auth==null?this:new AiHistory(this,auth.historyOwner());
     }

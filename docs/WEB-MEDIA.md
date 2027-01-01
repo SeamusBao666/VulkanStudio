@@ -33,7 +33,7 @@
 | 公开 PDF | `page` 从 1 开始，只打开指定页，文档 1 至 200 页。Android 15 起或 Android 14 已有 S 扩展 13 的设备可用系统文字接口，每页至多 24,000 个 UTF-16 单元。其余设备或扫描件保留页面预览，不做本机 OCR。 | 本页文字、页码和总页数，可附本页 PNG。仅当支持 PDF、本机判定单页无表单、无保护且不超过 1 MiB 时，另可勾选完整原件。原件可能有预览未显示的隐藏信息。 |
 | 公开 H.264 MP4 | 限 0.3 至 20 秒、最长边 1,920、总像素不超过 2,073,600，最多 1,200 个视频样本。允许一条可选 AAC 音轨。按时长 1/6、1/2、5/6 取最近帧，合成三联图。 | 资料信息和目标采样时间，可附一张三联图。支持原生视频且可安全封装时可另选静音开头片段，上限为 3 秒、全长一半、180 样本和 1 MiB。不会发送整个 MP4、源音频或视频链接给托管文件服务。 |
 
-直接预览的媒体每份上限 4 MiB。每次用户输入至多 8 个访问地址、4 次媒体页或预览尝试，接纳的媒体快照共 8 MiB。重复读取已审阅页只返回缓存文字及元数据。PDF 翻页复用已下载的文件。各页另行确认，未批准内容不传给模型。原生 PDF 或 MP4 文件每个任务合计最多一份，须本人明确勾选。默认不勾选。文件替代该次 PNG。已确认附件可能随 Koog 的本次任务上下文在后续请求中重复发送，计入用量和内存预算。取消无法收回已经完成的发送。
+直接预览的媒体每份上限 4 MiB。每次用户输入至多 8 个访问地址、4 次媒体页或预览尝试，接纳的媒体快照共 8 MiB。重复读取已审阅页只返回缓存文字及元数据。PDF 翻页复用已下载的文件。各页另行确认，未批准内容不传给模型。原生 PDF 或 MP4 文件每个任务合计最多一份，须本人明确勾选。默认不勾选。文件替代该次 PNG。已确认附件可能随 ADK 的本次任务上下文在后续请求中重复发送，计入用量和内存预算。取消无法收回已经完成的发送。
 
 `web_fetch(url, offset?, page?)` 的 `originalUrl`、`url`、`httpStatus`、`title`、`mime`、`references`、`truncated`、`next` 用于核对来源和范围。媒体另有来源文件的 `sha256`、字节数及页码或目标采样时间。`imageAttached`、`fileAttached` 描述本轮附件，`imageUnavailable` 表示只有文字或元数据。回执记录用户选择，模型的回答或处理结果另行确认。没有视觉附件时不得推断图片内容。
 
@@ -41,26 +41,26 @@
 
 ## 模型连接与费用
 
-VicoFun 只调用当前用户选择的连接。上游 [Koog 参数](https://docs.koog.ai/llm-parameters/)、[模型能力](https://docs.koog.ai/model-capabilities/)和[附件类型](https://docs.koog.ai/prompts/prompt-creation/multimodal-content/)说明 SDK 能表达的内容。端点、目录、模型和用户授权还要逐一满足。
+VicoFun 只调用当前用户选择的连接。端点、目录、模型和用户授权还要逐一满足。
 
 | 连接 | 视觉输入 | 搜索决策 |
 | --- | --- | --- |
 | ChatGPT 套餐的 VicoFun Responses 连接 | 登录后目录明确列出 `image` 才允许 PNG。没有原生 PDF 或 MP4 通路。 | 不推断 Pro 权益。现有请求只接受 VicoFun 工具，不能从 API 文档推断套餐可用托管检索。 |
-| OpenAI API | 使用已有 Chat Completions 通路和模型目录的图像能力，只发 PNG。 | [官方检索](https://platform.openai.com/docs/guides/tools-web-search)在 Responses 和 Chat Completions 的模型、调用形式和费用不同。Koog 1.5.0 有 `webSearchOptions` 和 Responses 工具类型，当前普通预设不自动切换搜索模型。 |
+| OpenAI API | 使用已有 Chat Completions 通路和模型目录的图像能力，只发 PNG。 | [官方检索](https://platform.openai.com/docs/guides/tools-web-search)在 Responses 和 Chat Completions 的模型、调用形式和费用不同。当前普通预设不自动切换搜索模型。 |
 | Claude API | 只在现有图像连接允许时发 PNG。 | 服务端检索涉及额外工具、计费和引用规则，未接入。 |
 | Gemini API | `generateContent` 端点支持 PNG，已核对的 `gemini-3.1-flash-lite` 和 `gemini-3.5-flash-lite` 预设还可选择[视频](https://ai.google.dev/gemini-api/docs/video-understanding)或 [PDF](https://ai.google.dev/gemini-api/docs/document-processing)。新目录须明确支持相应类型，目录收窄时跟随收窄。 | [Google 搜索接地](https://ai.google.dev/gemini-api/docs/google-search)有独立计费和展示约束。当前不配置 `googleSearch`。 |
 | DeepSeek API | 依据[官方视觉说明](https://api-docs.deepseek.com/guides/vision/)和当前目录，`deepseek-flash` 预设允许图片，`deepseek-v4-pro` 预设按纯文本处理。没有原生 PDF 或视频。 | 不从 OpenAI 兼容性推断托管搜索可用。 |
 
 未知能力优先返回文字。上述矩阵描述 VicoFun 已实现的连接，服务方可能按模型、权限、地区或配额拒绝请求，需本人真机确认。当前只有一条搜索路径 `web_search → ExaSearch → web_search_exa`，不会同时触发供应商检索。代理连接、Cookie、登录态、工程文件或 API 密钥不会传给 Exa。未配置模型连接也能离线导入和运行工程。
 
-`:studio-agent` 用 Koog 1.5.0 的 `LLMCapability.Vision.Image`、`Vision.Video` 和 `Document` 描述能力，用 `AttachmentSource.Image`、`Video`、`File` 表达已确认的二进制内容。工具结果先和工具 ID 配对，再按当前供应商规则附上内容。只有当前确认的 `web_fetch` 才能返回 PDF 或视频附件。现有 Gemini 适配映射为 `inlineData`，不构造文件托管 URL。序列化和发送前再次核对格式及模型。禁止用第二个工具循环、通用系统操控或隐式账号切换绕过这些边界。各入口职责见[架构](AI-ARCHITECTURE.md)，依赖与许可证见[升级清单](AI-UPGRADE.md)、[联网指南](WEB-RESEARCH.md)和 [NOTICE](../NOTICE)。
+`:studio-agent` 用 `AgentDriver.Model` 核验媒体能力，并通过 ADK 的 `Blob` 传递已确认的图片、PDF 或视频。工具结果先和工具 ID 配对，再按当前供应商规则附上内容。只有当前确认的 `web_fetch` 才能返回 PDF 或视频附件。现有 Gemini 适配映射为 `inlineData`，不构造文件托管 URL。序列化和发送前再次核对格式及模型。禁止用第二个工具循环、通用系统操控或隐式账号切换绕过这些边界。各入口职责见[架构](AI-ARCHITECTURE.md)，依赖与许可证见[升级清单](AI-UPGRADE.md)、[联网指南](WEB-RESEARCH.md)和 [NOTICE](../NOTICE)。
 
 ## 实现与验证
 
 - 继续使用 jsoup 1.24.1、OkHttp 4.12.1、Ktor 3.6.1 和 Kotlin MCP 客户端 0.17.0。此次没有新应用依赖、通用浏览器、播放器或原生解码库。使用系统 `ImageDecoder`、`PdfRenderer`、`PdfRendererPreV`、`MediaExtractor`、`MediaMetadataRetriever` 和 `MediaMuxer`。设备更新、支持的编解码器和文档字体会影响结果。
 - 限制 HTTPS、DNS 候选地址、同主机跳转、类型、解压后大小和格式签名。图片及文档交给非导出的独立 UID 服务。视频服务 `:webFrames` 也不导出，因 Android 媒体服务访问限制，使用本应用 UID 的单独进程。它与主应用共享权限，不能视为强安全隔离。只传已打开且无目录项的只读 FD，不向解码器传 URL。Binder 返回有界只读共享内存。没有系统解码能力时安全失败。
 - HTTP 总期限 18 秒，搜索 24 秒，系统解码服务连接最多 5 秒、单次解码 10 秒，整次资料任务另有 35 秒截止。进入人工预览后不占用网络计时。取消和失去前台会撤销待审权限、关闭连接、解绑解码服务并丢弃迟到回复。每次网络批准、选发内容、源码库导入、构建和运行的权限分别校验。审批开关只供本人操作。
-- 真实公网测试由 `-PstudioLive` 显式启用。宿主可通过测试专用 CONNECT 代理，APK 固定直连。`ComposerFlow` 走 Android 16 Robolectric 的实际输入框、弹窗、Koog 与业务工具。供应商响应为确定性夹具，未调用付费模型。真实文档取自 Khronos、W3C、MDN。网络示例在执行外部解码器前按固定 SHA-256 核对 PDF、MP4。自制媒体通过测试拦截器供给，不声称是线上服务。
+- 真实公网测试由 `-PstudioLive` 显式启用。宿主可通过测试专用 CONNECT 代理，APK 固定直连。`ComposerFlow` 走 Android 16 Robolectric 的实际输入框、弹窗、ADK 与业务工具。供应商响应为确定性夹具，未调用付费模型。真实文档取自 Khronos、W3C、MDN。网络示例在执行外部解码器前按固定 SHA-256 核对 PDF、MP4。自制媒体通过测试拦截器供给，不声称是线上服务。
 - `webLiveDocumentAndReferenceToAperture` 要求收到 Khronos 的真实屏障说明、自制设计 PDF 的正文和实际 PNG 像素。夹具从预览像素取得两种颜色，控制既有工具导入官方 Earcut 2.2.4（ISC）、写入受审样例、保存、编译及核查状态。代码来自 `samples/research`，没有用真实模型推理生成。断网后换新应用沙箱，从工程导入入口读回导出的 ZIP，验证冷编译和删除所附头文件后的失败。
 - 宿主媒体测试用 Robolectric 原生图像解码、Poppler 和 FFmpeg。独立的 Android 系统 PDFium 测试只证明原生库提取能力。Linux Vulkan 软件驱动使用相同源码实际运行，`spirv-val` 验证着色器，并与参考图逐像素核对。Android Vulkan 硬件、系统选择器、绑定服务、登录与真实供应商、付费账单及真机显示均需另验。
 

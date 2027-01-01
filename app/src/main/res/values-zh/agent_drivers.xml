@@ -1,5 +1,4 @@
 <resources>
-    <string name="engine_deprecated">已弃用</string>
     <string name="engine_unavailable">不可用</string>
     <string name="engine_default">默认</string>
     <string name="engine_codex_providers">OpenAI / DeepSeek</string>
@@ -14,4 +13,6 @@
     <string name="engine_codex_not_ready">Codex 暂时无法接收补充，已保留草稿。</string>
     <string name="engine_codex_text_answer">请先用文字回答此问题，图片可在后续消息中补充。</string>
     <string name="engine_codex_unconfirmed">未确认模型收到最后的补充。请核对上一条消息，如有附图请重新选择后再试。</string>
+    <string name="runtime_missing">请先安装与本应用同签名的 ARM64 版 VicoFun 运行组件。</string>
+    <string name="runtime_failed">无法打开 VicoFun 运行组件，请检查版本和签名后重试。</string>
 </resources>

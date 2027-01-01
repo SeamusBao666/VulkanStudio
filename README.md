@@ -2,9 +2,9 @@
 
 **体验 Vibe Coding 的乐趣**
 
-[完整 APK 构建](docs/BUILD-THREE-DRIVERS.md) · [三驱动与供应商](docs/AGENT-DRIVERS.md) · [许可](LICENSE) · [第三方声明](NOTICE)
+[完整 APK 构建](docs/BUILD-THREE-DRIVERS.md) · [Agent 驱动与供应商](docs/AGENT-DRIVERS.md) · [许可](LICENSE) · [第三方声明](NOTICE)
 
-`main` 为常规开发分支，`GP` 使用相同的 APK 构建方式，并提供 Android 产物核验工具。普通直装 APK 包含 Codex、ADK（默认）和 Koog（已弃用，仍可选）。手机无需安装 Termux 或虚拟机。模型服务需要自行配置有权使用的连接。
+`main` 为常规开发分支，`GP` 使用相同的 APK 构建方式，并提供 Android 产物核验工具。内置 Agent 默认使用 ADK。普通直装 APK 保留内置 Codex，个人 ARM64 候选版可另装 [Codex CLI 运行组件](tools/cli_runtime/README.md)。手机无需安装 Termux 或虚拟机。使用云模型需自行配置有权使用的连接。
 
 个人手机直装版在前台空闲时检查本仓库的公开 GitHub Releases，成功后一天内不重复自动检查。也可从右上角「检查更新」手动查询。检查只请求公开版本信息，GitHub 会收到网络地址，应用不附带账号凭据、工程或历史。下载和安装分别由本人选择，Android 负责最终安装授权。只接受同包名、同一签名、版本号递增且架构和摘要匹配的安装包。签名不同的版本请先导出工程和运行文件。Play 构建不包含此更新客户端。
 
@@ -18,7 +18,7 @@ Google Play 的[构建说明](distribution/play/README.md)单独维护。商店�
 
 VicoFun 提供编译器、SDK、Android 窗口和运行控制。开发者和 AI 都可以从空工程写原生代码，自行管理 Vulkan、OpenXR 和 PICO Spatial 的初始化、渲染循环、输入与资源回收。每个内置示例都提供可编辑的完整工程。
 
-[AI 架构与边界](docs/AI-ARCHITECTURE.md)记录业务能力与授权入口的分工。[内置 Agent 驱动](docs/AGENT-DRIVERS.md)说明如何切换 Codex、ADK 与已弃用的 Koog，以及各连接的测试范围。[Web 62 资料与图形示例](docs/WEB-MEDIA.md)说明 PDF、图片、字幕和短片的本地预览、模型支持与离线 Vulkan 验收。
+[AI 架构与边界](docs/AI-ARCHITECTURE.md)记录业务能力与授权入口的分工。[内置 Agent 驱动](docs/AGENT-DRIVERS.md)说明如何切换 ADK 与 Codex。个人版 CLI 的授权与测试范围见[能力矩阵](docs/AI-COVERAGE.md#本轮改动的权限与结果核对)。[Web 62 资料与图形示例](docs/WEB-MEDIA.md)说明 PDF、图片、字幕和短片的本地预览、模型支持与离线 Vulkan 验收。
 
 [VicoFun 联网与依赖指南](docs/WEB-RESEARCH.md) 介绍内置 Agent 读取公共网页、检索技术资料以及「工程 → 第三方库」。源码、清单和许可随普通工程 ZIP 保存，可离线编译。常规版和 Play 版均提供这些能力，也可用独立的 `-PwebPreview` 包并装测试。
 
@@ -268,9 +268,13 @@ Gradle 从 Maven Central 获取 Khronos `org.khronos.openxr:openxr_loader_for_an
 
 内置 Agent 和获操作授权的 MCP 客户端可以[查阅当前版本的 SDK 头文件](docs/AI-OPERATOR.md#查阅-sdk-头文件)。例如可以让 AI 先查 Spatial 容器的创建参数，再从空白 C++ 工程写起。查询使用本机安装包里的声明，无需先编译工程。
 
-点「内置 AI ▾」选择提供方。默认 Agent 驱动为 ADK，也可手动选用 Koog（已弃用）。已有选择会保留。两者和普通对话均支持 OpenAI API、DeepSeek、Claude、Gemini 和 [GLM 标准 API](docs/AI-OPERATOR.md#glm-标准-api)。具体工具与图片能力取决于模型，参见[供应商兼容性](docs/PROVIDER-COMPATIBILITY.md)。使用 API 可能产生费用。
+点「内置 AI ▾」选择提供方。Agent 默认使用 ADK。Koog 驱动已移除，旧版选择 Koog 的用户升级后改用 ADK，保留对话历史和审批选择。ADK 和普通对话均支持 OpenAI API、DeepSeek、Claude、Gemini 和 [GLM 标准 API](docs/AI-OPERATOR.md#glm-标准-api)。普通对话没有工具执行权。具体工具与图片能力取决于模型，参见[供应商兼容性](docs/PROVIDER-COMPATIBILITY.md)。使用 API 可能产生费用。
 
 普通直装版的 Codex 支持兼容的 OpenAI API 和 DeepSeek 连接。ChatGPT 套餐和 API 独立授权与计费。普通版与 Play 版均关闭套餐登录，只有具备相应资格的个人本地实验构建可单独启用。通过「更多选项 → 关于 VicoFun → 许可与源码」离线查看原生组件的许可和源码获取方式。
+
+个人 ARM64 候选版可直接使用 ADK，也可从「内置 AI」选择[本地 4B 模型](tools/local-llama/README.md)，下载或导入权重后离线推理。两者都无需安装 CLI。要使用「Agent · Codex」，请先通过 Android 安装与编辑器同签名的运行组件，再从前台发起任务。组件可独立升级或卸载。卸载会清除组件内的 CLI 会话，编辑器保留工程和已保存的对话历史。
+
+该候选版在 ARM64 真机上运行 Codex CLI 0.180.0，已用 DeepSeek V4 Pro 官方 Responses 验证文字回复和原生 Shell 修改示例工程，编辑器实际编译运行。OpenAI 仅用回放测试协议。尚未验证 ChatGPT 订阅、云端识图或第三方套餐权益。DeepSeek Flash 和 GLM 暂未开放 CLI 接入，仍可在 ADK 中按模型能力使用。
 
 点齿轮只查看当前厂商的设置。每家可保存一把 API Key。支持 ChatGPT 登录的个人构建中，OpenAI 还可同时保留一个订阅账号。由你在「内置 AI → OpenAI」选择接入方式，两边独立授权、计费和保存历史。
 
@@ -463,7 +467,9 @@ for (const auto& p : fingers) {
 
 工具链的 22 个上游 Debian 原始包已保存在 `prebuilt/toolchain-debs`，`download.py` 会按两个架构的锁文件校验 SHA-256 并离线复制到 `native/Experiment/toolchain/downloads`，不依赖 Termux 仓库线上是否还保留旧版本。对应的第三方许可与 `libiconv`、`zstd` 源码归档保存在 `licenses/` 与 `prebuilt/sources`。
 
-安装[主机依赖](docs/BUILD-THREE-DRIVERS.md)后，从仓库根目录构建完整包。首次编译 Codex 需要 Linux x86_64 或 Windows 的 WSL2 Ubuntu 24.04。后续构建自动校验并复用本地产物。只给 ARM64 手机使用时，可按[手机构建说明](docs/BUILD-THREE-DRIVERS.md#arm64-手机包)加 `-PphoneArm64`，另行校验单 ABI 产物。macOS 可使用相同版本、经哈希检查的本地构建缓存，或选择明确不包含 Codex 的 `-PstudioLite`。
+安装[主机依赖](docs/BUILD-THREE-DRIVERS.md)后，从仓库根目录构建完整包。普通直装配置保留 Codex JNI 作为回退构建。首次编译这个原生库需要 Linux x86_64 或 Windows 的 WSL2 Ubuntu 24.04。后续构建自动校验并复用本地产物。只给 ARM64 手机使用时，可按[手机构建说明](docs/BUILD-THREE-DRIVERS.md#arm64-手机包)加 `-PphoneArm64`，另行校验单 ABI 产物。macOS 可使用相同版本、经哈希检查的本地构建缓存，或选择明确不包含 Codex 的 `-PstudioLite`。
+
+个人 ARM64 候选版一起使用 `-PphoneArm64 -Plocal4b -PlocalCodex -PcliProduct`。此配置不打包 Codex JNI，组件不可用时会提示原因。单独构建和核验组件见[运行组件说明](tools/cli_runtime/README.md)。该配置不适用于 Play。
 
 ```powershell
 .\gradlew.bat :app:assembleDebug

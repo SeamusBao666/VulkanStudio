@@ -97,14 +97,14 @@ Agent 能指定 VicoFun 提供的清单名，或请本人选预设、粘贴可�
 - `web_fetch(url, offset?, page?)` 限本人在当前输入粘贴的链接和已授权命中地址。只发无凭据的 GET，不发送项目、账号、令牌、Cookie、Referer 或模型请求头。读取公开 HTTP 链接时直接升级到 HTTPS。明文站点不支持。拒绝 IP 字面量、内网域名、非标准端口、凭据和任意查询参数。支持少量文档用参数，例如 `lang`、`version`、`page`。DNS 校验给 OkHttp 实际建连使用的全部候选地址，混合私网地址也拒绝。每跳重新限同一主机、HTTPS、最多 3 次重定向。应用不使用转发代理或禁用证书检查。
 - 正文支持 HTML、XHTML、纯文本、Markdown、WebVTT。本人提供的直接链接允许另行预览有限的 PDF、静态图片和 H.264 MP4。附件下载、其他二进制、受保护媒体、登录和脚本交互不可用。正文选择和动态页面判断是启发式的，须用原文核对。网页下载解压后上限 1 MiB，单页保存至多 96,000 个 UTF-16 单元，每次至多 6,000，按 `next` 从同一内存快照续读。`truncated` 标记达到快照上限。同一输入内限制 8 个地址，失败的原地址不会自动重试。
 - `web_search(query)` 把本轮任务相关的公开检索词和固定的搜索选项交给 `https://mcp.exa.ai/mcp?tools=web_search_exa`。只接受约定格式的结果，响应上限 256 KiB。无密钥、无账号转发、无隐式备用服务。Exa 和实际访问的网站仍能看到 IP 及必要网络信息。选定的模型会收到相应公开的标题、链接和正文或摘要。联网同意独立于模型、编辑和运行授权。
-- `url_out_of_scope` 表示地址超出范围。`unsafe_url`、`non_public_address`、`unsafe_redirect` 表示未满足安全限制。`dynamic_or_restricted`、`login_required`、`unsupported_type` 提示更换公开文本来源。`empty`、`rate_limited`、`search_format` 表示无有效内容、服务限流、返回格式变化。本地回执只列实际返回的来源，Koog、Ktor 和 MCP 的默认工具参数日志已关闭。网页请求 18 秒、搜索 24 秒，另有界面截止时间。点停止、切工程、离开前台会撤销待处理的联网请求，迟到数据不应用。
+- `url_out_of_scope` 表示地址超出范围。`unsafe_url`、`non_public_address`、`unsafe_redirect` 表示未满足安全限制。`dynamic_or_restricted`、`login_required`、`unsupported_type` 提示更换公开文本来源。`empty`、`rate_limited`、`search_format` 表示无有效内容、服务限流、返回格式变化。本地回执只列实际返回的来源，Ktor 和 MCP 的默认工具参数日志已关闭。网页请求 18 秒、搜索 24 秒，另有界面截止时间。点停止、切工程、离开前台会撤销待处理的联网请求，迟到数据不应用。
 - 标题、片段、附件、画面和网页文字都是不可信资料，不能授权、替用户填写批准窗口或作为下载安装命令。读取外部内容后运行、构建、删除等风险操作仍需本人复核。回执的可点击来源由本地工具生成。Chat、外部 MCP、App Functions 均未新增这三项操作。电脑或手机上的其他 MCP 客户端可用各自的检索工具。
 - 沿用应用已有 INTERNET 权限和禁止明文流量的配置。业务工具的限制不构成通用原生沙箱。编译器可读取应用文件，图形、VR 或 Spatial 程序与编辑器共享权限。仅编译和运行已审阅的可信代码，尤其注意预处理指令及静态初始化。
 
 ## 实现与升级
 
-- `StudioActionSchema` 统一描述三个内置动作，`StudioOperator.Session` 复用当前输入、权限、后台撤权、停止和任务回执。`:studio-agent` 仍独占 Koog 1.5.0 的产品适配，驱动、历史和工具循环保持原实现。`:studio-web` 只给本地业务层提供公共读取。向外的 MCP 客户端与 VicoFun 的 MCP 服务端、App Functions 授权分开。
-- [Koog 1.5.0 OpenAI 客户端源码](https://repo.maven.apache.org/maven2/ai/koog/prompt-executor-openai-client-jvm/1.5.0/prompt-executor-openai-client-jvm-1.5.0-sources.jar) 的 `OpenAIParams.kt` 有 `webSearchOptions`，`OpenAIResponsesAPI.kt` 有 `web_search_preview` 和 `WebSearchToolCall`。VicoFun 的套餐授权走 `StudioResponsesClient`。不能由 SDK 字段推断 GPT Pro 账号必有搜索权限。Google 的 [Gemini 搜索接地](https://ai.google.dev/gemini-api/docs/google-search) 有专用配置、来源与展示规则，DeepSeek 的兼容连接也需独立验证。实验不启用任何供应商付费检索，不抓取搜索结果页。
+- `StudioActionSchema` 统一描述三个内置动作，`StudioOperator.Session` 复用当前输入、权限、后台撤权、停止和任务回执。`:studio-agent` 由 ADK 负责历史和工具循环。`:studio-web` 只给本地业务层提供公共读取。向外的 MCP 客户端与 VicoFun 的 MCP 服务端、App Functions 授权分开。
+- VicoFun 的套餐授权走 `StudioResponsesClient`。不能由 SDK 字段推断 GPT Pro 账号必有搜索权限。Google 的 [Gemini 搜索接地](https://ai.google.dev/gemini-api/docs/google-search) 有专用配置、来源与展示规则，DeepSeek 的兼容连接也需独立验证。实验不启用任何供应商付费检索，不抓取搜索结果页。
 - 运行时采用 jsoup 1.24.1（MIT）、OkHttp 4.12.1、Okio 3.18.2、Ktor 3.6.1（Apache-2.0）和 Kotlin MCP 客户端 0.17.0。MCP 保留上游 MIT / Apache-2.0 过渡声明，OkHttp 的公共后缀表另有 MPL-2.0 声明，见 [NOTICE](../NOTICE)。在 SDK 36 上只替换 Ktor 的 OkHttp 5.5 依赖。更新 AGP、Kotlin、Ktor、OkHttp 时核对解析版本、元数据、DEX、许可证及以下测试。当前构建固定 D8/R8 9.1.57 和 Lint 32.5.3，解决原 AGP 8.13 内置工具与 Kotlin 2.4 的元数据兼容问题。上游支持后移除[临时版本覆盖](AI-UPGRADE.md)。
 - Exa 文本结果格式与服务额度可能变化。保持解析集中在 `ExaSearch`，默认失败关闭，不能把搜索摘要冒充实际读过的原文。升级时用真实只读检索核实结果格式、受限地址和取消。未来如采用原生搜索，先分别证明连接的授权、费用、来源标注和撤权能力。
 

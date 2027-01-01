@@ -628,7 +628,7 @@ final class CodexPanel {
             // As before, a controlled click may change the idle driver within Agent,
             // never transition between tool-free Chat and an Agent.
             if(a.controls.clicking()&&chat!=toChat){a.controls.reject(a.getString(R.string.ui_mode));return;}
-            if(!toChat&&CodexDriver.unavailable(next,vendor,model)!=0)return;
+            if(!toChat&&CodexDriver.unavailable(a,next,vendor,model)!=0)return;
             boolean same=chat==toChat&&(chat||next==engine);
             if(!same&&draft!=null){a.hint(a.getString(R.string.ui_resolve_the_ai_preview_first));return;}
             // Store an explicit choice even when the user picks today's default.
@@ -672,7 +672,10 @@ final class CodexPanel {
         policyMode=Approval.preference(preferences.get("approval"));
         previewOnly=Boolean.TRUE.equals(preferences.get("chat"));
         Object saved=preferences.get("engine");
-        if(saved==null)engine=AgentDriver.Engine.ADK;
+        if(saved==null||"KOOG".equals(saved)){
+            engine=AgentDriver.Engine.ADK;
+            if("KOOG".equals(saved))a.getSharedPreferences("agent_driver",0).edit().putString("engine","ADK").apply();
+        }
         else for(var candidate:AgentDriver.Engine.values())if(candidate.name().equals(saved))engine=candidate;
         apiKeys=new ApiKeyStorage(a);
         LocalProfile.restore(a);
@@ -938,7 +941,7 @@ final class CodexPanel {
     }
     private void updateShortcuts(){
         boolean locked=busy()||a.operator.chatting();
-        int why=previewOnly?0:CodexDriver.unavailable(engine,ApiVendor.selected,selection);
+        int why=previewOnly?0:CodexDriver.unavailable(a,engine,ApiVendor.selected,selection);
         String agent="Agent · "+(engine==null?a.getString(R.string.engine_unavailable):engine.title);
         String note=previewOnly?"":a.getString(AiMenus.engineNote(engine,why));
         modePicker.setText(previewOnly?a.getString(R.string.ui_chat):agent+(why==0?" ▾":" !"));

@@ -138,6 +138,11 @@ final class StudioActions {
         if(!backed&&!a.backup())throw new IOException("无法保留原工作区");
         backed=true;
     }
+    void publishDraft(Project candidate)throws IOException{
+        preserve();
+        if(!a.publishDraft(candidate,edits))throw new IOException("无法写入工程草稿");
+        changed=true;
+    }
     void addLibrary(Project candidate)throws IOException{
         preserve();
         if(!a.modify(candidate,a.activePath(),edits))throw new IOException("无法更新工程");

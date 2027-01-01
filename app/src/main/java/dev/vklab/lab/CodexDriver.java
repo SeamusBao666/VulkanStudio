@@ -1,6 +1,7 @@
 package dev.vklab.lab;
 
 import android.content.*;
+import android.app.Activity;
 import android.os.*;
 import android.os.Process;
 import java.io.*;
@@ -10,10 +11,22 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
-/** Only the editor owns a provider. The upstream worker has four anonymous pipes
- * and an isolated UID. No socket, HTTP proxy, directory or credential is shared. */
+/** Only the editor owns a provider. The optional component receives a staged project and
+ * per-task IPC capabilities. The older isolated build uses four anonymous pipes. */
 final class CodexDriver implements AgentDriver, ServiceConnection {
     private final Context context;
+    private final Activity editor;
+    private volatile CliSession session;
+    static String nativeLabel(String name){
+        return switch(name){
+            case "cli.commandExecution" -> "Codex · Shell";
+            case "cli.fileChange" -> "Codex · 工程修改";
+            case "cli.collabAgentToolCall" -> "Codex · 子任务";
+            case "cli.imageView" -> "Codex · 查看图片";
+            case "cli.toolSearch" -> "Codex · 查询工具";
+            default -> null;
+        };
+    }
     private final CompletableFuture<IBinder> ready=new CompletableFuture<>();
     private final AtomicBoolean used=new AtomicBoolean();
     private final List<ParcelFileDescriptor> pipes=new ArrayList<>();
@@ -51,7 +64,7 @@ final class CodexDriver implements AgentDriver, ServiceConnection {
     }
     int delivered(){return inputs.delivered();}
 
-    CodexDriver(Context app){context=app.getApplicationContext();}
+    CodexDriver(Context app){context=app.getApplicationContext();editor=app instanceof Activity a?a:null;}
     private volatile String diagnostic="";
     private enum Phase {
         START("任务准备"), CONTEXT("准备历史和附件"), BIND("启动隔离进程"),
@@ -98,18 +111,23 @@ final class CodexDriver implements AgentDriver, ServiceConnection {
     @Override public String chat(Transport t,Model m,String guide,String task,List<String> images){
         throw new UnsupportedOperationException();
     }
+    static int unavailable(Context app,Engine engine,ApiVendor vendor,ModelProvider.Selection choice){
+        int why=unavailable(engine,vendor,choice);
+        if(why==0&&engine==Engine.CODEX&&BuildConfig.CLI_RUNTIME&&!RuntimePeer.available(app))return R.string.runtime_missing;
+        return why;
+    }
     static int unavailable(Engine engine,ApiVendor vendor,ModelProvider.Selection choice){
         if(engine==null)return R.string.ai_agent_unavailable;
         if(LocalProfile.active())return engine.supports("LOCAL")?0:R.string.local_adk;
         if(engine!=Engine.CODEX)return engine.supports(vendor==null?"CHATGPT":vendor.name())?0:R.string.engine_unsupported_account;
-        if(!BuildConfig.CODEX_ISOLATED)return BuildConfig.PLAY?R.string.engine_no_play:R.string.engine_no_server;
+        if(!BuildConfig.CLI_RUNTIME&&!BuildConfig.CODEX_ISOLATED)return BuildConfig.PLAY?R.string.engine_no_play:R.string.engine_no_server;
         if(vendor==null)return 0; // SIWC enrollment and model list are verified by ChatGptProvider.
         if(!engine.supports(vendor.name()))return R.string.engine_codex_account;
         return vendor.codexSupported(choice.slug(),choice.effort())?0:R.string.engine_codex_model;
     }
     static AgentDriver open(Context app,Engine engine){
         if(engine!=Engine.CODEX)return AgentDriver.open(engine);
-        if(!BuildConfig.CODEX_ISOLATED)throw new UnsupportedOperationException();
+        if(!BuildConfig.CLI_RUNTIME&&!BuildConfig.CODEX_ISOLATED)throw new UnsupportedOperationException();
         return new CodexDriver(app);
     }
     @Override public void onServiceConnected(ComponentName name,IBinder remote){ready.complete(remote);}
@@ -147,6 +165,7 @@ final class CodexDriver implements AgentDriver, ServiceConnection {
     @Override public String run(Host host,Model model,String guide,String task,List<String> images)throws Exception{
         check(used.compareAndSet(false,true)&&engine().supports(model.provider()));
         try{
+            if(BuildConfig.CLI_RUNTIME)return runComponent(host,model,guide,task,images);
             try{
                 phase=Phase.BIND;
                 bind();
@@ -187,6 +206,36 @@ final class CodexDriver implements AgentDriver, ServiceConnection {
                 throw stopped;
             }
         }finally{close();}
+    }
+
+    private String runComponent(Host host,Model model,String guide,String task,List<String> images)throws Exception{
+        phase=Phase.BIND;
+        if(editor==null||!RuntimePeer.available(editor))throw new ModelProvider.Failure(
+            context.getString(R.string.runtime_missing),ModelProvider.Reason.INTERRUPTED);
+        if(!model.provider().equals("CHATGPT")&&model.effort().isEmpty())
+            model=new Model(model.provider(),model.id(),ApiVendor.valueOf(model.provider()).codexEffort(""),
+                model.contextTokens(),model.outputTokens(),model.vision());
+        inputs=new CodexImages(images);
+        var link=new CliSession(editor,host,model,inputs,this::failed);
+        session=link;
+        try(link){
+            check(!closed);
+            var child=link.open();
+            worker=child.uid();
+            phase=Phase.INIT;
+            var rpc=new CodexStdio(child.stdout(),child.stdin(),this::close,link);
+            channel=rpc;
+            String answer=rpc.run(host,model,guide,task,images);
+            phase=Phase.FINISH;
+            check(!closed);
+            link.finished();
+            return answer;
+        }catch(Exception stopped){
+            if(failure!=null)throw failure;
+            if(phase==Phase.BIND&&!(stopped instanceof ModelProvider.Failure))throw new ModelProvider.Failure(
+                context.getString(R.string.runtime_failed),ModelProvider.Reason.INTERRUPTED);
+            throw stopped;
+        }
     }
 
     private static void check(boolean ok)throws IOException{
@@ -310,6 +359,7 @@ final class CodexDriver implements AgentDriver, ServiceConnection {
         if(closed)return;
         closed=true;
         additions.shutdownNow();
+        if(session!=null)session.close();
         ready.cancel(false);
         if(transport!=null)transport.interrupt();
         if(bound)try{context.unbindService(this);}catch(IllegalArgumentException ignored){}

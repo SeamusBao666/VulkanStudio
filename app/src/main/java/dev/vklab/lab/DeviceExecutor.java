@@ -82,7 +82,7 @@ final class DeviceExecutor implements AutoCloseable {
         }catch(Exception invalid){throw new IOException("设备操作参数无效");}
     }
 
-    // Called only after Koog's image admission checks (vision, revision, byte budget).
+    // Called only after the editor's image admission checks (vision, revision, byte budget).
     synchronized boolean shared(String reference){
         return shared=active()&&reference.equals(frame)&&pixels!=null;
     }

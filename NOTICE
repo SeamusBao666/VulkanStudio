@@ -23,7 +23,7 @@ Third-party components retain their own terms. See [licenses/](licenses), indivi
 | Khronos OpenXR Loader 1.1.65 | OpenXR JNI loader and headers | [licenses/OpenXR.txt](licenses/OpenXR.txt) |
 | TinyGLTF 3.0.1 | GLB / glTF parsing support | [licenses/TinyGLTF.txt](licenses/TinyGLTF.txt) |
 | [OpenAI Codex rust-v0.180.0](https://github.com/openai/codex/tree/rust-v0.180.0) | Source-built App Server with Android JNI, isolated transport and a Starlark build without the debug adapter. Included in direct builds. Excluded from Lite and Play. | [Apache 2.0 and component notices](docs/BUILD-THREE-DRIVERS.md). See assets/codex-licenses in the APK for each ABI's LICENSE, NOTICE, changes and dependency materials. |
-| Google ADK Kotlin 2.2.0, Google Gen AI Kotlin 2.5.0, Koog 1.5.0 | Built-in Agent drivers and provider codecs | [Apache 2.0](licenses/ADK.txt) |
+| Google ADK Kotlin 2.2.0, Google Gen AI Kotlin 2.5.0 | Built-in Agent driver and provider integration | [Apache 2.0](licenses/ADK.txt) |
 | jsoup 1.24.1 | Passive HTML parsing | [MIT license](licenses/jsoup.txt) |
 | OkHttp 4.12.1, Okio 3.18.2, Ktor 3.6.1 | Public HTTPS reads, user-submitted feedback and outbound MCP transport | [Apache 2.0 and Public Suffix List notice](licenses/Web-HTTP.txt) |
 | Model Context Protocol Kotlin client 0.17.0 | Outbound search only | [Upstream MIT and Apache 2.0 transition notice](licenses/MCP-Kotlin.txt) |

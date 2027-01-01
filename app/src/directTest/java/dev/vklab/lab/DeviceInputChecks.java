@@ -49,7 +49,7 @@ final class DeviceInputChecks implements DeviceControlBackend,ProviderChecks.Rep
             DeviceChecks.exercise(a,new DeviceExecutor(probe),probe,(actions,answer)->
                 check(probe.turn==6&&probe.sent==2&&answer.contains("离线完成"),"missing tool result"));
             return "PASS · AVD instrumentation, private display "+probe.id+", scrollY="+probe.moved+
-                ", field=Hi42, three actual images, synthetic Koog replies, no wireless ADB";
+                ", field=Hi42, three actual images, synthetic ADK replies, no wireless ADB";
         }finally{test.runOnMainSync(a::finish);}
     }
     private void open()throws Exception{

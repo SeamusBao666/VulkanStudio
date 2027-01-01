@@ -205,7 +205,7 @@ final class FeedbackChecks {
         check(state.length()==7&&version.matches("[0-9]+[.][0-9]+[.][0-9]+")&&
             BuildConfig.VERSION_NAME.equals(version+"-feedback.1")&&state.getInt("api")==Build.VERSION.SDK_INT
             &&state.getString("abi").equals("x86_64")&&state.getString("code").equals("CX-SSE-112")
-            &&Set.of("CHAT","CODEX","KOOG","ADK").contains(state.getString("driver"))
+            &&Set.of("CHAT","CODEX","ADK").contains(state.getString("driver"))
             &&state.getString("model").isEmpty()&&!state.getBoolean("busy"),"safe state only");
         check(wire.health==0&&wire.posts==0,"network before confirmation");
         wire.approved=approved.clone();

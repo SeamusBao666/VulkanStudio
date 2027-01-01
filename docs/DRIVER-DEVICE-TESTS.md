@@ -55,7 +55,7 @@ foreach ($case in 'approval-default','approval-manual','approval-auto') {
 ### 驱动回归
 
 ```powershell
-foreach ($case in 'driver-licenses','driver-picker','driver-relay','draft-undo','driver-compact-codex','driver-codex','driver-render-codex','driver-ui-openai','driver-ui-deepseek','driver-ui-flash','driver-ui-claude','driver-ui-gemini','driver-koog','driver-adk','driver-render-koog','driver-render-adk') {
+foreach ($case in 'driver-licenses','driver-picker','driver-relay','draft-undo','driver-compact-codex','driver-codex','driver-render-codex','driver-ui-openai','driver-ui-deepseek','driver-ui-flash','driver-ui-claude','driver-ui-gemini','driver-adk','driver-render-adk') {
     $output = adb -s $serial shell am instrument -w -e exercise $case $runner
     $output
     if ($LASTEXITCODE -ne 0 -or !($output -match 'INSTRUMENTATION_RESULT: .*PASS') -or !($output -match 'INSTRUMENTATION_CODE: -1')) {
@@ -82,7 +82,7 @@ adb -s $serial shell am instrument -w -e exercise preview-foreground $runner
 
 `preview-foreground` 用合成身份和内存 HTTPS，模拟对话面板暂停与恢复，检查断开、保留登录且不自动重发。再经账号设置明确同意，用 Home 验证普通流式对话在后台完成，回到前台核对仅一次请求、预览未自动应用、编辑器内容未改变。另可用 `preview` 核对前台传输、历史与断流恢复。API 连接的前后台检查使用独立的 `providers` 用例。
 
-`login-stop` 拦截浏览器启动，检查披露和取消，不完成 OAuth。`driver-ui-plan` 在测试进程中拦截 HTTP(S)，只在内存提供合成身份、模型目录和响应。检查单行「模型 · 默认」、具体型号和思考强度、展开菜单中的套餐状态和管理用量链接、默认模型、停止和响应分类。从输入框发送文字和一张合成 PNG，在请求体中核对原文和完整图片，再检查对话中的合成回复。文字模型拒收时保留原图和文字，核对零推理请求。手动换到支持图像的合成模型后再发送，运行中仅选图时不能误停，连续补充图文和文字后核对同一任务下一次请求中的两张有序图片、各出现一次的两条补充和最终回复。另在收到 `turn/completed` 而界面尚未收尾时点击追加，核对草稿仍在，主动点击发送后新任务仅收到一次。Claude 和 Gemini 用例核对 ADK、Koog 的发送路径，并检查 Codex 选项明确不可用。见[驱动能力矩阵](AGENT-DRIVERS.md)。
+`login-stop` 拦截浏览器启动，检查披露和取消，不完成 OAuth。`driver-ui-plan` 在测试进程中拦截 HTTP(S)，只在内存提供合成身份、模型目录和响应。检查单行「模型 · 默认」、具体型号和思考强度、展开菜单中的套餐状态和管理用量链接、默认模型、停止和响应分类。从输入框发送文字和一张合成 PNG，在请求体中核对原文和完整图片，再检查对话中的合成回复。文字模型拒收时保留原图和文字，核对零推理请求。手动换到支持图像的合成模型后再发送，运行中仅选图时不能误停，连续补充图文和文字后核对同一任务下一次请求中的两张有序图片、各出现一次的两条补充和最终回复。另在收到 `turn/completed` 而界面尚未收尾时点击追加，核对草稿仍在，主动点击发送后新任务仅收到一次。Claude 和 Gemini 用例核对 ADK 的发送路径，并检查 Codex 选项明确不可用。见[驱动能力矩阵](AGENT-DRIVERS.md)。
 
 `driver-codex` 使用同一真实上游及合成 Responses，直接走 StudioOperator 和业务执行器。中途切工程时，Codex 拒绝旧调用并结束，另外两个驱动继续检查新工程。
 
@@ -92,7 +92,7 @@ adb -s $serial shell am instrument -w -e exercise preview-foreground $runner
 
 在上述无安全锁、无登录数据的测试包上，`driver-account-models` 从模型弹窗最后一项输入合成 ID，检查五厂商、无效地址、刷新、账号切换、图片限制、Codex 禁选和订阅目录。网络夹具只允许预期的目录 GET，选择时不得发推理请求。
 
-还可单独运行 `driver-account-glm`、`driver-ui-glm`、`driver-background-glm`。前两项覆盖标准 API Key 入口、预选、账号隔离、离线模型列表、两款 Flash 与 ADK、Koog 的组合、默认文字模型、默认附图模型、手选视觉和 Codex 禁用。后台用例用合成回复驱动真实工程读写、编译、取消、前台确认、追问和对话。另在编辑后模拟两种 HTTP 429，验证手动续跑、无模型切换和失效运行的工具错误。不要在真实账号上运行这些用例。
+还可单独运行 `driver-account-glm`、`driver-ui-glm`、`driver-background-glm`。前两项覆盖标准 API Key 入口、预选、账号隔离、离线模型列表、两款 Flash 与 ADK 的组合、默认文字模型、默认附图模型、手选视觉和 Codex 禁用。后台用例用合成回复驱动真实工程读写、编译、取消、前台确认、追问和对话。另在编辑后模拟两种 HTTP 429，验证手动续跑、无模型切换和失效运行的工具错误。不要在真实账号上运行这些用例。
 
 在上述无安全锁的套餐测试包上，依次运行 `driver-account-seed`、`driver-account-read`。先从「内置 AI」选择厂商，再从齿轮核对当前厂商的专属设置。登录前检查输入和遮罩，确认系统保护不可用时不会保存或启用密钥。随后仅在测试进程加入合成身份，检查登录后原字段只读、显示和重新遮罩、移除后才能重新输入、遮罩邮箱和「已登录」回退。另用独立合成文件检查密钥记录格式跨进程恢复。验证同密钥跨厂商和同厂商不同密钥的历史隔离、切回恢复、旧记录迁移和退出清理。
 
@@ -107,14 +107,14 @@ Windows 端另用官方 [0.180.0 win32-x64 npm 包](https://registry.npmjs.org/@
 | 场景 | 核对内容 |
 | --- | --- |
 | `driver-licenses` | 在关于页离线打开许可、署名和源码说明，核对筛选和分页。 |
-| `driver-picker` | 打开真实驱动菜单，核对 Codex 选择状态和 Koog 弃用标记。切换 ADK 与 Koog，经过纯对话再返回，复核历史显示、两张附件、草稿和模型选择，最后恢复原驱动。测试临时历史只在内存中传给 ChatFeed 和原 Chat 传输接口，检查模型收到的消息、图片顺序和本地回执隔离。 |
+| `driver-picker` | 打开真实驱动菜单，核对 Codex 选择状态和可用驱动。选择 ADK，经过纯对话再返回，复核历史显示、两张附件、草稿和模型选择，最后恢复原驱动。测试临时历史只在内存中传给 ChatFeed 和原 Chat 传输接口，检查模型收到的消息、图片顺序和本地回执隔离。 |
 | `driver-compact-codex` | 用放大的合成用量触发上游压缩。只有摘要请求可以使用空目录。验证历史替换及原始工具目录恢复。 |
 | `driver-auto-codex` | 在六种合成模型目录中使用默认模型，核对读取源码前后请求中两张 PNG 的内容和顺序。 |
-| `driver-relay` | 在同一个 C++ 工程中从菜单依次选择 ADK、Codex 和 Koog，保持手动审批。每个驱动用合成 Responses 读、改、再读源码，核对编辑器撤销和重做，再用编辑器运行按钮实际编译执行。ADK 后手改输出前缀，验证后两次编辑保留该改动。核对存档、退出码 0 和依次打印的 `AGENT-17`、`HUMAN-42`、`HUMAN-73`。 |
-| `driver-codex`、`driver-koog`、`driver-adk` | 对同一空白 C++ 工程依次读、写、读、改、读、强制重编并运行。在运行工具执行期间补充带唯一标记的文字，核对原任务第七次请求中的用户输入，标记恰好出现一次。输出必须含 `AGENT-42` 且退出码为 0。核对两张选定图片、每轮调用 ID、不透明延续字段、七次合成请求、六次工具调用、合成用量、草稿和撤销。 |
+| `driver-relay` | 在同一个 C++ 工程中从菜单依次选择 ADK、Codex 和 ADK，保持手动审批。每个驱动用合成 Responses 读、改、再读源码，核对编辑器撤销和重做，再用编辑器运行按钮实际编译执行。ADK 后手改输出前缀，验证后两次编辑保留该改动。核对存档、退出码 0 和依次打印的 `AGENT-17`、`HUMAN-42`、`HUMAN-73`。 |
+| `driver-codex`、`driver-adk` | 对同一空白 C++ 工程依次读、写、读、改、读、强制重编并运行。在运行工具执行期间补充带唯一标记的文字，核对原任务第七次请求中的用户输入，标记恰好出现一次。输出必须含 `AGENT-42` 且退出码为 0。核对两张选定图片、每轮调用 ID、不透明延续字段、七次合成请求、六次工具调用、合成用量、草稿和撤销。 |
 | 同一任务访问 A 与 B | 在 B 操作期间用编辑器手改未保存内容。通过工具打开 A 并按顺序获取两张 PNG，解码核对绿色、黄色像素并读取 A 的源码。返回 B 后，旧编辑应被拒绝，须读回最新文本后再执行替换。复查两份存档未改，撤销保留手改。 |
-| 中止和越权 | 拒绝审批字段和伪造的审批按钮目标。手动模式等待试跑确认并取消。让迟到的修改分别遭遇停止、合成账号失效和手动切换到 C，检查无迟发写入、运行中驱动按钮不可用，以及切换工程后由 ADK、Koog 先用 `state` 重新核对。Codex 则停止。另测 Codex 等待模型时补充文字与图片，拒绝过期写入并继续原任务。分别检查同一条补充在首个后续请求和下一次历史中的出现次数。用合成输入核对重复、调序、用户主动重复同文和压缩上下文后的行为。断流、迟到的错误、非目录工具、漏图、调序、换图或错误图片归属仍须拒绝。 |
-| `driver-render-codex`、`driver-render-koog`、`driver-render-adk` | 核对关闭后的运行输出 PNG、链接和路径越界。若系统拒绝创建硬链接，单独记录系统拒绝。让驱动对普通 Vulkan 三角形工程执行 `run`，在下一轮请求解码工具返回的 PNG，比较中心和边角像素。结果包含运行 ID、尺寸和像素。应用帧保存在实验包的 `files/driver-frame-<驱动名大写>.png`。 |
+| 中止和越权 | 拒绝审批字段和伪造的审批按钮目标。手动模式等待试跑确认并取消。让迟到的修改分别遭遇停止、合成账号失效和手动切换到 C，检查无迟发写入、运行中驱动按钮不可用，以及切换工程后由 ADK 先用 `state` 重新核对。Codex 则停止。另测 Codex 等待模型时补充文字与图片，拒绝过期写入并继续原任务。分别检查同一条补充在首个后续请求和下一次历史中的出现次数。用合成输入核对重复、调序、用户主动重复同文和压缩上下文后的行为。断流、迟到的错误、非目录工具、漏图、调序、换图或错误图片归属仍须拒绝。 |
+| `driver-render-codex`、`driver-render-adk` | 核对关闭后的运行输出 PNG、链接和路径越界。若系统拒绝创建硬链接，单独记录系统拒绝。让驱动对普通 Vulkan 三角形工程执行 `run`，在下一轮请求解码工具返回的 PNG，比较中心和边角像素。结果包含运行 ID、尺寸和像素。应用帧保存在实验包的 `files/driver-frame-<驱动名大写>.png`。 |
 
 `compileMs` 来自主机应用内的构建报告，`elapsedMs` 从任务开始计至控制台回执完成。`requestBytes` 是合成模型请求体的 UTF-8 总字节数。合成 token 仅用于检查计数，不能推算实际费用。某个 checkpoint 成功不代表后续检查通过。缺少最终 PASS 或最终状态码为 0 时按失败记录。
 
@@ -144,5 +144,5 @@ adb -s $serial uninstall dev.vklab.lab.drivers.lab30.test
 独立测试包在 x86_64 Android API 36 模拟器通过 20 项检查，在 x86_64 Android XR API 34 模拟器通过同一组及 xr-sdk、runtime-xr 共 22 项。包含旧测试包覆盖升级后检查选择和历史。两台的安装文件均与本地测试包哈希一致。只用合成模型数据，账号和 API 设置通过不联网的测试进程核对。
 
 - 三个上游驱动分别从空白 C++ 工程编辑、读回、编译和执行。每次 7 请求、6 工具，标准输出 `AGENT-42`，退出码 0。分别验证应用 Vulkan 帧，普通模拟器 1080×644，XR 792×1192，三者中心像素均为 `ff778bc0`。XR 另核对双眼输出和帧变化。
-- 验证未授权拒绝、工程切换和手改冲突、两图来源、停止、撤权、TLS 正反例、合成目录下的默认模型、20 次工具调用的长任务、手动继续。执行保存、还原、撤销、重做并读回多文件内容。Claude 和 Gemini 各用 ADK 和 Koog 分别通过 2 请求、1 工具的实际菜单测试。
+- 验证未授权拒绝、工程切换和手改冲突、两图来源、停止、撤权、TLS 正反例、合成目录下的默认模型、20 次工具调用的长任务、手动继续。执行保存、还原、撤销、重做并读回多文件内容。历史版本的 Claude 和 Gemini 各用 ADK 和 Koog 分别通过 2 请求、1 工具的实际菜单测试。
 - 未用真实模型账号、ARM、16 KiB 运行环境、PICO 设备或实体头显复测。个人标准包名的 APK 只做静态检查。测试插件只装入独立包，复测后已移除。

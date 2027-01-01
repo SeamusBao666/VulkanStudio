@@ -74,7 +74,7 @@ final class ToolMenu {
                     throw new IllegalStateException("工具参数冲突 "+key);
             }
         }
-        // Koog accepts flat scalars. Required fields and bounds depend on op, so validate
+        // Studio accepts flat scalars. Required fields and bounds depend on op, so validate
         // against the chosen original schema after binding, never against this union.
         var properties=obj("op",obj("type","string","enum",members));
         for(var field:fields.entrySet())properties.put(field.getKey(),obj("type",field.getValue()));

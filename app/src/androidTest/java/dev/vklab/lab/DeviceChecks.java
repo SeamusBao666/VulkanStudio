@@ -9,7 +9,7 @@ import org.json.JSONObject;
 import static dev.vklab.lab.Protocol.obj;
 import static dev.vklab.lab.StudioAiChecks.*;
 
-/** Shared Koog fixture with synthetic replies. The default test uses a memory-only display. */
+/** Shared ADK fixture with synthetic replies. The default test uses a memory-only display. */
 final class DeviceChecks {
     private static final class Memory implements DeviceControlBackend {
         int count;
@@ -74,7 +74,7 @@ final class DeviceChecks {
 
     interface Verify {void check(TaskActions actions,String answer)throws Exception;}
 
-    /** The APK under test owns the Koog driver and tool schemas. Only test inputs and transport vary. */
+    /** The APK under test owns the ADK driver and tool schemas. Only test inputs and transport vary. */
     static void exercise(StudioActivity a,DeviceExecutor executor,ProviderChecks.Reply script,Verify verify)throws Exception{
         var studio=new StudioActions(a,(StudioUi)field(a,"ui"),(DeviceRunner)field(a,"deviceRunner"),false);
         var main=new Handler(Looper.getMainLooper());

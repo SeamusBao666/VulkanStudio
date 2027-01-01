@@ -31,7 +31,7 @@
 | AiExchangeDialog AiImage AiScreenshot | export_check handoff image | 本地生成并读回 ZIP、JSON 或 vkstudio，对比代码与资源。外发需另验 | 系统选取、收件人、附件、导入预览和应用由本人决定。未测跨应用往返 | flow |
 | AgentAccess Assistant OperatorPanel StudioFunctions | state | 各渠道分别校验会话、权限、范围和撤销 | 审批、配对、登录和授权禁止代办。平台索引验证不代表系统调用方认证 | JVM manual pending |
 | DeviceAccess PrivateScreen | - | 旧会话测试用类，正式入口和无线 ADB 传输已下架。浏览器的网页帧另列 | 不允许操控外部设备，不提供配对。排除未编译的驱动源码 | settings 和 APK 扫描 |
-| StudioOperator TaskActions | tools ask_user done | 实际 Koog 串联，检查过期指令、补充、审批取消、跨页继续。本地模型经 ADK 使用 4K 或 8K 对应的既有工具子集，不增加操作或授权，Chat 不调用工具 | 未覆盖正在运行的原生调用、全部取消竞态与真实供应商推理 | round managed pending switch deny |
+| StudioOperator TaskActions | tools ask_user done | 历史 Koog 用例检查过期指令、补充、审批取消、跨页继续。本地模型经 ADK 使用 4K 或 8K 对应的既有工具子集，不增加操作或授权，Chat 不调用工具 | 未覆盖正在运行的原生调用、全部取消竞态与真实供应商推理 | round managed pending switch deny |
 | PlayPrivacy | - | Play 专有隐私和问题报告 | 涉及同意与外发，须本人。只编译 Play 变体 | 编译 |
 
 ## 复跑

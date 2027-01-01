@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <instrumentation android:name="dev.vklab.lab.StudioAiChecks" android:targetPackage="dev.vklab.lab.cliproof"/>
+    <instrumentation android:name="dev.vklab.lab.ProofSizeBase" android:targetPackage="dev.vklab.lab.cliproof"/>
+    <instrumentation android:name="dev.vklab.lab.ProofSizeRuntime" android:targetPackage="dev.vklab.lab.cliproof.runtime"/>
+</manifest>

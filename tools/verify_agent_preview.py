@@ -22,7 +22,7 @@ CODEX = "dev.vklab.lab.drivers.lab30"
 LOCAL = "dev.vklab.lab"
 LABELS = {LOCAL: "VicoFun", CODEX: "VicoFun Codex", **PREVIOUS_PACKAGES, PACKAGE: "VicoFun Agent 5", WEB61: "Vulkan Studio Web", WEB: "VicoFun Web 62",
           DRIVERS: "VicoFun Drivers"}
-DRIVER = "dev.vklab.lab.agent.KoogDriver"
+DRIVER = "dev.vklab.lab.agent.AdkDriver"
 
 
 def certificate(tools, apk):
@@ -104,8 +104,7 @@ def check_classes(tools, apk, package, *, personal=False, phone=False):
     expected = {
         f"L{DRIVER.replace('.', '/')};", "Ldev/vklab/lab/agent/StudioResponsesClient;",
         "Ldev/vklab/lab/agent/GeminiClient;", "Ldev/vklab/lab/agent/StudioChatClient;",
-        "Ldev/vklab/lab/agent/StudioTool;", "Lai/koog/agents/core/agent/AIAgent;",
-        "Lai/koog/prompt/executor/clients/anthropic/AnthropicLLMClient;",
+        "Ldev/vklab/lab/agent/AdkTool;", "Ldev/vklab/lab/agent/ClaudeClient;",
         "Ldev/vklab/lab/ChatGptProvider;", "Ldev/vklab/lab/ApiProvider;", "Ldev/vklab/lab/TaskActions;",
         "Ldev/vklab/lab/McpServer;", "Ldev/vklab/lab/StudioFunctions;", "Ldev/vklab/lab/RunOutput;"
     }
@@ -153,7 +152,7 @@ def inspect_dex(tools, files, fields, expected):
                 name = line.split("'")[1]
                 expected.discard(name)
                 config = name == "Ldev/vklab/lab/BuildConfig;"
-                require(not name.startswith(("Lio/ktor/client/engine/mock/", "Lio/modelcontextprotocol/kotlin/sdk/server/",
+                require(not name.startswith(("Lai/koog/", "Ldev/vklab/lab/agent/KoogDriver;", "Lio/ktor/client/engine/mock/", "Lio/modelcontextprotocol/kotlin/sdk/server/",
                                              "Ldev/vklab/lab/pilot/", "Ldev/vklab/lab/StudioOperator$ChatPlanner"))
                         and name not in {"Ldev/vklab/lab/TaskMcp;", "Ldev/vklab/lab/OperatorContext;"} and
                         not name.endswith(("/FixtureApi;", "/TaskProbe;", "/StudioAiChecks;", "/ProviderContract;", "/PublicReads;", "/LibraryChecks;", "/ComposerFlow;",
@@ -196,21 +195,20 @@ def check(tools, apk, previous, alongside=None, web=False, drivers=False, codex=
         print("PASS distinct package names, labels and provider authorities")
     subprocess.check_call([tools / "zipalign", "-c", "-P", "16", "4", apk])
     with ZipFile(apk) as archive:
-        require(archive.read("META-INF/services/dev.vklab.lab.AgentDriver").decode().strip() == DRIVER,
-                "Missing Koog service")
+        service = "META-INF/services/dev.vklab.lab.AgentDriver"
+        require(service not in archive.namelist() and archive.read(service + "$Adk").decode().strip() == DRIVER,
+                "Unexpected or missing built-in Agent service")
         require(archive.read("assets/app_functions.xml") ==
                 (Path(__file__).resolve().parents[1] / "app/src/main/assets/app_functions.xml").read_bytes(),
                 "Stale Android App Functions index")
         if drivers or codex:
-            require(archive.read("META-INF/services/dev.vklab.lab.AgentDriver$Adk").decode().strip() ==
-                    "dev.vklab.lab.agent.AdkDriver", "Missing ADK service")
             require("assets/licenses/ADK.txt" in archive.namelist(), "Missing ADK notice")
         if drivers:
             require(not any(name.endswith("/libcodex_app_server.so") or name.startswith("assets/codex-licenses/")
                             for name in archive.namelist()), "Codex test server in editor APK")
         if web or drivers or codex:
             logging = archive.read("simplelogger.properties").decode().splitlines()
-            for prefix in ("ai.koog", "io.modelcontextprotocol", "io.ktor"):
+            for prefix in ("io.modelcontextprotocol", "io.ktor"):
                 require(f"org.slf4j.simpleLogger.log.{prefix}=off" in logging, "Check tool-argument logging")
             for name in ("earcut.json", "tinyxml2.json"):
                 require(archive.read("assets/libraries/" + name) ==

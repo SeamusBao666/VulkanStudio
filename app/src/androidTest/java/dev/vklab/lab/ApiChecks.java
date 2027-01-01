@@ -120,8 +120,8 @@ final class ApiChecks extends ProviderContract {
         Object transcript=field(panel,"feed");
         click("modePicker");test.press(activity.getString(R.string.ui_chat_mode));
         check(field(panel,"feed")==transcript&&((CheckBox)field(panel,"code")).isChecked(),"chat lost attachments or transcript");
-        click("modePicker");test.press("Agent · Koog");
-        check(panel.engine()==AgentDriver.Engine.KOOG&&field(panel,"feed")==transcript&&
+        click("modePicker");test.press("Agent · ADK");
+        check(panel.engine()==AgentDriver.Engine.ADK&&field(panel,"feed")==transcript&&
             ((CheckBox)field(panel,"code")).isChecked(),"Agent lost selection, attachments or transcript");
         test.runOnMainSync(()->input.setText("test Agent"));
         check(panel.manualApproval(),"manual approval before Send");click("send");
@@ -297,9 +297,9 @@ final class ApiChecks extends ProviderContract {
             check(!history.enabled(),"restored key re-enabled history");
             check(((Selection)field(panel,"selection")).slug().equals("claude-haiku-5-5"),"lost preselected model");
             history.enabled(true);
-            // This fixture exercises the Koog compatibility wire, including its first state packet.
-            click("modePicker");test.press("Agent · Koog");
-            check(panel.engine()==AgentDriver.Engine.KOOG,"Claude compatibility driver");
+            // This fixture exercises the ADK compatibility wire, including its first state packet.
+            click("modePicker");test.press("Agent · ADK");
+            check(panel.engine()==AgentDriver.Engine.ADK,"Claude compatibility driver");
             test.uiScreen("claude");
             var input=(EditText)field(panel,"input");
             test.runOnMainSync(()->input.setText("offline test"));

@@ -15,7 +15,7 @@ final class ApiProvider implements AgentProvider {
     private final long generation;
     private final Observer events;
     private final Open open;
-    private final CodexResponses codex=new CodexResponses();
+    private final CodexResponses codex=new CodexResponses(BuildConfig.CLI_RUNTIME);
     private volatile boolean closed;
     private volatile HttpsURLConnection active;
     private volatile String name="";
@@ -196,7 +196,7 @@ final class ApiProvider implements AgentProvider {
             return null;
         });
     }
-    // Koog serializes messages. Only the selected app account decides the model,
+    // The provider codec serializes messages. Only the selected app account decides the model,
     // destination and credentials. Never follow a remote attachment or redirect.
     private void send(Selection choice,String body,java.util.function.Consumer<String> sink,
                       Admission admission,boolean agent)throws Exception{

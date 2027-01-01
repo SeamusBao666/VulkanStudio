@@ -321,8 +321,8 @@ final class CodexUiChecks {
         }),"unsupported Codex was offered");
     }
     private void agents(Project source,AiImage image)throws Exception{
-        for(var engine:List.of(AgentDriver.Engine.ADK,AgentDriver.Engine.KOOG)){
-            if(image!=null&&engine==AgentDriver.Engine.KOOG)
+        for(var engine:List.of(AgentDriver.Engine.ADK)){
+            if(image!=null)
                 main(()->{((AiScreenshot)field(panel,"screenshot")).restoreSelection(List.of(image));return null;});
             codexUnavailable(R.string.engine_codex_account);
             option("Agent · "+engine.title);

@@ -20,7 +20,7 @@ import okio.ForwardingSource
 import okio.buffer
 
 /** Outbound, keyless search only. Never attach this client to the local MCP bridge or
- * register remote descriptors, prompts, resources, sampling or elicitation with Koog. */
+ * register remote descriptors, prompts, resources, sampling or elicitation with ADK. */
 internal object ExaSearch {
     const val ENDPOINT = "https://mcp.exa.ai/mcp?tools=web_search_exa"
     private const val MAX = 256 * 1024

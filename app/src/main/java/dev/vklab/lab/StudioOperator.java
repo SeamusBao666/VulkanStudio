@@ -34,7 +34,12 @@ final class StudioOperator {
     private String previewProject;
     TaskChanges preview(){return previewProject!=null&&previewProject.equals(a.projectName())?preview:emptyPreview;}
     void forgetPreview(){previewProject=null;preview=emptyPreview;}
-    void manualEdit(String path){if(!preserveEditor())preview().manual(List.of(path));}
+    void manualEdit(String path){
+        if(!preserveEditor()){
+            if(chatting())current.host.revokeDraft();
+            preview().manual(List.of(path));
+        }
+    }
     // Project management is global for an authorized execution task. Read-only
     // clients and Chat previews never acquire this grant.
     record Grant(boolean manual){}
@@ -180,6 +185,7 @@ final class StudioOperator {
         if(current!=null&&current.web!=null)current.web.revoke();
     }
     void beforeProjectLoad(){
+        if(chatting())current.host.revokeDraft();
         undo=after=null;
         if(current!=null&&current.applying&&current.departure!=null){
             current.visit=current.departure;
@@ -324,7 +330,7 @@ final class StudioOperator {
         var codex=assistant.codex;
         var engine=codex.engine();
         if(engine==null){a.hint(a.getString(R.string.ai_agent_unavailable));return;}
-        int unsupported=CodexDriver.unavailable(engine,vendor,choice);
+        int unsupported=CodexDriver.unavailable(a,engine,vendor,choice);
         if(unsupported!=0){a.hint(a.getString(unsupported));return;}
         var scope=codex.sendScope();
         if(scope==null){a.hint(a.getString(R.string.ui_project_or_access_changed_verify_again));return;}
@@ -727,7 +733,7 @@ final class StudioOperator {
         }
         void advance(Runnable action,boolean transfer){
             if(!valid())return;
-            // Hold the Koog turn boundary too. A reply already in flight cannot finish
+            // Hold the driver turn boundary too. A reply already in flight cannot finish
             // the task or act on the old image while the user is operating the page.
             if(host!=null&&browser.pages.paused()){main.postDelayed(()->advance(action,transfer),this,180);return;}
             if((!a.foreground()&&!(transfer&&modelTask!=null&&modelTask.canTransfer()))||!a.projectName().equals(expected.name)){
@@ -740,6 +746,7 @@ final class StudioOperator {
         void observeChanges(){
             if(a.unchanged(expected)&&expectedInput.equals(a.standardInput())&&expectedFps==a.ratePreference())return;
             Project latest=a.current().copy();
+            if(host!=null)host.revokeDraft();
             Set<String> paths=EditGuard.differences(expected,latest);
             paths.forEach(actions.edits::modified);
             if(!expected.window.equals(latest.window))paths.add(TaskChanges.WINDOW);
@@ -848,7 +855,7 @@ final class StudioOperator {
             private long imageBytes;
             private String imageCall;
             // Only the main thread admits references. Reconcile retained image
-            // data with each serialized prompt, including after Koog compression.
+            // data with each serialized prompt, including after context compression.
             boolean reserve(List<AiImage> images){
                 long next=imageBytes+AiImage.cost(images);
                 if(next>AiImage.BUDGET)return false;
@@ -948,10 +955,145 @@ final class StudioOperator {
                 thread.start();
             }
             void close(){
+                draftClosed=true;
+                for(var wait:draftWaits)wait.cancel(false);
                 taskActions.close();
                 if(thread!=null)thread.interrupt();
             }
             @Override public AgentDriver.Actions actions(){return taskActions;}
+            private volatile boolean draftClosed;
+            private final Set<CompletableFuture<?>> draftWaits=ConcurrentHashMap.newKeySet();
+            private WorkingCopy copy;
+            // A manual edit revokes this workspace even if the text is later restored.
+            // Structural edits replace the live Project, so compare its identity too.
+            // Only a successful host mutation can advance an existing binding.
+            private boolean draftCurrent(){return copy==null||copy.bound==a.current();}
+            private void revokeDraft(){
+                if(copy!=null){copy.bound=null;copy.draft.invalidate();}
+            }
+            private void publishedDraft(){
+                if(copy!=null&&copy.bound!=null){copy.bound=a.current();copy.draft.invalidate();}
+            }
+
+            @Override public AgentDriver.Workspace workspace()throws IOException{
+                if(agent.driver.engine()!=AgentDriver.Engine.CODEX||pageTask||agent.device!=null)
+                    throw new IOException("此任务没有本地工程访问权");
+                return onEditor(done->{
+                    if(copy==null)copy=new WorkingCopy();
+                    done.complete(copy);
+                });
+            }
+            private void requireEditor()throws IOException{
+                if(!draftCurrent())throw new CodexStdio.Changed();
+                if(!valid()||!a.foreground()||agent.closed||a.controls.clicking()||a.gitVisible()||
+                        ui.commandsVisible()&&!ui.taskTerminal()||browser.pages.paused()||
+                        !agent.origin.equals(a.current().key())||!agent.origin.equals(agent.scope)||
+                        needsState||rebindAfterLoad||reply!=null||confirmation!=null||question!=null||
+                        sent!=revision||agent.vendor!=ApiVendor.selected||
+                        grant.manual()!=(a.approvalMode()==Approval.MANUAL)||
+                        !agent.conversation.isEmpty()&&(!agent.history.enabled()||
+                            !agent.conversation.equals(agent.history.selected(agent.origin))))
+                    throw new IOException("工程或任务授权已变化");
+            }
+            private interface EditorCall<T> {void accept(CompletableFuture<T> done)throws IOException;}
+            // No Binder or driver worker holds an Activity lock while waiting for
+            // a foreground window or a person. A stop releases every waiter.
+            private <T> T onEditor(EditorCall<T> call)throws IOException{
+                if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("需要工作线程");
+                var done=new CompletableFuture<T>();
+                draftWaits.add(done);
+                try{
+                    if(draftClosed||agent.closed||Thread.currentThread().isInterrupted())throw new InterruptedIOException();
+                    main.postAtTime(()->advance(()->{
+                        if(done.isDone())return;
+                        try{
+                            requireEditor();
+                            observeChanges();
+                            if(!draftCurrent())throw new CodexStdio.Changed();
+                            call.accept(done);
+                        }catch(IOException|RuntimeException failure){done.completeExceptionally(failure);}
+                    }),Session.this,SystemClock.uptimeMillis());
+                    return done.get();
+                }catch(InterruptedException cancelled){
+                    Thread.currentThread().interrupt();throw new InterruptedIOException();
+                }catch(CancellationException cancelled){throw new InterruptedIOException();}
+                catch(ExecutionException failed){
+                    if(failed.getCause() instanceof IOException checked)throw checked;
+                    throw new IOException("工程同步失败");
+                }finally{done.cancel(false);draftWaits.remove(done);}
+            }
+            private final class WorkingCopy implements AgentDriver.Workspace {
+                final CliDraft draft=new CliDraft(a,CliDraft.scope(selected.provider(),agent.history.profileId(),
+                    agent.origin,agent.conversation));
+                private Project bound=a.current();
+                @Override public String scope(){return draft.scope();}
+                @Override public boolean remember(){return !agent.conversation.isEmpty()&&agent.history.enabled();}
+                private boolean autoAllowed(){
+                    return !requireReview()&&!inheritedSource&&!actions.git.needsReview(a,expected,"write");
+                }
+                @Override public boolean automatic(){
+                    try{return onEditor(done->done.complete(autoAllowed()));}
+                    catch(IOException unavailable){return false;}
+                }
+                @Override public AgentDriver.Draft snapshot()throws IOException{
+                    return onEditor(done->done.complete(draft.snapshot(expected,revision)));
+                }
+                @Override public boolean confirm(String summary)throws IOException{
+                    return review(summary,Set.of());
+                }
+                @Override public boolean confirmPatch(String summary,Set<String> paths)throws IOException{
+                    if(paths.isEmpty())throw new IOException("缺少补丁目标");
+                    var targets=Set.copyOf(paths);
+                    for(String path:targets){
+                        Project.requireTextFile(path);
+                        if(Project.document(path))throw new IOException("未授权的补丁目标");
+                    }
+                    return review(summary,targets);
+                }
+                private boolean review(String summary,Set<String> paths)throws IOException{
+                    if(summary==null||summary.isBlank())throw new IOException("缺少操作说明");
+                    String warning=paths.isEmpty()?summary:
+                        "仅允许本次修改以下工程文件并写入草稿\n"+String.join("\n",new TreeSet<>(paths))+"\n\n"+summary;
+                    if(warning.length()>32000)throw new IOException("内容过长，请拆分操作后核对");
+                    return onEditor(done->{
+                        draft.clearReview();
+                        Session.this.confirm(obj("action","cli"),warning,null,()->{
+                            if(done.isDone())return;
+                            try{
+                                requireEditor();
+                                if(!paths.isEmpty())draft.review(expected,revision,paths,assistant.grantEpoch());
+                                done.complete(true);
+                            }catch(IOException problem){done.completeExceptionally(problem);}
+                        });
+                    });
+                }
+                @Override public AgentDriver.Draft commit(AgentDriver.Draft base,Map<String,String> files,String receipt)throws IOException{
+                    var proposed=Map.copyOf(files);
+                    return onEditor(done->{
+                        var edit=draft.plan(a,expected,revision,actions.edits,base,proposed,receipt,assistant.grantEpoch());
+                        if(edit==null){done.complete(draft.snapshot(expected,revision));return;}
+                        Runnable apply=()->{
+                            if(done.isDone())return;
+                            try{
+                                requireEditor();
+                                applying=true;
+                                try{draft.publish(edit,a.current(),revision,actions::publishDraft);}
+                                finally{applying=false;}
+                                bound=a.current();
+                                initialFrame=null;
+                                changes.record(expected,edit.next());
+                                capture(edit.next().copy());
+                                previewProject=expected.name;preview=changes;
+                                progressed=true;
+                                assistant.codex.step("已更新工程草稿 · "+edit.paths().size()+" 个文件");
+                                done.complete(draft.snapshot(expected,revision));
+                            }catch(IOException|RuntimeException failure){done.completeExceptionally(failure);}
+                        };
+                        if(edit.approved()||autoAllowed())apply.run();
+                        else Session.this.confirm(obj("action","cli"),edit.warning(),null,apply);
+                    });
+                }
+            }
 
             // The driver runs on cancellable IO workers. Stop interrupts these waits,
             // including approvals, a paused activity and an unanswered question.
@@ -981,6 +1123,7 @@ final class StudioOperator {
                                 if(sent!=revision&&!pendingSteer()||!queued.isEmpty()||webClosed||webReturned)return false;
                             }
                             observeChanges();
+                            if(!draftCurrent())return false;
                             usage.request(characters,image);
                             // Older in-flight payloads exclude not-yet-steered images.
                             if(!codex||!pendingSteer())
@@ -1014,7 +1157,7 @@ final class StudioOperator {
                 Addition addition=admitted(true,()->{
                     agent.stage=null;
                     if(sent==revision&&queued.isEmpty()&&!webReturned&&!webClosed)return null;
-                    // The isolated worker consumes supplements via turn/steer.
+                    // The app-server consumes supplements via turn/steer.
                     // A workspace or browser change must still invalidate the turn.
                     if(agent.driver.engine()==AgentDriver.Engine.CODEX)
                         return pendingSteer()?null:new Addition("",List.of());
@@ -1044,7 +1187,13 @@ final class StudioOperator {
                 if(agent.provider instanceof LocalLlama)
                     LocalModel.record(a,obj("event","tool","id",id,"name",name,"phase",phase.name()));
                 main.postAtTime(()->{
-                    if(current!=Session.this||!taskActions.menu().advertised(name))return;
+                    if(current!=Session.this)return;
+                    if(agent.driver instanceof CodexDriver&&CodexDriver.nativeLabel(name)!=null){
+                        if(phase==AgentDriver.Phase.STARTED)agent.usage.tool();
+                        assistant.codex.tool(id,CodexDriver.nativeLabel(name),phase);
+                        return;
+                    }
+                    if(!taskActions.menu().advertised(name))return;
                     if(visible.length()!=0){
                         assistant.codex.partial("");
                         if(sent==revision)assistant.codex.reply(visible.toString());
@@ -1107,7 +1256,7 @@ final class StudioOperator {
                 advance(()->dispatch(c,incoming,problem),localAction(c));
                 return;
             }
-            if(reply!=null){incoming.error("上一条指令尚未完成");return;}
+            if(reply!=null||confirmation!=null){incoming.error("上一条指令尚未完成");return;}
             if(host!=null&&(sent!=revision||host.answeredQuestion)){
                 incoming.error("用户已补充要求，本批余下的指令已失效");return;
             }
@@ -1122,6 +1271,7 @@ final class StudioOperator {
                 incoming.error("上一条指令尚未完成");return;
             }
             observeChanges();
+            if(host!=null&&!host.draftCurrent()){incoming.error("工程已变化，请核对后重新发送");return;}
             reply=incoming;
             incoming.onCancel(()->{
                 if(current==this&&reply==incoming)finish("工具请求已取消或超时，保留此前的进度",false);
@@ -1348,14 +1498,15 @@ final class StudioOperator {
             else finish("操作授权已过期，请回到前台检查后重新授权。",false,false);
         }
         void confirm(JSONObject command,String warning){confirm(command,warning,null);}
-        void confirm(JSONObject command,String warning,RunFiles outputs){
+        void confirm(JSONObject command,String warning,RunFiles outputs){confirm(command,warning,outputs,null);}
+        void confirm(JSONObject command,String warning,RunFiles outputs,Runnable continuation){
             if(modelTask!=null&&!modelTask.posting)modelTask.releaseTransfer();
             if(!a.foreground()){
                 var ticket=reply;
                 advance(()->{
                     if(reply!=ticket)return;
                     if(sent!=revision||!a.unchanged(expected)){failed(command.optString("action"),"操作已失效，请重新核对工程");return;}
-                    confirm(command,warning,outputs);
+                    confirm(command,warning,outputs,continuation);
                 });
                 return;
             }
@@ -1395,7 +1546,7 @@ final class StudioOperator {
                         if(modelTask!=null)modelTask.updateTransfer();
                         actions.git.reviewed(a,base,command.optString("action"));
                         if(outputs!=null){approvedOutputs=outputs;outputEpoch=epoch;}
-                        execute(command);
+                        if(continuation!=null)continuation.run();else execute(command);
                     };
                     if(command.optString("action").startsWith("ui_")){
                         d.dismiss(); // The underlying dialog must regain focus before a click.
@@ -1413,6 +1564,7 @@ final class StudioOperator {
             if(ui.commandsVisible()&&!ui.taskTerminal()){finish("用户正在使用工程命令行，未执行后续操作。",false,false);return;}
             String op=c.optString("action"),path=c.optString("path");
             if(sent!=revision&&host!=null){failed(op,"指令已过时，请按用户补充重新核对");return;}
+            if(host!=null&&!host.draftCurrent()){failed(op,"工程已变化，请核对后重新发送");return;}
             if(ui.taskTerminal()&&(op.equals("library_import")||op.startsWith("git_")||op.equals("terminal_save")||
                     java.util.Set.of("build","run","play","open","save","new","sample").contains(op)))ui.setConsolePage(false);
             try{
@@ -1420,7 +1572,7 @@ final class StudioOperator {
                     int batch=revision,epoch=assistant.grantEpoch();
                     var ticket=reply;
                     actions.git.submit(a,actions.edits,c,()->valid()&&reply==ticket&&batch==revision&&sent==revision
-                        &&epoch==assistant.grantEpoch()&&!ui.commandsVisible(),(result,error)->{
+                        &&epoch==assistant.grantEpoch()&&!ui.commandsVisible()&&(host==null||host.draftCurrent()),(result,error)->{
                         if(current!=this||reply!=ticket)return;
                         if(error!=null){failed(op,error);return;}
                         loadedDuringCommand=false;
@@ -1608,6 +1760,7 @@ final class StudioOperator {
             a.libraries.choose(command.optString("name"),command.optString("manifest"),auto,()->valid()&&pending==reply&&batch==revision&&sent==revision&&
                     epoch==assistant.grantEpoch()&&a.projectName().equals(expected.name),(ready,problem)->{
                 if(current!=this||reply!=pending)return;
+                if(host!=null&&!host.draftCurrent()){failed(op,"工程已变化，请核对后重新发送");return;}
                 if(ready==null){
                     declinedLibrary="cancelled".equals(problem);
                     main.post(()->advance(()->{if(reply==pending)failed(op,problem);}));
@@ -1817,9 +1970,14 @@ final class StudioOperator {
                     result.put("state",actions.state(false));
                     assistant.codex.step("当前工程 · "+next.name);
                 }
-            }else if(!a.unchanged(expected)){
-                initialFrame=null;
-                changes.record(expected,next);
+            }else{
+                boolean edited=!a.unchanged(expected);
+                // A successful same-text write also replaces the editor's Project object.
+                if(host!=null&&(edited||!host.draftCurrent()))host.publishedDraft();
+                if(edited){
+                    initialFrame=null;
+                    changes.record(expected,next);
+                }
             }
             if(switched&&!result.optBoolean("draftRestored"))before=capture(next);else capture(next);
             if(switched||!changes.empty()||changes==preview){

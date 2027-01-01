@@ -11,29 +11,28 @@ import java.util.function.Consumer;
  */
 public interface AgentDriver extends AutoCloseable {
     enum Engine {
-        CODEX("Codex"), ADK("ADK"), KOOG("Koog");
+        CODEX("Codex"), ADK("ADK");
         public final String title;
         Engine(String title){this.title=title;}
 
         public boolean supports(String provider){
             return switch(this){
                 case CODEX -> "CHATGPT".equals(provider)||"OPENAI".equals(provider)||"DEEPSEEK".equals(provider);
-                case ADK, KOOG -> this==ADK&&"LOCAL".equals(provider)||"CHATGPT".equals(provider)||"OPENAI".equals(provider)||"DEEPSEEK".equals(provider)
+                case ADK -> "LOCAL".equals(provider)||"CHATGPT".equals(provider)||"OPENAI".equals(provider)||"DEEPSEEK".equals(provider)
                     ||"GEMINI".equals(provider)||"CLAUDE".equals(provider)||"GLM".equals(provider);
             };
         }
     }
-    default Engine engine(){return Engine.KOOG;}
+    default Engine engine(){return Engine.ADK;}
     interface Adk extends AgentDriver {
         @Override default Engine engine(){return Engine.ADK;}
     }
-    /** Chat and existing callers keep their original provider. Load only the requested service. */
-    static AgentDriver open(){return open(Engine.KOOG);}
+    /** Chat uses the same provider codec, with no actions or task runner. */
+    static AgentDriver open(){return open(Engine.ADK);}
     static AgentDriver open(Engine engine){
         Class<? extends AgentDriver> type=switch(engine){
-            case KOOG -> AgentDriver.class;
             case ADK -> Adk.class;
-            case CODEX -> throw new UnsupportedOperationException("Codex requires the Android isolated service");
+            case CODEX -> throw new UnsupportedOperationException("Codex requires the signed Android runtime");
         };
         var drivers=java.util.ServiceLoader.load(type,AgentDriver.class.getClassLoader()).iterator();
         var driver=drivers.next();
@@ -80,7 +79,21 @@ public interface AgentDriver extends AutoCloseable {
         void post(String json,Consumer<String> event)throws Exception;
         void text(String delta);
     }
+    /** Current user-authorized code only. The editor owns private documents and history. */
+    record Draft(String project,String revision,java.util.Map<String,String> files){
+        public Draft{files=java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(files));}
+    }
+    interface Workspace {
+        Draft snapshot() throws IOException;
+        Draft commit(Draft base,java.util.Map<String,String> files,String receipt) throws IOException;
+        String scope();
+        default boolean remember(){return false;}
+        boolean automatic();
+        boolean confirm(String summary) throws IOException;
+        boolean confirmPatch(String summary,java.util.Set<String> paths) throws IOException;
+    }
     interface Host extends Transport {
+        default Workspace workspace() throws IOException {throw new IOException("Workspace unavailable");}
         Actions actions();
         void tool(String id,String name,Phase phase);
         /** Drain user additions before acting on a reply or submitting a batch of results. */

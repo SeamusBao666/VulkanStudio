@@ -2,7 +2,7 @@
 
 内置 Agent 点发送即开始，可按本轮要求管理本机 VicoFun 工程。工程和标签管理覆盖本机全部 VicoFun 工程。底部的工程范围和附件说明仅显示状态，点「＋」选择附件。手动和自动审批仍由本人选择，自动审批时直接打开公开网页和续看刚共享的标签。自动审批时，明确点名的普通存档可删除，含 Git 历史、目标不明确或未选定的私人标签仍需本人核对。纯对话无执行权限，外部连接不继承发送按钮的作用范围。联网工具由 Agent 按[任务目标](WEB-RESEARCH.md)选择。
 
-VicoFun 在同一账号下保持当前对话，第一次升级仅沿用当前工程选中的对话，不合并其他工程的历史。Agent 可以在同一任务中新建、打开、保存和切换工程，每次切换返回当前工程状态，旧编辑、画面和终端上下文随之失效。等待模型回复时，若用户手动切换工程，Codex 会结束当前任务，ADK 和 Koog 会丢弃旧指令并先核对新状态。切换时撤销待审请求、旧 Skill 范围及终端状态。正在执行原生操作或持有设备授权时可能中断。
+VicoFun 在同一账号下保持当前对话，第一次升级仅沿用当前工程选中的对话，不合并其他工程的历史。Agent 可以在同一任务中新建、打开、保存和切换工程，每次切换返回当前工程状态，旧编辑、画面和终端上下文随之失效。等待模型回复时，若用户手动切换工程，Codex 会结束当前任务，ADK 会丢弃旧指令并先核对新状态。切换时撤销待审请求、旧 Skill 范围及终端状态。正在执行原生操作或持有设备授权时可能中断。
 
 在自动审批下可直接说「新建工程，导入 earcut，用它剖分一个正方形，编译运行并报告三角形数量」。VicoFun 按固定版本校验源码和许可证，加入草稿后检查文件是否仍与本次下载一致。导入本身不会启动程序。要求编译运行时，可在同一任务中继续并核对输出。未指定预设时，Agent 可提交带完整文件哈希的清单，格式见[源码库指南](WEB-RESEARCH.md)。校验失败不会把未通过的文件加入工程。
 
@@ -69,7 +69,7 @@ Agent 和对话共用同一账号下选中的历史。点「历史 → 继续对
 
 ## 其他内置提供方
 
-ADK、Koog（已弃用）和普通对话支持 OpenAI API、Claude、Gemini、DeepSeek 和 GLM。工具和附件能力由模型及连接共同决定。见[供应商协议验证](PROVIDER-COMPATIBILITY.md)。外置 AI 不需要内置账号。
+ADK 和普通对话支持 OpenAI API、Claude、Gemini、DeepSeek 和 GLM。工具和附件能力由模型及连接共同决定。见[供应商协议验证](PROVIDER-COMPATIBILITY.md)。外置 AI 不需要内置账号。
 
 1. 未配置密钥时可先选预设或输入自定义模型 ID。GLM 显示本地预设和本人添加的型号。其他厂商配置后打开模型列表会查询当前账号的目录，也可手动点「刷新」。选定模型后，若接口提供可用档位，还可以选择思考强度。未选择强度时由服务决定。
 2. 在对应供应商的设置中点「获取 Key」。登录后可点「管理 Key」或「查询用量」。只有手动点击会启动系统浏览器，目标是[DeepSeek](https://platform.deepseek.com/api_keys)、[OpenAI](https://platform.openai.com/api-keys)、[Claude](https://platform.claude.com/settings/keys)、[Gemini](https://aistudio.google.com/api-keys) 或 [GLM](https://bigmodel.cn/usercenter/proj-mgmt/apikeys)。不要把密钥写进工程、普通对话或分享邀请。回到设置，输入个人 API Key 后点「登录」，按系统提示验证。此步骤只在本机加密保存，不会请求厂商校验密钥或推理。密钥能否使用取决于实际服务响应。用量在提供方设置中查看，返回的 token 统计无法代替服务方的实际账单。
@@ -91,7 +91,7 @@ ADK、Koog（已弃用）和普通对话支持 OpenAI API、Claude、Gemini、De
 
 确认只会更新本地选择。**手动发送时可能产生费用**，请先核对官方定价、接口和账号权限。自定义项随当前进程按厂商和密钥分开保留，刷新目录时合并同一 ID。返回「默认」不会沿用自定义付费型号。
 
-手动输入不会授予图片、原生 Codex 或更高思考强度。明确不支持工具的模型仅用于普通对话。标有 `tools unknown` 的型号尚无工具能力声明，使用 ADK 或 Koog 时仍可能被厂商拒绝。未确认图片能力时请换用已支持图片的型号。发送失败后先核对任务进度，再决定是否继续。
+手动输入不会授予图片、原生 Codex 或更高思考强度。明确不支持工具的模型仅用于普通对话。标有 `tools unknown` 的型号尚无工具能力声明，使用 ADK 时仍可能被厂商拒绝。未确认图片能力时请换用已支持图片的型号。发送失败后先核对任务进度，再决定是否继续。
 
 ### 模型目录与能力
 
@@ -107,7 +107,7 @@ ADK、Koog（已弃用）和普通对话支持 OpenAI API、Claude、Gemini、De
 | DeepSeek | deepseek-flash、deepseek-v4-pro | [Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion)。[思考](https://api-docs.deepseek.com/guides/thinking_mode)可关闭或选档。图片和强度按目录判断，预设中只有 Flash 开放图片。 |
 | GLM | glm-4.7-flash、glm-4.6v-flash | 标准 Chat Completions，支持流式回复和函数调用。前者仅文本，后者可附图。 |
 
-点击内置 AI 对话栏的模式按钮，可直接选择「对话」「Agent · Codex」「Agent · ADK」或「Agent · Koog（已弃用）」。账号和模型另选。[普通直装版](BUILD-THREE-DRIVERS.md)的 Codex 支持符合条件的 OpenAI API 与 DeepSeek 连接，禁用项显示原因。更新安装保留上次选中的驱动，没有记录时默认使用 [ADK](AGENT-DRIVERS.md)。切换前先结束当前任务，保留用户选中的历史和附件。Codex 每个新任务开启临时线程，结束后无法恢复。运行中可直接补充文字和模型支持的图片，暂时无法接收时会提示并保留草稿。回答 Codex 提问时请先用文字，图片可随后补充。连接只使用已选择的账号、模型和支持的强度。工具调用按 ID 回传结果。网络断开、缺少能力或账号授权不足会停止并提示检查进度。不会切换成另一套 Agent 或另一个计费入口。
+点击内置 AI 对话栏的模式按钮，可直接选择「对话」「Agent · Codex」或「Agent · ADK」。账号和模型另选。[普通直装版](BUILD-THREE-DRIVERS.md)的 Codex 支持符合条件的 OpenAI API 与 DeepSeek 连接，禁用项显示原因。更新安装保留已选的 ADK 或 Codex，旧 Koog 选择迁移到 ADK。没有记录时默认使用 [ADK](AGENT-DRIVERS.md)。切换前先结束当前任务，保留用户选中的历史和附件。默认 JNI 基准为每个 Codex 任务开启临时线程。独立组件的授权与恢复边界见[个人候选配置](AGENT-DRIVERS.md#个人-arm64-候选包)。运行中可直接补充文字和模型支持的图片，暂时无法接收时会提示并保留草稿。回答 Codex 提问时请先用文字，图片可随后补充。连接只使用已选择的账号、模型和支持的强度。工具调用按 ID 回传结果。网络断开、缺少能力或账号授权不足会停止并提示检查进度。不会切换成另一套 Agent 或另一个计费入口。
 
 ## 权限审批
 
@@ -196,7 +196,7 @@ ADK、Koog（已弃用）和普通对话支持 OpenAI API、Claude、Gemini、De
 - 只能由本人变更审批、登录、连接和授权，手动运行信任设置和明确的「信任并运行」确认也由本人处理。自动审批不会改变这些边界。
 - 为兼容既有客户端，状态与操作结果沿用 `taskBudget` 作为只读统计字段。`stepsUsed` 和 `runsUsed` 记录已用步数和运行次数，内置请求另有 `charsUsed` 和 `imagesUsed`。详见[用量与执行边界](AI-LIMITS.md)。
 - 切到后台或锁屏时，通用设置决定是否尽量继续已启动的任务。ChatGPT 还要本人明确授权当前账号。获准且系统允许时，模型请求、工程读写和编译可以继续。网页、截图、交互和审批等待前台，失效的授权需要重新确认。外部连接暂停数据访问并撤回执行授权。进程退出后请先核对已保存的进度。
-- 手动切换或重新载入工程时，即使名称相同，旧工程的待执行指令也会失效。等待模型时，ADK 和 Koog 会先用 `state` 核对新工程。Codex 会停止，请核对草稿后重新发送。无法安全中断的操作或仍占用设备的任务可能结束，需要重新发送。
+- 手动切换或重新载入工程时，即使名称相同，旧工程的待执行指令也会失效。等待模型时，ADK 会先用 `state` 核对新工程。Codex 会停止，请核对草稿后重新发送。无法安全中断的操作或仍占用设备的任务可能结束，需要重新发送。
 - 「记住对话」会在手机加密保存需求、补充、答复、用量和差异预览。Agent 先取最近一页，必要时 `recall`。Chat 根据剩余容量选取较新的记录。图片和工具原始结果不作为历史自动发送。点「新对话」解除当前历史关联。
 - 内置助手可以发起同名覆盖、恢复上一个工程、存档删除和目录树删除，手动审批时先确认。可指定工程格式导出、分享、替换某个资源、试听音频、查看工程图片和 OpenXR 能力。交给系统选择器后任务结束，选择文件或接收方仍由用户完成。
 
@@ -445,7 +445,7 @@ offset 是从零开始的 Long，rebuild（0 或 1）、value 和 tap 的全部�
 ## 接入边界
 
 - VicoFun 保留模型目录、现有账号连接、审批、工作区、版本与执行器。`AgentDriver` 是唯一 Java 接口边界。内置 Agent 使用所选框架的会话、上下文压缩和事件，直接调用 `TaskActions`。外置客户端自主管理对话和任务，使用独立的 Streamable HTTP。
-- Chat 不提供工具。API 提供方用相同的连接和 Koog 客户端执行一次无工具提示。ChatGPT 套餐继续使用已授权的本地 Responses 连接。模型无法接管授权或直接持有 API Key。
+- Chat 不提供工具。API 提供方用相同的连接和单请求编解码执行一次无工具提示。ChatGPT 套餐继续使用已授权的本地 Responses 连接。模型无法接管授权或直接持有 API Key。
 - `StudioActionSchema` 生成模型和 MCP 的动作参数表及操作帮助。手机端通过 `StudioActions` 统一验证命令。执行授权、工程目标核对及用户手改保护留在手机。MCP 无内置专用的历史回查和直接删除存档命令。获准操作后可以使用对应的工程界面。
 - Wi-Fi 经用户主动开启的[设备连接前台服务](https://developer.android.com/develop/background-work/services/fgs/service-types)维持。仅在该网络的具体地址监听。TLS 1.3 每次开启生成独立 AndroidKeyStore 密钥，客户端在发送任何 HTTP 头之前核对完整证书摘要，不用代理、重定向或明文回退。原生 MCP 在初始化时发放独立的会话标识，后续验证邀请路径、客户端地址和会话标识。兼容工具的单次凭证经 `POST /v1/pair` 原子兑换独立的内存会话凭证。单次网络请求和操作保留错误处理及资源保护，连接没有应用设定的总时长或空闲期限。面向更高 Android 目标版本时需要重新核对[本地网络授权](https://developer.android.com/privacy-and-security/local-network-permission)。
 
@@ -467,7 +467,7 @@ offset 是从零开始的 Long，rebuild（0 或 1）、value 和 tap 的全部�
 
 按 [OpenAI 本地应用授权](https://developers.openai.com/siwc/token-sharing-open-source)、[模型及推理](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)和[预览限制](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)，继续由 VicoFun 校验 `chatgpt.tokens.use.direct`，读取当前账号的模型目录，只向 `/v1/responses` 提交 `store=false`、`stream=true` 和完整的 `input` 数组。使用账户提供的模型与思考强度。目录明确声明不支持工具的模型会被拒绝，缺少能力信息时最终以服务响应为准。付费或远程托管分发的适用性需另行确认。
 
-[Koog 的 LLMClient](https://docs.koog.ai/llm-providers/) 接收模型信息和消息，不能取得登录凭据、连接地址或授权。从 `StudioActionSchema` 生成的函数及原始 schema 在 ADK、Koog 的套餐请求中放入 `studio` 命名空间。Codex 由宿主转为 `functions` 分组，详见[协议校验](CODEX-RESPONSES.md)。禁用托管 MCP、跨请求服务端会话和自动重发。只有成功收到 `response.completed` 才能按 `call_id` 交给当前 Agent 调用工具。密文续轮数据仅在该任务内回传，不写入对话、日志或回执。工具执行仍受前台、授权、版本和停止检查约束。
+`StudioResponsesClient` 接收模型信息和消息，不能取得登录凭据、连接地址或授权。从 `StudioActionSchema` 生成的函数及原始 schema 在 ADK 的套餐请求中放入 `studio` 命名空间。Codex 由宿主转为 `functions` 分组，详见[协议校验](CODEX-RESPONSES.md)。禁用托管 MCP、跨请求服务端会话和自动重发。只有成功收到 `response.completed` 才能按 `call_id` 交给当前 Agent 调用工具。密文续轮数据仅在该任务内回传，不写入对话、日志或回执。工具执行仍受前台、授权、版本和停止检查约束。
 
 ## 验证
 
@@ -490,10 +490,10 @@ python -X utf8 -B tools/test_operator_device.py --codex
 adb -s emulator-5566 shell am instrument -w -e exercise functions dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
 # 平台函数映射、受保护输入、存档筛选及人工导入版次和确认。
 adb -s emulator-5566 shell am instrument -w -e exercise boundaries dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
-# 使用无账号、无私人工程的测试 AVD。koog-mcp 仅测试外部 Kotlin 客户端。
-# agent-flow、koog-mcp 和 mcp-sdk 按中文标签查找控件。使用 VicoFun 中文界面，
+# 使用无账号、无私人工程的测试 AVD。adk-mcp 仅测试外部 Kotlin 客户端。
+# agent-flow、adk-mcp 和 mcp-sdk 按中文标签查找控件。使用 VicoFun 中文界面，
 # 确认模拟器已启动完成且没有系统对话框挡住编辑器。mcp-sdk 包含实际 120 秒超时。
-adb -s emulator-5566 shell am instrument -w -e exercise koog-mcp dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
+adb -s emulator-5566 shell am instrument -w -e exercise adk-mcp dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
 adb -s emulator-5566 shell am instrument -w -e exercise agent-permissions dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
 adb -s emulator-5566 shell am instrument -w -e exercise agent-flow dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks
 adb -s emulator-5566 shell am instrument -w -e exercise agent-draft dev.vklab.lab.test/dev.vklab.lab.StudioAiChecks

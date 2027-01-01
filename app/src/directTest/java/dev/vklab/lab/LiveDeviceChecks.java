@@ -116,6 +116,6 @@ final class LiveDeviceChecks implements ProviderChecks.Reply {
             throw new AssertionError("not verified at "+script.stage);
         }
         Thread.sleep(1500);
-        return "PASS · user-paired local wireless ADB, Koog synthetic vision, 00 → single tap → 01";
+        return "PASS · user-paired local wireless ADB, ADK synthetic vision, 00 → single tap → 01";
     }
 }

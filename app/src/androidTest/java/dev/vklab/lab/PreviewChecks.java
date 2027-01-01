@@ -426,7 +426,7 @@ final class PreviewChecks {
             });
             dialog("继续对话",AlertDialog.BUTTON_POSITIVE);
             await("continue same thread",()->transcript("third question")&&"unsent".contentEquals(((EditText)field("input")).getText()));
-            click("modePicker");test.press("Agent · Koog");
+            click("modePicker");test.press("Agent · ADK");
             await("agent transcript and draft",()->transcript("third question")&&
                 "unsent".contentEquals(((EditText)field("input")).getText()));
             click("modePicker");test.press(a.getString(R.string.ui_chat_mode));

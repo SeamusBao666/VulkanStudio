@@ -6,10 +6,10 @@ here=Path(__file__).resolve().parent
 src=here.parents[1]
 platform=Path(os.environ["ANDROID_HOME"])/"platforms"/"android-36"/"android.jar"
 java=Path(os.environ["JAVA_HOME"])/"bin"
-app=src/"app"/"build"/"localDevice"/"intermediates"
+app=Path(os.environ.get("STUDIO_TEST_BUILD",src/"app"/"build"/"localDevice")).resolve()/"intermediates"
 classes=app/"javac"/"debug"/"compileDebugJavaWithJavac"/"classes"
 resources=app/"compile_and_runtime_not_namespaced_r_class_jar"/"debug"/"processDebugResources"/"R.jar"
-if not classes.exists() or not resources.is_file():raise RuntimeError("Build the complete R2 lab app first")
+if not classes.exists() or not resources.is_file():raise RuntimeError("Build the selected local 4B variant first")
 os.environ["STUDIO_TEST_JARS"]+=os.pathsep+str(classes)+os.pathsep+str(resources)
 sys.path.insert(0,str(here.parent))
 from test_agent import JVMTests
