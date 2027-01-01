@@ -87,12 +87,22 @@ enum ApiVendor {
     synchronized void markAttempt(long token){if(token==generation)queriedGeneration=token;}
     synchronized List<Model> directory(){
         if(this==GLM)return models(false,false);
-        if(!ready()||catalog==null)return List.of();
-        return catalog.advertised().stream().map(ApiCatalog.Entry::model).filter(model->!model.slug().equals(key)).toList();
+        if(!ready())return List.of();
+        var items=new LinkedHashMap<String,Model>();
+        if(catalog!=null)for(var item:catalog.advertised()){
+            var model=item.model();
+            if(!model.slug().equals(key))items.put(model.slug(),model);
+        }
+        for(String id:manual.getOrDefault(profile,Set.of())){
+            var item=custom(id);
+            if(item!=null)items.putIfAbsent(id,item.model());
+        }
+        return List.copyOf(items.values());
     }
     boolean cached(){return catalog!=null;}
     synchronized String initial(boolean image){
-        return this==GLM?defaultId(image):!ready()||catalog==null?"":catalog.initial();
+        if(this==GLM)return ids.get(0);
+        return !ready()||catalog==null||catalog.initial().equals(key)?"":catalog.initial();
     }
     synchronized boolean listed(String id){
         return this==GLM&&ids.contains(id)||ready()&&catalog!=null&&!id.equals(key)&&catalog.advertised(id)!=null;
@@ -104,52 +114,43 @@ enum ApiVendor {
         if(generation==token)catalog=null;
     }
     synchronized String codexEffort(String id,String effort){
-        if(!effort.isEmpty()||!ids.contains(id))return effort;
-        String preferred=preset(id).model().defaultEffort();
-        var advertised=catalog==null?null:catalog.advertised(id);
-        // Omit an optional default that this directory does not offer. Never rewrite a requested level.
-        return advertised!=null&&!advertised.model().efforts().contains(preferred)?"":preferred;
+        if(!effort.isEmpty())return effort;
+        var descriptor=entry(id);
+        if(descriptor==null)return "";
+        var model=descriptor.model();
+        return model.efforts().contains(model.defaultEffort())?model.defaultEffort():"";
     }
-    String codexDefaultId(boolean flashRuntime){
-        if(this==DEEPSEEK&&BuildConfig.CLI_RUNTIME&&
-            (!flashRuntime||!codexSupported("deepseek-flash","")))return "deepseek-v4-pro";
-        return defaultId(false);
-    }
-    String codexDefaultId(){return codexDefaultId(true);}
     boolean codexSupported(String id,String effort){return codexAllowed(id,effort,false);}
-    boolean codexTrial(String id){return !ids.contains(id);}
+    synchronized boolean codexTrial(String id){
+        // Preset metadata covers the two published Responses routes. GLM presets describe Chat only.
+        return (this==GLM||preset(id)==null)&&(catalog==null||!catalog.confirmsResponses(id));
+    }
     synchronized boolean codexAllowed(String id,String effort,boolean custom){
-        if(this!=OPENAI&&this!=DEEPSEEK)return false;
-        if(id.isEmpty())id=codexDefaultId();
-        for(String known:ids)if(known.equalsIgnoreCase(id)&&!known.equals(id))return false;
-        var live=catalog;
-        if(live!=null&&live.rejectsResponses(id))return false;
-        if(!ApiCatalog.codexText(this,id,live!=null&&live.advertised(id)!=null))return false;
-        var entry=custom?custom(id):entry(id);
-        if(entry==null||!entry.usable(false,true))return false;
-        String level=codexEffort(id,effort);
-        if(codexTrial(id))return BuildConfig.CLI_RUNTIME&&(level.isEmpty()||entry.model().efforts().contains(level));
-        return level.isEmpty()||preset(id).model().efforts().contains(level)&&entry.model().efforts().contains(level);
-    }
-    // Preserve the provider's order, including text models this task cannot use. A directory
-    // entry is not an entitlement. Recheck scope and operation on selection and dispatch.
-    synchronized List<Model> codexCandidates(){
-        var items=new LinkedHashMap<String,Model>();
-        if(!ready())return List.of();
-        if(catalog!=null)for(var item:catalog.advertised()){
-            String id=item.model().slug();
-            if(ApiCatalog.codexText(this,id,true)&&!id.equals(key))items.put(id,item.model());
+        if(!AgentDriver.Engine.CODEX.supports(name()))return false;
+        if(id.isEmpty())id=initial(false);
+        if(!ApiCatalog.validId(this,id)||id.equals(key))return false;
+        if(catalog!=null){
+            if(catalog.rejectsResponses(id))return false;
+            boolean codeMode=BuildConfig.CLI_RUNTIME&&CodexResponses.codeModeProfile(name(),id);
+            if(codeMode?catalog.rejectsCodeMode(id):catalog.requiresCodeMode(id))return false;
         }
-        for(String id:manual.getOrDefault(profile,Set.of())){
-            var entry=custom(id);
-            if(entry!=null&&ApiCatalog.codexText(this,id,false))items.putIfAbsent(id,entry.model());
-        }
-        return List.copyOf(items.values());
+        var descriptor=custom?custom(id):entry(id);
+        if(descriptor==null||!descriptor.usable(false,true))return false;
+        // The isolated legacy server has no generic third-party catalog profile.
+        if(!BuildConfig.CLI_RUNTIME&&codexTrial(id))return false;
+        return effort.isEmpty()||descriptor.model().efforts().contains(effort);
     }
+    synchronized boolean rejectsChat(String id,boolean tools){
+        return catalog!=null&&(tools?catalog.rejectsChatTools(id):catalog.rejectsChat(id));
+    }
+    // Keep the original order and explicit negative rows visible in every picker.
+    List<Model> codexCandidates(){return directory();}
     String codexUrl()throws IOException{
         return switch(this){
             case OPENAI -> "https://api.openai.com/v1/responses";
             case DEEPSEEK -> "https://api.deepseek.com/responses";
+            // Standard API Key only. Never infer or switch to a subscription.
+            case GLM -> "https://open.bigmodel.cn/api/v1/responses";
             default -> throw new IOException("该连接不支持 Codex Responses");
         };
     }
@@ -170,11 +171,10 @@ enum ApiVendor {
         boolean files=this==GEMINI&&(id.equals("gemini-3.1-flash-lite")||id.equals("gemini-3.5-flash-lite"));
         return new ApiCatalog.Entry(model,!id.equals("deepseek-v4-pro"),true,0,0,files,files);
     }
-    String defaultId(boolean image){return ids.get(this==GLM&&image?1:0);}
     synchronized ApiCatalog.Entry custom(String id){
         // Only the Gemini resource form may have a prefix. Validate the remaining single segment.
         if(this==GEMINI&&id!=null&&id.startsWith("models/"))id=id.substring("models/".length());
-        if(!ApiCatalog.validId(this,id)||id.equals(key)||id.startsWith("sk-")||id.startsWith("AIza"))return null;
+        if(!ApiCatalog.validId(this,id)||id.equals(key))return null;
         var live=catalog;
         if(live!=null){
             if(live.excludes(id))return null;
@@ -207,13 +207,14 @@ enum ApiVendor {
         }
         for(var id:manual.getOrDefault(profile,Set.of())){
             var e=custom(id);
-            if(e!=null&&e.usable(image,agent))available.putIfAbsent(id,e.model());
+            if(e!=null&&!rejectsChat(id,agent)&&e.usable(image,agent))available.putIfAbsent(id,e.model());
         }
         return List.copyOf(available.values());
     }
     String resolve(Selection selection)throws IOException{return resolve(selection,false);}
     synchronized String resolve(Selection selection,boolean image)throws IOException{
-        String id=selection.slug().isEmpty()?defaultId(image):selection.slug();
+        String id=selection.slug().isEmpty()?initial(image):selection.slug();
+        if(id.isEmpty())throw new IOException("请等待目录更新或手动选择 "+title+" 模型");
         var entry=entry(id);
         if(entry==null)throw new IOException("当前目录没有该模型，请重新选择 "+title+" 模型");
         if(!selection.effort().isEmpty()&&!entry.model().efforts().contains(selection.effort()))

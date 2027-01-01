@@ -27,6 +27,24 @@ final class TaskRequest {
         String key="(?-i:"+Pattern.quote(name)+")";
         return "(?:"+key+"|「"+key+"」|“"+key+"”|‘"+key+"’|\""+key+"\"|'"+key+"')";
     }
+    private static final String BROWSER="(?:这个|那个)?(?:VicoFun\\s*(?:的\\s*)?)?"+
+        "(?:内置的?|內[建置]的?)?\\s*(?:浏览器|瀏覽器)(?:窗口)?";
+    private static final String OPEN="(?:打开|打開|启动|啟動|调出|呼出|展开|开个)\\s*(?:一下)?\\s*";
+    private static final String LOCAL_BROWSER="(?:我想|继续|帮忙|给我)?\\s*"+
+        "(?:在\\s*(?:VicoFun|应用|应用程序|编辑器)\\s*(?:里|中|内)?\\s*)?"+
+        "(?:"+OPEN+BROWSER+"|(?:把|将)?\\s*"+BROWSER+"\\s*"+OPEN+")(?:吧|一下)?"+
+        "|(?:open|launch|show)\\s+(?:the\\s+)?(?:built[- ]in\\s+|VicoFun\\s+)?browser";
+    boolean openBrowser(){
+        return instruction(LOCAL_BROWSER);
+    }
+    boolean windowOnly(){
+        return openBrowser()&&user.matches("(?i)"+START+"(?:"+LOCAL_BROWSER+")\\s*[。.!！]*\\s*");
+    }
+    boolean declinesBrowser(){
+        return user.matches("(?is).*(?:不要|别|禁止|无需|不用|不能|勿|不许|不想)\\s*(?:再|帮我)?\\s*"+
+            "(?:(?:打开|开启|启动|使用|调用|用)\\s*"+BROWSER+"|访问(?:网站|网页|链接)).*"+
+            "|.*\\b(?:do not|don['’]t|never)\\s+(?:open|launch|use)\\s+(?:the\\s+)?(?:built[- ]in\\s+)?browser\\b.*");
+    }
     boolean nativeImport(){
         return matches("导入|集成|引入|接入|添加.{0,32}(库|SDK)|使用.{0,32}(库|SDK|[.]so)|\\b(import|integrate|link|add)\\b");
     }

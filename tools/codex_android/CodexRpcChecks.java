@@ -244,13 +244,17 @@ final class CodexRpcChecks implements Host,Actions {
             public String cwd(){return "/qa";}
             public String previous(){return null;}
             public boolean remember(){return false;}
-            public boolean localApproval(){return true;}
+            int prepared;
+            public boolean prepare(String key,String name,JSONObject args){
+                check(key.equals("mcp-1")&&name.equals("edit")&&args.length()==1&&"main.cpp".equals(args.opt("path")));
+                return ++prepared==1;
+            }
             public void started(String thread){check(thread.equals("a"));}
             public boolean approve(String summary,Set<String> paths){return ++reviews==1;}
             public void sync(){}
             public void mark(String event){marks.add(event);}
             public void nativeWork(String id,boolean start,boolean ok){throw new AssertionError();}
-            public void mcpEvent(JSONObject action,String turn,boolean start){throw new AssertionError();}
+            public void mcpEvent(JSONObject action,String turn,boolean start){check(turn.equals("b"));}
         }
         var bridge=new ApprovalBridge();
         var roots=new JSONArray().put(bridge.cwd());
@@ -264,19 +268,34 @@ final class CodexRpcChecks implements Host,Actions {
         String input=obj("id",1,"result",obj("platformOs","android"))+"\n"+
             obj("id",2,"result",settings)+"\n"+obj("id",3,"result",obj("turn",turn))+"\n"+
             obj("method","turn/started","params",obj("threadId","a","turn",turn))+"\n";
-        var ids=List.of(7,"7","other","noTurn","url","fields","missingProps","wrongProps","wrongRequired","wrongMessage");
+        var ids=List.of(7,"7","other","noTurn","url","fields","missingProps","wrongProps","wrongRequired","wrongMessage",
+            "missing","wrongName","wrongArgs","parallel","sensitive","requiresInput","forced","exact","repeat");
+        var item=obj("type","mcpToolCall","id","mcp-1","server","vf","tool","edit","arguments",obj("path","main.cpp"));
+        var other=new JSONObject(item.toString()).put("id","mcp-2");
         for(Object request:ids){
             var schema=obj("type","object","properties","fields".equals(request)?obj("unsafe",obj("type","string")):obj());
             var params=obj("threadId","a","turnId","noTurn".equals(request)?JSONObject.NULL:"b",
                 "serverName","other".equals(request)?"not-vf":"vf","mode","url".equals(request)?"url":"form",
                 "requestedSchema",schema,"message","Run tool workspace");
+            if("wrongName".equals(request))input+=event("started",item);
+            if("parallel".equals(request))input+=event("started",other);
+            if(ids.indexOf(request)>=ids.indexOf("missing")){
+                var meta=obj("codex_approval_kind","mcp_tool_call","tool_name","wrongName".equals(request)?"write":"edit",
+                    "tool_params",obj("path","wrongArgs".equals(request)?"other.cpp":"main.cpp"));
+                if("sensitive".equals(request))meta.put("codex_sensitive_action",true);
+                if("requiresInput".equals(request))meta.put("codex_requires_user_input",true);
+                if("forced".equals(request))meta.put("codex_strict_auto_review",true);
+                params.put("_meta",meta);
+            }
             if("missingProps".equals(request))schema.remove("properties");
             if("wrongProps".equals(request))schema.put("properties",new JSONArray());
             if("wrongRequired".equals(request))schema.put("required",obj());
             if("wrongMessage".equals(request))params.put("message",obj());
             input+=obj("id",request,"method","mcpServer/elicitation/request","params",params)+"\n"+
                 obj("method","serverRequest/resolved","params",obj("threadId","a","requestId",request))+"\n";
+            if("parallel".equals(request))input+=event("completed",other);
         }
+        input+=event("completed",item);
         if(replay)input+=obj("id","7","method","mcpServer/elicitation/request","params",obj())+"\n";
         var msg=obj("type","agentMessage","text","done","id","z","phase","final_answer");
         input+=event("started",msg)+event("completed",msg)+obj("method","turn/completed","params",obj("threadId","a",
@@ -285,15 +304,14 @@ final class CodexRpcChecks implements Host,Actions {
             String result=cli.run(this,MODEL,"fixture",TASK,List.of());
             check(!replay&&result.equals("done")&&bridge.marks.contains("turnDone"));
         }catch(CodexStdio.Failure rejected){check(replay&&rejected.code.equals("TOOL_REPLAY"));}
-        check(bridge.reviews==2&&stops==1&&actions==0&&bridge.marks.subList(0,6).equals(List.of(
+        check(bridge.prepared==1&&bridge.reviews==5&&stops==1&&actions==0&&bridge.marks.subList(0,6).equals(List.of(
             "requestNumber","acceptedNumber","resolvedNumber","requestString","declinedString","resolvedString")));
         var out=sent.toString(UTF_8).lines().toList();
         check(out.size()==4+ids.size());
-        var config=new JSONObject(out.get(2)).getJSONObject("params").getJSONObject("config");
-        check(config.length()==1&&"approve".equals(config.getString("mcp_servers.vf.tools.edit.approval_mode")));
+        check(!new JSONObject(out.get(2)).getJSONObject("params").has("config"));
         for(int i=0;i<ids.size();i++){
             var reply=new JSONObject(out.get(i+4));
-            check(ids.get(i).equals(reply.get("id"))&&reply.getJSONObject("result").getString("action").equals(i==0?"accept":"decline"));
+            check(ids.get(i).equals(reply.get("id"))&&reply.getJSONObject("result").getString("action").equals(i==0||ids.get(i).equals("exact")?"accept":"decline"));
         }
     }
     public static void main(String[] args)throws Exception{
@@ -308,20 +326,12 @@ final class CodexRpcChecks implements Host,Actions {
             return;
         }
         var verifier=new CodexRpcChecks(Test.SUCCESS);
-        for(var op:List.of("delete_saved","git_commit","git_restore","remove","output_image","undo","browser_open","cli"))
-            for(var name:List.of("terminal","git","editor","runtime","workspace","external"))
-                verifier.check(!CodexStdio.ordinaryQuery(name,obj("op",op)));
-        for(var arg:List.of("ls;rm","ls -a","ls /"," ls","LS","cat main.cpp","run","git status","ls\\n"))
-            verifier.check(!CodexStdio.ordinaryQuery("terminal",obj("op","terminal_command","text",arg)));
-        verifier.check(CodexStdio.ordinaryQuery("terminal",obj("op","terminal_command","text","ls")));
-        verifier.check(!CodexStdio.ordinaryQuery("terminal",obj("op","terminal_command","text","ls","path","/")));
-        verifier.check(!CodexStdio.ordinaryQuery("runtime",obj("op","execution_status","runId",1)));
         for(var word:List.of("测试","继续测试","请测试一下当前程序"))verifier.check(new TaskRequest(word).testDraft());
         for(var word:List.of("不要运行","不测试","测试之前不要运行","继续测试？","说明如何测试","放大点","只读","test.cpp","继续测试，不要运行"))
             verifier.check(!new TaskRequest(word).testDraft());
-        System.out.println("PASS read-only query shape and explicit test intent negatives");
+        System.out.println("PASS explicit test intent negatives");
         for(boolean replay:new boolean[]{false,true})new CodexRpcChecks(Test.SUCCESS).approvals(replay);
-        System.out.println("PASS native approval identity, scoped config, typed replies, rejection and replay");
+        System.out.println("PASS native approval identity, exact item matching, forced review, typed replies, rejection and replay");
         for(var test:Test.values())new CodexRpcChecks(test).run();
         System.out.println("PASS "+Test.values().length+" offline pipe cases (synthetic Android RPC frames)");
     }

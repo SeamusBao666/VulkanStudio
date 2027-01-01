@@ -157,12 +157,12 @@ final class AiMenus {
             case CODEX -> R.string.engine_codex_providers;
         };
     }
-    void modes(View anchor,boolean chat,AgentDriver.Engine current,ApiVendor vendor,
-               ModelProvider.Selection model,Runnable chooseChat,Consumer<AgentDriver.Engine> choose){
+    void modes(View anchor,boolean chat,AgentDriver.Engine current,
+               java.util.function.ToIntFunction<AgentDriver.Engine> issue,Runnable chooseChat,Consumer<AgentDriver.Engine> choose){
         var box=start(a.getString(R.string.ui_mode));
         modeOption(box,a.getString(R.string.ui_chat_mode),a.getString(R.string.ui_apply_manually),chat,chooseChat);
         for(var engine:AgentDriver.Engine.values()){
-            int why=CodexDriver.unavailable(a,engine,vendor,model);
+            int why=issue.applyAsInt(engine);
             String status=a.getString(engineNote(engine,why));
             modeOption(box,"Agent · "+engine.title,status,!chat&&engine==current,why==0?()->choose.accept(engine):null);
         }

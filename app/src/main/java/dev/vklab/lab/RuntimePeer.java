@@ -278,14 +278,15 @@ final class RuntimeWire {
         Catalog(int code,String slug){this.code=code;this.slug=slug;}
         static Catalog select(String provider,String model)throws IOException{
             if("DEEPSEEK".equals(provider)){
+                // These are IPC profiles in the signed runtime, not a list of allowed models.
                 if(PRO.slug.equals(model))return PRO;
                 if(FLASH.slug.equals(model))return FLASH;
-                // The generic profile writes no vendor metadata. thread/start pins the exact user choice.
-                // Only the host can send a request, after account, Responses and catalog checks.
-                if(model!=null&&model.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,191}")&&!model.contains(".."))
-                    return DEFAULT;
-            }else if(("CHATGPT".equals(provider)||"OPENAI".equals(provider))&&
-                     !PRO.slug.equals(model)&&!FLASH.slug.equals(model))return DEFAULT;
+            }
+            // The generic profile carries no vendor metadata. thread/start pins the exact ID.
+            if(("DEEPSEEK".equals(provider)||"GLM".equals(provider)||"OPENAI".equals(provider)||
+                    "CHATGPT".equals(provider))&&model!=null&&!model.contains("..")&&
+                    model.matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,191}")&&
+                    (!model.contains(":")||"OPENAI".equals(provider)&&model.startsWith("ft:")))return DEFAULT;
             throw new IOException("Unsupported runtime model");
         }
         static Catalog decode(int code,Integer trailer)throws IOException{

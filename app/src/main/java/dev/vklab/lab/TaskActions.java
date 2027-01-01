@@ -68,32 +68,24 @@ final class TaskActions implements AgentDriver.Actions,AutoCloseable {
         return all.stream().map(LocalLlama::shortDefinition).toList();
     }
 
+    JSONObject bind(String name,String arguments)throws Exception{
+        var command=menu().bind(name,arguments,slots,hasViewport.getAsBoolean(),canResume.getAsBoolean());
+        if(localTools==LocalLlama.SHORT_TOOLS){
+            var definition=definitions().stream().filter(d->d.name().equals(name)).findFirst().orElseThrow();
+            var fields=new JSONObject(definition.inputSchema()).getJSONObject("properties");
+            for(var keys=command.keys();keys.hasNext();){
+                String field=keys.next();
+                if(!field.equals("action")&&!fields.has(field))
+                    throw new IOException("Unexpected field for "+name);
+            }
+        }
+        return command;
+    }
     @Override public AgentDriver.Result call(String name,String arguments)throws IOException{
         if(closed||Thread.currentThread().isInterrupted())throw new CancellationException();
         final JSONObject command;
         try{
-            if(name==null||arguments==null)throw new IOException("无效工具参数");
-            var args=StudioActionSchema.arguments(arguments,name);
-            String action=menu().resolve(name,args);
-            if(localTools==LocalLlama.SHORT_TOOLS){
-                var definition=definitions().stream().filter(d->d.name().equals(name)).findFirst().orElseThrow();
-                var fields=new JSONObject(definition.inputSchema()).getJSONObject("properties");
-                // arguments() has already bound the action and rejects a duplicate from the model.
-                for(var keys=args.keys();keys.hasNext();){
-                    String field=keys.next();
-                    if(!field.equals("action")&&!fields.has(field))
-                        throw new IOException("Unexpected field for "+name);
-                }
-            }
-            String op=StudioActionSchema.canonical(action);
-            boolean page=StudioActionSchema.browsing(action);
-            // An initial browser_view asks Studio for the selected tab. Validate the
-            // original input before mapping it to the same admission as target=current.
-            boolean resume=page&&action.equals("browser_view")&&!hasViewport.getAsBoolean()&&canResume.getAsBoolean();
-            if(!resume&&StudioActionSchema.device(op)&&!hasViewport.getAsBoolean())
-                throw new IOException(page?"请先使用 browser_open 打开一个公开网页":"设备授权已失效");
-            var valid=StudioActionSchema.validate(args.put("action",op),page?StudioActionSchema.WEB_SLOT:slots);
-            command=resume?Protocol.obj("action","browser_open","target","current"):valid;
+            command=bind(name,arguments);
         }catch(Exception invalid){
             String reason=invalid.getClass()==IOException.class?invalid.getMessage():"无效工具参数";
             if(localTools!=null&&"read".equals(name))reason+=" "+LocalLlama.READ_HINT;

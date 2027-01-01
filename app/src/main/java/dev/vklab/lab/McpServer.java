@@ -221,13 +221,16 @@ final class McpServer {
             JSONObject body=new JSONObject();
             if(group||bound!=null){
                 if(args.has("action"))return invalid(id,"直接调用时请省略 action，不能改为其他动作");
-                var command=new JSONObject(args.toString());
-                if(group){
-                    try{bound=MENU.resolve(name,command);}
-                    catch(IOException invalid){return invalid(id,invalid.getMessage());}
-                }
-                command.put("action",bound);
-                if(StudioActionSchema.internalOnly(command))return invalid(id,"外部工具不支持此参数");
+                final JSONObject command;
+                try{
+                    if(MENU.advertised(name))command=MENU.bind(name,args.toString(),null,false,false);
+                    else{
+                        // Older clients may still send an atom directly (including stop_run).
+                        command=StudioActionSchema.validate(StudioActionSchema.arguments(args.toString(),bound),null);
+                        if(StudioActionSchema.internalOnly(command))return invalid(id,"外部工具不支持此参数");
+                    }
+                }catch(IOException invalid){return invalid(id,invalid.getMessage());}
+                catch(Exception invalid){return invalid(id,"无效工具参数");}
                 args=obj("command",command);
                 name="operate";
             }

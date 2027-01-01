@@ -43,6 +43,7 @@ final class ApiProvider implements AgentProvider {
             check();
             key=vendor.credential();
             if(vendor==ApiVendor.GLM)return vendor.models(image,false);
+            vendor.markAttempt(generation);
         }
         try{
             check();
@@ -146,13 +147,23 @@ final class ApiProvider implements AgentProvider {
             return model;
         }
     }
+    // The driver-independent model lookup is shared with Codex. Only enforce Chat
+    // protocol flags on the Chat/ADK wire. Responses has its own independent checks.
+    private String resolveChat(Selection choice,boolean image,boolean tools)throws IOException{
+        synchronized(vendor){
+            String id=resolve(choice,image,tools);
+            if(vendor.rejectsChat(id,tools))
+                throw new Failure(vendor.title+" 目录未开放所需的对话或工具接口",Reason.OTHER);
+            return id;
+        }
+    }
     @Override public long contextTokens(Selection choice,boolean image)throws IOException{
         return vendor.agentSpec(resolve(choice,image,false),choice.effort()).contextTokens();
     }
     public String complete(Request request)throws Exception{
         var choice=request.choice();
         var images=request.images();
-        var model=vendor.agentSpec(resolve(choice,!images.isEmpty(),false),choice.effort());
+        var model=vendor.agentSpec(resolveChat(choice,!images.isEmpty(),false),choice.effort());
         final Failure[] error={null};
         try(var driver=AgentDriver.open()){
             return driver.chat(new AgentDriver.Transport(){
@@ -242,7 +253,7 @@ final class ApiProvider implements AgentProvider {
             }
         }
         if(agent&&choice.slug().isEmpty()&&automatic!=null)choice=automatic;
-        String model=resolve(choice,images>0,agent);
+        String model=resolveChat(choice,images>0,agent);
         if(attachment!=null&&!vendor.agentSpec(model,choice.effort()).accepts(attachment))throw invalidImage();
         if(!google&&(!model.equals(request.opt("model"))||!Boolean.TRUE.equals(request.opt("stream")))||
                 vendor==ApiVendor.OPENAI&&!Boolean.FALSE.equals(request.opt("store")))

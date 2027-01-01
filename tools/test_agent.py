@@ -822,6 +822,7 @@ class JVMTests(unittest.TestCase):
                         str(src/"StudioActionSchema.java"), str(src/"ToolMenu.java"), str(src/"SdkReads.java"), str(src/"ApiReply.java"),
                         str(TOOLS/"StudioContractChecks.java"), str(TOOLS/"TaskActionChecks.java"), str(src/"TaskActions.java"),
                         str(src/"AgentDriver.java"), str(src/"Approval.java"),
+                        str(src/"ActionPolicy.java"), str(src/"TaskRequest.java"), str(src/"CliMcpBindings.java"),
                         str(TOOLS/"SdkReadChecks.java")], check=True)
         cls.cp = output.name + os.pathsep + deps
 
@@ -902,6 +903,15 @@ class JVMTests(unittest.TestCase):
             if os.environ.get("STUDIO_WRITE_AI_MATRIX") == "1":
                 doc.write_text(rendered, encoding="utf-8")
             self.assertEqual(doc.read_text(encoding="utf-8"), rendered)
+
+    def test_action_policy(self):
+        sdk = Path(os.environ["ANDROID_HOME"]) / "platforms/android-36/android.jar"
+        with tempfile.TemporaryDirectory() as out:
+            cp = os.pathsep.join((out, self.cp, str(sdk)))
+            subprocess.run([str(self.java/"javac"), "-encoding", "UTF-8", "-classpath", cp, "-d", out,
+                            str(TOOLS/"ActionPolicyChecks.java")], check=True, timeout=40)
+            subprocess.run([str(self.java/"java"), "-Dfile.encoding=UTF-8", "-cp", cp,
+                            "dev.vklab.lab.ActionPolicyChecks"], check=True, timeout=45)
 
     def test_action_contract(self):
         result = subprocess.run([str(self.java/"java"), "-Dfile.encoding=UTF-8", "-cp", self.cp, "dev.vklab.lab.StudioContractChecks"],

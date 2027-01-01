@@ -23,9 +23,9 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 class ResponsesTest {
     static final String TOKEN="mock-access", SECRET="fake-private-input";
     static final String LIST="{\"models\":[{\"slug\":\"hidden\",\"visibility\":\"hide\"},"+
-        "{\"slug\":\"gpt-image-only\",\"visibility\":\"list\"},"+
+        "{\"slug\":\"gpt-image-only\",\"visibility\":\"list\",\"output_modalities\":[\"image\"]},"+
         "{\"slug\":\"gpt-example\",\"visibility\":\"list\",\"input_modalities\":[\"text\"]},"+
-        "{\"slug\":\"codex-example\",\"display_name\":\"Codex Example\",\"visibility\":\"list\"}]}";
+        "{\"slug\":\"codex-example\",\"recommended\":true,\"display_name\":\"Codex Example\",\"visibility\":\"list\"}]}";
     static final String PART="data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\n";
     static final String DONE="data: {\"type\":\"response.completed\"}\n\n";
     static final Queue<Fake> requests=new ArrayDeque<>();

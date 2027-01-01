@@ -57,7 +57,10 @@ final class CodexPanel {
     private String planInitial="";
     private boolean automaticModel=true;
     private final java.util.Set<String> explicitModels=new java.util.HashSet<>();
-    private volatile ModelProvider listingAccount;
+    // Main-thread only, one pending directory per authenticated login. Switching tabs
+    // detaches the picker. It does not cancel that login's only automatic GET.
+    private final java.util.Map<String,ModelProvider> directoryRequests=new java.util.HashMap<>();
+    private ModelProvider listingAccount;
     private ModelScope waitingPicker;
     private String queried="";
     private boolean directoryFailed;
@@ -66,9 +69,7 @@ final class CodexPanel {
     private final java.util.Map<String,String> titlesByAccount=new java.util.HashMap<>();
     private final java.util.Map<String,String> promptsByAccount=new java.util.HashMap<>();
     private long displayedSession;
-    private String modelKey(String profile){return profile;}
-    private void rememberModel(String profile){
-        String key=modelKey(profile);
+    private void rememberModel(String key){
         modelsByAccount.put(key,selection);
         titlesByAccount.put(key,modelTitle);
         if(automaticModel)explicitModels.remove(key);else explicitModels.add(key);
@@ -238,7 +239,7 @@ final class CodexPanel {
     private void bind(ApiVendor vendor){
         maskApiKey();
         if(feed!=null)feed.clearFeedback();
-        cancelDirectory();
+        detachDirectory();
         ApiVendor.selected=vendor;
         if(vendor==null){
             long session=auth.sessionRevision();
@@ -288,7 +289,7 @@ final class CodexPanel {
     private void resetAccount(String text,boolean firstSetup){
         clearAccountAccess();
         a.operator.forgetPreview();
-        String key=modelKey(accountId());
+        String key=accountId();
         selection=LocalProfile.active()?new Selection(LocalModel.ID,""):modelsByAccount.getOrDefault(key,Selection.AUTO);
         modelTitle=LocalProfile.active()?LocalModel.ID:titlesByAccount.getOrDefault(key,"");
         automaticModel=!explicitModels.contains(key);
@@ -556,8 +557,7 @@ final class CodexPanel {
             // Only the two GLM presets can be chosen without an account.
             modelsByAccount.remove(oldId);
             titlesByAccount.remove(oldId);
-            modelsByAccount.remove(oldId+"/CODEX");
-            titlesByAccount.remove(oldId+"/CODEX");
+            explicitModels.remove(oldId);
             if(vendor==ApiVendor.GLM&&vendor.ready()&&!selection.slug().isEmpty())rememberModel(accountId());
         }
         resetAccount(prompt,vendor.ready());
@@ -599,7 +599,7 @@ final class CodexPanel {
     }
     boolean manualApproval(){return policyMode==Approval.MANUAL;}
     Approval approvalMode(){return policyMode;}
-    private void chooseApproval(){
+    void chooseApproval(){
         if(a.controls.clicking())return;
         a.hideKeyboard();
         var scope=sendScope();
@@ -644,13 +644,12 @@ final class CodexPanel {
     private boolean apiCodex(AgentDriver.Engine target){
         var vendor=ApiVendor.selected;
         return BuildConfig.CLI_RUNTIME&&target==AgentDriver.Engine.CODEX&&
-            (vendor==ApiVendor.DEEPSEEK||vendor==ApiVendor.OPENAI);
+            vendor!=null&&target.supports(vendor.name());
     }
-    private String defaultModel(AgentDriver.Engine target){
+    private String defaultModel(){
         var vendor=ApiVendor.selected;
-        return vendor==null?planInitial:vendor.initial(picture!=null&&picture.isChecked());
+        return vendor==null?planInitial:vendor.initial(false);
     }
-    private Selection resolvedModel(AgentDriver.Engine target,Selection choice){return choice;}
     private final AgentCompatibility compatibility=new AgentCompatibility();
     private int codexIssue(Selection model,boolean image,boolean custom){
         var vendor=ApiVendor.selected;
@@ -669,38 +668,28 @@ final class CodexPanel {
         return vendor!=null&&!id.isEmpty()&&(vendor.manualOnly(id)||!previewOnly&&apiCodex(engine)&&vendor.codexTrial(id))?
             id+" · "+a.getString(R.string.model_trial):title;
     }
-    // A proposed replacement is never applied until the person confirms the exact model.
-    private Selection candidate(AgentDriver.Engine target,boolean image){
-        if(!apiCodex(target)||selection.slug().isEmpty()||codexIssue(selection,false,false)==0)return selection;
-        String id=defaultModel(target);
-        if(id.isEmpty()||!ApiVendor.selected.listed(id)||codexIssue(new Selection(id,""),false,false)!=0)return selection;
-        var sameEffort=new Selection(id,selection.effort());
-        return codexIssue(sameEffort,false,false)==0?sameEffort:new Selection(id,"");
-    }
-    private void confirmModel(String from,Selection to,boolean automatic,Runnable accept){
-        if(a.controls.clicking()){a.controls.reject(a.getString(R.string.ui_choose_model));return;}
-        var scope=new ModelScope();
-        String label=(automatic?a.getString(R.string.ui_auto_prefix):"")+to.slug();
-        if(!to.effort().isEmpty())label+=" · "+level(a,to.effort());
-        int reason=codexIssue(automatic?new Selection(from,""):selection,false,false);
-        String notice=a.getString(automatic?R.string.model_default_change:R.string.model_incompatible,from,label);
-        accountDialog(new AlertDialog.Builder(a).setTitle("Agent · Codex")
-            .setMessage(reason==0?notice:a.getString(reason)+"\n\n"+notice)
-            .setNegativeButton(R.string.ui_cancel,null)
-            .setPositiveButton(R.string.ui_switch,(dialog,i)->{if(scope.current(dialog))accept.run();}));
-        a.controls.protect(popup.getButton(AlertDialog.BUTTON_POSITIVE));
+    // The mode menu reads the current account table. It never proposes or saves a different model.
+    private int modeIssue(AgentDriver.Engine target){
+        var vendor=ApiVendor.selected;
+        long login=vendor==null?displayedSession:vendor.generation();
+        var row=compatibility.matches(vendor,login)?compatibility.get(target,selection.slug()):null;
+        if(row!=null&&(row.issue()!=0||selection.effort().isEmpty()))return row.issue();
+        return CodexDriver.unavailable(a,target,ApiVendor.selected,selection);
     }
     private void modes(View anchor){
         if(modeLocked())return;
         a.hideKeyboard();
         var vendor=ApiVendor.selected;
+        updateCompatibility();
         var model=selection;
         var profile=accountId();
+        long generation=vendor==null?displayedSession:vendor.generation();
         var previous=engine;
         var space=workspace;
         boolean chat=previewOnly,image=picture!=null&&picture.isChecked();
         java.util.function.BooleanSupplier current=()->!modeLocked()&&anchor==modePicker&&space==workspace&&
             chat==previewOnly&&previous==engine&&vendor==ApiVendor.selected&&profile.equals(accountId())&&
+            generation==(vendor==null?auth.sessionRevision():vendor.generation())&&
             model.equals(selection)&&image==(picture!=null&&picture.isChecked());
         java.util.function.Consumer<AgentDriver.Engine> choose=next->{
             if(!current.getAsBoolean())return;
@@ -710,35 +699,18 @@ final class CodexPanel {
             if(a.controls.clicking()&&chat!=toChat){a.controls.reject(a.getString(R.string.ui_mode));return;}
             boolean same=chat==toChat&&(chat||next==engine);
             if(!same&&draft!=null){a.hint(a.getString(R.string.ui_resolve_the_ai_preview_first));return;}
-            var target=candidate(next,image);
-            if(!toChat&&CodexDriver.unavailable(a,next,vendor,target)!=0)return;
-            var resolved=resolvedModel(next,target);
-            boolean entering=apiCodex(next)&&!same&&!model.slug().isEmpty();
-            int why=entering?codexIssue(resolved,false,false):0;
+            int why=toChat?0:modeIssue(next);
             if(why!=0){a.hint(a.getString(why));return;}
-            Runnable apply=()->{
-                if(!current.getAsBoolean()||!same&&draft!=null)return;
-                if(entering&&(!target.equals(candidate(next,image))||!resolved.equals(resolvedModel(next,target))||
-                        codexIssue(resolved,false,false)!=0)){
-                    a.hint(a.getString(R.string.ui_selection_unavailable_choose_another_model));return;
-                }
-                // Store an explicit choice even when the user picks today's default.
-                // Chat remembers the previous Agent but never inherits its grants.
-                var choice=a.getSharedPreferences("agent_driver",0).edit().putBoolean("chat",toChat);
-                if(!toChat)choice.putString("engine",next.name());
-                choice.apply();
-                if(same)return;
-                rememberModel(accountId());
-                if(!model.equals(target))pinModel(target,false);
-                if(!toChat)engine=next;
-                automaticScope=null;
-                mode(false,toChat);
-                updateShortcuts();
-            };
-            if(entering&&!model.equals(target))confirmModel(model.slug(),resolved,false,apply);
-            else apply.run();
+            var choice=a.getSharedPreferences("agent_driver",0).edit().putBoolean("chat",toChat);
+            if(!toChat)choice.putString("engine",next.name());
+            choice.apply();
+            if(same)return;
+            if(!toChat)engine=next;
+            automaticScope=null;
+            mode(false,toChat);
+            updateShortcuts();
         };
-        menus.modes(anchor,chat,engine,vendor,candidate(AgentDriver.Engine.CODEX,image),()->choose.accept(null),choose);
+        menus.modes(anchor,chat,engine,this::modeIssue,()->choose.accept(null),choose);
     }
     private Selection selection=Selection.AUTO;
     private String modelTitle="";
@@ -1045,7 +1017,7 @@ final class CodexPanel {
     }
     private void updateShortcuts(){
         boolean locked=busy()||a.operator.active();
-        int why=previewOnly?0:CodexDriver.unavailable(a,engine,ApiVendor.selected,selection);
+        int why=previewOnly?0:modeIssue(engine);
         String agent="Agent · "+(engine==null?a.getString(R.string.engine_unavailable):engine.title);
         String note=previewOnly?"":a.getString(AiMenus.engineNote(engine,why));
         modePicker.setText(previewOnly?a.getString(R.string.ui_chat):agent+(why==0?" ▾":" !"));
@@ -1324,7 +1296,7 @@ final class CodexPanel {
     void started(String prompt,List<AiImage> images){
         retry=new Retry(workspace,accountId(),prompt,!images.isEmpty());
         external=previewOnly=false;
-        taskModel=ApiVendor.selected==null||!selection.slug().isEmpty()?"":defaultModel(engine);
+        taskModel=ApiVendor.selected==null||!selection.slug().isEmpty()?"":defaultModel();
         if(send==null)compose(false,false);
         progress.setVisibility(View.GONE);
         feed.user(prompt);
@@ -1517,6 +1489,7 @@ final class CodexPanel {
         AiRequestService.planChanged();
         modelsByAccount.remove(old);
         titlesByAccount.remove(old);
+        explicitModels.remove(old);
         promptsByAccount.remove(old);
         latestUsage.remove(old);
         clearPlanCatalog();
@@ -1791,8 +1764,14 @@ final class CodexPanel {
         final View composer=send;
         final AgentDriver.Engine driver=engine;
         final boolean chat=previewOnly,image=picture.isChecked(),cli=!chat&&apiCodex(driver);
-        List<Model> models(){return vendor==null?chatCatalog.getOrDefault(image,List.of()):
-            cli?vendor.codexCandidates():vendor.models(false,false);}
+        List<Model> models(){
+            return vendor==null&&image?chatCatalog.getOrDefault(true,List.of()):fullDirectory();
+        }
+        int issue(String id){
+            if(chat)return vendor!=null&&vendor.rejectsChat(id,false)?R.string.engine_model_protocol:0;
+            var route=compatibility.get(driver,id);
+            return route==null?R.string.ai_agent_unavailable:route.issue();
+        }
         boolean current(){
             return !modeLocked()&&!a.controls.clicking()&&panel!=null&&panel.isShown()&&send==composer&&
                 vendor==ApiVendor.selected&&binding==builtin&&driver==engine&&chat==previewOnly&&image==picture.isChecked()&&
@@ -1806,11 +1785,17 @@ final class CodexPanel {
         return !LocalProfile.active()&&configured()&&!signingIn&&
             (ApiVendor.selected!=null||displayedSession==auth.planSession()&&displayedSession>=0);
     }
-    private void cancelDirectory(){
-        var old=listingAccount;
+    private void detachDirectory(){
         listingAccount=null;waitingPicker=null;
         queried="";directoryFailed=false;
-        if(old!=null)old.close();
+    }
+    private void cancelDirectory(){
+        if(listingAccount!=null&&directoryRequests.remove(queried,listingAccount))listingAccount.close();
+        detachDirectory();
+    }
+    private String directoryTicket(){
+        var vendor=ApiVendor.selected;
+        return accountId()+"/"+(vendor==null?displayedSession:vendor.generation());
     }
     private void pinModel(Selection chosen,boolean automatic){
         selection=chosen;modelTitle=chosen.slug();automaticModel=automatic;
@@ -1823,15 +1808,8 @@ final class CodexPanel {
         var vendor=ApiVendor.selected;
         return vendor==null?chatCatalog.getOrDefault(false,List.of()):vendor.directory();
     }
-    // The same directory backs every Agent tab, including manual IDs. Picker filters
-    // (such as an attached image) must not invalidate this session's compatibility table.
     private void updateCompatibility(){
-        var vendor=ApiVendor.selected;
-        var all=new java.util.LinkedHashMap<String,Model>();
-        for(var model:fullDirectory())all.put(model.slug(),model);
-        for(var model:vendor==null?chatCatalog.getOrDefault(true,List.of()):vendor.models(false,false))
-            all.putIfAbsent(model.slug(),model);
-        compatibility.update(a,vendor,List.copyOf(all.values()));
+        compatibility.update(a,ApiVendor.selected,fullDirectory());
     }
     private void initializeChoice(){
         if(!canList()||!selection.slug().isEmpty()||a.operator.chatting()||AiRequestService.busy())return;
@@ -1842,22 +1820,24 @@ final class CodexPanel {
             if(!saved.choice().slug().isEmpty())pinModel(saved.choice(),saved.automatic());
             return;
         }
-        String id=defaultModel(engine);
+        String id=defaultModel();
         if(!id.isEmpty()&&available.stream().anyMatch(model->model.slug().equals(id)))pinModel(new Selection(id,""),true);
     }
     private void initialDirectory(){
         if(send==null||!canList()||a.deviceActive()||assistant.connected()||external||a.controls.clicking())return;
         var vendor=ApiVendor.selected;
-        var ticket=accountId()+"/"+(vendor==null?displayedSession:vendor.generation());
+        var ticket=directoryTicket();
         if(ticket.equals(queried))return;
         cancelDirectory();
         queried=ticket;
+        listingAccount=directoryRequests.get(ticket);
+        if(listingAccount!=null){updateModelLabel();return;}
         if(vendor!=null&&(vendor==ApiVendor.GLM||vendor.cached()||vendor.attempted())){
             directoryFailed=vendor!=ApiVendor.GLM&&!vendor.cached();
-            initializeChoice();updateModelLabel();return;
+            updateCompatibility();initializeChoice();updateShortcuts();return;
         }
         if(vendor==null&&ChatGptProvider.queried(displayedSession)){
-            restorePlan();initializeChoice();updateModelLabel();return;
+            restorePlan();updateCompatibility();initializeChoice();updateShortcuts();return;
         }
         fetchModels(null);
     }
@@ -1880,9 +1860,7 @@ final class CodexPanel {
         }
         if(!canList())return;
         if(listingAccount!=null){waitingPicker=scope;return;}
-        if(!refresh&&(directoryFailed||(vendor==null?chatCatalog.containsKey(false):vendor.cached()))){
-            showModels(scope);return;
-        }
+        if(!refresh){showModels(scope);return;}
         if(!readyForRequest(a.getString(R.string.ui_query_models),()->{if(scope.current())models(refresh);}))return;
         fetchModels(scope);
     }
@@ -1897,16 +1875,21 @@ final class CodexPanel {
         long generation=vendor==null?displayedSession:vendor.generation();
         var ai=provider().open(new ModelProvider.Observer(){});
         if(vendor!=null)vendor.markAttempt(generation);
+        String ticket=directoryTicket();
+        queried=ticket;
+        directoryRequests.put(ticket,ai);
         waitingPicker=picker;listingAccount=ai;
         if(modelPicker!=null)updateModelLabel();
         new Thread(()->{
             boolean ok=false;
             try{
-                if(listingAccount==ai){ai.models(false);ok=true;}
+                ai.models(false);ok=true;
             }catch(Exception unavailable){/* No fallback to a bundled or previous account list. */}
             finally{ai.close();}
             final boolean success=ok;
             main.post(()->{
+                if(!directoryRequests.remove(ticket,ai))return;
+                if(!success&&vendor!=null)vendor.directoryFailed(generation);
                 if(listingAccount!=ai)return;
                 var waiting=waitingPicker;
                 listingAccount=null;waitingPicker=null;
@@ -1914,9 +1897,9 @@ final class CodexPanel {
                         generation!=(vendor==null?displayedSession:vendor.generation()))return;
                 directoryFailed=!success;
                 if(vendor==null)restorePlan();
-                else if(!success)vendor.directoryFailed(generation);
-                if(success){updateCompatibility();initializeChoice();}
-                if(modelPicker!=null)updateModelLabel();
+                updateCompatibility();
+                if(success)initializeChoice();
+                if(modelPicker!=null)updateShortcuts();
                 if(waiting!=null&&waiting.current())showModels(waiting);
             });
         },"Studio-Models").start();
@@ -1942,9 +1925,9 @@ final class CodexPanel {
         var vendor=scope.vendor;
         boolean cli=scope.cli;
         updateCompatibility();
-        String autoId=defaultModel(engine);
+        String autoId=defaultModel();
         boolean automatic=!autoId.isEmpty()&&(vendor==null||vendor.listed(autoId))&&available.stream().anyMatch(m->m.slug().equals(autoId)&&
-            (scope.chat||engine!=null&&compatibility.get(engine,m.slug()).issue()==0));
+            scope.issue(m.slug())==0);
         int offset=automatic?1:0;
         // GLM can show its two public presets before login. Keep the manual ID
         // entry discoverable too, but open account setup before accepting a custom choice.
@@ -1952,15 +1935,18 @@ final class CodexPanel {
         String[] labels=new String[available.size()+offset+(custom<0?0:1)];
         int[] issues=new int[labels.length];
         if(custom>=0)labels[custom]=a.getString(vendor.ready()?R.string.ui_custom_model:R.string.ui_custom_needs_key);
-        if(automatic)labels[0]=vendor==null?a.getString(R.string.ui_auto_select):a.getString(R.string.ui_auto_prefix)+autoId;
+        if(automatic)labels[0]=a.getString(R.string.ui_auto_prefix)+autoId;
         int checked=automaticModel&&selection.slug().equals(autoId)&&automatic?0:-1;
         for(int i=0;i<available.size();i++){
             Model m=available.get(i);
             int row=i+offset;
             var route=scope.chat?null:compatibility.get(engine,m.slug());
-            int why=route==null?0:route.issue();
+            int why=scope.issue(m.slug());
             issues[row]=why;
-            if(why!=0)labels[row]=m.slug()+" · "+a.getString(R.string.model_agent_unsupported)+"\n"+a.getString(why);
+            if(scope.chat&&why!=0||why==R.string.engine_codex_account||why==R.string.engine_codex_claude||
+                    why==R.string.runtime_missing||why==R.string.engine_codex_flash_catalog)
+                labels[row]=m.slug()+" · "+a.getString(why);
+            else if(why!=0)labels[row]=m.slug()+" · "+a.getString(R.string.model_agent_unsupported)+"\n"+a.getString(why);
             else{
                 boolean trial=route!=null&&route.trial()||vendor!=null&&vendor.manualOnly(m.slug());
                 labels[row]=trial?m.slug()+" · "+a.getString(R.string.model_trial):m.title();
@@ -1995,18 +1981,17 @@ final class CodexPanel {
                     else apiSettings();
                 }
                 else if(automatic&&index==0){
-                    if(!autoId.equals(defaultModel(engine))||cli&&codexIssue(new Selection(autoId,""),false,false)!=0){
+                    if(!autoId.equals(defaultModel())||cli&&codexIssue(new Selection(autoId,""),false,false)!=0){
                         a.hint(a.getString(R.string.ui_selection_unavailable_choose_another_model));return;
                     }
                     pinModel(new Selection(autoId,""),true);
                     controls();
                 }else{
                     var chosen=available.get(index-offset);
-                    chooseEffort(scope,chosen,cli&&vendor.entry(chosen.slug())==null);
+                    chooseEffort(scope,chosen,false);
                 }
             };
-            if(!scope.chat)dialog.setSingleChoiceItems(modelRows(labels,issues),checked,select);
-            else dialog.setSingleChoiceItems(labels,checked,select);
+            dialog.setSingleChoiceItems(modelRows(labels,issues),checked,select);
         }
         accountDialog(dialog);
         if(plan){
@@ -2038,13 +2023,16 @@ final class CodexPanel {
             if(!scope.current(dialog)){dialog.dismiss();return;}
             var entry=scope.vendor.custom(id.getText().toString().strip());
             if(entry==null){id.setError(a.getString(R.string.ui_custom_model_invalid));return;}
+            if(!scope.cli&&scope.vendor.rejectsChat(entry.model().slug(),!scope.chat)){
+                id.setError(a.getString(R.string.engine_model_protocol));return;
+            }
             if(!entry.usable(scope.image,!scope.chat)){
                 id.setError(a.getString(scope.image&&!Boolean.TRUE.equals(entry.image())?
                     R.string.ui_custom_model_images:R.string.ui_custom_model_tools));
                 return;
             }
-            if(scope.cli){
-                int reason=codexIssue(new Selection(entry.model().slug(),""),scope.image,true);
+            if(!scope.chat){
+                int reason=CodexDriver.unavailable(a,scope.driver,scope.vendor,new Selection(entry.model().slug(),""),true);
                 if(reason!=0){id.setError(a.getString(reason));return;}
             }
             dialog.dismiss();
@@ -2084,6 +2072,7 @@ final class CodexPanel {
         if(custom&&!scope.vendor.rememberCustom(model.slug())){
             a.hint(a.getString(R.string.ui_custom_model_invalid));return;
         }
+        if(custom)updateCompatibility();
         pinModel(chosen,false);
         controls();
     }
@@ -2095,6 +2084,12 @@ final class CodexPanel {
         boolean locked=auth.locked();
         auth.authenticate(a,ok->{
             if(panel==null)return;
+            if(ok&&locked){
+                // This unlock has its own directory generation but the same unsent draft.
+                clearPlanCatalog();
+                displayedSession=auth.sessionRevision();
+                feedbackOwner=accountId();
+            }
             if(send==null)compose(false,false);
             controls();
             if(ok){
@@ -2201,7 +2196,7 @@ final class CodexPanel {
         var vendor=ApiVendor.selected;
         if(vendor==null||LocalProfile.active()||screenshot.selected().isEmpty())return false;
         var scope=new ModelScope();
-        String id=requested.slug().isEmpty()?vendor.defaultId(true):requested.slug();
+        String id=requested.slug();
         var entry=vendor.entry(id);
         if(entry==null||!entry.usable(false,true)||Boolean.TRUE.equals(entry.image()))return false;
         if(scope.cli&&codexIssue(requested,false,false)!=0)return false;
@@ -2211,17 +2206,16 @@ final class CodexPanel {
         var grant=sendScope();
         int epoch=assistant.grantEpoch();
         boolean includeCode=code.isChecked(),includeLog=log.isChecked();
-        boolean same=!requested.slug().isEmpty()||id.equals(vendor.defaultId(false));
         var dialog=new AlertDialog.Builder(a).setTitle(id)
             .setMessage(a.getString(entry.image()==null?R.string.ui_custom_model_images:R.string.model_no_images)
-                +(same?"\n\n"+a.getString(R.string.model_without_images):""))
+                +"\n\n"+a.getString(R.string.model_without_images))
             .setNegativeButton(R.string.ui_cancel,null)
             .setNeutralButton(R.string.ui_choose_model,(d,i)->{
                 if(scope.current(d))models();
             });
-        if(same)dialog.setPositiveButton(R.string.model_send_without_images,(d,i)->{
+        dialog.setPositiveButton(R.string.model_send_without_images,(d,i)->{
             if(!scope.current(d)||!selectionBefore.equals(selection)||pictures!=screenshot.selected()||
-                !prompt.equals(input.getText().toString().strip())||!requested.equals(resolvedModel(engine,selection))||
+                !prompt.equals(input.getText().toString().strip())||!requested.equals(selection)||
                 !a.unchanged(project)||grant==null||!grant.equals(sendScope())||epoch!=assistant.grantEpoch()||
                 includeCode!=code.isChecked()||includeLog!=log.isChecked()||!entry.equals(vendor.entry(id))){
                 a.hint(a.getString(R.string.ui_project_or_access_changed_verify_again));return;
@@ -2234,7 +2228,7 @@ final class CodexPanel {
             submit();
         });
         accountDialog(dialog);
-        if(same)a.controls.protect(popup.getButton(AlertDialog.BUTTON_POSITIVE));
+        a.controls.protect(popup.getButton(AlertDialog.BUTTON_POSITIVE));
         return true;
     }
 
@@ -2259,16 +2253,22 @@ final class CodexPanel {
             if(!canList()){controls();return;}
             if(listingAccount!=null){a.hint(a.getString(R.string.model_fetching));return;}
             var id=selection.slug();
-            var current=ApiVendor.selected;
-            boolean manual=current!=null&&current.manualOnly(id);
-            if(id.isEmpty()||!manual&&fullDirectory().stream().noneMatch(model->model.slug().equals(id))){
+            if(id.isEmpty()||fullDirectory().stream().noneMatch(model->model.slug().equals(id))){
                 a.hint(a.getString(R.string.model_missing));models();return;
+            }
+            updateCompatibility();
+            var scope=new ModelScope();
+            int why=scope.issue(id);
+            if(why!=0){
+                a.hint(a.getString(why));
+                if(why!=R.string.runtime_missing)chooseModel(scope.models(),scope.image,a.getString(why));
+                return;
             }
         }
         if(assistant.connected()){message(a.getString(R.string.ui_disconnect_external_ai_first),RED);return;}
         if(!a.skillPanel.mentionsReady(prompt,ProjectSkills.Use.ATTACH,this::attachmentsChanged))return;
         if(previewOnly){submitPreview(prompt);return;}
-        var resolved=resolvedModel(engine,selection);
+        var resolved=selection;
         if(reviewImages(prompt,resolved))return;
         if(apiCodex(engine)){
             var scope=new ModelScope();
@@ -2682,6 +2682,8 @@ final class CodexPanel {
         showWelcome=false;
         panel=null;feed=null;
         apiKeys.cancel();cancelLogin();auth.cancelUnlock();cancelDirectory();
+        for(var pending:directoryRequests.values())pending.close();
+        directoryRequests.clear();
         if(popup!=null){popup.dismiss();popup=null;}
         send=null;
         if(screenshot!=null){screenshot.clear();screenshot=null;}

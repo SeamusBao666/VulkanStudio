@@ -115,10 +115,10 @@ final class CliDeviceChecks {
     }
     private CliDeviceChecks(StudioAiChecks t,StudioActivity editor,Bundle result,String which)throws Exception{
         test=t;a=editor;status=result;mode=which;
-        trial=mode.startsWith("trial-");
-        flash=Set.of("flash","liveflash").contains(mode);
+        trial=mode.startsWith("trial-")||mode.equals("dispatch-browser-direct");
+        flash=Set.of("flash","liveflash","dispatch-browser").contains(mode);
         if(flash)check(BuildConfig.CLI_CODE_MODE_PROOF&&RuntimePeer.supportsFlash(a),"Flash requires QA and the v12 catalog");
-        vendor=mode.startsWith("dispatch-")&&!mode.endsWith("-openai")||flash||Set.of("deepseek","deepseek-delay","live","write","trial-deepseek","partial","projects","visit","samples").contains(mode)?ApiVendor.DEEPSEEK:ApiVendor.OPENAI;
+        vendor=mode.endsWith("-glm")?ApiVendor.GLM:mode.startsWith("dispatch-")&&!mode.endsWith("-openai")||flash||Set.of("deepseek","deepseek-delay","live","write","trial-deepseek","partial","projects","visit","samples").contains(mode)?ApiVendor.DEEPSEEK:ApiVendor.OPENAI;
         menus=new CodexUiChecks(t,editor,vendor,flash);panel=menus.panel;
         model=trial?(vendor==ApiVendor.DEEPSEEK?"deepseek-qa-preview":"gpt-qa-codex"):menus.model;
     }
@@ -319,8 +319,24 @@ final class CliDeviceChecks {
         if(n==1&&(mode.equals("steer")||mode.equals("cancel")||mode.equals("screen")||mode.startsWith("pause"))){blocked.countDown();release.await(20,TimeUnit.SECONDS);}
         JSONObject item;
         if(mode.startsWith("dispatch-")){
-            String op=mode.substring(9).replace("-openai","");
-            if(n==1)item=switch(op){
+            String op=mode.substring(9).replace("-openai","").replace("-glm","");
+            if(op.equals("queries")&&n>1){
+                check(input.contains("qa_step_"+(n-1))&&input.contains("function_call_output"),"missing query receipt");
+                if(n==5)check(input.contains("VF_SOURCE_4801"),"wrong terminal head");
+                if(n==6)check(input.contains("visible.h"),"wrong terminal path");
+            }
+            if(op.equals("queries")&&n<=6)item=switch(n){
+                case 1 -> requestTool(n,"editor",obj("op","ui_list"));
+                case 2 -> requestTool(n,"runtime",obj("op","apk_status"));
+                case 3 -> requestTool(n,"git",obj("op","git_branches"));
+                case 4 -> requestTool(n,"terminal",obj("op","terminal_head","path","main.cpp","limit",1));
+                case 5 -> requestTool(n,"terminal",obj("op","terminal_ls","path","src"));
+                default -> requestTool(n,"terminal",obj("op","terminal_command","text","git status"));
+            };else if(n==1)item=switch(op){
+                case "browser" -> flash?obj("type","custom_tool_call","name","exec","call_id","qa_flash","id","ct_flash",
+                    "input","text(await tools.mcp__vf__browser({op:'browser_open'}));","status","completed"):
+                    requestTool(n,"browser",obj("op","browser_open"));
+                case "browser-direct","browser-boundary" -> requestTool(n,"browser",obj("op","browser_open"));
                 case "runtime" -> requestTool(n,"runtime",obj("op","execution_status"));
                 case "editor" -> requestTool(n,"editor",obj("op","help"));
                 case "terminal" -> requestTool(n,"terminal",obj("op","terminal_command","text","ls"));
@@ -329,7 +345,11 @@ final class CliDeviceChecks {
                     "text",program("VF-79"),"then","run","capture",0));
                 default -> throw new IOException();
             };else{
-                check(n==2&&input.contains("qa_step_1")&&input.contains("function_call_output"),"no receipt");
+                if(op.startsWith("browser")){
+                    check(n==2&&input.contains("localStart")&&input.contains("imageAttached")&&!input.contains("data:image/"),"browser receipt");
+                    status.putBoolean("browserShown",true);
+                }else if(op.equals("queries"))check(n==7,"query count");
+                else check(n==2&&input.contains("qa_step_1")&&input.contains("function_call_output"),"no receipt");
                 if(op.equals("edit"))check(input.contains("VF-79")&&ui(()->a.current().source().equals(program("VF-79"))),"result");
                 item=obj("type","message","role","assistant","status","completed","id","msg_"+n,"phase","final_answer",
                     "content",new JSONArray().put(obj("type","output_text","text",marker,"annotations",new JSONArray())));
@@ -388,7 +408,7 @@ final class CliDeviceChecks {
             output.put("output",new JSONArray().put(thought).put(item));
             reasoning="data: "+obj("type","response.output_item.done","item",thought,"output_index",0)+"\n\n";
         }
-        if(flash&&n==2){
+        if(mode.equals("flash")&&n==2){
             check(input.contains("fixture_flash_thought")&&input.contains("custom_tool_call_output")&&
                 input.contains("qa_flash")&&read,"reasoning or tool receipt missing");
             status.putBoolean("flashReceipt",true);
@@ -408,8 +428,8 @@ final class CliDeviceChecks {
     }
     private void exercise()throws Exception{
         if(mode.equals("absent")){
-            check(ApiVendor.DEEPSEEK.codexSupported("","")&&"deepseek-v4-pro".equals(ApiVendor.DEEPSEEK.codexDefaultId(false))
-                    &&ApiVendor.DEEPSEEK.codexSupported("deepseek-v4-pro","high"),"provider scope");
+            check(!ApiVendor.DEEPSEEK.codexSupported("","")&&ApiVendor.DEEPSEEK.initial(false).isEmpty()
+                    &&ApiVendor.DEEPSEEK.codexSupported("deepseek-v4-pro","high"),"no automatic runtime substitution");
             check(panel.engine()==AgentDriver.Engine.ADK&&BuildConfig.LOCAL_4B&&!BuildConfig.CODEX_ISOLATED,"migration");
             check(CodexDriver.unavailable(a,AgentDriver.Engine.CODEX,ApiVendor.OPENAI,ModelProvider.Selection.AUTO)==R.string.runtime_missing,"missing");
             try(var adk=AgentDriver.open()){check(adk.engine()==AgentDriver.Engine.ADK,"default");}
@@ -433,7 +453,10 @@ final class CliDeviceChecks {
         status.putString("stage","account");
         menus.ui.click("builtinTab");menus.option(vendor.title);
         if(vendor==ApiVendor.OPENAI)menus.option("API Key");
-        try(var fixture=DirectoryFixture.picker(test,a,vendor)){
+        if(vendor==ApiVendor.GLM){
+            check("https://open.bigmodel.cn/api/v1/responses".equals(vendor.codexUrl()),"official endpoint");
+            status.putString("protocol","GLM-standard-responses");
+        }else try(var fixture=DirectoryFixture.picker(test,a,vendor)){
             menus.ui.click("modelPicker");
             if(trial){
                 menus.choose(a.getString(R.string.ui_custom_model));
@@ -474,14 +497,24 @@ final class CliDeviceChecks {
                 factory.set(panel,active);
                 if(!live){
                     vendor.configure("offline-test-"+UUID.randomUUID());
-                    DirectoryFixture.ready(vendor,model);
+                    if(vendor==ApiVendor.GLM){
+                        var login=CodexPanel.class.getDeclaredMethod("keyChanged",ApiVendor.class,String.class);
+                        login.setAccessible(true);login.invoke(panel,vendor,"");
+                        check(model.equals(panel.choices().model().slug()),"GLM standard selection");
+                    }else if(mode.equals("dispatch-browser-direct")){
+                        // Flash exposes exec only. Use a separate synthetic account row for direct vision.
+                        var row=obj("id",model,"supports_tools",true,"input_modalities",new JSONArray(List.of("text","image")));
+                        vendor.install(vendor.profile(),ApiCatalog.fetch(vendor,path->obj("data",new JSONArray().put(row))));
+                        status.putString("profile","synthetic-vision-direct");
+                    }else DirectoryFixture.ready(vendor,model);
                 }
                 var history=CodexPanel.class.getDeclaredField("history");history.setAccessible(true);
                 var store=new AiHistory(a,vendor);
                 store.enabled(mode.equals("resume"));
                 history.set(panel,store);
                 var controls=CodexPanel.class.getDeclaredMethod("controls");controls.setAccessible(true);controls.invoke(panel);
-                input.setText(mode.startsWith("dispatch-")?"继续测试":projects()?"在全部本地工程中读取、修改、编译运行 "+startProject.name+" 和 "+other.name+
+                // A successful key change replaces the composer. Type into the current view.
+                ((EditText)field(panel,"input")).setText(mode.contains("browser-boundary")?"仅解释浏览器，不要打开浏览器":mode.startsWith("dispatch-browser")?"打开浏览器":mode.startsWith("dispatch-")?"继续测试":projects()?"在全部本地工程中读取、修改、编译运行 "+startProject.name+" 和 "+other.name+
                     (mode.equals("samples")?"，打开纹理立方体示例副本":"")+"，仅保存新建的 "+other.name+"，切回原工程核验。":flash?"空白 C++ 测试，只授权当前 main.cpp。请仅使用一次 Code Mode exec，依次用 tools.mcp__vf__read 读取 main.cpp，确认含 VF_SOURCE_4801 后用 tools.mcp__vf__edit 唯一替换整个文件，改为以下两行。只可读写此文件，不调用网络、Shell 或子 Agent，不运行程序，我会用编辑器验证。若失败请直接说明，不重试。最后仅用一句话答复。\n#include <stdio.h>\nint main(){puts(\"VF-63\");return 0;}\n":
                     live?"独立空白 C++ 练习，已授权仅编辑 main.cpp。请执行一个工具调用：用原生 exec_command 在当前工程把 main.cpp 写成下面两行，随即用 cat main.cpp 核验写入。可用 /system/bin/sh 和 printf。只限本工程，不访问网络，不委派，不修改其他文件，禁止重复。无需构建，我会用编辑器验证。\n"+
                     "#include <stdio.h>\nint main(){puts(\"VF-63\");return 0;}\n完成后仅用一句话说明是否写入。":
@@ -534,7 +567,12 @@ final class CliDeviceChecks {
                     if(mode.equals("partial")){
                         check(a.operator.active(),"explicit text path failed");
                         status.putBoolean("explicitText",true);
-                    }else check("SEND".equals(String.valueOf(v.getTag()))&&v.performClick()&&a.operator.active(),"send");
+                    }else{
+                        status.putBoolean("draftEntered",!((EditText)field(panel,"input")).getText().toString().isBlank());
+                        status.putBoolean("sendReady","SEND".equals(String.valueOf(v.getTag()))&&v.isEnabled());
+                        status.putBoolean("sameSelection",panel.choices().model().slug().equals(model));
+                        check("SEND".equals(String.valueOf(v.getTag()))&&v.performClick()&&a.operator.active(),"send");
+                    }
                     return (StudioOperator.ProviderTask)field(field(a.operator,"current"),"modelTask");
                 });
                 if(mode.equals("screen")){
@@ -574,7 +612,7 @@ final class CliDeviceChecks {
                         if(mode.startsWith("dispatch-"))ui(()->{
                             var dialog=(android.app.AlertDialog)field(grant,"confirmation");
                             String msg=String.valueOf(((android.widget.TextView)dialog.findViewById(android.R.id.message)).getText());
-                            status.putString("popupSource",msg.startsWith("Codex · VicoFun MCP")?"vf-elicitation":
+                            status.putString("popupSource",msg.startsWith("打开内置浏览器窗口")?"local-browser":msg.startsWith("Codex · 需要本人核对原厂请求")?"vf-elicitation":
                                 msg.startsWith("核对后写入工程文件")?"host-edit":msg.startsWith("Codex · Shell")?"shell":"other");
                             return null;
                         });
@@ -609,10 +647,14 @@ final class CliDeviceChecks {
                     boolean popup=status.getBoolean("needsUser");
                     check(a.approvalMode()==Approval.AUTO,"approval mode");
                     if(popup){
-                        check(BuildConfig.VERSION_CODE==78,"unexpected review");
+                        check(mode.contains("browser-boundary")||BuildConfig.VERSION_CODE==79&&mode.startsWith("dispatch-browser")||
+                            BuildConfig.VERSION_CODE==78,"unexpected review");
                         status.putString("stage","reproduced");
                     }else{
-                        check(posts==2&&task.totals().tools()==1&&feed.contains(marker),"unverified operation");
+                        int expected=mode.equals("dispatch-queries")?6:1;
+                        check(!mode.contains("browser-boundary")&&posts==expected+1&&task.totals().tools()==expected&&feed.contains(marker),
+                            "unverified operation");
+                        check(status.getString("trace").split("linked consumed",-1).length==expected+1,"unbound or repeated call");
                         status.putString("stage","verified");
                     }
                     return;

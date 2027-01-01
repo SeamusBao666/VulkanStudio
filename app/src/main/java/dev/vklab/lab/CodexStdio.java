@@ -23,7 +23,7 @@ final class CodexStdio implements AgentDriver {
         String cwd();
         String previous();
         boolean remember();
-        boolean localApproval();
+        boolean prepare(String key,String name,JSONObject args)throws IOException;
         void started(String thread);
         boolean approve(String summary,Set<String> paths)throws IOException;
         void sync()throws IOException;
@@ -38,38 +38,22 @@ final class CodexStdio implements AgentDriver {
     private record ChildWork(String thread,String turn,String type){}
     private final Map<String,ChildWork> childWork=new HashMap<>();
     private String formShape="";
-    private final Set<String> reviewedQueries=new HashSet<>();
-    // The upstream form has no item id. A matching, unique in-flight read is required.
-    // This does not execute the call. CliMcpBindings and the editor must both admit it.
-    private boolean pendingQuery(JSONObject meta)throws Exception{
-        if(!runtime.localApproval()||meta==null||!"mcp_tool_call".equals(meta.opt("codex_approval_kind"))||
-                !meta.isNull("codex_requires_user_input")||!meta.isNull("codex_sensitive_action")||
-                !meta.isNull("codex_strict_auto_review"))return false;
+    private final Set<String> requestedItems=new HashSet<>();
+    // A server request ID is NOT the item ID. The signed local bridge accepts only one
+    // exact live invocation. The editor decides on the concrete, validated operation.
+    private boolean prepareMcp(JSONObject meta)throws Exception{
         if(!(meta.opt("tool_name") instanceof String name)||!menu.containsKey(name))return false;
         var args=meta.optJSONObject("tool_params");
-        if(!ordinaryQuery(name,args))return false;
+        if(args==null)return false;
         String key=null;
         for(var entry:nativeItems.entrySet()){
             var item=entry.getValue();
             if(!"mcpToolCall".equals(item.opt("type")))continue;
             if(key!=null||!"vf".equals(item.opt("server"))||!name.equals(item.opt("tool"))||
-                    item.optJSONObject("arguments")==null||!CodexResponses.same(item.getJSONObject("arguments"),args))return false;
+                item.optJSONObject("arguments")==null||!Protocol.same(item.getJSONObject("arguments"),args))return false;
             key=entry.getKey();
         }
-        return key!=null&&reviewedQueries.add(key);
-    }
-    static boolean ordinaryQuery(String name,JSONObject args){
-        if(args==null||!(args.opt("op") instanceof String op))return false;
-        // No paths, output files, script arguments, shell, Git mutations or arbitrary commands.
-        if("terminal".equals(name)&&"terminal_command".equals(op))
-            return args.length()==2&&"ls".equals(args.opt("text"));
-        return args.length()==1&&switch(name){
-            case "runtime" -> "execution_status".equals(op);
-            case "editor" -> "help".equals(op)||"selection".equals(op);
-            case "git" -> "git_status".equals(op);
-            case "terminal" -> Set.of("terminal_pwd","terminal_ls","terminal_tree").contains(op);
-            default -> false;
-        };
+        return key!=null&&requestedItems.add(key)&&runtime.prepare(key,name,args);
     }
     private final Map<String,JSONObject> nativeItems=new HashMap<>();
     static final class Changed extends IOException {
@@ -406,7 +390,7 @@ final class CodexStdio implements AgentDriver {
     }
     @Override public String run(Host host,Model selected,String guide,String task,List<String> images)throws Exception{
         try{
-            require(model==null&&Set.of("OPENAI","DEEPSEEK","CHATGPT").contains(selected.provider()),Problem.PROVIDER);
+            require(model==null&&AgentDriver.Engine.CODEX.supports(selected.provider()),Problem.PROVIDER);
             require(!selected.id().isBlank(),Problem.MODEL);
             model=selected;
             var init=request(1,"initialize",obj("clientInfo",obj("name","VicoFun","title","VicoFun","version",BuildConfig.VERSION_NAME),
@@ -439,16 +423,7 @@ final class CodexStdio implements AgentDriver {
                     "Check returned state before the next operation. If the user switches projects, call state first. "+
                     "The native working directory mirrors one target at a time. Never access credentials or other file roots. "+
                     "Use relative source paths. The terminal in the editor and native shell are distinct.");
-                // Delegate only named, advertised vf tools to Studio's task grant. The signed
-                // MCP bridge still checks the invocation and Studio rechecks the actual operation,
-                // project and revision. Manual build/run already have an editor review.
-                var delegated=new JSONObject();
-                for(String name:List.of("build","run","workspace","read","edit","write","state")){
-                    if(!menu.containsKey(name))continue;
-                    if(!runtime.localApproval()&&!name.equals("build")&&!name.equals("run"))continue;
-                    delegated.put("mcp_servers.vf.tools."+name+".approval_mode","approve");
-                }
-                if(delegated.length()!=0)options.put("config",delegated);
+                // Keep upstream on-request and user review. Mixed tools have no group approval.
                 if(runtime.previous()==null)started=request(2,"thread/start",options.put("ephemeral",!runtime.remember()));
                 else started=request(2,"thread/resume",options.put("threadId",runtime.previous()));
             }
@@ -525,8 +500,11 @@ final class CodexStdio implements AgentDriver {
                 props!=null&&props.length()==0&&(schema.isNull("required")||required!=null&&required.length()==0)&&
                 p.opt("message") instanceof String message&&!message.isBlank()&&message.length()<=2500)
                 {
-                    if(pendingQuery(p.optJSONObject("_meta"))){runtime.mark("readQuery");ok=true;}
-                    else ok=runtime.approve("Codex · VicoFun MCP\n"+message,null);
+                    var meta=p.optJSONObject("_meta");
+                    if(meta!=null&&"mcp_tool_call".equals(meta.opt("codex_approval_kind"))&&
+                        meta.isNull("codex_requires_user_input")&&meta.isNull("codex_sensitive_action")&&
+                        meta.isNull("codex_strict_auto_review"))ok=prepareMcp(meta);
+                    else ok=runtime.approve("Codex · 需要本人核对原厂请求\n"+message,null);
                 }
             send(obj("id",request,"result",obj("action",ok?"accept":"decline","content",ok?obj():JSONObject.NULL)));
             runtime.mark((ok?"accepted":"declined")+kind);

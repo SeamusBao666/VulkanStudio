@@ -1428,6 +1428,17 @@ public final class StudioActivity extends Activity {
         setting(body,R.string.settings_background_tasks,R.string.settings_background_hint,"background_tasks",
             enabled->operator.backgroundChanged());
         setting(body,R.string.settings_keep_awake,R.string.settings_awake_hint,"keep_awake",deviceRunner::keepAwake);
+        // Reuse the protected approval sheet and revoke the same grants as the top bar.
+        var approval=ui.action(getString(R.string.ui_approval_mode)+" · "+
+            getString(approvalMode()==Approval.MANUAL?R.string.ui_manual:R.string.ui_approval_auto_short),INK,"",v->{
+                if(!foreground()||controls.clicking()||general==null||!general.isShowing()||!v.hasWindowFocus())return;
+                general.dismiss();
+                assistant.codex.chooseApproval();
+            });
+        approval.setTag(R.string.ui_approval_mode);
+        approval.setFilterTouchesWhenObscured(true);
+        controls.protect(approval);
+        body.addView(approval,ui.params(ui.match,48));
         general.show();
     }
     private void setting(LinearLayout body,int title,int hint,String key,Consumer<Boolean> change){

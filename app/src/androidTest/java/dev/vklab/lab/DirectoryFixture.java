@@ -17,6 +17,8 @@ final class DirectoryFixture implements AutoCloseable {
     private final java.lang.reflect.Field factory;
     final AtomicInteger gets=new AtomicInteger();
     volatile boolean fail,reverse;
+    private volatile boolean delay;
+    private volatile ProviderContract.Mock held;
     private final String synthetic="offline-test-"+UUID.randomUUID();
     private DirectoryFixture(StudioAiChecks test,StudioActivity a,ApiVendor vendor)throws Exception{
         this.test=test;this.vendor=vendor;
@@ -51,13 +53,28 @@ final class DirectoryFixture implements AutoCloseable {
         login.setAccessible(true);
         var activate=new FutureTask<Void>(()->{
             factory.set(panel,new AiMenus.Provider(old.name(),observer->new ApiProvider(vendor,observer,url->{
-                String path=vendor==ApiVendor.OPENAI?"/v1/models":"/models";
+                String path=switch(vendor){
+                    case OPENAI -> "/v1/models";
+                    case DEEPSEEK -> "/models";
+                    case GEMINI -> "/v1beta/models?pageSize=1000";
+                    case CLAUDE -> "/v1/models?limit=100";
+                    case GLM -> throw new AssertionError("GLM should use presets");
+                };
                 if(!url.toString().equals("https://"+vendor.host+path))throw new AssertionError("unexpected request");
                 String body;
-                try{body=listing(vendor,reverse).toString();}catch(Exception e){throw new java.io.IOException(e);}
-                return new ProviderContract.Mock(url,body,false){
+                try{
+                    var page=listing(vendor,reverse);
+                    if(vendor==ApiVendor.GEMINI)page.getJSONArray("models")
+                        .put(obj("name","models/new-family"))
+                        .put(obj("name","models/inactive","supportedGenerationMethods",new JSONArray().put("embedContent")));
+                    if(vendor==ApiVendor.CLAUDE)page.getJSONArray("data")
+                        .put(obj("id","new-family")).put(obj("id","inactive","lifecycle","retired"));
+                    body=page.toString();
+                }catch(Exception e){throw new java.io.IOException(e);}
+                return new ProviderContract.Mock(url,body,delay){
                     @Override public int getResponseCode(){
                         check("GET".equals(getRequestMethod()),"inference in picker");
+                        if(delay)held=this;
                         gets.incrementAndGet();return fail?503:200;
                     }
                 };
@@ -72,7 +89,9 @@ final class DirectoryFixture implements AutoCloseable {
         check(gets.get()==1&&panel.choices().automatic()&&panel.choices().model().slug().equals(vendor.ids.get(0)),
             "first authenticated directory and selection");
     }
-    void relogin()throws Exception{
+    void relogin()throws Exception{relogin(null);}
+    void relogin(CodexUiChecks switcher)throws Exception{
+        delay=switcher!=null;
         int before=gets.get();
         var change=CodexPanel.class.getDeclaredMethod("keyChanged",ApiVendor.class,String.class);
         change.setAccessible(true);
@@ -87,6 +106,17 @@ final class DirectoryFixture implements AutoCloseable {
             return null;
         });
         test.runOnMainSync(grant);grant.get();
+        if(delay){
+            test.awaitUi(()->held!=null&&held.entered.getCount()==0,"pending GET");
+            try{
+                var pending=field(panel,"listingAccount");
+                check(pending!=null&&vendor.attempted(),"pending account");
+                switcher.ui.click("builtinTab");switcher.option(ApiVendor.GLM.title);
+                check(ApiVendor.selected==ApiVendor.GLM&&field(panel,"listingAccount")==null,"GET crossed providers");
+                switcher.ui.click("builtinTab");switcher.option(vendor.title);
+                check(ApiVendor.selected==vendor&&pending==field(panel,"listingAccount"),"pending GET lost or repeated");
+            }finally{held.gate.countDown();delay=false;}
+        }
         test.awaitUi(()->{
             try{return gets.get()>before&&field(panel,"listingAccount")==null;}
             catch(Exception e){throw new AssertionError(e);}

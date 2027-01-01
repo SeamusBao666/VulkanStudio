@@ -1,6 +1,4 @@
 <resources>
-    <string name="model_default_change">默认模型将从 %1$s 改为 %2$s，费用可能更高。是否切换？</string>
-    <string name="model_incompatible">当前设置下 Codex 无法使用 %1$s。是否改用 %2$s？费用可能更高。</string>
     <string name="engine_codex_flash_catalog">DeepSeek Flash 需要 VicoFun 运行组件 v12 或更高版本提供的模型目录。</string>
     <string name="model_trial">待验证</string>
     <string name="model_trial_notice">待验证的模型会在你下次发送时尝试调用。如果调用失败，你可以另选模型。</string>

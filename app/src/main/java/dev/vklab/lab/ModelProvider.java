@@ -43,16 +43,23 @@ interface ModelProvider extends AutoCloseable {
             return hint==0?getMessage():getMessage()+" · "+strings.apply(hint);
         }
     }
-    // Store only a candidate ID. Never sort, infer price, or fall through to a more costly row.
+    // Keep the original order for ties. A root recommendation can name an item
+    // on a later page. Never derive a preference from the model name or price.
     static final class Recommendation {
         private String candidate="";
         private long best=Long.MAX_VALUE;
         private boolean seen;
+        private final java.util.Set<String> defaults=new java.util.HashSet<>(),suggestions=new java.util.HashSet<>();
+        private static void add(java.util.Set<String> ids,Object value){
+            if(value instanceof String id&&!id.isEmpty())ids.add(id.startsWith("models/")?id.substring(7):id);
+        }
         void accept(JSONObject root,JSONObject row,String id){
-            boolean standard=Boolean.TRUE.equals(row.opt("default"))||Boolean.TRUE.equals(row.opt("is_default"))
-                ||id.equals(root.opt("default_model"))||id.equals(root.opt("default"));
-            boolean suggested=Boolean.TRUE.equals(row.opt("recommended"))||Boolean.TRUE.equals(row.opt("is_recommended"))
-                ||id.equals(root.opt("recommended_model"))||id.equals(root.opt("recommended"));
+            add(defaults,root.opt("default_model"));add(defaults,root.opt("default"));
+            add(suggestions,root.opt("recommended_model"));add(suggestions,root.opt("recommended"));
+            boolean standard=Boolean.TRUE.equals(row.opt("default"))||Boolean.TRUE.equals(row.opt("is_default"))||
+                Boolean.TRUE.equals(row.opt("isDefault"))||defaults.contains(id);
+            boolean suggested=Boolean.TRUE.equals(row.opt("recommended"))||Boolean.TRUE.equals(row.opt("is_recommended"))||
+                Boolean.TRUE.equals(row.opt("isRecommended"))||suggestions.contains(id);
             var rank=row.opt("rank");
             long score=standard?-2:suggested?-1:rank instanceof Number n&&Double.isFinite(n.doubleValue())&&
                 n.doubleValue()==n.longValue()&&n.longValue()>=0?n.longValue():Long.MAX_VALUE;

@@ -1,12 +1,14 @@
 <resources>
     <string name="engine_unavailable">不可用</string>
     <string name="engine_default">默认</string>
-    <string name="engine_codex_providers">OpenAI / DeepSeek</string>
+    <string name="engine_codex_providers">OpenAI / DeepSeek / GLM 普通 API（待验证）</string>
     <string name="engine_no_play">此 Play 版本不含原生 Codex 运行库。</string>
     <string name="plan_not_available">此版本未开通 ChatGPT 套餐，请在「内置 AI」选择 API Key 供应商。</string>
     <string name="engine_no_server">此版本未包含通过验证的 Android 版 Codex App Server。</string>
     <string name="engine_unsupported_account">该驱动不支持当前供应商，请选择其他驱动或供应商。</string>
-    <string name="engine_codex_account">Codex 需要受支持的 OpenAI 或 DeepSeek 连接。</string>
+    <string name="engine_codex_account">VicoFun 尚未接入此厂商的 Codex 接口，可使用 ADK。</string>
+    <string name="engine_codex_claude">Claude 的兼容接口明确不支持 Codex 所需的 Responses。可使用 ADK。</string>
+    <string name="engine_model_protocol">模型目录明确排除了此协议或所需的输入输出。</string>
     <string name="engine_codex_model">Codex 暂不支持当前模型或思考强度，请重新选择。</string>
     <string name="engine_isolation_failed">未能启动隔离的 Codex 进程，未发送模型请求。</string>
     <string name="engine_codex_changed">任务输入或工程已变更，Codex 已停止。请核对草稿后重新发送。</string>

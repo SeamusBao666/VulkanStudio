@@ -595,7 +595,7 @@
     <string name="glm_busy">The model is overloaded. Wait, check progress, then resume manually.</string>
     <string name="glm_usage_limit">Usage limit reached. Check the reset time in your account.</string>
     <string name="glm_balance">Insufficient account balance. Check your bill.</string>
-    <string name="ui_glm_key_notice">Use your own standard API key. The two Flash presets currently offer free input and output. Cache storage is free for a limited time. Check bigmodel.cn for rates and limits. With Default selected, a request that starts with images uses %1$s.\n</string>
+    <string name="ui_glm_key_notice">Use a standard GLM API key. The two Flash presets currently have free chat input and output. For images, choose %1$s. Codex uses the standard Responses API. Neither preset has been verified there. Paid models use standard API billing, without Coding Plan benefits. See bigmodel.cn for rates and limits.\n</string>
     <string name="ui_glm_models">GLM · Presets and custom models</string>
     <string name="ui_custom_needs_key">Custom model ID · Set up API key first</string>
     <string name="ui_personal_key_notice">Your key is encrypted on this device. Verify to sign in or unlock after restart. Only run trusted code.</string>

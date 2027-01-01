@@ -2,7 +2,8 @@ package dev.vklab.lab;
 
 import java.io.IOException;
 import java.util.*;
-import org.json.JSONObject;
+import org.json.*;
+import static dev.vklab.lab.Protocol.obj;
 
 /**
  * One signed component connection and one editor turn. The two independent
@@ -10,6 +11,19 @@ import org.json.JSONObject;
  * creates an editor grant. The editor still checks its own policy at use.
  */
 final class CliMcpBindings {
+    // Export the same scoped schema as the editor. MCP hints describe a menu item,
+    // never a grant. Mixed groups and scoped aliases keep conservative hints.
+    static JSONArray tools(List<AgentDriver.Definition> menu)throws JSONException{
+        var definitions=new JSONArray();
+        for(var d:menu){
+            var annotations=StudioActionSchema.available(d.name(),false)?
+                StudioActionSchema.tool(d.name(),false).getJSONObject("annotations"):
+                obj("readOnlyHint",false,"openWorldHint",true);
+            definitions.put(obj("name",d.name(),"description",d.description(),
+                "inputSchema",new JSONObject(d.inputSchema()),"annotations",annotations));
+        }
+        return definitions;
+    }
     private record Origin(String call,String thread,String turn,String name,JSONObject args){}
     private record Started(String turn,String name,JSONObject args){}
     private final Map<String,Origin> origins=new HashMap<>();
@@ -37,6 +51,7 @@ final class CliMcpBindings {
             throw new IOException("Replayed native event");
     }
     void end(String key){live.remove(key);used.add(key);}
+    boolean started(String key){return live.containsKey(key)&&!used.contains(key);}
     boolean pending(String key){return !used.contains(key)&&!live.containsKey(key);}
     String consume(JSONObject meta,String name,JSONObject args)throws Exception{
         if(meta==null||!(meta.opt("callId") instanceof String key)||key.isBlank()||!used.add(key))return null;
@@ -47,9 +62,9 @@ final class CliMcpBindings {
             !origin.turn.equals(stamp.opt("turn_id"))||!origin.turn.equals(start.turn)||
             !(meta.opt("sessionId") instanceof String sid)||sid.isBlank()||session!=null&&!session.equals(sid)||
             !(meta.opt("windowId") instanceof String window)||!window.startsWith(origin.thread+":")||
-            !start.name.equals(name)||!CodexResponses.same(start.args,args))return null;
+            !start.name.equals(name)||!Protocol.same(start.args,args))return null;
         if(origin.name!=null){
-            if(!key.equals(origin.call)||!origin.name.equals(name)||!CodexResponses.same(origin.args,args))return null;
+            if(!key.equals(origin.call)||!origin.name.equals(name)||!Protocol.same(origin.args,args))return null;
         }else if(outer.contains(key))return null;
         session=sid;
         return key;

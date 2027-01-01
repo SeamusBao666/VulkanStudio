@@ -1,6 +1,6 @@
 # Claude、Gemini 与 GLM 兼容性复核
 
-默认使用 ADK，普通 Chat 走同一编解码的无工具入口。两者沿用原有账号、模型选择、附件检查和用量统计。[直装版中的 Codex](BUILD-THREE-DRIVERS.md) 不支持 Claude、Gemini 或 GLM。驱动和渠道见[内置 Agent 驱动](AGENT-DRIVERS.md)。
+默认使用 ADK，普通 Chat 走同一编解码的无工具入口。两者沿用原有账号、模型选择、附件检查和用量统计。[Claude 官方兼容层](https://platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk)明确不支持 Codex 所需的 Responses。[Gemini 的兼容示例](https://aistudio.google.com/docs/openai)使用 Chat Completions，VicoFun 尚未接入 Gemini 的 Codex 路径。驱动和渠道见[内置 Agent 驱动](AGENT-DRIVERS.md)。
 
 ## Claude Messages
 
@@ -24,7 +24,13 @@ Gemini 3 和 4 的首个函数调用需要带原始签名，多个调用依次�
 
 Gemini 官方文件输入指南给出的内联请求预算为 100 MB，PDF 为 50 MB。VicoFun 沿用更小的 20 MB 请求预算和设备内存检查，不通过文件托管绕过预算。已有工具附件仍需用户核准，且每个二进制文件最多 1 MiB。[Google 文件输入说明](https://aistudio.google.com/docs/file-input-methods?generate-content=true)
 
-## GLM 标准 Chat Completions
+## GLM 标准 API
+
+个人 CLI 的 Codex 通过[智谱 Responses](https://docs.bigmodel.cn/cn/guide/develop/responses/introduction)向 `https://open.bigmodel.cn/api/v1/responses` 发送用户选定的型号。使用标准 API Key，按该账号与模型计费。[Coding Plan 的密钥和适用范围](https://docs.bigmodel.cn/cn/coding-plan/tool/codex)另行管理，应用不代切套餐。公开文档未列出通用账号模型查询接口，保留两款免费预设和自定义 ID。预设的 Chat 免费信息不保证可通过 Codex 调用。只读目录和合成测试都无法确认账号权益。
+
+Responses 使用 `store=false`，核对 `response.completed` 和完整输出。工具续轮只在同一任务中按调用 ID 复原[智谱推理字段](https://docs.bigmodel.cn/openapi/openapi-responses.json)，不把原文交给 CLI 或写入历史。
+
+### 对话与 ADK 的 Chat Completions
 
 只向 `https://open.bigmodel.cn/api/paas/v4/chat/completions` 提交[所选模型](AI-OPERATOR.md#glm-标准-api)的请求。应用控制密钥、模型、图片和请求预算。`StudioChatClient` 只组装一次模型交换，ADK 使用现有本地函数定义。普通 Chat 不传工具。不发送 OpenAI 专用参数或平台托管工具。两款免费 Flash 预设关闭思考，省略推理内容。自定义型号使用服务默认设置，避免向[不支持关闭思考的型号](https://docs.bigmodel.cn/cn/guide/start/migrate-to-glm-new)发送禁用参数。按[交错思考要求](https://docs.bigmodel.cn/cn/guide/capabilities/thinking-mode)保留同一任务的工具续轮推理字段，界面和持久历史不显示这些字段。
 

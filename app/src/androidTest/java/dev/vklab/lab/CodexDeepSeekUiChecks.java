@@ -34,6 +34,7 @@ final class CodexDeepSeekUiChecks {
     static void run(StudioAiChecks test,StudioActivity a)throws Exception{
         check("dev.vklab.lab.cliproof".equals(a.getPackageName())&&RuntimePeer.available(a)&&
             !VENDOR.ready()&&(ApiVendor.selected==null||ApiVendor.selected==VENDOR)&&!a.operator.active(),"idle QA only");
+        CatalogChecks.run();
         preference(a);
         var ui=new CodexUiChecks(test,a,VENDOR,false);
         var panel=ui.panel;
@@ -97,7 +98,7 @@ final class CodexDeepSeekUiChecks {
         check(!picker.isEnabled()&&!picker.getText().toString().contains(PRO)&&!VENDOR.cached(),"signed-out residue");
         ui.ui.click("builtinTab");ui.option("OpenAI");ui.option("API Key");
         try(var fixture=DirectoryFixture.picker(test,a,ApiVendor.OPENAI)){
-            trial(test,a,ui,ApiVendor.OPENAI,"gpt-qa-codex",ApiVendor.OPENAI.defaultId(false));
+            trial(test,a,ui,ApiVendor.OPENAI,"gpt-qa-codex",ApiVendor.OPENAI.ids.get(0));
             check(fixture.gets.get()==1,"duplicate OpenAI GET");
             fixture.fail=true;
             fixture.relogin();
@@ -116,6 +117,33 @@ final class CodexDeepSeekUiChecks {
             check(fixture.gets.get()==3,"re-login after failed directory");
         }
         ui.ui.click("modePicker");ui.option("Agent · ADK");
+        for(var vendor:java.util.List.of(ApiVendor.CLAUDE,ApiVendor.GEMINI)){
+            ui.ui.click("builtinTab");ui.option(vendor.title);
+            try(var fixture=DirectoryFixture.picker(test,a,vendor)){
+                int reason=vendor==ApiVendor.CLAUDE?R.string.engine_codex_claude:R.string.engine_codex_account;
+                var table=(AgentCompatibility)field(panel,"compatibility");
+                for(var engine:Engine.values())for(var model:vendor.directory()){
+                    var route=table.get(engine,model.slug());
+                    int issue=engine==Engine.CODEX?reason:model.slug().equals("inactive")?R.string.engine_model_protocol:0;
+                    check(route!=null&&route.issue()==issue,"incomplete login matrix "+vendor+"/"+engine+"/"+model.slug());
+                }
+                ui.ui.click("modelPicker");
+                var rows=((AlertDialog)field(panel,"popup")).getListView();
+                check(rows.getCount()==6&&rows.getAdapter().isEnabled(3)&&!rows.getAdapter().isEnabled(4)&&
+                    rows.getItemAtPosition(4).toString().contains(a.getString(R.string.engine_model_protocol)),
+                    "explicitly unavailable row or unknown family");
+                ui.choose("new-family · "+a.getString(R.string.model_trial));
+                ui.codexUnavailable(reason);ui.option("Agent · ADK");
+                check(fixture.gets.get()==1&&panel.choices().model().slug().equals("new-family"),
+                    "driver menu altered the selected ID or made an extra request");
+                if(vendor==ApiVendor.GEMINI){
+                    fixture.relogin(ui);
+                    check(panel.choices().model().slug().equals("new-family")&&fixture.gets.get()==2,
+                        "tab switch changed model during discovery");
+                }
+                test.checkpoint(vendor.title+" authenticated directory, local Agent matrix and distinct Codex reason");
+            }
+        }
         signedOutGlm(test,a,ui);
         ui.ui.click("builtinTab");ui.option(VENDOR.title);
         if(previous==Engine.CODEX){ui.ui.click("modePicker");ui.option("Agent · Codex");}
@@ -153,11 +181,41 @@ final class CodexDeepSeekUiChecks {
         var settings=(AlertDialog)field(panel,"popup");
         check(settings!=menu&&settings.isShowing()&&ApiChecks.keyField(settings.getWindow().getDecorView())!=null&&
             a.getString(R.string.api_login).contentEquals(settings.getButton(AlertDialog.BUTTON_POSITIVE).getText()),"GLM login form");
+        var notice=CodexUiChecks.text(settings.getWindow().getDecorView());
+        check(notice.contains(a.getString(R.string.ui_glm_key_notice,glm.ids.get(1)))&&notice.contains("Coding Plan")&&
+            notice.contains("Responses"),"missing GLM route or billing warning");
         test.runOnMainSync(settings::dismiss);
         test.waitForIdleSync();
         check("Offline GLM draft".contentEquals(input.getText())&&!glm.ready()&&!glm.cached()&&!glm.attempted()
             &&!a.operator.active()&&!AiRequestService.busy()&&!ApiKeyStorage.saved(a,glm),"GLM sent or lost signed-out draft");
-        test.checkpoint("Signed-out GLM: two presets, login instead of send, no discovery, draft retained");
+        check(glm.codexUrl().equals("https://open.bigmodel.cn/api/v1/responses")
+            &&glm.url(glm.ids.get(0)).equals("https://open.bigmodel.cn/api/paas/v4/chat/completions")
+            &&glm.codexAllowed("glm-5.3","",true)&&glm.codexTrial("glm-5.3")
+            &&glm.codexAllowed("gpt-qa-test","",true)&&glm.codexAllowed("future-api-42","",true)
+            &&!glm.codexAllowed("glm-5.3","high",true)&&!glm.codexAllowed("glm-../a","",true)
+            &&!glm.codexAllowed("sk-qa-invalid","",true)&&VENDOR.codexAllowed("glm-5.3","",true)
+            &&VENDOR.codexUrl().equals("https://api.deepseek.com/responses")
+            &&RuntimeWire.Catalog.select("GLM","glm-5.3")==RuntimeWire.Catalog.DEFAULT,"GLM Responses boundary");
+        for(var other:java.util.List.of(ApiVendor.CLAUDE,ApiVendor.GEMINI)){
+            int reason=other==ApiVendor.CLAUDE?R.string.engine_codex_claude:R.string.engine_codex_account;
+            check(CodexDriver.unavailable(Engine.CODEX,other,Selection.AUTO)==reason,
+                "declared protocol limit and missing integration must differ");
+        }
+        ui.ui.click("modePicker");ui.option("Agent · Codex");
+        check(panel.engine()==Engine.CODEX&&"glm-4.6v-flash".equals(panel.choices().model().slug()),
+            "switching to Codex changed GLM");
+        ui.ui.click("modelPicker");
+        var cliMenu=(AlertDialog)field(panel,"popup");
+        var cliRows=cliMenu.getListView();
+        for(int n=0;n<glm.ids.size();n++)
+            check(cliRows.getAdapter().isEnabled(n+1)&&
+                (glm.ids.get(n)+" · "+a.getString(R.string.model_trial)).equals(cliRows.getItemAtPosition(n+1)),
+                "GLM trial must stay selectable");
+        test.runOnMainSync(cliMenu::dismiss);test.waitForIdleSync();
+        ui.ui.click("modePicker");ui.option("Agent · ADK");
+        check("glm-4.6v-flash".equals(panel.choices().model().slug())&&!glm.ready()&&!glm.attempted(),
+            "ADK return changed GLM or queried an account");
+        test.checkpoint("Signed-out GLM: Responses trials, login instead of send, no discovery, draft retained");
     }
 
     private static void trial(StudioAiChecks test,StudioActivity a,CodexUiChecks ui,ApiVendor vendor,
@@ -170,11 +228,11 @@ final class CodexDeepSeekUiChecks {
         var input=ApiChecks.keyField(form.getWindow().getDecorView());
         var ok=form.getButton(AlertDialog.BUTTON_POSITIVE);
         check(input!=null&&a.getString(R.string.ui_model_id).contentEquals(input.getHint()),"model ID form");
-        String other=vendor==VENDOR?"gpt-qa-other":"deepseek-qa-other";
+        String other="https://example.invalid/route";
         test.runOnMainSync(()->{
             input.setText(other);ok.performClick();
             check(form.isShowing()&&input.getError()!=null&&previous.equals(panel.choices().model())&&
-                vendor.entry(other)==null,"foreign model remembered");
+                vendor.entry(other)==null,"URL accepted as a model ID");
             input.setText(id);ok.performClick();
         });
         test.waitForIdleSync();
@@ -190,7 +248,7 @@ final class CodexDeepSeekUiChecks {
         ui.ui.click("modelPicker");ui.choose(a.getString(R.string.ui_auto_prefix)+automatic);
         check(panel.choices().automatic()&&automatic.equals(panel.choices().model().slug())&&
             a.getString(R.string.ai_model,automatic).contentEquals(picker.getText()),"frozen default");
-        test.checkpoint(vendor.title+" trial selected, foreign ID rejected, default reset");
+        test.checkpoint(vendor.title+" trial selected, URL rejected, default reset");
     }
 
     private static void checkImages(StudioAiChecks test,StudioActivity a,CodexUiChecks ui,Selection selected)throws Exception{

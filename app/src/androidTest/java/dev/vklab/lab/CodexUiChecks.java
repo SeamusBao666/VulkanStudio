@@ -215,7 +215,7 @@ final class CodexUiChecks {
                         unexpected.incrementAndGet();throw new IOException("unexpected request");
                     }
                     String body=index%2==0?lookup:result;
-                    if(glm&&index>=4)body=body.replace(model,vendor.ids.get(1));
+                    if(glm&&index>=2)body=body.replace(model,vendor.ids.get(1));
                     var mock=new ProviderContract.Mock(url,body,false);
                     posts.add(mock);return mock;
                 }
@@ -269,26 +269,26 @@ final class CodexUiChecks {
     }
     private void glmMenu(boolean image,boolean manual)throws Exception{
         int count=posts.size();
-        String automatic=a.getString(R.string.ui_auto_prefix)+vendor.ids.get(image?1:0);
+        String automatic=a.getString(R.string.ui_auto_prefix)+vendor.ids.get(0);
         var frozen=panel.choices().model();
         var title=a.getString(R.string.ai_model,frozen.slug());
-        check(frozen.slug().equals(vendor.ids.get(manual?1:0))&&panel.choices().automatic()
+        check(frozen.slug().equals(vendor.ids.get(manual?1:0))&&panel.choices().automatic()!=manual
             &&main(()->title.equals(text((View)field(panel,"modelPicker")))),"GLM auto changed on attachment");
         ui.click("modelPicker");
         main(()->{
             var dialog=(AlertDialog)field(panel,"popup");
             var rows=dialog.getListView();
-            check(rows.getCount()==4&&rows.getCheckedItemPosition()==(image&&!manual?1:0)
+            check(rows.getCount()==4&&rows.getCheckedItemPosition()==(manual?2:0)
                 &&a.getString(R.string.ui_custom_model).equals(rows.getItemAtPosition(3))
                 &&!ApiChecks.visible(dialog.getButton(AlertDialog.BUTTON_NEUTRAL)),"GLM presets, manual ID or refresh");
             check(automatic.equals(rows.getItemAtPosition(0)),"GLM default option");
             for(int i=1;i<3;i++)check(rows.getItemAtPosition(i).toString().startsWith(vendor.ids.get(i-1)),"GLM model order");
             return null;
         });
-        choose(manual?vendor.ids.get(1):automatic);
+        choose(image?vendor.ids.get(1):automatic);
         var choice=panel.choices().model();
         check(posts.size()==count&&choice.effort().isEmpty()&&choice.slug().equals(vendor.ids.get(image?1:0))
-            &&panel.choices().automatic()!=manual,"GLM model, discovery or reasoning level");
+            &&panel.choices().automatic()!=image,"GLM model, discovery or reasoning level");
     }
     private void glmPost(ProviderContract.Mock post,AiImage image)throws Exception{
         var body=new JSONObject(post.sent.toString("UTF-8"));
@@ -325,7 +325,8 @@ final class CodexUiChecks {
         for(var engine:List.of(AgentDriver.Engine.ADK)){
             if(image!=null)
                 main(()->{((AiScreenshot)field(panel,"screenshot")).restoreSelection(List.of(image));return null;});
-            codexUnavailable(R.string.engine_codex_account);
+            if(vendor==ApiVendor.GLM)ui.click("modePicker");
+            else codexUnavailable(vendor==ApiVendor.CLAUDE?R.string.engine_codex_claude:R.string.engine_codex_account);
             option("Agent · "+engine.title);
             int count=posts.size();
             var task=main(()->{

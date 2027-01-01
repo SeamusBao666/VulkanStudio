@@ -64,7 +64,12 @@ final class AdkApprovalChecks {
     }
     private void policy(Approval next)throws Exception{
         if(a.approvalMode()==next)return;
-        menus.ui.click("approval");
+        if(next==Approval.MANUAL&&vendor==ApiVendor.DEEPSEEK){
+            var general=CommonSettingsChecks.general(test,a);
+            var entry=general.getWindow().getDecorView().findViewWithTag(R.string.ui_approval_mode);
+            main(()->{check(entry.performClick(),"general policy entry");return null;});
+            result.putBoolean("generalApproval",true);
+        }else menus.ui.click("approval");
         var sheet=(Dialog)field(field(panel,"menus"),"sheet");
         var root=sheet.getWindow().getDecorView();
         test.awaitUi(root::hasWindowFocus,"policy focus");
@@ -139,6 +144,14 @@ final class AdkApprovalChecks {
             check(id.equals(panel.choices().model().slug())&&!panel.choices().automatic()&&
                 ((TextView)field(panel,"modelPicker")).getText().toString().contains(id),"GLM choice not retained");
         }
+        menus.ui.click("modePicker");menus.option("Agent · Codex");
+        check(panel.engine()==AgentDriver.Engine.CODEX&&panel.choices().model().slug().equals("glm-qa-next"),
+            "GLM custom ID lost entering Codex");
+        menus.ui.click("modelPicker");menus.choose("glm-4.6 · "+a.getString(R.string.model_trial));
+        menus.ui.click("modePicker");menus.option("Agent · ADK");
+        check(panel.engine()==AgentDriver.Engine.ADK&&panel.choices().model().slug().equals("glm-4.6"),
+            "GLM custom ID lost returning to ADK");
+        result.putBoolean("glmTrial",true);
         menus.ui.click("modelPicker");menus.choose(a.getString(R.string.ui_auto_prefix)+model);
         check(catalogs.get()==before&&posts.isEmpty()&&!a.operator.active()&&panel.choices().automatic(),"hidden request");
         result.putBoolean("customReselected",true);

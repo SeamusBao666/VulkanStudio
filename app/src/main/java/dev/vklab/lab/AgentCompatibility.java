@@ -35,20 +35,21 @@ final class AgentCompatibility {
                 if(id.isEmpty())continue;
                 var entry=vendor==null?null:vendor.entry(id);
                 int why=CodexDriver.unavailable(engine,vendor,new Selection(id,""),vendor!=null&&entry==null);
-                if(engine==Engine.CODEX&&BuildConfig.CLI_RUNTIME&&why==0){
-                    if(!available)why=R.string.runtime_missing;
-                    else if(!withFlash&&vendor==ApiVendor.DEEPSEEK&&RuntimeWire.Catalog.FLASH.slug.equals(id))
-                        why=R.string.engine_codex_flash_catalog;
-                }
-                if(why==0&&entry!=null&&Boolean.FALSE.equals(entry.tools()))why=R.string.ui_custom_model_tools;
-                boolean unknown=vendor!=null&&(entry==null||entry.tools()==null||
-                    engine==Engine.CODEX&&vendor.codexTrial(id));
+                if(engine==Engine.CODEX&&BuildConfig.CLI_RUNTIME)
+                    why=CodexDriver.runtimeIssue(vendor,id,why,available,withFlash);
+                Boolean tools=plan!=null?ChatGptResponses.tools(plan.raw(),id):entry==null?null:entry.tools();
+                if(why==0&&Boolean.FALSE.equals(tools))why=R.string.ui_custom_model_tools;
+                boolean unknown=tools==null||vendor!=null&&engine==Engine.CODEX&&vendor.codexTrial(id);
                 Boolean image=entry==null?null:entry.image();
-                if(plan!=null&&plan.image().stream().anyMatch(m->m.slug().equals(id)))image=true;
+                if(plan!=null)image=plan.image().stream().anyMatch(m->m.slug().equals(id));
                 table.put(id,new Route(why,why==0&&unknown,image));
             }
             rows.put(engine,table);
         }
+    }
+    boolean matches(ApiVendor vendor,long login){
+        return !rows.isEmpty()&&source==vendor&&session==login&&local==LocalProfile.active()&&
+            catalog==(vendor==null?ChatGptProvider.directory(login):vendor.directorySnapshot());
     }
     Route get(Engine engine,String slug){
         var table=engine==null?null:rows.get(engine);

@@ -117,8 +117,8 @@ final class CodexDriver implements AgentDriver, ServiceConnection {
         throw new UnsupportedOperationException();
     }
     static ModelProvider.Selection resolveDefault(Context app,Engine engine,ApiVendor vendor,ModelProvider.Selection choice){
-        if(engine!=Engine.CODEX||vendor!=ApiVendor.DEEPSEEK||!BuildConfig.CLI_RUNTIME||!choice.slug().isEmpty())return choice;
-        return new ModelProvider.Selection(vendor.codexDefaultId(RuntimePeer.supportsFlash(app)),choice.effort());
+        if(vendor==null||!choice.slug().isEmpty())return choice;
+        return new ModelProvider.Selection(vendor.initial(false),choice.effort());
     }
     static int unavailable(Context app,Engine engine,ApiVendor vendor,ModelProvider.Selection choice){
         return unavailable(app,engine,vendor,choice,false);
@@ -126,12 +126,16 @@ final class CodexDriver implements AgentDriver, ServiceConnection {
     static int unavailable(Context app,Engine engine,ApiVendor vendor,ModelProvider.Selection choice,boolean custom){
         choice=resolveDefault(app,engine,vendor,choice);
         int why=unavailable(engine,vendor,choice,custom);
-        if(why==0&&engine==Engine.CODEX&&BuildConfig.CLI_RUNTIME&&!RuntimePeer.available(app))return R.string.runtime_missing;
-        if((why==0||why==R.string.engine_codex_model)&&engine==Engine.CODEX&&BuildConfig.CLI_RUNTIME&&
-            vendor==ApiVendor.DEEPSEEK&&"deepseek-flash".equals(choice.slug())){
-            if(!RuntimePeer.available(app))return R.string.runtime_missing;
-            if(!RuntimePeer.supportsFlash(app))return R.string.engine_codex_flash_catalog;
-        }
+        if(engine!=Engine.CODEX||!BuildConfig.CLI_RUNTIME)return why;
+        boolean available=RuntimePeer.available(app);
+        return runtimeIssue(vendor,choice.slug(),why,available,available&&RuntimePeer.supportsFlash(app));
+    }
+    // The picker supplies one runtime snapshot for all rows. Dispatch takes a fresh one.
+    static int runtimeIssue(ApiVendor vendor,String id,int why,boolean available,boolean withFlash){
+        if(why!=0&&why!=R.string.engine_codex_model)return why;
+        if(!available)return R.string.runtime_missing;
+        if(!withFlash&&vendor!=null&&CodexResponses.codeModeProfile(vendor.name(),id))
+            return R.string.engine_codex_flash_catalog;
         return why;
     }
     static int unavailable(Engine engine,ApiVendor vendor,ModelProvider.Selection choice){
@@ -140,11 +144,25 @@ final class CodexDriver implements AgentDriver, ServiceConnection {
     static int unavailable(Engine engine,ApiVendor vendor,ModelProvider.Selection choice,boolean custom){
         if(engine==null)return R.string.ai_agent_unavailable;
         if(LocalProfile.active())return engine.supports("LOCAL")?0:R.string.local_adk;
-        if(engine!=Engine.CODEX)return engine.supports(vendor==null?"CHATGPT":vendor.name())?0:R.string.engine_unsupported_account;
-        if(!BuildConfig.CLI_RUNTIME&&!BuildConfig.CODEX_ISOLATED)return BuildConfig.PLAY?R.string.engine_no_play:R.string.engine_no_server;
+        if(engine==Engine.CODEX&&!BuildConfig.CLI_RUNTIME&&!BuildConfig.CODEX_ISOLATED)
+            return BuildConfig.PLAY?R.string.engine_no_play:R.string.engine_no_server;
         if(vendor==null)return 0; // SIWC enrollment and model list are verified by ChatGptProvider.
-        if(!engine.supports(vendor.name()))return R.string.engine_codex_account;
-        return vendor.codexAllowed(choice.slug(),choice.effort(),custom)?0:R.string.engine_codex_model;
+        if(!engine.supports(vendor.name())){
+            if(engine!=Engine.CODEX)return R.string.engine_unsupported_account;
+            return vendor==ApiVendor.CLAUDE?R.string.engine_codex_claude:R.string.engine_codex_account;
+        }
+        String id=choice.slug().isEmpty()?vendor.initial(false):choice.slug();
+        // The user can choose a driver before login or before entering a custom ID.
+        // ApiVendor.resolve requires a concrete selection before any inference.
+        if(!custom&&id.isEmpty())return 0;
+        var directory=vendor.directorySnapshot();
+        if(directory!=null){
+            if(directory.excludes(id)||engine==Engine.ADK&&directory.rejectsChat(id))return R.string.engine_model_protocol;
+            if(engine==Engine.ADK&&directory.rejectsChatTools(id))return R.string.ui_custom_model_tools;
+            if(engine==Engine.CODEX&&directory.rejectsResponses(id))return R.string.engine_model_protocol;
+        }
+        if(engine==Engine.ADK)return 0;
+        return vendor.codexAllowed(id,choice.effort(),custom)?0:R.string.engine_codex_model;
     }
     static AgentDriver open(Context app,Engine engine){
         if(engine!=Engine.CODEX)return AgentDriver.open(engine);

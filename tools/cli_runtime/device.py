@@ -5,9 +5,9 @@ p=argparse.ArgumentParser()
 p.add_argument("--serial",required=True)
 p.add_argument("--runtime",type=Path,required=True)
 p.add_argument("--log",type=Path,required=True)
-p.add_argument("--original",type=Path,help="9a31693 preview host for the original Astra reproduction only")
+p.add_argument("--original",type=Path,help="Pinned original Astra or QA79 browser reproduction only")
 p.add_argument("--flash-proof",action="store_true",help="use the isolated Flash QA output")
-p.add_argument("cases",nargs="+",choices=["astra-mode-edit-test","adk-openai","adk-claude","adk-gemini","adk-deepseek","adk-glm","adk-siwc","dispatch-editor","dispatch-runtime","dispatch-terminal","dispatch-git","dispatch-edit","dispatch-edit-openai","dispatch-editor-openai","samples","projects","visit","astra-mode-workspace-run","astra-decision-run","astra-background","notices","update-menu","upgrade-install","upgrade-seed","upgrade-seed-codex","upgrade-check","upgrade-pair","upgrade-removed","upgrade-restored","astra-mode-write","astra-mode-break","recover","install","refresh","pair","draft","native","openai","deepseek","deepseek-delay","flash","astra-model-label","trial-deepseek","trial-openai","partial","catalog-default","catalog-pro","catalog-flash","model-switch","cancel","resume","absent","remove","clean","steer","child","image","shell","reap","pauseon","pauseoff","screen","write","sizes","siwc-native","siwc-review","astra-original","astra-mode-surface","astra-mode-child","astra-mode-child-read","astra-mode-edit","astra-mode-edit-run","astra-mode-edit-boundary","astra-mode-resume","astra-mode-no-proof","astra-mode-wait","astra-mode-mcp","astra-mode-multi","astra-mode-image","astra-native"]+
+p.add_argument("cases",nargs="+",choices=["dispatch-queries","dispatch-editor-glm","dispatch-browser","dispatch-browser-direct","dispatch-browser-openai","dispatch-browser-boundary-openai","astra-mode-browser","astra-mode-edit-test","adk-openai","adk-claude","adk-gemini","adk-deepseek","adk-glm","adk-siwc","dispatch-editor","dispatch-runtime","dispatch-terminal","dispatch-git","dispatch-edit","dispatch-edit-openai","dispatch-editor-openai","samples","projects","visit","astra-mode-workspace-run","astra-decision-run","astra-background","notices","update-menu","upgrade-install","upgrade-seed","upgrade-seed-codex","upgrade-check","upgrade-pair","upgrade-removed","upgrade-restored","astra-mode-write","astra-mode-break","recover","install","refresh","pair","draft","native","openai","deepseek","deepseek-delay","flash","astra-model-label","trial-deepseek","trial-openai","partial","catalog-default","catalog-pro","catalog-flash","model-switch","cancel","resume","absent","remove","clean","steer","child","image","shell","reap","pauseon","pauseoff","screen","write","sizes","siwc-native","siwc-review","astra-original","astra-mode-surface","astra-mode-child","astra-mode-child-read","astra-mode-edit","astra-mode-edit-run","astra-mode-edit-boundary","astra-mode-resume","astra-mode-no-proof","astra-mode-wait","astra-mode-mcp","astra-mode-multi","astra-mode-image","astra-native"]+
     ["astra-decision-"+case for case in ("allow","deny","cancel","stale","hold","recreate")]+
     ["astra-stream-"+case for case in ("slow","fast","native","stop","eof","timeout","blank","empty","reasoning","extra")])
 a=p.parse_args()
@@ -21,7 +21,11 @@ if "upgrade-install" in a.cases:
  old=Path("../old/app/build/localPersonal/outputs/apk")
  pkgs[qa]=old/"debug/app-debug.apk"
  pkgs[qa+".test"]=old/"androidTest/debug/app-debug-androidTest.apk"
-if a.original:
+if a.original and hashlib.sha256(a.original.read_bytes()).hexdigest()=="d6a6d75b4b8b5c2a450a7f0fb1b652791fa20497ba442d9d75331f0aa87d27d8":
+ if not set(a.cases)<=set(("install","pair","dispatch-browser","dispatch-browser-openai","dispatch-browser-direct","astra-mode-browser","clean")):
+  raise SystemExit("QA79 browser baseline only")
+ pkgs[qa]=a.original
+elif a.original:
  if not set(a.cases)<=set(("install","refresh","pair","astra-original","remove","clean")) or \
     hashlib.sha256(a.original.read_bytes()).hexdigest()!="9f85c9a29350d807f8db98accd274c1522354b91bcea7ead152d5f6f1ae0ce2e":
   raise SystemExit("Wrong baseline or case")

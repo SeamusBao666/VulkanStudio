@@ -27,4 +27,21 @@ final class Protocol {
         try { return new JSONObject(text); }
         catch (Exception e) { return obj("error", "无效的数据"); }
     }
+
+    static boolean same(Object a,Object b)throws JSONException{
+        if(a instanceof JSONObject x&&b instanceof JSONObject y){
+            if(x.length()!=y.length())return false;
+            for(var it=x.keys();it.hasNext();){
+                String key=it.next();
+                if(!y.has(key)||!same(x.get(key),y.get(key)))return false;
+            }
+            return true;
+        }
+        if(a instanceof JSONArray x&&b instanceof JSONArray y){
+            if(x.length()!=y.length())return false;
+            for(int i=0;i<x.length();i++)if(!same(x.get(i),y.get(i)))return false;
+            return true;
+        }
+        return java.util.Objects.equals(a,b);
+    }
 }

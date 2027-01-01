@@ -17,7 +17,7 @@ public interface AgentDriver extends AutoCloseable {
 
         public boolean supports(String provider){
             return switch(this){
-                case CODEX -> "CHATGPT".equals(provider)||"OPENAI".equals(provider)||"DEEPSEEK".equals(provider);
+                case CODEX -> "CHATGPT".equals(provider)||"OPENAI".equals(provider)||"DEEPSEEK".equals(provider)||"GLM".equals(provider);
                 case ADK -> "LOCAL".equals(provider)||"CHATGPT".equals(provider)||"OPENAI".equals(provider)||"DEEPSEEK".equals(provider)
                     ||"GEMINI".equals(provider)||"CLAUDE".equals(provider)||"GLM".equals(provider);
             };
@@ -84,6 +84,11 @@ public interface AgentDriver extends AutoCloseable {
         public Draft{files=java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(files));}
     }
     interface Workspace {
+        /** Bound to one authenticated native item. Execution still validates the current grant and target. */
+        interface Prepared {
+            Result invoke(Actions actions,Draft target,String name,String arguments)throws IOException;
+        }
+        default Prepared prepare(Draft target,String name,String arguments)throws IOException{return null;}
         Draft snapshot() throws IOException;
         default boolean awaitingState(){return false;}
         default Result invoke(Actions actions,Draft target,String name,String arguments)throws IOException{

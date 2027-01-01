@@ -9,13 +9,13 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 /**
  * Task-local wire adapter. Upstream still owns the conversation, planning and tools.
- * Only the account-bound transport sees bearer credentials and DeepSeek thinking text.
+ * Only the account-bound transport sees bearer credentials and provider thinking text.
  */
 final class CodexResponses {
     record Payload(String body,long characters,boolean image){}
     private static final Set<String> TOP=Set.of("model","input","instructions","stream","store","tools","tool_choice",
         "parallel_tool_calls","reasoning","include","prompt_cache_key","client_metadata","text");
-    private final Map<String,JSONArray> thinking=new HashMap<>();
+    private final Map<String,Object> thinking=new HashMap<>();
     private final Set<String> opaque=new HashSet<>();
     private final Map<String,String> calls=new HashMap<>();
     private final Set<String> receipts=new HashSet<>();
@@ -166,8 +166,24 @@ final class CodexResponses {
             return n.longValueExact();
         throw new IOException();
     }
-    private boolean deep(){return pinned.provider().equals("DEEPSEEK");}
-    private boolean flash(){return deep()&&"deepseek-flash".equals(pinned.id());}
+    // Only this API-key profile in the current signed runtime offers native exec.
+    static boolean codeModeProfile(String provider,String id){
+        return "DEEPSEEK".equals(provider)&&"deepseek-flash".equals(id);
+    }
+    private boolean flash(){return codeModeProfile(pinned.provider(),pinned.id());}
+    private boolean plainReasoning(){return "DEEPSEEK".equals(pinned.provider())||"GLM".equals(pinned.provider());}
+    private Object reasoningContent(JSONObject item)throws Exception{
+        // Standard GLM Responses uses a single ReasoningTextPart. DeepSeek uses a list.
+        Object content=item.get("content");
+        JSONArray parts=content instanceof JSONObject&&"GLM".equals(pinned.provider())?
+            new JSONArray().put(content):item.getJSONArray("content");
+        for(int n=0;n<parts.length();n++){
+            var part=parts.getJSONObject(n);
+            only(part,Set.of("type","text"));
+            require("reasoning_text".equals(part.opt("type"))&&part.opt("text") instanceof String);
+        }
+        return content;
+    }
     private boolean plan(){return pinned.provider().equals("CHATGPT");}
     // The CLI can omit display fields (id/status) in its continuation. Bind everything
     // that identifies the operation, including the tool surface and the exact native input.
@@ -211,7 +227,7 @@ final class CodexResponses {
                 var values=body.getJSONArray("include");
                 for(int i=0;i<values.length();i++)require("reasoning.encrypted_content".equals(values.get(i)));
             }
-            if(deep())body.remove("include");
+            if(plainReasoning())body.remove("include");
             else body.put("include",new JSONArray().put("reasoning.encrypted_content"));
             issue=Issue.MODEL;
             if(model.effort().isEmpty())body.remove("reasoning"); // SIWC catalog default
@@ -338,7 +354,7 @@ final class CodexResponses {
                     // canonical call against the previously verified response.
                     if(plan())item.put("namespace","functions");
                     pending.put(id,"function_call_output");
-                    // DeepSeek uses plaintext thinking instead of OpenAI encrypted items.
+                    // Some endpoints return plaintext thinking instead of encrypted items.
                     // Restore it only for its own prior call within the same task/account.
                     if(thinking.containsKey(id))
                         rebuilt.put(new JSONObject().put("type","reasoning").put("content",thinking.get(id)));
@@ -354,7 +370,7 @@ final class CodexResponses {
                     var prior=calls.putIfAbsent(key,identity);
                     require(prior==null||prior.equals(identity));
                     require(ids.add(key)&&pending.putIfAbsent(key,custom?"custom_tool_call_output":"tool_search_output")==null);
-                    if(custom&&flash()&&thinking.containsKey(key))
+                    if(custom&&plainReasoning()&&thinking.containsKey(key))
                         rebuilt.put(new JSONObject().put("type","reasoning").put("content",thinking.get(key)));
                 }
                 case "custom_tool_call_output","tool_search_output" -> {
@@ -374,7 +390,7 @@ final class CodexResponses {
                     only(item,Set.of("type","id","summary","encrypted_content","status","content"));
                     require(item.isNull("content")); // 0.180.0 explicitly serializes null here.
                     item.remove("content");
-                    if(deep())continue;
+                    if(plainReasoning())continue;
                     if(!item.isNull("encrypted_content"))
                         require(nativeTools||opaque.contains(Protocol.hash(string(item,"encrypted_content"))));
                     item.put("summary",new JSONArray());
@@ -395,7 +411,7 @@ final class CodexResponses {
                 var prior=issue;
                 issue=Issue.IMAGE;
                 only(part,Set.of("type","image_url","detail"));
-                if(!pinned.vision()||pinned.id().equals("deepseek-v4-pro"))
+                if(!pinned.vision())
                     throw new Failure("所选模型不支持图片，未发送 [CX-REQ-111]",Reason.NO_VISION);
                 String url=string(part,"image_url");
                 ChatGptResponses.validatePng(url);
@@ -622,7 +638,7 @@ final class CodexResponses {
         issue=Issue.SERVED;
         if(!terminal.isNull("store"))require(Boolean.FALSE.equals(terminal.opt("store")));
         String served=terminal.isNull("model")?null:string(terminal,"model");
-        if(served!=null)require(deep()?pinned.id().equals(served):ChatGptResponses.matchesModel(pinned.id(),served));
+        if(served!=null)require(plainReasoning()?pinned.id().equals(served):ChatGptResponses.matchesModel(pinned.id(),served));
         issue=Issue.ITEM;
         var output=terminal.getJSONArray("output");
         require(output.length()>0&&output.length()==done.size());
@@ -637,13 +653,13 @@ final class CodexResponses {
         var confirmedSearches=new HashSet<String>();
         boolean spawned=false;
         receipts.clear();
-        JSONArray previous=null;
+        Object previous=null;
         boolean reply=false;
         for(int i=0;i<output.length();i++){
             issue=Issue.CONFLICT;
             var item=output.getJSONObject(i);
             normalizeOptionalFields(item);
-            require(same(item,done.get(i)));
+            require(Protocol.same(item,done.get(i)));
             issue=Issue.ITEM;
             if(!item.isNull("id"))require(ids.add(string(item,"id")));
             if(!item.isNull("status"))require("completed".equals(item.opt("status")));
@@ -651,17 +667,10 @@ final class CodexResponses {
             switch(item.getString("type")){
                 case "reasoning" -> {
                     issue=Issue.REASONING;
-                    if(deep()&&!item.isNull("content")){
-                        previous=item.getJSONArray("content");
-                        for(int n=0;n<previous.length();n++){
-                            var part=previous.getJSONObject(n);
-                            only(part,Set.of("type","text"));
-                            require("reasoning_text".equals(part.opt("type"))&&part.opt("text") instanceof String);
-                        }
-                    }
+                    if(plainReasoning()&&!item.isNull("content"))previous=reasoningContent(item);
                     item.remove("content");
                     item.put("summary",new JSONArray());
-                    if(deep())item.remove("encrypted_content");
+                    if(plainReasoning())item.remove("encrypted_content");
                     else if(!item.isNull("encrypted_content"))
                         opaque.add(Protocol.hash(string(item,"encrypted_content")));
                 }
@@ -694,9 +703,9 @@ final class CodexResponses {
                         confirmedSearches.add(key);
                     }
                     require(calls.putIfAbsent(key,invocation(item))==null);
-                    // DeepSeek needs its own reasoning immediately before the matching exec on a follow-up.
+                    // Restore private reasoning only to the matching provider and tool call.
                     // Never forward this field to the CLI or editor.
-                    if(previous!=null&&flash()&&nativeExec(item)){thinking.put(key,previous);previous=null;}
+                    if(previous!=null&&plainReasoning()&&"custom_tool_call".equals(item.opt("type"))){thinking.put(key,previous);previous=null;}
                     reply=true;
                 }
                 case "message" -> {
@@ -778,22 +787,5 @@ final class CodexResponses {
                 if(part.isNull(key)||xs!=null&&xs.length()==0)part.remove(key);
             }
         }
-    }
-
-    static boolean same(Object a,Object b)throws JSONException{
-        if(a instanceof JSONObject x&&b instanceof JSONObject y){
-            if(x.length()!=y.length())return false;
-            for(var it=x.keys();it.hasNext();){
-                String key=it.next();
-                if(!y.has(key)||!same(x.get(key),y.get(key)))return false;
-            }
-            return true;
-        }
-        if(a instanceof JSONArray x&&b instanceof JSONArray y){
-            if(x.length()!=y.length())return false;
-            for(int i=0;i<x.length();i++)if(!same(x.get(i),y.get(i)))return false;
-            return true;
-        }
-        return Objects.equals(a,b);
     }
 }

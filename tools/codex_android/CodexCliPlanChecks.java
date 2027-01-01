@@ -359,20 +359,25 @@ public final class CodexCliPlanChecks {
             queue.reply(MODELS,token,obj("models",models).toString());
             client.models(token,false);
             client.reuseCatalogFor("fixture-owner");
-            check(client.catalogDefault(false,false).equals("codex-chat")&&client.catalogDefault(true,false).equals("codex-chat"));
-            check(client.catalogDefault(false,true).equals("codex-first")&&client.catalogDefault(true,true).equals("plain-first"));
+            check(client.initialModel().equals("codex-output")&&client.catalogDefault(false,false).isEmpty());
+            check(client.catalogDefault(false,true).isEmpty()&&client.catalogDefault(true,true).isEmpty());
+            // Missing modality metadata is unknown. No ID substring changes that or outranks a row.
+            queue.reply(MODELS,token,obj("models",models,"recommended_model","codex-realtime").toString());
+            client.models(token,false);
+            check(client.catalogDefault(false,true).equals("codex-realtime"));
+            check(Boolean.FALSE.equals(ChatGptResponses.tools(client.directory(),"codex-chat")));
+            check(ChatGptResponses.tools(client.directory(),"plain-first")==null);
             client.reuseCatalogFor("other-owner");
             check(client.catalogDefault(false,false).isEmpty());
             queue.reply(MODELS,token,obj("models",list(listed("chat",false).put("supports_tools",false))).toString());
             client.models(token,false);
             check(client.catalogDefault(false,false).equals("chat")&&client.catalogDefault(false,true).isEmpty());
             check(client.catalogDefault(true,false).isEmpty()&&queue.pending.isEmpty());
-            // The UI pins the login directory's recommendation, independently of the legacy
-            // decoder's unpinned fallback. A model name is not a vendor ranking.
+            // The directory and an unpinned transport choose the same original row.
             var entries=list(listed("plain-first",false),listed("codex-second",false));
             queue.reply(MODELS,token,obj("models",entries).toString());
             client.models(token,false);
-            check(client.initialModel().equals("plain-first"));
+            check(client.initialModel().equals("plain-first")&&client.catalogDefault(false,true).equals("plain-first"));
             queue.reply(MODELS,token,obj("models",entries,"default_model","codex-second").toString());
             client.models(token,false);
             check(client.initialModel().equals("codex-second")&&queue.pending.isEmpty());
@@ -511,12 +516,13 @@ public final class CodexCliPlanChecks {
         var oa=ApiVendor.OPENAI;
         String trial="deepseek-test-preview";
         check(!ds.ready()&&ds.codexCandidates().isEmpty()&&ds.models(false,true).isEmpty()&&ds.directory().isEmpty());
-        check("deepseek-v4-pro".equals(ds.codexDefaultId(false)));
-        check(ds.codexSupported("deepseek-flash","high")&&ds.codexDefaultId(true).equals("deepseek-flash"));
-        check(!ds.codexAllowed("deepseek-FLASH","",true));
+        check(ds.initial(false).isEmpty()&&!ds.codexSupported("",""));
+        reject(()->ds.resolve(ModelProvider.Selection.AUTO));
+        check(ds.codexSupported("deepseek-flash","high"));
         check(ds.codexAllowed(trial,"",true)&&!ds.codexSupported(trial,"")&&!ds.codexAllowed(trial,"max",true));
-        check("".equals(ds.codexEffort(trial,""))&&!ds.codexAllowed("gpt-qa","",true));
-        check(!oa.codexAllowed("deepseek-qa","",true)&&!oa.codexAllowed("gpt-qa-audio","",true));
+        // Legal IDs are opaque values. Only the selected account determines the host.
+        check(ds.codexEffort(trial,"").isEmpty()&&ds.codexAllowed("next-model","",true));
+        check(oa.codexAllowed("future-qa-audio","",true)&&!oa.codexSupported("future-qa-audio",""));
         check(oa.codexAllowed("ft:gpt-qa:custom","",true)&&!oa.codexAllowed("../gpt","",true));
         check(!oa.codexAllowed("sk-fake","",true)&&!ds.codexAllowed("https://example.invalid","",true));
         try{
@@ -541,12 +547,24 @@ public final class CodexCliPlanChecks {
             ds.install(ds.profile(),ApiCatalog.fetch(ds,path->obj("data",rows)));
             check(ds.codexSupported(trial,"high")&&!ds.codexSupported(trial,"max")&&ds.codexTrial(trial));
             var names=ds.codexCandidates().stream().map(ModelProvider.Model::slug).toList();
-            check(names.equals(List.of(trial,"deepseek-other","deepseek-no-tools","deepseek-new","deepseek-v4-pro")));
+            check(names.equals(List.of(trial,"deepseek-other","deepseek-no-tools","deepseek-book","deepseek-new","deepseek-v4-pro")));
+            check(ds.resolve(ModelProvider.Selection.AUTO,true).equals(trial));
             check(names.stream().filter(id->ds.codexAllowed(id,"",true)).toList().equals(List.of(trial)));
             check(!ds.entry(trial).usable(true,true));
             check(ds.models(false,true).size()>1);
             for(String name:List.of("other","no-tools","book","new","v4-pro"))
                 check(!ds.codexAllowed("deepseek-"+name,"",true));
+            var routes=list(obj("id","preview-vision","api_capabilities",obj(
+                    "responses",obj("supported",true),"chat_completions",obj("supported",false))),
+                obj("id","messages-only","api_capabilities",obj("chat_completions",obj("tool_use",false),
+                    "responses",obj("supported",false))),
+                obj("id","deepseek-flash","api_capabilities",obj("responses",obj("code_mode",false))));
+            ds.install(ds.profile(),ApiCatalog.fetch(ds,path->obj("data",routes)));
+            check(ds.codexSupported("preview-vision","")&&!ds.codexTrial("preview-vision"));
+            check(ds.rejectsChat("preview-vision",false)&&ds.rejectsChat("preview-vision",true));
+            check(!ds.rejectsChat("messages-only",false)&&ds.rejectsChat("messages-only",true));
+            check(!ds.codexSupported("messages-only","")&&!ds.codexSupported("deepseek-flash",""));
+            check(ds.resolve(ModelProvider.Selection.AUTO).equals("preview-vision"));
             String pro="deepseek-v4-pro";
             ds.install(ds.profile(),ApiCatalog.fetch(ds,path->obj("data",list(obj("id",pro,
                 "input_modalities",list("text"),"effort",obj("supported_levels",list("low")))))));
@@ -559,9 +577,50 @@ public final class CodexCliPlanChecks {
         }finally{ds.configure(null);}
         System.out.println("PASS official route, explicit unknown, negative capabilities, image, effort and account boundaries");
     }
+    // The standard API and Coding Plan can use the same host. This fixture supplies
+    // only the selected synthetic API key and verifies no discovery POST or fallback.
+    private static void glmStandardResponses()throws Exception{
+        var glm=ApiVendor.GLM;
+        var stats=new Stats();
+        var queue=new Queue();
+        String endpoint="https://open.bigmodel.cn/api/v1/responses";
+        glm.configure(KEY);
+        try{
+            String text=glm.ids.get(0);
+            check(glm.initial(true).equals(text)&&glm.resolve(ModelProvider.Selection.AUTO,true).equals(text));
+            check(glm.rememberCustom("glm-5.3")&&glm.rememberCustom("future-identifier"));
+            check(glm.directory().size()==4&&glm.codexUrl().equals(endpoint));
+            for(var model:glm.directory()){
+                var choice=new ModelProvider.Selection(model.slug(),"");
+                check(glm.codexSupported(model.slug(),"")&&glm.codexTrial(model.slug()));
+                try(var provider=new ApiProvider(glm,stats,queue)){
+                    var input=CodexTransportChecks.request(choice);
+                    var part=obj("type","reasoning_text","text",SECRET);
+                    var thought=obj("type","reasoning","id","rs_glm","content",part);
+                    var events=new ArrayList<String>();
+                    var first=queue.reply(endpoint,KEY,frames(thought,call()));
+                    provider.streamCodex(choice,input.toString(),events::add,YES);
+                    check(first.closed&&!events.toString().contains(SECRET)&&!first.sent().has("include")
+                        &&!first.sent().has("reasoning")&&!first.sent().getBoolean("store")
+                        &&choice.slug().equals(first.sent().getString("model")));
+                    var output=new JSONObject(events.get(events.size()-1)).getJSONObject("response").getJSONArray("output");
+                    input.getJSONArray("input").put(output.get(0)).put(output.get(1)).put(output("function_call_output"));
+                    var second=queue.reply(endpoint,KEY,frames(answer()));
+                    provider.streamCodex(choice,input.toString(),events::add,YES);
+                    check(second.closed&&queue.pending.isEmpty()&&!events.toString().contains(SECRET)
+                        &&events.get(events.size()-1).contains("CHECKED"));
+                    check(second.sent().getJSONArray("input").getJSONObject(1).getJSONObject("content").getString("text").equals(SECRET));
+                    reject(()->provider.streamCodex(choice,input.put("model","another-id").toString(),events::add,YES));
+                }
+            }
+            check(stats.posts==8&&stats.usage==8);
+        }finally{glm.configure(null);}
+        System.out.println("PASS synthetic standard GLM Responses: presets and custom IDs, exact model, no-store SSE, private continuation");
+    }
     public static void main(String[] args)throws Exception{
         check(BuildConfig.CLI_RUNTIME);
         catalogCapabilities();
+        glmStandardResponses();
         modeProof();
         flashExec();
         subscription();

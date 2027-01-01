@@ -7,8 +7,7 @@ import static dev.vklab.lab.Protocol.obj;
 
 /** A presentation of an already scoped catalog. Only original actions reach the executor. */
 final class ToolMenu {
-    private static final Set<String> CORE=Set.of("state","read","find","edit","write","build","run","log",
-        "sdk_read","sdk_search","web_fetch","web_search","ask_user");
+    private final boolean external;
     private static final Map<String,String> GROUPS=Map.of(
         "git","本地 Git。先 git_status 核对 revision，再查看差异、选文件或提交",
         "terminal","工程终端。terminal_command 用 text 传工程命令，terminal_grep 用 text 搜索。无系统 shell",
@@ -22,33 +21,22 @@ final class ToolMenu {
     private final Set<String> groups=new TreeSet<>();
     final List<AgentDriver.Definition> definitions;
 
-    private static String category(String name){
-        if(name.startsWith("git_")||name.equals("open_git"))return "git";
-        if(name.startsWith("terminal_"))return "terminal";
-        if(StudioActionSchema.browsing(name))return "browser";
-        if(StudioActionSchema.device(name))return "device";
-        if(name.startsWith("ui_"))return "editor";
-        return switch(name){
-            case "frame","stop","pause","resume","vr","input","capabilities","audio","image","stdin","fps",
-                "apk_status","output_list","output_image","output_stat","execution_status","tap","play" -> "runtime";
-            case "settings","conversation","select_range","clear","overwrite","restore","discard","selection","undo","redo","diff","tree","recall",
-                "select","view","handoff","window","help" -> "editor";
-            default -> "workspace";
-        };
-    }
     ToolMenu(List<AgentDriver.Definition> catalog){this(catalog,false);}
     private ToolMenu(List<AgentDriver.Definition> catalog,boolean external){
+        this.external=external;
         var list=new ArrayList<AgentDriver.Definition>();
         boolean focused=!external&&!hasTools(catalog);
         for(var action:catalog){
             String name=action.name();
             if(GROUPS.containsKey(name)||actions.put(name,action)!=null)throw new IllegalArgumentException(name);
             // Focused tasks already have a small fixed menu, with no discovery tool.
-            if(focused||CORE.contains(name)||(!external&&name.equals("tools"))){
+            var family=StudioActionSchema.group(name);
+            if(focused||family==StudioActionSchema.Group.DIRECT||(!external&&name.equals("tools"))){
                 routes.put(name,name);
                 list.add(action);
             }else{
-                String group=category(name);
+                String group=family.name().toLowerCase(Locale.ROOT);
+                if(!GROUPS.containsKey(group))throw new IllegalStateException("缺少工具组说明 "+group);
                 routes.put(name,group);
                 groups.add(group);
             }
@@ -105,6 +93,21 @@ final class ToolMenu {
         if(!(args.remove("op") instanceof String op)||!tool.equals(route(op)))
             throw new IOException("请从 "+tool+" 的 op 枚举中选择操作");
         return op;
+    }
+    // Binding only identifies and validates an operation. It never grants permission.
+    JSONObject bind(String name,String arguments,List<String> slots,boolean hasViewport,boolean canResume)throws Exception{
+        if(name==null||arguments==null)throw new IOException("无效工具参数");
+        var args=StudioActionSchema.arguments(arguments,name);
+        String action=resolve(name,args);
+        String op=StudioActionSchema.canonical(action);
+        boolean page=StudioActionSchema.browsing(action);
+        boolean resume=action.equals("browser_view")&&!hasViewport&&canResume;
+        if(!resume&&StudioActionSchema.device(op)&&!hasViewport)
+            throw new IOException(page?"请先使用 browser_open 打开一个公开网页":"设备授权已失效");
+        var valid=StudioActionSchema.validate(args.put("action",op),page?StudioActionSchema.WEB_SLOT:slots);
+        if(external&&StudioActionSchema.internalOnly(valid))throw new IOException("外部工具不支持此参数");
+        // Validate the original view arguments before requesting access to the selected tab.
+        return resume?obj("action","browser_open","target","current"):valid;
     }
     // A discovery topic, never a new tool or permission. Derive all routes from
     // the current task's actual menu, including grouped operations.

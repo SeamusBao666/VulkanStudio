@@ -39,6 +39,10 @@ final class WireCheck {
            RuntimeWire.Catalog.select("CHATGPT","gpt-test").code!=0||
            RuntimeWire.Catalog.select("OPENAI","gpt-test").code!=0||
            RuntimeWire.Catalog.select("DEEPSEEK","deepseek-next").code!=0||
+           RuntimeWire.Catalog.select("GLM","glm-5.3").code!=0||
+           RuntimeWire.Catalog.select("GLM","future-model").code!=0||
+           RuntimeWire.Catalog.select("OPENAI","ft:gpt-qa:example").code!=0||
+           RuntimeWire.Catalog.select("OPENAI","deepseek-flash").code!=0||
            RuntimeWire.Catalog.select("DEEPSEEK","deepseek-v4-pro").code!=1||
            RuntimeWire.Catalog.select("DEEPSEEK","deepseek-flash").code!=2)
             throw new AssertionError("runtime catalog");
@@ -50,7 +54,7 @@ final class WireCheck {
             }
         }
         for(String[] pair:new String[][]{{"DEEPSEEK","deepseek-../other"},{"DEEPSEEK",""},
-                                        {"OPENAI","deepseek-flash"},{"CHATGPT","deepseek-v4-pro"}}){
+                                        {"GLM","../model"},{"GLM","https://other.invalid"},{"CLAUDE","claude-qa"}}){
             try{RuntimeWire.Catalog.select(pair[0],pair[1]);throw new AssertionError("accepted wrong model");}
             catch(IOException expected){}
         }

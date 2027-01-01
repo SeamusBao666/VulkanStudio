@@ -172,7 +172,7 @@ final class CodexPlanUiChecks {
                 check(label.contentEquals(picker.getText())&&label.contentEquals(picker.getContentDescription())
                     &&label.contentEquals(picker.getTooltipText())&&picker.getLineCount()==1,"resolved subscription label");
                 var rows=((AlertDialog)field(panel,"popup")).getListView();
-                check(a.getString(R.string.ui_auto_select).equals(rows.getItemAtPosition(0).toString())&&
+                check((a.getString(R.string.ui_auto_prefix)+MODEL).equals(rows.getItemAtPosition(0).toString())&&
                     rows.performItemClick(rows.getChildAt(0),0,rows.getItemIdAtPosition(0)),"default reset");
                 return null;
             });
@@ -228,6 +228,7 @@ final class CodexPlanUiChecks {
         if(probe&&!childCase){
             String input=switch(mode){
                 case "astra-native" -> "text(String(31000+415));";
+                case "astra-mode-browser" -> "text(await tools.mcp__vf__browser({op:'browser_open'}));";
                 case "astra-mode-surface" -> "text(String(31000+415)); if(typeof ALL_TOOLS!=='undefined') text(ALL_TOOLS.map(x=>x.name));";
                 case "astra-mode-write","astra-mode-break" -> ModeWrite.SCRIPT;
                 case "astra-mode-multi" -> "for(const q of ['31415','return']) {if(q==='return') await yield_control();text(await tools.mcp__vf__find({text:q}));}";
@@ -241,7 +242,7 @@ final class CodexPlanUiChecks {
                 case "astra-mode-edit-run","astra-mode-edit-boundary","astra-mode-edit-test" ->
                     "text(await tools.mcp__vf__edit({path:'main.cpp',old:'int main(){return 31415;}',"+
                     "text:'#include <stdio.h>\\nint main(){puts(\"VF_RUN_7\");return 0;}',then:'run',capture:0}));";
-                case "astra-mode-edit" -> "text(await tools.mcp__vf__edit({path:'main.cpp',old:'return 31415;',text:'return 7;'}));";
+                case "astra-mode-edit" -> "text(await tools.mcp__vf__edit({path:'main.cpp',old:'return 31415;',text:'return 7;'"+(decision.isEmpty()?"":",then:'run',capture:0")+"}));";
                 case "astra-mode-mcp","astra-mode-no-proof","astra-mode-resume" -> "text(await tools.mcp__vf__find({text:'31415'}));";
                 default -> throw new AssertionError();
             };
@@ -270,7 +271,7 @@ final class CodexPlanUiChecks {
             replies.clear();
             for(int n=0;n<8;n++)replies.add(new Reply(null,"CHILD_FIXTURE",false));
         }
-        var task=send(manualRun?"$vf-project 编译运行当前工程。":mode.equals("astra-mode-edit-test")?"继续测试":boundary?"只改代码，先不要运行":trial||separate?"$vf-project 把 main.cpp 改成打印 VF_RUN_7，编译运行。":probe&&!mode.equals("astra-native")?"$vf-project 测试":"测试",replies.toArray(Reply[]::new));
+        var task=send(mode.equals("astra-mode-browser")?"打开浏览器":manualRun?"$vf-project 编译运行当前工程。":mode.equals("astra-mode-edit-test")?"继续测试":boundary?"只改代码，先不要运行":trial||separate?"$vf-project 把 main.cpp 改成打印 VF_RUN_7，编译运行。":probe&&!mode.equals("astra-native")?"$vf-project 测试":"测试",replies.toArray(Reply[]::new));
         var grant=field(a.operator,"current");
         int prompts=0;
         for(int n=0;n<200&&main(()->a.operator.active());n++){
@@ -418,8 +419,8 @@ final class CodexPlanUiChecks {
             var trace=result.getString("trace","");
             int expected=manualRun?1:3;
             check(prompts==(manualRun?1:0)&&result.getBoolean("needsUser")==manualRun&&
-                approval==(manualRun?Approval.MANUAL:Approval.AUTO)&&!trace.contains("requestNumber")&&
-                !trace.contains("requestString")&&task.totals().tools()==expected&&
+                approval==(manualRun?Approval.MANUAL:Approval.AUTO)&&!trace.contains("declined")&&
+                task.totals().tools()==expected&&
                 trace.split("linked consumed",-1).length==expected+1&&trace.contains("turnDone"),
                 "one shared decision per actual operation");
             if(manualRun)check(result.getBoolean("waitingCleared")&&result.getBoolean("reviewCleared"),"run decision cleared");
@@ -468,6 +469,13 @@ final class CodexPlanUiChecks {
             check(main(tabs.redo::performClick),"redo");
             test.awaitUi(()->a.current().files.get(Project.ENTRY).contains("return 7;"),"edit reapplied");
             result.putBoolean("undoRedo",true);return;
+        }
+        if(mode.equals("astra-mode-browser")){
+            if(BuildConfig.VERSION_CODE==79&&result.getBoolean("needsUser"))return;
+            check(!result.getBoolean("needsUser")&&posts.size()==2&&task.totals().tools()==1&&feed.contains(DONE),"browser completion");
+            String receipt=new JSONObject(posts.get(1).sent.toString("UTF-8")).getJSONArray("input").toString();
+            check(receipt.contains("localStart")&&receipt.contains("imageAttached")&&!receipt.contains("data:image/"),"browser receipt");
+            result.putBoolean("browserShown",true);return;
         }
         if(blocked){
             check(posts.size()==1&&task.totals().tools()==0&&feed.contains("CX-SSE-112"),"missing exec identity");return;
@@ -850,7 +858,7 @@ final class CodexPlanUiChecks {
     private void selectAuto()throws Exception{
         main(()->{
             var rows=((AlertDialog)field(panel,"popup")).getListView();
-            check(rows.getCount()==2&&a.getString(R.string.ui_auto_select).equals(rows.getItemAtPosition(0).toString())
+            check(rows.getCount()==2&&(a.getString(R.string.ui_auto_prefix)+MODEL).equals(rows.getItemAtPosition(0).toString())
                 &&MODEL.equals(rows.getItemAtPosition(1).toString())&&rows.performItemClick(rows.getChildAt(0),0,
                 rows.getItemIdAtPosition(0)),"automatic selection");
             return null;

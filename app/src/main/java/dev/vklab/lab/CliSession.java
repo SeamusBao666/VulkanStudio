@@ -19,7 +19,7 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
     private final CodexImages images;
     private final SharedPreferences ledger;
     private final String scope;
-    private final boolean remember,localApproval;
+    private final boolean remember;
     private final PowerManager power;
     private final PowerManager.OnThermalStatusChangedListener heat;
     private final Consumer<Throwable> failure;
@@ -87,12 +87,12 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
         return out.toString();
     }
     @Override public void mark(String code){
-        if(BuildConfig.CLI_CODE_MODE_PROOF&&trace.length()<400)trace.append(code).append(" ");
+        if(BuildConfig.CLI_CODE_MODE_PROOF&&trace.length()<1400)trace.append(code).append(" ");
     }
     public synchronized void mcpEvent(JSONObject item,String turn,boolean start)throws Exception{
         if(!bindings.active()||closed)return;
         String key=item.getString("id");
-        if(!start){bindings.end(key);mark("itemDone");notifyAll();return;}
+        if(!start){prepared.remove(key);bindings.end(key);mark("itemDone");notifyAll();return;}
         if(!"vf".equals(item.opt("server"))||item.optJSONObject("arguments")==null||
             menu.stream().noneMatch(d->d.name().equals(item.opt("tool"))))return;
         check();
@@ -107,8 +107,8 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
         remember=workspace.remember();
         menu=List.copyOf(host.actions().definitions());
         // Never resume an automatic native configuration after a change of trust or approval mode.
-        localApproval=workspace.automatic();
-        scope=hash(workspace.scope()+"\n"+model.provider()+"\n"+model.id()+"\n"+menu+"\n"+localApproval);
+        boolean localApproval=workspace.automatic();
+        scope=hash("action-policy-v1\n"+workspace.scope()+"\n"+model.provider()+"\n"+model.id()+"\n"+menu+"\n"+localApproval);
         ledger=a.getSharedPreferences("runtime_session",0);
         power=a.getSystemService(PowerManager.class);
         heat=status->{if(status>=PowerManager.THERMAL_STATUS_SEVERE&&!closed)
@@ -145,7 +145,15 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
         if(!peer.sameScope()){prior=null;messages.clear();}
         return peer;
     }
-    public boolean localApproval(){return localApproval;}
+    private final Map<String,AgentDriver.Workspace.Prepared> prepared=new HashMap<>();
+    @Override public synchronized boolean prepare(String key,String name,JSONObject args)throws IOException{
+        check();
+        if(!bindings.started(key)||prepared.containsKey(key))return false;
+        var approval=workspace.prepare(base,name,args.toString());
+        if(approval==null){bindings.end(key);return false;}
+        prepared.put(key,approval);
+        return true;
+    }
     public String cwd(){return root;}
     public boolean remember(){return remember;}
     public String previous(){return prior;}
@@ -305,13 +313,7 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
         if("notifications/initialized".equals(method))return null;
         if("ping".equals(method))return obj("jsonrpc","2.0","id",seq,"result",obj()).toString();
         if("tools/list".equals(method)){
-            var definitions=new JSONArray();
-            for(var d:menu){
-                // Preserve the shared schema. Category tools can include a mutation and stay conservative.
-                var annotations=StudioActionSchema.names(false).contains(d.name())?
-                    StudioActionSchema.tool(d.name(),false).getJSONObject("annotations"):obj("readOnlyHint",false,"openWorldHint",true);
-                definitions.put(obj("name",d.name(),"description",d.description(),"inputSchema",new JSONObject(d.inputSchema()),"annotations",annotations));
-            }
+            var definitions=CliMcpBindings.tools(menu);
             return obj("jsonrpc","2.0","id",seq,"result",obj("tools",definitions)).toString();
         }
         if(!"tools/call".equals(method))return McpServer.error(seq,-32601,"Unknown method").toString();
@@ -336,9 +338,10 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
         }
         if(key==null){mark("denied");return McpServer.error(seq,-32602,"No matching action").toString();}
         mark("consumed");
+        var ticket=prepared.remove(key);
         if(BuildConfig.CLI_CODE_MODE_PROOF){
             String op=args.optString("op","");
-            if(!StudioActionSchema.names(false).contains(op))op="";
+            if(!StudioActionSchema.names(false).contains(op)&&!StudioActionSchema.browsing(op))op="";
             if(menu.stream().anyMatch(d->d.name().equals(name)))
                 audit.add(name+(op.isEmpty()?"":"."+op)+(args.has("then")?".then":""));
         }
@@ -350,7 +353,8 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
             boolean observe=workspace.awaitingState();
             host.tool(key,name,AgentDriver.Phase.STARTED);
             var result=(fresh&&!observe)||name.equals("state")?
-                workspace.invoke(host.actions(),base,name,args.toString()):
+                (ticket==null?workspace.invoke(host.actions(),base,name,args.toString()):
+                    ticket.invoke(host.actions(),base,name,args.toString())):
                 new AgentDriver.Result("工程或版本已变化，旧操作未执行。请先用 state 核对当前工程。",true);
             check();
             changed();

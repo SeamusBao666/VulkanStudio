@@ -638,21 +638,10 @@ final class StudioOperator {
         }
         private boolean automaticWorkspace(JSONObject c){
             if(!automatic()||!a.unchanged(expected))return false;
-            String op=c.optString("action");
-            return switch(op){
-                case "new","open","sample" -> true; // load() makes a recovery snapshot
-                case "run","build","play" -> requestedBuild(op);
-                case "order","git_add","git_unstage" -> true; // ordering and task-local selection do not publish or execute a tree
-                case "conversation" -> request.speech(c.optString("target"));
-                case "git_commit" -> currentTarget()&&request.commit();
-                case "terminal_save","overwrite" -> currentTarget()&&request.save();
-                case "rename_project" -> request.rename(c.optString("name"),c.optString("to"),expected.name.equals(c.optString("name")));
-                case "delete_saved" -> request.namedRemoval(op,c.optString("name"));
-                case "library_remove" -> request.namedRemoval(op,c.optString("name"));
-                case "browser_window","browser_tabs","browser_bookmarks" -> request.browser(op,c.optString("target"),
-                    c.optInt("bookmark",c.optInt("tab")),createdBookmark);
-                default -> false;
-            };
+            var policy=ActionPolicy.of(c);
+            boolean run=policy==ActionPolicy.WRITE?c.has("then")&&requestedBuild("run",true):
+                policy==ActionPolicy.EXECUTE&&requestedBuild(c.optString("action"));
+            return policy.requested(c,request,expected.name,currentTarget(),run,createdBookmark);
         }
         final StudioActions actions;
         Snapshot before;
@@ -1075,7 +1064,33 @@ final class StudioOperator {
                 private Project bound=a.current();
                 private volatile boolean moved=needsState||!agent.origin.equals(agent.scope);
                 private volatile AgentDriver.Draft pinned;
+                private volatile Decision approved;
                 @Override public boolean awaitingState(){return needsState;}
+                @Override public Prepared prepare(AgentDriver.Draft target,String name,String arguments)throws IOException{
+                    return onEditor(true,done->{
+                        try{
+                            var command=normalize(taskActions.bind(name,arguments));
+                            boolean state="state".equals(command.opt("action"));
+                            if(sent!=revision||answeredQuestion){done.complete(null);return;}
+                            if(!state&&(needsState||!draft.matches(target,a.current(),revision))){
+                                // A rejection is a tool result. A form decline loses the state recovery hint.
+                                // This callback can only return the error, even if the project changes again.
+                                done.complete((actions,draftTarget,tool,args)->new AgentDriver.Result(CHECK_PROJECT,true));
+                                return;
+                            }
+                            var decision=decide(command);
+                            Runnable complete=()->done.complete((actions,draftTarget,tool,args)->{
+                                // Called once after CliMcpBindings consumes the authenticated item.
+                                approved=decision;
+                                try{return invoke(actions,draftTarget,tool,args);}
+                                finally{approved=null;}
+                            });
+                            var review=decision.review();
+                            if(review.warning()==null)complete.run();
+                            else Session.this.confirm(command,review.warning(),review.outputs(),complete);
+                        }catch(Exception invalid){done.complete(null);}
+                    });
+                }
                 @Override public AgentDriver.Result invoke(AgentDriver.Actions actions,AgentDriver.Draft target,
                         String name,String arguments)throws IOException{
                     // CliSession serializes MCP calls. Validate again after the UI queue,
@@ -1391,19 +1406,39 @@ final class StudioOperator {
         private boolean continuingPage(){
             return !BrowserIntent.declinesCurrent(request.text())&&browser.pages.continuing(pageReceiver());
         }
+        private JSONObject normalize(JSONObject raw)throws Exception{
+            return ActionPolicy.normalize(raw,terminal,a.current(),host!=null&&a.getFileStreamPath(a.current().key()).isFile());
+        }
         void command(JSONObject raw){
-            JSONObject c=raw;
-            if(raw.optString("action").equals("terminal_command")){
-                try{c=terminal.translate(a.current(),raw);}
-                catch(Exception invalid){
-                    lastCommand=raw;failed("terminal_command","无法执行该工程命令，请用 help 检查格式。Git 写入需要 git_status 的 revision。");return;
+            try{checkedCommand(normalize(raw));}
+            catch(Exception invalid){
+                lastCommand=raw;failed(raw.optString("action"),"无法执行该工程命令，请用 help 检查格式。Git 写入需要 git_status 的 revision。");
+            }
+        }
+        private record Review(String warning,RunFiles outputs){}
+        // No grant is issued here. The same review runs before a native form and again
+        // at dispatch. Keep the original tab/document binding when a person approves.
+        private record Decision(JSONObject command,Review review,Project project,int revision,int epoch,
+                                String input,String tab,int fps,WebPanel.Plan plan,boolean viewOnly){}
+        private Decision decide(JSONObject command)throws Exception{
+            var review=reviewAction(command);
+            return new Decision(command,review,expected,revision,assistant.grantEpoch(),
+                a.standardInput(),a.activePath(),a.ratePreference(),pagePlan,viewOnly);
+        }
+        private void recheck(JSONObject command,Decision decision)throws Exception{
+            if(!valid()||decision.epoch()!=assistant.grantEpoch()||decision.revision()!=revision||sent!=revision||
+                !a.unchanged(decision.project())||!decision.input().equals(a.standardInput())||
+                decision.fps()!=a.ratePreference()||!decision.tab().equals(a.activePath())||
+                !Protocol.same(command,decision.command())||!decision.review().equals(reviewAction(command))||
+                (decision.plan()==null)!=(pagePlan==null)||decision.viewOnly()!=viewOnly)
+                throw new IOException("操作或授权已变化，请重新核对。");
+            pagePlan=decision.plan();
+            if(decision.review().warning()!=null){
+                actions.git.reviewed(a,decision.project(),command.optString("action"));
+                if(decision.review().outputs()!=null){
+                    approvedOutputs=decision.review().outputs();outputEpoch=decision.epoch();
                 }
             }
-            // A bare save of the current project now targets the explicit update
-            // path, with its review and on-disk conflict check. Never map Save As.
-            if(host!=null&&c.optString("action").equals("save")&&!c.has("name")&&
-                    a.getFileStreamPath(a.current().key()).isFile())c=obj("action","overwrite");
-            checkedCommand(c);
         }
         private void checkedCommand(JSONObject c){
             String op=c.optString("action");
@@ -1412,7 +1447,6 @@ final class StudioOperator {
             boolean responding=answered<sent;
             answered=sent;
             lastCommand=c;
-            String path=c.optString("path");
             if(modelTask!=null){
                 observeChanges();
                 assistant.codex.partial("");
@@ -1424,131 +1458,135 @@ final class StudioOperator {
             }
             progress("第 "+usage.steps()+" 步 · "+label(op));
             try{
-                if(visit!=null){
-                    String name=visit.point().saved().name;
-                    if(op.equals("restore")||Set.of("rename_project","delete_saved").contains(op)&&name.equals(c.optString("name")))
-                        throw new IOException("请先用 open 返回暂存工程，核对草稿后再操作。");
-                    if(a.atRisk()&&Set.of("open","new","sample").contains(op))
-                        throw new IOException("已有暂存工程，请先保存当前草稿再切换。");
-                }
-                if(modelTask==null&&StudioActions.internalOnly(c))
-                    throw new IOException(op.equals("run")?"外部 run 仅支持 rebuild，在 status 确认视口可见后用 tap 试玩":"该操作或参数仅限内置 Agent");
-                if(Set.of("output_list","output_stat","output_image").contains(op)){
-                    String id=c.optString("runId");
-                    var files=runner.outputs(ownRun,id);
-                    if(approvedOutputs!=files||outputEpoch!=assistant.grantEpoch()){
-                        var vendor=ApiVendor.selected;
-                        String recipient=host==null?a.getString(R.string.ai_paired_recipient):LocalProfile.active()?LocalModel.ID:vendor==null?"ChatGPT":vendor.title;
-                        confirm(c,a.getString(R.string.ai_run_output_scope,id,recipient),files);return;
+                var prepared=host==null||host.copy==null?null:host.copy.approved;
+                if(prepared!=null)recheck(c,prepared);
+                else{
+                    var decision=decide(c);
+                    if(decision.review().warning()!=null){
+                        confirm(c,decision.review().warning(),decision.review().outputs(),()->{
+                            try{recheck(c,decision);execute(c);}
+                            catch(Exception stale){failed(op,"操作或授权已变化，未执行。");}
+                        });
+                        return;
                     }
-                }
-                if(host!=null&&Set.of("save","overwrite","terminal_save").contains(op)&&!request.save())
-                    throw new IOException("本轮保留草稿。编译和运行直接使用当前内容，无需保存。只有用户明确要求保存时才写入存档。");
-                if(StudioActionSchema.browsing(op)&&host==null)throw new IOException("仅限内置 Agent");
-                pagePlan=null;viewOnly=false;
-                if(host!=null&&host.webReturned)throw new IOException("网页已由用户操作，请先重新查看");
-                if(StudioActionSchema.browsing(op)){
-                    if(!host.vision||sent!=revision||browser.pages.paused()||
-                        modelTask.device!=null)
-                        throw new IOException("当前任务无法操作公开网页");
-                    String instruction=request.text();
-                    boolean history=toolbar(c,"back","forward");
-                    boolean resumeReload=(history||op.equals("browser_reload"))&&modelTask.page==null;
-                    boolean layoutChange=toolbar(c,"desktop","mobile");
-                    if(toolbar(c,"unmute")&&!request.unmute())
-                        throw new IOException("仅收到用户的声音指令后才能打开网页声音");
-                    boolean saved=op.equals("browser_bookmarks");
-                    boolean explicitMarks=saved&&automaticWorkspace(c)&&(!c.optString("target").equals("add")||
-                        browser.granted(modelTask.page)&&modelTask.page.hasSharedFrame()||
-                        modelTask.page==null&&!host.selectedLocalTab&&!host.detachedWeb&&browser.pages.currentRequest(instruction));
-                    if(saved&&c.optString("target").equals("open")){
-                        pagePlan=browser.pages.bookmarkPlan(c.getInt("bookmark"));
-                        if(!explicitMarks){
-                            confirm(c,a.getString(R.string.browser_task,pagePlan.review(),host.selected.provider()+" · "+host.selected.id(),
-                                a.getString(grant.manual()?R.string.ui_manual:R.string.ui_approval_auto_short)));return;
-                        }
-                    }else if(saved&&!explicitMarks){
-                        confirm(c,actions.confirmation(c));return;
-                    }else if(layoutChange){
-                        pagePlan=browser.pages.layoutPlan(c.getString("target"));
-                        boolean reviewTab=modelTask.page==null&&!continuingPage()&&
-                            (host.selectedLocalTab||!browser.pages.currentRequest(instruction));
-                        if(!pagePlan.review().isEmpty()&&(grant.manual()||reviewTab)){
-                            confirm(c,a.getString(R.string.browser_task,pagePlan.review(),host.selected.provider()+" · "+host.selected.id(),
-                                a.getString(grant.manual()?R.string.ui_manual:R.string.ui_approval_auto_short)));return;
-                        }
-                    }else if(op.equals("browser_open")||op.equals("browser_navigate")||resumeReload){
-                        boolean stay=!host.detachedWeb&&browser.pages.currentRequest(instruction)&&
-                            !instruction.matches("(?is).*(?:新建标签|另开|新开|新标签|new tab).*")&&
-                            instruction.matches("(?is).*(?:点击|点到|点开|按下|基于|滚动|滑动|滑到|下拉|上滑|下滑|刷新|click|scroll|reload).*");
-                        boolean existing=resumeReload||stay||op.equals("browser_open")&&("current".equals(c.optString("target"))||
-                            !c.has("url")&&modelTask.page==null&&browser.pages.currentRequest(instruction));
-                        viewOnly=existing&&modelTask.page!=null;
-                        String link=existing?"":c.optString("url",host.suggestedPage).strip();
-                        if(!existing&&link.isEmpty()&&(!op.equals("browser_open")||c.has("url")||
-                            host.pageHint&&prompt.matches("(?is).*(?:网站|网页|官网|主页|首页|网址|website|homepage).*")))
-                            throw new IOException("请自行选择符合用户要求的公开 HTTPS 地址并用 url 传入 browser_open");
-                        if(!viewOnly&&(existing||!link.isEmpty())){
-                            String requested=browser.pages.layout(instruction);
-                            String layout=c.optString("layout",requested);
-                            if(!existing&&op.equals("browser_open")&&modelTask.page==null&&
-                                continuingPage()&&browser.pages.sameAddress(link,layout)&&
-                                !prompt.matches("(?is).*(?:新建|另开|新开|新标签|new tab).*"))existing=true;
-                            pagePlan=existing?browser.pages.currentPlan():browser.pages.plan(link,op.equals("browser_open"),layout);
-                            // Automatic approval covers public navigation and the selected
-                            // tab when it was shared with this recipient or selected in chat.
-                            boolean needsSelection=existing&&!continuingPage()&&
-                                (host.selectedLocalTab||!browser.pages.currentRequest(instruction));
-                            if(!pagePlan.review().isEmpty()&&(grant.manual()||needsSelection)){
-                                String receiver=host.selected.provider()+" · "+host.selected.id();
-                                confirm(c,a.getString(R.string.browser_task,pagePlan.review(),receiver,
-                                    a.getString(grant.manual()?R.string.ui_manual:R.string.ui_approval_auto_short)));
-                                return;
-                            }
-                        }
-                    }
-                }
-                if(op.equals("device_text")&&modelTask!=null&&modelTask.page!=null&&!web.publicTerms(c.optString("text")))
-                    throw new IOException("仅限公开词，请先去除本地标识、路径和凭据。");
-                if(StudioActionSchema.device(op)&&(host==null||!host.vision||sent!=revision||!modelTask.surfaceValid()))
-                    throw new IOException(modelTask!=null&&modelTask.page!=null?"网页已变化，请重新查看":"本次任务未授权设备操作");
-                String warning=StudioActionSchema.device(op)?
-                    modelTask.surface().warningForTask(c):actions.confirmation(c);
-                boolean source=!StudioActionSchema.device(op)&&actions.git.needsReview(a,expected,op);
-                if((untrusted()||source)&&warning==null)warning=a.controls.webWarning(c);
-                // Revalidate after native tool discovery. A changed trust boundary or a compound
-                // operation cannot inherit a simple editor approval from the start of the turn.
-                if(modelTask!=null&&modelTask.driver instanceof CodexDriver&&Set.of("edit","write").contains(op)&&!grant.manual()&&
-                    (!automatic()||needsState||!expected.key().equals(modelTask.scope)||source||untrusted()||inheritedSource||
-                     actions.git.needsReview(a,expected,"write")||Project.document(path)||
-                     c.has("then")&&!requestedBuild("run",true)||c.optInt("capture",0)!=0)){
-                    confirm(c,"核对后写入工程文件 "+path+(c.has("then")?"，并编译试跑":"")+
-                        (c.optInt("capture",0)!=0?"，返回画面":"")+(warning==null?"":"\n"+warning));
-                    return;
-                }
-                boolean removing=host!=null&&Set.of("delete_saved","library_remove","rename_project").contains(op);
-                boolean destructive=op.equals("tag")&&c.optString("target").equals("delete")||
-                    toolbar(c,"clear","close")||
-                    op.equals("browser_tabs")&&(c.optString("target").equals("close_all")||
-                        c.optString("target").equals("close")&&browser.pages.localTab(c.optInt("tab")));
-                // No second review for reversible local presentation, ordering,
-                // staging or observing the same already-granted browser surface.
-                if(host!=null&&grant.manual()&&sent==revision&&a.foreground()&&a.unchanged(expected)&&(
-                    Set.of("order","git_add","git_unstage").contains(op)||
-                    op.equals("conversation")&&request.speech(c.optString("target"))||
-                    toolbar(c,"fullscreen","small","strip","hide","show","move","mute")||
-                    op.equals("device_view")&&modelTask.page!=null&&browser.granted(modelTask.page)&&
-                        !browser.pages.paused()&&host.sawPage
-                ))warning=null;
-                if(warning!=null&&!automaticWorkspace(c)&&(destructive||(requireReview()||source||removing||inheritedSource&&Set.of("build","run","play").contains(op))&&!coveredByPageGrant(op))){
-                    confirm(c,source?"刚读取了不可信的历史、差异、应用画面或外部源码。请核对后决定。\n"+warning:warning);
-                    return;
                 }
                 if(op.equals("ui_list")&&a.controls.focusedWindow()==null){
                     var ticket=reply;
-                    a.controls.afterWindowChange(()->advance(()->{if(reply==ticket)execute(c);}));
+                    int epoch=assistant.grantEpoch();
+                    var target=expected;
+                    a.controls.afterWindowChange(()->advance(()->{
+                        if(reply!=ticket)return;
+                        if(epoch!=assistant.grantEpoch()||!a.unchanged(target))failed(op,CHECK_PROJECT);
+                        else execute(c);
+                    }));
                 }else execute(c);
             }catch(Exception e){failed(op,Objects.toString(e.getMessage(),"操作失败"));}
+        }
+        private Review reviewAction(JSONObject c)throws Exception{
+            String op=c.optString("action");
+            pagePlan=null;viewOnly=false;
+            if(visit!=null){
+                String name=visit.point().saved().name;
+                if(op.equals("restore")||Set.of("rename_project","delete_saved").contains(op)&&name.equals(c.optString("name")))
+                    throw new IOException("请先用 open 返回暂存工程，核对草稿后再操作。");
+                if(a.atRisk()&&Set.of("open","new","sample").contains(op))
+                    throw new IOException("已有暂存工程，请先保存当前草稿再切换。");
+            }
+            if(modelTask==null&&StudioActions.internalOnly(c))
+                throw new IOException(op.equals("run")?"外部 run 仅支持 rebuild，在 status 确认视口可见后用 tap 试玩":"该操作或参数仅限内置 Agent");
+            if(ActionPolicy.of(c)==ActionPolicy.OUTPUT){
+                String id=c.optString("runId");
+                var files=runner.outputs(ownRun,id);
+                if(approvedOutputs!=files||outputEpoch!=assistant.grantEpoch()){
+                    var vendor=ApiVendor.selected;
+                    String recipient=host==null?a.getString(R.string.ai_paired_recipient):LocalProfile.active()?LocalModel.ID:vendor==null?"ChatGPT":vendor.title;
+                    return new Review(a.getString(R.string.ai_run_output_scope,id,recipient),files);
+                }
+            }
+            if(host!=null&&Set.of("save","overwrite","terminal_save").contains(op)&&!request.save())
+                throw new IOException("本轮保留草稿。编译和运行直接使用当前内容，无需保存。只有用户明确要求保存时才写入存档。");
+            if(StudioActionSchema.browsing(op)&&host==null)throw new IOException("仅限内置 Agent");
+            if(host!=null&&host.webReturned)throw new IOException("网页已由用户操作，请先重新查看");
+            if(StudioActionSchema.browsing(op)){
+                if(!host.vision||sent!=revision||browser.pages.paused()||
+                    modelTask.device!=null)
+                    throw new IOException("当前任务无法操作公开网页");
+                String instruction=request.text();
+                boolean history=toolbar(c,"back","forward");
+                boolean resumeReload=(history||op.equals("browser_reload"))&&modelTask.page==null;
+                boolean layoutChange=toolbar(c,"desktop","mobile");
+                if(toolbar(c,"unmute")&&!request.unmute())
+                    throw new IOException("仅收到用户的声音指令后才能打开网页声音");
+                boolean saved=op.equals("browser_bookmarks");
+                boolean explicitMarks=saved&&automaticWorkspace(c)&&(!c.optString("target").equals("add")||
+                    browser.granted(modelTask.page)&&modelTask.page.hasSharedFrame()||
+                    modelTask.page==null&&!host.selectedLocalTab&&!host.detachedWeb&&browser.pages.currentRequest(instruction));
+                if(saved&&c.optString("target").equals("open")){
+                    pagePlan=browser.pages.bookmarkPlan(c.getInt("bookmark"));
+                    if(!explicitMarks){
+                        return new Review(a.getString(R.string.browser_task,pagePlan.review(),host.selected.provider()+" · "+host.selected.id(),
+                            a.getString(grant.manual()?R.string.ui_manual:R.string.ui_approval_auto_short)),null);
+                    }
+                }else if(saved&&!explicitMarks){
+                    return new Review(actions.confirmation(c),null);
+                }else if(layoutChange){
+                    pagePlan=browser.pages.layoutPlan(c.getString("target"));
+                    boolean reviewTab=modelTask.page==null&&!continuingPage()&&
+                        (host.selectedLocalTab||!browser.pages.currentRequest(instruction));
+                    if(!pagePlan.review().isEmpty()&&(grant.manual()||reviewTab)){
+                        return new Review(a.getString(R.string.browser_task,pagePlan.review(),host.selected.provider()+" · "+host.selected.id(),
+                            a.getString(grant.manual()?R.string.ui_manual:R.string.ui_approval_auto_short)),null);
+                    }
+                }else if(op.equals("browser_open")||op.equals("browser_navigate")||resumeReload){
+                    boolean stay=!host.detachedWeb&&browser.pages.currentRequest(instruction)&&
+                        !instruction.matches("(?is).*(?:新建标签|另开|新开|新标签|new tab).*")&&
+                        instruction.matches("(?is).*(?:点击|点到|点开|按下|基于|滚动|滑动|滑到|下拉|上滑|下滑|刷新|click|scroll|reload).*");
+                    boolean existing=resumeReload||stay||op.equals("browser_open")&&("current".equals(c.optString("target"))||
+                        !c.has("url")&&modelTask.page==null&&browser.pages.currentRequest(instruction));
+                    viewOnly=existing&&modelTask.page!=null;
+                    String link=existing?"":c.optString("url",host.suggestedPage).strip();
+                    if(!existing&&link.isEmpty()&&(!op.equals("browser_open")||c.has("url")||
+                        host.pageHint&&prompt.matches("(?is).*(?:网站|网页|官网|主页|首页|网址|website|homepage).*")))
+                        throw new IOException("请自行选择符合用户要求的公开 HTTPS 地址并用 url 传入 browser_open");
+                    if(!viewOnly&&(existing||!link.isEmpty())){
+                        String requested=browser.pages.layout(instruction);
+                        String layout=c.optString("layout",requested);
+                        if(!existing&&op.equals("browser_open")&&modelTask.page==null&&
+                            continuingPage()&&browser.pages.sameAddress(link,layout)&&
+                            !prompt.matches("(?is).*(?:新建|另开|新开|新标签|new tab).*"))existing=true;
+                        pagePlan=existing?browser.pages.currentPlan():browser.pages.plan(link,op.equals("browser_open"),layout);
+                        // Automatic approval covers public navigation and the selected
+                        // tab when it was shared with this recipient or selected in chat.
+                        boolean needsSelection=existing&&!continuingPage()&&
+                            (host.selectedLocalTab||!browser.pages.currentRequest(instruction));
+                        if(!pagePlan.review().isEmpty()&&(grant.manual()||needsSelection)){
+                            String receiver=host.selected.provider()+" · "+host.selected.id();
+                            return new Review(a.getString(R.string.browser_task,pagePlan.review(),receiver,
+                                a.getString(grant.manual()?R.string.ui_manual:R.string.ui_approval_auto_short)),null);
+                        }
+                    }
+                }
+            }
+            if(op.equals("device_text")&&modelTask!=null&&modelTask.page!=null&&!web.publicTerms(c.optString("text")))
+                throw new IOException("仅限公开词，请先去除本地标识、路径和凭据。");
+            if(StudioActionSchema.device(op)&&(host==null||!host.vision||sent!=revision||!modelTask.surfaceValid()))
+                throw new IOException(modelTask!=null&&modelTask.page!=null?"网页已变化，请重新查看":"本次任务未授权设备操作");
+            var policy=ActionPolicy.of(c);
+            String warning=policy==ActionPolicy.SURFACE?
+                modelTask.surface().warningForTask(c):actions.confirmation(c);
+            boolean source=policy!=ActionPolicy.SURFACE&&(actions.git.needsReview(a,expected,op)||
+                policy==ActionPolicy.WRITE&&actions.git.needsReview(a,expected,"write"));
+            if((untrusted()||source)&&warning==null)warning=a.controls.webWarning(c);
+            boolean current=sent==revision&&a.unchanged(expected)&&
+                (a.foreground()||modelTask!=null&&modelTask.canTransfer())&&
+                (host==null||op.equals("state")||!needsState&&expected.key().equals(modelTask.scope));
+            var scope=new ActionPolicy.Scope(host!=null,grant.manual(),current,untrusted(),source,inheritedSource);
+            var page=new ActionPolicy.Page(pagePlan!=null||viewOnly||host!=null&&!host.suggestedPage.isEmpty(),
+                coveredByPageGrant(op),host!=null&&modelTask.page!=null&&browser.granted(modelTask.page)&&
+                    !browser.pages.paused()&&host.sawPage,
+                op.equals("browser_tabs")&&"close".equals(c.opt("target"))&&browser.pages.localTab(c.optInt("tab")));
+            warning=policy.review(c,scope,page,automaticWorkspace(c),request,warning);
+            return new Review(warning,null);
         }
         // ToolMenu maps browser gestures to device_* before dispatch. Mixed tasks also mark
         // every page untrusted. Keep that taint for project actions and other disclosures.
@@ -1579,8 +1617,6 @@ final class StudioOperator {
             if(review!=null)advance(review);
             else finish("操作授权已过期，请回到前台检查后重新授权。",false,false);
         }
-        void confirm(JSONObject command,String warning){confirm(command,warning,null);}
-        void confirm(JSONObject command,String warning,RunFiles outputs){confirm(command,warning,outputs,null);}
         void confirm(JSONObject command,String warning,RunFiles outputs,Runnable continuation){
             if(modelTask!=null&&!modelTask.posting)modelTask.releaseTransfer();
             if(!a.foreground()){
@@ -1604,7 +1640,7 @@ final class StudioOperator {
                         fps!=a.ratePreference()||!tab.equals(a.activePath())){
                     failed(op,"工程或请求已变化，未执行旧操作。");return;
                 }
-                confirm(command,warning,null);
+                confirm(command,warning,null,continuation);
             }:null;
             progress("等待你确认");
             // Only fixed descriptions of ordinary operations. URL, UI text, external
@@ -1629,11 +1665,9 @@ final class StudioOperator {
                             finish("操作已失效，未执行。请重新检查工程。",false);return;
                         }
                         if(modelTask!=null)modelTask.updateTransfer();
-                        actions.git.reviewed(a,base,command.optString("action"));
-                        if(outputs!=null){approvedOutputs=outputs;outputEpoch=epoch;}
                         progress(modelTask!=null&&modelTask.driver instanceof CodexDriver?
                             "已确认，等待 Codex 回执":"已确认，正在执行");
-                        if(continuation!=null)continuation.run();else execute(command);
+                        continuation.run();
                     };
                     if(command.optString("action").startsWith("ui_")){
                         d.dismiss(); // The underlying dialog must regain focus before a click.
@@ -1650,6 +1684,11 @@ final class StudioOperator {
             if(a.gitVisible()){finish("已交还 Git 面板，未执行后续操作。",false,false);return;}
             if(ui.commandsVisible()&&!ui.taskTerminal()){finish("用户正在使用工程命令行，未执行后续操作。",false,false);return;}
             String op=c.optString("action"),path=c.optString("path");
+            if(!valid()||grant.manual()!=(a.approvalMode()==Approval.MANUAL)||
+                host!=null&&host.copy!=null&&!host.copy.accepts(op)){
+                if(current==this)failed(op,"任务或目标已变化，未执行。");
+                return;
+            }
             if(sent!=revision&&host!=null){failed(op,"指令已过时，请按用户补充重新核对");return;}
             if(host!=null&&!host.draftCurrent()){failed(op,"工程已变化，请核对后重新发送");return;}
             if(ui.taskTerminal()&&(op.equals("library_import")||op.startsWith("git_")||op.equals("terminal_save")||
@@ -2079,11 +2118,8 @@ final class StudioOperator {
             if(c.has("then")){
                 progressed=true;
                 lastCommand=obj("action","run");
-                // Match the Codex edit review: omitting capture does not request an image.
-                boolean codexEdit=op.equals("edit")&&modelTask!=null&&modelTask.driver instanceof CodexDriver;
-                var run=obj("action","run","capture",c.optInt("capture",codexEdit?0:1));
-                if(!requestedBuild("run")&&(requireReview()||actions.git.needsReview(a,next,"run")))confirm(run,actions.confirmation(run));
-                else startRun(run);
+                // The compound operation was reviewed as a whole, including capture.
+                startRun(obj("action","run","capture",c.optInt("capture",0)));
                 return;
             }
             if(!op.equals("state")&&(modelTask==null||Set.of("view","fps","overwrite","tree","select","pause","resume","stop","clear","undo","redo").contains(op)))

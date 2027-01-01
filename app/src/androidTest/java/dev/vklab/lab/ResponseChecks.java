@@ -82,7 +82,7 @@ final class ResponseChecks {
         Turn turn=new Turn();
         check("codex-text".equals(select(turn,catalog)),"text selection");
         turn.image=true;
-        check("vision".equals(select(turn,catalog)),"prefer declared image support");
+        reject("attachment switched model",()->select(turn,catalog));
         JSONObject vision=catalog.getJSONArray("models").getJSONObject(2);
         vision.put("supported_reasoning_levels",new JSONArray("[{\"effort\":\"low\"},{\"effort\":\"high\"}]"));
         turn.selection=new Selection("vision","high");

@@ -124,7 +124,11 @@ final class PlanBackgroundChecks {
                 test.awaitUi(()->toggle.isShown()&&toggle.hasWindowFocus(),"protected settings");
                 test.runOnMainSync(()->{
                     var body=(android.widget.LinearLayout)toggle.getParent();
-                    check(body.getChildCount()==4&&toggle.getFilterTouchesWhenObscured()&&toggle.isChecked()!=allow
+                    var approval=body.findViewWithTag(R.string.ui_approval_mode);
+                    var awake=body.findViewWithTag(R.string.settings_keep_awake);
+                    check(body.getChildCount()==5&&approval!=null&&approval.getFilterTouchesWhenObscured()&&
+                        awake instanceof android.widget.CheckBox&&awake.getFilterTouchesWhenObscured()&&
+                        toggle.getFilterTouchesWhenObscured()&&toggle.isChecked()!=allow
                         &&a.getString(R.string.plan_background_notice).contentEquals(((android.widget.TextView)body.getChildAt(1)).getText()),
                         "one switch plus disclosure");
                     check(toggle.performClick()&&toggle.isChecked()==allow&&StudioActivity.backgroundTasks(a)==allow&&

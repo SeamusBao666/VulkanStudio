@@ -81,6 +81,10 @@ final class CommonSettingsChecks {
         check(dialog!=null&&entry.getFilterTouchesWhenObscured(),"protected human entry");
         var decor=dialog.getWindow().getDecorView();
         test.awaitUi(()->decor.hasWindowFocus()&&decor.isShown(),"settings focus");
+        var policy=(TextView)decor.findViewWithTag(R.string.ui_approval_mode);
+        check(policy!=null&&policy.getFilterTouchesWhenObscured()&&policy.getText().toString().contains(
+            a.getString(a.approvalMode()==Approval.MANUAL?R.string.ui_manual:R.string.ui_approval_auto_short)),
+            "shared policy mode");
         return dialog;
     }
     static void languages(StudioAiChecks test,StudioActivity a)throws Exception{
