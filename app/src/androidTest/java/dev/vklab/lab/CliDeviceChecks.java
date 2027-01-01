@@ -111,7 +111,7 @@ final class CliDeviceChecks {
         test=t;a=editor;status=result;mode=which;
         trial=mode.startsWith("trial-");
         flash=Set.of("flash","liveflash").contains(mode);
-        if(flash)check(BuildConfig.CLI_FLASH_PROOF&&RuntimePeer.supportsFlash(a),"dedicated Flash proof only");
+        if(flash)check(BuildConfig.CLI_CODE_MODE_PROOF&&RuntimePeer.supportsFlash(a),"Flash requires QA and the v12 catalog");
         vendor=flash||Set.of("deepseek","deepseek-delay","live","write","trial-deepseek","partial").contains(mode)?ApiVendor.DEEPSEEK:ApiVendor.OPENAI;
         menus=new CodexUiChecks(t,editor,vendor,flash);panel=menus.panel;
         model=trial?(vendor==ApiVendor.DEEPSEEK?"deepseek-qa-preview":"gpt-qa-codex"):menus.model;

@@ -17,6 +17,7 @@ def localPersonal = local4b && phone && localCodex
 // Independent runtime candidate. Keep the baseline build reproducible until device and account acceptance.
 def cliProduct = project.hasProperty('cliProduct')
 def cliProof = project.hasProperty('cliProof')
+// Keeps the optional QA build in its own output tree. Capabilities come from the signed runtime.
 def flashProof = project.hasProperty('cliFlashProof')
 if (flashProof && !cliProof) throw new GradleException('Flash verification requires disposable QA')
 def cliUpdateFixture = project.hasProperty('cliUpdateFixture')
@@ -183,14 +184,13 @@ android {
             versionCode 73
             versionName previewPlay ? '0.19.1-play-preview' : '0.19.1'
         }
-        if (cliProduct) versionCode 75
+        if (cliProduct) versionCode 76
         if (cliProof) {
             applicationIdSuffix '.cliproof'
             manifestPlaceholders.studioLabel = 'VicoFun CLI QA'
         }
         manifestPlaceholders.codexEnabled = (withCodex && !cliProduct).toString()
         buildConfigField 'boolean', 'CLI_CODE_MODE_PROOF', cliProof.toString()
-        buildConfigField 'boolean', 'CLI_FLASH_PROOF', (flashProof && project.property('cliFlashProof') != 'false').toString()
         buildConfigField 'boolean', 'CLI_RUNTIME', cliProduct.toString()
         buildConfigField 'boolean', 'CODEX_ISOLATED', (withCodex && !cliProduct).toString()
         buildConfigField 'boolean', 'CHATGPT_PLAN', localCodex.toString()

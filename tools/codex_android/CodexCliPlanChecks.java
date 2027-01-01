@@ -12,7 +12,6 @@ final class BuildConfig {
     static final String VERSION_NAME="0.0.0-fixture";
     static final boolean CLI_RUNTIME=Boolean.getBoolean("probe.cli");
     static final boolean CLI_CODE_MODE_PROOF=CLI_RUNTIME;
-    static final boolean CLI_FLASH_PROOF=CLI_RUNTIME&&Boolean.getBoolean("probe.flash");
 }
 
 /** No Android device, network, CLI executable, account, shell or tool implementations. */
@@ -250,11 +249,6 @@ public final class CodexCliPlanChecks {
         vendor.configure(KEY);
         try(var provider=new ApiProvider(vendor,stats,queue)){
             sink.clear();
-            if(!BuildConfig.CLI_FLASH_PROOF){
-                reject(()->provider.streamCodex(FLASH,flashRequest(),sink::add,YES));
-                check(stats.posts==0&&sink.isEmpty());
-                return;
-            }
             String endpoint="https://api.deepseek.com/responses";
             var first=queue.reply(endpoint,KEY,data);
             provider.streamCodex(FLASH,flashRequest(),sink::add,YES);
@@ -509,7 +503,7 @@ public final class CodexCliPlanChecks {
         var oa=ApiVendor.OPENAI;
         String trial="deepseek-test-preview";
         check("deepseek-v4-pro".equals(ds.codexDefaultId(false)));
-        check(ds.codexSupported("deepseek-flash","high")==BuildConfig.CLI_FLASH_PROOF);
+        check(ds.codexSupported("deepseek-flash","high")&&ds.codexDefaultId(true).equals("deepseek-flash"));
         check(!ds.codexAllowed("deepseek-FLASH","",true));
         check(ds.codexAllowed(trial,"",true)&&!ds.codexSupported(trial,"")&&!ds.codexAllowed(trial,"max",true));
         check("".equals(ds.codexEffort(trial,""))&&!ds.codexAllowed("gpt-qa","",true));
@@ -557,7 +551,7 @@ public final class CodexCliPlanChecks {
         aliases();
         duplicateAndKind();
         receipts();
-        System.out.println("PASS offline Flash exec, private replay, receipt binding, provider gate="+BuildConfig.CLI_FLASH_PROOF+", SIWC catalog defaults");
+        System.out.println("PASS offline Flash exec, private replay, receipt binding, provider admission, SIWC catalog defaults");
         System.out.println("PASS Codex CLI / SIWC Astra Lite: null MIME, native exec, nested MCP identities and replay, blocked unconfirmed handoff, native wait, compaction, deferred MCP, default aliases, scopes, kinds, duplicates, receipts, account");
     }
 }

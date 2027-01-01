@@ -15,7 +15,7 @@ final class ApiProvider implements AgentProvider {
     private final long generation;
     private final Observer events;
     private final Open open;
-    private final CodexResponses codex=new CodexResponses(BuildConfig.CLI_RUNTIME,BuildConfig.CLI_FLASH_PROOF);
+    private final CodexResponses codex=new CodexResponses(BuildConfig.CLI_RUNTIME,BuildConfig.CLI_RUNTIME);
     private volatile boolean closed;
     private volatile HttpsURLConnection active;
     private volatile String name="";

@@ -100,7 +100,6 @@ enum ApiVendor {
         if(this!=OPENAI&&this!=DEEPSEEK)return false;
         if(id.isEmpty())id=codexDefaultId();
         for(String known:ids)if(known.equalsIgnoreCase(id)&&!known.equals(id))return false;
-        if(BuildConfig.CLI_RUNTIME&&this==DEEPSEEK&&"deepseek-flash".equals(id)&&!BuildConfig.CLI_FLASH_PROOF)return false;
         var live=catalog;
         if(live!=null&&live.rejectsResponses(id))return false;
         if(!ApiCatalog.codexText(this,id,live!=null&&live.advertised(id)!=null))return false;

@@ -25,7 +25,8 @@ final class CodexDeepSeekUiChecks {
         ui.ui.click("modePicker");ui.option("Agent · ADK");
         var input=(EditText)field(panel,"input");
         test.runOnMainSync(()->input.setText("QA unsent model draft"));
-        boolean flash=RuntimePeer.supportsFlash(a)&&VENDOR.codexSupported(FLASH,"high");
+        boolean flash=a.getPackageManager().getPackageInfo(a.getPackageName()+".runtime",0).getLongVersionCode()>=12;
+        check(RuntimePeer.supportsFlash(a)==flash&&VENDOR.codexSupported(FLASH,"high"),"Flash runtime or provider gate");
         String expected=flash?FLASH:PRO;
         var picker=(TextView)field(panel,"modelPicker");
         ui.ui.click("modelPicker");ui.choose(FLASH);ui.choose("(high)");
@@ -49,7 +50,7 @@ final class CodexDeepSeekUiChecks {
         check(flashLabel.startsWith(FLASH)&&rows.getAdapter().isEnabled(1)==flash,"Flash state");
         if(!flash){
             int why=CodexDriver.unavailable(a,Engine.CODEX,VENDOR,new Selection(FLASH,""));
-            check(why!=0&&(RuntimePeer.supportsFlash(a)||why==R.string.engine_codex_flash_catalog)
+            check(why==R.string.engine_codex_flash_catalog
                 &&flashLabel.contains(a.getString(R.string.model_agent_unsupported))
                 &&flashLabel.contains(a.getString(why)),"Flash rejection reason");
         }

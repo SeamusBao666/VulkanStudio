@@ -2,7 +2,6 @@
     <string name="model_default_change">The default model will change from %1$s to %2$s. This may cost more. Switch and use this model?</string>
     <string name="model_incompatible">Codex cannot use %1$s with the current settings. Switch to %2$s? This may cost more.</string>
     <string name="engine_codex_flash_catalog">DeepSeek Flash needs the model catalog in VicoFun Runtime v12 or later.</string>
-    <string name="engine_codex_unverified_flash">This build has not yet verified DeepSeek Flash with Codex tools. Choose another model or use ADK.</string>
     <string name="model_trial">Unverified</string>
     <string name="model_trial_notice">Codex will try an unverified model on your next request. If it fails, you can choose another model.</string>
     <string name="model_agent_unsupported">Unavailable for this agent</string>

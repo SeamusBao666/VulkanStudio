@@ -130,7 +130,6 @@ final class CodexDriver implements AgentDriver, ServiceConnection {
             vendor==ApiVendor.DEEPSEEK&&"deepseek-flash".equals(choice.slug())){
             if(!RuntimePeer.available(app))return R.string.runtime_missing;
             if(!RuntimePeer.supportsFlash(app))return R.string.engine_codex_flash_catalog;
-            if(!BuildConfig.CLI_FLASH_PROOF)return R.string.engine_codex_unverified_flash;
         }
         return why;
     }
