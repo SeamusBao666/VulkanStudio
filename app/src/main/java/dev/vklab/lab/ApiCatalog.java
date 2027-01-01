@@ -17,11 +17,16 @@ final class ApiCatalog {
     private final Map<String,Entry> entries;
     private final Set<String> incompatible;
     private final ApiVendor vendor;
-    private ApiCatalog(ApiVendor vendor,Map<String,Entry> source,Set<String> incompatible){
+    // Explicit protocol exclusions apply only to Codex. They must not hide working ADK models.
+    private final Set<String> noResponses;
+    private ApiCatalog(ApiVendor vendor,Map<String,Entry> source,Set<String> incompatible,Set<String> noResponses){
         this.vendor=vendor;
+        this.noResponses=Set.copyOf(noResponses);
         entries=Collections.unmodifiableMap(new LinkedHashMap<>(source));
         this.incompatible=Set.copyOf(incompatible);
     }
+    boolean rejectsResponses(String id){return noResponses.contains(id)||excludes(id);}
+    Collection<Entry> advertised(){return entries.values();}
     boolean excludes(String id){return incompatible.contains(id);}
     static boolean validId(ApiVendor vendor,String id){
         if(id==null||id.contains("..")||!id.matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,191}"))return false;
@@ -38,6 +43,7 @@ final class ApiCatalog {
     static ApiCatalog fetch(ApiVendor vendor,Page page)throws Exception{
         var all=new LinkedHashMap<String,Entry>();
         var incompatible=new HashSet<String>();
+        var noResponses=new HashSet<String>();
         var cursors=new HashSet<String>();
         String cursor="";
         for(int n=0;n<12;n++){
@@ -65,6 +71,26 @@ final class ApiCatalog {
                 }
                 // Never treat a returned identifier as a URL, query, path or instruction.
                 if(!validId(vendor,id))continue;
+                if(vendor==ApiVendor.OPENAI||vendor==ApiVendor.DEEPSEEK){
+                    var caps=row.optJSONObject("capabilities");
+                    // Per-protocol flags never cross over from Anthropic Messages or Chat Completions.
+                    var apis=row.optJSONObject("api_capabilities");
+                    var responses=apis==null?null:apis.optJSONObject("responses");
+                    if(Boolean.FALSE.equals(supported(apis,"responses",null))||
+                        Boolean.FALSE.equals(supported(responses,"tool_use",null))||
+                        Boolean.FALSE.equals(supported(responses,"function_calling",null))||
+                        Boolean.FALSE.equals(supported(caps,"responses",null))||
+                        Boolean.FALSE.equals(supported(row,"supports_responses",null))||
+                        Boolean.FALSE.equals(supported(row,"supports_function_calling",null))||
+                        Boolean.FALSE.equals(supported(row,"supports_tools",null))||
+                        Boolean.FALSE.equals(supported(caps,"function_calling",null))||
+                        Boolean.FALSE.equals(supported(caps,"tool_use",null))||
+                        (("code_mode_only".equals(row.opt("tool_mode"))||responses!=null&&
+                          "code_mode_only".equals(responses.opt("tool_mode")))&&!"deepseek-flash".equals(id))||
+                        ("deepseek-flash".equals(id)&&(Boolean.FALSE.equals(supported(caps,"code_mode",null))||
+                          Boolean.FALSE.equals(supported(responses,"code_mode",null)))))
+                        noResponses.add(id);
+                }
                 var entry=entry(vendor,id,row);
                 if(entry==null)incompatible.add(id);
                 else all.putIfAbsent(id,entry);
@@ -76,19 +102,33 @@ final class ApiCatalog {
             }else cursor="";
             if(cursor.isEmpty()){
                 incompatible.forEach(all::remove);
-                return new ApiCatalog(vendor,all,incompatible);
+                return new ApiCatalog(vendor,all,incompatible,noResponses);
             }
             if(cursor.length()>4096||!cursors.add(cursor))throw new IOException();
         }
         throw new IOException();
+    }
+    // A custom ID is a payload field on the selected first-party endpoint, never a URL or an instruction.
+    static boolean codexText(ApiVendor vendor,String id,boolean advertised){
+        if(!validId(vendor,id))return false;
+        String s=id.toLowerCase(Locale.ROOT);
+        if(s.startsWith("sk-")||s.startsWith("aiza")||s.startsWith("claude-")||s.startsWith("gemini-")||
+            s.startsWith("glm-")||s.startsWith("deepseek-")&&vendor!=ApiVendor.DEEPSEEK||
+            vendor==ApiVendor.DEEPSEEK&&!s.startsWith("deepseek-")&&!advertised)return false;
+        if(vendor==ApiVendor.OPENAI&&!advertised&&!s.startsWith("codex")&&!s.startsWith("gpt-")
+            &&!s.startsWith("chatgpt-")&&!s.startsWith("ft:")&&!s.matches("o[0-9].*"))return false;
+        return textFamily(s);
     }
     private static boolean chat(ApiVendor vendor,String id){
         String s=id.toLowerCase(Locale.ROOT);
         if(vendor==ApiVendor.CLAUDE)return s.startsWith("claude-");
         if(vendor==ApiVendor.OPENAI&&!(s.startsWith("gpt-")||s.startsWith("chatgpt-")||
                 s.startsWith("ft:")||s.matches("o[0-9].*")))return false;
+        return !s.contains("codex")&&textFamily(s);
+    }
+    private static boolean textFamily(String s){
         for(String skip:List.of("embedding","moderation","realtime","audio","speech","transcribe","-tts",
-                "image","imagen","vision-preview","video","robotics","computer-use","codex","deep-research"))
+                "image","imagen","vision-preview","video","robotics","computer-use","deep-research"))
             if(s.contains(skip))return false;
         return true;
     }

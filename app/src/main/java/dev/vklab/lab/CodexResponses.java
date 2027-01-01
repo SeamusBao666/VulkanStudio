@@ -102,7 +102,7 @@ final class CodexResponses {
         return !summaryOnly&&kind.equals(nativeKinds.get(key));
     }
     private boolean nativeExec(JSONObject item){
-        return codeMode&&plan()&&"exec".equals(item.opt("name"))&&item.opt("input") instanceof String s&&!s.isBlank();
+        return codeMode&&(plan()||flash())&&"exec".equals(item.opt("name"))&&item.opt("input") instanceof String s&&!s.isBlank();
     }
     private boolean supportedCustom(JSONObject item)throws IOException{
         if(!namespace(item).isEmpty()||!(item.opt("input") instanceof String))return false;
@@ -167,6 +167,7 @@ final class CodexResponses {
         throw new IOException();
     }
     private boolean deep(){return pinned.provider().equals("DEEPSEEK");}
+    private boolean flash(){return deep()&&"deepseek-flash".equals(pinned.id());}
     private boolean plan(){return pinned.provider().equals("CHATGPT");}
     // The CLI can omit display fields (id/status) in its continuation. Bind everything
     // that identifies the operation, including the tool surface and the exact native input.
@@ -353,6 +354,8 @@ final class CodexResponses {
                     var prior=calls.putIfAbsent(key,identity);
                     require(prior==null||prior.equals(identity));
                     require(ids.add(key)&&pending.putIfAbsent(key,custom?"custom_tool_call_output":"tool_search_output")==null);
+                    if(custom&&flash()&&thinking.containsKey(key))
+                        rebuilt.put(new JSONObject().put("type","reasoning").put("content",thinking.get(key)));
                 }
                 case "custom_tool_call_output","tool_search_output" -> {
                     issue=Issue.RECEIPT;
@@ -680,7 +683,7 @@ final class CodexResponses {
                     String key=string(item,"call_id");
                     if("custom_tool_call".equals(item.opt("type"))){
                         require(nativeDeclared(item,"custom")&&item.opt("input") instanceof String raw&&!raw.isBlank()&&!calls.containsKey(key));
-                        if(plan()&&namespace(item).isEmpty()&&"exec".equals(item.opt("name"))){
+                        if((plan()||flash())&&namespace(item).isEmpty()&&"exec".equals(item.opt("name"))){
                             if(!nativeExec(item))throw Issue.CODE_MODE.failure();
                             string(item,"id");
                         }
@@ -691,6 +694,9 @@ final class CodexResponses {
                         confirmedSearches.add(key);
                     }
                     require(calls.putIfAbsent(key,invocation(item))==null);
+                    // DeepSeek needs its own reasoning immediately before the matching exec on a follow-up.
+                    // Never forward this field to the CLI or editor.
+                    if(previous!=null&&flash()&&nativeExec(item)){thinking.put(key,previous);previous=null;}
                     reply=true;
                 }
                 case "message" -> {

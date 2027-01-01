@@ -330,19 +330,21 @@ final class StudioOperator {
         var codex=assistant.codex;
         var engine=codex.engine();
         if(engine==null){a.hint(a.getString(R.string.ai_agent_unavailable));return;}
-        int unsupported=CodexDriver.unavailable(a,engine,vendor,choice);
+        // Resolve once at admission. A tool or an account refresh cannot change the model mid-task.
+        var pinnedChoice=CodexDriver.resolveDefault(a,engine,vendor,choice);
+        int unsupported=CodexDriver.unavailable(a,engine,vendor,pinnedChoice);
         if(unsupported!=0){a.hint(a.getString(unsupported));return;}
         var scope=codex.sendScope();
         if(scope==null){a.hint(a.getString(R.string.ui_project_or_access_changed_verify_again));return;}
         var approval=a.approvalMode();
-        String recipient=LocalProfile.active()?LocalModel.ID:(vendor==null?"ChatGPT":vendor.title)+" · "+(choice.slug().isEmpty()?a.getString(R.string.device_task_auto):choice.slug());
+        String recipient=LocalProfile.active()?LocalModel.ID:(vendor==null?"ChatGPT":vendor.title)+" · "+(pinnedChoice.slug().isEmpty()?a.getString(R.string.device_task_auto):pinnedChoice.slug());
         routeTask(prompt,recipient,device->{
             if(a.controls.clicking()||!a.foreground()||epoch!=assistant.grantEpoch()||!a.unchanged(base)||
                     approval!=a.approvalMode()||vendor!=ApiVendor.selected||engine!=codex.engine()||!scope.equals(codex.sendScope())){
                 a.hint(a.getString(R.string.ui_project_or_access_changed_verify_again));return;
             }
             ProviderTask modelTask;
-            try{modelTask=new ProviderTask(provider,choice,CodexDriver.open(a,engine));}
+            try{modelTask=new ProviderTask(provider,pinnedChoice,CodexDriver.open(a,engine));}
             catch(RuntimeException|LinkageError|ServiceConfigurationError unavailable){
                 a.hint(a.getString(R.string.ai_agent_unavailable));return;
             }
@@ -908,7 +910,13 @@ final class StudioOperator {
                 thread=new Thread(()->{
                     try{
                         agent.awaitProvider(false);
-                        var model=agent.provider.agentSpec(agent.selection,!images.isEmpty()||agent.device!=null||pageTask);
+                        boolean modelImages=!images.isEmpty()||agent.device!=null||pageTask;
+                        var model=agent.provider.agentSpec(agent.selection,modelImages);
+                        if(agent.provider instanceof ChatGptProvider plan&&agent.selection.slug().isEmpty())
+                            main.post(()->{
+                                if(current==Session.this&&agent.provider==plan&&plan.sessionActive())
+                                    assistant.codex.resolvedPlanModel(model.id(),modelImages);
+                            });
                         if(!agent.driver.engine().supports(model.provider())){
                             main.post(()->finish(a.getString(R.string.engine_unsupported_account),false));return;
                         }
@@ -2023,7 +2031,9 @@ final class StudioOperator {
             if(c.has("then")){
                 progressed=true;
                 lastCommand=obj("action","run");
-                var run=obj("action","run","capture",c.optInt("capture",1));
+                // Match the Codex edit review: omitting capture does not request an image.
+                boolean codexEdit=op.equals("edit")&&modelTask!=null&&modelTask.driver instanceof CodexDriver;
+                var run=obj("action","run","capture",c.optInt("capture",codexEdit?0:1));
                 if(!requestedBuild("run")&&(requireReview()||actions.git.needsReview(a,next,"run")))confirm(run,actions.confirmation(run));
                 else startRun(run);
                 return;

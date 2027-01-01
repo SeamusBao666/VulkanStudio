@@ -1,13 +1,14 @@
 param(
     [Parameter(Mandatory)][string]$Serial,
     [Parameter(Mandatory)][string]$Receipt,
-    [string]$ProtectedInput
+    [string]$ProtectedInput,
+    [switch]$Flash
 )
 # PowerShell 7 on the Windows account holding the one-time DPAPI file.
 # Pipe only an encrypted challenge response to the verified QA instrumentation.
 $ErrorActionPreference='Stop'
 $live=$PSBoundParameters.ContainsKey('ProtectedInput')
-$mode=if($live){'live'}else{'wire'}
+$mode=if($live -and $Flash){'liveflash'}elseif($live){'live'}else{'wire'}
 $state=Get-Content -LiteralPath $Receipt -Raw|ConvertFrom-Json
 $bridge=Join-Path $env:ANDROID_HOME 'platform-tools\adb.exe'
 function Invoke-QABridge {
@@ -75,7 +76,7 @@ try {
                 $client.Dispose()
                 if($port -match '^[1-9][0-9]{3,4}$'){$null=Invoke-QABridge forward --remove "tcp:$port"}
             }
-        }elseif($line -match '^INSTRUMENTATION_RESULT: (handoff|stage|worker|posts|tools|providerPosts|code|http|edited|echoLiteral|undone|redone|canUndo|console|signedOut|needsUser|rpcStatus|mcp|failure|verifiedRun|finalText|providerStatus)=([A-Za-z0-9_./-]{1,64})$'){
+        }elseif($line -match '^INSTRUMENTATION_RESULT: (handoff|stage|worker|posts|tools|providerPosts|code|http|edited|echoLiteral|undone|redone|canUndo|console|signedOut|needsUser|rpcStatus|mcp|failure|verifiedRun|finalText|providerStatus|codeMode|twoMcp)=([A-Za-z0-9_./-]{1,64})$'){
             $Matches[1]+'='+$Matches[2]
         }elseif($line -match '^INSTRUMENTATION_RESULT: location=.*?Cli(Cloud|Device)Checks\.java:(\d+)'){
             'line='+$Matches[1]+$Matches[2]

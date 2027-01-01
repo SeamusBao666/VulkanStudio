@@ -81,18 +81,50 @@ enum ApiVendor {
         catalog=next;
     }
     boolean cached(){return catalog!=null;}
-    String codexEffort(String effort){return effort.isEmpty()?(this==DEEPSEEK?"high":"none"):effort;}
-    boolean codexSupported(String id,String effort){
+    synchronized String codexEffort(String id,String effort){
+        if(!effort.isEmpty()||!ids.contains(id))return effort;
+        String preferred=preset(id).model().defaultEffort();
+        var advertised=catalog==null?null:catalog.advertised(id);
+        // Omit an optional default that this directory does not offer. Never rewrite a requested level.
+        return advertised!=null&&!advertised.model().efforts().contains(preferred)?"":preferred;
+    }
+    String codexDefaultId(boolean flashRuntime){
+        if(this==DEEPSEEK&&BuildConfig.CLI_RUNTIME&&
+            (!flashRuntime||!codexSupported("deepseek-flash","")))return "deepseek-v4-pro";
+        return defaultId(false);
+    }
+    String codexDefaultId(){return codexDefaultId(true);}
+    boolean codexSupported(String id,String effort){return codexAllowed(id,effort,false);}
+    boolean codexTrial(String id){return !ids.contains(id);}
+    synchronized boolean codexAllowed(String id,String effort,boolean custom){
         if(this!=OPENAI&&this!=DEEPSEEK)return false;
-        if(id.isEmpty())id=ids.get(0);
-        // Flash requires the optional Code Mode runtime. The ordinary ADK provider is unaffected.
-        if(BuildConfig.CLI_RUNTIME&&this==DEEPSEEK&&"deepseek-flash".equals(id))return false;
-        // Manual model names cannot grant access to native Responses or override a live catalog.
+        if(id.isEmpty())id=codexDefaultId();
+        for(String known:ids)if(known.equalsIgnoreCase(id)&&!known.equals(id))return false;
+        if(BuildConfig.CLI_RUNTIME&&this==DEEPSEEK&&"deepseek-flash".equals(id)&&!BuildConfig.CLI_FLASH_PROOF)return false;
         var live=catalog;
-        var entry=live==null?preset(id):live.get(id);
-        String level=codexEffort(effort);
-        return ids.contains(id)&&entry!=null&&entry.usable(false,true)
-            &&preset(id).model().efforts().contains(level)&&entry.model().efforts().contains(level);
+        if(live!=null&&live.rejectsResponses(id))return false;
+        if(!ApiCatalog.codexText(this,id,live!=null&&live.advertised(id)!=null))return false;
+        var entry=custom?custom(id):entry(id);
+        if(entry==null||!entry.usable(false,true))return false;
+        String level=codexEffort(id,effort);
+        if(codexTrial(id))return BuildConfig.CLI_RUNTIME&&(level.isEmpty()||entry.model().efforts().contains(level));
+        return level.isEmpty()||preset(id).model().efforts().contains(level)&&entry.model().efforts().contains(level);
+    }
+    // Preserve the provider's order, including text models this task cannot use. A directory
+    // entry is not an entitlement. Recheck scope and operation on selection and dispatch.
+    synchronized List<Model> codexCandidates(){
+        var items=new LinkedHashMap<String,Model>();
+        if(catalog==null){
+            for(String id:ids)items.put(id,preset(id).model());
+        }else for(var item:catalog.advertised()){
+            String id=item.model().slug();
+            if(ApiCatalog.codexText(this,id,true)&&!id.equals(key))items.put(id,item.model());
+        }
+        for(String id:manual.getOrDefault(profile,Set.of())){
+            var entry=custom(id);
+            if(entry!=null&&ApiCatalog.codexText(this,id,false))items.putIfAbsent(id,entry.model());
+        }
+        return List.copyOf(items.values());
     }
     String codexUrl()throws IOException{
         return switch(this){

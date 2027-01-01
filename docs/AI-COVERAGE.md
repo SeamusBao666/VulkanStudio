@@ -24,7 +24,7 @@
 | 启用套餐的非 Play 个人版中 Codex 使用本人 ChatGPT 套餐 | 只在用户选择的套餐会话、模型目录、工具和前台授权内执行。与对话、ADK 复用连接，其他账号与外部入口不继承权限 | 模型按钮单行显示「模型 · 默认」或指定型号和思考强度，展开菜单显示套餐及管理用量入口。明确授权后可在后台继续请求及已授权的非界面操作。HTTP 200 按正文识别事件流，完整结束并核对回执后才允许调用。拒绝网页、单段 JSON、错误流、截断、停止和过期请求，不自动重发。错误只显示本地分类 | `driver-ui-plan`、`driver-ui-plan-background`、`driver-auto-codex`（合成身份与响应）、`CodexTransportChecks`、[隔离构建](CODEX-ISOLATED-BUILD.md) |
 | 运行中补充要求 | 本人在当前任务发送。图片须在模型能力和授权范围内，补充不扩大工具权限 | 编译运行期间保留原任务并核对后续请求。Codex 在原转次接收文字和图片，逐请求核对补充的顺序和次数，拒绝过期写入。原转次结束后未接收的补充留在输入框，等待主动发送。显式停止、撤权或手动换工程时拒绝旧调用 | [驱动设备测试](DRIVER-DEVICE-TESTS.md)中的 `driver-adk`、`driver-codex`。个人 CLI 另用 `cli-proof-steer` 检查文字补充 |
 | Claude、Gemini API | ADK 使用本人所选的连接。纯对话无工具 | 双图按序返回，签名与调用 ID 配对。缺少必需签名、参数不完整或断流时禁止执行 | [供应商协议验证](PROVIDER-COMPATIBILITY.md)、`ProviderContinuationChecks` |
-| 内置 Agent 驱动选择 | 默认 ADK。Koog 驱动和依赖已移除，旧 Koog 选择迁移到 ADK，保留审批选择与对话历史。内置 AI 菜单列出对话、Agent · Codex、Agent · ADK。在菜单查看当前选择及不可用原因。只在前台空闲时切换，不授予账号、工程或审批权限。MCP、AppFunctions 不继承驱动的会话 | 保留已选历史、附件和草稿。运行中先停止，加载或能力检查失败时明确拒绝。纯对话无动作接口 | `driver-picker`、`DriverChecks`、`AdkChecks`、[驱动与供应商](AGENT-DRIVERS.md) |
+| 内置 Agent 驱动选择 | 默认 ADK。Koog 驱动和依赖已移除，旧 Koog 选择迁移到 ADK，保留审批选择与对话历史。内置 AI 菜单列出对话、Agent · Codex、Agent · ADK。在菜单查看当前选择及不可用原因。只在前台空闲时切换，不授予账号、工程或审批权限。MCP、AppFunctions 不继承驱动的会话 | 保留已选历史、附件和草稿。默认型号解析后显示原标识。两边兼容时沿用所选型号，改用其他型号须先确认。手选试用不触发额外推理。运行中先停止，加载或能力检查失败时明确拒绝。纯对话无动作接口 | `driver-picker`、`cli-proof-model-switch`、`cli-proof-astra-model-label`、`DriverChecks`、`AdkChecks`、[驱动与供应商](AGENT-DRIVERS.md) |
 | 全局工程及标签管理 | 内置任务、MCP 执行、AppFunctions 界面授权涵盖全部本地工程。只读 MCP、对话和分享无管理权 | 免单独勾选。手动切换后 Agent 和 MCP 先查 `state`，AppFunctions 重新 `ui_list`。阻断旧操作，延续用量统计，后台或撤权后拒绝执行 | `ComposerFlow.mcpGlobalWorkspaceAndStaleCommands`、`PlatformFlow.uiWorkspaceScopeAndTargetRefresh`、`test_agent.py` |
 | 暂存 B、查看 A、返回 B 合并 | 内置 Agent 和已获执行授权的 MCP 用 `open`。AppFunctions 由同一调用方通过已授权的工程列表操作。三者共用 `ProjectVisit` 校验 | 通过 `returnProject` 定位原工程，恢复手改和标准输入。存档冲突时停在 A，保留恢复副本。返回后先重读手改文件，拒绝盲写和其他调用方接管 | Robolectric 合成调用。MCP 回环 `mcpUnsavedDraftRoundTrip`、`mcpRejectsChangedSavedProject`，Android 16 服务 `uiDraftRoundTripAndCallerIsolation`、`uiDraftConflictAndRevocation`。独立应用的系统授权另验 |
 | 新名称、桌面启动和升级 | 保持原安装身份。原工程、协议及历史记录沿用原键 | 核对中英名称、示例和生成物。错误包名、错标签或缺 ABI 时校验失败 | `verify_studio.py apk`、`verify_play.py`、`upgrade-seed`、`upgrade`、`play` |
@@ -80,7 +80,7 @@
 | APK 配置、签名和安装（ApkManifestPanel、ApkExportPanel、ApkInstaller） | 工程文本编辑、`apk_status` | 同名动作 | 普通工程文本读取及局部替换 | 交换工程 | 可检查清单语法、声明权限及是否正在构建。可核对导出阶段，最终签名预览由本人检查。密钥、签名身份、替换应用、平台许可和实际安装需本人。 |
 | 应用语言、运行确认、账户、语音、隐私、问题上报（StudioActivity、AiMenus、PlayPrivacy） | settings、conversation 和普通控件 | settings 和普通控件 | 同左，按调用方范围 | 无控制指令 | 切语言后重新检查 activeLocale 与 applied。审批、信任、登录、账号、系统授权、发出报告和隐私设置始终需要本人。不得用自动审批改变这些边界。 |
 | 内置 Agent 驱动和模型选择 | 本人选择。默认 ADK。普通直装版保留 Codex JNI 回退构建，个人 `-PcliProduct` 版仅通过可选组件运行 Codex。Lite 与 Play 均不含 Codex | 外部客户端自行选择 | 调用方自行选择 | Chat 沿用原连接。手动分享不启动驱动 | 工具不能替本人更改账号或代理。运行中锁定，拒绝不支持的连接、过期调用和断流。回执含驱动、模型和用量。见 [驱动说明](AGENT-DRIVERS.md) |
-| AI 输入、附件、历史、语音和停止（CodexPanel、ChatFeed、OperatorPanel） | 本人启动或补充，`ask_user recall conversation` 仅限本次任务和授权会话 | 客户端管理自己的对话 | 调用方管理自己的对话 | Chat 允许未应用草稿追问，分享用文件或文字交接 | 不允许工具操作自身或其他 AI 的账号、登录、同意、输入或发送。统计用量，不提供任务上限设置。 |
+| AI 输入、附件、历史、语音和停止（CodexPanel、ChatFeed、OperatorPanel） | 本人启动或补充，`ask_user recall conversation` 仅限本次任务和授权会话 | 客户端管理自己的对话 | 调用方管理自己的对话 | Chat 允许未应用草稿追问，分享用文件或文字交接 | 不允许工具操作自身或其他 AI 的账号、登录、同意、输入或发送。厂商 API 图片不适用时，可取消保留原图或本人明确移除并在同型号下继续，告知模型未发送图片。可恢复工具错误交回驱动，已提交的请求不隐式重发。见 `cli-proof-partial`。统计用量，不提供任务上限设置。 |
 
 ## 接口约定
 

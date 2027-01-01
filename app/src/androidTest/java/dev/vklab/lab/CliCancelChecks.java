@@ -28,8 +28,10 @@ final class CliCancelChecks {
         final PrintWriter out;
         final BufferedReader in;
         int seq;
-        Rpc(RuntimePeer peer,int port)throws Exception{
-            cwd=peer.start(UUID.randomUUID().toString(),TREE,port,UUID.randomUUID().toString(),0,"");
+        Rpc(RuntimePeer peer,int port)throws Exception{this(peer,port,"gpt-qa");}
+        Rpc(RuntimePeer peer,int port,String id)throws Exception{
+            cwd=peer.start(UUID.randomUUID().toString(),TREE,port,UUID.randomUUID().toString(),0,"",
+                id.startsWith("deepseek-")?"DEEPSEEK":"OPENAI",id);
             check(!peer.sameScope()&&cwd.startsWith("/")&&cwd.endsWith("/project")&&!cwd.contains("..")&&
                   cwd.contains("/dev.vklab.lab.cliproof.runtime/no_backup/"),"wrong workspace");
             in=new BufferedReader(new InputStreamReader(peer.stdout(),UTF_8));
@@ -73,6 +75,45 @@ final class CliCancelChecks {
             Thread.sleep(40);
         }
         throw new IOException("editor not visible");
+    }
+
+    // Local app-server introspection only. The ephemeral loopback socket has no provider.
+    static void catalog(StudioAiChecks test,StudioActivity editor,Bundle report,String id)throws Exception{
+        var timeout=Executors.newSingleThreadScheduledExecutor();
+        try(var unused=new ServerSocket(0,1,InetAddress.getByName("127.0.0.1"));
+            var peer=RuntimeGate.open(editor)){
+            timeout.schedule(peer::close,16,TimeUnit.SECONDS);
+            var rpc=new Rpc(peer,unused.getLocalPort(),id);
+            rpc.send("modelProvider/capabilities/read",obj());
+            var caps=rpc.reply().getJSONObject("result");
+            report.putString("capabilities",caps.toString());
+            rpc.send("model/list",obj("modelProvider","studio","limit",100));
+            var result=rpc.reply().getJSONObject("result");
+            var models=result.getJSONArray("data");
+            report.putInt("count",models.length());
+            report.putBoolean("more",!result.isNull("nextCursor"));
+            var names=new ArrayList<String>();
+            for(int i=0;i<models.length();i++){
+                var m=models.getJSONObject(i);
+                names.add(m.getString("id"));
+                if(i==0){
+                    var fields=new TreeSet<String>();
+                    m.keys().forEachRemaining(fields::add);
+                    report.putString("fields",fields.toString());
+                }
+                if(id.equals(m.getString("id"))){
+                    report.putString("input",m.optString("inputModalities","unknown"));
+                    report.putString("effort",m.optString("defaultReasoningEffort","unknown"));
+                    report.putBoolean("default",m.optBoolean("isDefault"));
+                }
+            }
+            report.putString("models",names.toString());
+            if(id.startsWith("deepseek-"))check(names.equals(List.of(id)),"wrong scoped catalog");
+            unused.setSoTimeout(200);
+            try(var unexpected=unused.accept()){throw new AssertionError("unexpected connection");}
+            catch(SocketTimeoutException expected){report.putBoolean("noProvider",true);}
+        }finally{timeout.shutdownNow();}
+        await(test,editor);
     }
 
     static void run(StudioAiChecks test,Bundle report)throws Exception{

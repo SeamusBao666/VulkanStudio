@@ -141,6 +141,16 @@ final class SkillChecks {
                 a.select(path(ID));
                 var actions=new StudioActions(a,ui,runner,false);
                 try{
+                    for(String file:List.of("README.md",path(ID))){
+                        for(String op:List.of("edit","write")){
+                            var denied=obj("action",op,"path",file,"text","");
+                            if(op.equals("edit"))denied.put("old",p.files.get(file));
+                            try{actions.confirmation(denied);throw new AssertionError("unselected document offered for review");}
+                            catch(IOException expected){check("文档未选中".equals(expected.getMessage()),"preflight denial");}
+                            try{actions.execute(denied);throw new AssertionError("unselected document modified");}
+                            catch(IOException expected){check("文档未选中".equals(expected.getMessage()),"execution denial");}
+                        }
+                    }
                     var visible=actions.execute(obj("action","list"));
                     check(visible.optInt("total")==1&&actions.state().optInt("files")==1,"private list or count leaked");
                     check(actions.execute(obj("action","find","text","private")).getJSONArray("matches").length()==0,"find leaked");

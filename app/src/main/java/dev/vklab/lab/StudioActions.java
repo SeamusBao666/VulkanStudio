@@ -156,6 +156,10 @@ final class StudioActions {
         if(fresh)a.loadNewDraft(next);else a.loadDraft(next);
         a.persist();changed=true;
     }
+    private void requireEditableDocument(Project p,String path)throws IOException{
+        if(Project.document(path)&&p.files.containsKey(path)&&!a.skills.editable(p,path,!a.operator.chatting()))
+            throw new IOException("文档未选中");
+    }
     private void edit(Project p,JSONObject c)throws Exception{
         if(!p.onDevice())throw new IOException("需要 C++17 工程");
         Project next=p.copy();
@@ -165,8 +169,7 @@ final class StudioActions {
         if(!writing&&(Project.document(path)||Project.document(c.optString("to"))||
             folder&&p.files.keySet().stream().anyMatch(k->k.startsWith(path+"/")&&Project.document(k))))
             throw new IOException("请在工程中管理文档和 Skill");
-        if(writing&&file&&Project.document(path)&&!a.skills.editable(p,path,!a.operator.chatting()))
-            throw new IOException("文档未选中");
+        if(writing)requireEditableDocument(p,path);
         switch(c.getString("action")){
             case "edit","write" -> {
                 String replacement=c.getString("text");
@@ -274,7 +277,12 @@ final class StudioActions {
                 case "vr" -> "进入 VR 并执行工程的头显回调？";
                 default -> null;
             };
-            case "write","edit" -> clearsFile(a.current(),c)?"清空文件 "+clip(path,180)+"？":null;
+            case "write","edit" -> {
+                // Reject before offering a review. A confirmation cannot select a private document.
+                var project=a.current();
+                requireEditableDocument(project,path);
+                yield clearsFile(project,c)?"清空文件 "+clip(path,180)+"？":null;
+            }
             case "undo","redo" -> "撤销或重做当前工程的一次编辑？这可能同时修改多个文件，包括手动修改。";
             case "overwrite" -> "用当前草稿覆盖已有存档「"+a.projectName()+"」？";
             case "rename_project" -> "将工程「"+c.optString("name")+"」重命名为「"+c.optString("to")+"」？";

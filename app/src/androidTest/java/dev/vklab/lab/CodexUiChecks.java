@@ -271,7 +271,7 @@ final class CodexUiChecks {
         int count=posts.size();
         String automatic=a.getString(R.string.ui_auto_prefix)+vendor.ids.get(image?1:0);
         String custom=a.getString(R.string.ui_custom_model);
-        String title=a.getString(R.string.ai_model,a.getString(R.string.ai_model_auto));
+        String title=a.getString(R.string.ai_model,vendor.defaultId(image));
         check(ModelProvider.Selection.AUTO.equals(panel.choices().model())
             &&main(()->title.equals(text((View)field(panel,"modelPicker")))),"GLM default changed");
         ui.click("modelPicker");
@@ -370,7 +370,7 @@ final class CodexUiChecks {
         check(main(()->{
             var picker=(TextView)field(panel,"modelPicker");
             var label=picker.getText().toString();
-            return label.equals(a.getString(R.string.ai_model,a.getString(R.string.ai_model_auto)))
+            return label.equals(a.getString(R.string.ai_model,a.getString(R.string.ui_choose_model)))
                 &&label.contentEquals(picker.getContentDescription())&&label.contentEquals(picker.getTooltipText())
                 &&picker.getLineCount()==1&&picker.getLayout().getEllipsisCount(0)==0;
         }),"API selection mislabeled as plan");

@@ -30,7 +30,33 @@ final class WireCheck {
         try{decode(bytes);throw new AssertionError("accepted invalid workspace");}
         catch(IOException expected){}
     }
+    private static void catalogs()throws IOException{
+        int tail=RuntimeWire.FLASH_TRAILER;
+        if(RuntimeWire.VERSION!=3||RuntimeWire.FLASH_VERSION!=12||
+           RuntimeWire.Catalog.decode(0,null)!=RuntimeWire.Catalog.DEFAULT||
+           RuntimeWire.Catalog.decode(1,null)!=RuntimeWire.Catalog.PRO||
+           RuntimeWire.Catalog.decode(2,tail)!=RuntimeWire.Catalog.FLASH||
+           RuntimeWire.Catalog.select("CHATGPT","gpt-test").code!=0||
+           RuntimeWire.Catalog.select("OPENAI","gpt-test").code!=0||
+           RuntimeWire.Catalog.select("DEEPSEEK","deepseek-next").code!=0||
+           RuntimeWire.Catalog.select("DEEPSEEK","deepseek-v4-pro").code!=1||
+           RuntimeWire.Catalog.select("DEEPSEEK","deepseek-flash").code!=2)
+            throw new AssertionError("runtime catalog");
+        for(int code:new int[]{-1,0,1,2,3,Integer.MAX_VALUE}){
+            for(Integer marker:new Integer[]{null,0,tail}){
+                if((code==0||code==1)&&marker==null||code==2&&marker!=null&&marker==tail)continue;
+                try{RuntimeWire.Catalog.decode(code,marker);throw new AssertionError("accepted invalid catalog");}
+                catch(IOException expected){}
+            }
+        }
+        for(String[] pair:new String[][]{{"DEEPSEEK","deepseek-../other"},{"DEEPSEEK",""},
+                                        {"OPENAI","deepseek-flash"},{"CHATGPT","deepseek-v4-pro"}}){
+            try{RuntimeWire.Catalog.select(pair[0],pair[1]);throw new AssertionError("accepted wrong model");}
+            catch(IOException expected){}
+        }
+    }
     public static void main(String[] args)throws Exception{
+        catalogs();
         String large="工程\n".repeat(160000);
         var batch=encode(out->{
             out.writeInt(3);

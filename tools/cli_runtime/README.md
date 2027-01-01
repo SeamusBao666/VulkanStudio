@@ -16,7 +16,7 @@ python3 -B tools/cli_runtime/source_cli.py "$out" --cache "$cache" --audit "$aud
 
 ```powershell
 $packageArgs = @('--input',$inputs,'--source',$sourceOut,'--reviewed-provenance-sha256',$reviewedSha,
-    '--notices',$noticesZip,'--reviewed-notices-sha256',$noticesSha,'--version','11')
+    '--notices',$noticesZip,'--reviewed-notices-sha256',$noticesSha,'--version','12')
 python -B tools/cli_runtime/pack.py @packageArgs --out "$output/runtime-test.apk" --host dev.vklab.lab.cliproof --debug-keystore $testKeystore
 python -B tools/cli_runtime/pack.py @packageArgs --out "$output/runtime-unsigned.apk" --host dev.vklab.lab --personal-preview
 ```
@@ -37,7 +37,7 @@ if ($LASTEXITCODE) { throw 'wire' }
 ## 运行接口 v3
 
 - 宿主声明对 `${applicationId}.runtime` 的可见性及其 `.BIND` 权限，使用 `RuntimePeer.intent` 从前台发起明确的 Activity 请求。组件核对调用方包与签名，仅返回此连接的 Binder。宿主确认声明权限的包、signature 级别、协议版本、签名和独立 UID。每笔调用都重新核对宿主 UID、唯一包名、签名权限和本次 owner。
-- 宿主 74 要求组件 11 或更新版。前台配对成功后，宿主在任务期间绑定同进程、同一签名权限保护的 `RuntimeLease`，让 Android 在长推理或等待决定期间识别依赖。该服务不接收命令，不创建工作区，不提供后台启动入口。任务关闭或连接断开时解除绑定。出现 CX-BIND-009 时通过系统应用信息强行停止运行组件，再从宿主打开，无须清除数据。
+- 宿主 74 和 75 的基础协议要求组件 11 或更新版。组件 12 增加独立的 Flash 目录。旧组件在启动前拒绝新目录参数。前台配对成功后，宿主在任务期间绑定同进程、同一签名权限保护的 `RuntimeLease`，让 Android 在长推理或等待决定期间识别依赖。该服务不接收命令，不创建工作区，不提供后台启动入口。任务关闭或连接断开时解除绑定。出现 CX-BIND-009 时通过系统应用信息强行停止运行组件，再从宿主打开，无须清除数据。
 - `START` 接收作用域标识、短期票据、本机端口和专用模型目录选择，传递两个 stdio 文件描述符和一条工程文件管道。组件从系统安装的只读 nativeLibraryDir 启动 app-server。响应包含 cwd 与本地状态的存在性。宿主仍需复核账号、工程指纹、线程 ID、环境根和实时 MCP。仅匹配 scope 不能授予操作权限。
 - `SNAPSHOT` 返回暂存工作区的文本。`REPLACE` 收到期望文件和目标文件，先读回比对，再在同一文件系统切换暂存目录。前后不符就停止。快照通过长度前缀的 UTF-8 文件流传输，拒绝非法路径、无效编码、空字节、重复项和多余数据。私有文档、二进制资产及用户 Skill 留在宿主。组件提供 `vf-project` 作为内置工作区 Skill。永久发布、冲突、撤销与去重留在宿主。
 - `KEEP` 是完成时的最后一笔同步调用。仅当前签名宿主可确认。组件等待下属进程退出、核实占用标记已消失，随后删除暂存工程，只把会话记录和状态数据库移动到当前随机标识对应的留存目录。成功后宿主才可保存恢复信息。关闭历史、任务取消或未收到 `KEEP` 时，回收后移除当前工作区和会话。异常终止时未能安全清理的暂存目录会在下次确认可启动后处理，不能直接恢复。宿主和组件均要求协议 v3。
@@ -100,6 +100,14 @@ python -B @probe remove absent clean
 
 ## 厂商与数据范围
 
-OpenAI API、ChatGPT 订阅和 DeepSeek 使用宿主内已有账户设置及厂商连接。只有经签名核验的宿主可选择 DeepSeek V4 Pro 的文本目录，参数取自[厂商配置说明](https://api-docs.deepseek.com/quick_start/agent_integrations/codex/)。专用配置和 MCP 每次启动重新建立，不写电脑配置，不启用 Web、Computer Use、Alpha Search。普通 ADK 提供方不受此开关影响。Flash 的 Code Mode 依赖和 GLM Coding Plan 权益未纳入此版本。
+OpenAI API、ChatGPT 订阅和 DeepSeek 沿用宿主的账户与连接。API 目录查询仅在现有入口执行。切换 Agent 时尽量保留同一型号和推理强度。改用其他型号前明确确认，拒绝后保留草稿。默认选项仍由原选择器解析。底栏只显示已解析的默认型号，未登录或尚无目录时显示选择入口。
 
-cloud.ps1 仅供获授权的专用 Windows QA 账户使用。PowerShell 7 默认只传假值。使用 -Serial 与 -Receipt 指定受控真机和本轮 installed.json。显式 -ProtectedInput 才会从同一用户的临时 DPAPI 文件读入一次性凭据，逐包确认已安装摘要，使用本次测试进程生成的 RSA 公钥加密后传入内存。测试代码限定官方 DeepSeek Responses，拒绝重定向，最多两个请求，不记明文、不写登录存储。请勿向脚本传明文或把交接文件置于仓库。完成后按授权清除交接文件、移除临时应用并撤销一次性密钥。
+- DeepSeek 的 V4 Pro 文本目录和 Flash Code Mode 目录依据[厂商说明](https://api-docs.deepseek.com/quick_start/agent_integrations/codex/)。Flash 暂限单独的 `-PcliProof -PcliFlashProof` 测试构建与 v12 组件。正式开通须另验官方 Responses 的工具调用和最终回复。ADK 不受此开关影响。每次启动重建 MCP 和专用配置，不改桌面配置，不开启额外搜索、浏览器或 Node。
+- 两家 API 的其他合规型号可由本人显式试用。按所选账号核对工具、协议、输入和推理强度。保留厂商顺序。整条路由不可用时标明当前 Agent 不支持。仅缺图片能力时保留文本编程入口，有图才提示用户选择视觉模型或自行移除图片。未声明图片能力时保留附件并阻止提交。目录不接受可选默认强度时省略该参数，本人指定的强度不会被改写。未知型号使用 CLI 通用目录，传递用户选择的原始 ID，不套用其他型号参数。若厂商明确要求当前没有匹配目录的 Code Mode 专用模式，先拒绝。单次失败、超时或取消不改变后续模型选择。订阅使用独立登录目录。
+- [DeepSeek 模型元数据](https://api-docs.deepseek.com/api/list-models/) 中的 Anthropic Messages 工具更新字段不授予 Responses 能力。CLI 目录反映本地配置，不能证明远端账号权限。不得将图像生成解释为图像输入，或用模型名代替工具授权。
+
+本地回归用 `device.py --flash-proof` 指向隔离的 QA 输出，在同一组 `--serial --runtime --log` 参数后指定 `install pair model-switch astra-model-label catalog-default catalog-pro catalog-flash trial-deepseek trial-openai flash clean`。目录测试只请求本机 app-server。trial 与 flash 使用本地合成回复和真实工具。可另外换回同签 v11 复测 model-switch 的确认与取消。保持正式安装与 QA 安装分离。
+
+要在同一隔离目录验证未启用 Flash 的体验版，使用 `-PcliProof -PcliFlashProof=false`。确认生成的 CLI_FLASH_PROOF 为 false。运行 `model-switch astra-model-label partial trial-deepseek trial-openai deepseek astra-mode-edit-run astra-decision-allow astra-decision-deny astra-decision-stale astra-decision-cancel astra-stream-stop astra-mode-image pauseon pauseoff cancel write`。partial 检查 ADK 和 CLI 的取消保图、本人明确选择移除图片发送时提示模型、可恢复的工具错误和后续原厂工具回合。测试回复均为本机模拟。
+
+cloud.ps1 仅供获授权的专用 Windows QA 账户使用。PowerShell 7 默认只传假值。使用 -Serial 与 -Receipt 指定受控真机和本轮 installed.json。同一专用测试构建可指定 -Flash 验证 Flash。显式 -ProtectedInput 才会从同一用户的临时 DPAPI 文件读入一次性凭据，逐包确认已安装摘要，使用本次测试进程生成的 RSA 公钥加密后传入内存。测试代码限定官方 DeepSeek Responses，拒绝重定向，最多两个请求，不记明文、不写登录存储。请勿向脚本传明文或把交接文件置于仓库。完成后按授权清除交接文件、移除临时应用并撤销一次性密钥。

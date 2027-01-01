@@ -115,19 +115,36 @@ final class CodexDriver implements AgentDriver, ServiceConnection {
     @Override public String chat(Transport t,Model m,String guide,String task,List<String> images){
         throw new UnsupportedOperationException();
     }
+    static ModelProvider.Selection resolveDefault(Context app,Engine engine,ApiVendor vendor,ModelProvider.Selection choice){
+        if(engine!=Engine.CODEX||vendor!=ApiVendor.DEEPSEEK||!BuildConfig.CLI_RUNTIME||!choice.slug().isEmpty())return choice;
+        return new ModelProvider.Selection(vendor.codexDefaultId(RuntimePeer.supportsFlash(app)),choice.effort());
+    }
     static int unavailable(Context app,Engine engine,ApiVendor vendor,ModelProvider.Selection choice){
-        int why=unavailable(engine,vendor,choice);
+        return unavailable(app,engine,vendor,choice,false);
+    }
+    static int unavailable(Context app,Engine engine,ApiVendor vendor,ModelProvider.Selection choice,boolean custom){
+        choice=resolveDefault(app,engine,vendor,choice);
+        int why=unavailable(engine,vendor,choice,custom);
         if(why==0&&engine==Engine.CODEX&&BuildConfig.CLI_RUNTIME&&!RuntimePeer.available(app))return R.string.runtime_missing;
+        if((why==0||why==R.string.engine_codex_model)&&engine==Engine.CODEX&&BuildConfig.CLI_RUNTIME&&
+            vendor==ApiVendor.DEEPSEEK&&"deepseek-flash".equals(choice.slug())){
+            if(!RuntimePeer.available(app))return R.string.runtime_missing;
+            if(!RuntimePeer.supportsFlash(app))return R.string.engine_codex_flash_catalog;
+            if(!BuildConfig.CLI_FLASH_PROOF)return R.string.engine_codex_unverified_flash;
+        }
         return why;
     }
     static int unavailable(Engine engine,ApiVendor vendor,ModelProvider.Selection choice){
+        return unavailable(engine,vendor,choice,false);
+    }
+    static int unavailable(Engine engine,ApiVendor vendor,ModelProvider.Selection choice,boolean custom){
         if(engine==null)return R.string.ai_agent_unavailable;
         if(LocalProfile.active())return engine.supports("LOCAL")?0:R.string.local_adk;
         if(engine!=Engine.CODEX)return engine.supports(vendor==null?"CHATGPT":vendor.name())?0:R.string.engine_unsupported_account;
         if(!BuildConfig.CLI_RUNTIME&&!BuildConfig.CODEX_ISOLATED)return BuildConfig.PLAY?R.string.engine_no_play:R.string.engine_no_server;
         if(vendor==null)return 0; // SIWC enrollment and model list are verified by ChatGptProvider.
         if(!engine.supports(vendor.name()))return R.string.engine_codex_account;
-        return vendor.codexSupported(choice.slug(),choice.effort())?0:R.string.engine_codex_model;
+        return vendor.codexAllowed(choice.slug(),choice.effort(),custom)?0:R.string.engine_codex_model;
     }
     static AgentDriver open(Context app,Engine engine){
         if(engine!=Engine.CODEX)return AgentDriver.open(engine);
@@ -191,7 +208,7 @@ final class CodexDriver implements AgentDriver, ServiceConnection {
             transport.start();
             try(rpc){
                 if(!model.provider().equals("CHATGPT")&&model.effort().isEmpty()){
-                    String effort=ApiVendor.valueOf(model.provider()).codexEffort("");
+                    String effort=ApiVendor.valueOf(model.provider()).codexEffort(model.id(),"");
                     model=new Model(model.provider(),model.id(),effort,model.contextTokens(),model.outputTokens(),model.vision());
                 }
                 var answer=rpc.run(host,model,guide,task,images);
@@ -212,7 +229,7 @@ final class CodexDriver implements AgentDriver, ServiceConnection {
         if(editor==null||!RuntimePeer.available(editor))throw new ModelProvider.Failure(
             context.getString(R.string.runtime_missing),ModelProvider.Reason.INTERRUPTED);
         if(!model.provider().equals("CHATGPT")&&model.effort().isEmpty())
-            model=new Model(model.provider(),model.id(),ApiVendor.valueOf(model.provider()).codexEffort(""),
+            model=new Model(model.provider(),model.id(),ApiVendor.valueOf(model.provider()).codexEffort(model.id(),""),
                 model.contextTokens(),model.outputTokens(),model.vision());
         inputs=new CodexImages(images);
         var link=new CliSession(editor,host,model,inputs,this::failed);

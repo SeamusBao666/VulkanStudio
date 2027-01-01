@@ -10,6 +10,10 @@ final class ChatGptProvider implements AgentProvider {
     private final Observer observer;
     private final long session;
     private volatile AgentDriver.Model pinned;
+    private boolean catalogImages;
+    String defaultId(boolean agent){
+        return sessionActive()?connection.catalogDefault(catalogImages,agent):"";
+    }
     private CodexResponses codex;
     private volatile boolean closed;
     ChatGptProvider(ChatGptAuth auth,Observer observer){
@@ -32,6 +36,7 @@ final class ChatGptProvider implements AgentProvider {
         try{
             var models=connection.models(authorize(),image);
             checkSession();
+            catalogImages=image;
             return models;
         }
         catch(ChatGptResponses.Failure e){throw translate(e);}

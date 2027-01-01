@@ -27,6 +27,8 @@ final class CliDeviceChecks {
     private final List<String> names=new ArrayList<>();
     private int posts;
     private boolean read,skill,image,steered,child,spawned,command,shell,dispatched;
+    private final boolean flash,trial;
+    private final String model;
     private String picture="";
     private String mcp,readName;
     static void run(StudioAiChecks test,Bundle status,String mode)throws Exception{
@@ -80,6 +82,20 @@ final class CliDeviceChecks {
                 test.runOnMainSync(dialog::cancel);
                 return;
             }
+            if(mode.startsWith("cli-proof-catalog-")){
+                String id=switch(mode.substring("cli-proof-catalog-".length())){
+                    case "flash" -> "deepseek-flash";
+                    case "pro" -> "deepseek-v4-pro";
+                    case "default" -> "gpt-qa";
+                    default -> throw new AssertionError();
+                };
+                CliCancelChecks.catalog(test,a,status,id);return;
+            }
+            if(mode.equals("cli-proof-model-switch")){
+                CodexDeepSeekUiChecks.run(test,a);
+                status.putBoolean("modelSwitch",true);
+                return;
+            }
             if(mode.equals("cli-proof-recover")){ModeWrite.recover(test,a,status);return;}
             if(mode.startsWith("cli-proof-astra")||mode.startsWith("cli-proof-siwc-")){
                 CodexPlanUiChecks.cli(test,a,status,mode.substring("cli-proof-".length()));
@@ -93,8 +109,12 @@ final class CliDeviceChecks {
     }
     private CliDeviceChecks(StudioAiChecks t,StudioActivity editor,Bundle result,String which)throws Exception{
         test=t;a=editor;status=result;mode=which;
-        vendor=Set.of("deepseek","deepseek-delay","live","write").contains(mode)?ApiVendor.DEEPSEEK:ApiVendor.OPENAI;
-        menus=new CodexUiChecks(t,editor,vendor,false);panel=menus.panel;
+        trial=mode.startsWith("trial-");
+        flash=Set.of("flash","liveflash").contains(mode);
+        if(flash)check(BuildConfig.CLI_FLASH_PROOF&&RuntimePeer.supportsFlash(a),"dedicated Flash proof only");
+        vendor=flash||Set.of("deepseek","deepseek-delay","live","write","trial-deepseek","partial").contains(mode)?ApiVendor.DEEPSEEK:ApiVendor.OPENAI;
+        menus=new CodexUiChecks(t,editor,vendor,flash);panel=menus.panel;
+        model=trial?(vendor==ApiVendor.DEEPSEEK?"deepseek-qa-preview":"gpt-qa-codex"):menus.model;
     }
     private <T>T ui(Callable<T> f)throws Exception{
         var task=new FutureTask<>(f);test.runOnMainSync(task);return task.get(10,TimeUnit.SECONDS);
@@ -113,8 +133,20 @@ final class CliDeviceChecks {
         int n=++posts;
         String childId=null;
         check(n<=14,"unexpected loop");
-        check(menus.model.equals(body.getString("model"))&&!body.getBoolean("store")&&body.getBoolean("stream"),"provider identity");
+        check(model.equals(body.getString("model"))&&!body.getBoolean("store")&&body.getBoolean("stream"),"provider identity");
+        if(trial){
+            check(!body.has("reasoning"),"invented effort");
+            status.putString("trialId",model);
+        }
         String input=body.getJSONArray("input").toString();
+        if(mode.equals("partial")){
+            check(!input.contains("data:image/")&&!input.contains("input_image"),"unexpected image");
+            if(n==1)check(input.contains(a.getString(R.string.model_omitted_images_note)),"model not notified");
+            if(n==2){
+                check(input.contains("qa_missing")&&input.contains("function_call_output"),"no failed receipt");
+                status.putBoolean("toolErrorReturned",true);
+            }
+        }
         for(int z=0;z<body.getJSONArray("input").length();z++){
             var in=body.getJSONArray("input").getJSONObject(z);
             if("function_call_output".equals(in.opt("type"))&&"qa_child".equals(in.opt("call_id"))){
@@ -147,6 +179,17 @@ final class CliDeviceChecks {
         }else if(mode.equals("child")&&childId!=null&&!spawned&&!input.contains("qa_wait")&&names.contains("multi_agent_v1.wait_agent")){
             item=obj("type","function_call","namespace","multi_agent_v1","name","wait_agent","call_id","qa_wait","id","fc_wait",
                 "arguments",obj("ids",new JSONArray().put(childId),"timeout_ms",10000).toString(),"status","completed");
+        }else if(n==1&&mode.equals("partial")){
+            item=obj("type","function_call","name","read","namespace","mcp__vf","call_id","qa_missing","id","fc_missing",
+                "arguments",obj("path","missing.h").toString(),"status","completed");
+        }else if(n==1&&mode.equals("flash")){
+            check(names.contains("functions.exec")||names.contains(".exec"),"missing Code Mode exec");
+            String cell="const r=await tools.mcp__vf__read({path:'main.cpp'}); text(r); "+
+                "if(JSON.stringify(r).includes('VF_SOURCE_4801')) text(await tools.mcp__vf__edit({"+
+                "path:'main.cpp',old:'// VF_SOURCE_4801\\nint main(){return 0;}\\n',"+
+                "text:'#include <stdio.h>\\nint main(){puts(\"VF-63\");return 0;}\\n'}));";
+            item=obj("type","custom_tool_call","name","exec","call_id","qa_flash","id","ct_flash",
+                "input",cell,"status","completed");
         }else if(n==1&&mode.equals("write")){
             check(names.contains(".exec_command"),"no exec_command");
             String cmd="printf '%s"+(char)92+"n' '#include <stdio.h>' 'int main(){puts("+ (char)34+"VF-63"+(char)34+");return 0;}' >main.cpp && cat main.cpp";
@@ -158,7 +201,7 @@ final class CliDeviceChecks {
                 :obj("command","/system/bin/cat src/visible.h","login",false);
             item=obj("type","function_call","name",name,"call_id","qa_cmd","id","fc_cmd","arguments",args.toString(),"status","completed");
             command=true;
-        }else if(n==1&&Set.of("openai","deepseek","deepseek-delay").contains(mode)||n==2&&mode.equals("resume")){
+        }else if(n==1&&Set.of("openai","deepseek","deepseek-delay","trial-openai","trial-deepseek").contains(mode)||n==2&&Set.of("resume","partial").contains(mode)){
             if(readName==null)throw new IOException("missing MCP");
             item=obj("type","function_call","name",readName,"call_id","qa_read","id","fc_read","status","completed",
                      "arguments",obj("text","4801").toString());
@@ -170,8 +213,20 @@ final class CliDeviceChecks {
                 "content",new JSONArray().put(obj("type","output_text","text",answer,"annotations",new JSONArray())));
         }
         String rid="response_"+n;
-        var output=obj("id",rid,"model",menus.model,"output",new JSONArray().put(item),"status","completed",
+        var output=obj("id",rid,"model",model,"output",new JSONArray().put(item),"status","completed",
                 "usage",obj("input_tokens",42,"output_tokens",8,"total_tokens",50));
+        String reasoning="";
+        if(flash&&n==1){
+            var thought=obj("type","reasoning","id","rs_flash","summary",new JSONArray(),
+                "content",new JSONArray().put(obj("type","reasoning_text","text","fixture_flash_thought")));
+            output.put("output",new JSONArray().put(thought).put(item));
+            reasoning="data: "+obj("type","response.output_item.done","item",thought,"output_index",0)+"\n\n";
+        }
+        if(flash&&n==2){
+            check(input.contains("fixture_flash_thought")&&input.contains("custom_tool_call_output")&&
+                input.contains("qa_flash")&&read,"reasoning or tool receipt missing");
+            status.putBoolean("flashReceipt",true);
+        }
         if(mode.equals("deepseek-delay")){
             if(n==2){
                 check(read,"missing first tool receipt");
@@ -182,12 +237,12 @@ final class CliDeviceChecks {
                 "input_tokens_details",obj("cached_tokens",11712)));
         }
         return "data: "+obj("type","response.created","response",obj("id",rid))+"\n\n"+
-               "data: "+obj("type","response.output_item.done","item",item,"output_index",0)+"\n\n"+
+               reasoning+"data: "+obj("type","response.output_item.done","item",item,"output_index",reasoning.isEmpty()?0:1)+"\n\n"+
                "data: "+obj("type","response.completed","response",output)+"\n\n";
     }
     private void exercise()throws Exception{
         if(mode.equals("absent")){
-            check(!ApiVendor.DEEPSEEK.codexSupported("","")&&!ApiVendor.DEEPSEEK.codexSupported("deepseek-flash","high")
+            check(ApiVendor.DEEPSEEK.codexSupported("","")&&"deepseek-v4-pro".equals(ApiVendor.DEEPSEEK.codexDefaultId(false))
                     &&ApiVendor.DEEPSEEK.codexSupported("deepseek-v4-pro","high"),"provider scope");
             check(panel.engine()==AgentDriver.Engine.ADK&&BuildConfig.LOCAL_4B&&!BuildConfig.CODEX_ISOLATED,"migration");
             check(CodexDriver.unavailable(a,AgentDriver.Engine.CODEX,ApiVendor.OPENAI,ModelProvider.Selection.AUTO)==R.string.runtime_missing,"missing");
@@ -196,14 +251,24 @@ final class CliDeviceChecks {
         }
         if(mode.startsWith("pause"))a.getSharedPreferences("studio_settings",0).edit()
             .putBoolean("background_tasks",mode.equals("pauseon")).commit();
-        boolean live=mode.equals("live");
+        boolean live=mode.equals("live")||mode.equals("liveflash");
         var project=new Project("Runtime"+Long.toHexString(SystemClock.elapsedRealtimeNanos()),"cpp",
             Map.of(Project.ENTRY,"// VF_SOURCE_4801\nint main(){return 0;}\n","src/visible.h","// QA_SHELL_OK\n","private.md","NO_TRANSFER_2266")).check();
         ui(()->{a.loadDraft(project);a.ai();return null;});test.waitForIdleSync();
         status.putString("stage","account");
         menus.ui.click("builtinTab");menus.option(vendor.title);
         if(vendor==ApiVendor.OPENAI)menus.option("API Key");
-        menus.ui.click("modelPicker");menus.choose(menus.model);menus.choose(live?"(high)":"("+menus.effort+")");
+        menus.ui.click("modelPicker");
+        if(trial){
+            menus.choose(a.getString(R.string.ui_custom_model));
+            ui(()->{
+                var form=(android.app.AlertDialog)field(panel,"popup");
+                ApiChecks.keyField(form.getWindow().getDecorView()).setText(model);
+                form.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+                check(new ModelProvider.Selection(model,"").equals(panel.choices().model()),"explicit trial");
+                return null;
+            });
+        }else{menus.choose(model);menus.choose(live||flash?"(high)":"("+menus.effort+")");}
         var factory=CodexPanel.class.getDeclaredField("builtin");factory.setAccessible(true);
         var original=(AiMenus.Provider)factory.get(panel);
         var offline=new AiMenus.Provider(original.name(),events->new ApiProvider(vendor,events,url->{
@@ -234,16 +299,44 @@ final class CliDeviceChecks {
                 store.enabled(mode.equals("resume"));
                 history.set(panel,store);
                 var controls=CodexPanel.class.getDeclaredMethod("controls");controls.setAccessible(true);controls.invoke(panel);
-                input.setText(live?"独立空白 C++ 练习，已授权仅编辑 main.cpp。请执行一个工具调用：用原生 exec_command 在当前工程把 main.cpp 写成下面两行，随即用 cat main.cpp 核验写入。可用 /system/bin/sh 和 printf。只限本工程，不访问网络，不委派，不修改其他文件，禁止重复。无需构建，我会用编辑器验证。\n"+
+                input.setText(flash?"空白 C++ 测试，只授权当前 main.cpp。请仅使用一次 Code Mode exec，依次用 tools.mcp__vf__read 读取 main.cpp，确认含 VF_SOURCE_4801 后用 tools.mcp__vf__edit 唯一替换整个文件，改为以下两行。只可读写此文件，不调用网络、Shell 或子 Agent，不运行程序，我会用编辑器验证。若失败请直接说明，不重试。最后仅用一句话答复。\n#include <stdio.h>\nint main(){puts(\"VF-63\");return 0;}\n":
+                    live?"独立空白 C++ 练习，已授权仅编辑 main.cpp。请执行一个工具调用：用原生 exec_command 在当前工程把 main.cpp 写成下面两行，随即用 cat main.cpp 核验写入。可用 /system/bin/sh 和 printf。只限本工程，不访问网络，不委派，不修改其他文件，禁止重复。无需构建，我会用编辑器验证。\n"+
                     "#include <stdio.h>\nint main(){puts(\"VF-63\");return 0;}\n完成后仅用一句话说明是否写入。":
                     "$vf-project Inspect this project with the editor.");return null;
             });
             menus.ui.click("modePicker");menus.option("Agent · ADK");
             menus.ui.click("modePicker");menus.option("Agent · Codex");
-            if(mode.equals("image")){
+            if(mode.equals("image")||mode.equals("partial")){
                 var bmp=Bitmap.createBitmap(6,6,Bitmap.Config.ARGB_8888);bmp.eraseColor(0xff127a78);
                 var pic=AiImage.freeze("test",bmp);picture=pic.dataUrl();bmp.recycle();
                 ui(()->{((AiScreenshot)field(panel,"screenshot")).restoreSelection(List.of(pic));return null;});
+            }
+            if(mode.equals("partial")){
+                var selected=(AiScreenshot)field(panel,"screenshot");
+                var initial=selected.selected();
+                var old=ui(()->input.getText().toString());
+                check(initial.size()==1&&!a.operator.active(),"missing fixture");
+                for(String driver:List.of("ADK","Codex","Codex")){
+                    boolean proceed=driver.equals("Codex")&&status.getBoolean("cliKeptImage");
+                    if(!proceed){
+                        ui(()->{selected.clear();return null;});
+                        menus.ui.click("modePicker");menus.option("Agent · "+driver);
+                        ui(()->{selected.restoreSelection(initial);return null;});
+                    }
+                    menus.ui.click("send");
+                    ui(()->{
+                        check(!a.operator.active()&&posts==0,"sent before explicit choice");
+                        var d=(android.app.AlertDialog)field(panel,"popup");
+                        check(d.isShowing()&&d.getButton(proceed?android.app.AlertDialog.BUTTON_POSITIVE:
+                            android.app.AlertDialog.BUTTON_NEGATIVE).performClick(),"choice missing");
+                        return null;
+                    });
+                    test.waitForIdleSync();
+                    if(!proceed){
+                        check(ui(()->selected.selected()==initial&&old.contentEquals(input.getText())&&posts==0),"cancel lost input");
+                        status.putBoolean(driver.equals("ADK")?"adkKeptImage":"cliKeptImage",true);
+                    }
+                }
             }
             String previous=null;
             for(int turn=0;turn<(mode.equals("resume")?2:1);turn++){
@@ -251,8 +344,13 @@ final class CliDeviceChecks {
                 status.putString("stage","composer");
                 var task=ui(()->{
                     check(panel.engine()==AgentDriver.Engine.CODEX&&field(panel,"builtin")==active,"profile");
+                    if(flash)check("deepseek-flash".equals(panel.choices().model().slug())&&
+                        "high".equals(panel.choices().model().effort())&&a.approvalMode()==Approval.AUTO,"pinned Flash profile");
                     var v=(View)field(panel,"send");
-                    check("SEND".equals(String.valueOf(v.getTag()))&&v.performClick()&&a.operator.active(),"send");
+                    if(mode.equals("partial")){
+                        check(a.operator.active(),"explicit text path failed");
+                        status.putBoolean("explicitText",true);
+                    }else check("SEND".equals(String.valueOf(v.getTag()))&&v.performClick()&&a.operator.active(),"send");
                     return (StudioOperator.ProviderTask)field(field(a.operator,"current"),"modelTask");
                 });
                 if(mode.equals("screen")){
@@ -318,7 +416,14 @@ final class CliDeviceChecks {
                     check(posts==2&&t.tools()==1&&t.input()==26656&&t.output()==234&&t.cached()==23424&&
                         status.getBoolean("readBeforeWait")&&feed.contains(marker),"second reply after read");
                 }
-                if(live||mode.equals("write")){
+                if(flash){
+                    var trace=session==null?"":String.valueOf(field(session,"trace"));
+                    status.putBoolean("codeMode",trace.contains("accepted"));
+                    status.putBoolean("twoMcp",trace.split("linked consumed",-1).length==3);
+                    if(!live)check(status.getBoolean("codeMode")&&status.getBoolean("twoMcp")&&
+                        status.getBoolean("flashReceipt")&&!feed.contains("fixture_flash_thought"),"Flash trace");
+                }
+                if(live||mode.equals("write")||flash){
                     status.putInt("providerPosts",task.totals().posts());
                     var channel=field(driver,"channel");
                     status.putBoolean("finalText",channel!=null&&!((String)field(channel,"answer")).isBlank());
@@ -370,6 +475,8 @@ final class CliDeviceChecks {
                 }
             }
             check(!dispatched||read,"readback");
+            if(mode.equals("partial"))check(posts==3&&read&&dispatched&&status.getBoolean("toolErrorReturned"),"failed tool recovery");
+            if(trial)check(posts==2&&dispatched&&read&&model.equals(status.getString("trialId")),"trial receipt");
             if(mode.equals("child"))check(child&&spawned,"missing child request or result");
             if(mode.equals("image"))check(image,"missing image");
             if(mode.equals("steer"))check(steered,"missing steer");

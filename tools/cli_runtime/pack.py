@@ -94,7 +94,7 @@ def stage_native(options, temp, readelf):
 def build(options, temp):
     qa = options.host == "dev.vklab.lab.cliproof" and options.debug_keystore and not options.personal_preview
     preview = options.host == DEFAULT and options.personal_preview and not options.debug_keystore
-    check((qa or preview) and options.package == options.host + ".runtime" and options.version >= 11,
+    check((qa or preview) and options.package == options.host + ".runtime" and options.version >= 12,
           "Expected dedicated QA or unsigned personal preview")
     check(re.fullmatch("[a-f0-9]{64}", options.reviewed_notices_sha256), "Pin the reviewed notices archive")
     source_cli.pin(options.notices, options.reviewed_notices_sha256)
@@ -202,7 +202,7 @@ def main():
     parser.add_argument("--out", required=True, type=Path, help="New APK filename, with adjacent .json")
     parser.add_argument("--source", required=True, type=Path, help="Output directory of source_cli.py")
     parser.add_argument("--reviewed-provenance-sha256", required=True, help="Independent SHA-256 pin for provenance.json")
-    parser.add_argument("--version", type=int, default=11)
+    parser.add_argument("--version", type=int, default=12)
     parser.add_argument("--debug-keystore", type=Path, help="For separate test package names only")
     parser.add_argument("--personal-preview", action="store_true", help="Only produce unsigned dev.vklab.lab.runtime")
     parser.add_argument("--notices", type=Path, required=True)

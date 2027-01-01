@@ -15,7 +15,7 @@ final class ApiProvider implements AgentProvider {
     private final long generation;
     private final Observer events;
     private final Open open;
-    private final CodexResponses codex=new CodexResponses(BuildConfig.CLI_RUNTIME);
+    private final CodexResponses codex=new CodexResponses(BuildConfig.CLI_RUNTIME,BuildConfig.CLI_FLASH_PROOF);
     private volatile boolean closed;
     private volatile HttpsURLConnection active;
     private volatile String name="";
@@ -186,7 +186,7 @@ final class ApiProvider implements AgentProvider {
         String model=resolve(choice,false,true);
         if(!vendor.codexSupported(model,choice.effort()))
             throw new Failure("该模型或思考强度不支持 Codex Responses，请重新选择",Reason.OTHER);
-        var spec=vendor.agentSpec(model,vendor.codexEffort(choice.effort()));
+        var spec=vendor.agentSpec(model,vendor.codexEffort(model,choice.effort()));
         var request=codex.prepare(spec,body,vendor.imageLimit(model));
         byte[] payload=ModelProvider.utf8(request.body(),vendor.bodyLimit());
         admission.before(request.characters(),request.image());
@@ -283,7 +283,13 @@ final class ApiProvider implements AgentProvider {
             }
             events.stage(Stage.WAITING);
             int status=connection.getResponseCode();
-            if(status!=200)throw http(status,connection);
+            if(status!=200){
+                if((status==400||status==404||status==422)&&endpoint.endsWith("/responses"))
+                    throw new Failure(vendor.title+" Responses HTTP "+status+(status==404?
+                        " · 模型或接口不可用，请核对型号和账号权限":
+                        " · 请求被拒绝，请核对所选模型的工具、图片、推理强度和上下文限制"),Reason.OTHER);
+                throw http(status,connection);
+            }
             check();events.stage(Stage.HEADERS);
             try(InputStream in=connection.getInputStream()){
                 String result=decoder.read(in,connection.getContentType());

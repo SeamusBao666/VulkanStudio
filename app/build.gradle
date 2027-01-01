@@ -17,6 +17,8 @@ def localPersonal = local4b && phone && localCodex
 // Independent runtime candidate. Keep the baseline build reproducible until device and account acceptance.
 def cliProduct = project.hasProperty('cliProduct')
 def cliProof = project.hasProperty('cliProof')
+def flashProof = project.hasProperty('cliFlashProof')
+if (flashProof && !cliProof) throw new GradleException('Flash verification requires disposable QA')
 def cliUpdateFixture = project.hasProperty('cliUpdateFixture')
 if (cliUpdateFixture && !cliProof) throw new GradleException('Offline update check requires QA')
 if (project.hasProperty('cliStudioProbe')) throw new GradleException('Retired isolated CLI probe')
@@ -65,7 +67,7 @@ if (driverTest || localCodex) layout.buildDirectory.set(file(driverTest ? 'build
 if (phone) layout.buildDirectory.set(file(localCodex ? 'build/phoneCodex' : 'build/phone'))
 if (localPersonal || localEmulator)
     layout.buildDirectory.set(file(localEmulator ? 'build/localSim' : localLab ? 'build/localDevice' : 'build/localPersonal'))
-if (cliProduct) layout.buildDirectory.set(file(cliProof ? 'build/cliProof' : 'build/cliProduct'))
+if (cliProduct) layout.buildDirectory.set(file(flashProof ? 'build/cliFlashProof' : cliProof ? 'build/cliProof' : 'build/cliProduct'))
 def controlLab = project.hasProperty('controlLab')
 def controlProbe = project.hasProperty('controlProbe')
 if ((controlLab || controlProbe) && (play || agentPreview || webPreview || localCodex || project.hasProperty('spatialPreview')))
@@ -181,13 +183,14 @@ android {
             versionCode 73
             versionName previewPlay ? '0.19.1-play-preview' : '0.19.1'
         }
-        if (cliProduct) versionCode 74
+        if (cliProduct) versionCode 75
         if (cliProof) {
             applicationIdSuffix '.cliproof'
             manifestPlaceholders.studioLabel = 'VicoFun CLI QA'
         }
         manifestPlaceholders.codexEnabled = (withCodex && !cliProduct).toString()
         buildConfigField 'boolean', 'CLI_CODE_MODE_PROOF', cliProof.toString()
+        buildConfigField 'boolean', 'CLI_FLASH_PROOF', (flashProof && project.property('cliFlashProof') != 'false').toString()
         buildConfigField 'boolean', 'CLI_RUNTIME', cliProduct.toString()
         buildConfigField 'boolean', 'CODEX_ISOLATED', (withCodex && !cliProduct).toString()
         buildConfigField 'boolean', 'CHATGPT_PLAN', localCodex.toString()

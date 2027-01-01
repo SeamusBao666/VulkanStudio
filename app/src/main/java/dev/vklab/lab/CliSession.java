@@ -133,7 +133,7 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
         // Interrupted or rejected turns must not be replayed as fresh authorization.
         if(!ledger.edit().clear().commit())throw new IOException();
         root=peer.start(nonce,base.files(),responses.port(),responses.token,mcp.port(),mcp.token,
-            "DEEPSEEK".equals(model.provider())&&"deepseek-v4-pro".equals(model.id()));
+            model.provider(),model.id());
         check();
         if(!peer.sameScope()){prior=null;messages.clear();}
         return peer;

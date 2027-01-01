@@ -68,8 +68,10 @@ def main():
             subprocess.run([JVMTests.java / "javac", "-encoding", "UTF-8", "-cp", runtime, "-d", tmp,
                             *(src / (name + ".java") for name in sources),
                             HERE / "CodexTransportChecks.java", HERE / "CodexCliPlanChecks.java"], check=True)
-            subprocess.run([JVMTests.java / "java", "-Dprobe.cli=true", "-Dfile.encoding=UTF-8", "-cp", runtime,
-                            "dev.vklab.lab.CodexCliPlanChecks"], timeout=30, check=True)
+            for flash in ("false", "true"):
+                subprocess.run([JVMTests.java / "java", "-Dprobe.cli=true", "-Dprobe.flash=" + flash,
+                                "-Dfile.encoding=UTF-8", "-cp", runtime,
+                                "dev.vklab.lab.CodexCliPlanChecks"], timeout=30, check=True)
             if args.cli_plan_only:
                 return
             store = Path(tmp) / "loopback.p12"

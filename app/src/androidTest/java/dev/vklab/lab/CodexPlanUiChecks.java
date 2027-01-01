@@ -147,6 +147,28 @@ final class CodexPlanUiChecks {
         test.waitForIdleSync();
         ui.click("builtinTab");option("OpenAI");option(a.getString(R.string.ui_chatgpt_sign_in));
         ui.click("modePicker");option("Agent · Codex");
+        if(mode.equals("astra-model-label")){
+            var picker=(TextView)field(panel,"modelPicker");
+            check(main(()->a.getString(R.string.ai_model,a.getString(R.string.ui_choose_model)).contentEquals(picker.getText())),
+                "fabricated subscription model before listing");
+            ui.click("modelPicker");waitForModels();
+            main(()->{
+                var label=a.getString(R.string.ai_model,MODEL);
+                check(label.contentEquals(picker.getText())&&label.contentEquals(picker.getContentDescription())
+                    &&label.contentEquals(picker.getTooltipText())&&picker.getLineCount()==1,"resolved subscription label");
+                var rows=((AlertDialog)field(panel,"popup")).getListView();
+                check(a.getString(R.string.ui_auto_select).equals(rows.getItemAtPosition(0).toString())&&
+                    rows.performItemClick(rows.getChildAt(0),0,rows.getItemIdAtPosition(0)),"default reset");
+                return null;
+            });
+            test.waitForIdleSync();
+            check(main(()->panel.choices().model().equals(ModelProvider.Selection.AUTO))&&
+                catalogs.get()==1&&posts.isEmpty()&&unexpected.get()==0,"unexpected request or persistence");
+            result.putString("label",MODEL);
+            result.putInt("catalogs",catalogs.get());
+            result.putInt("posts",posts.size());
+            return;
+        }
         if(mode.startsWith("astra-stream-")){probeProgress(result,mode.substring("astra-stream-".length()));return;}
         if(mode.equals("astra-mode-image")){
             try{picture();}finally{
@@ -755,7 +777,7 @@ final class CodexPlanUiChecks {
                 var picker=(TextView)field(panel,"modelPicker");
                 var head=(View)field(panel,"head");
                 var layout=picker.getLayout();
-                var model=a.getString(R.string.ai_model,a.getString(R.string.ai_model_auto));
+                var model=a.getString(R.string.ai_model,MODEL);
                 check(model.contentEquals(picker.getText())&&model.contentEquals(picker.getContentDescription())
                     &&model.contentEquals(picker.getTooltipText()),"unexpected model label");
                 check(layout!=null&&layout.getLineCount()==1&&layout.getEllipsisCount(0)==0

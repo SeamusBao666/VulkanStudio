@@ -12,6 +12,7 @@ final class BuildConfig {
     static final String VERSION_NAME="0.0.0-fixture";
     static final boolean CLI_RUNTIME=Boolean.getBoolean("probe.cli");
     static final boolean CLI_CODE_MODE_PROOF=CLI_RUNTIME;
+    static final boolean CLI_FLASH_PROOF=CLI_RUNTIME&&Boolean.getBoolean("probe.flash");
 }
 
 /** No Android device, network, CLI executable, account, shell or tool implementations. */
@@ -65,7 +66,7 @@ public final class CodexCliPlanChecks {
     private static void deny(CodexResponses wire,String data,String code,String mime)throws Exception{
         var sink=new ArrayList<String>();
         blocked(code,()->wire.forward(new ByteArrayInputStream(data.getBytes(UTF_8)),mime,new Stats(),()->{},sink::add));
-        check(sink.stream().noneMatch(e->e.contains("output_item.done")||e.contains("response.completed")));
+        check(sink.stream().noneMatch(e->e.contains("output_item.done")||e.contains("response.completed")||e.contains(SECRET)));
     }
     private static void aliases()throws Exception{
         // response.output_item.done and response.completed can spell the default differently.
@@ -182,6 +183,91 @@ public final class CodexCliPlanChecks {
             reject(()->wire.prepare(MODEL,invalid.toString(),0));
         }
     }
+    private static final ModelProvider.Selection FLASH=new ModelProvider.Selection("deepseek-flash","high");
+    private static final AgentDriver.Model FLASH_MODEL=new AgentDriver.Model("DEEPSEEK",FLASH.slug(),"high",100000,10000,true);
+    private static String flashRequest(JSONObject... history){
+        var req=CodexTransportChecks.request(FLASH)
+            .put("tools",execRequest().getJSONArray("input").getJSONObject(0).getJSONArray("tools"));
+        for(var item:history)req.getJSONArray("input").put(item);
+        return req.toString();
+    }
+    private static CodexResponses flashWire(boolean codeMode)throws Exception{
+        var wire=new CodexResponses(true,codeMode);
+        wire.prepare(FLASH_MODEL,flashRequest(),0);
+        return wire;
+    }
+    private static void checkFlashReplay(JSONObject body,JSONObject exec){
+        var input=body.getJSONArray("input");
+        check(input.length()==4&&!input.getJSONObject(0).toString().contains(SECRET));
+        var reason=input.getJSONObject(1);
+        check("reasoning".equals(reason.opt("type"))&&SECRET.equals(reason.getJSONArray("content").getJSONObject(0).opt("text")));
+        for(int i=2;i<=3;i++){
+            var item=input.getJSONObject(i);
+            check((i==2?"custom_tool_call":"custom_tool_call_output").equals(item.opt("type")));
+            check(exec.get("call_id").equals(item.opt("call_id"))&&!item.toString().contains(SECRET));
+            if(i==2)for(String k:List.of("id","name","input"))check(exec.get(k).equals(item.opt(k)));
+            if(i==3)check("fixture result".equals(item.opt("output")));
+        }
+    }
+    private static void flashExec()throws Exception{
+        String id="call_Flash_71",mime="text/event-stream";
+        var exec=execCall().put("id","ct_Flash_19").put("call_id",id);
+        var reason=obj("type","reasoning","id","rs_1","summary",list(),
+            "content",list(obj("type","reasoning_text","text",SECRET)));
+        String delta=sse(obj("type","response.reasoning_text.delta","delta",SECRET+"-delta"));
+        String data=frames(reason,exec).replace("event: response.completed",delta+"event: response.completed");
+        var wire=flashWire(true);
+        var sink=new ArrayList<String>();
+        wire.forward(new ByteArrayInputStream(data.getBytes(UTF_8)),mime,new Stats(),()->{},sink::add);
+        check(!sink.toString().contains(SECRET)&&sink.stream().filter(e->e.contains("response.output_item.done")).count()==2);
+        var items=new JSONObject(sink.get(sink.size()-1)).getJSONObject("response").getJSONArray("output");
+        var stripped=items.getJSONObject(0);
+        var emitted=items.getJSONObject(1);
+        check(items.length()==2&&!stripped.has("content")&&stripped.getJSONArray("summary").length()==0);
+        for(String k:List.of("type","name","input","id","call_id"))check(exec.get(k).equals(emitted.get(k)));
+        var receipt=output("custom_tool_call_output").put("call_id",id);
+        String next=flashRequest(stripped,emitted,receipt);
+        checkFlashReplay(new JSONObject(wire.prepare(FLASH_MODEL,next,0).body()),exec);
+        check(!flashWire(true).prepare(FLASH_MODEL,next,0).body().contains(SECRET));
+        blocked("REQ-108",()->wire.prepare(FLASH_MODEL,flashRequest(reason,emitted,receipt),0));
+        blocked("REQ-106",()->wire.prepare(FLASH_MODEL,flashRequest(new JSONObject(emitted.toString()).put("input","changed"),receipt),0));
+        for(String bad:List.of(flashRequest(emitted),flashRequest(emitted,receipt,receipt),
+                flashRequest(emitted,output("function_call_output").put("call_id",id)),
+                flashRequest(emitted,output("custom_tool_call_output").put("call_id",exec.get("id")))))
+            blocked("REQ-107",()->wire.prepare(FLASH_MODEL,bad,0));
+        deny(wire,data,"SSE-112",mime);
+        deny(flashWire(false),data,"SSE-116",mime);
+        for(var invalid:List.of(execCall().put("id",JSONObject.NULL),execCall().put("namespace","mcp__vf"),
+                call().put("name","exec"),execCall().put("input"," ")))
+            deny(flashWire(true),frames(reason,invalid),"SSE-112",mime);
+        deny(flashWire(true),frames(reason,exec,execCall().put("call_id",id)),"SSE-112",mime);
+        deny(flashWire(true),frames(obj("type","reasoning","content",list(obj("type","reasoning_text","text",1))),exec),"SSE-111",mime);
+
+        // Exercise the provider boundary only through the in-memory connection fixture.
+        var vendor=ApiVendor.DEEPSEEK;
+        var queue=new Queue();
+        var stats=new Stats();
+        vendor.configure(KEY);
+        try(var provider=new ApiProvider(vendor,stats,queue)){
+            sink.clear();
+            if(!BuildConfig.CLI_FLASH_PROOF){
+                reject(()->provider.streamCodex(FLASH,flashRequest(),sink::add,YES));
+                check(stats.posts==0&&sink.isEmpty());
+                return;
+            }
+            String endpoint="https://api.deepseek.com/responses";
+            var first=queue.reply(endpoint,KEY,data);
+            provider.streamCodex(FLASH,flashRequest(),sink::add,YES);
+            check(first.closed&&!sink.toString().contains(SECRET)&&FLASH.slug().equals(first.sent().opt("model")));
+            var returned=new JSONObject(sink.get(sink.size()-1)).getJSONObject("response").getJSONArray("output");
+            var second=queue.reply(endpoint,KEY,frames(answer()));
+            var followup=flashRequest(returned.getJSONObject(0),returned.getJSONObject(1),receipt);
+            provider.streamCodex(FLASH,followup,sink::add,YES);
+            checkFlashReplay(second.sent(),exec);
+            check(second.closed&&stats.posts==2&&stats.usage==2&&queue.pending.isEmpty());
+            check(!sink.toString().contains(SECRET)&&sink.get(sink.size()-1).contains("CHECKED"));
+        }finally{vendor.configure(null);}
+    }
     private static final AgentDriver.Model SEARCH_MODEL=new AgentDriver.Model("CHATGPT","gpt-5.5","",100000,10000,true);
     private static JSONObject searchRequest(JSONObject... history){
         var request=CodexTransportChecks.request(MINI).put("model",SEARCH_MODEL.id())
@@ -261,9 +347,38 @@ public final class CodexCliPlanChecks {
     private static String editorRequest(boolean established,JSONObject... history)throws Exception{
         return execRequest(history).toString();
     }
+    private static JSONObject listed(String slug,boolean image){
+        return obj("slug",slug,"visibility","list","input_modalities",image?list("text","image"):list("text"));
+    }
+    private static void catalogDefaults(Queue queue)throws Exception{
+        var client=new ChatGptResponses();
+        try{
+            check(client.catalogDefault(false,true).isEmpty());
+            client.reuseCatalogFor("fixture-owner");
+            String token="synthetic-token-1";
+            var models=list(listed("codex-hidden",true).put("visibility","hide"),
+                listed("codex-output",true).put("output_modalities",list("audio")),listed("codex-realtime",true),
+                listed("plain-first",true),listed("plain-later",true),
+                listed("codex-chat",true).put("supports_tools",false),
+                listed("codex-no-fn",true).put("supports_function_calling",false),
+                listed("codex-first",false).put("supports_tools",true),listed("codex-later",false));
+            queue.reply(MODELS,token,obj("models",models).toString());
+            client.models(token,false);
+            client.reuseCatalogFor("fixture-owner");
+            check(client.catalogDefault(false,false).equals("codex-chat")&&client.catalogDefault(true,false).equals("codex-chat"));
+            check(client.catalogDefault(false,true).equals("codex-first")&&client.catalogDefault(true,true).equals("plain-first"));
+            client.reuseCatalogFor("other-owner");
+            check(client.catalogDefault(false,false).isEmpty());
+            queue.reply(MODELS,token,obj("models",list(listed("chat",false).put("supports_tools",false))).toString());
+            client.models(token,false);
+            check(client.catalogDefault(false,false).equals("chat")&&client.catalogDefault(false,true).isEmpty());
+            check(client.catalogDefault(true,false).isEmpty()&&queue.pending.isEmpty());
+        }finally{client.close();}
+    }
     private static void subscription()throws Exception{
         var queue=new Queue();
         mockSiwc(queue);
+        catalogDefaults(queue);
         var auth=new ChatGptAuth();
         var stats=new Stats();
         var choice=ModelProvider.Selection.AUTO;
@@ -389,9 +504,52 @@ public final class CodexCliPlanChecks {
             reject(()->w.prepare(MODEL,next(changed).toString(),0));
         }
     }
+    private static void catalogCapabilities()throws Exception{
+        var ds=ApiVendor.DEEPSEEK;
+        var oa=ApiVendor.OPENAI;
+        String trial="deepseek-test-preview";
+        check("deepseek-v4-pro".equals(ds.codexDefaultId(false)));
+        check(ds.codexSupported("deepseek-flash","high")==BuildConfig.CLI_FLASH_PROOF);
+        check(!ds.codexAllowed("deepseek-FLASH","",true));
+        check(ds.codexAllowed(trial,"",true)&&!ds.codexSupported(trial,"")&&!ds.codexAllowed(trial,"max",true));
+        check("".equals(ds.codexEffort(trial,""))&&!ds.codexAllowed("gpt-qa","",true));
+        check(!oa.codexAllowed("deepseek-qa","",true)&&!oa.codexAllowed("gpt-qa-audio","",true));
+        check(oa.codexAllowed("ft:gpt-qa:custom","",true)&&!oa.codexAllowed("../gpt","",true));
+        check(!oa.codexAllowed("sk-fake","",true)&&!ds.codexAllowed("https://example.invalid","",true));
+        try{
+            ds.configure("test-only-offline-provider");
+            var rows=list(obj("id",trial,"input_modalities",list("text"),"effort",obj("supported_levels",list("high")),
+                "api_capabilities",obj("anthropic_messages",obj("tool_update","addition-only"))),
+                obj("id","deepseek-other","api_capabilities",obj("responses",obj("supported",false))),
+                obj("id","deepseek-no-tools","supports_tools",false),
+                obj("id","deepseek-book","input_modalities",list("audio")),
+                obj("id","deepseek-new","tool_mode","code_mode_only"),
+                obj("id","deepseek-v4-pro","capabilities",obj("responses",false)));
+            ds.install(ds.profile(),ApiCatalog.fetch(ds,path->obj("data",rows)));
+            check(ds.codexSupported(trial,"high")&&!ds.codexSupported(trial,"max")&&ds.codexTrial(trial));
+            var names=ds.codexCandidates().stream().map(ModelProvider.Model::slug).toList();
+            check(names.equals(List.of(trial,"deepseek-other","deepseek-no-tools","deepseek-new","deepseek-v4-pro")));
+            check(names.stream().filter(id->ds.codexAllowed(id,"",true)).toList().equals(List.of(trial)));
+            check(!ds.entry(trial).usable(true,true));
+            check(ds.models(false,true).size()>1);
+            for(String name:List.of("other","no-tools","book","new","v4-pro"))
+                check(!ds.codexAllowed("deepseek-"+name,"",true));
+            String pro="deepseek-v4-pro";
+            ds.install(ds.profile(),ApiCatalog.fetch(ds,path->obj("data",list(obj("id",pro,
+                "input_modalities",list("text"),"effort",obj("supported_levels",list("low")))))));
+            check(ds.codexSupported(pro,"")&&ds.codexEffort(pro,"").isEmpty()&&ds.codexSupported(pro,"low"));
+            check(!ds.codexSupported(pro,"high")&&ds.codexEffort(pro,"high").equals("high"));
+            check(!ds.entry(pro).usable(true,true)&&ds.entry(pro).usable(false,true));
+            ds.configure("other-test-only-offline-provider");
+            check(!ds.codexSupported(trial,"")&&ds.codexSupported("deepseek-v4-pro",""));
+        }finally{ds.configure(null);}
+        System.out.println("PASS official route, explicit unknown, negative capabilities, image, effort and account boundaries");
+    }
     public static void main(String[] args)throws Exception{
         check(BuildConfig.CLI_RUNTIME);
+        catalogCapabilities();
         modeProof();
+        flashExec();
         subscription();
         execTools();
         nativeCompaction();
@@ -399,6 +557,7 @@ public final class CodexCliPlanChecks {
         aliases();
         duplicateAndKind();
         receipts();
+        System.out.println("PASS offline Flash exec, private replay, receipt binding, provider gate="+BuildConfig.CLI_FLASH_PROOF+", SIWC catalog defaults");
         System.out.println("PASS Codex CLI / SIWC Astra Lite: null MIME, native exec, nested MCP identities and replay, blocked unconfirmed handoff, native wait, compaction, deferred MCP, default aliases, scopes, kinds, duplicates, receipts, account");
     }
 }

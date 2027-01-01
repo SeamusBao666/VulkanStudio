@@ -6,14 +6,15 @@ p.add_argument("--serial",required=True)
 p.add_argument("--runtime",type=Path,required=True)
 p.add_argument("--log",type=Path,required=True)
 p.add_argument("--original",type=Path,help="9a31693 preview host for the original Astra reproduction only")
-p.add_argument("cases",nargs="+",choices=["notices","update-menu","upgrade-install","upgrade-seed","upgrade-seed-codex","upgrade-check","upgrade-pair","upgrade-removed","upgrade-restored","astra-mode-write","astra-mode-break","recover","install","refresh","pair","draft","native","openai","deepseek","deepseek-delay","cancel","resume","absent","remove","clean","steer","child","image","shell","reap","pauseon","pauseoff","screen","write","sizes","siwc-native","siwc-review","astra-original","astra-mode-surface","astra-mode-child","astra-mode-child-read","astra-mode-edit","astra-mode-edit-run","astra-mode-edit-boundary","astra-mode-resume","astra-mode-no-proof","astra-mode-wait","astra-mode-mcp","astra-mode-multi","astra-mode-image","astra-native"]+
+p.add_argument("--flash-proof",action="store_true",help="use the isolated Flash QA output")
+p.add_argument("cases",nargs="+",choices=["notices","update-menu","upgrade-install","upgrade-seed","upgrade-seed-codex","upgrade-check","upgrade-pair","upgrade-removed","upgrade-restored","astra-mode-write","astra-mode-break","recover","install","refresh","pair","draft","native","openai","deepseek","deepseek-delay","flash","astra-model-label","trial-deepseek","trial-openai","partial","catalog-default","catalog-pro","catalog-flash","model-switch","cancel","resume","absent","remove","clean","steer","child","image","shell","reap","pauseon","pauseoff","screen","write","sizes","siwc-native","siwc-review","astra-original","astra-mode-surface","astra-mode-child","astra-mode-child-read","astra-mode-edit","astra-mode-edit-run","astra-mode-edit-boundary","astra-mode-resume","astra-mode-no-proof","astra-mode-wait","astra-mode-mcp","astra-mode-multi","astra-mode-image","astra-native"]+
     ["astra-decision-"+case for case in ("allow","deny","cancel","stale","hold","recreate")]+
     ["astra-stream-"+case for case in ("slow","fast","native","stop","eof","timeout","blank","empty","reasoning","extra")])
 a=p.parse_args()
 sdk=Path(os.environ["ANDROID_HOME"])
 bt=sdk/"build-tools/36.0.0"
 qa="dev.vklab.lab.cliproof"
-host=Path("app/build/cliProof/outputs/apk")
+host=Path("app/build/cliFlashProof/outputs/apk" if a.flash_proof else "app/build/cliProof/outputs/apk")
 pkgs={qa:host/"debug/app-debug.apk",qa+".test":host/"androidTest/debug/app-debug-androidTest.apk",qa+".runtime":a.runtime}
 if "upgrade-install" in a.cases:
  if a.cases[0]!="upgrade-install" or not set(a.cases)<=set(("upgrade-install","upgrade-seed","upgrade-seed-codex")): raise SystemExit("Old fixture only")

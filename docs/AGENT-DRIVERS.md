@@ -18,7 +18,7 @@ OpenAI 的订阅与 API Key 各有授权、配额和计费方式。下表记录�
 | GLM · 标准 API Key | Chat Completions | 不支持 |
 | 本地 4B | 本机 llama.cpp | 不支持 |
 
-- [Claude、Gemini 与 GLM 续接](PROVIDER-COMPATIBILITY.md)覆盖调用 ID、签名、工具结果、图片、错误和截断。Codex 仅开放通过检查的 Responses 组合，参见 [DeepSeek 官方说明](https://api-docs.deepseek.com/quick_start/agent_integrations/codex/)。
+- [Claude、Gemini 与 GLM 续接](PROVIDER-COMPATIBILITY.md)覆盖调用 ID、签名、工具结果、图片、错误和截断。个人 CLI 仅用既有官方 Responses 路由。未确认的合法 API 型号可由本人手选试用，不会自动探测、切换模型或增加权限。目录和测试边界见[可选组件](../tools/cli_runtime/README.md#厂商与数据范围)，参见 [DeepSeek 官方说明](https://api-docs.deepseek.com/quick_start/agent_integrations/codex/)。
 - ChatGPT 套餐仅用于符合资格的[非 Play 个人本地构建](BUILD-THREE-DRIVERS.md)（`-PlocalCodex`，含自行签名的 ARM64 个人版）。按 [OpenAI 资格说明](https://developers.openai.com/siwc/token-sharing-open-source)复核用途和许可。仓库可以公开查看不代表已获得发行资格。普通直装版、Lite 和 Play 不使用套餐。不要复制其他应用的登录信息或在代码中放入凭据。
 - 默认直装基准保留 ADK 和原有 Codex JNI。Lite 与 Play 只含 ADK。渠道限制优先于表中的协议支持。
 

@@ -31,7 +31,7 @@ final class PlanBackgroundChecks {
             test.waitForIdleSync();
             var model=(android.widget.TextView)field(plan.panel,"modelPicker");
             var mode=(android.widget.TextView)field(plan.panel,"modePicker");
-            String auto=a.getString(R.string.ai_model,a.getString(R.string.ai_model_auto));
+            String auto=a.getString(R.string.ai_model,"gpt-6.3-astra");
             check(auto.contentEquals(model.getText())&&model.getLineCount()==1
                 &&model.getLayout().getEllipsisCount(0)==0&&mode.getLayout().getEllipsisCount(0)==0
                 &&mode.getText().toString().contains(engine.title),"model or engine clipped");

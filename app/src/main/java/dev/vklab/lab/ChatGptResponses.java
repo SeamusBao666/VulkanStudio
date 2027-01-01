@@ -140,6 +140,16 @@ final class ChatGptResponses {
         return generate(accessToken,instructions,userText,List.of(),Selection.AUTO);
     }
 
+    // Reuse the exact provider selector, without an extra catalog request or a guessed first row.
+    String catalogDefault(boolean image,boolean agent){
+        if(catalog==null||catalogOwner==null)return "";
+        Turn turn=new Turn();
+        turn.image=image;
+        turn.agent=agent;
+        try{return select(turn,catalog);}
+        catch(Failure unavailable){return "";}
+    }
+
     List<Model> models(String token,boolean image) throws Exception {
         Turn turn=new Turn();
         turn.listing=true;

@@ -86,7 +86,7 @@ final class RuntimeEndpoint extends Binder implements IBinder.DeathRecipient {
                     String ticket=data.readString();
                     int mcp=data.readInt();
                     String mcpTicket=data.readString();
-                    boolean deepSeekPro=data.readBoolean();
+                    int catalogCode=data.readInt();
                     require(port>0&&port<=65535&&ticket!=null&&ticket.length()>=24&&ticket.length()<=256);
                     require(mcp==0||mcp>0&&mcp<=65535&&mcp!=port&&mcpTicket!=null&&
                             mcpTicket.length()>=24&&mcpTicket.length()<=256&&!ticket.equals(mcpTicket));
@@ -95,7 +95,9 @@ final class RuntimeEndpoint extends Binder implements IBinder.DeathRecipient {
                         pipes.add(fromHost);
                         var toHost=new ParcelFileDescriptor.AutoCloseOutputStream(pipe(data));
                         pipes.add(toHost);
+                        Integer trailer=data.dataAvail()==Integer.BYTES?data.readInt():null;
                         data.enforceNoDataAvail();
+                        var catalog=RuntimeWire.Catalog.decode(catalogCode,trailer);
                         stage=3;
                         var tree=new LinkedHashMap<String,String>();
                         RuntimeWire.read(in,tree);
@@ -109,7 +111,7 @@ final class RuntimeEndpoint extends Binder implements IBinder.DeathRecipient {
                         stage=4;
                         workspace=new WorkspaceFiles(context.getNoBackupFilesDir(),scope,tree);
                         stage=5;
-                        server=launch(port,ticket,mcp,mcpTicket,deepSeekPro);
+                        server=launch(port,ticket,mcp,mcpTicket,catalog);
                         stage=6;
                         pump(fromHost,server.getOutputStream());
                         pump(server.getInputStream(),toHost);
@@ -163,27 +165,39 @@ final class RuntimeEndpoint extends Binder implements IBinder.DeathRecipient {
         return true;
     }
 
-    // Only the text model. The signed host still pins the provider, endpoint, account and budget.
+    // One selected model per workspace. The signed host pins the provider, endpoint, account and budget.
     // Metadata from https://api-docs.deepseek.com/quick_start/agent_integrations/codex/
     // No desktop script, account config, Alpha Search, remote model discovery or browser.
-    private static final String DEEPSEEK_PRO="""
-        {"models":[{
-          "slug":"deepseek-v4-pro","display_name":"DeepSeek-V4-Pro","description":"DeepSeek V4 Pro",
+    private static String deepSeekCatalog(RuntimeWire.Catalog catalog)throws IOException{
+        String model=switch(catalog){
+            case PRO -> """
+                "display_name":"DeepSeek-V4-Pro","description":"DeepSeek V4 Pro","priority":2,
+                "input_modalities":["text"],"supports_image_detail_original":false,"supports_reasoning_summaries":false,
+                """;
+            case FLASH -> """
+                "display_name":"DeepSeek-Flash","description":"DeepSeek Flash","priority":1,
+                "input_modalities":["text","image"],"supports_image_detail_original":true,"supports_reasoning_summaries":true,
+                "tool_mode":"code_mode_only","node_repl_disabled":true,"supports_search_tool":false,
+                """;
+            default -> throw new IOException("No DeepSeek catalog");
+        };
+        return "{\"models\":[{\"slug\":\""+catalog.slug+"\","+model+"""
           "prefer_websockets":false,"support_verbosity":true,"default_verbosity":"low",
-          "apply_patch_tool_type":"freeform","web_search_tool_type":"text","input_modalities":["text"],
-          "supports_image_detail_original":false,"truncation_policy":{"mode":"tokens","limit":10000},
+          "apply_patch_tool_type":"freeform","web_search_tool_type":"text",
+          "truncation_policy":{"mode":"tokens","limit":10000},
           "supports_parallel_tool_calls":true,"multi_agent_version":"v2","use_responses_lite":false,
           "include_skills_usage_instructions":false,"context_window":1048576,"max_context_window":1048576,
           "effective_context_window_percent":95,"comp_hash":"3000","reasoning_summary_format":"experimental",
           "default_reasoning_summary":"none","default_reasoning_level":"high","supported_reasoning_levels":[
             {"effort":"low","description":"Low"},{"effort":"high","description":"High"},{"effort":"max","description":"Max"}],
           "shell_type":"shell_command","visibility":"list","minimal_client_version":"0.164.0",
-          "supported_in_api":true,"priority":2,"experimental_supported_tools":[],
-          "supports_reasoning_summaries":false,"base_instructions":"Assist the user with the authorized project. Follow the editor instructions and preserve unrelated work."
+          "supported_in_api":true,"experimental_supported_tools":[],
+          "base_instructions":"Assist the user with the authorized project. Follow the editor instructions and preserve unrelated work."
         }]}
         """;
+    }
 
-    private java.lang.Process launch(int port,String ticket,int mcp,String mcpTicket,boolean deepSeekPro)throws Exception{
+    private java.lang.Process launch(int port,String ticket,int mcp,String mcpTicket,RuntimeWire.Catalog catalog)throws Exception{
         var dir=new File(context.getApplicationInfo().nativeLibraryDir);
         var supervisor=new File(dir,"libvfrun.so");
         var engine=new File(dir,"libcodex.so");
@@ -216,14 +230,15 @@ final class RuntimeEndpoint extends Binder implements IBinder.DeathRecipient {
             "model_providers.studio.request_max_retries=0","model_providers.studio.stream_max_retries=0",
             "analytics.enabled=false","feedback.enabled=false","check_for_update_on_startup=false",
             "features.remote_models=false","features.plugins=false","features.hooks=false",
-            "features.multi_agent=true","features.shell_tool=true","features.code_mode=false","features.code_mode_host=true",
+            "features.multi_agent=true","features.shell_tool=true","features.code_mode_host=true",
+            "features.code_mode="+(catalog==RuntimeWire.Catalog.FLASH),
             "features.remote_control=false","web_search=\"disabled\"","shell_environment_policy.inherit=\"none\"",
             "shell_environment_policy.set.PATH=\"/system/bin\"","shell_environment_policy.set.SHELL=\"/system/bin/sh\""
         })Collections.addAll(args,"-c",setting);
-        if(deepSeekPro){
-            var catalog=workspace.home.resolve("models.json");
-            Files.write(catalog,DEEPSEEK_PRO.getBytes(UTF_8),StandardOpenOption.CREATE_NEW);
-            Collections.addAll(args,"-c","model_catalog_json=\""+catalog+"\"","-c","model=\"deepseek-v4-pro\"");
+        if(catalog!=RuntimeWire.Catalog.DEFAULT){
+            var path=workspace.home.resolve("models.json");
+            Files.write(path,deepSeekCatalog(catalog).getBytes(UTF_8),StandardOpenOption.CREATE_NEW);
+            Collections.addAll(args,"-c","model_catalog_json=\""+path+"\"","-c","model=\""+catalog.slug+"\"");
         }
         var cmd=new ProcessBuilder(args).directory(workspace.cwd.toFile());
         var env=cmd.environment();

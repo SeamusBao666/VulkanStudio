@@ -51,7 +51,7 @@ final class RuntimePeer implements AutoCloseable {
         return intent;
     }
 
-    private static int verify(Context c)throws IOException{
+    private static int verify(Context c,int minimum)throws IOException{
         var pm=c.getPackageManager();
         String pkg=name(c),perm=pkg+".BIND";
         try{
@@ -59,7 +59,7 @@ final class RuntimePeer implements AutoCloseable {
             var service=pm.getServiceInfo(leaseIntent(c).getComponent(),0);
             var pi=pm.getPermissionInfo(perm,0);
             int uid=entry.applicationInfo.uid;
-            if(pm.getPackageInfo(pkg,0).getLongVersionCode()<11
+            if(pm.getPackageInfo(pkg,0).getLongVersionCode()<minimum
                ||service.applicationInfo.uid!=uid||!service.enabled||!service.exported
                ||!entry.processName.equals(service.processName)||!perm.equals(service.permission)
                ||!pkg.equals(service.packageName)||!entry.enabled||!entry.exported||!entry.applicationInfo.enabled||uid==android.os.Process.myUid()
@@ -75,8 +75,12 @@ final class RuntimePeer implements AutoCloseable {
         }
     }
 
+    private static int verify(Context c)throws IOException{return verify(c,11);}
     static boolean available(Context c){
         try{return verify(c)>=0;}catch(IOException ex){return false;}
+    }
+    static boolean supportsFlash(Context c){
+        try{return verify(c,RuntimeWire.FLASH_VERSION)>=0;}catch(IOException ex){return false;}
     }
     RuntimePeer(Context c,IBinder binder)throws IOException{
         app=c.getApplicationContext();
@@ -128,8 +132,19 @@ final class RuntimePeer implements AutoCloseable {
     }
     String start(String scope,Map<String,String> files,int providerPort,String token,
                  int mcpPort,String mcpToken,boolean deepSeekPro)throws IOException{
+        return start(scope,files,providerPort,token,mcpPort,mcpToken,
+            deepSeekPro?RuntimeWire.Catalog.PRO:RuntimeWire.Catalog.DEFAULT);
+    }
+    String start(String scope,Map<String,String> files,int providerPort,String token,
+                 int mcpPort,String mcpToken,String provider,String modelId)throws IOException{
+        return start(scope,files,providerPort,token,mcpPort,mcpToken,RuntimeWire.Catalog.select(provider,modelId));
+    }
+    private String start(String scope,Map<String,String> files,int providerPort,String token,
+                         int mcpPort,String mcpToken,RuntimeWire.Catalog catalog)throws IOException{
         if(!started.compareAndSet(false,true))throw new IOException("Runtime already started");
         try{
+            if(catalog==RuntimeWire.Catalog.FLASH&&uid!=verify(app,RuntimeWire.FLASH_VERSION))
+                throw new IOException("Runtime disconnected");
             var receive=ParcelFileDescriptor.createPipe();
             try(var toEditor=receive[1]){
                 input=new ParcelFileDescriptor.AutoCloseInputStream(receive[0]);
@@ -140,9 +155,12 @@ final class RuntimePeer implements AutoCloseable {
                     call(RuntimeWire.START,p->{
                         p.writeString(scope);
                         p.writeInt(providerPort);p.writeString(token);
-                        p.writeInt(mcpPort);p.writeString(mcpToken);p.writeBoolean(deepSeekPro);
+                        p.writeInt(mcpPort);p.writeString(mcpToken);p.writeInt(catalog.code);
                         p.writeTypedObject(tree,0);
                         p.writeTypedObject(fromEditor,0);p.writeTypedObject(toEditor,0);
+                        // v11 reads any nonzero int as true. Its enforceNoDataAvail rejects this
+                        // extension before it can start a Flash request with the Pro catalog.
+                        if(catalog==RuntimeWire.Catalog.FLASH)p.writeInt(RuntimeWire.FLASH_TRAILER);
                     },p->{
                         cwd[0]=p.readString();
                         if(cwd[0]==null||!cwd[0].startsWith("/"))throw new IOException("Workspace unavailable");
@@ -210,6 +228,32 @@ final class RuntimePeer implements AutoCloseable {
 /** Compiled unchanged into both APKs. Binary framing avoids Binder's payload limit and JSON expansion. */
 final class RuntimeWire {
     static final int VERSION=3;
+    static final int FLASH_VERSION=12,FLASH_TRAILER=0x56464632; // VFF2
+    // 0 and 1 retain the IPC3 Parcel.writeBoolean layout. No model name crosses Binder.
+    enum Catalog {
+        DEFAULT(0,null),PRO(1,"deepseek-v4-pro"),FLASH(2,"deepseek-flash");
+        final int code;
+        final String slug;
+        Catalog(int code,String slug){this.code=code;this.slug=slug;}
+        static Catalog select(String provider,String model)throws IOException{
+            if("DEEPSEEK".equals(provider)){
+                if(PRO.slug.equals(model))return PRO;
+                if(FLASH.slug.equals(model))return FLASH;
+                // The generic profile writes no vendor metadata. thread/start pins the exact user choice.
+                // Only the host can send a request, after account, Responses and catalog checks.
+                if(model!=null&&model.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,191}")&&!model.contains(".."))
+                    return DEFAULT;
+            }else if(("CHATGPT".equals(provider)||"OPENAI".equals(provider))&&
+                     !PRO.slug.equals(model)&&!FLASH.slug.equals(model))return DEFAULT;
+            throw new IOException("Unsupported runtime model");
+        }
+        static Catalog decode(int code,Integer trailer)throws IOException{
+            if(code==DEFAULT.code&&trailer==null)return DEFAULT;
+            if(code==PRO.code&&trailer==null)return PRO;
+            if(code==FLASH.code&&trailer!=null&&trailer==FLASH_TRAILER)return FLASH;
+            throw new IOException("Invalid runtime catalog");
+        }
+    }
     static final String ID="dev.vklab.runtime.v"+VERSION;
     static final int START=IBinder.FIRST_CALL_TRANSACTION,SNAPSHOT=START+1,REPLACE=START+2,CLOSE=START+3,KEEP=START+4;
     static final int LIMIT=(int)Math.min(128L<<20,Runtime.getRuntime().maxMemory()/8);
