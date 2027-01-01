@@ -365,7 +365,8 @@ final class CliDeviceChecks {
             }
             if(op.equals("queries")&&n>1){
                 check(input.contains("qa_step_"+(n-1))&&input.contains("function_call_output"),"missing query receipt");
-                if(n==5)check(input.contains("VF_SOURCE_4801"),"wrong terminal head");
+                if(n==5)check(input.contains("VF_SOURCE_4801")&&!input.contains("读取文件开头 · main.cpp"),
+                    "terminal receipt missing or display string echoed");
                 if(n==6)check(input.contains("visible.h"),"wrong terminal path");
             }
             if(op.equals("queries")&&n<=6)item=switch(n){
@@ -714,6 +715,11 @@ final class CliDeviceChecks {
                             BuildConfig.VERSION_CODE==78,"unexpected review");
                         status.putString("stage","reproduced");
                     }else{
+                        if(mode.equals("dispatch-queries")){
+                            check(feed.contains("读取文件开头 · main.cpp")&&feed.contains("列出工程目录 · src")&&
+                                !feed.contains("VF_SOURCE_4801"),"terminal summary missing or leaked source");
+                            status.putBoolean("terminalSummaries",true);
+                        }
                         int expected=mode.equals("dispatch-queries")?6:1;
                         check(!mode.contains("browser-boundary")&&posts==expected+1&&task.totals().tools()==expected&&feed.contains(marker),
                             "unverified operation");

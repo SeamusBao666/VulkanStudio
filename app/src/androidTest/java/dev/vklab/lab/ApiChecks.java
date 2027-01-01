@@ -237,12 +237,20 @@ final class ApiChecks extends ProviderContract {
             check(selected.slug().equals(model)&&selected.effort().equals("high"),"catalog choice");
             click("modelPicker");
             modelDialog();check(gets.get()==2,"unexpected GET on reopen");
+            var directory=vendor.directorySnapshot();
+            var previous=((AlertDialog)field(panel,"popup")).getListView();
+            var choices=new ArrayList<String>();
+            for(int i=0;i<previous.getCount();i++)choices.add(previous.getItemAtPosition(i).toString());
+            check(directory!=null&&choices.stream().anyMatch(row->row.contains(model))&&
+                choices.contains(a.getString(R.string.ui_custom_model)),"missing directory choice");
             test.press(a.getString(R.string.ai_refresh_models));
             modelDialog();check(gets.get()==3,"refresh failure");
             var dialog=(AlertDialog)field(panel,"popup");
             var rows=dialog.getListView();
-            check(rows.getCount()==1&&a.getString(R.string.ui_custom_model).equals(rows.getItemAtPosition(0)),
-                "failed directory must offer only explicit manual entry");
+            check((boolean)field(panel,"directoryFailed")&&directory==vendor.directorySnapshot()&&
+                rows.getCount()==choices.size(),"failed refresh replaced this login's directory");
+            for(int i=0;i<rows.getCount();i++)check(choices.get(i).equals(rows.getItemAtPosition(i).toString()),
+                "failed refresh changed directory entries");
             test.runOnMainSync(()->dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick());
             check(selected.equals(field(panel,"selection")),"refresh overwrote selection");
         }finally{

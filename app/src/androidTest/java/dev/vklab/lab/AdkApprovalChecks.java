@@ -420,6 +420,8 @@ final class AdkApprovalChecks {
                 check(wire.contains("workspace")&&wire.contains("edit")&&wire.contains("run"),"tools not offered");
             }
             if(i==2)check(wire.contains("QA_ADK_SOURCE"),"wrong file content");
+            if(i>0)check(!wire.contains("替换 · main.cpp")&&!wire.contains("读取 · main.cpp")&&
+                !wire.contains("编译试跑 · 退出码"),"display summaries leaked to model");
             if(i==4){
                 check(wire.contains(marker)&&main(()->a.current().name.equals(project.name)&&
                     a.current().source().equals(project.source().replace(",77);",","+number+");"))),"missing compile output");
@@ -441,6 +443,12 @@ final class AdkApprovalChecks {
         check(usage.posts()==5&&usage.tools()==4&&posts.size()==before+5&&prompts==(manual?1:0)&&
             !task.canTransfer()&&main(()->field(session,"confirmation")==null&&
             CodexUiChecks.text(((ChatFeed)field(panel,"feed")).view).contains(done)),"wrong usage, confirmation or answer");
+        var feed=main(()->CodexUiChecks.text(((ChatFeed)field(panel,"feed")).view));
+        check(feed.contains("读取 · main.cpp · "+project.source().length()+" 字符"),"read summary");
+        check(feed.contains("替换 · main.cpp · 5 → 5 字符"),"edit summary");
+        check(feed.contains("编译试跑 · 退出码 0"),"run summary");
+        check(!feed.contains("QA_ADK_SOURCE")&&!feed.contains("printf("),"source in summaries");
+        result.putBoolean(prefix+"ToolSummaries",true);
         result.putInt(prefix+"Prompts",prompts);result.putInt(prefix+"Tools",4);result.putInt(prefix+"Posts",5);
         result.putBoolean(prefix+"Released",true);
     }

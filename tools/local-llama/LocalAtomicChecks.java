@@ -120,7 +120,7 @@ public final class LocalAtomicChecks {
         var page=obj("log",log,"next",log.length()+1000);
         LocalContext.Budget.coding(8192).limitReceipt("log",page);
         require(page.getInt("next")==1512);
-        System.out.println("PASS source discovery, six and ten bound tools, read paging, bounded history, injected/hidden arguments, LOCAL driver matrix and bounded logs");
+        System.out.println("PASS source discovery, six and eleven bound tools, read paging, bounded history, injected/hidden arguments, LOCAL driver matrix and bounded logs");
         System.exit(0);
     }
 }
