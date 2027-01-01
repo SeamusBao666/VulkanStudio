@@ -25,6 +25,8 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.EnumMap;
+import java.util.List;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -131,30 +133,123 @@ final class GithubRelease {
             host=info; assets=rows; used=hostIds;
         }
         Info host() { return host; }
-        RuntimeOffer runtime(long installedHost, String installedVersion, String[] abis) throws IOException {
-            if (host.code()!=installedHost || !host.version().equals(installedVersion)
-                    || !java.util.Arrays.asList(abis).contains("arm64-v8a")) return null;
-            RuntimeOffer found=null;
+        private JsonObject unique(String filename) throws IOException {
+            JsonObject found=null;
             for (var row:assets.entrySet()) {
-                var asset=row.getValue();
-                String name=string(asset,"name");
-                if (!RUNTIME.equalsIgnoreCase(name)) continue;
-                require(RUNTIME.equals(name) && found==null && !used.contains(row.getKey()));
-                String sha=digest(asset);
-                require(!sha.equals(host.sha256()));
-                found=new RuntimeOffer(host,assetUrl(asset),positive(asset,"size",MAX_APK),sha);
+                String name=string(row.getValue(),"name");
+                if (!filename.equalsIgnoreCase(name)) continue;
+                require(filename.equals(name) && found==null && !used.contains(row.getKey()));
+                found=row.getValue();
             }
             return found;
         }
+
+        private boolean matches(long installed, String version, String[] abis) {
+            return host.code()==installed && host.version().equals(version)
+                    && java.util.Arrays.asList(abis).contains("arm64-v8a");
+        }
+
+        // Existing releases only identified the Codex asset by name. Never guess its version.
+        RuntimeOffer runtime(long installedHost, String installedVersion, String[] abis) throws IOException {
+            if (!matches(installedHost,installedVersion,abis)) return null;
+            var asset=unique(Component.RUNTIME.filename);
+            return asset==null ? null : new RuntimeOffer(host,asset,Component.RUNTIME,0,null,0,0,installedHost,installedVersion);
+        }
+
+        // Check the *installed* pair before either upgrade. Return only the next safe step.
+        // The v1 editor descriptor is unchanged so previous versions can still update.
+        Plan plan(long installedHost, String installedVersion, String[] abis, int protocol,
+                  InstalledRuntime installed) throws IOException {
+            boolean upgrade=host.code()>installedHost;
+            if (upgrade && installed.code()==0) return new Plan(Step.HOST,List.of());
+            if (!upgrade && !matches(installedHost,installedVersion,abis)) return new Plan(Step.COMPONENTS,List.of());
+            if (!java.util.Arrays.asList(abis).contains("arm64-v8a")) return new Plan(Step.BLOCKED,List.of());
+            var index=unique("vicofun-components.json");
+            if (index==null) {
+                // Legacy metadata cannot promise that an installed runtime will survive a host upgrade.
+                if (upgrade) return new Plan(Step.BLOCKED,List.of());
+                var legacy=runtime(installedHost,installedVersion,abis);
+                return new Plan(Step.COMPONENTS,legacy==null?List.of():List.of(legacy));
+            }
+            var data=readJson(assetUrl(index),positive(index,"size",MAX_DESCRIPTOR),digest(index));
+            require(data.size()==4 && positive(data,"schema",1)==1 && host.sha256().equals(string(data,"hostSha256")));
+            var target=object(data.get("runtimeSupport"));
+            int low=code(target,"min"), high=code(target,"max"), wireTarget=code(target,"protocol");
+            require(target.size()==3 && low<=high);
+            boolean compatible=installed.code()>=low && installed.code()<=high && installed.protocol()==wireTarget;
+            if (upgrade && compatible) return new Plan(Step.HOST,List.of());
+            var rows=array(data,"components");
+            require(rows.size()<=Component.values().length);
+            var seen=new HashSet<Component>();
+            var hashes=new HashSet<String>();
+            var offers=new EnumMap<Component,RuntimeOffer>(Component.class);
+            for (var element:rows) {
+                var row=object(element);
+                var kind=switch(string(row,"id")) {
+                    case "runtime" -> Component.RUNTIME;
+                    case "tools" -> Component.TOOLS;
+                    default -> throw invalid();
+                };
+                var asset=unique(kind.filename);
+                require(row.size()==14 && seen.add(kind) && asset!=null
+                        && asset==assets.get(positive(row,"assetId",Long.MAX_VALUE))
+                        && (host.packageName()+kind.suffix).equals(string(row,"packageName"))
+                        && host.signerSha256().equals(string(row,"signerSha256"))
+                        && "vicofun-signed".equals(string(row,"distribution"))
+                        && positive(row,"size",MAX_APK)==positive(asset,"size",MAX_APK)
+                        && digest(asset).equals(string(row,"sha256")) && hashes.add(digest(asset)));
+                int code=code(row,"versionCode"), min=code(row,"minHost"), max=code(row,"maxHost");
+                int wire=code(row,"protocol");
+                String version=string(row,"versionName");
+                var deps=object(row.get("requires"));
+                boolean tools=kind==Component.TOOLS;
+                int runtime=tools && deps.size()>0 ? code(deps,"runtime") : 0;
+                require(min<=max && version.matches("[0-9A-Za-z][0-9A-Za-z._+-]{0,63}")
+                        && (tools ? deps.size()==0 || deps.size()==1 && runtime>=14 : deps.size()==0 && code>=11));
+                if (installedHost<min || installedHost>max || host.code()<min || host.code()>max
+                        || !"arm64-v8a".equals(string(row,"abi"))) continue;
+                if (tools) {
+                    if (upgrade || wire!=TOOLS_PROTOCOL || runtime>0 && (!compatible || installed.code()<runtime)) continue;
+                } else if (code<low || code>high || wire!=wireTarget || wire!=protocol || code<=installed.code())
+                    continue;
+                offers.put(kind,new RuntimeOffer(host,asset,kind,code,version,wire,runtime,installedHost,installedVersion));
+            }
+            if (upgrade) return new Plan(offers.isEmpty()?Step.BLOCKED:Step.RUNTIME_FIRST,List.copyOf(offers.values()));
+            return new Plan(Step.COMPONENTS,List.copyOf(offers.values()));
+        }
     }
 
-    private static final String RUNTIME="VicoFun-Runtime-ARM64.apk";
+    private static int code(JsonObject row,String key)throws IOException {
+        return (int)positive(row,key,2_100_000_000L);
+    }
+    record InstalledRuntime(long code,int protocol) {}
+    enum Step { HOST, COMPONENTS, RUNTIME_FIRST, BLOCKED }
+    record Plan(Step step,List<RuntimeOffer> offers) {}
+    static final int TOOLS_PROTOCOL=1;
+    enum Component {
+        RUNTIME(".runtime","VicoFun-Runtime-ARM64.apk"),
+        TOOLS(".tools","VicoFun-Tools-ARM64.apk");
+        final String suffix,filename;
+        Component(String suffix,String filename){this.suffix=suffix;this.filename=filename;}
+    }
     final class RuntimeOffer {
         final Info host;
-        final String url, sha;
-        final long size;
-        private RuntimeOffer(Info origin, String asset, long bytes, String digest) {
-            host=origin; url=asset; size=bytes; sha=digest;
+        final Component kind;
+        final String packageName, url, sha, version;
+        final int code, protocol, minRuntime;
+        final long size, localCode;
+        final String localVersion;
+        private RuntimeOffer(Info origin, JsonObject asset, Component type, int code, String version,
+                             int protocol, int minRuntime, long localCode, String localVersion) throws IOException {
+            this.localCode=localCode; this.localVersion=localVersion;
+            host=origin; kind=type; packageName=origin.packageName()+type.suffix;
+            url=assetUrl(asset); size=positive(asset,"size",MAX_APK); sha=digest(asset);
+            require(!sha.equals(host.sha256()));
+            this.code=code; this.version=version; this.protocol=protocol; this.minRuntime=minRuntime;
+        }
+        boolean offered(long installed, long runtime) {
+            // Legacy releases cannot establish an upgrade before download. Offer only on absence.
+            return installed>=0 && (installed==0 || code>installed) && runtime>=minRuntime;
         }
         // This method is called only after an explicit user action.
         File download(File cache, Progress progress) throws IOException {

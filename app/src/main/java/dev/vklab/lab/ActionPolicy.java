@@ -16,6 +16,17 @@ enum ActionPolicy {
     SAVE, DRAFT, IMPORT, ORDER, GIT_STAGE, GIT_COMMIT, GIT_CHANGE, TERMINAL, SPEECH,
     CONTROL, HANDOFF, IMAGE, OUTPUT, OPEN_BROWSER, PAGE, PAGE_CONTROL, SURFACE;
 
+    /** Final UI classification. Only an existing, validated grant can produce ALLOW.
+     * Required consent always stays interactive, including under automatic approval. */
+    enum Check { ALLOW, REVIEW, CONSENT }
+    private static Check classify(boolean once,boolean granted){
+        if(once)return Check.REVIEW;
+        return granted?Check.ALLOW:Check.CONSENT;
+    }
+    static Check required(boolean manual){return classify(manual,false);}
+    static Check function(boolean manual,boolean externalSource,boolean launch,boolean warning,boolean granted){
+        return classify((manual||externalSource)&&(launch||warning),granted);
+    }
     static ActionPolicy of(JSONObject c){return StudioActionSchema.policy(c.optString("action"));}
 
     // Only the editor knows the task directory and whether a bare save targets an

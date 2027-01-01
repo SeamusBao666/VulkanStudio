@@ -391,7 +391,7 @@ final class AgentChecks {
                 check(root!=null&&!root.findAccessibilityNodeInfosByText(activity.getString(R.string.ui_chat_mode)).isEmpty()&&
                     !root.findAccessibilityNodeInfosByText(activity.getString(R.string.engine_default)).isEmpty(),
                     "missing Chat or default driver");
-                for(var engine:AgentDriver.Engine.values())
+                for(var engine:AgentDriver.Engine.editorAccounts())
                     check(!root.findAccessibilityNodeInfosByText("Agent · "+engine.title).isEmpty(),"missing "+engine.title);
                 test.press("Agent · ADK");
             }

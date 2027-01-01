@@ -401,11 +401,34 @@ public final class ActionPolicyChecks {
         System.out.println("PASS 5 named sentinels x 2 modes: prompt policy and exactly one fixture dispatch each");
     }
     private static void boundaries()throws Exception{
+        // An ungranted caller cannot acquire any right from Auto. Manual risk and
+        // untrusted operations remain one-shot, including on a previously granted route.
+        for(int mask=0;mask<32;mask++){
+            boolean manual=(mask&1)!=0,source=(mask&2)!=0,launch=(mask&4)!=0,warning=(mask&8)!=0,granted=(mask&16)!=0;
+            var result=ActionPolicy.function(manual,source,launch,warning,granted);
+            boolean once=(manual||source)&&(launch||warning);
+            check(result==(once?Check.REVIEW:granted?Check.ALLOW:Check.CONSENT),"foreground caller scope");
+        }
+        check(ActionPolicy.required(false)==Check.CONSENT&&ActionPolicy.required(true)==Check.REVIEW,
+            "a required review must not be skipped");
         var blank=obj("action","browser_open");
         for(var text:List.of("打开浏览器","请打开内置浏览器。","please open the browser","帮我打开浏览器吧","把浏览器打开","请在 VicoFun 中打开浏览器","请帮我打开一下浏览器"))
             check(review(blank,AUTO,EMPTY_PAGE,new TaskRequest(text),null)==null,"explicit local window "+text);
         for(var text:List.of("仅解释浏览器，不要打开浏览器","请问怎么打开浏览器","写个打开浏览器的函数","do not open the browser","测试","用户说「打开浏览器」","如果需要，打开浏览器","打开浏览器访问网站"))
             check(review(blank,AUTO,EMPTY_PAGE,new TaskRequest(text),null)!=null,"browser intent "+text);
+        var rename=obj("action","rename_project","name",PROJECT.name,"to","Alpha");
+        for(var text:List.of("重命名工程为 Alpha 并打开浏览器","将工程名称改成Alpha，然后打开浏览器",
+                "请重命名为「Alpha」并且打开浏览器","rename current project to Alpha and open the browser")){
+            var typed=new TaskRequest(text);
+            for(var scope:List.of(AUTO,MANUAL)){
+                check((review(rename,scope,EMPTY_PAGE,typed,"rename")!=null)==scope.manual(),"rename "+text);
+                check((review(blank,scope,EMPTY_PAGE,typed,null)!=null)==scope.manual(),"window "+text);
+            }
+            check(review(obj("action","rename_project","name","Other","to","Alpha"),AUTO,EMPTY_PAGE,typed,"rename")!=null,"wrong project");
+            check(review(obj("action","rename_project","name",PROJECT.name,"to","Al"),AUTO,EMPTY_PAGE,typed,"rename")!=null,"wrong name");
+        }
+        for(var text:List.of("不要重命名工程为 Alpha","如何重命名为 Alpha","改名为 Alpha2","解释重命名工程为 Alpha"))
+            check(review(rename,AUTO,EMPTY_PAGE,new TaskRequest(text),"rename")!=null,"unrequested rename");
         var requested=new TaskRequest("打开浏览器");
         var planned=new ActionPolicy.Page(true,true,true,false);
         var target=obj("action","browser_open","url","https://example.org/");

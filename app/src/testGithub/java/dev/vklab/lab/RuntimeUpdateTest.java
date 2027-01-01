@@ -29,7 +29,9 @@ public final class RuntimeUpdateTest {
         final String signer;
         final String update;
         final String hostAsset, component;
-        int transfers;
+        int transfers,indexRequests;
+        byte[] index;
+        File tools;
         boolean extra,badStream;
         UnaryOperator<String> metadata=x->x;
         Mock(File host,File runtime,String signer)throws IOException{
@@ -44,6 +46,14 @@ public final class RuntimeUpdateTest {
         }
         public InputStream open(String url)throws IOException{
             var payload=(extra?update.replace("\"schema\":1","\"runtime\":3,\"schema\":1"):update).getBytes(UTF_8);
+            if((GithubRelease.ASSETS+"4").equals(url)&&index!=null){
+                indexRequests++;
+                return new ByteArrayInputStream(index);
+            }
+            if((GithubRelease.ASSETS+"5").equals(url)&&tools!=null){
+                transfers++;
+                return new FileInputStream(tools);
+            }
             if(GithubRelease.LATEST.equals(url)){
                 var descriptor=asset(1,"vicofun-update.json",payload.length,UpdateApk.sha256(payload));
                 var data="{\"draft\":false,\"prerelease\":false,\"tag_name\":\"v0.19.1\",\"assets\":["+
@@ -96,6 +106,107 @@ public final class RuntimeUpdateTest {
         try{RuntimeUpdate.manifest(xml,PKG+".runtime",3);}
         catch(IOException rejected){passed++;return;}
         throw new AssertionError("accepted invalid lease");
+    }
+    static String component(String id,int asset,File file,int code,String version,int protocol,
+                            String signer,String deps)throws IOException{
+        return """
+            {"id":"%s","assetId":%d,"packageName":"%s.%s","versionCode":%d,"versionName":"%s",
+             "signerSha256":"%s","sha256":"%s","size":%d,"abi":"arm64-v8a","protocol":%d,
+             "minHost":74,"maxHost":81,"requires":%s,"distribution":"vicofun-signed"}"""
+            .formatted(id,asset,PKG,id,code,version,signer,UpdateApk.digest(file),file.length(),protocol,deps);
+    }
+
+    static void components(File host,File runtime,File tools,String signer,File cache)throws Exception{
+        var m=new Mock(host,runtime,signer);
+        var api=new GithubRelease(m);
+        var absent=new GithubRelease.InstalledRuntime(0,0);
+        var v13=new GithubRelease.InstalledRuntime(13,3);
+        var v14=new GithubRelease.InstalledRuntime(14,3);
+        var legacy=api.inspect(PKG,signer,ARM).plan(74,VERSION,ARM,3,absent).offers();
+        ok(legacy.size()==1&&legacy.get(0).offered(0,0)&&!legacy.get(0).offered(11,0));
+        String runtimeRow=component("runtime",3,runtime,14,"0.180.0.14",3,signer,"{}");
+        String toolRow=component("tools",5,tools,1,"1",1,signer,"{}");
+        String toolAsset=asset(5,"VicoFun-Tools-ARM64.apk",tools.length(),UpdateApk.digest(tools));
+        String data="{\"schema\":1,\"hostSha256\":\""+UpdateApk.digest(host)+"\",\"runtimeSupport\":{\"min\":11,\"max\":15,\"protocol\":3},\"components\":["+
+            toolRow+","+runtimeRow+"]}";
+        m.tools=tools;
+        m.index=data.getBytes(UTF_8);
+        m.metadata=x->x.replace(m.component,m.component+","+toolAsset+","+
+            asset(4,"vicofun-components.json",m.index.length,UpdateApk.sha256(m.index)));
+        ok(api.check(PKG,73,signer,ARM)!=null&&m.indexRequests==0);
+        var release=api.inspect(PKG,signer,ARM);
+        ok(release.plan(73,VERSION,ARM,3,absent).step()==GithubRelease.Step.HOST);
+        ok(release.plan(74,"other",ARM,3,v13).offers().isEmpty());
+        ok(release.plan(74,VERSION,new String[]{"x86_64"},3,v13).offers().isEmpty()&&m.indexRequests==0);
+        var rows=release.plan(74,VERSION,ARM,3,v13).offers();
+        ok(rows.size()==2&&m.transfers==0&&m.indexRequests==1);
+        var engine=rows.get(0);var addOn=rows.get(1);
+        ok(engine.packageName.equals(PKG+".runtime")&&engine.offered(13,0)&&!engine.offered(14,0));
+        ok(!engine.offered(15,0)&&!engine.offered(-1,0));
+        ok(addOn.packageName.equals(PKG+".tools")&&addOn.offered(0,14)&&!addOn.offered(1,14));
+        ok(addOn.offered(0,0)&&!addOn.offered(2,14));
+        // Only the host changes when the current runtime is usable on both versions.
+        var hostOnly=release.plan(73,"0.19.0",ARM,3,v13);
+        ok(hostOnly.step()==GithubRelease.Step.HOST&&hostOnly.offers().isEmpty());
+        var independent=release.plan(74,VERSION,ARM,3,v14);
+        ok(independent.step()==GithubRelease.Step.COMPONENTS&&independent.offers().size()==1
+            &&independent.offers().get(0).kind==GithubRelease.Component.TOOLS);
+        ok(release.plan(74,VERSION,ARM,3,absent).offers().size()==2);
+        ok(release.plan(73,VERSION,ARM,3,new GithubRelease.InstalledRuntime(16,3)).step()==GithubRelease.Step.BLOCKED);
+        ok(release.plan(73,VERSION,ARM,3,new GithubRelease.InstalledRuntime(13,2)).step()==GithubRelease.Step.BLOCKED);
+        String needs=data.replace("\"min\":11","\"min\":14");
+        m.index=needs.getBytes(UTF_8); // Host 74 needs 14 but the new runtime needs 74. Neither may go first.
+        var blocked=api.inspect(PKG,signer,ARM).plan(73,"0.19.0",ARM,3,v13);
+        ok(blocked.step()==GithubRelease.Step.BLOCKED&&blocked.offers().isEmpty());
+        m.index=needs.replace("\"minHost\":74","\"minHost\":73").getBytes(UTF_8);
+        var retry=api.inspect(PKG,signer,ARM);
+        var first=retry.plan(73,"0.19.0",ARM,3,v13);
+        ok(first.step()==GithubRelease.Step.RUNTIME_FIRST&&first.offers().size()==1);
+        var bridge=first.offers().get(0);
+        ok(bridge.kind==GithubRelease.Component.RUNTIME&&bridge.code==14);
+        ok(RuntimeUpdate.verify(runtime,bridge,PKG,73,"0.19.0",signer,13,3,ARM,36).code()==14);
+        blocked(()->RuntimeUpdate.verify(runtime,bridge,PKG,72,"0.19.0",signer,13,3,ARM,36));
+        // Cancel leaves the same step. Re-read the installed state after a successful upgrade or removal.
+        ok(retry.plan(73,"0.19.0",ARM,3,v13).step()==GithubRelease.Step.RUNTIME_FIRST);
+        ok(retry.plan(73,"0.19.0",ARM,3,v14).step()==GithubRelease.Step.HOST);
+        ok(retry.plan(73,"0.19.0",ARM,3,absent).step()==GithubRelease.Step.HOST);
+        m.index=data.replace(toolRow,toolRow.replace("\"requires\":{}","\"requires\":{\"runtime\":14}")).getBytes(UTF_8);
+        var dependency=api.inspect(PKG,signer,ARM);
+        ok(dependency.plan(74,VERSION,ARM,3,v13).offers().size()==1);
+        ok(dependency.plan(74,VERSION,ARM,3,v14).offers().get(0).kind==GithubRelease.Component.TOOLS);
+        ok(m.transfers==0);
+        ok(RuntimeUpdate.verify(runtime,engine,PKG,74,VERSION,signer,13,3,ARM,36).code()==14);
+        File received=addOn.download(cache,null);
+        try{
+            ok(m.transfers==1&&RuntimeUpdate.verify(received,addOn,PKG,74,VERSION,signer,0,3,ARM,36).code()==1);
+            blocked(()->RuntimeUpdate.verify(received,addOn,PKG,74,VERSION,signer,1,3,ARM,36));
+            blocked(()->RuntimeUpdate.verify(received,addOn,PKG,74,VERSION,signer,0,3,new String[]{"x86_64"},36));
+            blocked(()->RuntimeUpdate.verify(runtime,addOn,PKG,74,VERSION,signer,0,3,ARM,36));
+            blocked(()->RuntimeUpdate.verify(received,engine,PKG,74,VERSION,signer,0,3,ARM,36));
+        }finally{Files.delete(received.toPath());}
+        for(String bad:List.of(
+            data.replace("vicofun-signed","external"),data.replace("tools","antigravity"),
+            data.replace(toolRow,runtimeRow),data.replace(signer,"0".repeat(64)),
+            data.replace("\"requires\":{}","\"requires\":{\"runtime\":13}"),data.replace("\"assetId\":5","\"assetId\":3"),
+            data.replace(".tools",".runtime"),data.replace("hostSha256","other"),
+            data.replace("\"size\":"+tools.length(),"\"size\":2"),
+            data.replace(UpdateApk.digest(tools),"f".repeat(64)),data.replace("\"schema\":1","\"schema\":1,\"schema\":1"))){
+            m.index=bad.getBytes(UTF_8);
+            blocked(()->api.inspect(PKG,signer,ARM).plan(74,VERSION,ARM,3,v13).offers());
+        }
+        for(String unsupported:List.of(toolRow.replace("\"protocol\":1","\"protocol\":2"),
+            toolRow.replace("arm64-v8a","x86_64"),toolRow.replace("\"minHost\":74","\"minHost\":75"),
+            toolRow.replace("\"minHost\":74,\"maxHost\":81","\"minHost\":71,\"maxHost\":73"))){
+            m.index=data.replace(toolRow,unsupported).getBytes(UTF_8);
+            var only=api.inspect(PKG,signer,ARM).plan(74,VERSION,ARM,3,v13).offers();
+            ok(only.size()==1&&only.get(0).kind==GithubRelease.Component.RUNTIME);
+        }
+        m.index=data.replace("\"versionCode\":1,","\"versionCode\":2,").getBytes(UTF_8);
+        var changed=api.inspect(PKG,signer,ARM).plan(74,VERSION,ARM,3,v13).offers().get(1);
+        ok(changed.offered(1,14));
+        blocked(()->RuntimeUpdate.verify(tools,changed,PKG,74,VERSION,signer,1,3,ARM,36));
+        blocked(()->release.plan(74,VERSION,ARM,3,v13).offers()); // previously pinned index changed
+        ok(m.transfers==1);
     }
     public static void main(String[] args)throws Exception{
         File host=new File(args[0]),runtime=new File(args[1]),cache=new File(args[2]);
@@ -175,6 +286,7 @@ public final class RuntimeUpdateTest {
             blocked(()->RuntimeUpdate.verify(received,wrong.offer(),PKG,74,VERSION,wrong.signer,0,3,ARM,36));
             blocked(()->RuntimeUpdate.verify(host,offer,PKG,74,VERSION,signer,0,3,ARM,36));
         }finally{ Files.delete(received.toPath()); }
+        if(args.length>=10)components(host,new File(args[8]),new File(args[9]),signer,cache);
         System.out.println("RuntimeUpdateTest PASS "+passed+" offline checks with QA APKs");
     }
 }

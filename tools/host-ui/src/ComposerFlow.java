@@ -121,7 +121,7 @@ public class ComposerFlow {
         var root=popup.getContentView();
         assertNull(labelled(root,"Agent"));
         assertNotNull(labelled(root,a.getString(R.string.ui_chat_mode)));
-        for(var option:AgentDriver.Engine.values()){
+        for(var option:AgentDriver.Engine.editorAccounts()){
             String title="Agent · "+option.title;
             assertNotNull(title,labelled(root,title));
         }
@@ -222,7 +222,7 @@ public class ComposerFlow {
         assertFalse((boolean)field(panel,"previewOnly"));
         var studio=(StudioUi)field(a,"ui");
         var assistant=(Assistant)field(a,"assistant");
-        for(var engine:AgentDriver.Engine.values()){
+        for(var engine:AgentDriver.Engine.editorAccounts()){
             prefs.edit().putString("engine",engine.name()).apply();
             assertEquals(engine,new CodexPanel(a,studio,assistant).engine());
         }
@@ -1742,7 +1742,7 @@ public class ComposerFlow {
     }
     private AlertDialog confirming(){
         Object session=field(a.operator,"current");
-        return session==null?null:field(session,"confirmation");
+        return session==null?null:a.approvals.pending(session);
     }
     private void outputFlow(boolean accept)throws Exception{
         mode(Approval.AUTO);

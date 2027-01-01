@@ -122,7 +122,7 @@ final class CodexDeepSeekUiChecks {
             try(var fixture=DirectoryFixture.picker(test,a,vendor)){
                 int reason=vendor==ApiVendor.CLAUDE?R.string.engine_codex_claude:R.string.engine_codex_account;
                 var table=(AgentCompatibility)field(panel,"compatibility");
-                for(var engine:Engine.values())for(var model:vendor.directory()){
+                for(var engine:Engine.editorAccounts())for(var model:vendor.directory()){
                     var route=table.get(engine,model.slug());
                     int issue=engine==Engine.CODEX?reason:model.slug().equals("inactive")?R.string.engine_model_protocol:0;
                     check(route!=null&&route.issue()==issue,"incomplete login matrix "+vendor+"/"+engine+"/"+model.slug());
@@ -157,29 +157,18 @@ final class CodexDeepSeekUiChecks {
         check(!glm.ready()&&!ApiKeyStorage.saved(a,glm)&&!glm.cached(),"signed-out GLM fixture only");
         ui.ui.click("builtinTab");ui.option(glm.title);
         check(ApiVendor.selected==glm&&panel.engine()==Engine.ADK&&!glm.attempted(),"signed-out GLM discovery");
-        ui.ui.click("modelPicker");
-        var menu=(AlertDialog)field(panel,"popup");
-        var rows=menu.getListView();
-        check(rows!=null&&rows.getCount()==4&&a.getString(R.string.ui_custom_needs_key).equals(rows.getItemAtPosition(3))&&!ApiChecks.visible(menu.getButton(AlertDialog.BUTTON_NEUTRAL))
-            &&(a.getString(R.string.ui_auto_prefix)+"glm-4.7-flash").equals(rows.getItemAtPosition(0))
-            &&"glm-4.7-flash".equals(rows.getItemAtPosition(1))&&"glm-4.6v-flash".equals(rows.getItemAtPosition(2)),
-            "expected only default and two signed-out GLM presets");
-        ui.choose(a.getString(R.string.ui_custom_needs_key));
-        var account=(AlertDialog)field(panel,"popup");
-        check(account!=menu&&account.isShowing()&&ApiChecks.keyField(account.getWindow().getDecorView())!=null&&
-            a.getString(R.string.api_login).contentEquals(account.getButton(AlertDialog.BUTTON_POSITIVE).getText())&&
-            !glm.ready()&&!glm.attempted(),"empty GLM custom entry requires account");
-        test.runOnMainSync(account::dismiss);test.waitForIdleSync();
-        ui.ui.click("modelPicker");ui.choose("glm-4.6v-flash");
+        var picker=(TextView)field(panel,"modelPicker");
+        check(!picker.isEnabled()&&!picker.getText().toString().contains("glm-")&&glm.directory().isEmpty()&&
+            glm.initial(false).isEmpty()&&!glm.listed(glm.ids.get(0)),"signed-out GLM exposed a model");
         var input=(EditText)field(panel,"input");
         test.runOnMainSync(()->input.setText("Offline GLM draft"));
         test.waitForIdleSync();
         var send=(TextView)field(panel,"send");
-        check("glm-4.6v-flash".equals(panel.choices().model().slug())&&"ACCOUNT".equals(String.valueOf(send.getTag())),
+        check(panel.choices().model().slug().isEmpty()&&"ACCOUNT".equals(String.valueOf(send.getTag())),
             "signed-out GLM send must open account");
         ui.ui.click("send");
         var settings=(AlertDialog)field(panel,"popup");
-        check(settings!=menu&&settings.isShowing()&&ApiChecks.keyField(settings.getWindow().getDecorView())!=null&&
+        check(settings.isShowing()&&ApiChecks.keyField(settings.getWindow().getDecorView())!=null&&
             a.getString(R.string.api_login).contentEquals(settings.getButton(AlertDialog.BUTTON_POSITIVE).getText()),"GLM login form");
         var notice=CodexUiChecks.text(settings.getWindow().getDecorView());
         check(notice.contains(a.getString(R.string.ui_glm_key_notice,glm.ids.get(1)))&&notice.contains("Coding Plan")&&
@@ -201,21 +190,39 @@ final class CodexDeepSeekUiChecks {
             check(CodexDriver.unavailable(Engine.CODEX,other,Selection.AUTO)==reason,
                 "declared protocol limit and missing integration must differ");
         }
-        ui.ui.click("modePicker");ui.option("Agent · Codex");
-        check(panel.engine()==Engine.CODEX&&"glm-4.6v-flash".equals(panel.choices().model().slug()),
-            "switching to Codex changed GLM");
-        ui.ui.click("modelPicker");
-        var cliMenu=(AlertDialog)field(panel,"popup");
-        var cliRows=cliMenu.getListView();
-        for(int n=0;n<glm.ids.size();n++)
-            check(cliRows.getAdapter().isEnabled(n+1)&&
-                (glm.ids.get(n)+" · "+a.getString(R.string.model_trial)).equals(cliRows.getItemAtPosition(n+1)),
-                "GLM trial must stay selectable");
-        test.runOnMainSync(cliMenu::dismiss);test.waitForIdleSync();
-        ui.ui.click("modePicker");ui.option("Agent · ADK");
-        check("glm-4.6v-flash".equals(panel.choices().model().slug())&&!glm.ready()&&!glm.attempted(),
-            "ADK return changed GLM or queried an account");
-        test.checkpoint("Signed-out GLM: Responses trials, login instead of send, no discovery, draft retained");
+        try(var fixture=DirectoryFixture.picker(test,a,glm)){
+            check(panel.choices().automatic()&&glm.ids.get(0).equals(panel.choices().model().slug())&&
+                ((TextView)field(panel,"modelPicker")).getText().toString().contains(glm.ids.get(0)),"GLM default");
+            ui.ui.click("modelPicker");
+            var menu=(AlertDialog)field(panel,"popup");
+            var rows=menu.getListView();
+            check(rows.getCount()==4&&a.getString(R.string.ui_custom_model).equals(rows.getItemAtPosition(3))
+                &&!ApiChecks.visible(menu.getButton(AlertDialog.BUTTON_NEUTRAL))
+                &&(a.getString(R.string.ui_auto_prefix)+glm.ids.get(0)).equals(rows.getItemAtPosition(0))
+                &&glm.ids.get(0).equals(rows.getItemAtPosition(1))&&glm.ids.get(1).equals(rows.getItemAtPosition(2)),
+                "authenticated GLM presets");
+            ui.choose("glm-4.6v-flash");
+            ui.ui.click("modePicker");ui.option("Agent · Codex");
+            check(panel.engine()==Engine.CODEX&&"glm-4.6v-flash".equals(panel.choices().model().slug()),
+                "switching to Codex changed GLM");
+            ui.ui.click("modelPicker");
+            var cliMenu=(AlertDialog)field(panel,"popup");
+            var cliRows=cliMenu.getListView();
+            check("OpenAI / DeepSeek / GLM".equals(a.getString(R.string.engine_codex_providers))&&
+                !((TextView)field(panel,"modelPicker")).getText().toString().contains(a.getString(R.string.model_trial)),
+                "GLM menu or selection label");
+            for(int n=0;n<glm.ids.size();n++)
+                check(cliRows.getAdapter().isEnabled(n+1)&&
+                    glm.ids.get(n).equals(cliRows.getItemAtPosition(n+1))&&glm.codexTrial(glm.ids.get(n)),
+                    "GLM trial must stay selectable");
+            test.runOnMainSync(cliMenu::dismiss);test.waitForIdleSync();
+            ui.ui.click("modePicker");ui.option("Agent · ADK");
+            check("glm-4.6v-flash".equals(panel.choices().model().slug())&&fixture.gets.get()==0&&!glm.attempted(),
+                "ADK return changed GLM or queried an account");
+        }
+        var signedOut=(TextView)field(panel,"modelPicker");
+        check(!signedOut.isEnabled()&&!signedOut.getText().toString().contains("glm-")&&glm.directory().isEmpty(),"GLM residue");
+        test.checkpoint("GLM hidden before login and on logout, two presets and custom after login, no GET or POST");
     }
 
     private static void trial(StudioAiChecks test,StudioActivity a,CodexUiChecks ui,ApiVendor vendor,

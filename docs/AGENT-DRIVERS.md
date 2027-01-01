@@ -4,6 +4,8 @@
 
 请先等待当前任务完成或停止，再切换。切换保留所选历史、附件和输入，清除上一任务的自动授权范围。有待处理的预览时请先应用或丢弃。对话没有工具执行权。授权、审批模式、系统确认均由本人操作，外部客户端不继承内置授权。
 
+个人 ARM64 版还有 [Agent · Antigravity](ANTIGRAVITY.md)。它通过 ACP 连接本机由本人授权的原厂进程。登录、模型和会话归该 CLI，工程事务与其他驱动共用。
+
 ## 供应商和接入方式
 
 OpenAI 的订阅与 API Key 各有授权、配额和计费方式。下表列出应用接入的协议。合成测试使用模拟账号、目录、供应商回复和用量，不能据此判断线上配额、计费或模型质量。媒体和推理参数还须通过模型能力检查。
@@ -15,7 +17,7 @@ OpenAI 的订阅与 API Key 各有授权、配额和计费方式。下表列出�
 | DeepSeek · API Key | Chat Completions | Responses |
 | Google · Gemini API | GenerateContent | VicoFun 尚未接入 Codex |
 | Anthropic · Claude API | Messages | [厂商不支持 Responses](https://platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk) |
-| GLM · 标准 API Key | Chat Completions | [Responses](https://docs.bigmodel.cn/cn/guide/develop/responses/introduction)（个人 CLI，合成传输验证） |
+| GLM · 标准 API Key | Chat Completions | [Responses](https://docs.bigmodel.cn/cn/guide/develop/responses/introduction)（个人 CLI，4.7 Flash 有手机工具调用证据，其他账号和型号分开核对） |
 | 本地 4B | 本机 llama.cpp | 不支持 |
 
 - [Claude、Gemini 与 GLM 续接](PROVIDER-COMPATIBILITY.md)覆盖调用 ID、签名、工具结果、图片、错误和截断。个人 CLI 仅用既有官方 Responses 路由。未确认的合法 API 型号可由本人手选试用，不会自动探测、切换模型或增加权限。目录和测试边界见[可选组件](../tools/cli_runtime/README.md#厂商与数据范围)，参见 [DeepSeek 官方说明](https://api-docs.deepseek.com/quick_start/agent_integrations/codex/)。

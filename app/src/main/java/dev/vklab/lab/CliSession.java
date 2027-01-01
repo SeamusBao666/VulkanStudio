@@ -42,8 +42,7 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
     private String nonce;
     private record Request(String session,Object seq){}
     private final Set<Request> seen=new HashSet<>();
-    private McpServer server;
-    private String mcpStage="";
+    private final CliMcp server=new CliMcp();
     // Only bounded local schema names, no data values, shell text or JSON-RPC IDs.
     private final Set<String> audit=Collections.synchronizedSet(new LinkedHashSet<>());
     private final StringBuffer trace=new StringBuffer();
@@ -295,30 +294,11 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
         return out.toString();
     }
     private synchronized String mcp(byte[] request)throws Exception{
-        var rpc=McpServer.parse(request);
-        var bad=McpServer.requestError(rpc);
-        if(bad!=null)return bad.toString();
-        Object seq=rpc.opt("id");String method=rpc.getString("method");
-        mcpStage=method;
         if(closed)return null;
-        if("initialize".equals(method)){
-            var params=rpc.getJSONObject("params");
-            if(!McpServer.canInitialize(params))return McpServer.error(seq,-32602,"Initialization").toString();
-            server=new McpServer(params.getString("protocolVersion"),"runtime",params.getJSONObject("clientInfo"));
-            var response=server.initialize(seq);
-            response.getJSONObject("result").put("instructions","Use the authorized editor task only. Verify results before continuing.");
-            return response.toString();
-        }
-        if(server==null)return McpServer.error(seq,-32002,"Not initialized").toString();
-        if("notifications/initialized".equals(method))return null;
-        if("ping".equals(method))return obj("jsonrpc","2.0","id",seq,"result",obj()).toString();
-        if("tools/list".equals(method)){
-            var definitions=CliMcpBindings.tools(menu);
-            return obj("jsonrpc","2.0","id",seq,"result",obj("tools",definitions)).toString();
-        }
-        if(!"tools/call".equals(method))return McpServer.error(seq,-32601,"Unknown method").toString();
+        return server.dispatch(request,menu,this::call);
+    }
+    private String call(Object seq,JSONObject params)throws Exception{
         mark("request");
-        var params=rpc.getJSONObject("params");
         String name=params.getString("name");
         var args=params.has("arguments")?params.getJSONObject("arguments"):obj();
         String key=null;

@@ -1,7 +1,7 @@
 <resources>
     <string name="engine_unavailable">Unavailable</string>
     <string name="engine_default">Default</string>
-    <string name="engine_codex_providers">OpenAI / DeepSeek / GLM standard API (unverified)</string>
+    <string name="engine_codex_providers">OpenAI / DeepSeek / GLM</string>
     <string name="engine_no_play">This Play build does not include the native Codex runtime.</string>
     <string name="plan_not_available">ChatGPT plan access is unavailable in this build. Choose an API Key provider under Built-in AI.</string>
     <string name="engine_no_server">This build has no verified Android Codex App Server.</string>

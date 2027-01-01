@@ -64,12 +64,7 @@ final class AdkApprovalChecks {
     }
     private void policy(Approval next)throws Exception{
         if(a.approvalMode()==next)return;
-        if(next==Approval.MANUAL&&vendor==ApiVendor.DEEPSEEK){
-            var general=CommonSettingsChecks.general(test,a);
-            var entry=general.getWindow().getDecorView().findViewWithTag(R.string.ui_approval_mode);
-            main(()->{check(entry.performClick(),"general policy entry");return null;});
-            result.putBoolean("generalApproval",true);
-        }else menus.ui.click("approval");
+        menus.ui.click("approval");
         var sheet=(Dialog)field(field(panel,"menus"),"sheet");
         var root=sheet.getWindow().getDecorView();
         test.awaitUi(root::hasWindowFocus,"policy focus");
@@ -140,17 +135,18 @@ final class AdkApprovalChecks {
             check(!form.isShowing()&&!panel.choices().automatic()&&panel.choices().model().slug().equals(id)
                 &&vendor.resolve(panel.choices().model()).equals(id),"GLM ID altered");
             menus.ui.click("modelPicker");menus.choose(a.getString(R.string.ui_auto_prefix)+model);
-            menus.ui.click("modelPicker");menus.choose(vendor.manualOnly(id)?id+" · "+a.getString(R.string.model_trial):id);
+            menus.ui.click("modelPicker");menus.choose(id);
             check(id.equals(panel.choices().model().slug())&&!panel.choices().automatic()&&
                 ((TextView)field(panel,"modelPicker")).getText().toString().contains(id),"GLM choice not retained");
         }
         menus.ui.click("modePicker");menus.option("Agent · Codex");
         check(panel.engine()==AgentDriver.Engine.CODEX&&panel.choices().model().slug().equals("glm-qa-next"),
             "GLM custom ID lost entering Codex");
-        menus.ui.click("modelPicker");menus.choose("glm-4.6 · "+a.getString(R.string.model_trial));
+        menus.ui.click("modelPicker");menus.choose("glm-4.6");
         menus.ui.click("modePicker");menus.option("Agent · ADK");
         check(panel.engine()==AgentDriver.Engine.ADK&&panel.choices().model().slug().equals("glm-4.6"),
             "GLM custom ID lost returning to ADK");
+        check(vendor.manualOnly("glm-4.6")&&vendor.codexTrial("glm-4.6")&&vendor.entry("glm-4.6").tools()==null,"GLM unknown metadata changed");
         result.putBoolean("glmTrial",true);
         menus.ui.click("modelPicker");menus.choose(a.getString(R.string.ui_auto_prefix)+model);
         check(catalogs.get()==before&&posts.isEmpty()&&!a.operator.active()&&panel.choices().automatic(),"hidden request");
@@ -190,6 +186,13 @@ final class AdkApprovalChecks {
             check(model.equals(panel.choices().model().slug())&&panel.engine()==AgentDriver.Engine.ADK&&a.approvalMode()==previous,
                 "initial model, policy or engine");
             checkCustom();
+            if(vendor==ApiVendor.GEMINI)approvalLifecycle();
+            if(vendor==ApiVendor.GLM){
+                var general=CommonSettingsChecks.general(test,a);
+                main(()->{general.dismiss();return null;});
+                test.awaitUi(()->a.hasWindowFocus()&&a.approvalMode()==previous,"preferences unchanged");
+                result.putBoolean("approvalOnlyInTopBar",true);
+            }
             var history=(AiHistory)field(panel,"history");
             boolean was=history.enabled();
             history.enabled(false);
@@ -207,6 +210,10 @@ final class AdkApprovalChecks {
                 round(false);
                 policy(Approval.MANUAL);
                 round(true);
+                if(vendor==ApiVendor.GEMINI){
+                    policy(Approval.AUTO);mixed(false);
+                    policy(Approval.MANUAL);mixed(true);
+                }
                 policy(previous);
                 if(oldEngine==AgentDriver.Engine.CODEX&&(vendor==ApiVendor.OPENAI||vendor==ApiVendor.DEEPSEEK||plan!=null)){
                     menus.ui.click("modePicker");menus.option("Agent · Codex");
@@ -243,6 +250,113 @@ final class AdkApprovalChecks {
             obj("type","response.output_item.done","output_index",0,"item",item),obj("type","response.completed","response",response)))
             body.append("data: ").append(frame).append("\n\n");
         return body.toString();
+    }
+    // Real ADK transport and FunctionCall/FunctionResponse replay. Use an unsaved edit before
+    // switching so the manual case really has a draft warning to review.
+    private void approvalLifecycle()throws Exception{
+        main(()->{
+            var owner=new Object();
+            var answers=new AtomicInteger();
+            var cancels=new AtomicInteger();
+            var old=a.approvals.show(owner,ActionPolicy.Check.REVIEW,new AlertDialog.Builder(a),true,
+                "QA","cancel",answers::incrementAndGet,cancels::incrementAndGet);
+            a.approvals.dismiss(owner);
+            var next=a.approvals.show(owner,ActionPolicy.Check.CONSENT,new AlertDialog.Builder(a),true,
+                "QA","cancel",answers::incrementAndGet,cancels::incrementAndGet);
+            old.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            check(a.approvals.pending(owner)==next&&next.isShowing()&&answers.get()==0,"stale response reused");
+            a.approvals.cancel(owner);a.approvals.cancel(owner);
+            check(cancels.get()==1&&answers.get()==0&&a.approvals.pending(owner)==null,"cancel exactly once");
+            result.putBoolean("approvalLifecycle",true);return null;
+        });
+        test.awaitUi(a::hasWindowFocus,"approval focus");
+    }
+    private void mixed(boolean manual)throws Exception{
+        String key=manual?"mixedManual":"mixedAuto";
+        String name="Adk"+Long.toHexString(SystemClock.elapsedRealtimeNanos());
+        String renamed=name+"Next";
+        String output="VF_"+key+"_OK";
+        String program="#include <stdio.h>\nint main(){puts(\""+output+"\");return 0;}\n";
+        String token="// vf-dirty-"+key;
+        String prior=main(()->a.current().source());
+        var commands=List.of(obj("action","edit","path",Project.ENTRY,"old",prior,"text",prior+"\n"+token),
+            obj("action","workspace","op","new","name",name),obj("action","write","path",Project.ENTRY,"text",program),
+            obj("action","run","capture",0),obj("action","workspace","op","rename_project","name",name,"to",renamed),
+            obj("action","browser","op","browser_open"));
+        int before=posts.size();
+        for(var c:commands)script.add(response(c,""));
+        script.add(response(null,"QA_FINISHED_"+key));
+        result.putString("stage",key+"-send");
+        var session=main(()->{
+            check(!a.operator.active()&&panel.manualApproval()==manual&&panel.engine()==AgentDriver.Engine.ADK,"mixed ADK");
+            ((EditText)field(panel,"input")).setText("先给代码加注释，新建工程，写代码并编译运行，重命名工程为 "+renamed+" 并打开浏览器");
+            View send=(View)field(panel,"send");
+            check(send.isShown()&&send.isEnabled()&&"SEND".equals(String.valueOf(send.getTag()))&&send.performClick()
+                &&a.operator.active(),"mixed user send");
+            return field(a.operator,"current");
+        });
+        var prompts=new ArrayList<String>();
+        for(int i=0;i<=commands.size();i++){
+            int index=before+i;
+            result.putString("stage",key+"-"+i);
+            long limit=SystemClock.elapsedRealtime()+24000;
+            while(posts.size()<=index&&main(a.operator::active)&&SystemClock.elapsedRealtime()<limit){
+                var dialog=main(()->(AlertDialog)field(session,"confirmation"));
+                if(dialog!=null){
+                    String op=main(()->((JSONObject)field(session,"lastCommand")).optString("action"));
+                    prompts.add(op);
+                    result.putString(key+"Reviews",prompts.toString());
+                    check(manual&&(i==2&&op.equals("new")||i==4&&op.equals("run")||i==5&&op.equals("rename_project")||i==6&&op.equals("browser_open")),
+                        "unexpected confirmation "+op);
+                    if(i==4){
+                        // Drive the activity callbacks without Home, OS UI or another app.
+                        main(()->{
+                            test.callActivityOnPause(a);
+                            try{check(!dialog.isShowing()&&field(session,"confirmation")==null&&!a.deviceActive(),"pause held a grant");}
+                            finally{test.callActivityOnResume(a);}
+                            return null;
+                        });
+                        test.awaitUi(()->a.approvals.pending(session)!=null,"new foreground decision");
+                    }
+                    main(()->{
+                        var shown=a.approvals.pending(session);
+                        if(op.equals("run")){
+                            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+                            check(shown!=null&&shown!=dialog&&shown==a.approvals.pending(session)&&!a.deviceActive(),
+                                "expired button consumed the renewed request");
+                            result.putBoolean("renewedForeground",true);
+                        }else check(shown==dialog,"changed request");
+                        check(a.foreground()&&field(a.operator,"current")==session&&shown.isShowing()
+                            &&shown==field(session,"confirmation")&&shown.getButton(AlertDialog.BUTTON_POSITIVE).performClick(),
+                            "answer current manual dialog");return null;
+                    });
+                }
+                Thread.sleep(30);
+            }
+            check(posts.size()==index+1,"missing mixed response");
+            var post=posts.get(index);
+            check(post.entered.await(5,TimeUnit.SECONDS),"no model request");
+            String wire=post.sent.toString("UTF-8");
+            if(i==0)check(wire.contains("browser_open")&&wire.contains("workspace"),"mixed tools");
+            else check(wire.contains("functionResponse")&&wire.contains("hidden-signature"),"Gemini replay");
+            if(i==1)check(main(()->a.atRisk()&&a.current().source().contains(token)),"unchanged edit");
+            if(i==2){
+                check(main(()->a.current().name.equals(name)&&a.current().source().isEmpty())&&wire.contains(name),"new draft");
+                result.putBoolean(key+"New",true);
+            }
+            if(i==3)check(main(()->a.current().name.equals(name)&&a.current().source().equals(program)),"write target");
+            if(i==4){check(wire.contains(output),"no console output");result.putBoolean(key+"Run",true);}
+            if(i==5){check(main(()->a.current().name.equals(renamed)&&a.current().source().equals(program))&&wire.contains(renamed),"rename");result.putBoolean(key+"Rename",true);}
+            if(i==6){check(wire.contains("localStart"),"no local browser receipt");result.putBoolean(key+"Browser",true);}
+            post.gate.countDown();
+        }
+        test.awaitUi(()->!a.operator.active(),"mixed completed");
+        check(prompts.equals(manual?List.of("new","run","rename_project","browser_open"):List.of()),"wrong approval count");
+        result.putString(key+"Reviews",prompts.toString());
+        result.putInt(key+"Calls",commands.size());
+        main(()->{a.operator.browser.pages.window("close");return null;});
+        test.awaitUi(a::hasWindowFocus,"close blank test window");
+        test.waitForIdleSync();
     }
     private void round(boolean manual)throws Exception{
         String prefix=manual?"manual":"auto";

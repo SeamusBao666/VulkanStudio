@@ -57,8 +57,10 @@ final class CliDeviceChecks {
         var a=(StudioActivity)test.startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try{
             test.awaitUi(a::foreground,"foreground");
+            if(mode.equals("cli-proof-acp")){new AcpDeviceChecks(test,a,status).run();return;}
             if(mode.equals("cli-proof-update-menu")){
-                check(BuildConfig.CHECK_UPDATES&&!RuntimePeer.available(a),"offline update menu");
+                check(BuildConfig.CHECK_UPDATES,"offline update menu");
+                boolean installed=RuntimePeer.available(a);
                 test.awaitUi(a::updateIdle,"idle");
                 test.runOnMainSync(a::options);
                 test.waitForIdleSync();
@@ -78,8 +80,15 @@ final class CliDeviceChecks {
                     "expected component offer");
                 var dialog=(android.app.AlertDialog)field(a.updates,"dialog");
                 check(dialog.isShowing()&&field(a.updates,"verified")==null,"unexpected transfer");
+                var rows=dialog.getListView();
+                String expected=installed?".tools":".runtime";
+                check(rows.getCount()==(installed?1:2)&&
+                    (a.getPackageName()+expected).equals(field(field(a.updates,"component"),"packageName")),"wanted component");
+                status.putString("needed",expected);
+                status.putInt("rows",rows.getCount());
                 status.putBoolean("offerOnly",true);
                 test.runOnMainSync(dialog::cancel);
+                test.awaitUi(()->"idle".equals(a.updates.stage()),"cancel offer");
                 return;
             }
             if(mode.startsWith("cli-proof-catalog-")){
@@ -90,6 +99,9 @@ final class CliDeviceChecks {
                     default -> throw new AssertionError();
                 };
                 CliCancelChecks.catalog(test,a,status,id);return;
+            }
+            if(mode.startsWith("cli-proof-round-")){
+                new RoundCloudChecks(test,a,status,mode.substring("cli-proof-round-".length())).run();return;
             }
             if(mode.equals("cli-proof-liveapproval")){
                 ApprovalCloudChecks.run(test,a,status);return;
@@ -313,6 +325,10 @@ final class CliDeviceChecks {
         spawned|=input.contains("QA_CHILD_FINISHED");
         read|=input.contains("VF_SOURCE_4801");
         shell|=input.contains("QA_SHELL_OK");
+        if(mode.equals("shell")&&n>1&&status.getBoolean("extraTools")){
+            status.putBoolean("rgPcre",input.contains("ripgrep 16.")&&input.contains("vf123"));
+            check(status.getBoolean("rgPcre"),"native rg/PCRE2 output");
+        }
         steered|=input.contains("VF_STEER_61");
         names.clear();inspect(body.optJSONArray("tools"),"");
         status.putString("catalog",String.valueOf(names.stream().filter(v->v.contains("read")||v.contains("spawn")||v.contains("wait")||v.contains("exec_command")||v.contains("shell_command")||v.contains("apply_patch")).limit(8).toList()));
@@ -383,8 +399,14 @@ final class CliDeviceChecks {
                 "arguments",obj("cmd",cmd,"shell","/system/bin/sh","login",false).toString());
         }else if(n==1&&mode.equals("shell")){
             String name=names.contains(".exec_command")?"exec_command":"shell_command";
-            var args=name.equals("exec_command")?obj("cmd","/system/bin/cat src/visible.h","shell","/system/bin/sh","login",false)
-                :obj("command","/system/bin/cat src/visible.h","login",false);
+            boolean extra;
+            try{a.getPackageManager().getPackageInfo(a.getPackageName()+".tools",0);extra=true;}
+            catch(android.content.pm.PackageManager.NameNotFoundException absent){extra=false;}
+            var cmd="toybox wc -c src/visible.h && "+(extra?
+                "rg --version && printf 'vf123\\n' | rg -P '^vf(?=123)' && ":"")+"cat src/visible.h";
+            status.putBoolean("extraTools",extra);
+            var args=name.equals("exec_command")?obj("cmd",cmd,"shell","/system/bin/sh","login",false)
+                :obj("command",cmd,"login",false);
             item=obj("type","function_call","name",name,"call_id","qa_cmd","id","fc_cmd","arguments",args.toString(),"status","completed");
             command=true;
         }else if(n==1&&Set.of("openai","deepseek","deepseek-delay","trial-openai","trial-deepseek").contains(mode)||n==2&&Set.of("resume","partial").contains(mode)){
@@ -635,7 +657,7 @@ final class CliDeviceChecks {
                 var session=field(driver,"session");
                 if(session!=null){
                     status.putBoolean("bound",field(session,"id")!=null);
-                    status.putString("mcp",(String)field(session,"mcpStage"));
+                    status.putString("mcp",(String)field(field(session,"server"),"stage"));
                     var rpc=field(driver,"channel");
                     if(rpc!=null)for(String key:List.of("lastEvent","mainEvent","lastRequest","rpcStatus"))
                         status.putString(key,String.valueOf(field(rpc,key)));

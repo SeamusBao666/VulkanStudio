@@ -28,7 +28,7 @@ final class AgentCompatibility {
         source=vendor;session=login;catalog=current;installed=available;flash=withFlash;local=offline;
         directory=List.copyOf(models);
         rows.clear();
-        for(var engine:Engine.values()){
+        for(var engine:Engine.editorAccounts()){
             var table=new LinkedHashMap<String,Route>();
             for(var model:directory){
                 String id=model.slug();

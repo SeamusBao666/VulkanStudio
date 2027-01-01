@@ -150,7 +150,7 @@ final class ApprovalCloudChecks {
             out.putBoolean(prefix+"Resume",field(session,"prior")!=null);
             out.putBoolean(prefix+"Exec",String.valueOf(field(session,"trace")).contains("accepted "));
             out.putBoolean(prefix+"Direct",String.valueOf(field(session,"trace")).contains("direct "));
-            out.putBoolean(prefix+"Call","tools/call".equals(field(session,"mcpStage")));
+            out.putBoolean(prefix+"Call","tools/call".equals(field(field(session,"server"),"stage")));
             var route=(Set<?>)field(session,"audit");
             synchronized(route){
                 var names=new TreeSet<String>();

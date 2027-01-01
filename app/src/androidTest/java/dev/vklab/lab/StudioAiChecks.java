@@ -933,6 +933,9 @@ public final class StudioAiChecks extends Instrumentation {
     }
 
     static Object field(Object owner,String name)throws Exception{
+        if("confirmation".equals(name)){
+            var getter=owner.getClass().getDeclaredMethod(name);getter.setAccessible(true);return getter.invoke(owner);
+        }
         var f=owner.getClass().getDeclaredField(name);
         f.setAccessible(true);
         return f.get(owner);

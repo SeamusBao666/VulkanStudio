@@ -27,6 +27,7 @@ public final class StudioActivity extends Activity {
     private AlertDialog general;
     private GitPanel git;
     StudioControls controls;
+    final AiApprovals approvals=new AiApprovals(this);
     WebPreview.Decoder webDecoder=WebPreviewService::open;
     java.util.function.Supplier<dev.vklab.lab.web.PublicWeb> webClient=dev.vklab.lab.web.PublicWeb::new;
     final LibraryPanel libraries=new LibraryPanel(this);
@@ -37,7 +38,11 @@ public final class StudioActivity extends Activity {
     private RunReview confirmedRun;
     private boolean checkingInput;
     private int runReviewVersion;
-    void resetRunConfirmation(){confirmedRun=null;runReviewVersion++;}
+    private final Object uiRunConsent=new Object();
+    void resetRunConfirmation(){
+        confirmedRun=null;runReviewVersion++;
+        approvals.dismiss(uiRunConsent);
+    }
     private int foregroundEpoch,gitEpoch;
     private Assistant assistant;
     StudioOperator operator;
@@ -1428,17 +1433,6 @@ public final class StudioActivity extends Activity {
         setting(body,R.string.settings_background_tasks,R.string.settings_background_hint,"background_tasks",
             enabled->operator.backgroundChanged());
         setting(body,R.string.settings_keep_awake,R.string.settings_awake_hint,"keep_awake",deviceRunner::keepAwake);
-        // Reuse the protected approval sheet and revoke the same grants as the top bar.
-        var approval=ui.action(getString(R.string.ui_approval_mode)+" · "+
-            getString(approvalMode()==Approval.MANUAL?R.string.ui_manual:R.string.ui_approval_auto_short),INK,"",v->{
-                if(!foreground()||controls.clicking()||general==null||!general.isShowing()||!v.hasWindowFocus())return;
-                general.dismiss();
-                assistant.codex.chooseApproval();
-            });
-        approval.setTag(R.string.ui_approval_mode);
-        approval.setFilterTouchesWhenObscured(true);
-        controls.protect(approval);
-        body.addView(approval,ui.params(ui.match,48));
         general.show();
     }
     private void setting(LinearLayout body,int title,int hint,String key,Consumer<Boolean> change){
@@ -1567,6 +1561,7 @@ public final class StudioActivity extends Activity {
         deviceRunner.refreshViewport();
         controls.clear();
         if(Build.VERSION.SDK_INT>=36)StudioFunctions.leave(this);
+        approvals.cancelAll();
         if(!deviceRunner.running()&&!deviceRunner.inXr()&&!operator.ownsBuild())deviceRunner.stop();
         assistant.onPause();
         persist();
@@ -1708,13 +1703,23 @@ public final class StudioActivity extends Activity {
                 snapshot.vr()?getString(R.string.ui_graphics_apps_can_access_app_files):
                 snapshot.graphics()?getString(R.string.ui_graphics_code_runs_in_a_separate):
                 getString(R.string.ui_the_program_runs_in_an_isolated);
-            var dialog=new AlertDialog.Builder(StudioActivity.this).setTitle(title)
+            var builder=new AlertDialog.Builder(StudioActivity.this).setTitle(title)
                 .setMessage(snapshot.name+" · "+snapshot.files.size()+getString(R.string.ui_files_n_n)+
                     (incoming?getString(R.string.ui_manual_source_review)+"\n":"")+
                     getString(requester!=null&&operator.active()?R.string.agent_draft_build:R.string.build_save_notice)+"\n"+
                     risk+"\n"+(copies||snapshot.graphics()||snapshot.spatial()||snapshot.vr()?getString(R.string.permission_scope)+"\n":"")+
-                    getString(R.string.ui_only_run_code_you_have_reviewed)+getString(R.string.ui_changes_or_leaving_the_app_will))
-                .setNegativeButton(R.string.ui_cancel,null)
+                    getString(R.string.ui_only_run_code_you_have_reviewed)+getString(R.string.ui_changes_or_leaving_the_app_will));
+            if(requester!=null){
+                // UI automation is never a grant for native execution. Even in AUTO
+                // this requires a real foreground user and cannot access input copies.
+                approvals.show(uiRunConsent,ActionPolicy.required(false),builder,true,
+                    getString(R.string.ui_trust_and_run),getString(R.string.ui_cancel),()->{
+                        if(copies||!valid()){stale();return;}
+                        launch(scope);
+                    },()->{});
+                return;
+            }
+            var dialog=builder.setNegativeButton(R.string.ui_cancel,null)
                 .setPositiveButton(copies?R.string.ui_trust_and_read:R.string.ui_trust_and_run,(d,i)->{
                     if(!valid()){stale();return;}
                     if(copies)inspect(scope);

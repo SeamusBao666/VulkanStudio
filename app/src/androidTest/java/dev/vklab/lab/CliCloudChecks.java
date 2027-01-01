@@ -15,10 +15,14 @@ import static dev.vklab.lab.StudioAiChecks.check;
  * No vendor secrets in shell arguments, files, logs, result Bundles or the runtime APK. */
 final class CliCloudChecks {
     static void receive(StudioAiChecks test,boolean live)throws Exception{
+        receive(test,live,ApiVendor.DEEPSEEK);
+    }
+    static void receive(StudioAiChecks test,boolean live,ApiVendor vendor)throws Exception{
+        check(EnumSet.of(ApiVendor.DEEPSEEK,ApiVendor.GLM,ApiVendor.GEMINI).contains(vendor),"vendor");
         var ctx=test.getTargetContext();
         check(BuildConfig.CLI_RUNTIME&&"dev.vklab.lab.cliproof".equals(ctx.getPackageName())
             &&(ctx.getApplicationInfo().flags&android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)==0,"test identity");
-        check(!ApiVendor.DEEPSEEK.ready()&&!ApiKeyStorage.saved(ctx,ApiVendor.DEEPSEEK),"QA account");
+        check(!vendor.ready()&&!ApiKeyStorage.saved(ctx,vendor),"QA account");
         ChatGptAuth.protectProcess();
         var gen=KeyPairGenerator.getInstance("RSA");
         gen.initialize(2048);
@@ -40,7 +44,7 @@ final class CliCloudChecks {
                 try{
                     String value=new String(plain,java.nio.charset.StandardCharsets.US_ASCII);
                     check(value.equals("offline-handoff-test")==!live,"handoff");
-                    ApiVendor.DEEPSEEK.configure(value);
+                    vendor.configure(value);
                 }finally{Arrays.fill(plain,(byte)0);}
             }
         }

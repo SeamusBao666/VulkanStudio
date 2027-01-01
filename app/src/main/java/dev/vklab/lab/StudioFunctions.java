@@ -149,7 +149,6 @@ public final class StudioFunctions extends AppFunctionService {
         return new Call(StudioActions.parse(command.toString()),title,detail);
     }
     private static StudioActivity visible;
-    private static AlertDialog pending;
     private static boolean dispatchPending;
     private static GitActions pendingGit;
     // The platform supplies caller. Never accept an identity or approval mode from parameters.
@@ -210,7 +209,9 @@ public final class StudioFunctions extends AppFunctionService {
     static void modified(String path){
         for(var task:tasks.values())task.edits.modified(path);
     }
-    static boolean dispatching(){return dispatchPending||pending!=null;}
+    static boolean dispatching(){
+        return dispatchPending||visible!=null&&visible.approvals.pending(StudioFunctions.class)!=null;
+    }
     // Reject work queued before an editor undo/redo, preserving the caller's
     // normal foreground grants, edit conflicts and task-local return point.
     static void historyChanged(){generation=new Object();}
@@ -240,8 +241,10 @@ public final class StudioFunctions extends AppFunctionService {
         visit=null;
         if(pendingGit!=null)pendingGit.cancel();
         generation=new Object();
-        if(visible!=null)visible.controls.clear();
-        if(pending!=null)pending.cancel();
+        if(visible!=null){
+            visible.controls.clear();
+            visible.approvals.cancel(StudioFunctions.class);
+        }
     }
     static void enter(StudioActivity a){
         if(a!=visible)revoke();
@@ -249,8 +252,8 @@ public final class StudioFunctions extends AppFunctionService {
     }
     static void leave(StudioActivity a){
         if(visible==a){
-            visible=null;
             revoke();
+            visible=null;
         }
     }
     @Override public void onExecuteFunction(ExecuteAppFunctionRequest request,String caller,SigningInfo signing,
@@ -267,7 +270,7 @@ public final class StudioFunctions extends AppFunctionService {
             catch(java.util.NoSuchElementException unknown){reply.onError(new AppFunctionException(ERROR_FUNCTION_NOT_FOUND,"未知操作"));return;}
             catch(Exception invalid){reply.onError(new AppFunctionException(ERROR_INVALID_ARGUMENT,"参数无效"));return;}
             StudioActivity a=visible;
-            if(a==null||pending!=null||dispatchPending||!a.acceptsFunction()){
+            if(a==null||dispatching()||!a.acceptsFunction()){
                 reply.onError(new AppFunctionException(ERROR_DENIED,a==null?
                     "STUDIO_BACKGROUND · 等待用户回到 VicoFun，重新申请本次前台访问，请勿自动重放操作":"VicoFun 正忙或有其他控制会话"));return;
             }
@@ -298,7 +301,8 @@ public final class StudioFunctions extends AppFunctionService {
             var current=prior==null?new Task(new TaskUsage(),new EditGuard(),new GitActions(),new TerminalActions()):prior;
             boolean externalSource=current.git.needsReview(a,approved,operation);
             if(externalSource&&ui&&warning==null)warning=a.controls.webWarning(call.action());
-            boolean once=(mode==Approval.MANUAL||externalSource)&&(launch||warning!=null);
+            var decision=ActionPolicy.function(mode==Approval.MANUAL,externalSource,launch,warning!=null,allowed.contains(scope));
+            boolean once=decision==ActionPolicy.Check.REVIEW;
             var reads=new CheckBox(a);
             reads.setText("同时允许读取本工程状态、文件列表、源码和日志");
             reads.setFilterTouchesWhenObscured(true);
@@ -326,7 +330,7 @@ public final class StudioFunctions extends AppFunctionService {
                         .setPropertyString(ExecuteAppFunctionResponse.PROPERTY_RETURN_VALUE,data.toString()).build();
                     // One-shot consent grants no reusable scope.
                     if(epoch==generation)tasks.put(caller,current);
-                    if(!once&&epoch==generation){
+                    if(decision==ActionPolicy.Check.CONSENT&&epoch==generation){
                         allowed.add(scope);
                         if(reads.isChecked())for(String id:READS)allowed.add(new Scope(caller,id));
                     }
@@ -370,7 +374,7 @@ public final class StudioFunctions extends AppFunctionService {
                     reply.onError(new AppFunctionException(ERROR_DENIED,reason));
                 }
             };
-            if(!once&&allowed.contains(scope)){
+            if(decision==ActionPolicy.Check.ALLOW){
                 if(ui&&operation.equals("ui_list")){
                     dispatchPending=true;
                     a.controls.afterWindowChange(()->{dispatchPending=false;perform.run();});
@@ -403,36 +407,41 @@ public final class StudioFunctions extends AppFunctionService {
                 case "state","list","log","tap","ui_list","build","run" -> false;
                 default -> true;
             };
-            AlertDialog dialog=StudioUi.safeDialog(builder.setNegativeButton("拒绝",(d,i)->d.cancel())
-                .setPositiveButton(once?"允许一次":"允许本次前台",(d,i)->{
-                    if(pending!=d)return;
-                    if(a.controls.clicking()){d.cancel();return;}
-                    d.dismiss();
-                    long end=SystemClock.uptimeMillis()+2000;
-                    main.post(new Runnable(){
-                        public void run(){
-                            if(pending!=d)return;
-                            View target=previous.get();
-                            if(target!=null&&target.isAttachedToWindow()&&!target.hasWindowFocus()&&
-                                    !cancel.isCanceled()&&epoch==generation&&a==visible&&SystemClock.uptimeMillis()<end){
-                                main.postDelayed(this,32);
-                                return;
-                            }
-                            pending=null;
-                            perform.run();
+            Object timer=new Object();
+            Runnable cleanup=()->{
+                main.removeCallbacksAndMessages(timer);
+                cancel.setOnCancelListener(null);
+            };
+            Runnable accept=()->{
+                cleanup.run();
+                // The prompt is already gone. Block another dispatch while the
+                // original window regains focus, then recheck caller and revision.
+                dispatchPending=true;
+                long end=SystemClock.uptimeMillis()+2000;
+                main.post(new Runnable(){
+                    public void run(){
+                        View target=previous.get();
+                        if(target!=null&&target.isAttachedToWindow()&&!target.hasWindowFocus()&&
+                                !cancel.isCanceled()&&epoch==generation&&a==visible&&SystemClock.uptimeMillis()<end){
+                            main.postDelayed(this,32);
+                            return;
                         }
-                    });
-                }).setOnCancelListener(d->{
-                    if(pending!=d)return;
-                    pending=null;
-                    reply.onError(new AppFunctionException(cancel.isCanceled()?ERROR_CANCELLED:ERROR_DENIED,"已取消"));
-                }),sensitive);
-            pending=dialog;
-            Runnable timeout=dialog::cancel;
-            dialog.setOnDismissListener(d->{main.removeCallbacks(timeout);cancel.setOnCancelListener(null);});
-            dialog.show();
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
-            main.postDelayed(timeout,20_000);
+                        dispatchPending=false;
+                        perform.run();
+                    }
+                });
+            };
+            Runnable reject=()->{
+                cleanup.run();
+                reply.onError(new AppFunctionException(cancel.isCanceled()?ERROR_CANCELLED:ERROR_DENIED,"已取消"));
+            };
+            var dialog=a.approvals.show(StudioFunctions.class,decision,builder,sensitive,
+                once?"允许一次":"允许本次前台","拒绝",accept,reject);
+            // A delayed timeout or cancellation cannot dismiss a later request.
+            Runnable timeout=()->{
+                if(a.approvals.pending(StudioFunctions.class)==dialog)a.approvals.cancel(StudioFunctions.class);
+            };
+            main.postAtTime(timeout,timer,SystemClock.uptimeMillis()+20_000);
             cancel.setOnCancelListener(()->main.post(timeout));
         });
     }

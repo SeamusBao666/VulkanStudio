@@ -1,5 +1,12 @@
 <resources>
     <string name="runtime_download_title">VicoFun Runtime</string>
-    <string name="runtime_download_size">Optional ARM64 component for Codex · %1$s. Download to check the version and compatibility. Your editor is current.</string>
+    <string name="tools_download_title">VicoFun Tools · ripgrep</string>
+    <string name="components_title">Editor up to date · optional components</string>
+    <string name="component_optional">%1$s %2$s · Add · %3$s</string>
+    <string name="component_upgrade">%1$s %2$s · Update · %3$s</string>
+    <string name="components_delivery">Tools can be installed separately. Codex needs Runtime 14 or later to use ripgrep. Install and update Antigravity through Google’s official CLI.</string>
+    <string name="components_current">No compatible component updates. Update Antigravity through Google’s official CLI.</string>
     <string name="runtime_install_confirm">Verified. Android will ask you to confirm installation of this optional component.</string>
+    <string name="components_incompatible">No verified update order for this editor and Runtime. Both installed versions are unchanged.</string>
+    <string name="components_first">Update Runtime first to keep it compatible with this editor and the next one. Then check for updates again.</string>
 </resources>

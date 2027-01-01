@@ -225,8 +225,8 @@ final class BridgeFlow {
                 fixture.prompt="previous request";fixture.requestId="previous";
                 var queued=post("tools/call",obj("name","operate","arguments",obj("command",obj("action","build"))),++seq);
                 Object task=ReflectionHelpers.getField(activity.operator,"current");
-                pump(()->queued.isDone()||ReflectionHelpers.getField(task,"confirmation")!=null);
-                AlertDialog approval=ReflectionHelpers.getField(task,"confirmation");
+                pump(()->queued.isDone()||activity.approvals.pending(task)!=null);
+                AlertDialog approval=activity.approvals.pending(task);
                 assertNotNull(approval);assertTrue(approval.isShowing());
                 activity.loadDraft(replacement);
                 assertTrue(end(queued).getBoolean("isError"));assertFalse(approval.isShowing());

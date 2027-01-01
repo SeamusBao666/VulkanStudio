@@ -23,7 +23,7 @@ final class PlanBackgroundChecks {
         check(StudioActivity.backgroundTasks(a)&&!a.getSystemService(android.app.KeyguardManager.class).isDeviceSecure(),
             "requires disposable emulator with default background option and no screen credential");
         var checks=new PlanBackgroundChecks(test,a,plan);
-        for(var engine:AgentDriver.Engine.values()){
+        for(var engine:AgentDriver.Engine.editorAccounts()){
             if(plan.panel.engine()!=engine){
                 plan.ui.click("modePicker");
                 plan.option("Agent · "+engine.title);
@@ -38,7 +38,7 @@ final class PlanBackgroundChecks {
             test.checkpoint("Shortcuts "+mode.getText()+" | "+model.getText()+" "+model.getWidth()+"x"+model.getHeight());
             checks.setting(false,false);
             checks.exercise(engine,Scenario.DEFAULT_OFF);
-            if(engine==AgentDriver.Engine.values()[0])checks.optIn();
+            if(engine==AgentDriver.Engine.CODEX)checks.optIn();
             else checks.setting(false,true);
             checks.setting(true,false);
             if(engine==AgentDriver.Engine.CODEX){
@@ -126,7 +126,7 @@ final class PlanBackgroundChecks {
                     var body=(android.widget.LinearLayout)toggle.getParent();
                     var approval=body.findViewWithTag(R.string.ui_approval_mode);
                     var awake=body.findViewWithTag(R.string.settings_keep_awake);
-                    check(body.getChildCount()==5&&approval!=null&&approval.getFilterTouchesWhenObscured()&&
+                    check(body.getChildCount()==4&&approval==null&&
                         awake instanceof android.widget.CheckBox&&awake.getFilterTouchesWhenObscured()&&
                         toggle.getFilterTouchesWhenObscured()&&toggle.isChecked()!=allow
                         &&a.getString(R.string.plan_background_notice).contentEquals(((android.widget.TextView)body.getChildAt(1)).getText()),

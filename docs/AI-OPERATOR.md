@@ -71,7 +71,7 @@ Agent 和对话共用同一账号下选中的历史。点「历史 → 继续对
 
 ADK 和普通对话支持 OpenAI API、Claude、Gemini、DeepSeek 和 GLM。工具和附件能力由模型及连接共同决定。见[供应商协议验证](PROVIDER-COMPATIBILITY.md)。外置 AI 不需要内置账号。
 
-1. GLM 可先选两个本地预设之一。其他在线提供方登录后才显示本账号的模型目录。每个登录周期最多自动查询一次，之后可主动点「刷新」。若接口提供可用档位，还可以选择思考强度。
+1. GLM 登录并解锁后才显示默认型号、两个本地预设和自定义入口。支持在线目录的提供方在登录后显示本账号的型号。每个登录周期最多自动查询一次，之后可主动点「刷新」。若接口提供可用档位，还可以选择思考强度。
 2. 在对应供应商的设置中点「获取 Key」。登录后可点「管理 Key」或「查询用量」。只有手动点击会启动系统浏览器，目标是[DeepSeek](https://platform.deepseek.com/api_keys)、[OpenAI](https://platform.openai.com/api-keys)、[Claude](https://platform.claude.com/settings/keys)、[Gemini](https://aistudio.google.com/api-keys) 或 [GLM](https://bigmodel.cn/usercenter/proj-mgmt/apikeys)。不要把密钥写进工程、普通对话或分享邀请。回到设置，输入个人 API Key 后点「登录」，按系统提示验证。密钥在本机加密保存。支持在线目录的厂商在登录后会收到模型列表查询，不会自动发起推理。密钥能否使用取决于实际服务响应。用量在提供方设置中查看，返回的 token 统计无法代替服务方的实际账单。
 3. Agent 使用当前审批模式和授权。对话由本人应用。通用设置允许后台继续且系统支持时，可继续已授权的非界面操作。切换服务不会带入另一家的问答、预览或附件。
 4. 存储密钥需要设备安全锁屏和 Android 系统验证。未完成验证时不会保存或启用密钥。密文只存入当前安装实例的私有目录，排除在系统备份之外。重启进程后选择原厂商，在齿轮或发送入口解锁。取消验证不会发送请求。安全锁失效或重装后可能需要重新登录。
@@ -81,13 +81,13 @@ ADK 和普通对话支持 OpenAI API、Claude、Gemini、DeepSeek 和 GLM。工�
 
 ### GLM 标准 API
 
-用自己的[模型标准 API Key](https://docs.bigmodel.cn/cn/guide/start/quick-start) 登录，无需订阅 Coding Plan。GLM 采用本地预设，文字任务可用 `glm-4.7-flash`，需要看图或查看运行画面时，请在发送前确认已选 `glm-4.6v-flash`。任务开始后不会因工具结果、后续图片或过载更换型号。选择「默认」只会使用这两个预设。用量和频率受限时请查看[费用账单](https://open.bigmodel.cn/finance/expensebill/list?active=detail)。两款模型的输入、输出目前免费，缓存存储限时免费，实际费率和限额以[官方定价](https://docs.bigmodel.cn/cn/guide/start/pricing)及本人账号为准。
+用自己的[模型标准 API Key](https://docs.bigmodel.cn/cn/guide/start/quick-start) 登录，无需订阅 Coding Plan。GLM 采用本地预设，文字任务可用 `glm-4.7-flash`，需要看图或查看运行画面时，请在发送前确认已选 `glm-4.6v-flash`。任务开始后不会因工具结果、后续图片或过载更换型号。选择「默认」使用 `glm-4.7-flash`。用量和频率受限时请查看[费用账单](https://open.bigmodel.cn/finance/expensebill/list?active=detail)。两款模型的输入、输出目前免费，缓存存储限时免费，实际费率和限额以[官方定价](https://docs.bigmodel.cn/cn/guide/start/pricing)及本人账号为准。
 
 授权发送的上下文、工具结果和图片将从设备直接发往所选平台。请避免发送个人信息、密钥或无权提供的内容。密钥仅限本人使用。未成年人请在监护人同意和指导下使用，未满 18 周岁不能使用平台的付费服务。详见[用户协议](https://docs.bigmodel.cn/cn/terms/user-agreement)和[隐私政策](https://docs.bigmodel.cn/cn/terms/privacy-policy)。
 
 ### 自定义模型
 
-在当前厂商登录后，打开「模型」弹窗，滑到列表末尾并点「自定义模型」。只填厂商公布的模型 ID，例如 `deepseek-flash`。Gemini 也接受 `models/<id>`，保存时自动移除这一层前缀。不要粘贴网址、其他路径或密钥。OpenAI API、Claude、Gemini 和 DeepSeek 可使用此入口。GLM 使用两个本地预设，ChatGPT 订阅只能选择账号返回的型号。
+在当前厂商登录后，打开「模型」弹窗，滑到列表末尾并点「自定义模型」。只填厂商公布的模型 ID，例如 `deepseek-flash`。Gemini 也接受 `models/<id>`，保存时自动移除这一层前缀。不要粘贴网址、其他路径或密钥。OpenAI API、Claude、Gemini、DeepSeek 和 GLM 可使用此入口。GLM 只显示型号，名称本身不代表已核实兼容性。ChatGPT 订阅只能选择账号返回的型号。
 
 确认只会更新本地选择。**手动发送时可能产生费用**，请先核对官方定价、接口和账号权限。自定义项随当前进程按厂商和密钥分开保留，刷新目录时合并同一 ID。恢复「默认」前请核对当前目录解析的实际型号和价格。
 
@@ -113,7 +113,7 @@ ADK 和普通对话支持 OpenAI API、Claude、Gemini、DeepSeek 和 GLM。工�
 
 ## 权限审批
 
-「AI → 通用设置」可管理后台继续、仅 AI 任务期间常亮和审批方式。顶栏「权限」打开同一个审批选项，统一控制内置 Agent、MCP 和 AppFunctions。新安装或没有明确选择记录时默认自动审批。要逐次确认执行风险，选「手动审批」并点「完成」。只有你能更改档位，既有选择在切换工程、升级和重启后保留。应用只记住档位，不恢复旧任务授权。切换档位会中止当前任务并撤回执行权限，MCP 配对保留。
+「AI → 通用设置」可管理后台继续和仅 AI 任务期间常亮。点 AI 顶栏「权限」选择审批方式，统一控制内置 Agent、MCP 和 AppFunctions。新安装或没有明确选择记录时默认自动审批。要逐次确认执行风险，选「手动审批」并点「完成」。只有你能更改档位，既有选择在切换工程、升级和重启后保留。应用只记住档位，不恢复旧任务授权。切换档位会中止当前任务并撤回执行权限，MCP 配对保留。
 
 - 手动审批时，授权后可连续读取、定位、编辑草稿和填写普通表单。执行代码、清空文件、删除、覆盖存档、丢弃修改和外发等需确认。已有高风险弹窗时，由用户直接处理。
 - 本人选择审批模式。发送内置任务前，请核对供应商、附件和任务目标。普通发送不会改变审批模式。更换账号、切换工程或撤权后复核上下文并丢弃旧指令。

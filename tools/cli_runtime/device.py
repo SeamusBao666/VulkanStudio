@@ -3,11 +3,12 @@ from pathlib import Path
 import argparse,hashlib,json,os,re,subprocess,time,threading
 p=argparse.ArgumentParser()
 p.add_argument("--serial",required=True)
+p.add_argument("--tools",type=Path)
 p.add_argument("--runtime",type=Path,required=True)
 p.add_argument("--log",type=Path,required=True)
 p.add_argument("--original",type=Path,help="Pinned original Astra or QA79 browser reproduction only")
 p.add_argument("--flash-proof",action="store_true",help="use the isolated Flash QA output")
-p.add_argument("cases",nargs="+",choices=["dispatch-queries","dispatch-editor-glm","dispatch-browser","dispatch-browser-direct","dispatch-browser-openai","dispatch-browser-boundary-openai","astra-mode-browser","astra-mode-edit-test","adk-openai","adk-claude","adk-gemini","adk-deepseek","adk-glm","adk-siwc","dispatch-editor","dispatch-runtime","dispatch-terminal","dispatch-git","dispatch-edit","dispatch-edit-openai","dispatch-editor-openai","samples","projects","visit","astra-mode-workspace-run","astra-decision-run","astra-background","notices","update-menu","upgrade-install","upgrade-seed","upgrade-seed-codex","upgrade-check","upgrade-pair","upgrade-removed","upgrade-restored","astra-mode-write","astra-mode-break","recover","install","refresh","pair","draft","native","openai","deepseek","deepseek-delay","flash","astra-model-label","trial-deepseek","trial-openai","partial","catalog-default","catalog-pro","catalog-flash","model-switch","cancel","resume","absent","remove","clean","steer","child","image","shell","reap","pauseon","pauseoff","screen","write","sizes","siwc-native","siwc-review","astra-original","astra-mode-surface","astra-mode-child","astra-mode-child-read","astra-mode-edit","astra-mode-edit-run","astra-mode-edit-boundary","astra-mode-resume","astra-mode-no-proof","astra-mode-wait","astra-mode-mcp","astra-mode-multi","astra-mode-image","astra-native"]+
+p.add_argument("cases",nargs="+",choices=["acp","tools-pair","tools-remove","dispatch-queries","dispatch-editor-glm","dispatch-browser","dispatch-browser-direct","dispatch-browser-openai","dispatch-browser-boundary-openai","astra-mode-browser","astra-mode-edit-test","adk-openai","adk-claude","adk-gemini","adk-deepseek","adk-glm","adk-siwc","dispatch-editor","dispatch-runtime","dispatch-terminal","dispatch-git","dispatch-edit","dispatch-edit-openai","dispatch-editor-openai","samples","projects","visit","astra-mode-workspace-run","astra-decision-run","astra-background","notices","update-menu","upgrade-install","upgrade-seed","upgrade-seed-codex","upgrade-check","upgrade-pair","upgrade-removed","upgrade-restored","astra-mode-write","astra-mode-break","recover","install","refresh","pair","draft","native","openai","deepseek","deepseek-delay","flash","astra-model-label","trial-deepseek","trial-openai","partial","catalog-default","catalog-pro","catalog-flash","model-switch","cancel","resume","absent","remove","clean","steer","child","image","shell","reap","pauseon","pauseoff","screen","write","sizes","siwc-native","siwc-review","astra-original","astra-mode-surface","astra-mode-child","astra-mode-child-read","astra-mode-edit","astra-mode-edit-run","astra-mode-edit-boundary","astra-mode-resume","astra-mode-no-proof","astra-mode-wait","astra-mode-mcp","astra-mode-multi","astra-mode-image","astra-native"]+
     ["astra-decision-"+case for case in ("allow","deny","cancel","stale","hold","recreate")]+
     ["astra-stream-"+case for case in ("slow","fast","native","stop","eof","timeout","blank","empty","reasoning","extra")])
 a=p.parse_args()
@@ -16,6 +17,7 @@ bt=sdk/"build-tools/36.0.0"
 qa="dev.vklab.lab.cliproof"
 host=Path("app/build/cliFlashProof/outputs/apk" if a.flash_proof else "app/build/cliProof/outputs/apk")
 pkgs={qa:host/"debug/app-debug.apk",qa+".test":host/"androidTest/debug/app-debug-androidTest.apk",qa+".runtime":a.runtime}
+if a.tools: pkgs[qa+".tools"]=a.tools
 if "upgrade-install" in a.cases:
  if a.cases[0]!="upgrade-install" or not set(a.cases)<=set(("upgrade-install","upgrade-seed","upgrade-seed-codex")): raise SystemExit("Old fixture only")
  old=Path("../old/app/build/localPersonal/outputs/apk")
@@ -107,13 +109,15 @@ for scene in a.cases:
   install(qa);install(qa+".test")
  elif scene=="pair":
   check(qa);install(qa+".runtime")
+ elif scene=="tools-pair":check(qa);install(qa+".tools")
+ elif scene=="tools-remove":remove(qa+".tools")
  elif scene=="remove":remove(qa+".runtime")
  elif scene=="clean":
   for name in reversed(pkgs):remove(name)
   require(not present(),"unexpected packages")
  else:
   check(qa);check(qa+".test")
-  if scene not in ("update-menu","draft","absent","upgrade-seed","upgrade-seed-codex","upgrade-check","upgrade-removed"):check(qa+".runtime")
+  if scene not in ("acp","update-menu","draft","absent","upgrade-seed","upgrade-seed-codex","upgrade-check","upgrade-removed"):check(qa+".runtime")
   if scene=="astra-original":
    require(a.original and state[qa]==hashlib.sha256(a.original.read_bytes()).hexdigest()
            and state[qa+".runtime"]=="b7976e7b8b1984730056f2291eefc047041cbfc497ed7bac7e9f27bc04376af5","wrong original pair")

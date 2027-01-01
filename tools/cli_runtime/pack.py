@@ -48,9 +48,9 @@ digest = source_cli.digest
 check = source_cli.require
 
 
-def extract(folder, output):
+def extract(folder, output, archives=ARCHIVES):
     """Only extract fixed regular files. Never execute package scripts or follow package links."""
-    for filename, (pin, members) in ARCHIVES.items():
+    for filename, (pin, members) in archives.items():
         package = folder / filename
         check(digest(package) == pin, f"Bad archive {filename}")
         wanted = {PREFIX + name: pair for name, pair in members.items()}
@@ -91,10 +91,25 @@ def stage_native(options, temp, readelf):
     return provenance
 
 
+def align_and_sign(raw, debug_keystore, bt, java):
+    temp = raw.parent
+    aligned = temp / "aligned.apk"
+    run(bt / ("zipalign" + EXT), "-P", "16", "4", raw, aligned)
+    artifact = aligned
+    if debug_keystore:
+        artifact = temp / "test.apk"
+        signer = [java / ("java" + EXT), "-jar", bt / "lib/apksigner.jar"]
+        run(*signer, "sign", "--ks", debug_keystore, "--ks-pass", "pass:android",
+            "--ks-key-alias", "androiddebugkey", "--v4-signing-enabled", "false", "--out", artifact, aligned)
+        run(*signer, "verify", "--print-certs", artifact)
+    run(bt / ("zipalign" + EXT), "-c", "-P", "16", "4", artifact)
+    return artifact
+
+
 def build(options, temp):
     qa = options.host == "dev.vklab.lab.cliproof" and options.debug_keystore and not options.personal_preview
     preview = options.host == DEFAULT and options.personal_preview and not options.debug_keystore
-    check((qa or preview) and options.package == options.host + ".runtime" and options.version >= 13,
+    check((qa or preview) and options.package == options.host + ".runtime" and options.version >= 14,
           "Expected dedicated QA or unsigned personal preview")
     check(re.fullmatch("[a-f0-9]{64}", options.reviewed_notices_sha256), "Pin the reviewed notices archive")
     source_cli.pin(options.notices, options.reviewed_notices_sha256)
@@ -121,8 +136,8 @@ def build(options, temp):
     classes = temp / "classes"
     classes.mkdir()
     run(java / ("javac" + EXT), "-encoding", "UTF-8", "--release", "17", "-cp", android,
-        "-d", classes, generated, PEER, HERE / "RuntimeEndpoint.java", HERE / "OpenRuntime.java",
-        HERE / "WorkspaceFiles.java", HERE / "RuntimeLease.java")
+        "-d", classes, generated, PEER, PEER.with_name("NativeTools.java"), HERE / "RuntimeEndpoint.java", HERE / "OpenRuntime.java",
+        HERE / "WorkspaceFiles.java", HERE / "RuntimeLease.java", HERE / "RuntimeTools.java")
     run(java / ("java" + EXT), "-cp", bt / "lib/d8.jar", "com.android.tools.r8.D8",
         "--lib", android, "--min-api", "34", "--output", classes, *sorted(classes.rglob("*.class")))
     run(llvm / ("clang" + EXT), "--target=aarch64-linux-android34", "-Os", "-Wall", "-Wextra",
@@ -134,7 +149,7 @@ def build(options, temp):
     <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="36"/>
     <permission android:name="{options.package}.BIND" android:protectionLevel="signature"/>
     <uses-permission android:name="android.permission.INTERNET"/>
-    <queries><package android:name="{options.host}"/></queries>
+    <queries><package android:name="{options.host}"/><package android:name="{options.host}.tools"/></queries>
     <application android:label="VicoFun · Codex" android:extractNativeLibs="true"
                  android:allowBackup="false" android:debuggable="false">
         <activity android:name="dev.vklab.lab.OpenRuntime" android:exported="true"
@@ -167,18 +182,10 @@ def build(options, temp):
                       noticesSha256=options.reviewed_notices_sha256,
                       sourceProvenance=provenance, provenanceSha256=options.reviewed_provenance_sha256,
                       shell="/system/bin/sh", tools={"git": False, "rg": False, "codeModeHost": True},
+                      optionalTools={"package": options.host + ".tools", "minVersion": 1, "protocol": 1, "commands": ["rg"]},
                       archives={k: v[0] for k, v in ARCHIVES.items()}, native=native)
         apk.writestr("assets/runtime/MANIFEST.json", json.dumps(record, indent=2))
-    aligned = temp / "aligned.apk"
-    run(bt / ("zipalign" + EXT), "-P", "16", "4", raw, aligned)
-    artifact = aligned
-    if options.debug_keystore:
-        artifact = temp / "test.apk"
-        signer = [java / ("java" + EXT), "-jar", bt / "lib/apksigner.jar"]
-        run(*signer, "sign", "--ks", options.debug_keystore, "--ks-pass", "pass:android",
-            "--ks-key-alias", "androiddebugkey", "--v4-signing-enabled", "false", "--out", artifact, aligned)
-        run(*signer, "verify", "--print-certs", artifact)
-    run(bt / ("zipalign" + EXT), "-c", "-P", "16", "4", artifact)
+    artifact = align_and_sign(raw, options.debug_keystore, bt, java)
     with zipfile.ZipFile(artifact) as apk:
         check(hashlib.sha256(apk.read("assets/runtime/runtime-notices.zip")).hexdigest() ==
               options.reviewed_notices_sha256, "Notices changed while packaging")
@@ -202,7 +209,7 @@ def main():
     parser.add_argument("--out", required=True, type=Path, help="New APK filename, with adjacent .json")
     parser.add_argument("--source", required=True, type=Path, help="Output directory of source_cli.py")
     parser.add_argument("--reviewed-provenance-sha256", required=True, help="Independent SHA-256 pin for provenance.json")
-    parser.add_argument("--version", type=int, default=13)
+    parser.add_argument("--version", type=int, default=14)
     parser.add_argument("--debug-keystore", type=Path, help="For separate test package names only")
     parser.add_argument("--personal-preview", action="store_true", help="Only produce unsigned dev.vklab.lab.runtime")
     parser.add_argument("--notices", type=Path, required=True)

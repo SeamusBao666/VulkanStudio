@@ -232,9 +232,10 @@ final class RuntimeEndpoint extends Binder implements IBinder.DeathRecipient {
             "features.remote_models=false","features.plugins=false","features.hooks=false",
             "features.multi_agent=true","features.shell_tool=true","features.code_mode_host=true",
             "features.code_mode="+(catalog==RuntimeWire.Catalog.FLASH),
-            "features.remote_control=false","web_search=\"disabled\"","shell_environment_policy.inherit=\"none\"",
-            "shell_environment_policy.set.PATH=\"/system/bin\"","shell_environment_policy.set.SHELL=\"/system/bin/sh\""
+            "features.remote_control=false","web_search=\"disabled\"","shell_environment_policy.inherit=\"none\""
         })Collections.addAll(args,"-c",setting);
+        for(var entry:RuntimeTools.shell(context,workspace.home).entrySet())
+            Collections.addAll(args,"-c","shell_environment_policy.set."+entry.getKey()+"=\""+entry.getValue()+"\"");
         if(catalog!=RuntimeWire.Catalog.DEFAULT){
             var path=workspace.home.resolve("models.json");
             Files.write(path,deepSeekCatalog(catalog).getBytes(UTF_8),StandardOpenOption.CREATE_NEW);

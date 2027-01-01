@@ -59,10 +59,11 @@ final class LinkChecks {
                 });
                 test.awaitUi(()->!a.hasWindowFocus()||result.isDone(),"function confirmation");
                 check(!result.isDone()&&!a.gitVisible(),"Git function before consent");
-                var field=StudioFunctions.class.getDeclaredField("pending");
-                field.setAccessible(true);
-                var consent=(android.app.AlertDialog)field.get(null);
-                check(CaptureChecks.protectedWindow(consent.getWindow())&&!CaptureChecks.protectedWindow(a.getWindow()),"scoped platform grant");
+                test.runOnMainSync(()->{
+                    var consent=a.approvals.pending(StudioFunctions.class);
+                    check(consent!=null,"missing AppFunctions consent");
+                    check(CaptureChecks.protectedWindow(consent.getWindow())&&!CaptureChecks.protectedWindow(a.getWindow()),"scoped platform grant");
+                });
                 signal.cancel();
                 test.awaitUi(a::hasWindowFocus,"function dismissed on cancel");
                 check(!a.gitVisible()&&a.approvalMode()==Approval.MANUAL&&result.getNow(-1)!=0,"canceled Git function");
@@ -71,7 +72,14 @@ final class LinkChecks {
         }finally{test.runOnMainSync(a::finish);}
     }
     void functions()throws Exception{
-        check(a.approvalMode()==Approval.MANUAL,"AppFunctions default approval");
+        // Use the same top bar as the external MCP client. The stored mode
+        // may be AUTO on a fresh image or after an earlier caller.
+        test.runOnMainSync(a::ai);
+        test.waitForIdleSync();
+        choose(Approval.MANUAL);
+        test.runOnMainSync(a::codePage);
+        test.waitForIdleSync();
+        check(a.approvalMode()==Approval.MANUAL,"AppFunctions manual baseline");
         check(StudioFunctions.guide(a.getPackageName()).startsWith(SharePrompt.INTRO),"AppFunctions guide");
         var manager=a.getSystemService(AppFunctionManager.class);
         check(manager!=null,"no AppFunctionManager");
@@ -139,7 +147,7 @@ final class LinkChecks {
         test.checkpoint("AppFunctionManager denied stale edit, allowed reread and preserved the manual change");
         check(invoke("diagnostics",null,false).has("log"),"diagnostics");
         check(invoke("state",file,false).optInt("error")==AppFunctionException.ERROR_INVALID_ARGUMENT,"wrong parameter");
-        test.press("权限 · ");test.press("自动审批");test.press("完成");
+        choose(Approval.AUTO);
         check(invoke("state",null,true).getString("approval").equals("自动审批"),"global auto");
         check(invoke("state",null,false).has("active"),"reuse state grant");
         var invalid=new android.app.appsearch.GenericDocument.Builder<>("","","params").setPropertyString("action","run").build();
@@ -162,7 +170,7 @@ final class LinkChecks {
         functionUi(target(functionUi(null,false),"关闭"),false);
         functionUi(target(functionUi(null,false),"AI"),false);
         check(!functionUi(null,false).toString().contains("任务上限")&&a.approvalMode()==Approval.AUTO,"AppFunctions scope");
-        test.press("权限 · ");test.press("手动审批");test.press("完成");
+        choose(Approval.MANUAL);
         check(invoke("state",null,true).getString("approval").equals("手动审批"),"manual restored");
         functionExecution();
         test.runOnMainSync(a::finish);

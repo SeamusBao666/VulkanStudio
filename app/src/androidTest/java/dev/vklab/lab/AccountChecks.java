@@ -269,7 +269,7 @@ final class AccountChecks {
         var model=provider.agentSpec(choice,false);
         check(ApiVendor.selected==vendor&&provider.sessionActive()&&vendor.name().equals(model.provider())
             &&vendor.ids.contains(model.id()),"wrong driver account");
-        for(var engine:AgentDriver.Engine.values()){
+        for(var engine:AgentDriver.Engine.editorAccounts()){
             boolean needsCli=engine==AgentDriver.Engine.CODEX&&vendor==ApiVendor.GLM&&!BuildConfig.CLI_RUNTIME;
             check(engine.supports(model.provider())&&CodexDriver.unavailable(engine,vendor,choice)==
                 (needsCli?R.string.engine_codex_model:0),"driver binding");
@@ -379,14 +379,7 @@ final class AccountChecks {
             check(ApiVendor.selected==vendor&&ui.panel.choices().model().equals(ModelProvider.Selection.AUTO),
                 "another account selected a model");
             int before=gets.get();
-            check(((View)field(ui.panel,"modelPicker")).isEnabled()==(vendor==ApiVendor.GLM),"signed-out model picker");
-            if(vendor==ApiVendor.GLM){
-                var offline=modelMenu(null);
-                check(offline.getListView().getCount()==4&&!ApiChecks.visible(offline.getButton(AlertDialog.BUTTON_NEUTRAL))
-                    &&a.getString(R.string.ui_custom_needs_key).equals(offline.getListView().getItemAtPosition(3)),
-                    "expected default, two GLM presets and a sign-in link");
-                test.runOnMainSync(offline::dismiss);
-            }
+            check(!((View)field(ui.panel,"modelPicker")).isEnabled(),"signed-out model picker");
             // loginFixture seeds the authenticated directory in memory. This test counts explicit
             // refresh GETs through its URL handler. The CLI login test counts automatic discovery.
             customLogin(key);

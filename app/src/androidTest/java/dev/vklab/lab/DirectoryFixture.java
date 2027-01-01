@@ -84,9 +84,9 @@ final class DirectoryFixture implements AutoCloseable {
             return null;
         });
         test.runOnMainSync(activate);activate.get();
-        test.awaitUi(()->vendor.cached()&&!panel.choices().model().slug().isEmpty(),"authenticated directory");
+        test.awaitUi(()->(vendor==ApiVendor.GLM||vendor.cached())&&!panel.choices().model().slug().isEmpty(),"authenticated directory");
         test.waitForIdleSync();
-        check(gets.get()==1&&panel.choices().automatic()&&panel.choices().model().slug().equals(vendor.ids.get(0)),
+        check(gets.get()==(vendor==ApiVendor.GLM?0:1)&&panel.choices().automatic()&&panel.choices().model().slug().equals(vendor.ids.get(0)),
             "first authenticated directory and selection");
     }
     void relogin()throws Exception{relogin(null);}

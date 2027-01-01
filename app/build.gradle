@@ -184,7 +184,7 @@ android {
             versionCode 73
             versionName previewPlay ? '0.19.1-play-preview' : '0.19.1'
         }
-        if (cliProduct) versionCode 80
+        if (cliProduct) versionCode 81
         if (cliProof) {
             applicationIdSuffix '.cliproof'
             manifestPlaceholders.studioLabel = 'VicoFun CLI QA'
@@ -230,7 +230,7 @@ android {
                 def base = inputXml.getText('UTF-8')
                 def full = base.replaceFirst(/(?s)<service android:name="\.CodexIsolation".*?\/>/,
                     '<activity android:name=".RuntimeGate" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>')
-                    .replace('<queries>', '<uses-permission android:name="' + '$' + '{applicationId}.runtime.BIND"/><queries><package android:name="' + '$' + '{applicationId}.runtime"/>')
+                    .replace('<queries>', '<uses-permission android:name="' + '$' + '{applicationId}.runtime.BIND"/><queries><package android:name="' + '$' + '{applicationId}.runtime"/><package android:name="' + '$' + '{applicationId}.tools"/>')
                 if (cliProof) full = full.replace('</application>', '<activity android:name=".CliCurtain" android:exported="false"/></application>')
                 if (!full.contains('.RuntimeGate') || full.contains('.CodexIsolation')) throw new GradleException('Runtime entry mismatch')
                 outputXml.parentFile.mkdirs()

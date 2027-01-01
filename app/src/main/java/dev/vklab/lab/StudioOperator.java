@@ -183,7 +183,7 @@ final class StudioOperator {
             var task=current.modelTask;
             if(current.pagePlan!=null||task.page!=null||task.device!=null)
                 interrupt("页面或设备授权已过期，返回后请核对进度并重新授权。未自动重发。");
-            else if(current.confirmation!=null)current.deferConfirmation();
+            else if(current.confirmation()!=null)current.deferConfirmation();
             else if(current.question!=null)task.releaseTransfer();
             else task.checkTransfer();
         }
@@ -228,7 +228,7 @@ final class StudioOperator {
         if(chatting()&&current.applying)current.loadedDuringCommand=true;
         // A name match cannot authorize a pending response against a reloaded workspace.
         if(!active()||current.applying)return;
-        if(global&&chatting()&&!current.host.pageTask&&current.confirmation==null&&current.worker==null&&current.reply==null&&
+        if(global&&chatting()&&!current.host.pageTask&&current.confirmation()==null&&current.worker==null&&current.reply==null&&
             current.question==null&&current.modelTask.device==null){
             current.rebindAfterLoad=true;
             return;
@@ -250,7 +250,7 @@ final class StudioOperator {
         session.host.projectLoaded();
         // A navigation is not another user message. The CLI receives a stale-tool receipt
         // until it observes state. Never inject text into, or replay, a live turn.
-        if(!(session.modelTask.driver instanceof CodexDriver)){
+        if(!(session.modelTask.driver instanceof CodexDriver||session.modelTask.driver instanceof AcpDriver)){
             session.updates.add("用户手动切换了工程。旧工程指令已失效。先用 state 核对新工程，不要把旧工程的修改用于新工程。");
             session.revision++;
         }
@@ -262,10 +262,13 @@ final class StudioOperator {
     boolean canSee(){return chatting()&&current.host.vision;}
     boolean add(String prompt,List<AiImage> images){
         if(a.controls.clicking()||!chatting()||!a.foreground()||!current.valid()||prompt.isBlank())return false;
+        if(current.modelTask.driver instanceof AcpDriver&&!waiting()){
+            a.hint("当前 ACP 会话不支持在途追加。请等待本轮结束或停止后再发送。");return false;
+        }
         var codex=current.modelTask.driver instanceof CodexDriver driver?driver:null;
         // A pending ask_user is answered through its typed text result. Never
         // discard an attachment or silently send it via a different channel.
-        if(codex!=null&&waiting()&&!images.isEmpty()){
+        if((codex!=null||current.modelTask.driver instanceof AcpDriver)&&waiting()&&!images.isEmpty()){
             a.hint(a.getString(R.string.engine_codex_text_answer));return false;
         }
         // A typed follow-up during public-page observation supersedes the old frame.
@@ -373,6 +376,16 @@ final class StudioOperator {
             }else modelTask.close();
         });
     }
+    boolean requestAcp(AcpDriver driver,String prompt,List<AiImage> images,boolean includeCode,boolean includeLog){
+        if(!BuildConfig.CLI_RUNTIME||a.controls.clicking()||!a.foreground()||assistant.busy()||active()||
+            assistant.connected()||AiRequestService.available()||!driver.sessionActive())return false;
+        var task=new ProviderTask(driver::observe,new ModelProvider.Selection(driver.modelName(),""),driver);
+        task.tab=includeCode?a.activePath():null;
+        task.log=includeLog?a.debugText():"";
+        if(beginTask(prompt,sendGrant(a.approvalMode()),task,images))return true;
+        task.close();
+        return false;
+    }
     void requestExternal(){
         int epoch=assistant.grantEpoch();
         panel.authorize(a.approvalMode(),grant->{
@@ -466,8 +479,8 @@ final class StudioOperator {
         private boolean permitted(){
             return !closed&&device==null&&page==null&&provider.sessionActive()
                 &&vendor==ApiVendor.selected&&StudioActivity.backgroundTasks(a)
-                &&(provider instanceof LocalLlama?LocalProfile.active():provider instanceof ApiProvider?vendor!=null:
-                    provider instanceof ChatGptProvider&&assistant.codex.planBackground());
+                &&(provider instanceof AcpDriver|| (provider instanceof LocalLlama?LocalProfile.active():provider instanceof ApiProvider?vendor!=null:
+                    provider instanceof ChatGptProvider&&assistant.codex.planBackground()));
         }
         boolean canTransfer(){
             var token=transfer;
@@ -484,7 +497,7 @@ final class StudioOperator {
                     "当前仅允许前台请求。已中断传输，请核对进度后继续，未自动重发。");
         }
         void updateTransfer(){
-            if(!permitted()||current.question!=null||current.confirmation!=null){
+            if(!permitted()||current.question!=null||current.confirmation()!=null){
                 releaseTransfer();
                 checkTransfer();
             }else if(a.foreground()&&transfer==null){
@@ -504,7 +517,7 @@ final class StudioOperator {
                 // Give the service a chance to enter foreground before a fast Home.
                 boolean starting=token!=null&&!token.ready()&&SystemClock.elapsedRealtime()-start<2000;
                 if(!starting&&(a.foreground()||canTransfer())&&!browser.pages.paused()){
-                    if(provider instanceof LocalLlama||AiRequestService.online(a)){
+                    if(provider instanceof LocalLlama||provider instanceof AcpDriver||AiRequestService.online(a)){
                         posting=submit;
                         // Close the race with onPause: it will either observe posting,
                         // or this second check will see the loss of authorization.
@@ -557,6 +570,10 @@ final class StudioOperator {
             this.driver=Objects.requireNonNull(driver);
             provider=(AgentProvider)factory.open(observer);
             selection=choice;scope=origin=a.current().key();
+            if(driver instanceof AcpDriver){
+                // ACP authentication and session history stay in the CLI. Do not borrow the selected API store.
+                history=null;conversation="";return;
+            }
             // A late disk callback must never resolve a different signed-in account.
             var store=new AiHistory(a,vendor);
             String id=store.begin(origin);
@@ -571,6 +588,7 @@ final class StudioOperator {
                 if(!log.isEmpty()){attached.put("log",provider instanceof LocalLlama?LocalContext.excerpt(log):log);log="";}
                 request.put("attachments",attached);
             }
+            if(history==null){rows=new JSONArray();return;}
             rows=AiRequestService.DISK.submit(()->history.turns(conversation)).get();
             if(rows.length()>0&&scope.equals(origin)){
                 if(provider instanceof LocalLlama local){
@@ -655,7 +673,7 @@ final class StudioOperator {
         boolean waitingCodex;
         String question;
         final TaskUsage usage;
-        android.app.AlertDialog confirmation;
+        android.app.AlertDialog confirmation(){return a.approvals.pending(this);}
         Runnable freshReview;
         boolean quota;
         boolean progressed,windowClosed;
@@ -719,7 +737,7 @@ final class StudioOperator {
                 finish("设备授权已失效",false);return false;
             }
             if(host!=null&&!host.agent.provider.sessionActive()){
-                finish(host.agent.provider instanceof LocalLlama local?local.stopReason():
+                finish(host.agent.provider instanceof AcpDriver acp?acp.interruption():host.agent.provider instanceof LocalLlama local?local.stopReason():
                     "账号或用量授权已变化，请重新发起任务",false);return false;
             }
             if(modelTask==null&&!a.foreground()||reply!=null&&!reply.active()){
@@ -779,7 +797,7 @@ final class StudioOperator {
         }
         // Only static stage labels can appear on a stop receipt. Tool titles may contain project data.
         String waitLabel(){
-            if(modelTask==null||confirmation!=null)return null;
+            if(modelTask==null||confirmation()!=null)return null;
             var stage=modelTask.stage;
             if(stage!=null)return AiTransfer.label(stage);
             return waitingCodex&&modelTask.driver instanceof CodexDriver codex?codex.replyStage():null;
@@ -824,7 +842,7 @@ final class StudioOperator {
             if(web!=null){web.close();a.libraries.close();}
             if(worker!=null)worker.interrupt();
             if(host!=null)host.close();
-            if(confirmation!=null)confirmation.dismiss();
+            a.approvals.dismiss(this);
             runner.cancelGesture(this);
             String stats="";
             boolean interrupted=!ok&&progressed;
@@ -834,7 +852,7 @@ final class StudioOperator {
                 }
                 if(ok&&worker==null&&modelTask.device!=null&&devices.release(modelTask.device))
                     modelTask.device=null;
-                assistant.codex.recordUsage(modelTask.stats());
+                if(!(modelTask.driver instanceof AcpDriver))assistant.codex.recordUsage(modelTask.stats());
                 modelTask.close();
                 String receipt=modelTask.receipt(SystemClock.elapsedRealtime()-startTime)+web.receipt();
                 if(stoppedAt!=null)receipt+="\n停止时 · "+stoppedAt;
@@ -953,6 +971,15 @@ final class StudioOperator {
                         if(ready)packet.put("browserReady",true);
                         String guide=agent.provider instanceof LocalLlama?LocalLlama.GUIDE:pageTask?StudioActions.BROWSER_GUIDE:StudioActions.TOOL_GUIDE+
                             "\n"+StudioActions.TERMINAL_GUIDE+(pages?"\n所有 browser_* 均为 browser 的 op，例如 browser(op=browser_open,url=网址)。\n"+StudioActions.BROWSER_GUIDE:"");
+                        if(agent.driver instanceof AcpDriver acp){
+                            if(!admitted(true,()->{
+                                observeChanges();
+                                if(sent!=revision||!draftCurrent())return false;
+                                usage.request(packet.toString().length(),!images.isEmpty());
+                                progress("Antigravity · "+acp.modelName());
+                                return true;
+                            }))throw new CodexStdio.Changed();
+                        }
                         String answer=agent.driver.run(this,model,guide,packet.toString(),
                             AiImage.urls(images));
                         main.post(()->advance(()->{
@@ -1010,7 +1037,7 @@ final class StudioOperator {
             }
 
             @Override public AgentDriver.Workspace workspace()throws IOException{
-                if(agent.driver.engine()!=AgentDriver.Engine.CODEX||pageTask||agent.device!=null)
+                if(agent.driver.engine()==AgentDriver.Engine.ADK||pageTask||agent.device!=null)
                     throw new IOException("此任务没有本地工程访问权");
                 return onEditor(true,done->{
                     if(copy==null)copy=new WorkingCopy();
@@ -1023,7 +1050,7 @@ final class StudioOperator {
                 if(!valid()||(!a.foreground()&&!(snapshot&&agent.canTransfer()))||agent.closed||a.controls.clicking()||a.gitVisible()||
                         ui.commandsVisible()&&!ui.taskTerminal()||browser.pages.paused()||
                         !agent.scope.equals(a.current().key())||!expected.key().equals(agent.scope)||
-                        (!snapshot&&needsState)||rebindAfterLoad||reply!=null||confirmation!=null||question!=null||
+                        (!snapshot&&needsState)||rebindAfterLoad||reply!=null||confirmation()!=null||question!=null||
                         (sent!=revision&&!(snapshot&&pendingSteer()))||agent.vendor!=ApiVendor.selected||
                         grant.manual()!=(a.approvalMode()==Approval.MANUAL)||
                         !agent.conversation.isEmpty()&&(!agent.history.enabled()||
@@ -1059,7 +1086,7 @@ final class StudioOperator {
                 }finally{done.cancel(false);draftWaits.remove(done);}
             }
             private final class WorkingCopy implements AgentDriver.Workspace {
-                final CliDraft draft=new CliDraft(a,CliDraft.scope(selected.provider(),agent.history.profileId(),
+                final CliDraft draft=new CliDraft(a,CliDraft.scope(selected.provider(),agent.history==null?"":agent.history.profileId(),
                     agent.origin,agent.conversation));
                 private Project bound=a.current();
                 private volatile boolean moved=needsState||!agent.origin.equals(agent.scope);
@@ -1079,15 +1106,15 @@ final class StudioOperator {
                                 return;
                             }
                             var decision=decide(command);
-                            Runnable complete=()->done.complete((actions,draftTarget,tool,args)->{
+                            Consumer<Decision> complete=checked->done.complete((actions,draftTarget,tool,args)->{
                                 // Called once after CliMcpBindings consumes the authenticated item.
-                                approved=decision;
+                                approved=checked;
                                 try{return invoke(actions,draftTarget,tool,args);}
                                 finally{approved=null;}
                             });
                             var review=decision.review();
-                            if(review.warning()==null)complete.run();
-                            else Session.this.confirm(command,review.warning(),review.outputs(),complete);
+                            if(review.warning()==null)complete.accept(decision);
+                            else Session.this.confirmDecision(command,decision,complete);
                         }catch(Exception invalid){done.complete(null);}
                     });
                 }
@@ -1096,7 +1123,12 @@ final class StudioOperator {
                     // CliSession serializes MCP calls. Validate again after the UI queue,
                     // not just when the provider response or MCP request arrived.
                     pinned=target;
-                    try{return actions.call(name,arguments);}
+                    try{
+                        var result=actions.call(name,arguments);
+                        if(agent.driver instanceof AcpDriver&&!result.error())
+                            onEditor(true,done->{answeredQuestion=false;done.complete(true);});
+                        return result;
+                    }
                     finally{pinned=null;}
                 }
                 boolean accepts(String op){
@@ -1243,6 +1275,7 @@ final class StudioOperator {
                     if(sent==revision&&queued.isEmpty()&&!webReturned&&!webClosed)return null;
                     // The app-server consumes supplements via turn/steer.
                     // A workspace or browser change must still invalidate the turn.
+                    if(agent.driver instanceof AcpDriver)return new Addition("",List.of());
                     if(agent.driver.engine()==AgentDriver.Engine.CODEX)
                         return pendingSteer()?null:new Addition("",List.of());
                     String amendment=String.join("\n",updates.subList(sent,revision));
@@ -1340,7 +1373,7 @@ final class StudioOperator {
                 advance(()->dispatch(c,incoming,problem),localAction(c));
                 return;
             }
-            if(reply!=null||confirmation!=null){incoming.error("上一条指令尚未完成");return;}
+            if(reply!=null||confirmation()!=null){incoming.error("上一条指令尚未完成");return;}
             if(host!=null&&(sent!=revision||host.answeredQuestion)){
                 incoming.error("用户已补充要求，本批余下的指令已失效");return;
             }
@@ -1372,11 +1405,11 @@ final class StudioOperator {
             // Finish the abandoned tool with an error. Never submit a question or accept a dialog.
             if(reply==null)return;
             String op=lastCommand==null?"":lastCommand.optString("action");
-            if(confirmation==null&&question==null&&!op.startsWith("git_")&&
+            if(confirmation()==null&&question==null&&!op.startsWith("git_")&&
                 !Set.of("library_import","web_search","web_fetch","projects","capabilities","sdk_list","export_check","run","build","play").contains(op))return;
             var stale=reply;
             reply=null;
-            if(confirmation!=null){confirmation.dismiss();confirmation=null;freshReview=null;}
+            a.approvals.dismiss(this);freshReview=null;
             question=null;
             if(worker!=null){worker.interrupt();worker=null;}
             stale.error("工程已手动切换，旧请求作废。请重新核对当前工程。");
@@ -1463,8 +1496,8 @@ final class StudioOperator {
                 else{
                     var decision=decide(c);
                     if(decision.review().warning()!=null){
-                        confirm(c,decision.review().warning(),decision.review().outputs(),()->{
-                            try{recheck(c,decision);execute(c);}
+                        confirmDecision(c,decision,checked->{
+                            try{recheck(c,checked);execute(c);}
                             catch(Exception stale){failed(op,"操作或授权已变化，未执行。");}
                         });
                         return;
@@ -1499,7 +1532,7 @@ final class StudioOperator {
                 var files=runner.outputs(ownRun,id);
                 if(approvedOutputs!=files||outputEpoch!=assistant.grantEpoch()){
                     var vendor=ApiVendor.selected;
-                    String recipient=host==null?a.getString(R.string.ai_paired_recipient):LocalProfile.active()?LocalModel.ID:vendor==null?"ChatGPT":vendor.title;
+                    String recipient=host==null?a.getString(R.string.ai_paired_recipient):host.agent.driver instanceof AcpDriver?"Google · Antigravity":LocalProfile.active()?LocalModel.ID:vendor==null?"ChatGPT":vendor.title;
                     return new Review(a.getString(R.string.ai_run_output_scope,id,recipient),files);
                 }
             }
@@ -1611,20 +1644,40 @@ final class StudioOperator {
             // decision is never an approval, even when we can ask again.
             var review=freshReview;
             freshReview=null;
-            confirmation.dismiss();
-            confirmation=null;
+            a.approvals.dismiss(this);
             modelTask.releaseTransfer();
             if(review!=null)advance(review);
             else finish("操作授权已过期，请回到前台检查后重新授权。",false,false);
         }
+        // A paused foreground dialog expires with its Decision. For eligible
+        // local work, re-evaluate the original command before asking again.
+        // Never replay the old accept callback or turn a new grant into a click.
+        private void confirmDecision(JSONObject command,Decision shown,Consumer<Decision> after){
+            confirm(command,shown.review().warning(),shown.review().outputs(),()->after.accept(shown),()->{
+                try{
+                    var fresh=decide(command);
+                    if(shown.plan()!=null||fresh.plan()!=null||fresh.viewOnly()!=shown.viewOnly()||
+                       fresh.project()!=shown.project()||fresh.revision()!=shown.revision()||
+                       !fresh.input().equals(shown.input())||!fresh.tab().equals(shown.tab())||
+                       fresh.fps()!=shown.fps()||!Protocol.same(command,shown.command())||
+                       fresh.review().warning()==null||!fresh.review().equals(shown.review()))
+                        throw new IOException();
+                    confirmDecision(command,fresh,after);
+                }catch(Exception stale){finish("审批已失效，未执行旧操作。请重新检查工程。",false);}
+            });
+        }
         void confirm(JSONObject command,String warning,RunFiles outputs,Runnable continuation){
+            confirm(command,warning,outputs,continuation,null);
+        }
+        private void confirm(JSONObject command,String warning,RunFiles outputs,Runnable continuation,Runnable renew){
             if(modelTask!=null&&!modelTask.posting)modelTask.releaseTransfer();
             if(!a.foreground()){
                 var ticket=reply;
                 advance(()->{
                     if(reply!=ticket)return;
                     if(sent!=revision||!a.unchanged(expected)){failed(command.optString("action"),"操作已失效，请重新核对工程");return;}
-                    confirm(command,warning,outputs,continuation);
+                    if(renew!=null)renew.run();
+                    else confirm(command,warning,outputs,continuation);
                 });
                 return;
             }
@@ -1634,13 +1687,13 @@ final class StudioOperator {
             var ticket=reply;
             int version=revision;
             String op=command.optString("action");
-            freshReview=outputs==null&&Set.of("build","run","play","overwrite","save","write","edit","mkdir","move","remove").contains(op)?()->{
+            freshReview=renew!=null&&outputs==null&&Set.of("build","run","play","overwrite","save","write","edit","mkdir","move","remove").contains(op)?()->{
                 if(reply!=ticket)return;
                 if(sent!=revision||revision!=version||!a.unchanged(base)||!input.equals(a.standardInput())||
                         fps!=a.ratePreference()||!tab.equals(a.activePath())){
                     failed(op,"工程或请求已变化，未执行旧操作。");return;
                 }
-                confirm(command,warning,null,continuation);
+                renew.run();
             }:null;
             progress("等待你确认");
             // Only fixed descriptions of ordinary operations. URL, UI text, external
@@ -1649,14 +1702,9 @@ final class StudioOperator {
                 case "build","run","play","vr","handoff","undo","redo","overwrite","restore","discard" -> false;
                 default -> true;
             };
-            confirmation=StudioUi.safeDialog(new android.app.AlertDialog.Builder(a).setTitle("确认 Agent 操作")
-                .setMessage(warning)
-                .setPositiveButton("确认操作",(d,i)->{
-                    if(confirmation!=d||!valid())return;
-                    // A standard positive button dismisses itself even when the tap is rejected.
-                    // Never leave a worker blocked on an invisible or untrusted confirmation.
-                    if(a.controls.clicking()){finish("操作授权已失效，未执行。",false);return;}
-                    confirmation=null;
+            a.approvals.show(this,ActionPolicy.required(grant.manual()),new android.app.AlertDialog.Builder(a)
+                .setTitle("确认 Agent 操作").setMessage(warning),sensitive,"确认操作","取消操作",()->{
+                    if(!valid())return;
                     freshReview=null;
                     Runnable approved=()->{
                         if(!valid())return;
@@ -1670,13 +1718,10 @@ final class StudioOperator {
                         continuation.run();
                     };
                     if(command.optString("action").startsWith("ui_")){
-                        d.dismiss(); // The underlying dialog must regain focus before a click.
+                        // The underlying window must regain focus before a click.
                         main.postDelayed(approved,this,100);
                     }else approved.run();
-                }).setNegativeButton("取消操作",(d,i)->{if(d==confirmation)decline();})
-                .setOnCancelListener(d->{if(d==confirmation)decline();}),sensitive);
-            confirmation.show();
-            confirmation.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
+                },this::decline);
         }
         void decline(){if(current==this)finish("你取消了操作，保留此前的进度",false);}
         void execute(JSONObject c){
@@ -1748,7 +1793,7 @@ final class StudioOperator {
                             if(target.equals("stop"))assistant.codex.speech.stop();
                             else assistant.codex.speech.automatic(target.equals("autoplay_on"));
                         }
-                        deliver(op,obj("historyEnabled",modelTask.history.enabled(),"historyTurns",modelTask.rows.length(),
+                        deliver(op,obj("historyEnabled",modelTask.history!=null&&modelTask.history.enabled(),"historyTurns",modelTask.rows.length(),
                             "usage",modelTask.stats(),"autoRead",assistant.codex.speech.automatic(),
                             "speaking",assistant.codex.speech.speaking()),null);
                     }

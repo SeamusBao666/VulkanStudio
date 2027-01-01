@@ -16,7 +16,7 @@ python3 -B tools/cli_runtime/source_cli.py "$out" --cache "$cache" --audit "$aud
 
 ```powershell
 $packageArgs = @('--input',$inputs,'--source',$sourceOut,'--reviewed-provenance-sha256',$reviewedSha,
-    '--notices',$noticesZip,'--reviewed-notices-sha256',$noticesSha,'--version','12')
+    '--notices',$noticesZip,'--reviewed-notices-sha256',$noticesSha,'--version','14')
 python -B tools/cli_runtime/pack.py @packageArgs --out "$output/runtime-test.apk" --host dev.vklab.lab.cliproof --debug-keystore $testKeystore
 python -B tools/cli_runtime/pack.py @packageArgs --out "$output/runtime-unsigned.apk" --host dev.vklab.lab --personal-preview
 ```
@@ -48,7 +48,7 @@ if ($LASTEXITCODE) { throw 'wire' }
 
 原生线程只在未切换工程且账号、会话、模型、工具范围、授权方式和快照仍匹配时恢复。每次启动都从宿主导出当前快照并重新配置 MCP。原生命令与 CLI 使用同一组件 UID，工作目录和环境变量过滤不能提供独立安全域。组件具有 INTERNET 权限，宿主的真实凭据不得进入组件。仍须使用原厂审批并在宿主核验所有高权限操作。挂起、系统冻结、断电、异常终止和前后台行为应在目标机型复测。
 
-组件包内 `assets/runtime/MANIFEST.json` 记录 ABI 文件摘要、构建来源与工具能力。基础 Shell 使用 `/system/bin/sh`，依赖系统现有命令，QA 组件附带 Code Mode 辅助程序，Git 和 rg 尚未随组件提供。扩展时按 ABI、版本、摘要和依赖闭包去重，校验 SONAME、许可证和系统可执行路径。新的 CLI 可复用签名入口、生命周期与工作区接口，使用各自的原厂协议。不同供应商不能借此共享凭据。终端界面、PTY 和扩展运行时不在本目录内。
+组件包内 `assets/runtime/MANIFEST.json` 记录 ABI 文件摘要、构建来源与工具能力。基础 Shell 使用 `/system/bin/sh`，依赖系统现有命令，QA 组件附带 Code Mode 辅助程序，Git 复用工程事务。组件 14 起支持[独立可选的 rg 工具包](TOOLS.md)。扩展时按 ABI、版本、摘要和依赖闭包去重，校验 SONAME、许可证和系统可执行路径。新的 CLI 可复用签名入口、生命周期与工作区接口，使用各自的原厂协议。不同供应商不能借此共享凭据。终端界面、PTY 和扩展运行时不在本目录内。
 
 APK 在 `assets/runtime/` 保留原版 LICENSE、NOTICE、修改说明、Apache-2.0 正文及 `runtime-notices.zip`。后者包含声明索引、组件和工具链条款及所需对应源码。可在宿主许可页搜索文本，或打开 APK 提取这个 ZIP 再按 README.txt 找到相应源文件。配方固定在 [Termux 提交](https://github.com/termux/termux-packages/tree/a388fb4a9aa7c97e8cdef802f4ef769503266aa8/packages/codex)。这些材料只用于审查，正式分发前仍须复核二进制来源、静态依赖以及对应的授权和声明要求。
 
@@ -105,11 +105,11 @@ CLI 不为工具名或整组设置免审。签名 vf 组件的一次具体调用
 
 ## 个人版更新
 
-用户手动检查更新时，已匹配的同一正式 Release 可另列 `VicoFun-Runtime-ARM64.apk`。v1 的 `vicofun-update.json` 只描述宿主。组件独立 versionCode，下载前需用户选择，安装前检查摘要、签名、包名、目标 SDK、ABI、协议与版本，由系统确认安装。禁止将组件单独设为最新宿主版本。可用 `-PcliProof -PcliUpdateFixture` 测试本地合成菜单，不含真实下载。Play 不使用此交付入口。
+个人版沿用宿主的“检查更新”入口。安装或更新运行组件与工具包前，按实际版本核对宿主和运行组件的兼容顺序。详见[工具清单与更新兼容性](TOOLS.md)。
 
 ## 厂商与数据范围
 
-OpenAI API、ChatGPT 订阅、DeepSeek 和智谱标准 API 沿用宿主的账号与连接。智谱普通 API 走 https://open.bigmodel.cn/api/v1/responses，按标准 API Key 的实际权益计费，不代用 Coding Plan。未找到智谱公开的账号模型目录，两项免费预设和自填 ID 的 Responses 权限均待账号实测。登录或配置 Key 后读取对应目录，手动刷新只查目录，不试发模型请求。初次默认按厂商明确推荐、默认或排名解析，缺少这些信息时取原始列表第一项作为应用兜底。底栏显示已解析型号，未解析时不虚构名称。打开选择器再关闭不改变默认状态，手选后可主动恢复默认。
+OpenAI API、ChatGPT 订阅、DeepSeek 和智谱标准 API 沿用宿主的账号与连接。智谱普通 API 走 https://open.bigmodel.cn/api/v1/responses，按标准 API Key 的实际权益计费，不代用 Coding Plan。未核实智谱动态目录。解锁后提供默认 `glm-4.7-flash`、两个免费预设和手选自定义 ID。QA80 用户手机的 4.7 Flash 已取得工程工具结果。一次 HTTP 429 不能推断欠费或协议不兼容。其他厂商登录或配置 Key 后读取对应目录，手动刷新只查目录，不试发模型请求。初次默认按厂商明确推荐、默认或排名解析，缺少这些信息时取原始列表第一项作为应用兜底。底栏显示已解析型号，未解析时不虚构名称。打开选择器再关闭不改变默认状态，手选后可主动恢复默认。
 
 切换 Agent 或刷新目录保留已解析的型号和推理强度，型号失效或不兼容时提示本人选择，不能自动转向其他价格档。记住登录时只保存按账号隔离的选择摘要与默认状态，目录中找不到原选择须重新确认。临时登录不持久保存型号。
 

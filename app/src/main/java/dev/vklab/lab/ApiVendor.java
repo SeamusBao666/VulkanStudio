@@ -101,11 +101,11 @@ enum ApiVendor {
     }
     boolean cached(){return catalog!=null;}
     synchronized String initial(boolean image){
-        if(this==GLM)return ids.get(0);
+        if(this==GLM)return ready()?ids.get(0):"";
         return !ready()||catalog==null||catalog.initial().equals(key)?"":catalog.initial();
     }
     synchronized boolean listed(String id){
-        return this==GLM&&ids.contains(id)||ready()&&catalog!=null&&!id.equals(key)&&catalog.advertised(id)!=null;
+        return ready()&&!id.equals(key)&&(this==GLM?ids.contains(id):catalog!=null&&catalog.advertised(id)!=null);
     }
     synchronized boolean manualOnly(String id){
         return ready()&&!listed(id)&&manual.getOrDefault(profile,Set.of()).contains(id);
@@ -183,7 +183,7 @@ enum ApiVendor {
         }
         var known=preset(id);
         if(known!=null)return known;
-        var model=new Model(id,ModelProvider.toolTitle(id,null),List.of(),"");
+        var model=new Model(id,this==GLM?id:ModelProvider.toolTitle(id,null),List.of(),"");
         return new ApiCatalog.Entry(model,null,null,0,0,false,false);
     }
     synchronized boolean rememberCustom(String id){
@@ -197,7 +197,7 @@ enum ApiVendor {
         return catalog==null?preset(id):catalog.get(id);
     }
     synchronized List<Model> models(boolean image,boolean agent){
-        if(!ready()&&this!=GLM)return List.of();
+        if(!ready())return List.of();
         var available=new LinkedHashMap<String,Model>();
         if(catalog!=null){
             for(var model:catalog.list(image,agent))if(!model.slug().equals(key))available.put(model.slug(),model);
