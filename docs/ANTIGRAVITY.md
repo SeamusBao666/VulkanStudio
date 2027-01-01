@@ -4,7 +4,7 @@
 
 ## 第一次连接
 
-1. 在 VicoFun 的 AI 面板点模式，选择 **Agent · Antigravity**。若提示缺少 Termux，跟随向导进入 [F-Droid 的 Termux 页面](https://f-droid.org/packages/com.termux/)，在版本下点 **Download APK**，由本人在 Android 安装器确认。无需另装 F-Droid 客户端。首次打开 Termux 时等初始化完成，再回向导。若已有可用的同签名版本，直接继续。
+1. 在 VicoFun 的 AI 面板点模式，选择 **Agent · Antigravity**。若提示缺少 Termux，跟随向导进入 [F-Droid 的 Termux 页面](https://f-droid.org/packages/com.termux/)，在版本下点 **Download APK**，由本人在 Android 安装器确认。无需另装 F-Droid 客户端。首次打开 Termux 时等初始化完成，再回向导。若已有可用的同签名版本，直接继续。PICO 上拒绝本次 Termux 发送通知后仍可配对，Android 和原厂权限由本人选择。
 2. 选择首次登录并连接，向导会自动复制**一条命令**。在同一设备的 Termux 中核对命令，长按粘贴并回车。请在两分钟内按终端提示输入向导显示的 **10 位配对码**，包括开头的零。输入时不会回显。两分钟限制针对建立本机连接。
 3. 命令会检查现有 `agy`。若没有匹配文件，确认后输入 `y`，由 Termux 从 Google 下载约 90 MB。仅在原厂终端和 Google 登录页完成个人账号授权，按提示确认工作区。不要把 Google 验证码、令牌或 Key 发给 VicoFun、AI 或他人。
 4. 保留 Termux 会话，回到 VicoFun 核对连接状态和实际型号。首次可用空白 C++ 工程和手动审批，发送“请用 vf 读取当前工程，把 main.cpp 改为打印 VF_OK，编译运行并报告输出”。核对控制台，再试撤销。任务、选中的附件和工具返回内容可能发送给 Google。使用额度和费用取决于原厂账号与所选型号。
@@ -57,4 +57,5 @@
 
 - **真实原厂，无登录。** 在 PICO ARM64 的独立空白环境中，生产 `AcpClient` 使用上述连接参数成功初始化，服务器报告 `Antigravity ACP Server` 1.6.7、协议 1。空客户端能力下返回 `oauth-personal`、`gemini-api-key`、`agent-platform` 三种认证方式。向导仅引导本人使用原厂个人登录。声明了 HTTP MCP、图片、音频、嵌入上下文以及会话加载、恢复、列举、派生、关闭和附加目录。当前客户端发送文字和受支持的 PNG。空目录的 `session/new` 携带空的 `additionalDirectories` 和 `mcpServers`，返回 `-32000 Authentication required`。未触发登录或推理。
 - **会话与型号。** 固定版没有声明 `session/options`。每次配对仅用一次无编辑器工具授权的 `session/new` 发现目录，不发送提示词。首次任务新建带 `vf` 的会话，后续按声明用 `session/resume` 或 `session/load`，保持工作目录不变。仅在 `sessionCapabilities.additionalDirectories` 为对象时发送全部授权附加根，目前为空。工程数据通过编辑器工具读取。只显示服务器报告的型号，缺失时标明“CLI 默认（未声明型号）”。手选须由服务器回执确认。若 `config_option_update` 显示意外换型或推理档位变化，或实际型号与预期冲突，客户端停止并要求重连。无法识别上游未披露的内部路由。顶层 CLI 的 `--model`、`--effort`、`--mode`、`--settings` 未出现在本版 `acp --help`，`models --help` 也未声明 JSON 输出。
+- **真实 Termux，未登录。** PICO B3110（Android 16、ARM64）的空白环境经 ADB 正常安装 [F-Droid 稳定版 0.118.3（1002）](https://verification.f-droid.org/com.termux_1002.apk.json)，应用证书与上文相同，APK SHA-256 为 e6265a57eb5ca363808488e3b01955958bed93bc0c8a0d281849b363b11027ec。临时测试包通过真实向导、系统剪贴板、显式启动组件和终端输入执行三次配对。第一次拒绝下载并断开，第二次由 Termux 从 Google 下载并完成双摘要、版本和 ACP 检查，第三次复用同一文件。后两次均在未登录时收到 -32000。安装使用同一私有文件系统内不覆盖的移动操作。未实测个人 Android 安装器确认、Google 登录或授权后的任务。
 - **合成 ACP 对端，真实编辑器。** [设备检查](../app/src/androidTest/java/dev/vklab/lab/AcpDeviceChecks.java)走实际型号选择、任务内 MCP、跨工程过期写拒绝、读写、编译运行、撤销和连续任务。自动模式运行提示 0 次，手动模式 1 次，非预期降级后连接失效。[协议检查](../tools/cli_runtime/AcpChecks.java)另覆盖客户端边界。这些证据不能确认真实用户在 Termux 中登录配对、登录后的模型目录、Google 推理、原厂工具权限与沙箱执行、附加目录或会话恢复。

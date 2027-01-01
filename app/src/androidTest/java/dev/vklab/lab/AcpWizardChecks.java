@@ -31,8 +31,11 @@ final class AcpWizardChecks {
         @Override TermuxPackage.Status inspect(StudioActivity a){reads++;return status;}
         @Override void copy(StudioActivity a,String text){
             check(text.contains(AcpLink.SHA)&&text.contains(AgySetup.ARCHIVE)&&text.contains(AgySetup.URL)&&
-                text.contains("--sandbox")&&text.contains("--login")==login&&!text.contains(link().pin),"wizard command");
+                text.contains("mv -nT")&&text.contains("--sandbox")&&text.contains("--login")==login&&!text.contains(link().pin),"wizard command");
             copies++;
+        }
+        @Override android.content.ComponentName launcher(StudioActivity a){
+            return new android.content.ComponentName(TermuxPackage.NAME,"com.termux.app.TermuxActivity");
         }
         @Override void open(StudioActivity a,Intent intent){
             if(Intent.ACTION_VIEW.equals(intent.getAction())){
@@ -40,7 +43,7 @@ final class AcpWizardChecks {
                 stores++;
             }else{
                 check(Intent.ACTION_MAIN.equals(intent.getAction())&&intent.hasCategory(Intent.CATEGORY_LAUNCHER)&&
-                    TermuxPackage.NAME.equals(intent.getPackage())&&intent.getExtras()==null,"terminal destination");
+                    launcher(a).equals(intent.getComponent())&&TermuxPackage.NAME.equals(intent.getPackage())&&intent.getExtras()==null,"terminal destination");
                 opens++;
             }
         }

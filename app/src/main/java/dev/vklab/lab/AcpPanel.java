@@ -24,6 +24,10 @@ final class AcpPanel implements AutoCloseable {
             clip.getDescription().setExtras(extras);
             a.getSystemService(ClipboardManager.class).setPrimaryClip(clip);
         }
+        ComponentName launcher(StudioActivity a){
+            var launch=a.getPackageManager().getLaunchIntentForPackage(TermuxPackage.NAME);
+            return launch==null?null:launch.getComponent();
+        }
         void open(StudioActivity a,Intent intent){a.startActivity(intent);}
     }
     private final Platform platform=new Platform();
@@ -215,9 +219,13 @@ final class AcpPanel implements AutoCloseable {
         catch(RuntimeException unavailable){notice="无法打开。请在本机访问 "+TermuxPackage.STORE+" 或手动打开已有应用。";show();}
     }
     private void launch(TermuxPackage.Status status){
-        if(!status.equals(bound)||!status.equals(platform.inspect(a))){invalidate();show();return;}
-        open(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            .setPackage(TermuxPackage.NAME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        // Launcher filters need not include CATEGORY_DEFAULT. Use the explicit,
+        // package-manager-resolved component, with no extras or command intent.
+        ComponentName entry;
+        try{entry=platform.launcher(a);}catch(RuntimeException unavailable){entry=null;}
+        if(entry==null||!TermuxPackage.NAME.equals(entry.getPackageName())||
+            !status.equals(bound)||!status.equals(platform.inspect(a))){invalidate();show();return;}
+        open(Intent.makeMainActivity(entry).setPackage(TermuxPackage.NAME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
     }
     private void cancel(AcpLink candidate){
         if(link!=candidate)return;
@@ -251,6 +259,7 @@ final class AcpPanel implements AutoCloseable {
             case "CACHE" -> "专用目录里的 agy 文件未通过验证。请先备份并移走该文件，原文件不会被覆盖。";
             case "TOOLS" -> "Termux 工具不全。请在终端检查 curl、tar、gzip 和 coreutils。";
             case "DECLINED" -> "未同意下载，已取消。";
+            case "MODE" -> "未能在 Termux 专用目录设置执行权限，请检查终端提示。";
             case "STORAGE" -> "无法写入专用目录。请检查可用空间和目录权限。";
             case "NETWORK" -> "Google 下载失败。请检查网络和存储空间，稍后重试。";
             case "ARCHIVE","BINARY","VERSION" -> "官方版本或摘要不匹配，已停止。请核对 1.6.7 和终端提示。";

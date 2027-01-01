@@ -56,7 +56,8 @@ final class AgySetup {
               curl -q -fS --proto "=https" --connect-timeout 20 --max-time 300 --max-filesize 89879892 -o "$tmp/archive" "@URL" 3>&- || fail NETWORK
               [[ $(sha512sum < "$tmp/archive") == @ARCHIVE* ]] || fail ARCHIVE
               tar -xOzf "$tmp/archive" antigravity > "$tmp/agy" && match "$tmp/agy" || fail BINARY
-              chmod 700 "$tmp/agy" && ln "$tmp/agy" "$dest" || fail STORAGE
+              chmod 700 "$tmp/agy" || fail MODE
+              mv -nT "$tmp/agy" "$dest" && [[ ! -e $tmp/agy ]] || fail STORAGE
               exe=$dest
               rm -f -- "$tmp/archive" "$tmp/agy"; rmdir "$tmp"; tmp=""
             fi

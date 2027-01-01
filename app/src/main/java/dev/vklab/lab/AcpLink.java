@@ -63,7 +63,7 @@ final class AcpLink implements AutoCloseable {
             if(c==-1)throw new EOFException();
             if(c=='\n'){
                 String word=line.toString();
-                if(word.matches("ERROR (ABI|HOME|CACHE|TOOLS|DECLINED|STORAGE|NETWORK|ARCHIVE|BINARY|VERSION|LOGIN)"))
+                if(word.matches("ERROR (ABI|HOME|CACHE|TOOLS|DECLINED|MODE|STORAGE|NETWORK|ARCHIVE|BINARY|VERSION|LOGIN)"))
                     throw new SetupError(word.substring(6));
                 for(var phase:expected)if(word.equals(phase.name()))return phase;
                 break;
