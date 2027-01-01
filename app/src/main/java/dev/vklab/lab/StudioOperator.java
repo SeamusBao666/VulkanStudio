@@ -1109,6 +1109,10 @@ final class StudioOperator {
                     throw new IOException("任务已取消");
                 }catch(ExecutionException failed){throw new IOException("任务已失效");}
             }
+            @Override public void resumeMessages(Set<String> digests){
+                if(agent.driver.engine()==AgentDriver.Engine.CODEX&&agent.provider instanceof ChatGptProvider plan)
+                    plan.resumeMessages(digests);
+            }
             @Override public void post(String payload,Consumer<String> event)throws Exception{
                 try{
                     agent.awaitProvider(false);

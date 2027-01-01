@@ -78,13 +78,17 @@ final class ChatGptProvider implements AgentProvider {
             checkSession();
         }catch(ChatGptResponses.Failure e){throw translate(e);}
     }
+    void resumeMessages(java.util.Set<String> digests){
+        if(!BuildConfig.CLI_RUNTIME||codex!=null)throw new IllegalStateException();
+        codex=new CodexResponses(true,true,digests);
+    }
     @Override public void streamCodex(Selection choice,String body,java.util.function.Consumer<String> sink,
                                       Admission admission)throws Exception{
         checkSession();
         if(pinned==null||!pinned.effort().equals(choice.effort())||
                 !choice.slug().isEmpty()&&!pinned.id().equals(choice.slug()))
             throw new Failure("请重新选择 ChatGPT 模型",Reason.OTHER);
-        if(codex==null)codex=new CodexResponses(BuildConfig.CLI_RUNTIME&&!CodexWire.editorTools(pinned));
+        if(codex==null)codex=new CodexResponses(BuildConfig.CLI_RUNTIME,BuildConfig.CLI_RUNTIME);
         var request=codex.prepare(pinned,body,1500);
         try{
             String token=authorize();

@@ -1,4 +1,4 @@
-"""Build the optional ARM64 runtime from verified, pre-existing archives. No network or private signing."""
+"""Package only the privately reviewed source-built ARM64 QA runtime. No network or release signing."""
 import argparse
 import hashlib
 import json
@@ -6,19 +6,19 @@ import os
 from pathlib import Path
 import re
 import shutil
-import struct
 import subprocess
 import tarfile
 import tempfile
 import zipfile
 
+import source_cli
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 PEER = ROOT / "app/src/main/java/dev/vklab/lab/RuntimePeer.java"
-PROTOCOL = int(re.search(r"static final int VERSION=(\d+);", PEER.read_text(encoding="utf8")).group(1))
 DEFAULT = "dev.vklab.lab"
 PREFIX = "data/data/com.termux/files/usr/"
-REV = "a388fb4a9aa7c97e8cdef802f4ef769503266aa8"
+REV = source_cli.REV
 HOST_OS = {"nt": "windows-x86_64", "posix": "linux-x86_64"}[os.name]
 EXT = ".exe" if os.name == "nt" else ""
 ARCHIVES = {
@@ -26,7 +26,6 @@ ARCHIVES = {
         "60c1bb82bde444d4e8cc6ba1acc260ef70cffc6be76b83d32c3741a5907ba9c0",
         {
             "bin/codex-code-mode-host": ("libcodexmodehost0.so", "4122682b3d0606e3136163fdd2afeaaddb61141ac6f8104a08013a27d5470d73"),
-            "bin/codex": ("libcodex.so", "2c5e94f359e57b3de00b7a0c5d20fcd2060dfbbd7d007e80927e08248dda2505"),
             "share/doc/codex/LICENSE": ("LICENSE", "d17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc"),
             "share/doc/codex/NOTICE": ("NOTICE", "9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915"),
         },
@@ -45,14 +44,8 @@ def run(*args):
     subprocess.run([str(a) for a in args], check=True)
 
 
-def digest(path):
-    with path.open("rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
-
-
-def check(condition, message):
-    if not condition:
-        raise ValueError(message)
+digest = source_cli.digest
+check = source_cli.require
 
 
 def extract(folder, output):
@@ -86,36 +79,29 @@ def extract(folder, output):
             check(not wanted, f"Archive missing {list(wanted)}")
 
 
-def android_resource(elf):
-    """Private 0.180.0 path experiment, before packaging/signing. No instruction edits.
-    Replace the single resolver basename in .rodata. Fail closed on any upstream drift.
-    An upstream source option for a signed sibling is required for a maintainable release.
-    """
-    check(digest(elf) == ARCHIVES["codex.deb"][1]["bin/codex"][1], "Unreviewed engine")
-    original, packaged = b"codex-code-mode-host", b"libcodexmodehost0.so"
-    start = 0x31aca9c
-    with elf.open("r+b") as f:
-        head = f.read(64)
-        check(head[:6] == b"\x7fELF\x02\x01" and head[18:20] == b"\xb7\x00", "ARM64")
-        f.seek(struct.unpack_from("<Q", head, 40)[0])
-        size, count, strings = struct.unpack_from("<HHH", head, 58)
-        sections = [struct.unpack("<IIQQQQIIQQ", f.read(size)) for _ in range(count)]
-        section, = [s for s in sections if s[1] == 1 and s[4] <= start and start+len(original) <= s[4]+s[5]]
-        f.seek(sections[strings][4]+section[0])
-        check(f.read(8) == b".rodata\0" and not section[2] & 5, "Read-only data section")
-        f.seek(start)
-        check(len(original)==len(packaged) and f.read(len(original))==original, "Resolver string")
-        f.seek(start)
-        f.write(packaged)
-    check(digest(elf) == "f39045aa3bce66e4cd36d8b8484a29ac1bd17194362ef466a3bcd49dcd3693b1", "Unexpected output")
+def stage_native(options, temp, readelf):
+    provenance = source_cli.verify(options.source, options.reviewed_provenance_sha256, readelf)
+    extract(options.input, temp)
+    cli = temp / "libcodex.so"
+    shutil.copyfile(options.source / "codex", cli)
+    check(source_cli.elf(cli, readelf) == provenance["engine"], "Engine changed while staging")
+    # The exact helper and OpenSSL hashes were checked during extraction.
+    for name in source_cli.FIXED:
+        source_cli.elf(temp / name, readelf)
+    return provenance
 
 
 def build(options, temp):
+    check(options.host == "dev.vklab.lab.cliproof" and options.package == options.host + ".runtime"
+          and options.debug_keystore and options.debug_keystore.name == "debug.keystore"
+          and options.version >= 10, "Private QA only")
+    source_cli.pin(options.source / "provenance.json", options.reviewed_provenance_sha256)
+    protocol = int(re.search(r"static final int VERSION=(\d+);", PEER.read_text(encoding="utf8")).group(1))
     sdk = Path(os.environ["ANDROID_HOME"])
     java = Path(os.environ["JAVA_HOME"]) / "bin"
     bt = sdk / "build-tools/36.0.0"
     android = sdk / "platforms/android-36/android.jar"
-    llvm = sdk / "ndk/27.2.12479018/toolchains/llvm/prebuilt" / HOST_OS / "bin"
+    llvm = sdk / f"ndk/{source_cli.NDK}/toolchains/llvm/prebuilt" / HOST_OS / "bin"
     generated = temp / "RuntimePackage.java"
     generated.write_text('package dev.vklab.lab;\nfinal class RuntimePackage {static final String HOST="'
                          + options.host + '";}\n', encoding="utf8")
@@ -140,14 +126,13 @@ def build(options, temp):
                  android:allowBackup="false" android:debuggable="false">
         <activity android:name="dev.vklab.lab.OpenRuntime" android:exported="true"
                   android:excludeFromRecents="true" android:permission="{options.package}.BIND">
-            <meta-data android:name="runtimeProtocol" android:value="{PROTOCOL}"/>
+            <meta-data android:name="runtimeProtocol" android:value="{protocol}"/>
         </activity>
     </application>
 </manifest>\n""", encoding="utf8")
     raw = temp / "base.apk"
     run(bt / ("aapt2" + EXT), "link", "--manifest", manifest, "-I", android, "-o", raw)
-    extract(options.input, temp)
-    android_resource(temp / "libcodex.so")
+    provenance = stage_native(options, temp, llvm / ("llvm-readelf" + EXT))
     native = {}
     with zipfile.ZipFile(raw, "a", zipfile.ZIP_DEFLATED, compresslevel=6) as apk:
         apk.write(classes / "classes.dex", "classes.dex")
@@ -159,11 +144,12 @@ def build(options, temp):
                                 compressed=apk.getinfo(dest).compress_size)
         for name in ("LICENSE", "NOTICE"):
             apk.write(temp / name, "assets/runtime/" + name)
-        apk.writestr("assets/runtime/MODIFICATIONS.txt", "VicoFun private QA: changed the Codex helper lookup basename from codex-code-mode-host to libcodexmodehost0.so before signing. Only this pinned Android build. Not cleared for redistribution.")
+        apk.writestr("assets/runtime/MODIFICATIONS.txt", "VicoFun private QA. Codex CLI 0.180.0 built with Android source patches for resolver, daemon, MXC, TLS and updates. Code Mode helper and OpenSSL from pinned original archives. Not cleared for redistribution.")
         apk.write(ROOT / "LICENSE", "assets/runtime/Apache-2.0.txt")
-        record = dict(package=options.package, host=options.host, version=options.version, protocol=PROTOCOL,
+        record = dict(package=options.package, host=options.host, version=options.version, protocol=protocol,
                       codex="0.180.0", termuxRecipe=REV, openssl="1:4.1.1 (Apache-2.0)",
-                      note="Modified Codex 0.180.0. Android QA helper basename only in libcodex.so. Helper and OpenSSL unchanged. No distribution.",
+                      note="Private QA. Third-party notices and helper RUNPATH still require release review.",
+                      sourceProvenance=provenance, provenanceSha256=options.reviewed_provenance_sha256,
                       shell="/system/bin/sh", tools={"git": False, "rg": False, "codeModeHost": True},
                       archives={k: v[0] for k, v in ARCHIVES.items()}, native=native)
         apk.writestr("assets/runtime/MANIFEST.json", json.dumps(record, indent=2))
@@ -182,8 +168,11 @@ def build(options, temp):
             with apk.open(item) as stream:
                 check(hashlib.file_digest(stream, "sha256").hexdigest() == meta["sha256"], item)
     record.update(sha256=digest(artifact), apkBytes=artifact.stat().st_size, signedForTest=bool(options.debug_keystore))
-    artifact.replace(options.out)
-    options.out.with_suffix(".json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf8")
+    with options.out.open("xb") as out, artifact.open("rb") as src:
+        shutil.copyfileobj(src, out)
+    source_cli.pin(options.out, record["sha256"])
+    with options.out.with_suffix(".json").open("x", encoding="utf8") as out:
+        out.write(json.dumps(record, indent=2) + "\n")
     print(options.out, record["apkBytes"], record["sha256"])
 
 
@@ -193,10 +182,12 @@ def main():
     parser.add_argument("--package")
     parser.add_argument("--input", required=True, type=Path, help="Folder containing codex.deb and openssl.deb")
     parser.add_argument("--out", required=True, type=Path, help="New APK filename, with adjacent .json")
-    parser.add_argument("--version", type=int, default=9)
+    parser.add_argument("--source", required=True, type=Path, help="Output directory of source_cli.py")
+    parser.add_argument("--reviewed-provenance-sha256", required=True, help="Independent SHA-256 pin for provenance.json")
+    parser.add_argument("--version", type=int, default=10)
     parser.add_argument("--debug-keystore", type=Path, help="For separate test package names only")
     opt = parser.parse_args()
-    check(opt.host=="dev.vklab.lab.cliproof" and opt.debug_keystore and opt.version>=9, "Private QA only")
+    check(opt.host=="dev.vklab.lab.cliproof" and opt.debug_keystore and opt.version>=10, "Private QA only")
     opt.package = opt.package or opt.host + ".runtime"
     check(re.fullmatch(r"dev\.vklab\.lab(?:\.[a-z][a-z0-9_]*)*", opt.host), "Unexpected editor package")
     check(opt.package == opt.host + ".runtime" and 0 < opt.version <= 2_100_000_000, "Unexpected package or version")

@@ -42,7 +42,7 @@ final class RuntimePeer implements AutoCloseable {
             var entry=pm.getActivityInfo(intent(c).getComponent(),PackageManager.GET_META_DATA);
             var pi=pm.getPermissionInfo(perm,0);
             int uid=entry.applicationInfo.uid;
-            if(!entry.enabled||!entry.exported||!entry.applicationInfo.enabled||uid==android.os.Process.myUid()
+            if(pm.getPackageInfo(pkg,0).getLongVersionCode()<9||!entry.enabled||!entry.exported||!entry.applicationInfo.enabled||uid==android.os.Process.myUid()
                ||!pkg.equals(entry.packageName)||!perm.equals(entry.permission)||!pkg.equals(pi.packageName)
                ||pi.getProtection()!=PermissionInfo.PROTECTION_SIGNATURE
                ||c.checkSelfPermission(perm)!=PackageManager.PERMISSION_GRANTED

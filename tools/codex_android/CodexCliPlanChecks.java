@@ -12,7 +12,6 @@ final class BuildConfig {
     static final String VERSION_NAME="0.0.0-fixture";
     static final boolean CLI_RUNTIME=Boolean.getBoolean("probe.cli");
     static final boolean CLI_CODE_MODE_PROOF=CLI_RUNTIME;
-    static final boolean CLI_STUDIO_PROBE=CLI_RUNTIME;
 }
 
 /** No Android device, network, CLI executable, account, shell or tool implementations. */
@@ -208,7 +207,6 @@ public final class CodexCliPlanChecks {
             "tools",list(group("mcp__vf",function(name))));
     }
     private static void discovery()throws Exception{
-        check(!CodexWire.editorTools(SEARCH_MODEL));
         var read=call().put("namespace","mcp__vf");
         deny(searchWire(),frames(read),"SSE-112");
         var wire=searchWire();
@@ -261,9 +259,7 @@ public final class CodexCliPlanChecks {
         deny(wire,frames(call()),"SSE-112");
     }
     private static String editorRequest(boolean established,JSONObject... history)throws Exception{
-        var request=lite("turn").put("model",ASTRA);
-        for(var item:history)request.getJSONArray("input").put(item);
-        return CodexWire.standard("CHATGPT",request,request.toString(),established);
+        return execRequest(history).toString();
     }
     private static void subscription()throws Exception{
         var queue=new Queue();
@@ -272,29 +268,27 @@ public final class CodexCliPlanChecks {
         var stats=new Stats();
         var choice=ModelProvider.Selection.AUTO;
         var catalog=CATALOG.replace(MINI.slug(),ASTRA);
-        check(!CodexWire.editorTools(new AgentDriver.Model("OPENAI",ASTRA,"",100000,10000,true)));
-        check(!CodexWire.editorTools(new AgentDriver.Model("CHATGPT",MINI.slug(),"",100000,10000,true)));
         blocked("REQ-MENU",()->convert("CHATGPT",execRequest(),false));
         try(var provider=new ChatGptProvider(auth,stats)){
             queue.reply(MODELS,"synthetic-token-1",catalog);
             var selected=provider.agentSpec(choice,false);
-            check(selected.id().equals(ASTRA)&&CodexWire.editorTools(selected));
+            check(selected.id().equals(ASTRA));
             queue.reply(MODELS,"synthetic-token-2",catalog);
-            var post=queue.reply(ENDPOINT,"synthetic-token-2",finish(call(),completed(call().put("namespace","functions"))));
+            var post=queue.reply(ENDPOINT,"synthetic-token-2",finish(execCall(),completed(execCall())));
             post.mime=null;post.fragmented=true;
             var sink=new ArrayList<String>();
             provider.streamCodex(choice,editorRequest(false),sink::add,YES);
             check(post.closed&&stats.posts==1&&stats.usage==1&&queue.pending.isEmpty());
-            checkPlanTools(post.sent(),"functions");
+            check(post.sent().getJSONArray("tools").toString().contains("exec"));
             check(ASTRA.equals(post.sent().opt("model"))&&!post.sent().toString().contains(SECRET));
             check(sink.stream().filter(e->e.contains("response.output_item.done")).count()==1);
             check(sink.stream().filter(e->e.contains("response.completed")).count()==1);
             var received=new JSONObject(sink.get(sink.size()-1)).getJSONObject("response").getJSONArray("output").getJSONObject(0);
-            check("read".equals(received.opt("name"))&&!received.has("namespace")&&"c1".equals(received.opt("call_id")));
-            var receipt=output("function_call_output");
+            check("exec".equals(received.opt("name"))&&!received.has("namespace")&&"c1".equals(received.opt("call_id")));
+            var receipt=output("custom_tool_call_output");
             for(var bad:List.of(editorRequest(true,received,receipt,receipt),
-                    editorRequest(true,received,output("function_call_output").put("call_id","c2")),
-                    editorRequest(true,received,output("custom_tool_call_output"))))
+                    editorRequest(true,received,output("custom_tool_call_output").put("call_id","c2")),
+                    editorRequest(true,received,output("function_call_output"))))
                 reject(()->provider.streamCodex(choice,bad,sink::add,YES));
             check(auth.tokens==2&&stats.posts==1&&queue.pending.isEmpty());
             queue.reply(MODELS,"synthetic-token-3",catalog);
@@ -302,19 +296,19 @@ public final class CodexCliPlanChecks {
             provider.streamCodex(choice,editorRequest(true,received,receipt),sink::add,YES);
             check(followup.closed&&stats.posts==2&&stats.usage==2&&queue.pending.isEmpty());
             var input=followup.sent().getJSONArray("input");
-            check(input.length()==3&&"functions".equals(input.getJSONObject(1).opt("namespace"))&&
-                "c1".equals(input.getJSONObject(1).opt("call_id"))&&"c1".equals(input.getJSONObject(2).opt("call_id")));
+            check(input.length()>=3&&
+                "c1".equals(input.getJSONObject(input.length()-2).opt("call_id"))&&"c1".equals(input.getJSONObject(input.length()-1).opt("call_id")));
             auth.session++;
             reject(()->provider.streamCodex(choice,editorRequest(true),sink::add,YES));
             check(stats.posts==2&&queue.pending.isEmpty());
         }
-        // Isolated editor tools never delegate an exec or an unconfirmed read to the host.
-        for(String data:List.of(frames(execCall()),frames(call().put("name","exec")),
-                frames(call(),call().put("id","fc_2")),frames(call().put("namespace","mcp__vf")))){
+        // Unknown kinds, missing identities, repeated calls and undeclared reads stop before dispatch.
+        for(String data:List.of(frames(execCall().put("id",JSONObject.NULL)),frames(call().put("name","exec")),
+                frames(execCall(),execCall().put("id","ct_2")),frames(call().put("namespace","mcp__vf")))){
             var blockedStats=new Stats();
             try(var provider=new ChatGptProvider(new ChatGptAuth(),blockedStats)){
                 queue.reply(MODELS,"synthetic-token-1",catalog);
-                check(CodexWire.editorTools(provider.agentSpec(choice,false)));
+                check(ASTRA.equals(provider.agentSpec(choice,false).id()));
                 queue.reply(MODELS,"synthetic-token-2",catalog);
                 var post=queue.reply(ENDPOINT,"synthetic-token-2",data);
                 post.mime=null;
@@ -325,23 +319,66 @@ public final class CodexCliPlanChecks {
             }
         }
     }
+    private static JSONObject meta(String key){
+        return obj("threadId","thread","sessionId","local","windowId","thread:1","callId",key,
+            "itemId","exec-item","x-codex-turn-metadata",obj("turn_id","turn"));
+    }
+    private static void bindingChecks()throws Exception{
+        var exact=obj("path","main.cpp","edits",list(obj("line",3,"value","x")));
+        var bindings=new CliMcpBindings();
+        bindings.register("exec-item","exec-call","thread","turn");
+        for(String key:List.of("threadId","itemId","windowId","sessionId","callId","x-codex-turn-metadata",
+                "turn","wrongAction","arguments","retired","wrongEvent")){
+            bindings.start(key,key.equals("wrongEvent")?"other":"turn","edit",exact);
+            var m=meta(key);
+            if(key.equals("turn"))m.getJSONObject("x-codex-turn-metadata").put("turn_id","stale");
+            else if(key.equals("retired"))bindings.end(key);
+            else if(!List.of("wrongAction","arguments","wrongEvent").contains(key))m.put(key,JSONObject.NULL);
+            var args=key.equals("arguments")?obj("path","main.cpp","edits",list(obj("line",3,"value","y"))):exact;
+            check(bindings.consume(m,key.equals("wrongAction")?"write":"edit",args)==null);
+            bindings.end(key);
+        }
+        for(String key:List.of("first","second")){
+            bindings.start(key,"turn","edit",exact);
+            check(key.equals(bindings.consume(meta(key),"edit",new JSONObject(exact.toString()))));
+            check(bindings.consume(meta(key),"edit",exact)==null);
+            try{bindings.start(key,"turn","edit",exact);throw new AssertionError("replayed start");}
+            catch(java.io.IOException expected){}
+        }
+        for(String key:List.of("direct","nestedAsDirect","retiredDirect","wrongDirectArgs","wrongDirectId")){
+            bindings.register("fc-"+key,key,"thread","turn","edit",exact);
+            var args=key.equals("wrongDirectArgs")?obj("path","other"):exact;
+            bindings.start(key,"turn","edit",args);
+            if(key.equals("retiredDirect"))bindings.receipt(key);
+            var m=meta(key);
+            if(!key.equals("nestedAsDirect"))m.put("itemId","fc-"+(key.equals("wrongDirectId")?"direct":key));
+            check(key.equals("direct")==key.equals(bindings.consume(m,"edit",args)));
+            check(bindings.consume(m,"edit",args)==null);
+        }
+        bindings.start("third","turn","edit",exact);
+        check(bindings.consume(meta("third").put("sessionId","other"),"edit",exact)==null);
+        check(bindings.consume(meta("third"),"edit",exact)==null);
+        try{bindings.register("exec-item","second-call","thread","turn");throw new AssertionError("reused id");}
+        catch(java.io.IOException expected){}
+    }
     private static void modeProof()throws Exception{
-        // Enabling an offline fixture only permits the exact typed input for its lifetime.
-        try{
-            CodexResponses.offlineProbe="offline probe text";
-            var engine=wire(execRequest());
-            var actual=success(engine,frames(execCall()));
-            engine.prepare(MODEL,execRequest(actual,output("custom_tool_call_output")).toString(),0);
-            deny(engine,frames(execCall()),"SSE-112");
-            deny(wire(execRequest()),frames(execCall().put("input","different")),"SSE-116");
-            deny(wire(request()),frames(execCall()),"SSE-112");
-        }finally{CodexResponses.offlineProbe=null;}
+        var engine=new CodexResponses(true,true);
+        engine.prepare(MODEL,execRequest().toString(),0);
+        var actual=success(engine,frames(execCall().put("input","text(17*19)")));
+        engine.prepare(MODEL,execRequest(actual,output("custom_tool_call_output")).toString(),0);
+        deny(engine,frames(execCall()),"SSE-112");
+        deny(wire(request()),frames(execCall()),"SSE-112");
         deny(wire(execRequest()),frames(execCall()),"SSE-116");
+        bindingChecks();
 
         var envelope=obj("type","agent_message","id","msg_agent","author","parent","recipient","child",
             "content",list(obj("type","input_text","text","child task"),
                            obj("type","encrypted_content","encrypted_content","synthetic-opaque")));
         reject(()->wire(next(envelope)));
+        var restored=new CodexResponses(true,true,java.util.Set.of(Protocol.hash(envelope.toString())));
+        restored.prepare(MODEL,next(envelope).toString(),0);
+        reject(()->restored.prepare(MODEL,next(new JSONObject(envelope.toString()).put("recipient","other")).toString(),0));
+        reject(()->restored.prepare(MODEL,next(new JSONObject(envelope.toString()).put("id","other")).toString(),0));
         var w=wire(requestWith(group("collaboration",function("spawn_agent"))));
         success(w,frames(call().put("namespace","collaboration").put("name","spawn_agent")));
         w.prepare(MODEL,next(envelope).toString(),0);
@@ -362,6 +399,6 @@ public final class CodexCliPlanChecks {
         aliases();
         duplicateAndKind();
         receipts();
-        System.out.println("PASS Codex CLI / SIWC Astra Lite: null MIME, editor read, fixed QA exec, blocked unconfirmed handoff, native wait, compaction, deferred MCP, default aliases, scopes, kinds, duplicates, receipts, account");
+        System.out.println("PASS Codex CLI / SIWC Astra Lite: null MIME, native exec, nested MCP identities and replay, blocked unconfirmed handoff, native wait, compaction, deferred MCP, default aliases, scopes, kinds, duplicates, receipts, account");
     }
 }

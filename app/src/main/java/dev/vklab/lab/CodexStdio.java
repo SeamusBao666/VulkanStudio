@@ -26,14 +26,15 @@ final class CodexStdio implements AgentDriver {
         boolean approve(String summary,Set<String> paths)throws IOException;
         void sync()throws IOException;
         void nativeWork(String id,boolean start,boolean ok)throws IOException;
-        void retireMcp(String id);
-        void mcpEvent(JSONObject action,boolean start)throws Exception;
+        void mcpEvent(JSONObject action,String turn,boolean start)throws Exception;
     }
     private Native runtime;
     private String lastEvent="",lastRequest="";
     private String rpcStatus="";
     private boolean mainEvent=true;
     private final Set<String> children=new HashSet<>();
+    private record ChildWork(String thread,String turn,String type){}
+    private final Map<String,ChildWork> childWork=new HashMap<>();
     private final Map<String,JSONObject> nativeItems=new HashMap<>();
     static final class Changed extends IOException {
         Changed(){super("任务输入或工程已变化，Codex 已停止。请核对草稿后重新发送。");}
@@ -494,6 +495,19 @@ final class CodexStdio implements AgentDriver {
             }
         }
         if(!mainEvent){
+            var event=data.optJSONObject("item");
+            if(event!=null&&(method.equals("item/started")||method.equals("item/completed"))&&
+                    Set.of("commandExecution","fileChange").contains(event.optString("type"))){
+                var child=id(data,"threadId");
+                require(active&&children.contains(child),Problem.ID);
+                String key=id(event,"id");
+                var work=new ChildWork(child,id(data,"turnId"),id(event,"type"));
+                boolean start=method.equals("item/started");
+                if(start)require(childWork.putIfAbsent(key,work)==null,Problem.REPLAY);
+                else require(work.equals(childWork.remove(key)),Problem.ITEM);
+                trackWork(key,event,start);
+                return true;
+            }
             // The server emits lifecycle and tool progress before it announces a new child.
             // No off-thread event can complete the parent, change its binding or grant a tool.
             if(method.equals("warning")||children.contains(data.opt("threadId"))||method.startsWith("thread/")||method.startsWith("item/")||method.startsWith("turn/"))return true;
@@ -511,22 +525,24 @@ final class CodexStdio implements AgentDriver {
             var initial=nativeItems.remove(key);
             require(initial!=null&&type.equals(initial.opt("type")),Problem.ITEM);
             rpcStatus=type+"."+action.optString("status");
+            if(type.equals("subAgentActivity")&&"started".equals(action.opt("kind")))
+                children.add(id(action,"agentThreadId"));
             if(type.equals("collabAgentToolCall")&&thread.equals(action.opt("senderThreadId"))){
                 var receivers=action.optJSONArray("receiverThreadIds");
                 for(int n=0;receivers!=null&&n<receivers.length();n++)children.add(receivers.getString(n));
             }
         }
-        if(Set.of("commandExecution","fileChange").contains(type)){
-            boolean ok="completed".equals(action.opt("status"))&&(!type.equals("commandExecution")||action.optInt("exitCode",-1)==0);
-            runtime.nativeWork(key,start,ok);
-        }
-        if(type.equals("mcpToolCall"))runtime.mcpEvent(action,start);
-        // A declined or aborted call must not leave a usable ticket behind.
-        if(!start&&type.equals("mcpToolCall"))runtime.retireMcp(key);
+        if(Set.of("commandExecution","fileChange").contains(type))trackWork(key,action,start);
+        if(type.equals("mcpToolCall"))runtime.mcpEvent(action,turn,start);
         // Studio MCP already reports its own operation names and tool count.
         if(!type.equals("mcpToolCall"))
             host.tool(key,"cli."+type,start?Phase.STARTED:"failed".equals(action.opt("status"))?Phase.FAILED:Phase.COMPLETED);
         return true;
+    }
+    private void trackWork(String key,JSONObject action,boolean start)throws IOException{
+        boolean ok="completed".equals(action.opt("status"))&&
+            (!"commandExecution".equals(action.opt("type"))||action.optInt("exitCode",-1)==0);
+        runtime.nativeWork(key,start,ok);
     }
     private String dispatch(Host host)throws Exception{
         for(;;){
@@ -566,7 +582,7 @@ final class CodexStdio implements AgentDriver {
                         require(steering.isEmpty(),Problem.ACK);
                     }
                     require("completed".equals(result.opt("status"))&&result.isNull("error")&&
-                        compaction==null&&pending.isEmpty()&&nativeItems.isEmpty()&&messages.isEmpty()&&!answer.isBlank(),Problem.INCOMPLETE);
+                        compaction==null&&pending.isEmpty()&&nativeItems.isEmpty()&&childWork.isEmpty()&&messages.isEmpty()&&!answer.isBlank(),Problem.INCOMPLETE);
                     var summary=result.getJSONArray("items");
                     require(summary.length()>0,Problem.MESSAGE);
                     var last=summary.getJSONObject(summary.length()-1);

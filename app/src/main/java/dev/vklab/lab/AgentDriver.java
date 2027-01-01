@@ -93,6 +93,8 @@ public interface AgentDriver extends AutoCloseable {
         boolean confirmPatch(String summary,java.util.Set<String> paths) throws IOException;
     }
     interface Host extends Transport {
+        /** Previously validated history only. Never restores a permission or an action. */
+        default void resumeMessages(java.util.Set<String> digests){}
         default Workspace workspace() throws IOException {throw new IOException("Workspace unavailable");}
         Actions actions();
         void tool(String id,String name,Phase phase);

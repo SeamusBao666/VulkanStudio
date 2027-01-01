@@ -1,4 +1,4 @@
-"""Offline evidence for the one pinned QA experiment. Run from project root."""
+"""Historical v9 evidence only. Never generate or approve a new runtime with this comparison."""
 from pathlib import Path
 from check_layout import audit
 import hashlib

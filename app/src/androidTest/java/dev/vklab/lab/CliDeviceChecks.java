@@ -47,6 +47,32 @@ final class CliDeviceChecks {
         var a=(StudioActivity)test.startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try{
             test.awaitUi(a::foreground,"foreground");
+            if(mode.equals("cli-proof-update-menu")){
+                check(BuildConfig.CHECK_UPDATES&&!RuntimePeer.available(a),"offline update menu");
+                test.awaitUi(a::updateIdle,"idle");
+                test.runOnMainSync(a::options);
+                test.waitForIdleSync();
+                var selected=new java.util.concurrent.atomic.AtomicBoolean();
+                test.runOnMainSync(()->{
+                    for(var root:android.view.inspector.WindowInspector.getGlobalWindowViews()){
+                        var views=new java.util.ArrayList<android.view.View>();
+                        root.findViewsWithText(views,a.getString(R.string.update_check),android.view.View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+                        for(var v:views)if(v.isShown()&&a.getString(R.string.update_check).contentEquals(v.getContentDescription()))
+                            selected.set(v.performClick());
+                    }
+                });
+                check(selected.get(),"manual update check");
+                test.awaitUi(()->"offer".equals(a.updates.stage())||"failed".equals(a.updates.stage()),"no offer");
+                status.putString("offerStage",a.updates.stage());
+                check("offer".equals(a.updates.stage())&&field(a.updates,"pending")==null&&field(a.updates,"component")!=null,
+                    "expected component offer");
+                var dialog=(android.app.AlertDialog)field(a.updates,"dialog");
+                check(dialog.isShowing()&&field(a.updates,"verified")==null,"unexpected transfer");
+                status.putBoolean("offerOnly",true);
+                test.runOnMainSync(dialog::cancel);
+                return;
+            }
+            if(mode.equals("cli-proof-recover")){ModeWrite.recover(test,a,status);return;}
             if(mode.startsWith("cli-proof-astra")||mode.startsWith("cli-proof-siwc-")){
                 CodexPlanUiChecks.cli(test,a,status,mode.substring("cli-proof-".length()));
                 return;

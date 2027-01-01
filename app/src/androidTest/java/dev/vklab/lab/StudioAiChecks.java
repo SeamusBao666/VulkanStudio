@@ -317,6 +317,10 @@ public final class StudioAiChecks extends Instrumentation {
         Bundle status=new Bundle();
         try{
             Context ctx=getTargetContext();
+            if(browserMode!=null&&browserMode.startsWith("vf-upgrade-")){
+                UpgradeFixture.run(this,status,browserMode);
+                finish(Activity.RESULT_OK,status);return;
+            }
             if(browserMode!=null&&browserMode.startsWith("cli-proof-")){
                 check(BuildConfig.CLI_RUNTIME&&"dev.vklab.lab.cliproof".equals(ctx.getPackageName()),"test identity");
                 if("cli-proof-draft".equals(browserMode))CliDraftChecks.run(this,status);

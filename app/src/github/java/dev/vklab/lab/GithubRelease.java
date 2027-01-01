@@ -117,6 +117,52 @@ final class GithubRelease {
 
     Info check(String packageName, long installedCode, String signerSha256, String[] deviceAbis)
             throws IOException {
+        Info host = inspect(packageName, signerSha256, deviceAbis).host();
+        return host.code() > installedCode ? host : null;
+    }
+
+    // Keep the validated host and the exact asset table from one stable Release together.
+    // A broken optional asset must not prevent the old host-only updater from working.
+    final class Release {
+        private final Info host;
+        private final Map<Long, JsonObject> assets;
+        private final Set<Long> used;
+        private Release(Info info, Map<Long, JsonObject> rows, Set<Long> hostIds) {
+            host=info; assets=rows; used=hostIds;
+        }
+        Info host() { return host; }
+        RuntimeOffer runtime(long installedHost, String installedVersion, String[] abis) throws IOException {
+            if (host.code()!=installedHost || !host.version().equals(installedVersion)
+                    || !java.util.Arrays.asList(abis).contains("arm64-v8a")) return null;
+            RuntimeOffer found=null;
+            for (var row:assets.entrySet()) {
+                var asset=row.getValue();
+                String name=string(asset,"name");
+                if (!RUNTIME.equalsIgnoreCase(name)) continue;
+                require(RUNTIME.equals(name) && found==null && !used.contains(row.getKey()));
+                String sha=digest(asset);
+                require(!sha.equals(host.sha256()));
+                found=new RuntimeOffer(host,assetUrl(asset),positive(asset,"size",MAX_APK),sha);
+            }
+            return found;
+        }
+    }
+
+    private static final String RUNTIME="VicoFun-Runtime-ARM64.apk";
+    final class RuntimeOffer {
+        final Info host;
+        final String url, sha;
+        final long size;
+        private RuntimeOffer(Info origin, String asset, long bytes, String digest) {
+            host=origin; url=asset; size=bytes; sha=digest;
+        }
+        // This method is called only after an explicit user action.
+        File download(File cache, Progress progress) throws IOException {
+            return transfer(url,size,sha,cache,progress);
+        }
+    }
+
+    Release inspect(String packageName, String signerSha256, String[] deviceAbis) throws IOException {
         JsonObject release = readJson(LATEST, 512 * 1024, null);
         require(new JsonPrimitive(false).equals(release.get("draft"))
                 && new JsonPrimitive(false).equals(release.get("prerelease")));
@@ -170,7 +216,7 @@ final class GithubRelease {
         }
         require(selected != null);
         checkCancelled();
-        return code > installedCode ? selected : null;
+        return new Release(selected,assets,used);
     }
 
     private static String assetUrl(JsonObject asset) throws IOException {
@@ -192,10 +238,12 @@ final class GithubRelease {
 
     /** Use a dedicated app-private cache directory. Caller owns a successful file until installation. */
     File download(Info info, File directory, Progress progress) throws IOException {
-        require(info.url().startsWith(ASSETS)
-                && info.url().substring(ASSETS.length()).matches("[1-9][0-9]{0,18}")
-                && info.size() > 0 && info.size() <= MAX_APK);
-        sha256(info.sha256());
+        return transfer(info.url(),info.size(),info.sha256(),directory,progress);
+    }
+    private File transfer(String url,long size,String sha,File directory,Progress progress) throws IOException {
+        require(url.startsWith(ASSETS) && url.substring(ASSETS.length()).matches("[1-9][0-9]{0,18}")
+                && size>0 && size<=MAX_APK);
+        sha256(sha);
         checkCancelled();
         Path cache = Files.createDirectories(directory.toPath());
         require(!Files.isSymbolicLink(cache));
@@ -203,7 +251,7 @@ final class GithubRelease {
         boolean success = false;
         try {
             try (OutputStream out = Files.newOutputStream(temp, LinkOption.NOFOLLOW_LINKS)) {
-                copy(info.url(), out, info.size(), info.sha256(), progress);
+                copy(url, out, size, sha, progress);
             }
             checkCancelled();
             success = true;

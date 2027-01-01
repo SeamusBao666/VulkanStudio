@@ -215,17 +215,15 @@ final class CodexDriver implements AgentDriver, ServiceConnection {
         session=link;
         try(link){
             check(!closed);
-            var studio=CodexWire.editorTools(model)?new StudioExchange(host,List.copyOf(host.actions().definitions()),inputs,model.provider()):null;
-            var child=link.open(studio);
+            var child=link.open();
             worker=child.uid();
             phase=Phase.INIT;
-            var rpc=new CodexStdio(child.stdout(),child.stdin(),this::close,studio==null?link:proof(inputs));
+            var rpc=new CodexStdio(child.stdout(),child.stdin(),this::close,link);
             channel=rpc;
             String answer=rpc.run(host,model,guide,task,images);
             phase=Phase.FINISH;
             check(!closed);
-            if(studio==null)link.finished();
-            else synchronized(permitted){check(permitted.isEmpty());}
+            link.finished();
             return answer;
         }catch(Exception stopped){
             if(failure!=null)throw failure;

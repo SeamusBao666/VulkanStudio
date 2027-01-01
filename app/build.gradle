@@ -17,8 +17,9 @@ def localPersonal = local4b && phone && localCodex
 // Independent runtime candidate. Keep the baseline build reproducible until device and account acceptance.
 def cliProduct = project.hasProperty('cliProduct')
 def cliProof = project.hasProperty('cliProof')
-def cliStudioProbe = project.hasProperty('cliStudioProbe')
-if (cliStudioProbe && !cliProof) throw new GradleException('Studio tools probe requires the separate QA application')
+def cliUpdateFixture = project.hasProperty('cliUpdateFixture')
+if (cliUpdateFixture && !cliProof) throw new GradleException('Offline update check requires QA')
+if (project.hasProperty('cliStudioProbe')) throw new GradleException('Retired isolated CLI probe')
 if (cliProduct && (!localPersonal || play || hasProperty('localLab') || localOffline) || cliProof && !cliProduct)
     throw new GradleException('Use the personal ARM64 runtime profile')
 def localEmulator = project.hasProperty('localEmulator')
@@ -182,12 +183,12 @@ android {
         }
         if (cliProof) {
             applicationIdSuffix '.cliproof'
-            manifestPlaceholders.studioLabel = cliStudioProbe ? 'VicoFun CLI QA · Astra 兼容验证' : 'VicoFun CLI QA'
+            versionCode 73
+            manifestPlaceholders.studioLabel = 'VicoFun CLI QA'
         }
         manifestPlaceholders.codexEnabled = (withCodex && !cliProduct).toString()
         buildConfigField 'boolean', 'CLI_CODE_MODE_PROOF', cliProof.toString()
         buildConfigField 'boolean', 'CLI_RUNTIME', cliProduct.toString()
-        buildConfigField 'boolean', 'CLI_STUDIO_PROBE', cliStudioProbe.toString()
         buildConfigField 'boolean', 'CODEX_ISOLATED', (withCodex && !cliProduct).toString()
         buildConfigField 'boolean', 'CHATGPT_PLAN', localCodex.toString()
         buildConfigField 'boolean', 'PLAY', play.toString()
@@ -288,9 +289,9 @@ android {
     sourceSets.main.java.srcDir(github ? 'src/github/java' : 'src/noGithub/java')
     defaultConfig.buildConfigField 'boolean', 'CHECK_UPDATES', 'false'
     if (github) {
-        sourceSets.main.java.srcDir('src/githubLive/java')
+        sourceSets.main.java.srcDir(cliUpdateFixture ? 'src/cliUpdateFixture/java' : 'src/githubLive/java')
         buildTypes.release.buildConfigField 'boolean', 'CHECK_UPDATES', 'true'
-        if (localCodex && phone && !cliProof) buildTypes.debug.buildConfigField 'boolean', 'CHECK_UPDATES', 'true'
+        if (localCodex && phone && (!cliProof || cliUpdateFixture)) buildTypes.debug.buildConfigField 'boolean', 'CHECK_UPDATES', 'true'
     }
     // The Play variants keep document export without the package installation permission.
     if (!play) {

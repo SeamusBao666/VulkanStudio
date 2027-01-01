@@ -1,0 +1,5 @@
+<resources>
+    <string name="runtime_download_title">VicoFun Runtime</string>
+    <string name="runtime_download_size">Optional ARM64 component for Codex · %1$s. Download to check the version and compatibility. Your editor is current.</string>
+    <string name="runtime_install_confirm">Verified. Android will ask you to confirm installation of this optional component.</string>
+</resources>

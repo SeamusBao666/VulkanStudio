@@ -23,7 +23,13 @@ final class CodexResponses {
     private AgentDriver.Model pinned;
     private final boolean nativeTools;
     CodexResponses(){this(false);}
-    CodexResponses(boolean nativeTools){this.nativeTools=nativeTools;}
+    private final boolean codeMode;
+    CodexResponses(boolean nativeTools){this(nativeTools,false);}
+    private final Set<String> resumed;
+    CodexResponses(boolean nativeTools,boolean mode){this(nativeTools,mode,Set.of());}
+    CodexResponses(boolean nativeTools,boolean mode,Set<String> messages){
+        this.nativeTools=nativeTools;codeMode=mode&&nativeTools;resumed=Set.copyOf(messages);
+    }
     private boolean summaryOnly,established,collaboration;
     private final Map<String,String> envelopes=new HashMap<>();
     // Only the default "functions" namespace has flat and grouped spellings.
@@ -95,18 +101,14 @@ final class CodexResponses {
         var key=new Tool(namespace(item),string(item,"name"));
         return !summaryOnly&&kind.equals(nativeKinds.get(key));
     }
-    // Set only by the separate, signed-offline Android instrumentation during one synthetic test.
-    // No general custom script permission. Production always stops at 116.
-    static volatile String offlineProbe;
-    private boolean codeProbe(JSONObject item){
-        return BuildConfig.CLI_CODE_MODE_PROOF&&plan()&&"gpt-6.3-astra".equals(pinned.id())
-            &&"exec".equals(item.opt("name"))&&item.opt("input") instanceof String s&&s.equals(offlineProbe);
+    private boolean nativeExec(JSONObject item){
+        return codeMode&&plan()&&"exec".equals(item.opt("name"))&&item.opt("input") instanceof String s&&!s.isBlank();
     }
     private boolean supportedCustom(JSONObject item)throws IOException{
         if(!namespace(item).isEmpty()||!(item.opt("input") instanceof String))return false;
         String name=string(item,"name");
         // These are native Codex operations, never dynamic editor/MCP capabilities.
-        return "apply_patch".equals(name)||codeProbe(item);
+        return "apply_patch".equals(name)||nativeExec(item);
     }
     private long imageChars;
     private int imageCount;
@@ -282,10 +284,10 @@ final class CodexResponses {
             issue=Issue.INPUT;
             var item=input.getJSONObject(i);
             switch(item.getString("type")){
-                // Pinned Lite child handoff. Preserve opaque data only inside this signed
-                // offline task. It cannot grant a tool or substitute for a receipt.
+                // A resumed handoff must exactly match a previously confirmed envelope.
+                // This does not enable collaboration, grant tools or replace receipts.
                 case "agent_message" -> {
-                    require(BuildConfig.CLI_CODE_MODE_PROOF&&nativeTools&&plan()&&collaboration);
+                    require(nativeTools&&plan());
                     only(item,Set.of("type","id","author","recipient","content"));
                     String envelopeId=string(item,"id");
                     string(item,"author");string(item,"recipient");
@@ -303,6 +305,7 @@ final class CodexResponses {
                         }
                     }
                     String fingerprint=Protocol.hash(item.toString());
+                    require(collaboration||resumed.contains(fingerprint));
                     String old=envelopes.putIfAbsent(envelopeId,fingerprint);
                     require(old==null||old.equals(fingerprint));
                 }
@@ -665,7 +668,10 @@ final class CodexResponses {
                     String key=string(item,"call_id");
                     if("custom_tool_call".equals(item.opt("type"))){
                         require(nativeDeclared(item,"custom")&&item.opt("input") instanceof String raw&&!raw.isBlank()&&!calls.containsKey(key));
-                        if(plan()&&namespace(item).isEmpty()&&"exec".equals(item.opt("name"))&&!codeProbe(item))throw Issue.CODE_MODE.failure();
+                        if(plan()&&namespace(item).isEmpty()&&"exec".equals(item.opt("name"))){
+                            if(!nativeExec(item))throw Issue.CODE_MODE.failure();
+                            string(item,"id");
+                        }
                         require(supportedCustom(item));
                     }else{
                         require(namespace(item).isEmpty()&&"tool_search".equals(nativeKinds.get(new Tool("","tool_search"))));
@@ -758,7 +764,7 @@ final class CodexResponses {
         }
     }
 
-    private static boolean same(Object a,Object b)throws JSONException{
+    static boolean same(Object a,Object b)throws JSONException{
         if(a instanceof JSONObject x&&b instanceof JSONObject y){
             if(x.length()!=y.length())return false;
             for(var it=x.keys();it.hasNext();){

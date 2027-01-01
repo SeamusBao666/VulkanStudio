@@ -64,7 +64,7 @@ def main():
             runtime = os.pathsep.join((tmp, JVMTests.cp, str(android)))
             src = HERE.parents[1] / "app/src/main/java/dev/vklab/lab"
             sources = ["AgentProvider", "ModelProvider", "ApiReply", "ApiVendor", "ApiCatalog",
-                       "ApiProvider", "CodexResponses", "CodexWire", "ChatGptProvider", "ChatGptResponses"]
+                       "ApiProvider", "CliMcpBindings", "CodexResponses", "CodexWire", "ChatGptProvider", "ChatGptResponses"]
             subprocess.run([JVMTests.java / "javac", "-encoding", "UTF-8", "-cp", runtime, "-d", tmp,
                             *(src / (name + ".java") for name in sources),
                             HERE / "CodexTransportChecks.java", HERE / "CodexCliPlanChecks.java"], check=True)

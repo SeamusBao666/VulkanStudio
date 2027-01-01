@@ -98,6 +98,8 @@
 
 ## 验证证据
 
+个人版可选 CLI 的[验收场景](../tools/cli_runtime/README.md)覆盖同签名升级、无组件、配对与移除、原厂 Code Mode、子线程读取及恢复、嵌套 MCP、附件原文、编译撤销与中断恢复。验证时分别记录设备上真正执行的操作和合成的模型回复。外部 MCP、AppFunctions 与手动分享不新增权限。历史回放不能产生工具授权。
+
 | 场景 | 本次已验证 | 设备验证入口 |
 |---|---|---|
 | 内置 Agent | `ComposerFlow` 从模式菜单发送。读 17、改 42、读回、保存并编译。单独检查手动拒绝、自动模式、登录代次、同名重载、后台暂停、补充、过时批次、Stop 和用户回答。 | `agent-permissions`、`agent-draft`、`agent-flow`、`agent-run`、`providers` |

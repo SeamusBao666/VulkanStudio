@@ -6,10 +6,16 @@
 
 使用 Python 3.11+、JDK 17+、Android SDK 36、build-tools 36.0.0 和 NDK 27.2.12479018。设置 JAVA_HOME、ANDROID_HOME。离线输入为 Termux aarch64 的 codex 0.180.0 归档和 openssl 1:4.1.1 归档，分别命名为 `codex.deb` 和 `openssl.deb`。只解出脚本固定的普通文件，校验两份归档、四个原生文件及授权文本的 SHA-256，不运行包内安装脚本。未将可执行代码放入应用可写目录。
 
-此实验分支只允许私有签名 QA 宿主与 v9 测试组件。构建前核对上游归档，在签名前仅替换固定主程序只读数据中的同级资源名，使原厂 stdio 能找到安装目录里的 `libcodexmodehost0.so`。主程序前后摘要、辅助程序及其余代码段有独立核对。该方式仅用于定位，随包第三方许可仍需补齐，禁止作为发行包。需要现成的 QA 测试签名和新的输出文件名。
+当前打包入口只接受独立 QA 包名、专用测试签名及版本号至少为 10 的源码产物。历史 v9 曾直接试改主程序同级资源名，仅作为设备行为对照，不再生成。固定 [Codex 0.180.0](https://github.com/openai/codex/tree/rust-v0.180.0) 和 Termux 补丁后，`android-apk-helper.patch` 仅对 Android 将安装目录内的同级 helper 名设为 `libcodexmodehost0.so`。原厂 stdio 和资源定位顺序不变。
+
+`source_cli.py` 是离线重建配方。它要求已有原生 Linux x86_64 构建机、Python 3.12+、固定 Rust 1.99.1 与 Android ARM64 标准库、NDK r27c、审阅过的 archives 和 cargo 缓存。以上只用于构建。Android 端使用 Bionic。先验证目标依赖图、编译和链接输出、许可材料以及同版本 helper 的互通性，再由独立审核人锁定 provenance.json 的 SHA-256。缺少这些输入时应停止，不用旧二进制冒充重建结果。
+
+```sh
+python3 -B tools/cli_runtime/source_cli.py "$out" --cache "$cache"
+```
 
 ```powershell
-python -B tools/cli_runtime/pack.py --input $inputs --out "$output/runtime-test.apk" --version 9 --host dev.vklab.lab.cliproof --debug-keystore $testKeystore
+python -B tools/cli_runtime/pack.py --input $inputs --source $sourceOut --reviewed-provenance-sha256 $reviewedSha --out "$output/runtime-test.apk" --version 10 --host dev.vklab.lab.cliproof --debug-keystore $testKeystore
 ```
 
 管道编解码的离线回归可以使用 JDK 单独执行。`WireCheck.java` 不打进 APK。测试涵盖超过 1 MiB 的源文件快照、目录和文件名、越界、重复、损坏输入及预算限制。它不验证实际 Binder 或 Android 进程行为。
@@ -48,7 +54,9 @@ $flags = @('-PphoneArm64','-PlocalCodex','-Plocal4b','-PcliProduct')
 $probe = @('tools/cli_runtime/device.py','--serial',$serial,'--runtime',"$output/runtime-test.apk",'--log',"$output/device")
 python -B @probe install absent pair sizes
 python -B @probe astra-mode-surface astra-mode-wait astra-mode-child-read astra-mode-mcp astra-mode-resume
-python -B @probe astra-mode-mismatch astra-mode-no-proof astra-mode-edit astra-native siwc-native
+python -B @probe astra-native astra-mode-multi astra-mode-no-proof astra-mode-edit siwc-native siwc-review
+python -B @probe astra-mode-image astra-mode-write astra-mode-break recover
+python -B @probe native draft resume steer shell cancel
 python -B @probe remove absent clean
 ```
 
@@ -58,20 +66,23 @@ python -B @probe remove absent clean
 
 ## ChatGPT 订阅的离线回归
 
-`astra-mode-*` 在 QA 中使用合成回复逐项固定脚本。嵌套 MCP 还要求独立预置的一笔操作，并核对当前线程与回合中真实启动事件、工具及完整参数。HTTP 早到最多等 500 毫秒，未匹配则拒绝。编辑遇到人工确认即停止并核对零改动。普通 `astra-native` 仍须拒绝自由脚本。上游嵌套事件未提供父调用身份，不能把该实验推及任意模型输出。
+使用 `python -B tools/codex_android/test_transport.py` 回放合成响应。设备用例走现有模型选择和发送入口，拦截服务端响应。CLI、V8、MCP 服务、编辑器与编译运行均为本机代码。真实账户权益、服务端工具行为和识图效果需要单独验收。
 
-`astra-mode-child` 只验证消息往返。`astra-mode-child-read` 为临时头文件生成随机值，检查父子提示中不含答案，再验证子线程脚本、文件读取回执以及父线程收到的原值。仅 `childFileReceipt`、`childReturned` 及 `childWaitReceipt` 同时成立才算通过。
+| 场景 | 必查内容 |
+|---|---|
+| astra-native、astra-mode-wait | 普通发送经原厂 exec 计算，异步执行由 wait 回收结果 |
+| astra-mode-child-read | 每次生成未知随机值。子线程实际读头文件，父线程收到相同结果。新建 provider 后原线程续聊，无工具重放 |
+| astra-mode-mcp、astra-mode-multi | 实际查询临时工程。任意脚本内可多次调用，跨 yield 仍须逐项核验 |
+| astra-mode-no-proof、astra-mode-edit | 缺少身份时报 CX-SSE-112，人工审批出现时停止并核对零改动 |
+| siwc-native、siwc-review | 延迟发现后直接调用 MCP，核对查询回执及人工审批边界 |
+| astra-mode-write、astra-mode-break、recover | 原生命令写入、真实编译运行与撤销重做。仅在一次发布且后续合成请求挂起时中止 QA 宿主，新进程复核草稿及无重交 |
+| astra-mode-resume、astra-mode-image | 核对原线程、作用域、根路径、第二次真实 MCP 回执及原始 PNG 字节 |
 
-运行 `python -B tools/codex_android/test_transport.py --cli-plan-only` 验证合成事件、账户变化、调用身份、延迟发现和回执。设备回归沿用上面的独立 QA 包、空测试账号和已签名组件，使用发送按钮。以下场景均拦截模型目录与回复，不验证实际订阅权益。
+签名组件上报的真实 `item/started` 与新鲜 SSE 调用共同建立关联。直接调用还须匹配原始参数与 call ID。嵌套调用用 `_meta.itemId` 找到对应 exec，并以独立的 `callId` 核验当前线程、回合、窗口、会话、名称和完整参数。HTTP 先到最多等待 500 ms，迟到、重放、缺失或有歧义的调用不执行。关联不授予操作权限。原厂审批和现有编辑器权限继续生效。已完成的子消息只在作用域、工程、线程及组件留存均匹配时按摘要恢复。
 
-| 构建 | device.py 场景 | 预期 |
-|---|---|---|
-| 原生 QA | `astra-native` | 未设置受控脚本时仍停止并显示 `CX-SSE-116`，不改模型或自动重发 |
-| 原生 QA | `siwc-native`、`siwc-review` | 验证原厂搜索返回的当前 VicoFun MCP 声明、只读查询回执，以及需要人工确认时停止 |
-| 仅限兼容验证 | `astra`、`astra-explicit` | 有无默认命名空间都应产生一次已授权的工程读取和一份回执 |
-| 仅限兼容验证 | `astra-wrong`、`astra-duplicate`、`astra-foreign`、`astra-exec` | 错类型、重复调用、跨组和未声明工具均须拒绝，执行数为零 |
+## 个人版更新
 
-在 `-PcliProof` 构建上显式增加 `-PcliStudioProbe` 才能生成临时兼容验证包。此开关仅针对 0.180.0 内置目录明确标记为 `code_mode_only` 的订阅模型，在创建会话前选择原厂 `isolatedDynamicTools`。会话临时、原生工作区为空，工程操作沿用编辑器授权。该模式不提供原生 Shell、Skill、子 Agent、MCP 和持久恢复。其他模型及普通构建保留原生路径。升级引擎时重新核对目录与辅助程序的启动能力。
+用户手动检查更新时，已匹配的同一正式 Release 可另列 `VicoFun-Runtime-ARM64.apk`。v1 的 `vicofun-update.json` 只描述宿主。组件独立 versionCode，下载前需用户选择，安装前检查摘要、签名、包名、目标 SDK、ABI、协议与版本，由系统确认安装。禁止将组件单独设为最新宿主版本。可用 `-PcliProof -PcliUpdateFixture` 测试本地合成菜单，不含真实下载。Play 不使用此交付入口。
 
 ## 厂商与数据范围
 

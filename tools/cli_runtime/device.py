@@ -6,13 +6,18 @@ p.add_argument("--serial",required=True)
 p.add_argument("--runtime",type=Path,required=True)
 p.add_argument("--log",type=Path,required=True)
 p.add_argument("--original",type=Path,help="9a31693 preview host for the original Astra reproduction only")
-p.add_argument("cases",nargs="+",choices=["install","refresh","pair","draft","native","openai","deepseek","cancel","resume","absent","remove","clean","steer","child","image","shell","reap","pauseon","pauseoff","screen","write","sizes","siwc-native","siwc-review","astra","astra-original","astra-mode-surface","astra-mode-child","astra-mode-child-read","astra-mode-edit","astra-mode-resume","astra-mode-mismatch","astra-mode-no-proof","astra-mode-wait","astra-mode-mcp","astra-native","astra-exec","astra-foreign","astra-duplicate","astra-explicit","astra-wrong"])
+p.add_argument("cases",nargs="+",choices=["update-menu","upgrade-install","upgrade-seed","upgrade-seed-codex","upgrade-check","upgrade-pair","upgrade-removed","upgrade-restored","astra-mode-write","astra-mode-break","recover","install","refresh","pair","draft","native","openai","deepseek","cancel","resume","absent","remove","clean","steer","child","image","shell","reap","pauseon","pauseoff","screen","write","sizes","siwc-native","siwc-review","astra-original","astra-mode-surface","astra-mode-child","astra-mode-child-read","astra-mode-edit","astra-mode-resume","astra-mode-no-proof","astra-mode-wait","astra-mode-mcp","astra-mode-multi","astra-mode-image","astra-native"])
 a=p.parse_args()
 sdk=Path(os.environ["ANDROID_HOME"])
 bt=sdk/"build-tools/36.0.0"
 qa="dev.vklab.lab.cliproof"
 host=Path("app/build/cliProof/outputs/apk")
 pkgs={qa:host/"debug/app-debug.apk",qa+".test":host/"androidTest/debug/app-debug-androidTest.apk",qa+".runtime":a.runtime}
+if "upgrade-install" in a.cases:
+ if a.cases[0]!="upgrade-install" or not set(a.cases)<=set(("upgrade-install","upgrade-seed","upgrade-seed-codex")): raise SystemExit("Old fixture only")
+ old=Path("../old/app/build/localPersonal/outputs/apk")
+ pkgs[qa]=old/"debug/app-debug.apk"
+ pkgs[qa+".test"]=old/"androidTest/debug/app-debug-androidTest.apk"
 if a.original:
  if not set(a.cases)<=set(("install","refresh","pair","astra-original","remove","clean")) or \
     hashlib.sha256(a.original.read_bytes()).hexdigest()!="9f85c9a29350d807f8db98accd274c1522354b91bcea7ead152d5f6f1ae0ce2e":
@@ -87,7 +92,7 @@ def remove(name):
  del state[name];save();print("removed",name,flush=True)
 for scene in a.cases:
  require(state.get("serial",a.serial)==a.serial,"serial mismatch")
- if scene=="install":
+ if scene in ("install","upgrade-install"):
   require(not present() and not any(k in state for k in pkgs),"existing application")
   install(qa);install(qa+".test")
  elif scene=="refresh":
@@ -101,7 +106,7 @@ for scene in a.cases:
   require(not present(),"unexpected packages")
  else:
   check(qa);check(qa+".test")
-  if scene not in ("draft","absent"):check(qa+".runtime")
+  if scene not in ("update-menu","draft","absent","upgrade-seed","upgrade-seed-codex","upgrade-check","upgrade-removed"):check(qa+".runtime")
   if scene=="astra-original":
    require(a.original and state[qa]==hashlib.sha256(a.original.read_bytes()).hexdigest()
            and state[qa+".runtime"]=="b7976e7b8b1984730056f2291eefc047041cbfc497ed7bac7e9f27bc04376af5","wrong original pair")
@@ -116,6 +121,25 @@ for scene in a.cases:
     print(data)
    continue
   runner=["am","instrument","-w","-r","-e","exercise","cli-proof-"+scene,qa+".test/dev.vklab.lab.StudioAiChecks"]
+  if scene.startswith("upgrade-"):runner[6]="vf-"+scene
+  if scene=="astra-mode-break":
+   # Verify the disposable tester and the held, already-published sample before stopping it.
+   proc=subprocess.Popen([str(sdk/"platform-tools/adb"),"-s",a.serial,"shell",*runner],
+                         stdout=subprocess.PIPE,encoding="utf8",errors="replace")
+   lines=[];halted=False
+   for line in proc.stdout:
+    lines.append(line)
+    if line.strip()=="INSTRUMENTATION_STATUS: publishedWhilePending=true":
+     check(qa);check(qa+".test");check(qa+".runtime")
+     pid=shell("pidof",qa).strip()
+     require(pid.isdecimal() and not halted,"unexpected process")
+     shell("am","force-stop",qa)
+     halted=True
+   data="".join(lines)+proc.communicate(timeout=30)[0]
+   (a.log/(str(time.time_ns())+"-"+scene+".txt")).write_text(data,encoding="utf8")
+   print("Interrupted disposable host with a pending synthetic POST:",halted,flush=True)
+   require(halted,"did not reach verified interruption")
+   continue
   if scene=="screen":
    # Exercise the hardware power transition only after the QA app is foreground with an active transfer.
    # Never change stay-awake, authentication or keyguard policy.

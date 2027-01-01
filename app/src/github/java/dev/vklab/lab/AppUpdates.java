@@ -31,6 +31,8 @@ final class AppUpdates {
     private GithubRelease client;
     private Future<?> job;
     private GithubRelease.Info pending;
+    private GithubRelease.RuntimeOffer component;
+    private RuntimeUpdate.Checked accepted;
     private File verified;
     private volatile int attempt;
 
@@ -47,13 +49,33 @@ final class AppUpdates {
         try{
             String name=host.getPackageName();
             var app=host.getPackageManager().getPackageInfo(name,PackageManager.GET_SIGNING_CERTIFICATES);
-            var signing=app.signingInfo;
-            if(signing==null||signing.hasMultipleSigners()||signing.hasPastSigningCertificates()
-                    ||signing.getApkContentsSigners().length!=1||app.getLongVersionCode()<=0)
-                throw new IllegalStateException("Unsupported signing identity");
-            return new Identity(name,app.getLongVersionCode(),
-                    UpdateApk.sha256(signing.getApkContentsSigners()[0].toByteArray()));
+            return identify(name,app);
         }catch(PackageManager.NameNotFoundException error){throw new IllegalStateException(error);}
+    }
+
+    private static Identity identify(String name,android.content.pm.PackageInfo app){
+        var signing=app.signingInfo;
+        if(signing==null||signing.hasMultipleSigners()||signing.hasPastSigningCertificates()
+                ||signing.getApkContentsSigners().length!=1||app.getLongVersionCode()<=0)
+            throw new IllegalStateException("Unsupported signing identity");
+        return new Identity(name,app.getLongVersionCode(),
+                UpdateApk.sha256(signing.getApkContentsSigners()[0].toByteArray()));
+    }
+
+    // Worker thread only. Return zero only on absence, negative for the same installed bytes.
+    private long runtimeCode(Identity local,GithubRelease.RuntimeOffer asset,boolean compare)throws IOException{
+        if(!local.name.equals(asset.host.packageName())||!local.sha.equals(asset.host.signerSha256())||
+                local.code!=asset.host.code()||!BuildConfig.VERSION_NAME.equals(asset.host.version()))throw new IOException();
+        String name=local.name+".runtime";
+        try{
+            var app=host.getPackageManager().getPackageInfo(name,PackageManager.GET_SIGNING_CERTIFICATES);
+            var existing=identify(name,app);
+            if(!name.equals(app.packageName)||!existing.sha.equals(local.sha)||app.applicationInfo==null||
+                    app.applicationInfo.uid==host.getApplicationInfo().uid)throw new IOException();
+            File installed=new File(app.applicationInfo.sourceDir);
+            if(compare&&installed.length()==asset.size&&asset.sha.equals(UpdateApk.digest(installed)))return -1;
+            return existing.code;
+        }catch(PackageManager.NameNotFoundException absent){return 0;}
     }
 
     void resume(){
@@ -79,7 +101,7 @@ final class AppUpdates {
         if(client!=null)client.cancel();
         if(job!=null)job.cancel(true);
         if(verified!=null)verified.delete();
-        verified=null;pending=null;client=null;job=null;
+        verified=null;pending=null;component=null;accepted=null;client=null;job=null;
         if(!stage.equals("idle"))result=outcome;
         stage="idle";
     }
@@ -140,25 +162,20 @@ final class AppUpdates {
             }
             try{
                 var local=identity.get();
-                GithubRelease.Info candidate;
-                boolean missing;
-                try{
-                    candidate=api.check(local.name,local.code,local.sha,Build.SUPPORTED_ABIS);
-                    missing=false;
-                }catch(GithubRelease.NoRelease none){
-                    candidate=null;
-                    missing=true;
-                }
-                var info=candidate;
-                boolean unpublished=missing;
+                GithubRelease.Release release;
+                try{release=api.inspect(local.name,local.sha,Build.SUPPORTED_ABIS);}
+                catch(GithubRelease.NoRelease none){release=null;}
+                var snapshot=release;
                 if(key!=attempt)return;
                 prefs.edit().putInt("failures",0).putLong("next",now+UpdateSchedule.DAY).apply();
                 main.post(()->{
                     if(key!=attempt)return;
-                    if(unpublished){
+                    if(snapshot==null){
                         finish("unpublished");
                         if(manual&&visible())host.hint(host.getString(R.string.update_unpublished));
-                    }else checked(info);
+                    }else if(snapshot.host().code()>local.code)checked(snapshot.host());
+                    else if(manual&&BuildConfig.CLI_RUNTIME)checkComponent(snapshot,local);
+                    else checked(null);
                 });
             }catch(Exception error){
                 if(key!=attempt)return;
@@ -168,6 +185,30 @@ final class AppUpdates {
             }
         });
     }
+    // Only a manual foreground check for the already-current host can offer this optional APK.
+    private void checkComponent(GithubRelease.Release snapshot,Identity local){
+        if(!ready())return;
+        int key=attempt;
+        job=worker.submit(()->{
+            try{
+                var asset=snapshot.runtime(local.code,BuildConfig.VERSION_NAME,Build.SUPPORTED_ABIS);
+                boolean offer=asset!=null&&runtimeCode(local,asset,true)>=0;
+                main.post(()->{
+                    if(key!=attempt)return;
+                    if(!offer){checked(null);return;}
+                    if(!ready())return;
+                    component=asset;
+                    stage="offer";result="available";
+                    dialog=prompt().setTitle(R.string.runtime_download_title)
+                        .setMessage(host.getString(R.string.runtime_download_size,Formatter.formatFileSize(host,asset.size)))
+                        .setPositiveButton(R.string.update_download,(d,i)->download()).show();
+                });
+            }catch(Exception error){
+                main.post(()->{if(key==attempt)fail(R.string.update_check_failed);});
+            }
+        });
+    }
+
     private void checked(GithubRelease.Info info){
         if(!visible()){finish("cancelled");return;}
         if(info==null){
@@ -195,20 +236,26 @@ final class AppUpdates {
         int key=attempt;
         var api=client;
         var info=pending;
+        var asset=component;
         job=worker.submit(()->{
             File file=null;
             try{
-                file=api.download(info,cache(),(done,total)->main.post(()->{
+                GithubRelease.Progress progress=(done,total)->main.post(()->{
                     if(key!=attempt)return;
                     bar.setProgress((int)(100*done/total));
                     if(done==total)dialog.setMessage(host.getString(R.string.update_verifying));
-                }));
+                });
+                if(asset!=null)runtimeCode(identity.get(),asset,false);
+                file=asset==null?api.download(info,cache(),progress):asset.download(cache(),progress);
                 var local=identity.get();
-                UpdateApk.verify(file,info,local.name,local.code,local.sha,Build.SUPPORTED_ABIS,Build.VERSION.SDK_INT);
+                var checkedRuntime=asset==null?null:RuntimeUpdate.verify(file,asset,local.name,local.code,
+                    BuildConfig.VERSION_NAME,local.sha,runtimeCode(local,asset,false),RuntimeWire.VERSION,
+                    Build.SUPPORTED_ABIS,Build.VERSION.SDK_INT);
+                if(asset==null)UpdateApk.verify(file,info,local.name,local.code,local.sha,Build.SUPPORTED_ABIS,Build.VERSION.SDK_INT);
                 File checked=file;
                 main.post(()->{
                     if(key!=attempt){checked.delete();return;}
-                    verified=checked;
+                    verified=checked;accepted=checkedRuntime;
                     if(ready())confirm();
                 });
             }catch(Exception error){
@@ -220,8 +267,10 @@ final class AppUpdates {
     private void confirm(){
         stage="verified";
         boolean allowed=ApkInstaller.available(host);
-        dialog=prompt().setTitle(host.getString(R.string.update_version,pending.version()))
-            .setMessage(allowed?R.string.update_install:R.string.update_permission)
+        String title=accepted==null?host.getString(R.string.update_version,pending.version()):
+            host.getString(R.string.runtime_download_title)+" "+accepted.version();
+        dialog=prompt().setTitle(title)
+            .setMessage(!allowed?R.string.update_permission:accepted==null?R.string.update_install:R.string.runtime_install_confirm)
             .setPositiveButton(allowed?R.string.apk_install:R.string.update_settings,(d,i)->{
                 if(!ready())return;
                 if(allowed){stageInstall();return;}
@@ -237,13 +286,20 @@ final class AppUpdates {
         dialog=prompt().setMessage(R.string.update_staging).show();
         int key=attempt;
         var info=pending;
+        var asset=component;
+        var runtime=accepted;
         File file=verified;
         job=worker.submit(()->{
             try{
                 var local=identity.get();
-                if(!local.name.equals(info.packageName())||!local.sha.equals(info.signerSha256())
-                        ||local.code>=info.code()||!ApkInstaller.available(host))throw new IOException();
-                int id=ApkInstaller.stage(host,file,local.name,()->key!=attempt,info.sha256());
+                if(!ApkInstaller.available(host))throw new IOException();
+                if(asset==null){
+                    if(!local.name.equals(info.packageName())||!local.sha.equals(info.signerSha256())
+                        ||local.code>=info.code())throw new IOException();
+                }else if(runtime==null||!runtime.packageName().equals(local.name+".runtime")||
+                    !runtime.sha().equals(asset.sha)||runtimeCode(local,asset,false)>=runtime.code())throw new IOException();
+                int id=ApkInstaller.stage(host,file,asset==null?local.name:runtime.packageName(),()->key!=attempt,
+                    asset==null?info.sha256():runtime.sha());
                 main.post(()->{
                     if(key!=attempt||!ready()){ApkInstaller.abandon(host,id);return;}
                     try{

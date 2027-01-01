@@ -188,8 +188,9 @@ final class RuntimeEndpoint extends Binder implements IBinder.DeathRecipient {
         var supervisor=new File(dir,"libvfrun.so");
         var engine=new File(dir,"libcodex.so");
         var helper=new File(dir,"libcodexmodehost0.so");
-        for(var f:List.of(engine,supervisor,helper)){
-            require(f.isFile()&&f.canExecute()&&!f.canWrite()&&f.getCanonicalFile().getParentFile().equals(dir.getCanonicalFile()));
+        for(var f:List.of(engine,supervisor,helper,new File(dir,"libssl.so.4"),new File(dir,"libcrypto.so.4"))){
+            require(f.isFile()&&f.canRead()&&!f.canWrite()&&f.getCanonicalFile().equals(new File(dir.getCanonicalFile(),f.getName())));
+            if(f==engine||f==supervisor||f==helper)require(f.canExecute());
         }
         var skill=workspace.home.resolve("skills/vf-project");
         Files.createDirectories(skill);
