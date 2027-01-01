@@ -17,6 +17,8 @@ def localPersonal = local4b && phone && localCodex
 // Independent runtime candidate. Keep the baseline build reproducible until device and account acceptance.
 def cliProduct = project.hasProperty('cliProduct')
 def cliProof = project.hasProperty('cliProof')
+def cliStudioProbe = project.hasProperty('cliStudioProbe')
+if (cliStudioProbe && !cliProof) throw new GradleException('Studio tools probe requires the separate QA application')
 if (cliProduct && (!localPersonal || play || hasProperty('localLab') || localOffline) || cliProof && !cliProduct)
     throw new GradleException('Use the personal ARM64 runtime profile')
 def localEmulator = project.hasProperty('localEmulator')
@@ -180,10 +182,11 @@ android {
         }
         if (cliProof) {
             applicationIdSuffix '.cliproof'
-            manifestPlaceholders.studioLabel = 'VicoFun CLI QA'
+            manifestPlaceholders.studioLabel = cliStudioProbe ? 'VicoFun CLI QA · Astra 兼容验证' : 'VicoFun CLI QA'
         }
         manifestPlaceholders.codexEnabled = (withCodex && !cliProduct).toString()
         buildConfigField 'boolean', 'CLI_RUNTIME', cliProduct.toString()
+        buildConfigField 'boolean', 'CLI_STUDIO_PROBE', cliStudioProbe.toString()
         buildConfigField 'boolean', 'CODEX_ISOLATED', (withCodex && !cliProduct).toString()
         buildConfigField 'boolean', 'CHATGPT_PLAN', localCodex.toString()
         buildConfigField 'boolean', 'PLAY', play.toString()

@@ -179,12 +179,7 @@ final class CodexDriver implements AgentDriver, ServiceConnection {
             phase=Phase.INIT;
             var menu=List.copyOf(host.actions().definitions());
             var admitted=new CodexImages(images);
-            var rpc=new CodexStdio(input(2),output(1),this::close,new CodexStdio.Proof(){
-                public void consume(String id,String name,JSONObject args)throws IOException{
-                    CodexDriver.this.consume(id,name,args);
-                }
-                public void result(String id,List<String> urls){admitted.result(id,urls);}
-            });
+            var rpc=new CodexStdio(input(2),output(1),this::close,proof(admitted));
             inputs=admitted;
             channel=rpc;
             String provider=model.provider();
@@ -220,15 +215,17 @@ final class CodexDriver implements AgentDriver, ServiceConnection {
         session=link;
         try(link){
             check(!closed);
-            var child=link.open();
+            var studio=CodexWire.editorTools(model)?new StudioExchange(host,List.copyOf(host.actions().definitions()),inputs,model.provider()):null;
+            var child=link.open(studio);
             worker=child.uid();
             phase=Phase.INIT;
-            var rpc=new CodexStdio(child.stdout(),child.stdin(),this::close,link);
+            var rpc=new CodexStdio(child.stdout(),child.stdin(),this::close,studio==null?link:proof(inputs));
             channel=rpc;
             String answer=rpc.run(host,model,guide,task,images);
             phase=Phase.FINISH;
             check(!closed);
-            link.finished();
+            if(studio==null)link.finished();
+            else synchronized(permitted){check(permitted.isEmpty());}
             return answer;
         }catch(Exception stopped){
             if(failure!=null)throw failure;
@@ -238,6 +235,14 @@ final class CodexDriver implements AgentDriver, ServiceConnection {
         }
     }
 
+    private CodexStdio.Proof proof(CodexImages admitted){
+        return new CodexStdio.Proof(){
+            public void consume(String id,String name,JSONObject args)throws IOException{
+                CodexDriver.this.consume(id,name,args);
+            }
+            public void result(String id,List<String> urls){admitted.result(id,urls);}
+        };
+    }
     private static void check(boolean ok)throws IOException{
         if(!ok)throw new IOException("Invalid Codex session");
     }
@@ -309,12 +314,36 @@ final class CodexDriver implements AgentDriver, ServiceConnection {
     }
     private void exchange(Host host,List<Definition> menu,CodexImages admitted,String provider,
                           BufferedInputStream from,BufferedWriter to)throws Exception{
-        var names=new HashSet<String>();
-        for(var def:menu)check(names.add(def.name()));
-        boolean established=false;
+        var studio=new StudioExchange(host,menu,admitted,provider);
         while(!closed){
             phase=Phase.PIPE;
-            var body=request(from);
+            for(String frame:studio.frames(request(from))){
+                check(!closed);
+                to.write(frame);to.write('\n');
+            }
+            to.write('\n');to.flush();
+        }
+    }
+
+    // Identical authorization checks for the two app-server transports.
+    private final class StudioExchange implements CliEndpoint.Handler {
+        private final Host host;
+        private final List<Definition> menu;
+        private final CodexImages admitted;
+        private final String provider;
+        private final Set<String> names=new HashSet<>();
+        private boolean established;
+        StudioExchange(Host host,List<Definition> menu,CodexImages admitted,String provider)throws IOException{
+            this.host=host;this.menu=menu;this.admitted=admitted;this.provider=provider;
+            for(var def:menu)check(names.add(def.name()));
+        }
+        public synchronized String post(byte[] raw)throws Exception{
+            var body=UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(raw)).toString();
+            var out=new StringBuilder();
+            for(var frame:frames(body))out.append("data: ").append(frame).append("\n\n");
+            return out.toString();
+        }
+        private List<String> frames(String body)throws Exception{
             phase=Phase.PAYLOAD;
             var payload=ApiReply.strict(body);
             body=CodexWire.standard(provider,payload,body,established);
@@ -347,11 +376,8 @@ final class CodexDriver implements AgentDriver, ServiceConnection {
             allow(last.getJSONObject("response"),allowed);
             phase=Phase.SEND;
             established=true;
-            for(String frame:frames){
-                check(!closed&&!frame.isBlank()&&!frame.contains("\n")&&!frame.contains("\r"));
-                to.write(frame);to.write('\n');
-            }
-            to.write('\n');to.flush();
+            for(String frame:frames)check(!closed&&!frame.isBlank()&&!frame.contains("\n")&&!frame.contains("\r"));
+            return frames;
         }
     }
 

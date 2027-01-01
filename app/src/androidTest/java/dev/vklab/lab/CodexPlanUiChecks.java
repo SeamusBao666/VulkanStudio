@@ -65,8 +65,23 @@ final class CodexPlanUiChecks {
             &&!AiRequestService.available()&&ApiVendor.selected==null
             &&Arrays.stream(ApiVendor.values()).noneMatch(v->v.ready()||ApiKeyStorage.saved(a,v)),
             "requires empty signed-out lab30 x86_64 emulator");
+        runSynthetic(test,a,auth,picker,background,null,null);
+    }
+    static void cli(StudioAiChecks test,StudioActivity a,android.os.Bundle report,String mode)throws Exception{
+        check(BuildConfig.CLI_RUNTIME&&!BuildConfig.CODEX_ISOLATED&&"dev.vklab.lab.cliproof".equals(a.getPackageName())
+            &&"arm64-v8a".equals(Build.SUPPORTED_ABIS[0])&&RuntimePeer.available(a)&&emptyStore(a),
+            "empty dedicated runtime test package only");
+        var auth=new ChatGptAuth(a);
+        check(!auth.signedIn()&&!auth.kept()&&!auth.temporary()&&!ChatGptAuth.authorizing()
+            &&!AiRequestService.available()&&ApiVendor.selected==null
+            &&Arrays.stream(ApiVendor.values()).noneMatch(v->v.ready()||ApiKeyStorage.saved(a,v)),
+            "signed out test only");
+        runSynthetic(test,a,auth,false,false,report,mode);
+    }
+    private static void runSynthetic(StudioAiChecks test,StudioActivity a,ChatGptAuth auth,boolean picker,
+                                     boolean background,android.os.Bundle report,String mode)throws Exception{
         var fixture=new CodexPlanUiChecks(test,a);
-        fixture.intercept();
+        fixture.intercept(mode!=null&&mode.startsWith("siwc-")?"gpt-5.5":MODEL);
         var memory=authField("memoryRecord");
         var lock=authField("STORE").get(null);
         var write=ChatGptAuth.class.getDeclaredMethod("write",JSONObject.class);
@@ -86,7 +101,8 @@ final class CodexPlanUiChecks {
                 check(auth.temporary()&&auth.planGranted()&&emptyStore(a),"synthetic plan not memory-only");
             }
             history.enabled(false);
-            if(picker||background){
+            if(report!=null)fixture.cliExercise(report,mode);
+            else if(picker||background){
                 var old=fixture.panel.engine();
                 try{
                     fixture.select();
@@ -108,8 +124,133 @@ final class CodexPlanUiChecks {
             check(emptyStore(a)&&!auth.signedIn()&&!auth.temporary(),"fixture left a session");
         }
     }
-    private void intercept()throws Exception{
-        var model=obj("slug",MODEL,"display_name",MODEL,"visibility","list","supports_tools",true,
+    private void cliExercise(android.os.Bundle result,String mode)throws Exception{
+        var approval=a.approvalMode();
+        main(()->{
+            check(!a.operator.active()&&!a.getFileStreamPath(source.key()).exists(),"fresh project");
+            a.loadDraft(source.copy());a.ai();return null;
+        });
+        test.waitForIdleSync();
+        ui.click("builtinTab");option("OpenAI");option(a.getString(R.string.ui_chatgpt_sign_in));
+        ui.click("modePicker");option("Agent · Codex");
+        boolean review=mode.equals("siwc-review");
+        boolean mcp=review||mode.equals("siwc-native");
+        String selected=mcp?"gpt-5.5":MODEL;
+        boolean wrong=mode.equals("astra-wrong");
+        boolean exec=Set.of("astra-original","astra-native","astra-exec").contains(mode);
+        boolean reject=exec||wrong||mode.equals("astra-foreign")||mode.equals("astra-duplicate");
+        var action=call(false);
+        if(mcp){
+            action.put("namespace","mcp__vf");
+            if(!review)action.put("name","find").put("arguments",obj("text","31415").toString());
+        }
+        if(wrong)action=obj("type","custom_tool_call","id","ct_wrong","call_id",CALL,"name","read",
+            "input","{}","status","completed");
+        if(exec)action=obj("type","custom_tool_call","id","ct_safe","call_id",CALL,"name","exec",
+            "namespace","functions","input","text(String(31000+415));","status","completed");
+        if(mode.equals("astra-explicit"))action.put("namespace","functions");
+        if(mode.equals("astra-foreign"))action.put("namespace","unrelated");
+        var output=new JSONArray().put(action);
+        if(mode.equals("astra-duplicate"))output.put(new JSONObject(action.toString()).put("id","fc_other"));
+        var first=response("resp_tool",output).put("usage",obj("input_tokens",14358,"output_tokens",83,"total_tokens",14441));
+        var last=response("resp_reply",new JSONArray().put(obj("type","message","id","msg_end","role","assistant",
+            "phase","final_answer","status","completed","content",new JSONArray().put(obj("type","output_text","text",DONE)))));
+        first.put("model",selected);last.put("model",selected);
+        var replies=new ArrayList<Reply>();
+        if(mcp){
+            var search=obj("type","tool_search_call","execution","client","id","ts_1","call_id","call_search",
+                "status","completed","arguments",obj("query",review?"vf read VicoFun project source file":"vf find text in project"));
+            replies.add(new Reply(null,stream(response("resp_search",new JSONArray().put(search)).put("model",selected)),false));
+        }
+        replies.add(new Reply(null,stream(first),false));replies.add(new Reply(null,stream(last),false));
+        var task=send("测试",replies.toArray(Reply[]::new));
+        var grant=field(a.operator,"current");
+        for(int n=0;n<200&&main(()->a.operator.active());n++){
+            if(grant!=null&&main(()->field(grant,"confirmation")!=null)){
+                result.putBoolean("needsUser",true);
+                main(()->{a.operator.interrupt("未代答审批");return null;});
+                break;
+            }
+            Thread.sleep(100);
+        }
+        test.awaitUi(()->!a.operator.active(),"CLI plan completion");
+        var driver=(CodexDriver)field(task,"driver");
+        result.putInt("worker",driver.workerUid());
+        result.putInt("posts",posts.size());result.putInt("tools",task.totals().tools());
+        result.putLong("input",task.totals().input());result.putLong("output",task.totals().output());
+        var feed=feed();
+        var match=java.util.regex.Pattern.compile("CX-[A-Z0-9_-]+").matcher(feed);
+        if(match.find())result.putString("code",match.group());
+        if(!posts.isEmpty()){
+            var payload=new JSONObject(posts.get(0).sent.toString("UTF-8"));
+            check(selected.equals(payload.getString("model"))&&!payload.getBoolean("store"),"pinned model");
+            result.putString("model",selected);
+            var menu=new ArrayList<String>();
+            collect(payload.getJSONArray("tools"),"",menu);
+            boolean nativeMode=mode.equals("astra-native")||mode.equals("astra-original");
+            result.putString("menu",menu.toString());
+            if(mcp){
+                check(menu.contains("::/tool_search")&&!menu.contains("functions::exec/custom"),"no native discovery");
+                if(posts.size()>=2){
+                    var follow=new JSONObject(posts.get(1).sent.toString("UTF-8"));
+                    var discovered=new ArrayList<String>();
+                    collect(follow.getJSONArray("tools"),"",discovered);
+                    result.putString("afterSearch",discovered.toString());
+                    var history=follow.getJSONArray("input");
+                    for(int k=0;k<history.length();k++){
+                        var item=history.getJSONObject(k);
+                        if(!"tool_search_output".equals(item.opt("type")))continue;
+                        var found=new ArrayList<String>();
+                        collect(item.getJSONArray("tools"),"",found);
+                        result.putString("found",found.toString());
+                        check(found.contains(review?"mcp__vf::read/function":"mcp__vf::find/function"),"missing deferred tool");
+                    }
+                }
+            }
+            else check(menu.contains("functions::exec/custom")==nativeMode&&
+                menu.contains("functions::read/function")!=nativeMode,"unexpected app-server tool surface");
+        }
+        check(approval==a.approvalMode()&&main(()->a.current().sameContents(source))&&unexpected.get()==0&&
+            driver.workerUid()>0&&driver.workerUid()!=android.os.Process.myUid(),"unexpected state");
+        if(review){
+            check(result.getBoolean("needsUser")&&posts.size()==2&&task.totals().tools()==0,"review boundary");
+            return;
+        }
+        if(reject){
+            check(posts.size()==1&&task.totals().tools()==0&&feed.contains(mode.equals("astra-native")?"CX-SSE-116":"CX-SSE-112"),"must reject");
+            result.putBoolean("blocked",true);return;
+        }
+        check(posts.size()==(mcp?3:2)&&feed.contains(DONE),"tool not accepted");
+        var next=new JSONObject(posts.get(posts.size()-1).sent.toString("UTF-8")).getJSONArray("input");
+        int receipts=0;
+        for(int i=0;i<next.length();i++){
+            var item=next.getJSONObject(i);
+            if("function_call_output".equals(item.opt("type"))&&CALL.equals(item.opt("call_id"))){
+                var parts=item.optJSONArray("output");
+                if(mcp){
+                    check(item.optString("output","").contains("31415"),"missing source in MCP result");
+                    receipts++;continue;
+                }
+                var value=new JSONObject(parts==null?item.getString("output"):parts.getJSONObject(0).getString("text"));
+                check(SOURCE.equals(value.getString("text")),"not actual source");
+                receipts++;
+            }
+        }
+        check(receipts==1&&task.totals().tools()==1,"receipt count");
+        result.putInt("verifiedReceipts",receipts);
+    }
+    private static void collect(JSONArray list,String ns,List<String> out)throws Exception{
+        for(int i=0;i<list.length();i++){
+            var tool=list.getJSONObject(i);
+            var name=tool.optString("name","");
+            if(name.equals("exec")&&tool.optJSONObject("format")!=null)out.add("format="+tool.optJSONObject("format").optString("type","?"));
+            if("namespace".equals(tool.getString("type")))collect(tool.getJSONArray("tools"),name,out);
+            else if(out.size()<60&&name.matches("[a-zA-Z0-9_._-]{0,96}")&&ns.matches("[a-zA-Z0-9_._-]{0,96}"))
+                out.add(ns+"::"+name+"/"+tool.getString("type"));
+        }
+    }
+    private void intercept(String selected)throws Exception{
+        var model=obj("slug",selected,"display_name",selected,"visibility","list","supports_tools",true,
             "input_modalities",new JSONArray().put("text").put("image"),"default_reasoning_level","high");
         String catalog=obj("models",new JSONArray().put(model)).toString();
         String textCatalog=obj("models",new JSONArray().put(obj("slug","gpt-5.4-mini","visibility","list",
@@ -240,7 +381,7 @@ final class CodexPlanUiChecks {
             var input=(EditText)field(panel,"input");
             if(prompt!=null)input.setText(prompt);
             var send=(View)field(panel,"send");
-            check(ApiVendor.selected==null&&panel.manualApproval()
+            check(ApiVendor.selected==null&&(panel.manualApproval()||BuildConfig.CLI_RUNTIME&&"dev.vklab.lab.cliproof".equals(a.getPackageName()))
                 &&expected.equals(field(panel,"selection"))&&!a.operator.active()
                 &&send.isShown()&&send.isEnabled()&&"SEND".equals(send.getTag().toString()),"send state");
             check(send.performClick()&&a.operator.active(),"plan send ignored");

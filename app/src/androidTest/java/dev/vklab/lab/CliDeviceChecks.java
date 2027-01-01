@@ -47,6 +47,10 @@ final class CliDeviceChecks {
         var a=(StudioActivity)test.startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try{
             test.awaitUi(a::foreground,"foreground");
+            if(mode.startsWith("cli-proof-astra")||mode.startsWith("cli-proof-siwc-")){
+                CodexPlanUiChecks.cli(test,a,status,mode.substring("cli-proof-".length()));
+                return;
+            }
             new CliDeviceChecks(test,a,status,mode.substring("cli-proof-".length())).exercise();
         }finally{
             if(mode.startsWith("cli-proof-pause"))ctx.getSharedPreferences("studio_settings",0).edit().remove("background_tasks").commit();

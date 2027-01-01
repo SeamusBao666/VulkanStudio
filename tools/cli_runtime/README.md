@@ -64,6 +64,19 @@ python -B @probe remove absent clean
 
 除显式启动的云验证外，模型事件来自合成夹具。实际启动的引擎、签名校验、工具、文件、界面、编译器、会话与 Android 生命周期均使用设备实现。工具请求需要人工许可时停止并记录，不替用户批准。child 和 returned 分别表示已收到子任务请求、结果已交还父线程。图片上传只核对字节。write 运行前核对固定示例，并从控制台返回代码页再撤销和重做。
 
+## ChatGPT 订阅的离线回归
+
+运行 `python -B tools/codex_android/test_transport.py --cli-plan-only` 验证合成事件、账户变化、调用身份、延迟发现和回执。设备回归沿用上面的独立 QA 包、空测试账号和已签名组件，使用发送按钮。以下场景均拦截模型目录与回复，不验证实际订阅权益。
+
+| 构建 | device.py 场景 | 预期 |
+|---|---|---|
+| 原生 QA | `astra-native` | 已声明的 `functions.exec` 需要当前组件尚不能启动的 Code Mode。停止并显示 `CX-SSE-116`，不改模型或自动重发 |
+| 原生 QA | `siwc-native`、`siwc-review` | 验证原厂搜索返回的当前 VicoFun MCP 声明、只读查询回执，以及需要人工确认时停止 |
+| 仅限兼容验证 | `astra`、`astra-explicit` | 有无默认命名空间都应产生一次已授权的工程读取和一份回执 |
+| 仅限兼容验证 | `astra-wrong`、`astra-duplicate`、`astra-foreign`、`astra-exec` | 错类型、重复调用、跨组和未声明工具均须拒绝，执行数为零 |
+
+在 `-PcliProof` 构建上显式增加 `-PcliStudioProbe` 才能生成临时兼容验证包。此开关仅针对 0.180.0 内置目录明确标记为 `code_mode_only` 的订阅模型，在创建会话前选择原厂 `isolatedDynamicTools`。会话临时、原生工作区为空，工程操作沿用编辑器授权。该模式不提供原生 Shell、Skill、子 Agent、MCP 和持久恢复。其他模型及普通构建保留原生路径。升级引擎时重新核对目录与辅助程序的启动能力。
+
 ## 厂商与数据范围
 
 OpenAI API、ChatGPT 订阅和 DeepSeek 使用宿主内已有账户设置及厂商连接。只有经签名核验的宿主可选择 DeepSeek V4 Pro 的文本目录，参数取自[厂商配置说明](https://api-docs.deepseek.com/quick_start/agent_integrations/codex/)。专用配置和 MCP 每次启动重新建立，不写电脑配置，不启用 Web、Computer Use、Alpha Search。普通 ADK 提供方不受此开关影响。Flash 的 Code Mode 依赖和 GLM Coding Plan 权益未纳入此版本。

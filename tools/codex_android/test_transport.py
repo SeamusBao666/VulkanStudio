@@ -53,7 +53,10 @@ def probe(exe, runtime, vendor, model, effort="high", images=False, compact=Fals
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--codex", type=Path, help="Also verify the pinned Windows 0.180.0 CLI")
+    parser.add_argument("--cli-plan-only", action="store_true", help="Only the CLI subscription fixture, with no sockets")
     args = parser.parse_args()
+    if args.cli_plan_only and args.codex:
+        parser.error("--cli-plan-only cannot start an external CLI")
     JVMTests.setUpClass()
     try:
         with tempfile.TemporaryDirectory() as tmp:
@@ -64,7 +67,11 @@ def main():
                        "ApiProvider", "CodexResponses", "CodexWire", "ChatGptProvider", "ChatGptResponses"]
             subprocess.run([JVMTests.java / "javac", "-encoding", "UTF-8", "-cp", runtime, "-d", tmp,
                             *(src / (name + ".java") for name in sources),
-                            HERE / "CodexTransportChecks.java"], check=True)
+                            HERE / "CodexTransportChecks.java", HERE / "CodexCliPlanChecks.java"], check=True)
+            subprocess.run([JVMTests.java / "java", "-Dprobe.cli=true", "-Dfile.encoding=UTF-8", "-cp", runtime,
+                            "dev.vklab.lab.CodexCliPlanChecks"], timeout=30, check=True)
+            if args.cli_plan_only:
+                return
             store = Path(tmp) / "loopback.p12"
             subprocess.run([JVMTests.java / "keytool", "-genkeypair", "-alias", "loopback",
                             "-keyalg", "EC", "-groupname", "secp256r1", "-dname", "CN=127.0.0.1",

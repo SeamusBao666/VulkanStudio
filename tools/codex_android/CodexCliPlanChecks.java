@@ -1,0 +1,338 @@
+package dev.vklab.lab;
+
+import java.io.ByteArrayInputStream;
+import java.util.ArrayList;
+import java.util.List;
+import org.json.*;
+import static dev.vklab.lab.CodexTransportChecks.*;
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+// Only on the stand-alone JVM classpath. The legacy probe always defaults to the JNI transport.
+final class BuildConfig {
+    static final String VERSION_NAME="0.0.0-fixture";
+    static final boolean CLI_RUNTIME=Boolean.getBoolean("probe.cli");
+    static final boolean CLI_STUDIO_PROBE=CLI_RUNTIME;
+}
+
+/** No Android device, network, CLI executable, account, shell or tool implementations. */
+public final class CodexCliPlanChecks {
+    private static final AgentDriver.Model MODEL=new AgentDriver.Model("CHATGPT",ASTRA,"",100000,10000,true);
+    private static JSONObject function(String name){
+        return obj("type","function","name",name,"parameters",obj("type","object"));
+    }
+    private static JSONObject group(String ns,JSONObject... definitions){
+        return obj("type","namespace","name",ns,"tools",list((Object[])definitions));
+    }
+    private static JSONObject requestWith(JSONObject... groups){
+        var request=lite("turn").put("model",ASTRA);
+        request.getJSONArray("input").getJSONObject(0).put("tools",list((Object[])groups));
+        return request;
+    }
+    private static JSONObject request(){
+        return requestWith(group("functions",function("read")),group("mcp__vf",function("find")));
+    }
+    private static JSONObject output(String type){
+        return obj("type",type,"call_id","c1","output","fixture result");
+    }
+    private static JSONObject next(JSONObject... history){
+        var request=request();
+        for(var item:history)request.getJSONArray("input").put(item);
+        return request;
+    }
+    private static CodexResponses wire(JSONObject request)throws Exception{
+        var wire=new CodexResponses(true);
+        wire.prepare(MODEL,request.toString(),0);
+        return wire;
+    }
+    private static void send(CodexResponses wire,String data,List<String> sink)throws Exception{
+        wire.forward(new ByteArrayInputStream(data.getBytes(UTF_8)),null,new Stats(),()->{},sink::add);
+    }
+    private static JSONObject success(CodexResponses wire,String data)throws Exception{
+        return success(wire,data,"c1");
+    }
+    private static JSONObject success(CodexResponses wire,String data,String callId)throws Exception{
+        var sink=new ArrayList<String>();
+        send(wire,data,sink);
+        check(sink.stream().filter(e->e.contains("response.output_item.done")).count()==1);
+        check(sink.stream().filter(e->e.contains("response.completed")).count()==1);
+        var result=new JSONObject(sink.get(sink.size()-1)).getJSONObject("response").getJSONArray("output");
+        check(result.length()==1&&result.getJSONObject(0).getString("call_id").equals(callId));
+        return result.getJSONObject(0);
+    }
+    private static void deny(CodexResponses wire,String data,String code)throws Exception{
+        deny(wire,data,code,null);
+    }
+    private static void deny(CodexResponses wire,String data,String code,String mime)throws Exception{
+        var sink=new ArrayList<String>();
+        blocked(code,()->wire.forward(new ByteArrayInputStream(data.getBytes(UTF_8)),mime,new Stats(),()->{},sink::add));
+        check(sink.stream().noneMatch(e->e.contains("output_item.done")||e.contains("response.completed")));
+    }
+    private static void aliases()throws Exception{
+        // response.output_item.done and response.completed can spell the default differently.
+        Object[] aliases={null,JSONObject.NULL,"","functions"};
+        for(Object first:aliases)for(Object last:aliases){
+            var wire=wire(request());
+            var returned=success(wire,finish(call().put("namespace",first),completed(call().put("namespace",last))));
+            check(returned.getString("name").equals("read")&&returned.getString("arguments").equals(call().get("arguments")));
+            var sent=wire.prepare(MODEL,next(returned,output("function_call_output")).toString(),0);
+            var input=new JSONObject(sent.body()).getJSONArray("input");
+            check(input.length()==3&&input.getJSONObject(1).getString("call_id").equals(input.getJSONObject(2).getString("call_id")));
+        }
+        var nativeCommand=call().put("name","exec_command").put("arguments",obj("cmd","echo fixture").toString());
+        success(wire(requestWith(group("functions",function("exec_command")))),frames(nativeCommand));
+        var flat=CodexTransportChecks.request(MINI).put("model",ASTRA);
+        success(wire(flat),frames(call().put("namespace","functions")));
+        var scoped=call().put("name","find").put("namespace","mcp__vf");
+        var exact=success(wire(request()),frames(scoped));
+        check("mcp__vf".equals(exact.opt("namespace")));
+        for(Object ns:List.of("functions","mcp__other","vf","",1))
+            deny(wire(request()),frames(call().put("name","find").put("namespace",ns)),"SSE-112");
+        deny(wire(request()),frames(call().put("name","find")),"SSE-112");
+        deny(wire(request()),frames(call().put("name","undeclared")),"SSE-112");
+    }
+    private static void duplicateAndKind()throws Exception{
+        var second=call().put("id","fc_2");
+        deny(wire(request()),frames(call(),second),"SSE-112");
+        var wire=wire(request());
+        success(wire,frames(call()));
+        wire.prepare(MODEL,next(call(),output("function_call_output")).toString(),0);
+        deny(wire,frames(second),"SSE-112");
+        String done=sse(obj("type","response.output_item.done","output_index",0,"item",call()));
+        String duplicate=frames(call()).replace("event: response.completed",done+"event: response.completed");
+        deny(wire(request()),duplicate,"SSE-109");
+        deny(wire(request()),finish(call(),completed(call().put("namespace","mcp__vf"))),"SSE-110");
+
+        var custom=obj("type","custom","name","apply_patch","format",obj("type","text"));
+        var patch=obj("type","custom_tool_call","name","apply_patch","input","fixture","call_id","c1","id","ct1");
+        success(wire(requestWith(custom)),frames(patch));
+        deny(wire(requestWith(custom)),frames(call().put("name","apply_patch")),"SSE-112");
+        deny(wire(requestWith(function("apply_patch"))),frames(patch),"SSE-112");
+        var fn=function("read");
+        for(var invalid:List.of(requestWith(fn,fn),requestWith(fn,group("functions",fn)),
+                requestWith(group("mcp__vf",fn,fn)),requestWith(custom,function("apply_patch"))))
+            blocked("REQ-104",()->wire(invalid));
+    }
+    private static void receipts()throws Exception{
+        var wire=wire(request());
+        success(wire,frames(call()));
+        var receipt=output("function_call_output");
+        // A real scoped call with the same name must not confirm a default call or vice versa.
+        var zoned=wire(requestWith(group("mcp__vf",function("read"))));
+        success(zoned,frames(call().put("namespace","mcp__vf")));
+        var forgedHistory=requestWith(group("mcp__vf",function("read")));
+        forgedHistory.getJSONArray("input").put(call()).put(receipt);
+        reject(()->zoned.prepare(MODEL,forgedHistory.toString(),0));
+        for(var invalid:List.of(next(call(),receipt,receipt),next(call()),next(receipt),
+                next(call(),output("function_call_output").put("call_id","c2")),
+                next(call(),output("custom_tool_call_output")),next(call(),output("tool_search_output"))))
+            reject(()->wire.prepare(MODEL,invalid.toString(),0));
+        for(var forged:List.of(call().put("namespace","mcp__vf"),call().put("name","find"),
+                call().put("arguments","{}")))
+            reject(()->wire.prepare(MODEL,next(forged,receipt).toString(),0));
+        reject(()->wire.prepare(new AgentDriver.Model("OPENAI",ASTRA,"",100000,10000,true),request().toString(),0));
+    }
+    // Astra Lite declares a free-form exec alongside the JSON wait function. Neither is a Studio MCP tool.
+    private static JSONObject execRequest(JSONObject... history){
+        var spec=obj("type","custom","name","exec","format",obj("type","text"));
+        var request=requestWith(group("functions",spec,function("wait")));
+        for(var item:history)request.getJSONArray("input").put(item);
+        return request;
+    }
+    private static JSONObject execCall(){
+        return obj("type","custom_tool_call","name","exec","input","offline probe text",
+                   "call_id","c1","id","ct1","status","completed","namespace","functions");
+    }
+    private static void execTools()throws Exception{
+        for(Object ns:new Object[]{null,JSONObject.NULL,"","functions"})
+            deny(wire(execRequest()),frames(execCall().put("namespace",ns)),"SSE-116");
+        success(wire(execRequest()),frames(call().put("name","wait").put("arguments","{}")));
+        deny(wire(request()),frames(execCall()),"SSE-112");
+        for(var forbidden:List.of(execCall().put("name","other"),execCall().put("namespace","mcp__vf"),
+                execCall().put("input",obj("text","offline")),call().put("name","exec"),execCall().put("name","wait")))
+            deny(wire(execRequest()),frames(forbidden),"SSE-112");
+        // Even an explicit declaration cannot expand the approved type/name/namespace combinations.
+        for(String[] scoped:List.of(new String[]{"mcp__vf","exec"},new String[]{"functions","unknown_custom"})){
+            var spec=obj("type","custom","name",scoped[1],"format",obj("type","text"));
+            CodexResponses candidate;
+            try{candidate=wire(requestWith(group(scoped[0],spec)));}
+            catch(ModelProvider.Failure rejected){check(rejected.getMessage().contains("CX-REQ-104"));continue;}
+            deny(candidate,frames(execCall().put("namespace",scoped[0]).put("name",scoped[1])),"SSE-112");
+        }
+        // A provider switch must not acquire exec, even under a declared default namespace.
+        for(String provider:List.of("OPENAI","DEEPSEEK")){
+            var request=CodexTransportChecks.request(MINI).put("tools",
+                execRequest().getJSONArray("input").getJSONObject(0).getJSONArray("tools"));
+            var model=new AgentDriver.Model(provider,MINI.slug(),"high",100000,10000,false);
+            var other=new CodexResponses(true);
+            try{other.prepare(model,request.toString(),0);}
+            catch(ModelProvider.Failure rejected){check(rejected.getMessage().contains("CX-REQ-104"));continue;}
+            deny(other,frames(execCall()),"SSE-112","text/event-stream");
+        }
+        var patch=obj("type","custom_tool_call","name","apply_patch","input","fixture","call_id","c1","id","ct1");
+        var custom=obj("type","custom","name","apply_patch","format",obj("type","text"));
+        var wire=wire(requestWith(custom));
+        success(wire,frames(patch));
+        var receipt=output("custom_tool_call_output");
+        for(var history:List.of(list(new JSONObject(patch.toString()).put("input","changed"),receipt),
+                list(patch,output("function_call_output")),list(patch,output("tool_search_output")),
+                list(patch,output("custom_tool_call_output").put("call_id","c2")),
+                list(patch,receipt,receipt),list(patch),list(receipt))){
+            var invalid=requestWith(custom);
+            for(int i=0;i<history.length();i++)invalid.getJSONArray("input").put(history.get(i));
+            reject(()->wire.prepare(MODEL,invalid.toString(),0));
+        }
+    }
+    private static final AgentDriver.Model SEARCH_MODEL=new AgentDriver.Model("CHATGPT","gpt-5.5","",100000,10000,true);
+    private static JSONObject searchRequest(JSONObject... history){
+        var request=CodexTransportChecks.request(MINI).put("model",SEARCH_MODEL.id())
+            .put("tools",list(obj("type","tool_search","execution","client")));
+        for(var item:history)request.getJSONArray("input").put(item);
+        return request;
+    }
+    private static CodexResponses searchWire()throws Exception{
+        var wire=new CodexResponses(true);
+        wire.prepare(SEARCH_MODEL,searchRequest().toString(),0);
+        return wire;
+    }
+    private static JSONObject discover(CodexResponses wire)throws Exception{
+        var query=obj("type","tool_search_call","id","ts_1","status","completed","call_id","s1",
+            "arguments",obj("query","vf read"),"execution","client");
+        var result=success(wire,frames(query),"s1");
+        check("tool_search_call".equals(result.opt("type"))&&"client".equals(result.opt("execution"))&&
+            "vf read".equals(result.getJSONObject("arguments").opt("query")));
+        return result;
+    }
+    private static JSONObject discovered(String name){
+        return obj("type","tool_search_output","call_id","s1","status","completed","execution","client",
+            "tools",list(group("mcp__vf",function(name))));
+    }
+    private static void discovery()throws Exception{
+        check(!CodexWire.editorTools(SEARCH_MODEL));
+        var read=call().put("namespace","mcp__vf");
+        deny(searchWire(),frames(read),"SSE-112");
+        var wire=searchWire();
+        var query=discover(wire);
+        var result=discovered("read");
+        var history=searchRequest(query,result).toString();
+        var sent=new JSONObject(wire.prepare(SEARCH_MODEL,history,0).body());
+        check(sent.getJSONArray("tools").length()==1&&"tool_search".equals(sent.getJSONArray("tools").getJSONObject(0).opt("type")));
+        check(sent.getJSONArray("input").length()==3&&"tool_search_output".equals(sent.getJSONArray("input").getJSONObject(2).opt("type")));
+        var accepted=success(wire,frames(read));
+        check("mcp__vf".equals(accepted.opt("namespace"))&&"read".equals(accepted.opt("name")));
+        var receipt=output("function_call_output");
+        wire.prepare(SEARCH_MODEL,searchRequest(query,result,accepted,receipt).toString(),0);
+        var tampered=searchWire();
+        var bound=discover(tampered);
+        tampered.prepare(SEARCH_MODEL,searchRequest(bound,result).toString(),0);
+        reject(()->tampered.prepare(SEARCH_MODEL,searchRequest(bound,discovered("write")).toString(),0));
+
+        // Old history is displayable. It cannot grant tools to a new session.
+        var replay=new CodexResponses(true);
+        replay.prepare(SEARCH_MODEL,history,0);
+        deny(replay,frames(read),"SSE-112");
+        for(var forged:List.of(call(),call().put("namespace","functions"),call().put("namespace","mcp__other"),
+                call().put("namespace","mcp__vf").put("name","write"))){
+            var scoped=searchWire();
+            scoped.prepare(SEARCH_MODEL,searchRequest(discover(scoped),result).toString(),0);
+            deny(scoped,frames(forged),"SSE-112");
+        }
+        for(var wrong:List.of(discovered("read").put("call_id","s2"),output("function_call_output").put("call_id","s1"),
+                output("custom_tool_call_output").put("call_id","s1"))){
+            var bad=searchWire();
+            var emitted=discover(bad);
+            reject(()->bad.prepare(SEARCH_MODEL,searchRequest(emitted,wrong).toString(),0));
+        }
+        var duplicate=searchWire();
+        var emitted=discover(duplicate);
+        reject(()->duplicate.prepare(SEARCH_MODEL,searchRequest(emitted,result,result).toString(),0));
+    }
+    private static void nativeCompaction()throws Exception{
+        // Upstream Lite can replay the full declaration while asking only for a summary.
+        var summary=lite("compaction").put("model",ASTRA);
+        check(summary.getJSONObject("client_metadata").get("x-codex-turn-metadata") instanceof String);
+        check("additional_tools".equals(summary.getJSONArray("input").getJSONObject(0).opt("type")));
+        reject(()->wire(summary));
+        var wire=wire(lite("turn").put("model",ASTRA));
+        send(wire,frames(answer()),new ArrayList<>());
+        var reduced=new JSONObject(wire.prepare(MODEL,summary.toString(),0).body());
+        check(!reduced.has("client_metadata")&&reduced.getJSONArray("tools").length()==0);
+        check(reduced.getJSONArray("input").length()==1&&!reduced.toString().contains("additional_tools"));
+        deny(wire,frames(call()),"SSE-112");
+    }
+    private static String editorRequest(boolean established,JSONObject... history)throws Exception{
+        var request=lite("turn").put("model",ASTRA);
+        for(var item:history)request.getJSONArray("input").put(item);
+        return CodexWire.standard("CHATGPT",request,request.toString(),established);
+    }
+    private static void subscription()throws Exception{
+        var queue=new Queue();
+        mockSiwc(queue);
+        var auth=new ChatGptAuth();
+        var stats=new Stats();
+        var choice=ModelProvider.Selection.AUTO;
+        var catalog=CATALOG.replace(MINI.slug(),ASTRA);
+        check(!CodexWire.editorTools(new AgentDriver.Model("OPENAI",ASTRA,"",100000,10000,true)));
+        check(!CodexWire.editorTools(new AgentDriver.Model("CHATGPT",MINI.slug(),"",100000,10000,true)));
+        blocked("REQ-MENU",()->convert("CHATGPT",execRequest(),false));
+        try(var provider=new ChatGptProvider(auth,stats)){
+            queue.reply(MODELS,"synthetic-token-1",catalog);
+            var selected=provider.agentSpec(choice,false);
+            check(selected.id().equals(ASTRA)&&CodexWire.editorTools(selected));
+            queue.reply(MODELS,"synthetic-token-2",catalog);
+            var post=queue.reply(ENDPOINT,"synthetic-token-2",finish(call(),completed(call().put("namespace","functions"))));
+            post.mime=null;post.fragmented=true;
+            var sink=new ArrayList<String>();
+            provider.streamCodex(choice,editorRequest(false),sink::add,YES);
+            check(post.closed&&stats.posts==1&&stats.usage==1&&queue.pending.isEmpty());
+            checkPlanTools(post.sent(),"functions");
+            check(ASTRA.equals(post.sent().opt("model"))&&!post.sent().toString().contains(SECRET));
+            check(sink.stream().filter(e->e.contains("response.output_item.done")).count()==1);
+            check(sink.stream().filter(e->e.contains("response.completed")).count()==1);
+            var received=new JSONObject(sink.get(sink.size()-1)).getJSONObject("response").getJSONArray("output").getJSONObject(0);
+            check("read".equals(received.opt("name"))&&!received.has("namespace")&&"c1".equals(received.opt("call_id")));
+            var receipt=output("function_call_output");
+            for(var bad:List.of(editorRequest(true,received,receipt,receipt),
+                    editorRequest(true,received,output("function_call_output").put("call_id","c2")),
+                    editorRequest(true,received,output("custom_tool_call_output"))))
+                reject(()->provider.streamCodex(choice,bad,sink::add,YES));
+            check(auth.tokens==2&&stats.posts==1&&queue.pending.isEmpty());
+            queue.reply(MODELS,"synthetic-token-3",catalog);
+            var followup=queue.reply(ENDPOINT,"synthetic-token-3",frames(answer()));
+            provider.streamCodex(choice,editorRequest(true,received,receipt),sink::add,YES);
+            check(followup.closed&&stats.posts==2&&stats.usage==2&&queue.pending.isEmpty());
+            var input=followup.sent().getJSONArray("input");
+            check(input.length()==3&&"functions".equals(input.getJSONObject(1).opt("namespace"))&&
+                "c1".equals(input.getJSONObject(1).opt("call_id"))&&"c1".equals(input.getJSONObject(2).opt("call_id")));
+            auth.session++;
+            reject(()->provider.streamCodex(choice,editorRequest(true),sink::add,YES));
+            check(stats.posts==2&&queue.pending.isEmpty());
+        }
+        // Isolated editor tools never delegate an exec or an unconfirmed read to the host.
+        for(String data:List.of(frames(execCall()),frames(call().put("name","exec")),
+                frames(call(),call().put("id","fc_2")),frames(call().put("namespace","mcp__vf")))){
+            var blockedStats=new Stats();
+            try(var provider=new ChatGptProvider(new ChatGptAuth(),blockedStats)){
+                queue.reply(MODELS,"synthetic-token-1",catalog);
+                check(CodexWire.editorTools(provider.agentSpec(choice,false)));
+                queue.reply(MODELS,"synthetic-token-2",catalog);
+                var post=queue.reply(ENDPOINT,"synthetic-token-2",data);
+                post.mime=null;
+                var sink=new ArrayList<String>();
+                blocked("SSE-112",()->provider.streamCodex(choice,editorRequest(false),sink::add,YES));
+                check(post.closed&&queue.pending.isEmpty()&&blockedStats.posts==1);
+                check(sink.stream().noneMatch(e->e.contains("output_item.done")||e.contains("response.completed")));
+            }
+        }
+    }
+    public static void main(String[] args)throws Exception{
+        check(BuildConfig.CLI_RUNTIME);
+        subscription();
+        execTools();
+        nativeCompaction();
+        discovery();
+        aliases();
+        duplicateAndKind();
+        receipts();
+        System.out.println("PASS Codex CLI / SIWC Astra Lite: null MIME, editor read, blocked exec, native wait, compaction, deferred MCP, default aliases, scopes, kinds, duplicates, receipts, account");
+    }
+}

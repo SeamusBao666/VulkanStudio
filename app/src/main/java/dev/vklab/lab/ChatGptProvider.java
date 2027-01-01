@@ -10,7 +10,7 @@ final class ChatGptProvider implements AgentProvider {
     private final Observer observer;
     private final long session;
     private volatile AgentDriver.Model pinned;
-    private final CodexResponses codex=new CodexResponses(BuildConfig.CLI_RUNTIME);
+    private CodexResponses codex;
     private volatile boolean closed;
     ChatGptProvider(ChatGptAuth auth,Observer observer){
         this.auth=auth;this.observer=observer;
@@ -84,6 +84,7 @@ final class ChatGptProvider implements AgentProvider {
         if(pinned==null||!pinned.effort().equals(choice.effort())||
                 !choice.slug().isEmpty()&&!pinned.id().equals(choice.slug()))
             throw new Failure("请重新选择 ChatGPT 模型",Reason.OTHER);
+        if(codex==null)codex=new CodexResponses(BuildConfig.CLI_RUNTIME&&!CodexWire.editorTools(pinned));
         var request=codex.prepare(pinned,body,1500);
         try{
             String token=authorize();

@@ -55,17 +55,24 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
         if(closed||Thread.currentThread().isInterrupted())throw new InterruptedIOException();
         if(!menu.equals(host.actions().definitions())||host.update()!=null)throw new CodexStdio.Changed();
     }
-    RuntimePeer open()throws Exception{
+    RuntimePeer open(CliEndpoint.Handler studio)throws Exception{
         if(power.getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_SEVERE)
             throw new ModelProvider.Failure("请等待设备降温后再启动 Codex。",ModelProvider.Reason.INTERRUPTED);
         power.addThermalStatusListener(heat);
         check();
         peer=RuntimeGate.open(editor);
         check();
-        base=workspace.snapshot();
         responses=new CliEndpoint("/v1/responses","text/event-stream",bytes->{
-            try{return post(bytes);}catch(Exception problem){if(!closed)failure.accept(problem);throw problem;}
+            try{return studio==null?post(bytes):studio.post(bytes);}catch(Exception problem){if(!closed)failure.accept(problem);throw problem;}
         });
+        if(studio!=null){
+            // Ephemeral editor-only turns have no MCP listener, project mirror or rollout.
+            if(!ledger.edit().clear().commit())throw new IOException();
+            root=peer.start(UUID.randomUUID().toString(),Map.of(),responses.port(),responses.token,0,"");
+            check();
+            return peer;
+        }
+        base=workspace.snapshot();
         mcp=new CliEndpoint("/mcp","application/json",this::mcp);
         if(remember&&scope.equals(ledger.getString("scope",null))&&
             hash(new JSONObject(new TreeMap<>(base.files())).toString()).equals(ledger.getString("tree",null)))
@@ -135,8 +142,9 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
     public void consume(String key,String name,JSONObject args)throws IOException{
         throw new IOException("Unexpected dynamic tool");
     }
+    public synchronized void retireMcp(String id){allowed.remove(id);}
     private static String tool(String namespace,String name){
-        if(name.startsWith("mcp__vf__"))return name.substring(9);
+        if((namespace.isEmpty()||namespace.equals("functions"))&&name.startsWith("mcp__vf__"))return name.substring(9);
         return "mcp__vf".equals(namespace)||"vf".equals(namespace)?name:null;
     }
     private synchronized String post(byte[] request)throws Exception{
@@ -145,7 +153,14 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
         var data=ApiReply.strict(body);
         if(!model.id().equals(data.opt("model"))||!data.optBoolean("stream")||data.optBoolean("store",true))throw new IOException();
         var input=data.getJSONArray("input");
-        boolean compact=established&&data.has("tools")&&data.getJSONArray("tools").length()==0;
+        boolean compact=CodexWire.compact(data)||data.has("tools")&&data.getJSONArray("tools").length()==0;
+        if(compact&&!established)throw new IOException();
+        // A receipt closes any unused ticket (including a declined subagent action).
+        // Replaying history cannot mint a grant.
+        for(int i=0;i<input.length();i++){
+            var entry=input.getJSONObject(i);
+            if("function_call_output".equals(entry.opt("type")))allowed.remove(entry.getString("call_id"));
+        }
         images.nativeInput(input,compact,prior!=null);
         var frames=new ArrayList<String>();
         host.post(body,frames::add);
@@ -216,7 +231,11 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
         String key=null;
         for(var e:allowed.entrySet()){
             var call=e.getValue();
-            if(name.equals(call.name())&&equal(ApiReply.strict(call.args()),ApiReply.strict(args.toString()))){key=e.getKey();break;}
+            if(name.equals(call.name())&&equal(ApiReply.strict(call.args()),ApiReply.strict(args.toString()))){
+                // MCP request IDs are not Responses call IDs. Never guess between two authorizations.
+                if(key!=null)return McpServer.error(seq,-32602,"Ambiguous action").toString();
+                key=e.getKey();
+            }
         }
         if(key==null)return McpServer.error(seq,-32602,"No matching action").toString();
         allowed.remove(key);

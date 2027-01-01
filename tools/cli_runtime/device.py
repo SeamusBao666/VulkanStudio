@@ -5,13 +5,19 @@ p=argparse.ArgumentParser()
 p.add_argument("--serial",required=True)
 p.add_argument("--runtime",type=Path,required=True)
 p.add_argument("--log",type=Path,required=True)
-p.add_argument("cases",nargs="+",choices=["install","refresh","pair","draft","native","openai","deepseek","cancel","resume","absent","remove","clean","steer","child","image","shell","reap","pauseon","pauseoff","screen","write","sizes"])
+p.add_argument("--original",type=Path,help="9a31693 preview host for the original Astra reproduction only")
+p.add_argument("cases",nargs="+",choices=["install","refresh","pair","draft","native","openai","deepseek","cancel","resume","absent","remove","clean","steer","child","image","shell","reap","pauseon","pauseoff","screen","write","sizes","siwc-native","siwc-review","astra","astra-original","astra-native","astra-exec","astra-foreign","astra-duplicate","astra-explicit","astra-wrong"])
 a=p.parse_args()
 sdk=Path(os.environ["ANDROID_HOME"])
 bt=sdk/"build-tools/36.0.0"
 qa="dev.vklab.lab.cliproof"
 host=Path("app/build/cliProof/outputs/apk")
 pkgs={qa:host/"debug/app-debug.apk",qa+".test":host/"androidTest/debug/app-debug-androidTest.apk",qa+".runtime":a.runtime}
+if a.original:
+ if not set(a.cases)<=set(("install","refresh","pair","astra-original","remove","clean")) or \
+    hashlib.sha256(a.original.read_bytes()).hexdigest()!="9f85c9a29350d807f8db98accd274c1522354b91bcea7ead152d5f6f1ae0ce2e":
+  raise SystemExit("Wrong baseline or case")
+ pkgs[qa]=a.original
 a.log.mkdir(parents=True,exist_ok=True)
 lock=a.log/"installed.json"
 state=json.loads(lock.read_text()) if lock.exists() else {}
@@ -96,6 +102,9 @@ for scene in a.cases:
  else:
   check(qa);check(qa+".test")
   if scene not in ("draft","absent"):check(qa+".runtime")
+  if scene=="astra-original":
+   require(a.original and state[qa]==hashlib.sha256(a.original.read_bytes()).hexdigest()
+           and state[qa+".runtime"]=="b7976e7b8b1984730056f2291eefc047041cbfc497ed7bac7e9f27bc04376af5","wrong original pair")
   therm=re.search(r"Thermal Status:\s*(\d+)",shell("dumpsys","thermalservice"))
   require(therm and int(therm[1])<3,"cool before test")
   print(scene,"thermal",therm[1],flush=True)
