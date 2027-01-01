@@ -14,5 +14,6 @@
     <string name="engine_codex_text_answer">请先用文字回答此问题，图片可在后续消息中补充。</string>
     <string name="engine_codex_unconfirmed">未确认模型收到最后的补充。请核对上一条消息，如有附图请重新选择后再试。</string>
     <string name="runtime_missing">请先安装与本应用同签名的 ARM64 版 VicoFun 运行组件。</string>
+    <string name="runtime_unfinished">无法确认上次任务已结束。请在系统应用信息中强行停止 VicoFun 运行组件，再重试。请勿清除数据。[CX-BIND-009]</string>
     <string name="runtime_failed">无法打开 VicoFun 运行组件，请检查版本和签名后重试。</string>
 </resources>

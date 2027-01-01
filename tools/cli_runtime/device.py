@@ -6,7 +6,9 @@ p.add_argument("--serial",required=True)
 p.add_argument("--runtime",type=Path,required=True)
 p.add_argument("--log",type=Path,required=True)
 p.add_argument("--original",type=Path,help="9a31693 preview host for the original Astra reproduction only")
-p.add_argument("cases",nargs="+",choices=["notices","update-menu","upgrade-install","upgrade-seed","upgrade-seed-codex","upgrade-check","upgrade-pair","upgrade-removed","upgrade-restored","astra-mode-write","astra-mode-break","recover","install","refresh","pair","draft","native","openai","deepseek","cancel","resume","absent","remove","clean","steer","child","image","shell","reap","pauseon","pauseoff","screen","write","sizes","siwc-native","siwc-review","astra-original","astra-mode-surface","astra-mode-child","astra-mode-child-read","astra-mode-edit","astra-mode-resume","astra-mode-no-proof","astra-mode-wait","astra-mode-mcp","astra-mode-multi","astra-mode-image","astra-native"])
+p.add_argument("cases",nargs="+",choices=["notices","update-menu","upgrade-install","upgrade-seed","upgrade-seed-codex","upgrade-check","upgrade-pair","upgrade-removed","upgrade-restored","astra-mode-write","astra-mode-break","recover","install","refresh","pair","draft","native","openai","deepseek","deepseek-delay","cancel","resume","absent","remove","clean","steer","child","image","shell","reap","pauseon","pauseoff","screen","write","sizes","siwc-native","siwc-review","astra-original","astra-mode-surface","astra-mode-child","astra-mode-child-read","astra-mode-edit","astra-mode-edit-run","astra-mode-edit-boundary","astra-mode-resume","astra-mode-no-proof","astra-mode-wait","astra-mode-mcp","astra-mode-multi","astra-mode-image","astra-native"]+
+    ["astra-decision-"+case for case in ("allow","deny","cancel","stale","hold","recreate")]+
+    ["astra-stream-"+case for case in ("slow","fast","native","stop","eof","timeout","blank","empty","reasoning","extra")])
 a=p.parse_args()
 sdk=Path(os.environ["ANDROID_HOME"])
 bt=sdk/"build-tools/36.0.0"
@@ -157,6 +159,7 @@ for scene in a.cases:
      finally:
       shell("input","keyevent","KEYCODE_WAKEUP")
    data="".join(lines)+proc.communicate(timeout=50)[0]
+  elif scene=="astra-stream-slow":data=cmd(sdk/"platform-tools/adb","-s",a.serial,"shell",*runner,timeout=210)
   else:data=shell(*runner)
   (a.log/(str(time.time_ns())+"-"+scene+".txt")).write_text(data,encoding="utf8")
   print(data[-2200:],flush=True)

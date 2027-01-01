@@ -423,6 +423,8 @@ final class CodexResponses {
         }catch(Failure safe){
             if(!plan||safe.getMessage()==null||!safe.getMessage().contains("[CX-"))throw safe;
             throw new Failure(prefix+safe.getMessage(),safe.reason);
+        }catch(java.net.SocketTimeoutException timeout){
+            throw new Failure(prefix+"等待模型回复数据超时，请检查网络 [CX-SSE-117]",Reason.INTERRUPTED);
         }catch(Exception invalid){throw new Failure(prefix+issue.message,Reason.INTERRUPTED);}
     }
     private static String mediaType(String type){
@@ -566,13 +568,21 @@ final class CodexResponses {
             if(name.equals("response.created")){
                 require(id==null);
                 id=string(frame.getJSONObject("response"),"id");
-                events.stage(Stage.CREATED);
+                events.stage("queued".equals(frame.getJSONObject("response").opt("status"))?Stage.QUEUED:Stage.CREATED);
                 sink.accept(new JSONObject().put("type",name).put("response",new JSONObject().put("id",id)).toString());
                 continue;
             }
             require(id!=null);
             switch(name){
                 case "response.failed","response.incomplete","response.cancelled" -> throw Issue.FAILED.failure();
+                // Progress is advisory. Never forward reasoning fragments or partial tool inputs.
+                case "response.queued" -> events.stage(Stage.QUEUED);
+                case "response.in_progress" -> events.stage(Stage.WORKING);
+                case "response.output_item.added" -> {
+                    var added=frame.optJSONObject("item");
+                    if(added!=null&&"reasoning".equals(added.opt("type")))events.stage(Stage.THINKING);
+                }
+                case "response.reasoning_summary_text.delta","response.reasoning_text.delta" -> events.stage(Stage.THINKING);
                 case "response.output_item.done" -> {
                     issue=Issue.ITEM;
                     if((retained+=value.length())>FRAME_LIMIT)throw Issue.CAPACITY.failure();
@@ -580,6 +590,7 @@ final class CodexResponses {
                     var completed=frame.getJSONObject("item");
                     normalizeOptionalFields(completed);
                     require(index>=0&&done.put(index,completed)==null);
+                    if("reasoning".equals(completed.opt("type")))events.stage(Stage.WORKING);
                 }
                 case "response.completed" -> {
                     issue=Issue.END;
@@ -588,6 +599,7 @@ final class CodexResponses {
                     if(plan)require(terminal.isNull("end_turn")||terminal.opt("end_turn") instanceof Boolean);
                     issue=Issue.ORDER;
                     require(id.equals(terminal.opt("id")));
+                    events.stage(Stage.CHECKING);
                 }
                 case "response.output_text.delta" -> {
                     issue=Issue.TEXT;
@@ -595,7 +607,7 @@ final class CodexResponses {
                     String delta=frame.getString("delta");
                     String event=new JSONObject().put("type",name).put("delta",delta).toString();
                     if((retained+=event.length())>FRAME_LIMIT)throw Issue.CAPACITY.failure();
-                    events.output(delta.length());
+                    if(!delta.isEmpty())events.output(delta.length());
                     sink.accept(event);
                 }
                 default -> { /* non-authoritative progress, never execute or expose */ }
@@ -686,13 +698,11 @@ final class CodexResponses {
                     require("assistant".equals(item.opt("role")));
                     var content=item.getJSONArray("content");
                     parts(content,false,true);
-                    if(summaryOnly){
-                        boolean text=false;
-                        for(int n=0;n<content.length();n++)
-                            text|=!content.getJSONObject(n).getString("text").isBlank();
-                        require(text);
-                    }
-                    reply=true;
+                    boolean text=false;
+                    for(int n=0;n<content.length();n++)
+                        text|=!content.getJSONObject(n).getString("text").isBlank();
+                    if(summaryOnly||output.length()==1)require(text);
+                    reply|=text;
                 }
                 default -> throw new IOException();
             }

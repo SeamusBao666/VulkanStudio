@@ -82,6 +82,7 @@ final class CodexPlanUiChecks {
     private static void runSynthetic(StudioAiChecks test,StudioActivity a,ChatGptAuth auth,boolean picker,
                                      boolean background,android.os.Bundle report,String mode)throws Exception{
         var fixture=new CodexPlanUiChecks(test,a);
+        fixture.omitToolHint=mode!=null&&mode.startsWith("astra-stream-");
         fixture.intercept(mode!=null&&mode.startsWith("siwc-")?"gpt-5.5":MODEL);
         var memory=authField("memoryRecord");
         var lock=authField("STORE").get(null);
@@ -126,7 +127,13 @@ final class CodexPlanUiChecks {
         }
     }
     private void cliExercise(android.os.Bundle result,String mode)throws Exception{
+        if(mode.startsWith("astra-decision-"))main(()->{
+            var c=panel.choices();
+            panel.restoreChoices(new CodexPanel.Choices(Approval.MANUAL,c.model(),c.title(),c.preview()));
+            return null;
+        });
         var approval=a.approvalMode();
+        result.putString("policy",approval.name());
         String readNonce=null;
         if(mode.equals("astra-mode-child-read")){
             readNonce="VF_READ_"+UUID.randomUUID().toString().replace("-","");
@@ -140,6 +147,7 @@ final class CodexPlanUiChecks {
         test.waitForIdleSync();
         ui.click("builtinTab");option("OpenAI");option(a.getString(R.string.ui_chatgpt_sign_in));
         ui.click("modePicker");option("Agent · Codex");
+        if(mode.startsWith("astra-stream-")){probeProgress(result,mode.substring("astra-stream-".length()));return;}
         if(mode.equals("astra-mode-image")){
             try{picture();}finally{
                 result.putInt("posts",posts.size());
@@ -150,12 +158,18 @@ final class CodexPlanUiChecks {
             result.putBoolean("exactImage",true);result.putInt("posts",posts.size());
             result.putString("model",MODEL);return;
         }
+        String decision=mode.startsWith("astra-decision-")?mode.substring("astra-decision-".length()):"";
+        if(!decision.isEmpty()){
+            check(Set.of("allow","deny","stale","cancel","hold","recreate").contains(decision),"fixture choice");
+            mode="astra-mode-edit";
+        }
         boolean review=mode.equals("siwc-review");
         boolean mcp=review||mode.equals("siwc-native");
         String selected=mcp?"gpt-5.5":MODEL;
         boolean childCase=readNonce!=null||mode.equals("astra-mode-child");
         boolean probe=mode.startsWith("astra-mode-")||mode.equals("astra-native");
-        boolean modify=mode.equals("astra-mode-edit");
+        boolean trial=mode.equals("astra-mode-edit-run"),boundary=mode.equals("astra-mode-edit-boundary");
+        boolean modify=mode.equals("astra-mode-edit")||trial||boundary;
         boolean interrupt=mode.equals("astra-mode-break");
         boolean write=interrupt||mode.equals("astra-mode-write");
         boolean resume=mode.equals("astra-mode-resume");
@@ -180,6 +194,9 @@ final class CodexPlanUiChecks {
                 case "astra-mode-write","astra-mode-break" -> ModeWrite.SCRIPT;
                 case "astra-mode-multi" -> "for(const q of ['31415','return']) {if(q==='return') await yield_control();text(await tools.mcp__vf__find({text:q}));}";
                 case "astra-mode-wait" -> "await yield_control();text(String(31000+415));";
+                case "astra-mode-edit-run","astra-mode-edit-boundary" ->
+                    "text(await tools.mcp__vf__edit({path:'main.cpp',old:'int main(){return 31415;}',"+
+                    "text:'#include <stdio.h>\\nint main(){puts(\"VF_RUN_7\");return 0;}',then:'run',capture:0}));";
                 case "astra-mode-edit" -> "text(await tools.mcp__vf__edit({path:'main.cpp',old:'return 31415;',text:'return 7;'}));";
                 case "astra-mode-mcp","astra-mode-no-proof","astra-mode-resume" -> "text(await tools.mcp__vf__find({text:'31415'}));";
                 default -> throw new AssertionError();
@@ -209,14 +226,50 @@ final class CodexPlanUiChecks {
             replies.clear();
             for(int n=0;n<8;n++)replies.add(new Reply(null,"CHILD_FIXTURE",false));
         }
-        var task=send(probe&&!mode.equals("astra-native")?"$vf-project 测试":"测试",replies.toArray(Reply[]::new));
+        var task=send(trial?"$vf-project 把 main.cpp 改成打印 VF_RUN_7，编译运行。":probe&&!mode.equals("astra-native")?"$vf-project 测试":"测试",replies.toArray(Reply[]::new));
         var grant=field(a.operator,"current");
+        int prompts=0;
         for(int n=0;n<200&&main(()->a.operator.active());n++){
             if(interrupt&&posts.size()==2&&posts.get(1).entered.getCount()==0&&main(()->ModeWrite.current(a))){
                 ModeWrite.ready(test,a,source.name,posts.get(1).sent.toString("UTF-8"),CALL);
             }
             if(grant!=null&&main(()->field(grant,"confirmation")!=null)){
                 result.putBoolean("needsUser",true);
+                if(!decision.isEmpty()){
+                    check(++prompts==1,"duplicate confirmation");
+                    var dialog=main(()->(AlertDialog)field(grant,"confirmation"));
+                    result.putInt("prompts",prompts);
+                    if(decision.equals("hold"))Thread.sleep(45000);
+                    if(decision.equals("recreate")){
+                        var monitor=test.addMonitor(a.getClass().getName(),null,false);
+                        try{
+                            main(()->{a.recreate();return null;});
+                            var replacement=(StudioActivity)test.waitForMonitorWithTimeout(monitor,12000);
+                            check(replacement!=null&&replacement!=a,"activity replacement");
+                            test.awaitUi(()->a.isDestroyed()&&!a.operator.active()&&replacement.foreground(),"recreated");
+                            check(main(()->!replacement.operator.active()&&!dialog.isShowing())&&posts.size()==1&&
+                                task.totals().tools()==0&&unexpected.get()==0,"review survived activity");
+                            result.putBoolean("recreated",true);
+                            result.putBoolean("noReplay",true);
+                            return;
+                        }finally{test.removeMonitor(monitor);}
+                    }
+                    main(()->{
+                        check(a.getPackageName().equals("dev.vklab.lab.cliproof")&&a.foreground()
+                            &&a.current().sameContents(source)&&dialog.isShowing()&&field(grant,"confirmation")==dialog
+                            &&field(a.operator,"current")==grant,"wrong QA dialog");
+                        if(decision.equals("stale"))a.setRate(a.ratePreference()==30?60:30);
+                        if(decision.equals("cancel"))dialog.cancel();
+                        else check(dialog.getButton(decision.equals("deny")?AlertDialog.BUTTON_NEGATIVE:
+                            AlertDialog.BUTTON_POSITIVE).performClick(),"decision control");
+                        return null;
+                    });
+                    test.waitForIdleSync();
+                    result.putBoolean("reviewCleared",main(()->field(grant,"confirmation")==null||!a.operator.active()));
+                    result.putBoolean("waitingCleared",main(()->!a.operator.active()||
+                        !((TextView)field(panel,"status")).getText().toString().contains("等待你确认")));
+                    continue;
+                }
                 main(()->{a.operator.interrupt("未代答审批");return null;});
                 break;
             }
@@ -313,10 +366,34 @@ final class CodexPlanUiChecks {
             result.putBoolean("redone",true);return;
         }
         if(modify){
-            if(result.getBoolean("needsUser")){
-                check(main(()->a.current().sameContents(source))&&task.totals().tools()==0,"unapproved edit");
+            if(boundary){
+                check(result.getBoolean("needsUser")&&posts.size()==1&&main(()->a.current().sameContents(source)),
+                    "compound edit without run intent");
                 result.putBoolean("unchanged",true);return;
             }
+            if(trial){
+                check(approval==Approval.AUTO&&!result.getBoolean("needsUser")&&feed.contains(DONE)&&posts.size()==2,
+                    "one explicit edit and run");
+                var trace=result.getString("trace","");
+                check(trace.contains("consumed")&&trace.contains("itemDone")&&trace.contains("turnDone"),"run events");
+                check(posts.get(1).sent.toString("UTF-8").contains("VF_RUN_7")&&
+                    main(()->a.deviceUi().console.getText().toString().contains("VF_RUN_7")),"actual program output");
+                result.putBoolean("compiledRun",true);return;
+            }
+            if(!decision.isEmpty()){
+                check(prompts==1&&result.getBoolean("reviewCleared")&&result.getBoolean("waitingCleared"),"approval state");
+                if(Set.of("allow","hold").contains(decision)){
+                    check(posts.size()==2&&feed.contains(DONE)&&result.getString("trace","").contains(
+                        "requestNumber acceptedNumber resolvedNumber request linked consumed itemDone finalMessage turnDone"),
+                        "missing or out-of-order approval result");
+                }else{
+                    check(posts.size()==1&&main(()->a.current().sameContents(source)),"unexpected effect");
+                    result.putBoolean("unchanged",true);
+                    return;
+                }
+            }
+            if(decision.isEmpty())check(approval==Approval.AUTO&&!result.getBoolean("needsUser")&&
+                posts.size()==2&&feed.contains(DONE),"one automatic edit without duplicate review");
             var tabs=a.deviceUi();
             check(task.totals().tools()==1&&main(()->a.current().files.get(Project.ENTRY).contains("return 7;")),"edit");
             result.putBoolean("changed",true);
@@ -398,10 +475,7 @@ final class CodexPlanUiChecks {
             }
             return;
         }
-        if(review){
-            check(result.getBoolean("needsUser")&&posts.size()==2&&task.totals().tools()==0,"review boundary");
-            return;
-        }
+        if(review)check(approval==Approval.AUTO&&!result.getBoolean("needsUser"),"no extra prompt for project read");
         if(reject){
             check(posts.size()==1&&task.totals().tools()==0&&feed.contains(mode.equals("astra-native")?"CX-SSE-116":"CX-SSE-112"),"must reject");
             result.putBoolean("blocked",true);return;
@@ -437,9 +511,163 @@ final class CodexPlanUiChecks {
                 out.add(ns+"::"+name+"/"+tool.getString("type"));
         }
     }
+    // Script only synthetic HTTPS. Keep the normal provider, app-server, button and progress timer.
+    private boolean omitToolHint;
+    private StreamProbe streamProbe;
+    private static final class StreamProbe {
+        final String mode;
+        final CountDownLatch reading=new CountDownLatch(1),release=new CountDownLatch(1);
+        StreamProbe(String mode){this.mode=mode;}
+        InputStream open()throws IOException{
+            try{
+                if(mode.equals("empty"))return new ByteArrayInputStream(new byte[0]);
+                var thought=obj("type","reasoning","id","rs_wait","summary",new JSONArray());
+                var message=obj("type","message","role","assistant","id","msg_wait","phase","final_answer",
+                    "status","completed","content",new JSONArray().put(obj("type","output_text","text",mode.equals("blank")?" ":"QA_DELAY_OK")));
+                var output=new JSONArray().put(thought);
+                if(!mode.equals("reasoning"))output.put(message);
+                var response=response("resp_delay",output);
+                if(mode.equals("native")){
+                    var action=obj("type","custom_tool_call","id","ct_wait","call_id","call_delay","name","exec",
+                        "namespace","functions","input","// @exec: {\"yield_time_ms\": 15000}\nawait new Promise(ok=>setTimeout(ok,8000));text(String(31000+415));","status","completed");
+                    var nativeFrame=response("resp_delay",new JSONArray().put(thought).put(action))
+                        .put("usage",obj("input_tokens",14106,"output_tokens",96,"total_tokens",14202));
+                    return new ByteArrayInputStream(stream(nativeFrame).getBytes("UTF-8"));
+                }
+                String head=frame(obj("type","response.created","response",obj("id","resp_delay")))+
+                    frame(obj("type","response.queued"))+frame(obj("type","response.in_progress"))+
+                    frame(obj("type","response.output_item.added","output_index",0,"item",thought))+
+                    frame(obj("type","response.reasoning_summary_text.delta","delta",MARKER));
+                String tail=frame(obj("type","response.output_item.done","output_index",0,"item",thought));
+                if(output.length()>1)tail+=frame(obj("type","response.output_text.delta","delta",mode.equals("blank")?" ":"QA_DELAY_OK"))+
+                    frame(obj("type","response.output_item.done","output_index",1,"item",message));
+                tail+=frame(obj("type","response.completed","response",response))+"data: [DONE]\n\n";
+                if(mode.equals("extra"))tail+=frame(obj("type","response.in_progress"));
+                boolean late=mode.equals("eof");
+                byte[] prefix=(late?head+tail+": keepalive\n\n":head).getBytes("UTF-8");
+                byte[] suffix=(late?"":tail).getBytes("UTF-8");
+                return new InputStream(){
+                    int position;
+                    public int read()throws IOException{
+                        byte[] one=new byte[1];
+                        return read(one,0,1)<0?-1:one[0]&255;
+                    }
+                    public int read(byte[] b,int start,int length)throws IOException{
+                        boolean first=position<prefix.length;
+                        int offset=first?position:position-prefix.length;
+                        if(!first&&offset==0){
+                            reading.countDown();
+                            if(mode.equals("timeout"))throw new SocketTimeoutException();
+                            try{if(!release.await(125,TimeUnit.SECONDS))throw new IOException();}
+                            catch(InterruptedException stopped){throw new InterruptedIOException();}
+                        }
+                        byte[] bytes=first?prefix:suffix;
+                        if(offset>=bytes.length)return -1;
+                        int n=Math.min(length,bytes.length-offset);System.arraycopy(bytes,offset,b,start,n);position+=n;
+                        return n;
+                    }
+                };
+            }catch(Exception e){throw new IOException(e);}
+        }
+    }
+    private void probeProgress(android.os.Bundle result,String mode)throws Exception{
+        check(Set.of("slow","fast","stop","eof","empty","reasoning","blank","timeout","native","extra").contains(mode),"test mode");
+        var gate=streamProbe=new StreamProbe(mode);
+        var script=new ArrayList<Reply>();
+        script.add(new Reply("text/event-stream","STREAM_FIXTURE",false));
+        if(mode.equals("native"))script.add(new Reply(null,pictureReply("after_native","QA_DELAY_OK").body(),false));
+        var task=send("测试",script.toArray(Reply[]::new));
+        if(mode.equals("native")){
+            test.awaitUi(()->task.totals().reports()==1||!a.operator.active(),"first receipt");
+            Thread.sleep(1900);
+            result.putLong("firstOutput",task.totals().output());
+            result.putLong("firstInput",task.totals().input());
+            result.putInt("firstTools",task.totals().tools());
+            result.putInt("firstPosts",posts.size());
+            result.putString("progressLabel",main(()->((TextView)field(panel,"status")).getText().toString()));
+            var rpc=field(field(task,"driver"),"channel");
+            result.putString("lastEvent",String.valueOf(field(rpc,"lastEvent")));
+            result.putString("nativeStatus",String.valueOf(field(rpc,"rpcStatus")));
+            result.putString("trace",field(field(field(task,"driver"),"session"),"trace").toString());
+        }
+        try{
+            if(Set.of("slow","fast","stop","eof").contains(mode)){
+                check(gate.reading.await(25,TimeUnit.SECONDS),"provider started");
+                Thread.sleep(mode.equals("slow")?98100:1650);
+                String label=main(()->((TextView)field(panel,"status")).getText().toString());
+                String during=feed();
+                check(!during.contains(MARKER)&&a.operator.active(),"progress state");
+                result.putString("progressLabel",label);
+                result.putString("stage",String.valueOf(field(task,"stage")));
+                result.putBoolean("partial",during.contains("QA_DELAY_OK"));
+                if(mode.equals("stop")){
+                    long t=android.os.SystemClock.elapsedRealtime();
+                    ui.click("send");
+                    test.awaitUi(()->!a.operator.active(),"stop");
+                    result.putLong("stopMs",android.os.SystemClock.elapsedRealtime()-t);
+                }
+            }
+        }finally{gate.release.countDown();}
+        if(mode.equals("slow")){
+            var driver=field(task,"driver");
+            for(int i=0;i<15&&main(()->a.operator.active());i++)Thread.sleep(1000);
+            boolean stalled=main(()->a.operator.active());
+            result.putBoolean("delayedAfterRelease",stalled);
+            result.putLong("afterOutput",task.totals().output());
+            result.putInt("afterPosts",posts.size());
+            result.putString("afterLabel",main(()->((TextView)field(panel,"status")).getText().toString()));
+            result.putString("lastEvent",String.valueOf(field(field(driver,"channel"),"lastEvent")));
+            if(stalled){
+                long t=android.os.SystemClock.elapsedRealtime();
+                ui.click("send");
+                test.awaitUi(()->!a.operator.active(),"stop after delay");
+                result.putLong("stopMs",android.os.SystemClock.elapsedRealtime()-t);
+            }
+        }
+        test.awaitUi(()->!a.operator.active(),"stream result");
+        test.waitForIdleSync();
+        var driver=(CodexDriver)field(task,"driver");
+        String visible=feed();
+        var faults=java.util.regex.Pattern.compile("CX-[A-Z]+-[0-9]+").matcher(visible);
+        result.putString("code",faults.find()?faults.group():"none");
+        result.putBoolean("timeout",visible.contains("超时"));
+        result.putBoolean("answer",visible.contains("QA_DELAY_OK"));
+        if(posts.size()==2){
+            var input=new JSONObject(posts.get(1).sent.toString("UTF-8")).getJSONArray("input");
+            for(int i=0;i<input.length();i++){
+                var item=input.getJSONObject(i);
+                if("call_delay".equals(item.opt("call_id"))&&"custom_tool_call_output".equals(item.opt("type")))
+                    result.putBoolean("execConfirmed",item.optString("output").contains("31415"));
+            }
+        }
+        result.putBoolean("toolHintUnknown",visible.contains("tools unknown"));
+        result.putBoolean("privateHidden",!visible.contains(MARKER));
+        result.putInt("worker",driver.workerUid());
+        result.putInt("posts",posts.size());
+        result.putInt("tools",task.totals().tools());
+        result.putInt("readMs",posts.get(0).getReadTimeout());
+        result.putInt("connectMs",posts.get(0).getConnectTimeout());
+        var expected=switch(mode){
+            case "timeout" -> "CX-SSE-117";
+            case "blank","reasoning" -> "CX-SSE-115";
+            case "empty" -> "CX-BODY-101";
+            case "extra" -> "CX-SSE-107";
+            default -> "none";
+        };
+        check(expected.equals(result.getString("code"))&&result.getBoolean("answer")==
+            Set.of("fast","slow","native","eof").contains(mode)&&!result.getBoolean("partial"),"reply disposition");
+        if(mode.equals("native"))check(result.getBoolean("execConfirmed")&&result.getInt("firstPosts")==1&&
+            result.getInt("firstTools")==0&&result.getLong("firstInput")==14106&&result.getLong("firstOutput")==96,
+            "Code Mode action receipt");
+        check(task.closed&&driver.workerUid()==a.getPackageManager().getApplicationInfo(a.getPackageName()+".runtime",0).uid&&
+            unexpected.get()==0&&posts.size()==(mode.equals("native")?2:1)&&task.totals().tools()==0&&!visible.contains(MARKER)&&
+            main(()->a.current().sameContents(source)),"clean stream result");
+    }
+
     private void intercept(String selected)throws Exception{
         var model=obj("slug",selected,"display_name",selected,"visibility","list","supports_tools",true,
             "input_modalities",new JSONArray().put("text").put("image"),"default_reasoning_level","high");
+        if(omitToolHint)model.remove("supports_tools");
         String catalog=obj("models",new JSONArray().put(model)).toString();
         String textCatalog=obj("models",new JSONArray().put(obj("slug","gpt-5.4-mini","visibility","list",
             "supports_tools",true,"input_modalities",new JSONArray().put("text")))).toString();
@@ -458,7 +686,9 @@ final class CodexPlanUiChecks {
                     var reply=replies.poll();
                     if(reply!=null){
                         var post=new ProviderContract.Mock(url,reply.body(),reply.hold()){
+                            @Override public void disconnect(){if(streamProbe!=null)streamProbe.release.countDown();super.disconnect();}
                             @Override public InputStream getInputStream()throws IOException{
+                                if("STREAM_FIXTURE".equals(reply.body()))return streamProbe.open();
                                 if("CHILD_FIXTURE".equals(reply.body())){
                                     try{return new ByteArrayInputStream(child.respond(sent.toString("UTF-8")));}
                                     catch(Exception e){throw new IOException("Child protocol");}

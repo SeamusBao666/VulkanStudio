@@ -642,6 +642,7 @@ final class StudioOperator {
         final JSONArray dialogue=new JSONArray();
         final long startTime=SystemClock.elapsedRealtime();
         String title="";
+        boolean waitingCodex;
         String question;
         final TaskUsage usage;
         android.app.AlertDialog confirmation;
@@ -763,14 +764,21 @@ final class StudioOperator {
         }
         void progress(String label){
             title=label;
+            waitingCodex=false;
             render();
+        }
+        // Only static stage labels can appear on a stop receipt. Tool titles may contain project data.
+        String waitLabel(){
+            if(modelTask==null||confirmation!=null)return null;
+            var stage=modelTask.stage;
+            if(stage!=null)return AiTransfer.label(stage);
+            return waitingCodex&&modelTask.driver instanceof CodexDriver codex?codex.replyStage():null;
         }
         void render(){
             String phase=title;
-            ModelProvider.Stage stage=modelTask!=null?modelTask.stage:null;
-            if(stage!=null&&a.foreground()
-                    &&a.projectName().equals(expected.name)){
-                phase=sent!=revision?"已收到补充，等待本次回复结束":"第 "+usage.steps()+" 步 · "+AiTransfer.label(stage);
+            String label=waitLabel();
+            if(label!=null&&a.foreground()&&a.projectName().equals(expected.name)){
+                phase=sent!=revision?"已收到补充，等待本次回复结束":"第 "+usage.steps()+" 步 · "+label;
             }
             if(host!=null&&browser.pages.paused())phase="网页操作已暂停 · 点「继续 AI」恢复";
             String status=phase+" · "+AiTransfer.duration(a,SystemClock.elapsedRealtime()-startTime);
@@ -790,6 +798,8 @@ final class StudioOperator {
                 LocalModel.record(a,obj("event","finish","ok",ok));
             if(!ok&&host!=null&&host.pendingSteer()&&modelTask.driver instanceof CodexDriver)
                 message+="\n"+a.getString(R.string.engine_codex_unconfirmed);
+            String stoppedAt=!ok&&modelTask!=null&&modelTask.driver instanceof CodexDriver
+                &&message.equals(a.getString(R.string.ui_task_stopped))?waitLabel():null;
             String notice=leaveVisit();
             if(!notice.isEmpty())message+="\n"+notice;
             current=null;
@@ -817,6 +827,7 @@ final class StudioOperator {
                 assistant.codex.recordUsage(modelTask.stats());
                 modelTask.close();
                 String receipt=modelTask.receipt(SystemClock.elapsedRealtime()-startTime)+web.receipt();
+                if(stoppedAt!=null)receipt+="\n停止时 · "+stoppedAt;
                 stats=receipt;
                 if(!a.skills.used().isEmpty())stats+="\nSkill "+a.skills.used();
                 if(interrupted&&!message.equals(a.getString(R.string.ui_task_stopped)))message="任务已中断 · "+message;
@@ -1137,7 +1148,9 @@ final class StudioOperator {
                             visible.setLength(0);
                             lastPaint=0;
                             agent.stage=ModelProvider.Stage.PREPARING;
-                            progress("第 "+usage.steps()+" 步 · "+(agent.provider instanceof LocalLlama?"准备本地推理":"正在思考"));
+                            progress("第 "+usage.steps()+" 步 · "+(codex?"等待 Codex 处理回复":
+                                agent.provider instanceof LocalLlama?"准备本地推理":"正在思考"));
+                            waitingCodex=codex;
                             return true;
                         }))throw new CodexStdio.Changed();
                     };
@@ -1448,6 +1461,16 @@ final class StudioOperator {
                     modelTask.surface().warningForTask(c):actions.confirmation(c);
                 boolean source=!StudioActionSchema.device(op)&&actions.git.needsReview(a,expected,op);
                 if((untrusted()||source)&&warning==null)warning=a.controls.webWarning(c);
+                // Revalidate after native tool discovery. A changed trust boundary or a compound
+                // operation cannot inherit a simple editor approval from the start of the turn.
+                if(modelTask!=null&&modelTask.driver instanceof CodexDriver&&op.equals("edit")&&!grant.manual()&&
+                    (!automatic()||!currentTarget()||source||untrusted()||inheritedSource||
+                     actions.git.needsReview(a,expected,"write")||Project.document(path)||
+                     c.has("then")&&!requestedBuild("run")||c.optInt("capture",0)!=0)){
+                    confirm(c,"核对后替换工程文件 "+path+(c.has("then")?"，并编译试跑":"")+
+                        (c.optInt("capture",0)!=0?"，返回画面":"")+(warning==null?"":"\n"+warning));
+                    return;
+                }
                 boolean removing=host!=null&&Set.of("delete_saved","library_remove","rename_project").contains(op);
                 boolean destructive=op.equals("tag")&&c.optString("target").equals("delete")||
                     toolbar(c,"clear","close")||
@@ -1538,7 +1561,10 @@ final class StudioOperator {
             confirmation=StudioUi.safeDialog(new android.app.AlertDialog.Builder(a).setTitle("确认 Agent 操作")
                 .setMessage(warning)
                 .setPositiveButton("确认操作",(d,i)->{
-                    if(confirmation!=d||a.controls.clicking()||!valid())return;
+                    if(confirmation!=d||!valid())return;
+                    // A standard positive button dismisses itself even when the tap is rejected.
+                    // Never leave a worker blocked on an invisible or untrusted confirmation.
+                    if(a.controls.clicking()){finish("操作授权已失效，未执行。",false);return;}
                     confirmation=null;
                     freshReview=null;
                     Runnable approved=()->{
@@ -1550,6 +1576,8 @@ final class StudioOperator {
                         if(modelTask!=null)modelTask.updateTransfer();
                         actions.git.reviewed(a,base,command.optString("action"));
                         if(outputs!=null){approvedOutputs=outputs;outputEpoch=epoch;}
+                        progress(modelTask!=null&&modelTask.driver instanceof CodexDriver?
+                            "已确认，等待 Codex 回执":"已确认，正在执行");
                         if(continuation!=null)continuation.run();else execute(command);
                     };
                     if(command.optString("action").startsWith("ui_")){

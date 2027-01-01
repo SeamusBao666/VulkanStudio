@@ -2,6 +2,8 @@ package dev.vklab.lab;
 
 import java.io.*;
 import java.nio.file.*;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.*;
 import java.util.function.UnaryOperator;
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -34,7 +36,7 @@ public final class RuntimeUpdateTest {
             this.runtime=runtime; this.signer=signer;
             String sha=UpdateApk.digest(host);
             update=("""
-              {"schema":1,"channel":"stable","versionCode":73,"versionName":"0.19.1","packageName":"%s",
+              {"schema":1,"channel":"stable","versionCode":74,"versionName":"0.19.1","packageName":"%s",
                "signerSha256":"%s","notes":"","apks":[{"assetId":2,"abi":"arm64-v8a","size":%d,"sha256":"%s"}]}""")
                .formatted(PKG,signer,host.length(),sha);
             hostAsset=asset(2,"host.apk",host.length(),sha);
@@ -56,8 +58,44 @@ public final class RuntimeUpdateTest {
             throw new AssertionError("unexpected route");
         }
         GithubRelease.RuntimeOffer offer()throws IOException{
-            return new GithubRelease(this).inspect(PKG,signer,ARM).runtime(73,VERSION,ARM);
+            return new GithubRelease(this).inspect(PKG,signer,ARM).runtime(74,VERSION,ARM);
         }
+    }
+    // Modify only the in-memory binary manifest after verifying the real signed APK.
+    static void checkLease(File apk)throws Exception{
+        byte[] bytes;
+        try(var zip=new java.util.zip.ZipFile(apk)){
+            bytes=zip.getInputStream(zip.getEntry("AndroidManifest.xml")).readAllBytes();
+        }
+        var xml=ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+        // The lease is the sole three-attribute start element in this fixture.
+        int at=8;
+        while(at<bytes.length&&(xml.getShort(at)!=0x102||xml.getShort(at+28)!=3))
+            at+=xml.getInt(at+4);
+        ok(at<bytes.length);
+        int end=at+xml.getInt(at+4);
+        ok(xml.getShort(end)==0x103);
+        end+=xml.getInt(end+4);
+        for(int copies:new int[]{0,2}){
+            var altered=ByteBuffer.allocate(bytes.length+(copies-1)*(end-at)).order(ByteOrder.LITTLE_ENDIAN);
+            altered.put(bytes,0,at);
+            for(int n=0;n<copies;n++)altered.put(bytes,at,end-at);
+            altered.put(bytes,end,bytes.length-end).putInt(4,altered.capacity()).flip();
+            rejectManifest(altered);
+        }
+        int attrs=at+16+xml.getShort(at+24);
+        for(int n=0;n<3;n++){
+            var changed=ByteBuffer.wrap(bytes.clone()).order(ByteOrder.LITTLE_ENDIAN);
+            int value=attrs+n*xml.getShort(at+26)+16;
+            // Corrupt each of the name, permission and exported values independently.
+            changed.putInt(value,xml.get(value-1)==0x12?0:xml.getInt(at+20));
+            rejectManifest(changed);
+        }
+    }
+    static void rejectManifest(ByteBuffer xml)throws Exception{
+        try{RuntimeUpdate.manifest(xml,PKG+".runtime",3);}
+        catch(IOException rejected){passed++;return;}
+        throw new AssertionError("accepted invalid lease");
     }
     public static void main(String[] args)throws Exception{
         File host=new File(args[0]),runtime=new File(args[1]),cache=new File(args[2]);
@@ -66,12 +104,12 @@ public final class RuntimeUpdateTest {
         var api=new GithubRelease(m);
         var hostInfo=api.check(PKG,72,signer,ARM);
         UpdateApk.verify(host,hostInfo,PKG,72,signer,ARM,36);
-        ok(api.check(PKG,73,signer,ARM)==null);
+        ok(api.check(PKG,74,signer,ARM)==null);
         var view=api.inspect(PKG,signer,ARM);
         ok(view.runtime(72,VERSION,ARM)==null);
-        ok(view.runtime(74,VERSION,ARM)==null);
-        ok(view.runtime(73,"0.19.2",ARM)==null);
-        ok(view.runtime(73,VERSION,new String[]{"x86_64"})==null);
+        ok(view.runtime(75,VERSION,ARM)==null);
+        ok(view.runtime(74,"0.19.2",ARM)==null);
+        ok(view.runtime(74,VERSION,new String[]{"x86_64"})==null);
         m.metadata=x->x.replace(","+m.component,"");
         ok(m.offer()==null);
         m.metadata=x->x.replace(","+m.hostAsset,"");
@@ -103,29 +141,39 @@ public final class RuntimeUpdateTest {
         File received=offer.download(cache,null);
         try{
             ok(m.transfers==2&&received.length()==runtime.length());
-            var info=RuntimeUpdate.verify(received,offer,PKG,73,VERSION,signer,0,3,ARM,36);
-            ok(info.code()==10&&info.version().equals("0.180.0.10")&&info.packageName().equals(PKG+".runtime"));
-            blocked(()->RuntimeUpdate.verify(received,offer,PKG,73,VERSION,signer,11,3,ARM,36));
-            blocked(()->RuntimeUpdate.verify(received,offer,PKG,73,VERSION,signer,10,3,ARM,36));
-            blocked(()->RuntimeUpdate.verify(received,offer,PKG,73,VERSION,signer,0,4,ARM,36));
-            blocked(()->RuntimeUpdate.verify(received,offer,PKG,73,VERSION,"a".repeat(64),0,3,ARM,36));
+            var info=RuntimeUpdate.verify(received,offer,PKG,74,VERSION,signer,0,3,ARM,36);
+            ok(info.code()==11&&info.version().equals("0.180.0.11")&&info.packageName().equals(PKG+".runtime"));
+            blocked(()->RuntimeUpdate.verify(received,offer,PKG,74,VERSION,signer,11,3,ARM,36));
+            blocked(()->RuntimeUpdate.verify(received,offer,PKG,74,VERSION,signer,12,3,ARM,36));
+            ok(info.equals(RuntimeUpdate.verify(received,offer,PKG,74,VERSION,signer,10,3,ARM,36)));
+            checkLease(received);
+            if(args.length>7){
+                var v10=new File(args[7]);
+                var older=new Mock(host,v10,signer);
+                try{
+                    RuntimeUpdate.verify(v10,older.offer(),PKG,74,VERSION,signer,0,3,ARM,36);
+                    throw new AssertionError("accepted runtime without a lease");
+                }catch(IOException expected){ok("Runtime version".equals(expected.getMessage()));}
+            }
+            blocked(()->RuntimeUpdate.verify(received,offer,PKG,74,VERSION,signer,0,4,ARM,36));
+            blocked(()->RuntimeUpdate.verify(received,offer,PKG,74,VERSION,"a".repeat(64),0,3,ARM,36));
             blocked(()->RuntimeUpdate.verify(received,offer,PKG,72,VERSION,signer,0,3,ARM,36));
-            blocked(()->RuntimeUpdate.verify(received,offer,"dev.vklab.lab",73,VERSION,signer,0,3,ARM,36));
+            blocked(()->RuntimeUpdate.verify(received,offer,"dev.vklab.lab",74,VERSION,signer,0,3,ARM,36));
             var oldRuntime=new File(args[5]);
             var legacyCert=args[6];
             var legacy=new Mock(host,oldRuntime,legacyCert);
             var legacyOffer=legacy.offer();
             try{
-                RuntimeUpdate.verify(oldRuntime,legacyOffer,PKG,73,VERSION,legacyCert,0,3,ARM,36);
+                RuntimeUpdate.verify(oldRuntime,legacyOffer,PKG,74,VERSION,legacyCert,0,3,ARM,36);
                 throw new AssertionError("accepted helper-incompatible runtime");
             }catch(IOException expected){ok("Runtime version".equals(expected.getMessage()));}
             try(var zip=new java.util.zip.ZipFile(oldRuntime)){blocked(()->RuntimeUpdate.requirePayload(zip));}
             var previous=new File(args[4]);
             var wrongPackage=new Mock(host,previous,signer);
-            blocked(()->RuntimeUpdate.verify(previous,wrongPackage.offer(),PKG,73,VERSION,signer,0,3,ARM,36));
+            blocked(()->RuntimeUpdate.verify(previous,wrongPackage.offer(),PKG,74,VERSION,signer,0,3,ARM,36));
             var wrong=new Mock(host,runtime,"c".repeat(64));
-            blocked(()->RuntimeUpdate.verify(received,wrong.offer(),PKG,73,VERSION,wrong.signer,0,3,ARM,36));
-            blocked(()->RuntimeUpdate.verify(host,offer,PKG,73,VERSION,signer,0,3,ARM,36));
+            blocked(()->RuntimeUpdate.verify(received,wrong.offer(),PKG,74,VERSION,wrong.signer,0,3,ARM,36));
+            blocked(()->RuntimeUpdate.verify(host,offer,PKG,74,VERSION,signer,0,3,ARM,36));
         }finally{ Files.delete(received.toPath()); }
         System.out.println("RuntimeUpdateTest PASS "+passed+" offline checks with QA APKs");
     }

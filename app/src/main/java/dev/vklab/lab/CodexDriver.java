@@ -63,6 +63,10 @@ final class CodexDriver implements AgentDriver, ServiceConnection {
         }catch(RejectedExecutionException stopped){return false;}
     }
     int delivered(){return inputs.delivered();}
+    String replyStage(){
+        var link=session;
+        return link!=null&&link.awaitingCodeMode?"等待 Code Mode 回执":"等待 Codex 处理回复";
+    }
 
     CodexDriver(Context app){context=app.getApplicationContext();editor=app instanceof Activity a?a:null;}
     private volatile String diagnostic="";
@@ -227,6 +231,8 @@ final class CodexDriver implements AgentDriver, ServiceConnection {
             return answer;
         }catch(Exception stopped){
             if(failure!=null)throw failure;
+            if(stopped instanceof RuntimePeer.Unfinished)throw new ModelProvider.Failure(
+                context.getString(R.string.runtime_unfinished),ModelProvider.Reason.INTERRUPTED);
             if(phase==Phase.BIND&&!(stopped instanceof ModelProvider.Failure))throw new ModelProvider.Failure(
                 context.getString(R.string.runtime_failed),ModelProvider.Reason.INTERRUPTED);
             throw stopped;

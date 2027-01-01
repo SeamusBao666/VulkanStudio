@@ -6,6 +6,7 @@ import android.os.*;
 import java.io.*;
 import java.nio.ByteBuffer;
 import java.util.*;
+import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
@@ -19,7 +20,22 @@ final class RuntimePeer implements AutoCloseable {
     private final IBinder owner=new Binder();
     private final int uid;
     private final AtomicBoolean started=new AtomicBoolean(),closed=new AtomicBoolean();
-    private final IBinder.DeathRecipient death=this::disconnect;
+    private final IBinder.DeathRecipient death=this::close;
+    private final CompletableFuture<Boolean> connected=new CompletableFuture<>();
+    private final ServiceConnection lease=new ServiceConnection(){
+        @Override public void onServiceConnected(ComponentName component,IBinder token){
+            connected.complete(component.equals(leaseIntent(app).getComponent())&&token!=null);
+        }
+        @Override public void onNullBinding(ComponentName component){connected.complete(false);}
+        @Override public void onBindingDied(ComponentName component){onServiceDisconnected(component);}
+        @Override public void onServiceDisconnected(ComponentName component){
+            connected.complete(false);
+            close();
+        }
+    };
+    private static Intent leaseIntent(Context app){
+        return new Intent().setClassName(name(app),"dev.vklab.lab.RuntimeLease");
+    }
     private volatile InputStream input;
     private volatile OutputStream output;
     private volatile boolean resumed;
@@ -40,9 +56,13 @@ final class RuntimePeer implements AutoCloseable {
         String pkg=name(c),perm=pkg+".BIND";
         try{
             var entry=pm.getActivityInfo(intent(c).getComponent(),PackageManager.GET_META_DATA);
+            var service=pm.getServiceInfo(leaseIntent(c).getComponent(),0);
             var pi=pm.getPermissionInfo(perm,0);
             int uid=entry.applicationInfo.uid;
-            if(pm.getPackageInfo(pkg,0).getLongVersionCode()<10||!entry.enabled||!entry.exported||!entry.applicationInfo.enabled||uid==android.os.Process.myUid()
+            if(pm.getPackageInfo(pkg,0).getLongVersionCode()<11
+               ||service.applicationInfo.uid!=uid||!service.enabled||!service.exported
+               ||!entry.processName.equals(service.processName)||!perm.equals(service.permission)
+               ||!pkg.equals(service.packageName)||!entry.enabled||!entry.exported||!entry.applicationInfo.enabled||uid==android.os.Process.myUid()
                ||!pkg.equals(entry.packageName)||!perm.equals(entry.permission)||!pkg.equals(pi.packageName)
                ||pi.getProtection()!=PermissionInfo.PROTECTION_SIGNATURE
                ||c.checkSelfPermission(perm)!=PackageManager.PERMISSION_GRANTED
@@ -63,10 +83,21 @@ final class RuntimePeer implements AutoCloseable {
         uid=verify(app);
         if(binder==null)throw new IOException("No runtime");
         endpoint=binder;
-        try{endpoint.linkToDeath(death,0);}
-        catch(RemoteException e){throw new IOException("Runtime gone");}
+        // OpenRuntime has already returned a one-shot capability. Keep Android aware of
+        // this task's dependency until close, including while the provider is silent.
+        try{
+            if(!app.bindService(leaseIntent(app),lease,Context.BIND_AUTO_CREATE)
+                ||!connected.get(15,TimeUnit.SECONDS)||closed.get())throw new IOException("Runtime unavailable");
+            endpoint.linkToDeath(death,0);
+        }catch(Exception failed){
+            if(failed instanceof InterruptedException)Thread.currentThread().interrupt();
+            close();
+            throw new IOException("Runtime disconnected",failed);
+        }
     }
 
+    // START stage 9 is the supervisor's previous-job guard. Only the system can reset it.
+    static final class Unfinished extends IOException {}
     private interface Request {void write(Parcel p)throws IOException;}
     private interface Response {void read(Parcel p)throws IOException;}
 
@@ -81,6 +112,7 @@ final class RuntimePeer implements AutoCloseable {
             if(!endpoint.transact(code,in,out,0))throw new IOException("Runtime protocol");
             out.readException();
             int result=out.readInt();
+            if(code==RuntimeWire.START&&result==9)throw new Unfinished();
             if(result!=0)throw new IOException("Runtime operation "+code+" failed ["+result+"]");
             if(out.readInt()!=uid||closed.get())throw new IOException("Runtime disconnected");
             response.read(out);
@@ -163,12 +195,15 @@ final class RuntimePeer implements AutoCloseable {
         disconnect();
         var data=Parcel.obtain(endpoint);
         try{
-            endpoint.unlinkToDeath(death,0);
             data.writeInterfaceToken(RuntimeWire.ID);
             data.writeStrongBinder(owner);
             endpoint.transact(RuntimeWire.CLOSE,data,null,IBinder.FLAG_ONEWAY);
         }catch(RemoteException|RuntimeException ignored){/* lost endpoint */}
-        finally{data.recycle();}
+        finally{
+            data.recycle();
+            try{endpoint.unlinkToDeath(death,0);}catch(RuntimeException ignored){}
+            try{app.unbindService(lease);}catch(IllegalArgumentException ignored){}
+        }
     }
 }
 

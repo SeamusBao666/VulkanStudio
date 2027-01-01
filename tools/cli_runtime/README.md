@@ -16,7 +16,7 @@ python3 -B tools/cli_runtime/source_cli.py "$out" --cache "$cache" --audit "$aud
 
 ```powershell
 $packageArgs = @('--input',$inputs,'--source',$sourceOut,'--reviewed-provenance-sha256',$reviewedSha,
-    '--notices',$noticesZip,'--reviewed-notices-sha256',$noticesSha,'--version','10')
+    '--notices',$noticesZip,'--reviewed-notices-sha256',$noticesSha,'--version','11')
 python -B tools/cli_runtime/pack.py @packageArgs --out "$output/runtime-test.apk" --host dev.vklab.lab.cliproof --debug-keystore $testKeystore
 python -B tools/cli_runtime/pack.py @packageArgs --out "$output/runtime-unsigned.apk" --host dev.vklab.lab --personal-preview
 ```
@@ -37,6 +37,7 @@ if ($LASTEXITCODE) { throw 'wire' }
 ## 运行接口 v3
 
 - 宿主声明对 `${applicationId}.runtime` 的可见性及其 `.BIND` 权限，使用 `RuntimePeer.intent` 从前台发起明确的 Activity 请求。组件核对调用方包与签名，仅返回此连接的 Binder。宿主确认声明权限的包、signature 级别、协议版本、签名和独立 UID。每笔调用都重新核对宿主 UID、唯一包名、签名权限和本次 owner。
+- 宿主 74 要求组件 11 或更新版。前台配对成功后，宿主在任务期间绑定同进程、同一签名权限保护的 `RuntimeLease`，让 Android 在长推理或等待决定期间识别依赖。该服务不接收命令，不创建工作区，不提供后台启动入口。任务关闭或连接断开时解除绑定。出现 CX-BIND-009 时通过系统应用信息强行停止运行组件，再从宿主打开，无须清除数据。
 - `START` 接收作用域标识、短期票据、本机端口和专用模型目录选择，传递两个 stdio 文件描述符和一条工程文件管道。组件从系统安装的只读 nativeLibraryDir 启动 app-server。响应包含 cwd 与本地状态的存在性。宿主仍需复核账号、工程指纹、线程 ID、环境根和实时 MCP。仅匹配 scope 不能授予操作权限。
 - `SNAPSHOT` 返回暂存工作区的文本。`REPLACE` 收到期望文件和目标文件，先读回比对，再在同一文件系统切换暂存目录。前后不符就停止。快照通过长度前缀的 UTF-8 文件流传输，拒绝非法路径、无效编码、空字节、重复项和多余数据。私有文档、二进制资产及用户 Skill 留在宿主。组件提供 `vf-project` 作为内置工作区 Skill。永久发布、冲突、撤销与去重留在宿主。
 - `KEEP` 是完成时的最后一笔同步调用。仅当前签名宿主可确认。组件等待下属进程退出、核实占用标记已消失，随后删除暂存工程，只把会话记录和状态数据库移动到当前随机标识对应的留存目录。成功后宿主才可保存恢复信息。关闭历史、任务取消或未收到 `KEEP` 时，回收后移除当前工作区和会话。异常终止时未能安全清理的暂存目录会在下次确认可启动后处理，不能直接恢复。宿主和组件均要求协议 v3。
@@ -61,13 +62,16 @@ python -B @probe install absent pair notices sizes
 python -B @probe astra-mode-surface astra-mode-wait astra-mode-child-read astra-mode-mcp astra-mode-resume
 python -B @probe astra-native astra-mode-multi astra-mode-no-proof astra-mode-edit siwc-native siwc-review
 python -B @probe astra-mode-image astra-mode-write astra-mode-break recover
+python -B @probe astra-decision-allow astra-decision-hold astra-decision-deny astra-decision-cancel astra-decision-stale astra-decision-recreate
+python -B @probe astra-mode-edit-run astra-mode-edit-boundary astra-stream-native astra-stream-fast astra-stream-slow deepseek-delay
+python -B @probe astra-stream-eof astra-stream-blank astra-stream-empty astra-stream-reasoning astra-stream-extra astra-stream-stop astra-stream-timeout
 python -B @probe native draft resume steer shell cancel
 python -B @probe remove absent clean
 ```
 
 在一个空闲 ARM64 设备上串行运行。初装需要没有同名 QA 包。脚本记录三个 APK 的 SHA-256，并在更新及卸载前重新检查已安装版本。refresh 只更新宿主和测试包，pair 只安装或更新运行组件。参数 screen 单独测试待机和唤醒，须在已获许可的空闲测试设备上执行，遇到系统锁屏由本人处理。Android 报告严重发热时停止测试，等待设备正常降温后再继续。sizes 通过单独测试入口取得应用字节数。记录的 df 峰值为分区全局采样，含系统噪声。
 
-除显式启动的云验证外，模型事件来自合成夹具。实际启动的引擎、签名校验、工具、文件、界面、编译器、会话与 Android 生命周期均使用设备实现。工具请求需要人工许可时停止并记录，不替用户批准。child 和 returned 分别表示已收到子任务请求、结果已交还父线程。图片上传只核对字节。write 运行前核对固定示例，并从控制台返回代码页再撤销和重做。
+除显式启动的云验证外，模型事件来自合成夹具。实际启动的引擎、签名校验、工具、文件、界面、编译器、会话与 Android 生命周期均使用设备实现。只有 astra-decision 系列在无账号、合成模型和固定临时工程中操作专属 QA 确认框。其余场景遇人工确认时停止并记录。child 和 returned 分别表示已收到子任务请求、结果已交还父线程。图片上传只核对字节。write 运行前核对固定示例，并从控制台返回代码页再撤销和重做。
 
 ## ChatGPT 订阅的离线回归
 
@@ -78,10 +82,15 @@ python -B @probe remove absent clean
 | astra-native、astra-mode-wait | 普通发送经原厂 exec 计算，异步执行由 wait 回收结果 |
 | astra-mode-child-read | 每次生成未知随机值。子线程实际读头文件，父线程收到相同结果。新建 provider 后原线程续聊，无工具重放 |
 | astra-mode-mcp、astra-mode-multi | 实际查询临时工程。任意脚本内可多次调用，跨 yield 仍须逐项核验 |
-| astra-mode-no-proof、astra-mode-edit | 缺少身份时报 CX-SSE-112，人工审批出现时停止并核对零改动 |
-| siwc-native、siwc-review | 延迟发现后直接调用 MCP，核对查询回执及人工审批边界 |
+| astra-mode-no-proof、astra-mode-edit | 缺少身份时报 CX-SSE-112。自动模式替换已授权工程中的唯一匹配，核对一次写入、撤销与重做 |
+| astra-mode-edit-run、astra-mode-edit-boundary | 明确要求试跑时核对控制台输出。仅要求测试时，相同的复合操作须先确认且不得提前修改 |
+| astra-decision-* | 手动模式下允许、等待后允许、拒绝、撤销、过期与窗口重建。允许时核对数字请求 ID 对应的回复、resolved、工具实际执行、完成、正文与回合结束 |
+| astra-stream-*、deepseek-delay | 流式进度、推理与空白、超时、用户中止、Code Mode 回执和第二次模型请求延迟。模型用量为固定回放值 |
+| siwc-native、siwc-review | 延迟发现后直接调用 MCP，核对自动模式下查询与授权工程读取均只有一份回执 |
 | astra-mode-write、astra-mode-break、recover | 原生命令写入、真实编译运行与撤销重做。仅在一次发布且后续合成请求挂起时中止 QA 宿主，新进程复核草稿及无重交 |
 | astra-mode-resume、astra-mode-image | 核对原线程、作用域、根路径、第二次真实 MCP 回执及原始 PNG 字节 |
+
+内部 `vf` MCP 使用本次任务的本机地址和短期票据，不需要开启外部 MCP。在可信工程的自动模式下，仅将 `vf.read` 和 `vf.edit` 通过原厂逐工具配置交给宿主共享授权层。编辑前重新核对工程、来源、运行意图和附件范围。手动模式不传这些覆盖项。原生 Shell、文件审批和其他工具保留原有策略。授权模式变化后原生线程不复用旧策略。收到 `serverRequest/resolved` 仅代表请求已关闭，必须单独核对工具回执和任务结果。
 
 签名组件上报的真实 `item/started` 与新鲜 SSE 调用共同建立关联。直接调用还须匹配原始参数与 call ID。嵌套调用用 `_meta.itemId` 找到对应 exec，并以独立的 `callId` 核验当前线程、回合、窗口、会话、名称和完整参数。HTTP 先到最多等待 500 ms，迟到、重放、缺失或有歧义的调用不执行。关联不授予操作权限。原厂审批和现有编辑器权限继续生效。已完成的子消息只在作用域、工程、线程及组件留存均匹配时按摘要恢复。
 

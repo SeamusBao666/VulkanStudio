@@ -19,9 +19,11 @@ final class CodexStdio implements AgentDriver {
         default void result(String id,List<String> images){}
     }
     interface Native extends Proof {
+        default void mark(String event){}
         String cwd();
         String previous();
         boolean remember();
+        boolean localApproval();
         void started(String thread);
         boolean approve(String summary,Set<String> paths)throws IOException;
         void sync()throws IOException;
@@ -274,6 +276,12 @@ final class CodexStdio implements AgentDriver {
                 "warning","configWarning","deprecationNotice","skills/changed",
                 "thread/compacted","item/reasoning/summaryTextDelta","item/reasoning/summaryPartAdded",
                 "item/reasoning/textDelta","model/verification","model/safetyBuffering/updated" -> {}
+            case "serverRequest/resolved" -> {
+                if(runtime==null)throw failure(Problem.NOTIFICATION);
+                // Informational only. No grant or task completion from a resolved request.
+                if(data.opt("requestId") instanceof BigDecimal n&&n.scale()==0&&n.precision()<19&&requests.contains(n.longValue()))
+                    runtime.mark("resolvedNumber");
+            }
             case "error" -> throw failure(Problem.SERVER);
             // Native informational and progress notifications have no operation authority.
             default -> {if(runtime==null)throw failure(Problem.NOTIFICATION);}
@@ -304,6 +312,7 @@ final class CodexStdio implements AgentDriver {
                     var eligible=messages.remove(key);
                     require(eligible!=null&&item.opt("text") instanceof String,Problem.MESSAGE);
                     if(eligible&&canFinish(item)){
+                        if(runtime!=null)runtime.mark("finalMessage");
                         answerId=key;
                         answer=(String)item.get("text");
                     }else answer=answerId="";
@@ -391,6 +400,11 @@ final class CodexStdio implements AgentDriver {
                     "\nUse the vf MCP server for VicoFun editor actions, project builds, run and output checks. "+
                     "Only work on this authorized project. Never access credentials or use another project. "+
                     "Use relative source paths. The terminal in the editor and native shell are distinct.");
+                // Delegate only our editor's read and single-match edit to the existing task grant.
+                // No unscoped server approval, shell, raw file writes, network or run permission.
+                if(runtime.localApproval())options.put("config",obj(
+                    "mcp_servers.vf.tools.read.approval_mode","approve",
+                    "mcp_servers.vf.tools.edit.approval_mode","approve"));
                 if(runtime.previous()==null)started=request(2,"thread/start",options.put("ephemeral",!runtime.remember()));
                 else started=request(2,"thread/resume",options.put("threadId",runtime.previous()));
             }
@@ -437,6 +451,7 @@ final class CodexStdio implements AgentDriver {
         require(request instanceof BigDecimal n&&requests.add(n.longValueExact()),Problem.REPLAY);
         boolean ok=false;
         if(method.equals("mcpServer/elicitation/request")){
+            runtime.mark("requestNumber");
             // No login, arbitrary forms, URL launch, extra scopes or session-wide approval.
             var schema=p.optJSONObject("requestedSchema");
             var props=schema==null?null:schema.optJSONObject("properties");
@@ -447,6 +462,7 @@ final class CodexStdio implements AgentDriver {
                 (props==null||props.length()==0)&&(required==null||required.length()==0)&&!message.isBlank()&&message.length()<=2500)
                 ok=runtime.approve("Codex · VicoFun MCP\n"+message,null);
             send(obj("id",request,"result",obj("action",ok?"accept":"decline","content",ok?obj():JSONObject.NULL)));
+            runtime.mark(ok?"acceptedNumber":"declinedNumber");
             return;
         }
         String item=p.optString("itemId","");
@@ -589,6 +605,7 @@ final class CodexStdio implements AgentDriver {
                     require("agentMessage".equals(last.opt("type"))&&canFinish(last)&&
                         answerId.equals(last.opt("id"))&&answer.equals(last.opt("text")),Problem.MESSAGE);
                     current(host);
+                    if(runtime!=null)runtime.mark("turnDone");
                     return answer;
                 }
                 case "thread/tokenUsage/updated" -> {

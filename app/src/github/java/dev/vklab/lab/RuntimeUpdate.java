@@ -30,7 +30,7 @@ final class RuntimeUpdate {
                 var buf=ByteBuffer.wrap(xml);
                 require(pkg.equals(ApkUtils.getPackageNameFromBinaryAndroidManifest(buf.duplicate())));
                 long code=ApkUtils.getLongVersionCodeFromBinaryAndroidManifest(buf.duplicate());
-                if(code<10||code<=installedCode||code>2_100_000_000L)throw new IOException("Runtime version");
+                if(code<11||code<=installedCode||code>2_100_000_000L)throw new IOException("Runtime version");
                 require(ApkUtils.getMinSdkVersionFromBinaryAndroidManifest(buf.duplicate())<=sdk
                     &&ApkUtils.getTargetSdkVersionFromBinaryAndroidManifest(buf.duplicate())>=36
                     &&!ApkUtils.getDebuggableFromBinaryAndroidManifest(buf.duplicate()));
@@ -51,14 +51,17 @@ final class RuntimeUpdate {
         }
     }
 
-    private static String manifest(ByteBuffer xml,String pkg,int protocol)throws Exception {
+    static String manifest(ByteBuffer xml,String pkg,int protocol)throws Exception {
         var p=new AndroidBinXmlParser(xml);
         String version=null, permission=pkg+".BIND";
-        boolean declared=false,entry=false,bound=false,app=false;
+        boolean declared=false,entry=false,bound=false,app=false,lease=false;
+        String parent="",component="";
         for(int e=p.next();e!=AndroidBinXmlParser.EVENT_END_DOCUMENT;e=p.next()){
             if(e!=AndroidBinXmlParser.EVENT_START_ELEMENT)continue;
             String tag=p.getName();
             require(p.getNamespace().isEmpty()&&!tag.equals("uses-split"));
+            if(p.getDepth()==2)parent=tag;
+            if(p.getDepth()==3)component=tag;
             if(p.getDepth()==1){
                 require(tag.equals("manifest")&&version==null);
                 var blocked=List.of("sharedUserId","split","configForSplit","requiredSplitTypes",
@@ -71,22 +74,36 @@ final class RuntimeUpdate {
                         &&integer(p,"protectionLevel",0x01010009)==2);
                 declared=true;
             }else if(p.getDepth()==2&&tag.equals("application")){
-                require(!app&&!flag(p,"allowBackup",0x01010280)&&flag(p,"extractNativeLibs",0x010104ea));
+                // Pin the common process as well as both protected entry points.
+                require(!app&&p.getAttributeCount()==4&&!text(p,"label",0x01010001).isBlank()
+                        &&!flag(p,"debuggable",0x0101000f)&&!flag(p,"allowBackup",0x01010280)
+                        &&flag(p,"extractNativeLibs",0x010104ea));
                 app=true;
             }else if(p.getDepth()==3&&tag.equals("activity")){
-                require(app&&!entry&&"dev.vklab.lab.OpenRuntime".equals(text(p,"name",0x01010003))
-                        &&flag(p,"exported",0x01010010)&&permission.equals(text(p,"permission",0x01010006)));
+                require(parent.equals("application")&&!entry&&p.getAttributeCount()==4
+                        &&"dev.vklab.lab.OpenRuntime".equals(text(p,"name",0x01010003))
+                        &&flag(p,"excludeFromRecents",0x01010017)&&flag(p,"exported",0x01010010)
+                        &&permission.equals(text(p,"permission",0x01010006)));
                 entry=true;
+            }else if(p.getDepth()==3&&tag.equals("service")){
+                require(parent.equals("application")&&!lease&&p.getAttributeCount()==3
+                        &&"dev.vklab.lab.RuntimeLease".equals(text(p,"name",0x01010003))
+                        &&flag(p,"exported",0x01010010)&&permission.equals(text(p,"permission",0x01010006)));
+                lease=true;
             }else if(p.getDepth()==4&&tag.equals("meta-data")){
-                require(entry&&!bound&&"runtimeProtocol".equals(text(p,"name",0x01010003))
+                require(component.equals("activity")&&!bound&&p.getAttributeCount()==2
+                        &&"runtimeProtocol".equals(text(p,"name",0x01010003))
                         &&integer(p,"value",0x01010024)==protocol);
                 bound=true;
             }else if(p.getDepth()>=3){
-                // Only the existing query and single protected entry are supported.
-                require(p.getDepth()==3&&tag.equals("package")&&!entry);
+                require(p.getDepth()==3&&parent.equals("queries")&&tag.equals("package")
+                        &&p.getAttributeCount()==1&&pkg.equals(text(p,"name",0x01010003)+".runtime"));
+            }else if(p.getDepth()==2){
+                require(tag.equals("queries")||tag.equals("uses-sdk")||tag.equals("uses-permission")
+                        &&p.getAttributeCount()==1&&"android.permission.INTERNET".equals(text(p,"name",0x01010003)));
             }
         }
-        require(version!=null&&declared&&entry&&bound);
+        require(version!=null&&declared&&app&&entry&&bound&&lease);
         return version;
     }
     private static int attr(AndroidBinXmlParser p,String name,int resource,int type)throws Exception{

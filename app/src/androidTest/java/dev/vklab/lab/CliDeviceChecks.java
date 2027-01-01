@@ -93,7 +93,7 @@ final class CliDeviceChecks {
     }
     private CliDeviceChecks(StudioAiChecks t,StudioActivity editor,Bundle result,String which)throws Exception{
         test=t;a=editor;status=result;mode=which;
-        vendor=Set.of("deepseek","live","write").contains(mode)?ApiVendor.DEEPSEEK:ApiVendor.OPENAI;
+        vendor=Set.of("deepseek","deepseek-delay","live","write").contains(mode)?ApiVendor.DEEPSEEK:ApiVendor.OPENAI;
         menus=new CodexUiChecks(t,editor,vendor,false);panel=menus.panel;
     }
     private <T>T ui(Callable<T> f)throws Exception{
@@ -158,7 +158,7 @@ final class CliDeviceChecks {
                 :obj("command","/system/bin/cat src/visible.h","login",false);
             item=obj("type","function_call","name",name,"call_id","qa_cmd","id","fc_cmd","arguments",args.toString(),"status","completed");
             command=true;
-        }else if(n==1&&Set.of("openai","deepseek").contains(mode)||n==2&&mode.equals("resume")){
+        }else if(n==1&&Set.of("openai","deepseek","deepseek-delay").contains(mode)||n==2&&mode.equals("resume")){
             if(readName==null)throw new IOException("missing MCP");
             item=obj("type","function_call","name",readName,"call_id","qa_read","id","fc_read","status","completed",
                      "arguments",obj("text","4801").toString());
@@ -172,6 +172,15 @@ final class CliDeviceChecks {
         String rid="response_"+n;
         var output=obj("id",rid,"model",menus.model,"output",new JSONArray().put(item),"status","completed",
                 "usage",obj("input_tokens",42,"output_tokens",8,"total_tokens",50));
+        if(mode.equals("deepseek-delay")){
+            if(n==2){
+                check(read,"missing first tool receipt");
+                status.putBoolean("readBeforeWait",true);
+                Thread.sleep(45000);
+            }
+            output.put("usage",obj("input_tokens",13328,"output_tokens",117,"total_tokens",13445,
+                "input_tokens_details",obj("cached_tokens",11712)));
+        }
         return "data: "+obj("type","response.created","response",obj("id",rid))+"\n\n"+
                "data: "+obj("type","response.output_item.done","item",item,"output_index",0)+"\n\n"+
                "data: "+obj("type","response.completed","response",output)+"\n\n";
@@ -302,6 +311,12 @@ final class CliDeviceChecks {
                     var rpc=field(driver,"channel");
                     if(rpc!=null)for(String key:List.of("lastEvent","mainEvent","lastRequest","rpcStatus"))
                         status.putString(key,String.valueOf(field(rpc,key)));
+                }
+                if(mode.equals("deepseek-delay")){
+                    var t=task.totals();
+                    status.putLong("input",t.input());status.putLong("output",t.output());status.putLong("cached",t.cached());
+                    check(posts==2&&t.tools()==1&&t.input()==26656&&t.output()==234&&t.cached()==23424&&
+                        status.getBoolean("readBeforeWait")&&feed.contains(marker),"second reply after read");
                 }
                 if(live||mode.equals("write")){
                     status.putInt("providerPosts",task.totals().posts());

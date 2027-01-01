@@ -94,7 +94,7 @@ def stage_native(options, temp, readelf):
 def build(options, temp):
     qa = options.host == "dev.vklab.lab.cliproof" and options.debug_keystore and not options.personal_preview
     preview = options.host == DEFAULT and options.personal_preview and not options.debug_keystore
-    check((qa or preview) and options.package == options.host + ".runtime" and options.version >= 10,
+    check((qa or preview) and options.package == options.host + ".runtime" and options.version >= 11,
           "Expected dedicated QA or unsigned personal preview")
     check(re.fullmatch("[a-f0-9]{64}", options.reviewed_notices_sha256), "Pin the reviewed notices archive")
     source_cli.pin(options.notices, options.reviewed_notices_sha256)
@@ -122,7 +122,7 @@ def build(options, temp):
     classes.mkdir()
     run(java / ("javac" + EXT), "-encoding", "UTF-8", "--release", "17", "-cp", android,
         "-d", classes, generated, PEER, HERE / "RuntimeEndpoint.java", HERE / "OpenRuntime.java",
-        HERE / "WorkspaceFiles.java")
+        HERE / "WorkspaceFiles.java", HERE / "RuntimeLease.java")
     run(java / ("java" + EXT), "-cp", bt / "lib/d8.jar", "com.android.tools.r8.D8",
         "--lib", android, "--min-api", "34", "--output", classes, *sorted(classes.rglob("*.class")))
     run(llvm / ("clang" + EXT), "--target=aarch64-linux-android34", "-Os", "-Wall", "-Wextra",
@@ -141,6 +141,7 @@ def build(options, temp):
                   android:excludeFromRecents="true" android:permission="{options.package}.BIND">
             <meta-data android:name="runtimeProtocol" android:value="{protocol}"/>
         </activity>
+        <service android:name="dev.vklab.lab.RuntimeLease" android:exported="true" android:permission="{options.package}.BIND"/>
     </application>
 </manifest>\n""", encoding="utf8")
     raw = temp / "base.apk"
@@ -201,7 +202,7 @@ def main():
     parser.add_argument("--out", required=True, type=Path, help="New APK filename, with adjacent .json")
     parser.add_argument("--source", required=True, type=Path, help="Output directory of source_cli.py")
     parser.add_argument("--reviewed-provenance-sha256", required=True, help="Independent SHA-256 pin for provenance.json")
-    parser.add_argument("--version", type=int, default=10)
+    parser.add_argument("--version", type=int, default=11)
     parser.add_argument("--debug-keystore", type=Path, help="For separate test package names only")
     parser.add_argument("--personal-preview", action="store_true", help="Only produce unsigned dev.vklab.lab.runtime")
     parser.add_argument("--notices", type=Path, required=True)

@@ -19,7 +19,7 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
     private final CodexImages images;
     private final SharedPreferences ledger;
     private final String scope;
-    private final boolean remember;
+    private final boolean remember,localApproval;
     private final PowerManager power;
     private final PowerManager.OnThermalStatusChangedListener heat;
     private final Consumer<Throwable> failure;
@@ -31,6 +31,7 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
     private String root,prior,id;
     private final Set<String> messages=new HashSet<>();
     private boolean established;
+    volatile boolean awaitingCodeMode;
     private final Set<String> writers=new HashSet<>();
     private boolean abandoned;
     private int inputRevision;
@@ -79,13 +80,13 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
         }
         return out.toString();
     }
-    private void mark(String code){
+    @Override public void mark(String code){
         if(BuildConfig.CLI_CODE_MODE_PROOF&&trace.length()<400)trace.append(code).append(" ");
     }
     public synchronized void mcpEvent(JSONObject item,String turn,boolean start)throws Exception{
         if(!bindings.active()||closed)return;
         String key=item.getString("id");
-        if(!start){bindings.end(key);notifyAll();return;}
+        if(!start){bindings.end(key);mark("itemDone");notifyAll();return;}
         if(!"vf".equals(item.opt("server"))||item.optJSONObject("arguments")==null||
             menu.stream().noneMatch(d->d.name().equals(item.opt("tool"))))return;
         check();
@@ -99,7 +100,9 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
         workspace=host.workspace();
         remember=workspace.remember();
         menu=List.copyOf(host.actions().definitions());
-        scope=hash(workspace.scope()+"\n"+model.provider()+"\n"+model.id()+"\n"+menu);
+        // Never resume an automatic native configuration after a change of trust or approval mode.
+        localApproval=workspace.automatic();
+        scope=hash(workspace.scope()+"\n"+model.provider()+"\n"+model.id()+"\n"+menu+"\n"+localApproval);
         ledger=a.getSharedPreferences("runtime_session",0);
         power=a.getSystemService(PowerManager.class);
         heat=status->{if(status>=PowerManager.THERMAL_STATUS_SEVERE&&!closed)
@@ -135,6 +138,7 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
         if(!peer.sameScope()){prior=null;messages.clear();}
         return peer;
     }
+    public boolean localApproval(){return localApproval;}
     public String cwd(){return root;}
     public boolean remember(){return remember;}
     public String previous(){return prior;}
@@ -200,6 +204,7 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
         return "mcp__vf".equals(namespace)||"vf".equals(namespace)?name:null;
     }
     private synchronized String post(byte[] request)throws Exception{
+        awaitingCodeMode=false;
         check();
         String body=UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(request)).toString();
         var data=ApiReply.strict(body);
@@ -237,9 +242,11 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
                 var metadata=data.getJSONObject("client_metadata").getString("x-codex-turn-metadata");
                 var turn=ApiReply.strict(metadata).getString("turn_id");
                 bindings.register(item.getString("id"),item.getString("call_id"),id,turn);
+                awaitingCodeMode=true;
                 mark("accepted");
             }
             if(!"function_call".equals(item.opt("type")))continue;
+            if(!compact&&item.isNull("namespace")&&"wait".equals(item.opt("name")))awaitingCodeMode=true;
             String name=tool(item.optString("namespace"),item.getString("name"));
             if(name==null)continue;
             String key=item.getString("call_id");
