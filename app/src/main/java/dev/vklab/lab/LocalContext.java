@@ -8,6 +8,22 @@ import static dev.vklab.lab.StudioActions.clip;
 final class LocalContext {
     private LocalContext(){}
     private static final int LIMIT=512;
+    // The initial snapshot and the live atomic list share a cursor over readable paths.
+    // Keep a long first path whole. Never consume the first entry of the next page.
+    static JSONObject sources(Project project,int offset){
+        var paths=new JSONArray();
+        int index=0,bytes=0;
+        for(String path:project.files.keySet()){
+            if(Project.document(path)||Project.binaryFile(path)||!Project.deviceFileName(path))continue;
+            if(index++<offset)continue;
+            int size=path.getBytes(java.nio.charset.StandardCharsets.UTF_8).length+3;
+            if(paths.length()>0&&(paths.length()>=10||bytes+size>320))
+                return Protocol.obj("paths",paths,"next",offset+paths.length());
+            paths.put(path);
+            bytes+=size;
+        }
+        return Protocol.obj("paths",paths);
+    }
     static String excerpt(String text){
         if(text.length()<=LIMIT)return text;
         int error=text.indexOf("error:");

@@ -72,7 +72,7 @@ final class StudioActions {
     private final DeviceRunner runner;
     private final boolean library;
     private final LinkedHashMap<String,String> samples=new LinkedHashMap<>();
-    boolean changed,backed;
+    boolean changed,backed,localSources;
     final EditGuard edits;
     final GitActions git=new GitActions();
 
@@ -470,6 +470,7 @@ final class StudioActions {
             case "skill_list":return a.skills.catalog(p,!a.operator.chatting(),offset);
             case "skill_read":return a.skills.read(p,!a.operator.chatting(),c.getString("name"),path,offset);
             case "list":{
+                if(localSources)return LocalContext.sources(p,offset);
                 JSONArray paths=new JSONArray();int i=0;
                 for(String k:p.files.keySet())if(!Project.document(k)&&i++>=offset&&paths.length()<128)paths.put(k);
                 var hidden=p.documentFolders();

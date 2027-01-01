@@ -64,7 +64,7 @@ final class TaskActions implements AgentDriver.Actions,AutoCloseable {
     @Override public List<AgentDriver.Definition> definitions(){
         var all=menu().definitions;
         if(localTools!=LocalLlama.SHORT_TOOLS)return all;
-        // Required fields plus the existing read cursor. No new routes or privileges.
+        // Required fields plus the existing read/list cursors. No new routes or privileges.
         return all.stream().map(LocalLlama::shortDefinition).toList();
     }
 
@@ -96,6 +96,7 @@ final class TaskActions implements AgentDriver.Actions,AutoCloseable {
             command=resume?Protocol.obj("action","browser_open","target","current"):valid;
         }catch(Exception invalid){
             String reason=invalid.getClass()==IOException.class?invalid.getMessage():"无效工具参数";
+            if(localTools!=null&&"read".equals(name))reason+=" "+LocalLlama.READ_HINT;
             return new AgentDriver.Result(reason,true);
         }
         var reply=new LocalBridge.Pending(main,this,()->!closed);

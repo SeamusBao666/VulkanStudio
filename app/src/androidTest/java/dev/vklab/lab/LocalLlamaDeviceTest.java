@@ -159,7 +159,7 @@ public final class LocalLlamaDeviceTest extends Instrumentation {
             check(Set.of("import","cancel-import","chat","repair","cancel","cancel-decode","flat","delete","window","window8","window4",
                 "restart","vendors","long","long-pair","overflow","picker","download-cancel","download",
                 "download-arm","import-arm","partial-safe","crash-arm","restart-safe",
-                "background","screen","multi","undo","cancel-loading","xr","xr-sim","xr-nohands","xr-sim-nohands","store-fault").contains(scenario),"explicit case required");
+                "background","screen","multi","discover","undo","cancel-loading","xr","xr-sim","xr-nohands","xr-sim-nohands","store-fault").contains(scenario),"explicit case required");
             if(scenario.equals("screen"))check(screenNonce.matches("[0-9a-f]{16}"),"exclusive host probe required");
             appTraffic=traffic();
             a=(StudioActivity)startActivitySync(new Intent(ctx,StudioActivity.class)
@@ -575,15 +575,27 @@ public final class LocalLlamaDeviceTest extends Instrumentation {
         check(sim||LocalModel.ready(a),"import first");
         check(sim||chat||main(()->panel.engine()==AgentDriver.Engine.ADK&&a.approvalMode()==Approval.AUTO),
             "requires existing ADK + automatic mode; no approval changes made");
-        String token=UUID.randomUUID().toString().substring(0,8);
-        int n=longLog?43:10+Math.floorMod(token.hashCode(),80);
+        boolean discover=scenario.equals("discover");
+        String token=discover?"volume":UUID.randomUUID().toString().substring(0,8);
+        int n=discover?5:longLog?43:10+Math.floorMod(token.hashCode(),80);
         String prefix="result-"+(longLog?"extended":token)+"=";
         String source="#include <cstdio>\nint main() {\n    const int answer = "+n+" * 7;\n"
             +"    std::printf(\""+prefix+"%d\\n\", anser);\n    return 0;\n}\n";
-        String project="LocalTrial-"+token;
+        String project=discover?"LocalTrial-体积计算器":"LocalTrial-"+token;
         Map<String,String> files=Map.of(Project.ENTRY,source);
         boolean multi=scenario.equals("multi");
         String replacement=multi?"charge_"+UUID.randomUUID().toString().substring(0,6):"answer";
+        if(discover){
+            String path="计费/体积/rates.hpp";
+            String header="#pragma once\nconstexpr int unitRate = 7;\n"
+                +"inline int volumeFee(int cubicMeters) { return cubicMeters * unitRate; }\n";
+            String calculator="#include <cstdio>\n#include \""+path+"\"\nint main() {\n"
+                +"    const int volume = "+n+" * 2 * 3;\n"
+                +"    std::printf(\""+prefix+"%d\\n\", volumeFee(volume));\n    return 0;\n}\n";
+            files=new java.util.LinkedHashMap<>();
+            files.put(Project.ENTRY,calculator);
+            files.put(path,header);
+        }
         if(multi){
             String header="#pragma once\ninline int "+replacement+"(int units) { return units * 7; }\n"
                 +"inline int rebate(int units) { return units / 2; }\n";
@@ -612,6 +624,16 @@ public final class LocalLlamaDeviceTest extends Instrumentation {
                     "sourceId",fixture.id(),"window",LocalModel.window(a)));
                 stage("trial="+attempt+" window="+LocalModel.window(a));
                 main(()->{a.loadDraft(fixture.copy());return null;});
+                if(discover){
+                    prepare(false);
+                    check(main(()->!((android.widget.CheckBox)field(panel,"code")).isChecked()
+                        &&!((android.widget.CheckBox)field(panel,"log")).isChecked()
+                        &&Project.ENTRY.equals(a.activePath())&&a.unchanged(fixture)),"unexpected attachment or draft");
+                    String prior=main(()->a.report().optString("id"));
+                    submit("请把当前 3D 计算器的体积计费标准从每立方米 7 元改为 9 元。只改费率，保持原来的体积计算和输出格式。改好后编译运行，核对实际输出。");
+                    verifyRepair(fixture,prior,prefix+(n*2*3*9),"9");
+                    return;
+                }
                 if(scenario.equals("screen")){
                     screen(fixture);
                     return;
@@ -977,7 +999,8 @@ public final class LocalLlamaDeviceTest extends Instrumentation {
         await("restore draft",15,()->a.operator.canUndo()&&visible(undoButton()));
         main(()->{
             check(a.unchanged(repaired)&&a.current().key().equals(fixture.key())&&a.operator.canUndo()
-                &&fixture.name.startsWith("LocalTrial-")&&a.foreground()&&!a.operator.active(),"draft changed before undo");
+                &&fixture.name.startsWith("LocalTrial-")
+                &&a.foreground()&&!a.operator.active(),"draft changed before undo");
             click(undoButton(),"restore draft");
             return null;
         });
@@ -1092,6 +1115,9 @@ public final class LocalLlamaDeviceTest extends Instrumentation {
         released();
         var report=main(a::report);
         var rows=events();
+        boolean discover=scenario.equals("discover");
+        var started=new java.util.HashSet<String>();
+        var finished=new java.util.HashSet<String>();
         var calls=new HashMap<String,String>();
         var paths=new HashMap<String,Integer>();
         var readBeforeEdit=new java.util.HashSet<Integer>();
@@ -1101,10 +1127,16 @@ public final class LocalLlamaDeviceTest extends Instrumentation {
                 var tools=row.optJSONArray("tools");
                 if(tools!=null)for(int i=0;i<tools.length();i++){
                     var tool=tools.getJSONObject(i);
-                    calls.put(tool.getString("id"),tool.getString("name"));
+                    String id=tool.getString("id");
+                    if(discover)check(!id.isBlank()&&!calls.containsKey(id),"missing or repeated tool ID");
+                    calls.put(id,tool.getString("name"));
                     if(tool.has("readPathHash"))paths.put(tool.getString("id"),tool.getInt("readPathHash"));
                 }
+            }else if(discover&&"tool".equals(row.optString("event"))&&"STARTED".equals(row.optString("phase"))){
+                String id=row.getString("id");
+                check(row.getString("name").equals(calls.get(id))&&started.add(id),"unmatched tool start");
             }else if("tool".equals(row.optString("event"))&&"COMPLETED".equalsIgnoreCase(row.optString("phase"))){
+                if(discover)check(started.contains(row.getString("id"))&&finished.add(row.getString("id")),"unmatched tool end");
                 String name=row.getString("name");
                 check(name.equals(calls.get(row.getString("id"))),"unmatched model/tool ID");
                 if(name.equals("read")&&!completed.contains("edit"))readBeforeEdit.add(paths.get(row.getString("id")));
@@ -1114,7 +1146,7 @@ public final class LocalLlamaDeviceTest extends Instrumentation {
         stage("tools="+completed+" status="+report.optString("status"));
         check(has(rows,"request")&&rows.stream().anyMatch(r->"finish".equals(r.optString("event"))&&r.optBoolean("ok")),
             "agent did not finish successfully");
-        check(completed.contains("log")&&completed.indexOf("log")<completed.indexOf("edit")
+        check((discover||completed.contains("log")&&completed.indexOf("log")<completed.indexOf("edit"))
             &&java.util.Collections.frequency(completed,"edit")==1
             &&completed.contains("read")&&completed.indexOf("read")<completed.indexOf("edit")
             &&completed.lastIndexOf("run")>completed.indexOf("edit"),"missing read → edit → run");
@@ -1128,7 +1160,14 @@ public final class LocalLlamaDeviceTest extends Instrumentation {
             LocalModel.record(a,Protocol.obj("event","multi_read","entry",true,"header",true));
         }
         Project repaired=fixture.copy();
-        repaired.files.put(Project.ENTRY,fixture.source().replace("anser",replacement));
+        if(discover){
+            String path=fixture.files.keySet().stream().filter(p->p.endsWith("/rates.hpp")).findFirst().orElseThrow();
+            check(calls.keySet().equals(finished)&&readBeforeEdit.contains(path.hashCode())&&!completed.contains("write")
+                &&rows.stream().noneMatch(r->"receipt".equals(r.optString("event"))&&r.optBoolean("error")),
+                "expected nested header read, successful tool IDs and edit");
+            repaired.files.put(path,fixture.files.get(path).replace("unitRate = 7","unitRate = "+replacement));
+            LocalModel.record(a,Protocol.obj("event","discover_read","readPathHash",path.hashCode(),"matchedIds",finished.size()));
+        }else repaired.files.put(Project.ENTRY,fixture.source().replace("anser",replacement));
         check(main(()->fixture.key().equals(a.current().key())&&a.operator.canUndo()
             &&a.unchanged(repaired)&&repaired.files.equals(a.current().files)
             &&ui.console.getText().toString().contains(expected)),
@@ -1137,6 +1176,6 @@ public final class LocalLlamaDeviceTest extends Instrumentation {
             "compileMs",report.optLong("compileMs"),"runMs",report.optLong("runMs"),"outputMatched",true));
         stage("run="+report.getString("id")+" exit=0 "+expected+" compileMs="+report.optLong("compileMs")
             +" runMs="+report.optLong("runMs"));
-        if(scenario.equals("undo"))verifyUndo(fixture,repaired);
+        if(discover||scenario.equals("undo"))verifyUndo(fixture,repaired);
     }
 }
