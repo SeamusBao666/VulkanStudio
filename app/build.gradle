@@ -185,6 +185,7 @@ android {
             manifestPlaceholders.studioLabel = cliStudioProbe ? 'VicoFun CLI QA · Astra 兼容验证' : 'VicoFun CLI QA'
         }
         manifestPlaceholders.codexEnabled = (withCodex && !cliProduct).toString()
+        buildConfigField 'boolean', 'CLI_CODE_MODE_PROOF', cliProof.toString()
         buildConfigField 'boolean', 'CLI_RUNTIME', cliProduct.toString()
         buildConfigField 'boolean', 'CLI_STUDIO_PROBE', cliStudioProbe.toString()
         buildConfigField 'boolean', 'CODEX_ISOLATED', (withCodex && !cliProduct).toString()
@@ -289,7 +290,7 @@ android {
     if (github) {
         sourceSets.main.java.srcDir('src/githubLive/java')
         buildTypes.release.buildConfigField 'boolean', 'CHECK_UPDATES', 'true'
-        if (localCodex && phone) buildTypes.debug.buildConfigField 'boolean', 'CHECK_UPDATES', 'true'
+        if (localCodex && phone && !cliProof) buildTypes.debug.buildConfigField 'boolean', 'CHECK_UPDATES', 'true'
     }
     // The Play variants keep document export without the package installation permission.
     if (!play) {

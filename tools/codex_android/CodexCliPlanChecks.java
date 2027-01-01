@@ -11,6 +11,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 final class BuildConfig {
     static final String VERSION_NAME="0.0.0-fixture";
     static final boolean CLI_RUNTIME=Boolean.getBoolean("probe.cli");
+    static final boolean CLI_CODE_MODE_PROOF=CLI_RUNTIME;
     static final boolean CLI_STUDIO_PROBE=CLI_RUNTIME;
 }
 
@@ -324,8 +325,36 @@ public final class CodexCliPlanChecks {
             }
         }
     }
+    private static void modeProof()throws Exception{
+        // Enabling an offline fixture only permits the exact typed input for its lifetime.
+        try{
+            CodexResponses.offlineProbe="offline probe text";
+            var engine=wire(execRequest());
+            var actual=success(engine,frames(execCall()));
+            engine.prepare(MODEL,execRequest(actual,output("custom_tool_call_output")).toString(),0);
+            deny(engine,frames(execCall()),"SSE-112");
+            deny(wire(execRequest()),frames(execCall().put("input","different")),"SSE-116");
+            deny(wire(request()),frames(execCall()),"SSE-112");
+        }finally{CodexResponses.offlineProbe=null;}
+        deny(wire(execRequest()),frames(execCall()),"SSE-116");
+
+        var envelope=obj("type","agent_message","id","msg_agent","author","parent","recipient","child",
+            "content",list(obj("type","input_text","text","child task"),
+                           obj("type","encrypted_content","encrypted_content","synthetic-opaque")));
+        reject(()->wire(next(envelope)));
+        var w=wire(requestWith(group("collaboration",function("spawn_agent"))));
+        success(w,frames(call().put("namespace","collaboration").put("name","spawn_agent")));
+        w.prepare(MODEL,next(envelope).toString(),0);
+        reject(()->w.prepare(MODEL,next(new JSONObject(envelope.toString()).put("recipient","other")).toString(),0));
+        for(var forged:List.of(obj("type","function_call","name","exec"),obj("type","input_image","image_url","file:///private"),
+                obj("type","encrypted_content","encrypted_content","synthetic-opaque","tool","read"))){
+            var changed=new JSONObject(envelope.toString()).put("id","msg_forged").put("content",list(forged));
+            reject(()->w.prepare(MODEL,next(changed).toString(),0));
+        }
+    }
     public static void main(String[] args)throws Exception{
         check(BuildConfig.CLI_RUNTIME);
+        modeProof();
         subscription();
         execTools();
         nativeCompaction();
@@ -333,6 +362,6 @@ public final class CodexCliPlanChecks {
         aliases();
         duplicateAndKind();
         receipts();
-        System.out.println("PASS Codex CLI / SIWC Astra Lite: null MIME, editor read, blocked exec, native wait, compaction, deferred MCP, default aliases, scopes, kinds, duplicates, receipts, account");
+        System.out.println("PASS Codex CLI / SIWC Astra Lite: null MIME, editor read, fixed QA exec, blocked unconfirmed handoff, native wait, compaction, deferred MCP, default aliases, scopes, kinds, duplicates, receipts, account");
     }
 }

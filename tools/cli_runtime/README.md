@@ -4,20 +4,12 @@
 
 ## 本机生成与检查
 
-使用 Python 3.11+、JDK 17+、Android SDK 36、build-tools 36.0.0 和 NDK 27.2.12479018。设置 JAVA_HOME、ANDROID_HOME。离线输入为 Termux aarch64 的 codex 0.180.0 归档和 openssl 1:4.1.1 归档，分别命名为 `codex.deb` 和 `openssl.deb`。只解出脚本固定的普通文件，校验两份归档、三个原生文件及授权文本的 SHA-256，不运行包内安装脚本。未将可执行代码放入应用可写目录。
+使用 Python 3.11+、JDK 17+、Android SDK 36、build-tools 36.0.0 和 NDK 27.2.12479018。设置 JAVA_HOME、ANDROID_HOME。离线输入为 Termux aarch64 的 codex 0.180.0 归档和 openssl 1:4.1.1 归档，分别命名为 `codex.deb` 和 `openssl.deb`。只解出脚本固定的普通文件，校验两份归档、四个原生文件及授权文本的 SHA-256，不运行包内安装脚本。未将可执行代码放入应用可写目录。
 
-从仓库根目录运行下列 PowerShell 命令，先将两个路径变量指向自己的私有输入目录和独立输出目录。每次构建使用新的 APK 文件名和同名 JSON。
-
-```powershell
-python -B tools/cli_runtime/pack.py --input $inputs --out "$output/runtime-unsigned.apk" --version 4
-```
-
-正式包使用 `dev.vklab.lab.runtime` 和宿主相同的正式证书，交给现有私有签名流程。核对签名证书、APK 完整性和 zipalign 后再安装。签名后按最终 APK 重新计算摘要。相同包名、相同签名和更大的 versionCode 用于独立升级。移除组件会清除其会话存储，编辑器草稿和撤销栈仍由宿主维护。
-
-实验时仅使用另外的宿主包和测试签名。例如以下命令会生成 `dev.vklab.lab.cliproof.runtime`，该身份不能连接正式应用。
+此实验分支只允许私有签名 QA 宿主与 v9 测试组件。构建前核对上游归档，在签名前仅替换固定主程序只读数据中的同级资源名，使原厂 stdio 能找到安装目录里的 `libcodexmodehost0.so`。主程序前后摘要、辅助程序及其余代码段有独立核对。该方式仅用于定位，随包第三方许可仍需补齐，禁止作为发行包。需要现成的 QA 测试签名和新的输出文件名。
 
 ```powershell
-python -B tools/cli_runtime/pack.py --input $inputs --out "$output/runtime-test.apk" --host dev.vklab.lab.cliproof --debug-keystore $testKeystore
+python -B tools/cli_runtime/pack.py --input $inputs --out "$output/runtime-test.apk" --version 9 --host dev.vklab.lab.cliproof --debug-keystore $testKeystore
 ```
 
 管道编解码的离线回归可以使用 JDK 单独执行。`WireCheck.java` 不打进 APK。测试涵盖超过 1 MiB 的源文件快照、目录和文件名、越界、重复、损坏输入及预算限制。它不验证实际 Binder 或 Android 进程行为。
@@ -36,12 +28,12 @@ if ($LASTEXITCODE) { throw 'wire' }
 - 宿主声明对 `${applicationId}.runtime` 的可见性及其 `.BIND` 权限，使用 `RuntimePeer.intent` 从前台发起明确的 Activity 请求。组件核对调用方包与签名，仅返回此连接的 Binder。宿主确认声明权限的包、signature 级别、协议版本、签名和独立 UID。每笔调用都重新核对宿主 UID、唯一包名、签名权限和本次 owner。
 - `START` 接收作用域标识、短期票据、本机端口和专用模型目录选择，传递两个 stdio 文件描述符和一条工程文件管道。组件从系统安装的只读 nativeLibraryDir 启动 app-server。响应包含 cwd 与本地状态的存在性。宿主仍需复核账号、工程指纹、线程 ID、环境根和实时 MCP。仅匹配 scope 不能授予操作权限。
 - `SNAPSHOT` 返回暂存工作区的文本。`REPLACE` 收到期望文件和目标文件，先读回比对，再在同一文件系统切换暂存目录。前后不符就停止。快照通过长度前缀的 UTF-8 文件流传输，拒绝非法路径、无效编码、空字节、重复项和多余数据。私有文档、二进制资产及用户 Skill 留在宿主。组件提供 `vf-project` 作为内置工作区 Skill。永久发布、冲突、撤销与去重留在宿主。
-- `KEEP` 是完成时的最后一笔同步调用。仅当前签名宿主可确认。组件等待下属进程退出、核实占用标记已消失，随后删除暂存工程，只把会话记录和状态数据库移动到当前随机标识对应的留存目录。成功后宿主才可保存恢复信息。关闭历史、任务取消或未收到 `KEEP` 时，回收后移除当前工作区和会话。异常终止时未能安全清理的暂存目录会在下次确认可启动后处理，不能直接恢复。宿主和组件均要求协议 v2，v1 需要同时升级。
+- `KEEP` 是完成时的最后一笔同步调用。仅当前签名宿主可确认。组件等待下属进程退出、核实占用标记已消失，随后删除暂存工程，只把会话记录和状态数据库移动到当前随机标识对应的留存目录。成功后宿主才可保存恢复信息。关闭历史、任务取消或未收到 `KEEP` 时，回收后移除当前工作区和会话。异常终止时未能安全清理的暂存目录会在下次确认可启动后处理，不能直接恢复。宿主和组件均要求协议 v3。
 - `CLOSE`、Binder 死亡或管道关闭都会中止本次连接。监督进程通过 `PR_SET_CHILD_SUBREAPER` 收养脱离原进程组的后代，只有 `waitid` 确认为自己未回收的直接子进程时才可终止。设备未提供子进程列表时，只将可见的数字目录名作为 waitid 候选，不打开其他进程文件。无法确认退出时等待内核 `ECHILD`。若监督进程本身被异常杀死，未完成标记会阻止新任务。可由本人在系统设置中强行停止该组件后重新打开，宿主会在启动前读取系统 `FLAG_STOPPED`，也支持设备重启后的新开机序号。
 
 每次启动只可恢复同一作用域下已确认的记录，重新导出宿主当前快照，重新生成配置。不同账号、工程或会话需要新作用域。原生命令与 CLI 使用同一组件 UID，工作目录和环境变量过滤不能提供独立安全域。组件具有 INTERNET 权限，宿主的真实凭据不得进入组件。仍须使用原厂审批并在宿主核验所有高权限操作。挂起、系统冻结、断电、异常终止和前后台行为应在目标机型复测。
 
-组件包内 `assets/runtime/MANIFEST.json` 记录 ABI 文件摘要、构建来源与工具能力。基础 Shell 使用 `/system/bin/sh`，依赖系统现有命令，Git、rg、code-mode-host 尚未随组件提供。扩展时按 ABI、版本、摘要和依赖闭包去重，校验 SONAME、许可证和系统可执行路径。新的 CLI 可复用签名入口、生命周期与工作区接口，使用各自的原厂协议。不同供应商不能借此共享凭据。终端界面、PTY 和扩展运行时不在本目录内。
+组件包内 `assets/runtime/MANIFEST.json` 记录 ABI 文件摘要、构建来源与工具能力。基础 Shell 使用 `/system/bin/sh`，依赖系统现有命令，QA 组件附带 Code Mode 辅助程序，Git 和 rg 尚未随组件提供。扩展时按 ABI、版本、摘要和依赖闭包去重，校验 SONAME、许可证和系统可执行路径。新的 CLI 可复用签名入口、生命周期与工作区接口，使用各自的原厂协议。不同供应商不能借此共享凭据。终端界面、PTY 和扩展运行时不在本目录内。
 
 APK 含来自社区归档的 LICENSE、NOTICE 和 Apache-2.0 正文。配方固定在 [Termux 提交](https://github.com/termux/termux-packages/tree/a388fb4a9aa7c97e8cdef802f4ef769503266aa8/packages/codex)。这些材料只用于审查，正式分发前仍须复核二进制来源、静态依赖以及对应的授权和声明要求。
 
@@ -52,11 +44,11 @@ APK 含来自社区归档的 LICENSE、NOTICE 和 Apache-2.0 正文。配方固�
 
 ```powershell
 $flags = @('-PphoneArm64','-PlocalCodex','-Plocal4b','-PcliProduct')
-.\gradlew.bat @flags :app:assembleRelease
 .\gradlew.bat @flags -PcliProof :app:assembleDebug :app:assembleDebugAndroidTest
 $probe = @('tools/cli_runtime/device.py','--serial',$serial,'--runtime',"$output/runtime-test.apk",'--log',"$output/device")
 python -B @probe install absent pair sizes
-python -B @probe deepseek openai shell write draft native resume steer child image cancel reap pauseoff pauseon
+python -B @probe astra-mode-surface astra-mode-wait astra-mode-child-read astra-mode-mcp astra-mode-resume
+python -B @probe astra-mode-mismatch astra-mode-no-proof astra-mode-edit astra-native siwc-native
 python -B @probe remove absent clean
 ```
 
@@ -66,11 +58,15 @@ python -B @probe remove absent clean
 
 ## ChatGPT 订阅的离线回归
 
+`astra-mode-*` 在 QA 中使用合成回复逐项固定脚本。嵌套 MCP 还要求独立预置的一笔操作，并核对当前线程与回合中真实启动事件、工具及完整参数。HTTP 早到最多等 500 毫秒，未匹配则拒绝。编辑遇到人工确认即停止并核对零改动。普通 `astra-native` 仍须拒绝自由脚本。上游嵌套事件未提供父调用身份，不能把该实验推及任意模型输出。
+
+`astra-mode-child` 只验证消息往返。`astra-mode-child-read` 为临时头文件生成随机值，检查父子提示中不含答案，再验证子线程脚本、文件读取回执以及父线程收到的原值。仅 `childFileReceipt`、`childReturned` 及 `childWaitReceipt` 同时成立才算通过。
+
 运行 `python -B tools/codex_android/test_transport.py --cli-plan-only` 验证合成事件、账户变化、调用身份、延迟发现和回执。设备回归沿用上面的独立 QA 包、空测试账号和已签名组件，使用发送按钮。以下场景均拦截模型目录与回复，不验证实际订阅权益。
 
 | 构建 | device.py 场景 | 预期 |
 |---|---|---|
-| 原生 QA | `astra-native` | 已声明的 `functions.exec` 需要当前组件尚不能启动的 Code Mode。停止并显示 `CX-SSE-116`，不改模型或自动重发 |
+| 原生 QA | `astra-native` | 未设置受控脚本时仍停止并显示 `CX-SSE-116`，不改模型或自动重发 |
 | 原生 QA | `siwc-native`、`siwc-review` | 验证原厂搜索返回的当前 VicoFun MCP 声明、只读查询回执，以及需要人工确认时停止 |
 | 仅限兼容验证 | `astra`、`astra-explicit` | 有无默认命名空间都应产生一次已授权的工程读取和一份回执 |
 | 仅限兼容验证 | `astra-wrong`、`astra-duplicate`、`astra-foreign`、`astra-exec` | 错类型、重复调用、跨组和未声明工具均须拒绝，执行数为零 |

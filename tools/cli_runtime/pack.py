@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import tarfile
 import tempfile
@@ -24,6 +25,7 @@ ARCHIVES = {
     "codex.deb": (
         "60c1bb82bde444d4e8cc6ba1acc260ef70cffc6be76b83d32c3741a5907ba9c0",
         {
+            "bin/codex-code-mode-host": ("libcodexmodehost0.so", "4122682b3d0606e3136163fdd2afeaaddb61141ac6f8104a08013a27d5470d73"),
             "bin/codex": ("libcodex.so", "2c5e94f359e57b3de00b7a0c5d20fcd2060dfbbd7d007e80927e08248dda2505"),
             "share/doc/codex/LICENSE": ("LICENSE", "d17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc"),
             "share/doc/codex/NOTICE": ("NOTICE", "9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915"),
@@ -84,6 +86,30 @@ def extract(folder, output):
             check(not wanted, f"Archive missing {list(wanted)}")
 
 
+def android_resource(elf):
+    """Private 0.180.0 path experiment, before packaging/signing. No instruction edits.
+    Replace the single resolver basename in .rodata. Fail closed on any upstream drift.
+    An upstream source option for a signed sibling is required for a maintainable release.
+    """
+    check(digest(elf) == ARCHIVES["codex.deb"][1]["bin/codex"][1], "Unreviewed engine")
+    original, packaged = b"codex-code-mode-host", b"libcodexmodehost0.so"
+    start = 0x31aca9c
+    with elf.open("r+b") as f:
+        head = f.read(64)
+        check(head[:6] == b"\x7fELF\x02\x01" and head[18:20] == b"\xb7\x00", "ARM64")
+        f.seek(struct.unpack_from("<Q", head, 40)[0])
+        size, count, strings = struct.unpack_from("<HHH", head, 58)
+        sections = [struct.unpack("<IIQQQQIIQQ", f.read(size)) for _ in range(count)]
+        section, = [s for s in sections if s[1] == 1 and s[4] <= start and start+len(original) <= s[4]+s[5]]
+        f.seek(sections[strings][4]+section[0])
+        check(f.read(8) == b".rodata\0" and not section[2] & 5, "Read-only data section")
+        f.seek(start)
+        check(len(original)==len(packaged) and f.read(len(original))==original, "Resolver string")
+        f.seek(start)
+        f.write(packaged)
+    check(digest(elf) == "f39045aa3bce66e4cd36d8b8484a29ac1bd17194362ef466a3bcd49dcd3693b1", "Unexpected output")
+
+
 def build(options, temp):
     sdk = Path(os.environ["ANDROID_HOME"])
     java = Path(os.environ["JAVA_HOME"]) / "bin"
@@ -121,10 +147,11 @@ def build(options, temp):
     raw = temp / "base.apk"
     run(bt / ("aapt2" + EXT), "link", "--manifest", manifest, "-I", android, "-o", raw)
     extract(options.input, temp)
+    android_resource(temp / "libcodex.so")
     native = {}
     with zipfile.ZipFile(raw, "a", zipfile.ZIP_DEFLATED, compresslevel=6) as apk:
         apk.write(classes / "classes.dex", "classes.dex")
-        for name in ("libcodex.so", "libssl.so.4", "libcrypto.so.4", "libvfrun.so"):
+        for name in ("libcodex.so", "libcodexmodehost0.so", "libssl.so.4", "libcrypto.so.4", "libvfrun.so"):
             source = temp / name
             dest = "lib/arm64-v8a/" + name
             apk.write(source, dest)
@@ -132,11 +159,12 @@ def build(options, temp):
                                 compressed=apk.getinfo(dest).compress_size)
         for name in ("LICENSE", "NOTICE"):
             apk.write(temp / name, "assets/runtime/" + name)
+        apk.writestr("assets/runtime/MODIFICATIONS.txt", "VicoFun private QA: changed the Codex helper lookup basename from codex-code-mode-host to libcodexmodehost0.so before signing. Only this pinned Android build. Not cleared for redistribution.")
         apk.write(ROOT / "LICENSE", "assets/runtime/Apache-2.0.txt")
         record = dict(package=options.package, host=options.host, version=options.version, protocol=PROTOCOL,
                       codex="0.180.0", termuxRecipe=REV, openssl="1:4.1.1 (Apache-2.0)",
-                      note="Unmodified Termux Codex and OpenSSL executables/libraries. Private integration build.",
-                      shell="/system/bin/sh", tools={"git": False, "rg": False, "codeModeHost": False},
+                      note="Modified Codex 0.180.0. Android QA helper basename only in libcodex.so. Helper and OpenSSL unchanged. No distribution.",
+                      shell="/system/bin/sh", tools={"git": False, "rg": False, "codeModeHost": True},
                       archives={k: v[0] for k, v in ARCHIVES.items()}, native=native)
         apk.writestr("assets/runtime/MANIFEST.json", json.dumps(record, indent=2))
     aligned = temp / "aligned.apk"
@@ -165,9 +193,10 @@ def main():
     parser.add_argument("--package")
     parser.add_argument("--input", required=True, type=Path, help="Folder containing codex.deb and openssl.deb")
     parser.add_argument("--out", required=True, type=Path, help="New APK filename, with adjacent .json")
-    parser.add_argument("--version", type=int, default=4)
+    parser.add_argument("--version", type=int, default=9)
     parser.add_argument("--debug-keystore", type=Path, help="For separate test package names only")
     opt = parser.parse_args()
+    check(opt.host=="dev.vklab.lab.cliproof" and opt.debug_keystore and opt.version>=9, "Private QA only")
     opt.package = opt.package or opt.host + ".runtime"
     check(re.fullmatch(r"dev\.vklab\.lab(?:\.[a-z][a-z0-9_]*)*", opt.host), "Unexpected editor package")
     check(opt.package == opt.host + ".runtime" and 0 < opt.version <= 2_100_000_000, "Unexpected package or version")

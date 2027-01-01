@@ -187,7 +187,8 @@ final class RuntimeEndpoint extends Binder implements IBinder.DeathRecipient {
         var dir=new File(context.getApplicationInfo().nativeLibraryDir);
         var supervisor=new File(dir,"libvfrun.so");
         var engine=new File(dir,"libcodex.so");
-        for(var f:List.of(engine,supervisor)){
+        var helper=new File(dir,"libcodexmodehost0.so");
+        for(var f:List.of(engine,supervisor,helper)){
             require(f.isFile()&&f.canExecute()&&!f.canWrite()&&f.getCanonicalFile().getParentFile().equals(dir.getCanonicalFile()));
         }
         var skill=workspace.home.resolve("skills/vf-project");
@@ -214,7 +215,7 @@ final class RuntimeEndpoint extends Binder implements IBinder.DeathRecipient {
             "model_providers.studio.request_max_retries=0","model_providers.studio.stream_max_retries=0",
             "analytics.enabled=false","feedback.enabled=false","check_for_update_on_startup=false",
             "features.remote_models=false","features.plugins=false","features.hooks=false",
-            "features.multi_agent=true","features.shell_tool=true","features.code_mode=false",
+            "features.multi_agent=true","features.shell_tool=true","features.code_mode=false","features.code_mode_host=true",
             "features.remote_control=false","web_search=\"disabled\"","shell_environment_policy.inherit=\"none\"",
             "shell_environment_policy.set.PATH=\"/system/bin\"","shell_environment_policy.set.SHELL=\"/system/bin/sh\""
         })Collections.addAll(args,"-c",setting);

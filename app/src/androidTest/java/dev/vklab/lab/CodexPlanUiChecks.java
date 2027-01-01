@@ -37,6 +37,7 @@ final class CodexPlanUiChecks {
     final List<ProviderContract.Mock> posts=new CopyOnWriteArrayList<>();
     final AtomicInteger catalogs=new AtomicInteger(),unexpected=new AtomicInteger();
     private volatile boolean textOnly;
+    private ModeChild child;
 
     private CodexPlanUiChecks(StudioAiChecks test,StudioActivity a)throws Exception{
         this.test=test;this.a=a;
@@ -100,8 +101,9 @@ final class CodexPlanUiChecks {
                     "access","not-a-token-offline","expires",System.currentTimeMillis()/1000+600));
                 check(auth.temporary()&&auth.planGranted()&&emptyStore(a),"synthetic plan not memory-only");
             }
-            history.enabled(false);
-            if(report!=null)fixture.cliExercise(report,mode);
+            history.enabled("astra-mode-resume".equals(mode));
+            if(report!=null)try{fixture.cliExercise(report,mode);}
+            finally{CodexResponses.offlineProbe=null;CliSession.offlineExpected=null;}
             else if(picker||background){
                 var old=fixture.panel.engine();
                 try{
@@ -126,6 +128,12 @@ final class CodexPlanUiChecks {
     }
     private void cliExercise(android.os.Bundle result,String mode)throws Exception{
         var approval=a.approvalMode();
+        String readNonce=null;
+        if(mode.equals("astra-mode-child-read")){
+            readNonce="VF_READ_"+UUID.randomUUID().toString().replace("-","");
+            source.files.put("src/readback.h","// "+readNonce+"\n");
+            source.check();
+        }
         main(()->{
             check(!a.operator.active()&&!a.getFileStreamPath(source.key()).exists(),"fresh project");
             a.loadDraft(source.copy());a.ai();return null;
@@ -136,6 +144,13 @@ final class CodexPlanUiChecks {
         boolean review=mode.equals("siwc-review");
         boolean mcp=review||mode.equals("siwc-native");
         String selected=mcp?"gpt-5.5":MODEL;
+        boolean childCase=readNonce!=null||mode.equals("astra-mode-child");
+        boolean probe=mode.startsWith("astra-mode-");
+        boolean modify=mode.equals("astra-mode-edit");
+        boolean resume=mode.equals("astra-mode-resume");
+        boolean blocked=mode.equals("astra-mode-mismatch")||mode.equals("astra-mode-no-proof");
+        if(childCase)child=new ModeChild(readNonce);
+        if(readNonce!=null)CodexResponses.offlineProbe=ModeChild.SCRIPT;
         boolean wrong=mode.equals("astra-wrong");
         boolean exec=Set.of("astra-original","astra-native","astra-exec").contains(mode);
         boolean reject=exec||wrong||mode.equals("astra-foreign")||mode.equals("astra-duplicate");
@@ -148,6 +163,23 @@ final class CodexPlanUiChecks {
             "input","{}","status","completed");
         if(exec)action=obj("type","custom_tool_call","id","ct_safe","call_id",CALL,"name","exec",
             "namespace","functions","input","text(String(31000+415));","status","completed");
+        if(probe&&!childCase){
+            String input=switch(mode){
+                case "astra-mode-surface" -> "text(String(31000+415)); if(typeof ALL_TOOLS!=='undefined') text(ALL_TOOLS.map(x=>x.name));";
+                case "astra-mode-wait" -> "await yield_control();text(String(31000+415));";
+                case "astra-mode-edit" -> "text(await tools.mcp__vf__edit({path:'main.cpp',old:'return 31415;',text:'return 7;'}));";
+                case "astra-mode-mcp","astra-mode-no-proof","astra-mode-resume","astra-mode-mismatch" -> "text(await tools.mcp__vf__find({text:'31415'}));";
+                default -> throw new AssertionError();
+            };
+            if(mode.equals("astra-mode-mcp")||resume||modify||mode.equals("astra-mode-mismatch")){
+                var args=modify?obj("path",Project.ENTRY,"old","return 31415;","text","return 7;"):
+                    obj("text",mode.equals("astra-mode-mismatch")?"other":"31415");
+                CliSession.offlineExpected=new CliSession.Expectation(input,modify?"edit":"find",args.toString());
+            }
+            CodexResponses.offlineProbe=input;
+            action=obj("type","custom_tool_call","id","ct_safe","call_id",CALL,"name","exec",
+                "namespace","functions","input",input,"status","completed");
+        }
         if(mode.equals("astra-explicit"))action.put("namespace","functions");
         if(mode.equals("astra-foreign"))action.put("namespace","unrelated");
         var output=new JSONArray().put(action);
@@ -162,8 +194,14 @@ final class CodexPlanUiChecks {
                 "status","completed","arguments",obj("query",review?"vf read VicoFun project source file":"vf find text in project"));
             replies.add(new Reply(null,stream(response("resp_search",new JSONArray().put(search)).put("model",selected)),false));
         }
-        replies.add(new Reply(null,stream(first),false));replies.add(new Reply(null,stream(last),false));
-        var task=send("测试",replies.toArray(Reply[]::new));
+        replies.add(new Reply(null,stream(first),false));
+        if(mode.equals("astra-mode-wait"))replies.add(new Reply(null,"WAIT_FIXTURE",false));
+        replies.add(new Reply(null,stream(last),false));
+        if(childCase){
+            replies.clear();
+            for(int n=0;n<8;n++)replies.add(new Reply(null,"CHILD_FIXTURE",false));
+        }
+        var task=send(probe?"$vf-project 测试":"测试",replies.toArray(Reply[]::new));
         var grant=field(a.operator,"current");
         for(int n=0;n<200&&main(()->a.operator.active());n++){
             if(grant!=null&&main(()->field(grant,"confirmation")!=null)){
@@ -175,6 +213,11 @@ final class CodexPlanUiChecks {
         }
         test.awaitUi(()->!a.operator.active(),"CLI plan completion");
         var driver=(CodexDriver)field(task,"driver");
+        if(probe&&field(driver,"session")!=null){
+            result.putString("shape",String.valueOf(field(field(driver,"session"),"shape")));
+            result.putString("trace",field(field(driver,"session"),"trace").toString());
+            if(field(driver,"channel")!=null)result.putString("nativeStatus",String.valueOf(field(field(driver,"channel"),"rpcStatus")));
+        }
         result.putInt("worker",driver.workerUid());
         result.putInt("posts",posts.size());result.putInt("tools",task.totals().tools());
         result.putLong("input",task.totals().input());result.putLong("output",task.totals().output());
@@ -185,9 +228,10 @@ final class CodexPlanUiChecks {
             var payload=new JSONObject(posts.get(0).sent.toString("UTF-8"));
             check(selected.equals(payload.getString("model"))&&!payload.getBoolean("store"),"pinned model");
             result.putString("model",selected);
+            if(probe)result.putBoolean("skill",payload.getJSONArray("input").toString().contains("Inspect the current source tree first"));
             var menu=new ArrayList<String>();
             collect(payload.getJSONArray("tools"),"",menu);
-            boolean nativeMode=mode.equals("astra-native")||mode.equals("astra-original");
+            boolean nativeMode=probe||mode.equals("astra-native")||mode.equals("astra-original");
             result.putString("menu",menu.toString());
             if(mcp){
                 check(menu.contains("::/tool_search")&&!menu.contains("functions::exec/custom"),"no native discovery");
@@ -210,8 +254,94 @@ final class CodexPlanUiChecks {
             else check(menu.contains("functions::exec/custom")==nativeMode&&
                 menu.contains("functions::read/function")!=nativeMode,"unexpected app-server tool surface");
         }
-        check(approval==a.approvalMode()&&main(()->a.current().sameContents(source))&&unexpected.get()==0&&
+        check(approval==a.approvalMode()&&(modify||main(()->a.current().sameContents(source)))&&unexpected.get()==0&&
             driver.workerUid()>0&&driver.workerUid()!=android.os.Process.myUid(),"unexpected state");
+        if(childCase){
+            child.verify(result);
+            check(feed.contains(DONE),"no final answer");return;
+        }
+        if(modify){
+            if(result.getBoolean("needsUser")){
+                check(main(()->a.current().sameContents(source))&&task.totals().tools()==0,"unapproved edit");
+                result.putBoolean("unchanged",true);return;
+            }
+            var tabs=a.deviceUi();
+            check(task.totals().tools()==1&&main(()->a.current().files.get(Project.ENTRY).contains("return 7;")),"edit");
+            result.putBoolean("changed",true);
+            test.awaitUi(()->tabs.undo.isEnabled(),"undo");
+            check(main(tabs.undo::performClick),"undo");
+            test.awaitUi(()->a.current().sameContents(source),"edit restored");
+            check(main(tabs.redo::performClick),"redo");
+            test.awaitUi(()->a.current().files.get(Project.ENTRY).contains("return 7;"),"edit reapplied");
+            result.putBoolean("undoRedo",true);return;
+        }
+        if(probe){
+            check(posts.size()>=2,"missing native reply");
+            var body=new JSONObject(posts.get(1).sent.toString("UTF-8"));
+            var history=body.getJSONArray("input");
+            int count=0;
+            for(int i=0;i<history.length();i++){
+                var entry=history.getJSONObject(i);
+                if(!"custom_tool_call_output".equals(entry.opt("type"))||!CALL.equals(entry.opt("call_id")))continue;
+                String value=entry.optString("output","");
+                count++;
+                result.putInt("outputSize",value.length());
+                result.putBoolean("value",value.contains("31415"));
+                result.putBoolean("helperMissing",value.contains("code-mode-host")||value.contains("libcodexmodehost0"));
+                result.putBoolean("linker",value.contains("CANNOT LINK")||value.contains("libssl")||value.contains("libcrypto"));
+                result.putBoolean("error",value.contains("No matching action")||value.contains("Error:"));
+                result.putBoolean("source",value.contains("return 31415;"));
+                result.putBoolean("path",value.contains("main.cpp"));
+                result.putBoolean("cell",value.contains("cell ID"));
+                var known=new TreeSet<String>();
+                for(String token:List.of("tools","No matching action","mcp__vf","vf__find","vf.find","find","exec_command",
+                    "spawn_agent","wait_agent","command","is not a function","not defined","Permission denied",
+                    "no such file","unavailable","failed to start","failed to spawn","transport","closed","exited","timeout",
+                    "not found","script","stdin","unsupported","disabled","connection","SIG","file descriptor","pipe"))
+                    if(value.toLowerCase(Locale.ROOT).contains(token.toLowerCase(Locale.ROOT)))known.add(token);
+                result.putString("observed",known.toString());
+            }
+            result.putInt("receipts",count);
+            if(blocked){
+                check(count==1&&task.totals().tools()==0&&!result.getBoolean("value")&&result.getBoolean("error")&&
+                    result.getString("trace","").contains("denied"),"expected unapproved denial");return;
+            }
+            if(mode.equals("astra-mode-mcp")||resume)check(task.totals().tools()==1&&result.getString("trace","").contains("consumed")&&
+                "mcpToolCall.completed".equals(result.getString("nativeStatus"))&&!result.getBoolean("error"),"MCP count");
+            if(mode.equals("astra-mode-wait")){
+                boolean finished=false;
+                if(posts.size()==3){
+                    var next=new JSONObject(posts.get(2).sent.toString("UTF-8")).getJSONArray("input");
+                    for(int n=0;n<next.length();n++){
+                        var item=next.getJSONObject(n);
+                        if("function_call_output".equals(item.opt("type"))&&"qa_wait".equals(item.opt("call_id")))
+                            finished=item.optString("output","").contains("31415");
+                    }
+                }
+                result.putBoolean("waitResult",finished);
+                check(finished&&result.getBoolean("cell")&&feed.contains(DONE),"wait");
+            }else check(count==1&&result.getBoolean("value")&&feed.contains(DONE),"unverified native result");
+            if(resume){
+                var session=field(driver,"session");
+                String thread=(String)field(session,"id");
+                result.putBoolean("remember",Boolean.TRUE.equals(field(session,"remember")));
+                var again=action.put("call_id","qa_next").put("id","ct_next");
+                var next=send("Continue in this project.",new Reply(null,stream(response("resp_more",new JSONArray().put(again))),false),
+                    new Reply(null,stream(last.put("id","resp_end")),false));
+                test.awaitUi(()->!a.operator.active(),"resume");
+                var resumed=field(field(next,"driver"),"session");
+                boolean same=thread!=null&&thread.equals(field(resumed,"prior"))&&thread.equals(field(resumed,"id"));
+                result.putBoolean("resumed",same);
+                result.putBoolean("scope",Objects.equals(field(session,"scope"),field(resumed,"scope")));
+                result.putBoolean("root",Objects.equals(field(session,"root"),field(resumed,"root")));
+                result.putString("secondTrace",field(resumed,"trace").toString());
+                result.putInt("secondTools",next.totals().tools());
+                result.putInt("totalPosts",posts.size());
+                check(same&&result.getBoolean("scope")&&result.getBoolean("root")&&next.totals().tools()==1&&posts.size()==4&&
+                    main(()->a.current().sameContents(source))&&unexpected.get()==0,"resume binding");
+            }
+            return;
+        }
         if(review){
             check(result.getBoolean("needsUser")&&posts.size()==2&&task.totals().tools()==0,"review boundary");
             return;
@@ -243,6 +373,8 @@ final class CodexPlanUiChecks {
         for(int i=0;i<list.length();i++){
             var tool=list.getJSONObject(i);
             var name=tool.optString("name","");
+            if(name.equals("wait")&&tool.optJSONObject("parameters")!=null)
+                out.add("wait="+tool.getJSONObject("parameters").getJSONObject("properties").names());
             if(name.equals("exec")&&tool.optJSONObject("format")!=null)out.add("format="+tool.optJSONObject("format").optString("type","?"));
             if("namespace".equals(tool.getString("type")))collect(tool.getJSONArray("tools"),name,out);
             else if(out.size()<60&&name.matches("[a-zA-Z0-9_._-]{0,96}")&&ns.matches("[a-zA-Z0-9_._-]{0,96}"))
@@ -270,6 +402,22 @@ final class CodexPlanUiChecks {
                     var reply=replies.poll();
                     if(reply!=null){
                         var post=new ProviderContract.Mock(url,reply.body(),reply.hold()){
+                            @Override public InputStream getInputStream()throws IOException{
+                                if("CHILD_FIXTURE".equals(reply.body())){
+                                    try{return new ByteArrayInputStream(child.respond(sent.toString("UTF-8")));}
+                                    catch(Exception e){throw new IOException("Child protocol");}
+                                }
+                                if(!"WAIT_FIXTURE".equals(reply.body()))return super.getInputStream();
+                                try{
+                                    var request=new JSONObject(sent.toString("UTF-8"));
+                                    var match=java.util.regex.Pattern.compile("cell ID\\s+([a-zA-Z0-9_-]+)").matcher(request.getJSONArray("input").toString());
+                                    if(!match.find())throw new IOException();
+                                    var action=obj("type","function_call","name","wait","namespace","functions","id","fc_wait",
+                                        "call_id","qa_wait","arguments",obj("cell_id",match.group(1),"yield_time_ms",1000).toString(),"status","completed");
+                                    String event=stream(response("resp_wait",new JSONArray().put(action)));
+                                    return new ByteArrayInputStream(event.getBytes("UTF-8"));
+                                }catch(Exception ex){throw new IOException("No valid wait feedback");}
+                            }
                             @Override public String getContentType(){return reply.mime();}
                             @Override public String getHeaderField(String key){
                                 return "Content-Type".equalsIgnoreCase(key)?reply.mime():null;

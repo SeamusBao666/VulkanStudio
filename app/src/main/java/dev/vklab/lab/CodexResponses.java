@@ -24,7 +24,8 @@ final class CodexResponses {
     private final boolean nativeTools;
     CodexResponses(){this(false);}
     CodexResponses(boolean nativeTools){this.nativeTools=nativeTools;}
-    private boolean summaryOnly,established;
+    private boolean summaryOnly,established,collaboration;
+    private final Map<String,String> envelopes=new HashMap<>();
     // Only the default "functions" namespace has flat and grouped spellings.
     // An explicit non-default namespace can never authorize a flat name or another group.
     private record Tool(String namespace,String name){}
@@ -94,11 +95,18 @@ final class CodexResponses {
         var key=new Tool(namespace(item),string(item,"name"));
         return !summaryOnly&&kind.equals(nativeKinds.get(key));
     }
+    // Set only by the separate, signed-offline Android instrumentation during one synthetic test.
+    // No general custom script permission. Production always stops at 116.
+    static volatile String offlineProbe;
+    private boolean codeProbe(JSONObject item){
+        return BuildConfig.CLI_CODE_MODE_PROOF&&plan()&&"gpt-6.3-astra".equals(pinned.id())
+            &&"exec".equals(item.opt("name"))&&item.opt("input") instanceof String s&&s.equals(offlineProbe);
+    }
     private boolean supportedCustom(JSONObject item)throws IOException{
         if(!namespace(item).isEmpty()||!(item.opt("input") instanceof String))return false;
         String name=string(item,"name");
         // These are native Codex operations, never dynamic editor/MCP capabilities.
-        return "apply_patch".equals(name);
+        return "apply_patch".equals(name)||codeProbe(item);
     }
     private long imageChars;
     private int imageCount;
@@ -274,6 +282,30 @@ final class CodexResponses {
             issue=Issue.INPUT;
             var item=input.getJSONObject(i);
             switch(item.getString("type")){
+                // Pinned Lite child handoff. Preserve opaque data only inside this signed
+                // offline task. It cannot grant a tool or substitute for a receipt.
+                case "agent_message" -> {
+                    require(BuildConfig.CLI_CODE_MODE_PROOF&&nativeTools&&plan()&&collaboration);
+                    only(item,Set.of("type","id","author","recipient","content"));
+                    String envelopeId=string(item,"id");
+                    string(item,"author");string(item,"recipient");
+                    var content=item.getJSONArray("content");
+                    require(content.length()>0);
+                    for(int n=0;n<content.length();n++){
+                        var part=content.getJSONObject(n);
+                        if("input_text".equals(part.opt("type"))){
+                            only(part,Set.of("type","text"));
+                            require(part.opt("text") instanceof String);
+                        }else{
+                            only(part,Set.of("type","encrypted_content"));
+                            require("encrypted_content".equals(part.opt("type")));
+                            string(part,"encrypted_content");
+                        }
+                    }
+                    String fingerprint=Protocol.hash(item.toString());
+                    String old=envelopes.putIfAbsent(envelopeId,fingerprint);
+                    require(old==null||old.equals(fingerprint));
+                }
                 case "message" -> {
                     only(item,Set.of("type","role","id","content","phase","status"));
                     String role=item.getString("role");
@@ -585,6 +617,7 @@ final class CodexResponses {
         }
         var ids=new HashSet<String>();
         var confirmedSearches=new HashSet<String>();
+        boolean spawned=false;
         receipts.clear();
         JSONArray previous=null;
         boolean reply=false;
@@ -622,6 +655,7 @@ final class CodexResponses {
                     ApiReply.strict(string(item,"arguments"));
                     calls.put(call,invocation(item));
                     receipts.add(call);
+                    if(nativeTools&&"collaboration".equals(item.opt("namespace"))&&"spawn_agent".equals(item.opt("name")))spawned=true;
                     if(previous!=null){thinking.put(call,previous);previous=null;}
                     reply=true;
                 }
@@ -631,7 +665,7 @@ final class CodexResponses {
                     String key=string(item,"call_id");
                     if("custom_tool_call".equals(item.opt("type"))){
                         require(nativeDeclared(item,"custom")&&item.opt("input") instanceof String raw&&!raw.isBlank()&&!calls.containsKey(key));
-                        if(plan()&&namespace(item).isEmpty()&&"exec".equals(item.opt("name")))throw Issue.CODE_MODE.failure();
+                        if(plan()&&namespace(item).isEmpty()&&"exec".equals(item.opt("name"))&&!codeProbe(item))throw Issue.CODE_MODE.failure();
                         require(supportedCustom(item));
                     }else{
                         require(namespace(item).isEmpty()&&"tool_search".equals(nativeKinds.get(new Tool("","tool_search"))));
@@ -671,6 +705,7 @@ final class CodexResponses {
         if(plan&&!terminal.isNull("end_turn"))response.put("end_turn",terminal.getBoolean("end_turn"));
         sink.accept(new JSONObject().put("type","response.completed").put("response",response).toString());
         for(String key:confirmedSearches)searches.put(key,"");
+        collaboration|=spawned;
     }
 
     private static long count(JSONObject item,String key){

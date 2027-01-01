@@ -6,7 +6,7 @@ p.add_argument("--serial",required=True)
 p.add_argument("--runtime",type=Path,required=True)
 p.add_argument("--log",type=Path,required=True)
 p.add_argument("--original",type=Path,help="9a31693 preview host for the original Astra reproduction only")
-p.add_argument("cases",nargs="+",choices=["install","refresh","pair","draft","native","openai","deepseek","cancel","resume","absent","remove","clean","steer","child","image","shell","reap","pauseon","pauseoff","screen","write","sizes","siwc-native","siwc-review","astra","astra-original","astra-native","astra-exec","astra-foreign","astra-duplicate","astra-explicit","astra-wrong"])
+p.add_argument("cases",nargs="+",choices=["install","refresh","pair","draft","native","openai","deepseek","cancel","resume","absent","remove","clean","steer","child","image","shell","reap","pauseon","pauseoff","screen","write","sizes","siwc-native","siwc-review","astra","astra-original","astra-mode-surface","astra-mode-child","astra-mode-child-read","astra-mode-edit","astra-mode-resume","astra-mode-mismatch","astra-mode-no-proof","astra-mode-wait","astra-mode-mcp","astra-native","astra-exec","astra-foreign","astra-duplicate","astra-explicit","astra-wrong"])
 a=p.parse_args()
 sdk=Path(os.environ["ANDROID_HOME"])
 bt=sdk/"build-tools/36.0.0"

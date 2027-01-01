@@ -39,6 +39,82 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
     private final Set<Object> seen=new HashSet<>();
     private McpServer server;
     private String mcpStage="";
+    private final StringBuffer trace=new StringBuffer();
+    private volatile String activeExec;
+    // Signed, offline instrumentation can specify one independently known nested operation.
+    // The protocol does not promise a parent ID. Never infer a grant from JavaScript.
+    record Expectation(String source,String method,String arguments){}
+    static volatile Expectation offlineExpected;
+    private final Expectation expected=BuildConfig.CLI_CODE_MODE_PROOF?offlineExpected:null;
+    private boolean issued;
+    private String nested;
+    private int turns;
+    private volatile String shape="";
+    private static String describe(JSONArray input)throws Exception{
+        var out=new StringBuilder();
+        for(int i=0;i<input.length()&&out.length()<620;i++){
+            var item=input.getJSONObject(i);
+            String type=item.optString("type","?");
+            out.append(type.matches("[a-z_]{1,36}")?type:"other");
+            if("agent_message".equals(type)){
+                for(String k:List.of("id","author","recipient")){
+                    Object v=item.opt(k);
+                    out.append('/').append(k).append(v instanceof String val?(val.isBlank()?"Empty":"Ok"):"Other");
+                }
+                var content=item.optJSONArray("content");
+                if(content==null)out.append("/noContent");
+                for(int n=0;content!=null&&n<content.length()&&n<8;n++){
+                    var value=content.optJSONObject(n);
+                    if(value==null){out.append("/item");continue;}
+                    var name=value.optString("type","");
+                    out.append('/').append(name.matches("[a-z_]{1,32}")?name:"other").append(value.length());
+                }
+            }
+            if("message".equals(type)){
+                String role=item.optString("role","?");
+                out.append('/').append(role.matches("[a-z_]{1,16}")?role:"other");
+                var content=item.optJSONArray("content");
+                if(content==null)out.append("/nonArray");
+                for(int k=0;content!=null&&k<content.length()&&k<6;k++){
+                    String kind=content.getJSONObject(k).optString("type","");
+                    out.append('/').append(kind.matches("[a-z_]{1,24}")?kind:"other");
+                }
+            }
+            if(!"message".equals(type)||item.length()>4)for(var it=item.keys();it.hasNext();){
+                String key=it.next();if(key.matches("[A-Za-z_]{1,32}"))out.append('.').append(key);
+            }
+            out.append(' ');
+        }
+        return out.toString();
+    }
+    private void mark(String code){
+        if(BuildConfig.CLI_CODE_MODE_PROOF&&CodexResponses.offlineProbe!=null&&trace.length()<400)trace.append(code).append(" ");
+    }
+    public synchronized void mcpEvent(JSONObject item,boolean start)throws Exception{
+        if(activeExec==null)return;
+        String key=item.getString("id");
+        mark((start?"start":"end")+(key.equals(activeExec)?"Same":key.startsWith(activeExec)?"Prefix":"Different"));
+        if(start){
+            mark("vf".equals(item.opt("server"))?"vf":"foreign");
+            mark("find".equals(item.opt("tool"))?"find":"other");
+            mark(item.optJSONObject("arguments")!=null?"args":"noArgs");
+            mark(item.has("parentCallId")?"parent":"independent");
+            if(expected==null||issued||turns!=1||!allowed.isEmpty()||closed||id==null||
+                !"vf".equals(item.opt("server"))||!expected.method().equals(item.opt("tool"))||
+                !expected.source().equals(CodexResponses.offlineProbe)||
+                menu.stream().noneMatch(d->d.name().equals(expected.method()))||
+                !equal(ApiReply.strict(expected.arguments()),ApiReply.strict(item.getJSONObject("arguments").toString())))return;
+            check();
+            issued=true;
+            nested=key;
+            allowed.put(key,new Call(expected.method(),expected.arguments()));
+            mark("matched");
+            notifyAll();
+        }else if(key.equals(nested)){
+            mark("completed".equals(item.opt("status"))?"done":"failed");
+            nested=null;
+        }
+    }
 
     CliSession(Activity a,AgentDriver.Host host,AgentDriver.Model model,CodexImages images,Consumer<Throwable> failure)throws IOException{
         editor=a;this.host=host;this.model=model;this.images=images;this.failure=failure;
@@ -149,6 +225,9 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
     }
     private synchronized String post(byte[] request)throws Exception{
         check();
+        turns++;
+        if(nested!=null)allowed.remove(nested);
+        activeExec=null;
         String body=UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(request)).toString();
         var data=ApiReply.strict(body);
         if(!model.id().equals(data.opt("model"))||!data.optBoolean("stream")||data.optBoolean("store",true))throw new IOException();
@@ -163,7 +242,11 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
         }
         images.nativeInput(input,compact,prior!=null);
         var frames=new ArrayList<String>();
-        host.post(body,frames::add);
+        try{host.post(body,frames::add);}
+        catch(Exception e){
+            if(BuildConfig.CLI_CODE_MODE_PROOF&&"gpt-6.3-astra".equals(model.id()))shape=describe(input);
+            throw e;
+        }
         check();
         var last=ApiReply.strict(frames.get(frames.size()-1));
         if(!"response.completed".equals(last.opt("type")))throw new IOException();
@@ -172,6 +255,11 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
         var items=result.getJSONArray("output");
         for(int i=0;i<items.length();i++){
             var item=items.getJSONObject(i);
+            if(BuildConfig.CLI_CODE_MODE_PROOF&&CodexResponses.offlineProbe!=null&&
+                !compact&&turns==1&&items.length()==1&&CodexResponses.offlineProbe.equals(item.opt("input"))&&
+                "custom_tool_call".equals(item.opt("type"))&&"exec".equals(item.opt("name"))){
+                activeExec=item.getString("call_id");mark("accepted");
+            }
             if(!"function_call".equals(item.opt("type")))continue;
             String name=tool(item.optString("namespace"),item.getString("name"));
             if(name==null)continue;
@@ -224,10 +312,36 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
             return obj("jsonrpc","2.0","id",seq,"result",obj("tools",definitions)).toString();
         }
         if(!"tools/call".equals(method))return McpServer.error(seq,-32601,"Unknown method").toString();
+        mark("request");
         if(!seen.add(seq))return McpServer.error(seq,-32600,"Duplicate request").toString();
         var params=rpc.getJSONObject("params");
         String name=params.getString("name");
         var args=params.has("arguments")?params.getJSONObject("arguments"):obj();
+        // Only the offline, one-operation fixture has a known script and a separately
+        // pinned action. HTTP and stdio are independent. An early HTTP request may
+        // wait for its checked start event, but cannot issue or renew its own grant.
+        if(BuildConfig.CLI_CODE_MODE_PROOF&&expected!=null&&activeExec!=null&&turns==1){
+            if(!expected.method().equals(name)||!equal(ApiReply.strict(expected.arguments()),ApiReply.strict(args.toString()))){
+                issued=true;
+                if(nested!=null)allowed.remove(nested);
+                mark("denied");
+                return McpServer.error(seq,-32602,"No matching action").toString();
+            }
+            if(!issued){
+                mark("early");
+                long until=System.nanoTime()+500_000_000L;
+                while(!issued&&!closed&&turns==1&&activeExec!=null){
+                    long left=until-System.nanoTime();
+                    if(left<=0)break;
+                    wait(Math.max(1,left/1_000_000L));
+                }
+            }
+            if(closed||turns!=1||activeExec==null||nested==null||!allowed.containsKey(nested)){
+                issued=true;
+                mark("denied");
+                return McpServer.error(seq,-32602,"No matching action").toString();
+            }
+        }
         String key=null;
         for(var e:allowed.entrySet()){
             var call=e.getValue();
@@ -237,8 +351,9 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
                 key=e.getKey();
             }
         }
-        if(key==null)return McpServer.error(seq,-32602,"No matching action").toString();
+        if(key==null){mark("denied");return McpServer.error(seq,-32602,"No matching action").toString();}
         allowed.remove(key);
+        mark("consumed");
         boolean success=false;
         try{
             sync();

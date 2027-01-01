@@ -27,6 +27,7 @@ final class CodexStdio implements AgentDriver {
         void sync()throws IOException;
         void nativeWork(String id,boolean start,boolean ok)throws IOException;
         void retireMcp(String id);
+        void mcpEvent(JSONObject action,boolean start)throws Exception;
     }
     private Native runtime;
     private String lastEvent="",lastRequest="";
@@ -519,6 +520,7 @@ final class CodexStdio implements AgentDriver {
             boolean ok="completed".equals(action.opt("status"))&&(!type.equals("commandExecution")||action.optInt("exitCode",-1)==0);
             runtime.nativeWork(key,start,ok);
         }
+        if(type.equals("mcpToolCall"))runtime.mcpEvent(action,start);
         // A declined or aborted call must not leave a usable ticket behind.
         if(!start&&type.equals("mcpToolCall"))runtime.retireMcp(key);
         // Studio MCP already reports its own operation names and tool count.
