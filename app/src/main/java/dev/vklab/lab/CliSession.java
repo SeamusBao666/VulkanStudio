@@ -117,7 +117,7 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
             throw new ModelProvider.Failure("请等待设备降温后再启动 Codex。",ModelProvider.Reason.INTERRUPTED);
         power.addThermalStatusListener(heat);
         check();
-        peer=RuntimeGate.open(editor);
+        peer=RuntimeGate.open(editor,()->!closed);
         check();
         responses=new CliEndpoint("/v1/responses","text/event-stream",bytes->{
             try{return post(bytes);}catch(Exception problem){if(!closed)failure.accept(problem);throw problem;}

@@ -35,7 +35,7 @@ final class RuntimeEndpoint extends Binder implements IBinder.DeathRecipient {
         boot=Math.max(0,count);
     }
 
-    private void authorize(Parcel request){
+    static void authorize(Context context,Parcel request){
         request.enforceInterface(RuntimeWire.ID);
         var pm=context.getPackageManager();
         int calling=Binder.getCallingUid();
@@ -61,7 +61,7 @@ final class RuntimeEndpoint extends Binder implements IBinder.DeathRecipient {
     }
     @Override protected boolean onTransact(int code,Parcel data,Parcel result,int flags)throws RemoteException{
         if(code<RuntimeWire.START||code>RuntimeWire.KEEP)return super.onTransact(code,data,result,flags);
-        authorize(data);
+        authorize(context,data);
         IBinder client=data.readStrongBinder();
         if(client==null)throw new SecurityException("Missing owner");
         synchronized(LOCK){

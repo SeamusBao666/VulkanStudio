@@ -149,6 +149,14 @@ final class CliDeviceChecks {
         }
         for(int z=0;z<body.getJSONArray("input").length();z++){
             var in=body.getJSONArray("input").getJSONObject(z);
+            if(mode.equals("flash")&&"custom_tool_call_output".equals(in.opt("type"))&&"qa_flash".equals(in.opt("call_id"))){
+                String out=in.optString("output","").toLowerCase(Locale.ROOT);
+                var hints=new ArrayList<String>();
+                for(String k:List.of("vf_source_4801","permission","denied","timed out","timeout","error",
+                    "not found","failed","signal","sandbox","v8","killed","exit","code mode","helper","unavailable"))
+                    if(out.contains(k))hints.add(k);
+                status.putString("flashProbe",String.join(",",hints));
+            }
             if("function_call_output".equals(in.opt("type"))&&"qa_child".equals(in.opt("call_id"))){
                 String value=in.optString("output","");
                 var id=java.util.regex.Pattern.compile("[a-f0-9-]{8}-[a-f0-9-]{27}").matcher(value);
@@ -289,6 +297,7 @@ final class CliDeviceChecks {
             posts++;
             return (javax.net.ssl.HttpsURLConnection)url.openConnection(java.net.Proxy.NO_PROXY);
         }),()->{throw new AssertionError("unexpected settings");}):offline;
+        var gates=test.addMonitor(RuntimeGate.class.getName(),null,false);
         try{
             var input=(EditText)field(panel,"input");
             if(live)CliCloudChecks.receive(test,true);
@@ -341,6 +350,7 @@ final class CliDeviceChecks {
             String previous=null;
             for(int turn=0;turn<(mode.equals("resume")?2:1);turn++){
                 if(turn>0)ui(()->{input.setText("Continue in this project.");return null;});
+                status.putBoolean("canBind"+(turn+1),RuntimePeer.canBind(a));
                 status.putString("stage","composer");
                 var task=ui(()->{
                     check(panel.engine()==AgentDriver.Engine.CODEX&&field(panel,"builtin")==active,"profile");
@@ -393,6 +403,7 @@ final class CliDeviceChecks {
                     Thread.sleep(100);
                 }
                 test.awaitUi(()->!a.operator.active(),"turn");
+                status.putInt("gate"+(turn+1),gates.getHits());
                 var driver=(CodexDriver)field(task,"driver");
                 String feed=ui(()->CodexUiChecks.text(((ChatFeed)field(panel,"feed")).view));
                 status.putInt("posts",posts);status.putInt("tools",task.totals().tools());
@@ -482,6 +493,6 @@ final class CliDeviceChecks {
             if(mode.equals("steer"))check(steered,"missing steer");
             if(command)check(shell,"missing shell output");
             status.putString("stage","verified");
-        }finally{release.countDown();ui(()->{vendor.configure(null);factory.set(panel,original);status.putBoolean("signedOut",!vendor.ready()&&!ApiKeyStorage.saved(a,vendor));return null;});}
+        }finally{test.removeMonitor(gates);release.countDown();ui(()->{vendor.configure(null);factory.set(panel,original);status.putBoolean("signedOut",!vendor.ready()&&!ApiKeyStorage.saved(a,vendor));return null;});}
     }
 }

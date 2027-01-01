@@ -16,20 +16,20 @@ import static java.nio.charset.StandardCharsets.UTF_8;
  */
 final class RuntimePeer implements AutoCloseable {
     private final Context app;
-    private final IBinder endpoint;
+    private volatile IBinder endpoint;
     private final IBinder owner=new Binder();
     private final int uid;
     private final AtomicBoolean started=new AtomicBoolean(),closed=new AtomicBoolean();
     private final IBinder.DeathRecipient death=this::close;
-    private final CompletableFuture<Boolean> connected=new CompletableFuture<>();
+    private final CompletableFuture<IBinder> connected=new CompletableFuture<>();
     private final ServiceConnection lease=new ServiceConnection(){
         @Override public void onServiceConnected(ComponentName component,IBinder token){
-            connected.complete(component.equals(leaseIntent(app).getComponent())&&token!=null);
+            connected.complete(component.equals(leaseIntent(app).getComponent())?token:null);
         }
-        @Override public void onNullBinding(ComponentName component){connected.complete(false);}
+        @Override public void onNullBinding(ComponentName component){connected.complete(null);}
         @Override public void onBindingDied(ComponentName component){onServiceDisconnected(component);}
         @Override public void onServiceDisconnected(ComponentName component){
-            connected.complete(false);
+            connected.complete(null);
             close();
         }
     };
@@ -82,22 +82,59 @@ final class RuntimePeer implements AutoCloseable {
     static boolean supportsFlash(Context c){
         try{return verify(c,RuntimeWire.FLASH_VERSION)>=0;}catch(IOException ex){return false;}
     }
+    // Check before attempting any bind. Only OpenRuntime handles Android's stopped state.
+    static boolean canBind(Context app){
+        try{
+            var info=app.getPackageManager().getPackageInfo(name(app),0);
+            return info.getLongVersionCode()>=RuntimeWire.DIRECT_VERSION&&
+                (info.applicationInfo.flags&ApplicationInfo.FLAG_STOPPED)==0;
+        }catch(PackageManager.NameNotFoundException|SecurityException unavailable){return false;}
+    }
+
+    static final class NeedsForeground extends IOException {}
     RuntimePeer(Context c,IBinder binder)throws IOException{
         app=c.getApplicationContext();
         uid=verify(app);
-        if(binder==null)throw new IOException("No runtime");
-        endpoint=binder;
-        // OpenRuntime has already returned a one-shot capability. Keep Android aware of
-        // this task's dependency until close, including while the provider is silent.
+        boolean direct=binder==null;
         try{
-            if(!app.bindService(leaseIntent(app),lease,Context.BIND_AUTO_CREATE)
-                ||!connected.get(15,TimeUnit.SECONDS)||closed.get())throw new IOException("Runtime unavailable");
+            if(direct&&!canBind(app))throw new NeedsForeground();
+            // Keep the same binding throughout the task, even during long, silent turns.
+            if(!app.bindService(leaseIntent(app),lease,Context.BIND_AUTO_CREATE)){
+                if(direct)throw new NeedsForeground();
+                throw new IOException("Runtime unavailable");
+            }
+            IBinder token;
+            try{token=connected.get(direct?3:15,TimeUnit.SECONDS);}
+            catch(TimeoutException timeout){
+                if(direct)throw new NeedsForeground();
+                throw timeout;
+            }
+            if(token==null||closed.get())throw new IOException("Runtime disconnected");
+            endpoint=direct?acquire(token):binder;
             endpoint.linkToDeath(death,0);
+            if(closed.get())throw new IOException("Runtime disconnected");
         }catch(Exception failed){
             if(failed instanceof InterruptedException)Thread.currentThread().interrupt();
             close();
+            if(failed instanceof NeedsForeground retry)throw retry;
             throw new IOException("Runtime disconnected",failed);
         }
+    }
+
+    private IBinder acquire(IBinder token)throws IOException,RemoteException{
+        if(uid!=verify(app,RuntimeWire.DIRECT_VERSION))throw new IOException("Runtime identity");
+        var request=Parcel.obtain(token);
+        var result=Parcel.obtain();
+        try{
+            request.writeInterfaceToken(RuntimeWire.ID);
+            if(!token.transact(RuntimeWire.OPEN,request,result,0))throw new IOException("Runtime protocol");
+            result.readException();
+            if(result.readInt()!=uid)throw new IOException("Runtime identity");
+            var fresh=result.readStrongBinder();
+            result.enforceNoDataAvail();
+            if(fresh==null)throw new IOException("Missing runtime");
+            return fresh;
+        }finally{request.recycle();result.recycle();}
     }
 
     // START stage 9 is the supervisor's previous-job guard. Only the system can reset it.
@@ -211,6 +248,10 @@ final class RuntimePeer implements AutoCloseable {
     @Override public void close(){
         if(!closed.compareAndSet(false,true))return;
         disconnect();
+        try{if(endpoint!=null)release(endpoint);}
+        finally{try{app.unbindService(lease);}catch(IllegalArgumentException ignored){}}
+    }
+    private void release(IBinder endpoint){
         var data=Parcel.obtain(endpoint);
         try{
             data.writeInterfaceToken(RuntimeWire.ID);
@@ -220,7 +261,6 @@ final class RuntimePeer implements AutoCloseable {
         finally{
             data.recycle();
             try{endpoint.unlinkToDeath(death,0);}catch(RuntimeException ignored){}
-            try{app.unbindService(lease);}catch(IllegalArgumentException ignored){}
         }
     }
 }
@@ -228,6 +268,7 @@ final class RuntimePeer implements AutoCloseable {
 /** Compiled unchanged into both APKs. Binary framing avoids Binder's payload limit and JSON expansion. */
 final class RuntimeWire {
     static final int VERSION=3;
+    static final int DIRECT_VERSION=13,OPEN=IBinder.FIRST_CALL_TRANSACTION+5;
     static final int FLASH_VERSION=12,FLASH_TRAILER=0x56464632; // VFF2
     // 0 and 1 retain the IPC3 Parcel.writeBoolean layout. No model name crosses Binder.
     enum Catalog {
