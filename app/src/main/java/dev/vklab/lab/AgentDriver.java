@@ -100,6 +100,8 @@ public interface AgentDriver extends AutoCloseable {
         }
         Draft commit(Draft base,java.util.Map<String,String> files,String receipt) throws IOException;
         String scope();
+        /** An isolated browser task has no project, filesystem grant or resumable thread. */
+        default boolean browserOnly(){return false;}
         default boolean remember(){return false;}
         boolean automatic();
         boolean confirm(String summary) throws IOException;
@@ -116,14 +118,16 @@ public interface AgentDriver extends AutoCloseable {
     }
 
     record Model(String provider,String id,String effort,long contextTokens,long outputTokens,boolean vision,
-                 boolean video,boolean pdf){
-        public Model(String provider,String id,String effort,long contextTokens,long outputTokens,boolean vision){
-            this(provider,id,effort,contextTokens,outputTokens,vision,false,false);
+                 Media media){
+        /** Effective input types after the adapter intersects model and wire capabilities. */
+        record Media(boolean video,boolean pdf){
+            static final Media NONE=new Media(false,false);
         }
-        /** Both the selected model and this connection must implement the input type. */
+        public Model(String provider,String id,String effort,long contextTokens,long outputTokens,boolean vision){
+            this(provider,id,effort,contextTokens,outputTokens,vision,Media.NONE);
+        }
         public boolean accepts(String mime){
-            return vision&&"GEMINI".equals(provider)&&
-                (video&&"video/mp4".equals(mime)||pdf&&"application/pdf".equals(mime));
+            return vision&&(media.video()&&"video/mp4".equals(mime)||media.pdf()&&"application/pdf".equals(mime));
         }
     }
     /** One tool-free Chat prompt. Has no access to Host or Actions. */

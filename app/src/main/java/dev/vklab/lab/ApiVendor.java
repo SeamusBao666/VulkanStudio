@@ -14,12 +14,18 @@ import dev.vklab.lab.ModelProvider.Selection;
 enum ApiVendor {
     OPENAI("OpenAI","api.openai.com","gpt-5.4-mini","gpt-5.4"),
     CLAUDE("Claude","api.anthropic.com","claude-sonnet-5-6","claude-haiku-5-5"),
-    GEMINI("Gemini","generativelanguage.googleapis.com","gemini-3.1-flash-lite","gemini-3.5-flash-lite"),
+    GEMINI("Gemini","generativelanguage.googleapis.com",new AgentDriver.Model.Media(true,true),
+        "gemini-3.1-flash-lite","gemini-3.5-flash-lite"),
     DEEPSEEK("DeepSeek","api.deepseek.com","deepseek-flash","deepseek-v4-pro"),
     GLM("GLM","open.bigmodel.cn","glm-4.7-flash","glm-4.6v-flash");
 
     final String title,host;
     final List<String> ids;
+    // Only formats implemented by the selected API codec. A catalog cannot extend this set.
+    private final AgentDriver.Model.Media inline;
+    AgentDriver.Model.Media media(boolean video,boolean pdf){
+        return new AgentDriver.Model.Media(inline.video()&&video,inline.pdf()&&pdf);
+    }
     private volatile String key;
     private volatile String profile="";
     private volatile long generation;
@@ -29,7 +35,10 @@ enum ApiVendor {
     // Only the UI thread can select an account. Null preserves the original ChatGPT path.
     static volatile ApiVendor selected;
     ApiVendor(String title,String host,String... ids){
-        this.title=title;this.host=host;this.ids=List.of(ids);
+        this(title,host,AgentDriver.Model.Media.NONE,ids);
+    }
+    ApiVendor(String title,String host,AgentDriver.Model.Media inline,String... ids){
+        this.title=title;this.host=host;this.inline=inline;this.ids=List.of(ids);
     }
     String usagePage(){
         return switch(this){
@@ -243,8 +252,9 @@ enum ApiVendor {
             if(descriptor.context()>0)context=descriptor.context();
             if(descriptor.output()>0)output=descriptor.output();
         }
-        return new AgentDriver.Model(name(),id,effort,context,output,descriptor!=null&&Boolean.TRUE.equals(descriptor.image()),
-            descriptor!=null&&descriptor.video(),descriptor!=null&&descriptor.pdf());
+        boolean vision=descriptor!=null&&Boolean.TRUE.equals(descriptor.image());
+        return new AgentDriver.Model(name(),id,effort,context,output,vision,
+            vision?media(descriptor.video(),descriptor.pdf()):AgentDriver.Model.Media.NONE);
     }
     // Inline limits on our actual first-party API endpoints. Never upload large
     // files separately or forward them to a different provider as a workaround.

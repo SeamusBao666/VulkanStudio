@@ -27,7 +27,7 @@ final class CliDeviceChecks {
     private final List<String> names=new ArrayList<>();
     private int posts;
     private boolean read,skill,image,steered,child,spawned,command,shell,dispatched;
-    private final boolean flash,trial;
+    private final boolean flash,trial,browserOnly,dispatch;
     private final String model;
     private String picture="";
     private String mcp,readName;
@@ -127,6 +127,8 @@ final class CliDeviceChecks {
     }
     private CliDeviceChecks(StudioAiChecks t,StudioActivity editor,Bundle result,String which)throws Exception{
         test=t;a=editor;status=result;mode=which;
+        browserOnly=mode.equals("browser-only");
+        dispatch=browserOnly||mode.startsWith("dispatch-");
         trial=mode.startsWith("trial-")||mode.equals("dispatch-browser-direct");
         flash=Set.of("flash","liveflash","dispatch-browser").contains(mode);
         if(flash)check(BuildConfig.CLI_CODE_MODE_PROOF&&RuntimePeer.supportsFlash(a),"Flash requires QA and the v12 catalog");
@@ -334,8 +336,17 @@ final class CliDeviceChecks {
         status.putString("catalog",String.valueOf(names.stream().filter(v->v.contains("read")||v.contains("spawn")||v.contains("wait")||v.contains("exec_command")||v.contains("shell_command")||v.contains("apply_patch")).limit(8).toList()));
         if(n==1&&(mode.equals("steer")||mode.equals("cancel")||mode.equals("screen")||mode.startsWith("pause"))){blocked.countDown();release.await(20,TimeUnit.SECONDS);}
         JSONObject item;
-        if(mode.startsWith("dispatch-")){
-            String op=mode.substring(9).replace("-openai","").replace("-glm","");
+        if(dispatch){
+            String op=browserOnly?mode:mode.substring(9).replace("-openai","").replace("-glm","");
+            if(browserOnly){
+                // Check the actual provider payload, including the second request after the frame.
+                check(!names.isEmpty()&&names.stream().allMatch(name->name.matches(
+                    "(?:mcp__vf[.]|(?:functions)?[.]mcp__vf__)(?:browser_[a-z_]+|ask_user)")),"non-browser tool");
+                check(!input.contains(startProject.name)&&!read&&!shell&&!skill&&!input.contains("visible.h")&&
+                    !input.contains("private.md")&&!input.contains("availableSkills"),"project context in browser request");
+                if(n==1)check(input.contains("网页自测")&&!input.contains("input_image"),"initial browser packet");
+                status.putInt("browserTools",names.size());
+            }
             if(op.equals("queries")&&n>1){
                 check(input.contains("qa_step_"+(n-1))&&input.contains("function_call_output"),"missing query receipt");
                 if(n==5)check(input.contains("VF_SOURCE_4801"),"wrong terminal head");
@@ -349,6 +360,7 @@ final class CliDeviceChecks {
                 case 5 -> requestTool(n,"terminal",obj("op","terminal_ls","path","src"));
                 default -> requestTool(n,"terminal",obj("op","terminal_command","text","git status"));
             };else if(n==1)item=switch(op){
+                case "browser-only" -> requestTool(n,"browser_open",obj("url",BrowserWindow.DEMO));
                 case "browser" -> flash?obj("type","custom_tool_call","name","exec","call_id","qa_flash","id","ct_flash",
                     "input","text(await tools.mcp__vf__browser({op:'browser_open'}));","status","completed"):
                     requestTool(n,"browser",obj("op","browser_open"));
@@ -361,7 +373,13 @@ final class CliDeviceChecks {
                     "text",program("VF-79"),"then","run","capture",0));
                 default -> throw new IOException();
             };else{
-                if(op.startsWith("browser")){
+                if(browserOnly){
+                    // DEMO has no network load state. A real WebView returns its visible controls and frame.
+                    check(n==2&&input.contains("qa_step_1")&&input.contains("function_call_output")&&
+                        input.contains("deviceFrame")&&input.contains("input_image")&&input.contains("controls")&&
+                        (input.contains("计数 +1")||input.contains("Next page")),"demo frame missing");
+                    status.putBoolean("browserShown",true);
+                }else if(op.startsWith("browser")){
                     check(n==2&&input.contains("localStart")&&input.contains("imageAttached")&&!input.contains("data:image/"),"browser receipt");
                     status.putBoolean("browserShown",true);
                 }else if(op.equals("queries"))check(n==7,"query count");
@@ -462,6 +480,7 @@ final class CliDeviceChecks {
         boolean live=mode.equals("live")||mode.equals("liveflash");
         var project=new Project("Runtime"+Long.toHexString(SystemClock.elapsedRealtimeNanos()),"cpp",
             Map.of(Project.ENTRY,"// VF_SOURCE_4801\nint main(){return 0;}\n","src/visible.h","// QA_SHELL_OK\n","private.md","NO_TRANSFER_2266")).check();
+        if(browserOnly)startProject=project.copy();
         if(projects()){
             startProject=project.copy();
             other=new Project("Target"+Long.toHexString(SystemClock.elapsedRealtimeNanos()),"cpp",
@@ -536,7 +555,7 @@ final class CliDeviceChecks {
                 history.set(panel,store);
                 var controls=CodexPanel.class.getDeclaredMethod("controls");controls.setAccessible(true);controls.invoke(panel);
                 // A successful key change replaces the composer. Type into the current view.
-                ((EditText)field(panel,"input")).setText(mode.contains("browser-boundary")?"仅解释浏览器，不要打开浏览器":mode.startsWith("dispatch-browser")?"打开浏览器":mode.startsWith("dispatch-")?"继续测试":projects()?"在全部本地工程中读取、修改、编译运行 "+startProject.name+" 和 "+other.name+
+                ((EditText)field(panel,"input")).setText(browserOnly?"网页自测":mode.contains("browser-boundary")?"仅解释浏览器，不要打开浏览器":mode.startsWith("dispatch-browser")?"打开浏览器":mode.startsWith("dispatch-")?"继续测试":projects()?"在全部本地工程中读取、修改、编译运行 "+startProject.name+" 和 "+other.name+
                     (mode.equals("samples")?"，打开纹理立方体示例副本":"")+"，仅保存新建的 "+other.name+"，切回原工程核验。":flash?"空白 C++ 测试，只授权当前 main.cpp。请仅使用一次 Code Mode exec，依次用 tools.mcp__vf__read 读取 main.cpp，确认含 VF_SOURCE_4801 后用 tools.mcp__vf__edit 唯一替换整个文件，改为以下两行。只可读写此文件，不调用网络、Shell 或子 Agent，不运行程序，我会用编辑器验证。若失败请直接说明，不重试。最后仅用一句话答复。\n#include <stdio.h>\nint main(){puts(\"VF-63\");return 0;}\n":
                     live?"独立空白 C++ 练习，已授权仅编辑 main.cpp。请执行一个工具调用：用原生 exec_command 在当前工程把 main.cpp 写成下面两行，随即用 cat main.cpp 核验写入。可用 /system/bin/sh 和 printf。只限本工程，不访问网络，不委派，不修改其他文件，禁止重复。无需构建，我会用编辑器验证。\n"+
                     "#include <stdio.h>\nint main(){puts(\"VF-63\");return 0;}\n完成后仅用一句话说明是否写入。":
@@ -631,7 +650,7 @@ final class CliDeviceChecks {
                 for(int wait=0;wait<(live?920:300)&&ui(()->a.operator.active());wait++){
                     if(grant!=null&&ui(()->field(grant,"confirmation")!=null)){
                         status.putBoolean("needsUser",true);
-                        if(mode.startsWith("dispatch-"))ui(()->{
+                        if(dispatch)ui(()->{
                             var dialog=(android.app.AlertDialog)field(grant,"confirmation");
                             String msg=String.valueOf(((android.widget.TextView)dialog.findViewById(android.R.id.message)).getText());
                             status.putString("popupSource",msg.startsWith("打开内置浏览器窗口")?"local-browser":msg.startsWith("Codex · 需要本人核对原厂请求")?"vf-elicitation":
@@ -662,11 +681,17 @@ final class CliDeviceChecks {
                     if(rpc!=null)for(String key:List.of("lastEvent","mainEvent","lastRequest","rpcStatus"))
                         status.putString(key,String.valueOf(field(rpc,key)));
                 }
-                if(mode.startsWith("dispatch-")){
+                if(dispatch){
                     status.putString("policy",a.approvalMode().name());
                     status.putString("trace",String.valueOf(field(session,"trace")));
                     status.putString("formShape",String.valueOf(field(field(driver,"channel"),"formShape")));
                     boolean popup=status.getBoolean("needsUser");
+                    if(browserOnly){
+                        check(!popup&&status.getBoolean("browserShown")&&((CliSession)session).browserOnly(),"browser path");
+                        check(ui(()->a.current().name.equals(startProject.name)&&a.current().sameContents(startProject)),
+                            "browser altered project");
+                        status.putBoolean("browserIsolated",true);
+                    }
                     check(a.approvalMode()==Approval.AUTO,"approval mode");
                     if(popup){
                         check(mode.contains("browser-boundary")||BuildConfig.VERSION_CODE==79&&mode.startsWith("dispatch-browser")||

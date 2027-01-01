@@ -24,8 +24,16 @@ enum ActionPolicy {
         return granted?Check.ALLOW:Check.CONSENT;
     }
     static Check required(boolean manual){return classify(manual,false);}
-    static Check function(boolean manual,boolean externalSource,boolean launch,boolean warning,boolean granted){
-        return classify((manual||externalSource)&&(launch||warning),granted);
+    static Check function(JSONObject command,boolean manual,boolean externalSource,boolean launch,boolean warning,boolean granted){
+        // A platform function grant never subsumes the per-write review. One review
+        // authorizes only this operation, even when the caller has no reusable grant.
+        boolean once=of(command)==WRITE?reviewWrite(command,manual,externalSource,false,warning):
+            (manual||externalSource)&&(launch||warning);
+        return classify(once,granted);
+    }
+    private static boolean reviewWrite(JSONObject c,boolean manual,boolean untrusted,boolean explicit,boolean warning){
+        return untrusted||Project.document(c.optString("path"))||c.has("then")&&!explicit||
+            c.optInt("capture",0)!=0||manual&&warning;
     }
     static ActionPolicy of(JSONObject c){return StudioActionSchema.policy(c.optString("action"));}
 
@@ -67,8 +75,7 @@ enum ActionPolicy {
             // Review a compound edit once, before modifying the file. A normal
             // draft edit does not cover execution, a screenshot or a private file.
             boolean run=c.has("then"),capture=c.optInt("capture",0)!=0;
-            if(scope.source||scope.untrusted||scope.inherited||Project.document(c.optString("path"))||
-                    run&&!explicit||capture||warning!=null&&scope.manual){
+            if(reviewWrite(c,scope.manual,scope.source||scope.untrusted||scope.inherited,explicit,warning!=null)){
                 return "核对后写入工程文件 "+c.optString("path")+(run?"，并编译试跑":"")+
                     (capture?"，返回画面":"")+(warning==null?"":"\n"+warning);
             }

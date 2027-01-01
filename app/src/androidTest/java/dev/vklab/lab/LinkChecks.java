@@ -170,6 +170,9 @@ final class LinkChecks {
         functionUi(target(functionUi(null,false),"关闭"),false);
         functionUi(target(functionUi(null,false),"AI"),false);
         check(!functionUi(null,false).toString().contains("任务上限")&&a.approvalMode()==Approval.AUTO,"AppFunctions scope");
+        functionWriteReviews();
+        test.runOnMainSync(a::ai);
+        test.waitForIdleSync();
         choose(Approval.MANUAL);
         check(invoke("state",null,true).getString("approval").equals("手动审批"),"manual restored");
         functionExecution();
@@ -177,6 +180,54 @@ final class LinkChecks {
     }
     // Android's real manager, called by Studio's own instrumentation UID. This does
     // not claim authorization for a second installed assistant or for Gemini.
+    private static android.app.appsearch.GenericDocument change(String path,String old,String text){
+        return new android.app.appsearch.GenericDocument.Builder<>("","","params")
+            .setPropertyString("path",path).setPropertyString("old",old).setPropertyString("text",text).build();
+    }
+    private void functionWriteReviews()throws Exception{
+        String name="Review-"+java.util.UUID.randomUUID().toString().substring(0,8);
+        String doc="README.md",skill=ProjectSkills.path("qa");
+        var draft=new Project(name,"cpp",java.util.Map.of(Project.ENTRY,"int main(){return 17;}",
+            doc,"release notes",skill,ProjectSkills.template("qa","example")+"QA-MARK")).check();
+        check(!a.getFileStreamPath(draft.key()).exists()&&!GitStore.directory(a,draft.key()).exists(),"fresh fixture only");
+        test.runOnMainSync(()->{a.loadDraft(draft);a.codePage();});
+        test.waitForIdleSync();
+        try{
+            check(a.approvalMode()==Approval.AUTO,"auto review baseline");
+            check(invoke("gitInit",null,true).getBoolean("initialized"),"local fixture Git");
+            var notes=change(doc,"notes","details");
+            check(invoke("edit",notes,false).optInt("error")==AppFunctionException.ERROR_DENIED,"private document");
+            // Synthetic document choices for this disposable project only.
+            var select=new FutureTask<Void>(()->{
+                var p=a.current();
+                for(String id:java.util.List.of(doc,"qa"))
+                    a.skills.select(p,ProjectSkills.item(p,id),ProjectSkills.Use.EXTERNAL,true);
+                return null;
+            });
+            test.runOnMainSync(select);select.get();
+            check(invoke("edit",notes,"允许一次",false,null).getBoolean("ok"),"one-shot document");
+            // The document review must not have issued a reusable foreground edit grant.
+            check(invoke("edit",change(Project.ENTRY,"17","18"),true).getBoolean("ok"),"first ordinary consent");
+            check(invoke("edit",change(Project.ENTRY,"18","19"),false).getBoolean("ok"),"reuse foreground edit");
+            var reference=change(skill,"QA-MARK","REWRITTEN");
+            check(invoke("edit",reference,"允许一次",false,()->a.skills.revoke(ProjectSkills.Use.EXTERNAL))
+                .optInt("error")==AppFunctionException.ERROR_DENIED,"revoked pending Skill edit");
+            check(invoke("gitLog",null,true).getBoolean("untrusted"),"external history");
+            var risky=change(Project.ENTRY,"19","20");
+            check(invoke("edit",risky,"拒绝",false,null).optInt("error")==AppFunctionException.ERROR_DENIED,
+                "Git exposure must override an existing edit grant");
+            check(invoke("edit",risky,"允许一次",false,null).getBoolean("ok"),"reviewed Git edit");
+            test.runOnMainSync(()->{
+                var p=a.current();
+                check(p.source().contains("return 20;")&&p.files.get(doc).equals("release details")&&
+                    p.files.get(skill).endsWith("QA-MARK"),"wrong document, stale or duplicate edit");
+            });
+            test.checkpoint("AppFunctionManager one-shot README, reusable edit, revoked Skill and untrusted Git review");
+        }finally{
+            a.deleteFile(draft.key());
+            GitStore.remove(GitStore.directory(a,draft.key()));
+        }
+    }
     private void functionExecution()throws Exception{
         String name="Function-"+java.util.UUID.randomUUID().toString().substring(0,8);
         String source="#include <cstdio>\nint main(){puts(\"PLATFORM-17\");return 0;}";
@@ -229,6 +280,12 @@ final class LinkChecks {
         return invoke(name,args,approve,false);
     }
     private JSONObject invoke(String name,android.app.appsearch.GenericDocument args,boolean approve,boolean group)throws Exception{
+        String button=(name.equals("build")||name.equals("run"))&&a.approvalMode()==Approval.MANUAL?
+            "允许一次":"允许本次前台";
+        return invoke(name,args,approve?button:null,group,null);
+    }
+    private JSONObject invoke(String name,android.app.appsearch.GenericDocument args,String answer,
+                              boolean group,Runnable whilePending)throws Exception{
         var request=new ExecuteAppFunctionRequest.Builder(a.getPackageName(),StudioFunctions.PREFIX+name);
         if(args!=null)request.setParameters(args);
         var future=new CompletableFuture<String>();
@@ -240,8 +297,12 @@ final class LinkChecks {
                 public void onError(AppFunctionException e){future.complete(Protocol.obj("error",e.getErrorCode()).toString());}
             });
         if(group)test.press("同时允许读取本工程状态、文件列表、源码和日志");
-        if(approve)test.press((name.equals("build")||name.equals("run"))&&a.approvalMode()==Approval.MANUAL?
-            "允许一次":"允许本次前台");
+        if(whilePending!=null){
+            test.awaitUi(()->a.approvals.pending(StudioFunctions.class)!=null||future.isDone(),"pending platform edit");
+            check(!future.isDone(),"review was skipped");
+            test.runOnMainSync(whilePending);
+        }
+        if(answer!=null)test.press(answer);
         var response=new JSONObject(future.get(6,TimeUnit.SECONDS));
         check(response.has("error")||SharePrompt.INTRO.equals(response.optString("environment")),"no AppFunctions intro for "+name);
         return response;

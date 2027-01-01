@@ -38,8 +38,8 @@ final class AcpPanel implements AutoCloseable {
     private AcpLink link;
     private TermuxPackage.Status bound;
     private AcpLink.Phase phase;
-    private String initial="",notice="";
-    private boolean login,previous;
+    private String notice="";
+    private boolean login,previous,resumeWizard;
     boolean selected;
 
     AcpPanel(StudioActivity editor,StudioUi ui,Runnable refresh){
@@ -48,7 +48,7 @@ final class AcpPanel implements AutoCloseable {
             var prefs=a.getSharedPreferences("agent_driver",0);
             previous=prefs.getBoolean("agy_paired",false);
             selected=prefs.getBoolean("agy_selected",false)&&!prefs.getBoolean("chat",false);
-            if(selected)notice="请重新连接，未恢复旧任务或配对码。";
+            if(selected)notice="应用已重启。请重新复制命令，已有安装将再次核对。未恢复旧任务或配对码。";
         }
     }
     // Preserve only the user's explicit driver preference. Neither a PIN,
@@ -62,7 +62,10 @@ final class AcpPanel implements AutoCloseable {
         a.getSharedPreferences("agent_driver",0).edit().remove("agy_selected").apply();
     }
     void resetPage(){
-        if(!ready()){dismiss();release();}
+        if(!ready()){
+            if(phase!=null)notice="界面已重建，旧配对已失效。请复制新命令重新连接。";
+            dismiss();release();
+        }
     }
     boolean ready(){return link!=null&&link.ready();}
     String label(){
@@ -86,7 +89,7 @@ final class AcpPanel implements AutoCloseable {
         if(old!=null)old.dismiss();
     }
     private void release(){
-        var old=link;link=null;bound=null;phase=null;initial="";
+        var old=link;link=null;bound=null;phase=null;resumeWizard=false;
         if(old!=null)old.close();
     }
     private void invalidate(){
@@ -96,7 +99,8 @@ final class AcpPanel implements AutoCloseable {
         if(!selected||!BuildConfig.CLI_RUNTIME||BuildConfig.PLAY)return;
         boolean visible=dialog!=null&&dialog.isShowing();
         if(bound!=null&&!bound.equals(platform.inspect(a)))invalidate();
-        if(visible&&allowed())show();
+        if(link!=null&&phase!=null)phase=link.stage;
+        if((visible||phase!=null||resumeWizard)&&allowed()){resumeWizard=false;show();}
     }
     private void present(AlertDialog.Builder builder){
         dismiss();
@@ -111,6 +115,7 @@ final class AcpPanel implements AutoCloseable {
         if(!allowed())return;
         if(current()){
             var ids=new ArrayList<String>();
+            var initial=link.initialModel;
             ids.add(initial);
             for(var id:link.session.models())if(!ids.contains(id))ids.add(id);
             String[] labels=ids.toArray(new String[0]);
@@ -162,7 +167,7 @@ final class AcpPanel implements AutoCloseable {
                     var code=line(box,pending.pin.substring(0,5)+"  "+pending.pin.substring(5),27,MINT,true);
                     code.setGravity(Gravity.CENTER);code.setFontFeatureSettings("tnum");
                     line(box,"打开 Termux，等初始化完成。长按粘贴，按回车，再输入上方 10 位数字，不含空格。输入时不会显示数字。",14,INK,false);
-                    line(box,"终端询问下载时按 y 同意，按回车拒绝。只在你信任的终端输入，勿分享配对码。",13,MUTED,false);
+                    line(box,"终端询问下载时，输入 y 再回车同意，直接回车拒绝。若终端在等应用响应，先回到这里再切回 Termux。勿分享配对码。",13,MUTED,false);
                     action(box,"launch","打开 Termux",true,()->launch(status));
                     action(box,"copy","重新复制命令",false,()->copy(pending));
                     details(box,pending.command(a,login));
@@ -238,22 +243,36 @@ final class AcpPanel implements AutoCloseable {
     }
     private String progress(){
         return switch(phase){
-            case MISSING -> "未找到 CLI。请在终端确认是否下载。";
-            case OTHER -> "现有文件与固定版本不符。可在终端确认并行安装。";
-            case DOWNLOAD -> "正在下载并核对 Google 归档和可执行文件。";
+            case MISSING -> "已配对，等待 Termux 确认下载。若已输入 y 和回车，请切回终端查看进度。";
+            case OTHER -> "已有版本不匹配，等待 Termux 确认并行安装。原文件会保留。";
+            case DOWNLOAD -> "已同意安装，正在复查本机缓存。缺少时从 Google 下载并验证，具体进度见 Termux。";
             case FOUND -> "正在核对已装的官方 CLI。";
             case VERIFIED -> "✓  官方版本和摘要已核对。";
             case LOGIN -> "请在 Termux 按提示完成 Google 登录，然后回到这里。";
             default -> "正在连接官方 CLI 并读取可用型号。";
         };
     }
+    private String lastStep(){
+        return switch(phase){
+            case PIN -> "配对与终端检查";
+            case MISSING,OTHER -> "等待安装确认";
+            case DOWNLOAD -> "下载与校验";
+            case FOUND,VERIFIED -> "已装版本检查";
+            case LOGIN -> "Google 登录";
+            case START -> "启动原厂 CLI";
+        };
+    }
     private String error(Exception e){
         if(e instanceof AcpClient.RpcError rpc&&rpc.code==-32000){
             previous=false;return "需要 Google 授权。请选择登录并连接，按终端提示完成登录。";
         }
-        if(e instanceof SocketTimeoutException)return phase==AcpLink.Phase.PIN?"配对码已过期，请重新连接。":"等待超时。请检查终端和网络后重试。";
+        if(e instanceof SocketTimeoutException)return phase==AcpLink.Phase.PIN?"配对码已过期，请重新连接。":"等待超时（"+lastStep()+"）。请检查终端和网络，使用新命令重试。";
         if(e instanceof AcpLink.SetupError issue)return switch(issue.reason){
             case "PIN" -> "配对码不正确，已作废。请使用新命令和新配对码。";
+            case "LINK","ACK","WAIT" -> "终端未收到有效响应（"+lastStep()+"）。请在两个应用间切换确认状态，然后重新连接。";
+            case "INPUT" -> "等待下载确认超时。请重新连接，按提示输入 y 再回车。";
+            case "INTERRUPTED" -> "终端操作已中断（"+lastStep()+"）。需要继续时请重新连接。";
+            case "SETUP" -> "终端操作失败（"+lastStep()+"）。请核对 Termux 中的步骤和错误，再重新连接。";
             case "ABI" -> "终端环境不是 Android ARM64。";
             case "HOME" -> "无法安全使用 ~/.vf-acp，请检查目录和权限。";
             case "CACHE" -> "专用目录里的 agy 文件未通过验证。请先备份并移走该文件，原文件不会被覆盖。";
@@ -266,7 +285,7 @@ final class AcpPanel implements AutoCloseable {
             case "LOGIN" -> "Google 登录未完成。请在终端核对账号授权。";
             default -> "连接步骤不匹配，请复制新命令。";
         };
-        return "连接已中断，请检查 Termux 中的提示并重新连接。任务不会自动重发。";
+        return "连接已中断（"+lastStep()+"）。请检查 Termux 中的最后提示，重新复制命令。已有安装会复查，任务不会自动重发。";
     }
     private void pair(TermuxPackage.Status status,boolean signIn){
         if(status.state()!=READY||!status.equals(platform.inspect(a))){show();return;}
@@ -286,14 +305,16 @@ final class AcpPanel implements AutoCloseable {
         new Thread(()->{
             try{
                 candidate.connect(signIn,next->a.runOnUiThread(()->{
-                    if(link==candidate&&phase!=null){phase=next;if(allowed())show();}
+                    if(link==candidate&&phase!=null&&!candidate.closed){phase=candidate.stage;if(allowed())show();}
                 }));
                 if(!candidate.ready())throw new EOFException();
             }catch(Exception failure){
                 candidate.close();
                 a.runOnUiThread(()->{
                     if(link==candidate&&!a.isDestroyed()){
-                        notice=error(failure);release();changed.run();if(allowed())show();
+                        phase=candidate.stage;
+                        notice=error(failure);release();changed.run();
+                        if(allowed())show();else resumeWizard=true;
                     }
                 });
                 return;
@@ -301,7 +322,7 @@ final class AcpPanel implements AutoCloseable {
             a.runOnUiThread(()->{
                 if(link!=candidate||a.isDestroyed()||!selected){candidate.close();return;}
                 if(!current()){if(link==candidate)cancel(candidate);return;}
-                dismiss();phase=null;initial=candidate.chosen;previous=true;notice="";
+                dismiss();phase=null;previous=true;notice="";
                 a.getSharedPreferences("agent_driver",0).edit().putBoolean("agy_paired",true).apply();
                 changed.run();
                 if(a.foreground())a.hint("Antigravity 已连接 · "+label());

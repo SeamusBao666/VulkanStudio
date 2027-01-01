@@ -262,6 +262,8 @@ final class ApiProvider implements AgentProvider {
             throw new Failure("图片数量超过 "+model+" 的单次请求上限，未发送",Reason.OTHER);
         byte[] bytes=ModelProvider.utf8(body,vendor.bodyLimit());
         admission.before(body.length()-images,images>0);
+        // Foreground admission can suspend. Never send on stale attachment capabilities.
+        if(attachment!=null&&!vendor.agentSpec(model,choice.effort()).accepts(attachment))throw invalidImage();
         post(vendor.url(model),bytes,(input,type)->{
             new ApiReply(vendor,events).forward(input,type,this::check,sink);
             return null;

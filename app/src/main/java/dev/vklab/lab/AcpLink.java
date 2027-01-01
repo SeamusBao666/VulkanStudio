@@ -24,13 +24,14 @@ final class AcpLink implements AutoCloseable {
     private final String proof;
     final ServerSocket listener;
     final String pin;
+    volatile Phase stage=Phase.PIN;
     volatile Socket pipe;
     volatile AcpClient client;
     volatile AcpClient.Session session;
     volatile boolean closed;
     volatile Runnable disconnected=()->{};
-    String chosen="";
-    boolean delivered;
+    String initialModel="",chosen="";
+    boolean resumeProject;
 
     AcpLink()throws IOException{
         listener=new ServerSocket(0,1,InetAddress.getByName("127.0.0.1"));
@@ -63,7 +64,7 @@ final class AcpLink implements AutoCloseable {
             if(c==-1)throw new EOFException();
             if(c=='\n'){
                 String word=line.toString();
-                if(word.matches("ERROR (ABI|HOME|CACHE|TOOLS|DECLINED|MODE|STORAGE|NETWORK|ARCHIVE|BINARY|VERSION|LOGIN)"))
+                if(word.matches("ERROR (ABI|HOME|CACHE|TOOLS|DECLINED|MODE|STORAGE|NETWORK|ARCHIVE|BINARY|VERSION|LOGIN|LINK|ACK|INPUT|WAIT|INTERRUPTED|SETUP)"))
                     throw new SetupError(word.substring(6));
                 for(var phase:expected)if(word.equals(phase.name()))return phase;
                 break;
@@ -72,6 +73,13 @@ final class AcpLink implements AutoCloseable {
             line.append((char)c);
         }
         throw new SetupError("PROTOCOL");
+    }
+    private void acknowledge(Socket socket,Phase next,java.util.function.Consumer<Phase> progress)throws IOException{
+        // Do not let presentation delay the terminal's ACK. While the activity is
+        // paused its UI queue may still show the previous step on foreground return.
+        stage=next;
+        send(socket,"OK");
+        progress.accept(next);
     }
     void connect(boolean login,java.util.function.Consumer<Phase> progress)throws Exception{
         Socket socket;
@@ -93,13 +101,11 @@ final class AcpLink implements AutoCloseable {
         // A stale pasted command must not launch agy against a recycled port.
         send(socket,challenge);
         var source=receive(socket,45_000,Phase.FOUND,Phase.MISSING,Phase.OTHER);
-        progress.accept(source);send(socket,"OK");
-        if(source!=Phase.FOUND){
-            progress.accept(receive(socket,120_000,Phase.DOWNLOAD));send(socket,"OK");
-        }
-        progress.accept(receive(socket,360_000,Phase.VERIFIED));send(socket,"OK");
-        if(login){progress.accept(receive(socket,15_000,Phase.LOGIN));send(socket,"OK");}
-        progress.accept(receive(socket,login?600_000:15_000,Phase.START));send(socket,"OK");
+        acknowledge(socket,source,progress);
+        if(source!=Phase.FOUND)acknowledge(socket,receive(socket,120_000,Phase.DOWNLOAD),progress);
+        acknowledge(socket,receive(socket,360_000,Phase.VERIFIED),progress);
+        if(login)acknowledge(socket,receive(socket,15_000,Phase.LOGIN),progress);
+        acknowledge(socket,receive(socket,login?600_000:15_000,Phase.START),progress);
         socket.setSoTimeout(45_000);
         client=new AcpClient(socket.getInputStream(),socket.getOutputStream(),this::release);
         JSONObject info=client.initialize().getJSONObject("agentInfo");
@@ -108,7 +114,7 @@ final class AcpLink implements AutoCloseable {
         // 1.6.7 has no session/options. A new session is the only discovery request, never a prompt.
         session=client.open(CWD,List.of(),new JSONArray(),null);
         socket.setSoTimeout(0);
-        chosen=session.model();
+        chosen=initialModel=session.model();
     }
     boolean ready(){return !closed&&session!=null&&client.failure()==null;}
     private void release(){

@@ -195,9 +195,9 @@ public final class ActionPolicyChecks {
         final List<AgentDriver.Definition> definitions;
         final boolean cli;
         final List<String> slots;
-        Port(boolean pages,boolean focused,boolean device,Set<String> local,boolean external){
+        Port(boolean pages,boolean focused,boolean device,LocalContext.Budget budget,boolean external){
             slots=device?SLOTS:null;
-            cli=!external&&!focused&&!device&&local==null;
+            cli=!external&&!focused&&!device&&budget==null;
             if(external){
                 task=null;
                 remote=new McpServer(McpServer.VERSIONS.get(0),"test",obj("name","fixture","version","2"));
@@ -207,8 +207,7 @@ public final class ActionPolicyChecks {
             }else{
                 remote=null;
                 task=new TaskActions(new Handler(),(command,reply)->{calls.incrementAndGet();reply.json(command);},
-                    (details,png)->true,()->pages||device,slots);
-                task.localTools=local;
+                    (details,png)->true,()->pages||device,slots,budget==null?LocalContext.Budget.FULL:budget);
                 task.configureBrowser(focused,pages);
                 menu=task.menu();
                 definitions=cli?cliMenu(task.definitions()):task.definitions();
@@ -405,9 +404,23 @@ public final class ActionPolicyChecks {
         // untrusted operations remain one-shot, including on a previously granted route.
         for(int mask=0;mask<32;mask++){
             boolean manual=(mask&1)!=0,source=(mask&2)!=0,launch=(mask&4)!=0,warning=(mask&8)!=0,granted=(mask&16)!=0;
-            var result=ActionPolicy.function(manual,source,launch,warning,granted);
+            var result=ActionPolicy.function(obj("action",launch?"run":"state"),manual,source,launch,warning,granted);
             boolean once=(manual||source)&&(launch||warning);
             check(result==(once?Check.REVIEW:granted?Check.ALLOW:Check.CONSENT),"foreground caller scope");
+        }
+        // Keep expected cases independent of the schema and source classification.
+        // An ordinary edit of external source needs review even without a clear-file warning.
+        for(String path:List.of("main.cpp","README.md",".agents/skills/qa/SKILL.md",".agents/skills/qa/data.json")){
+            for(int mask=0;mask<16;mask++){
+                boolean manual=(mask&1)!=0,source=(mask&2)!=0,clear=(mask&4)!=0,granted=(mask&8)!=0;
+                var edit=obj("action","edit","path",path,"old","x","text",clear?"":"y");
+                boolean review=source||!path.equals("main.cpp")||manual&&clear;
+                var result=ActionPolicy.function(edit,manual,source,false,clear,granted);
+                check(result==(review?Check.REVIEW:granted?Check.ALLOW:Check.CONSENT),"platform edit "+path+" "+mask);
+                var scope=new Scope(false,manual,true,false,source,false);
+                var message=review(edit,scope,EMPTY_PAGE,REQUEST,clear?"clear":null);
+                check((message!=null)==review,"external WRITE parity "+path+" "+mask);
+            }
         }
         check(ActionPolicy.required(false)==Check.CONSENT&&ActionPolicy.required(true)==Check.REVIEW,
             "a required review must not be skipped");
@@ -479,8 +492,11 @@ public final class ActionPolicyChecks {
             port.reject("run",obj("capture",1));
             port.reject("operate",obj("command",obj("action","edit","path","main.cpp","old","a","text","b","then","run")));
         }
-        try(var port=new Port(false,false,false,LocalLlama.SHORT_TOOLS,false)){
+        try(var port=new Port(false,false,false,LocalContext.Budget.coding(4096),false)){
             port.reject("run",obj("capture",1));port.reject("write",obj("path","main.cpp","text","x"));
+            port.reject("read",obj("path","main.cpp","line",2));
+            check(!port.menu.describe("read").getJSONObject("inputSchema").getJSONObject("properties").has("line"),
+                "short menu advertised a hidden parameter");
         }
         for(var op:List.of("edit","write")){
             var edit=obj("action",op,"path","main.cpp","text","blue");
@@ -510,8 +526,8 @@ public final class ActionPolicyChecks {
         try(var port=new Port(true,false,false,null,false)){port.exercise("browser",20,116);}
         try(var port=new Port(true,true,false,null,false)){port.exercise("browser-only",12,12);}
         try(var port=new Port(false,false,true,null,false)){port.exercise("device fixture",20,110);}
-        try(var port=new Port(false,false,false,LocalLlama.SHORT_TOOLS,false)){port.exercise("local short",6,6);}
-        try(var port=new Port(false,false,false,LocalLlama.TOOLS,false)){port.exercise("local",10,10);}
+        try(var port=new Port(false,false,false,LocalContext.Budget.coding(4096),false)){port.exercise("local short",6,6);}
+        try(var port=new Port(false,false,false,LocalContext.Budget.coding(8192),false)){port.exercise("local",10,10);}
         try(var port=new Port(false,false,false,null,true)){port.exercise("external MCP",15,88);}
         check(visited.equals(EXPECTED.keySet()),"catalog changed without acceptance rules");
         boundaries();

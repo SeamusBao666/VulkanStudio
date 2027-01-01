@@ -175,9 +175,9 @@ final class ApiCatalog {
             pdf=contains(inputs,"pdf")||contains(inputs,"application/pdf");
         }
         // An explicit exclusion in either representation wins, even when the directory disagrees.
-        video=vendor==ApiVendor.GEMINI&&(inputs==null||video)&&supported(caps,"video_input",video);
-        pdf=vendor==ApiVendor.GEMINI&&(inputs==null||pdf)&&supported(caps,"pdf_input",pdf);
         if(inputs==null||Boolean.TRUE.equals(image))image=supported(caps,"image_input",image);
+        var media=vendor.media((inputs==null||video)&&supported(caps,"video_input",video),
+            (inputs==null||pdf)&&supported(caps,"pdf_input",pdf));
         var declared=combine(supported(caps,"tool_use",null),supported(caps,"function_calling",null),
             supported(row,"supports_tools",null),supported(row,"supports_function_calling",null));
         if(declared!=null)tools=declared;
@@ -209,6 +209,6 @@ final class ApiCatalog {
         long context=row.optLong("context_window",row.optLong("max_input_tokens",row.optLong("inputTokenLimit",0)));
         long output=row.optLong("max_output_tokens",row.optLong("max_tokens",row.optLong("outputTokenLimit",0)));
         return new Entry(new Model(id,ModelProvider.toolTitle(id,tools),List.copyOf(levels),defaultEffort),image,tools,
-            Math.max(0,context),Math.max(0,output),video,pdf);
+            Math.max(0,context),Math.max(0,output),media.video(),media.pdf());
     }
 }

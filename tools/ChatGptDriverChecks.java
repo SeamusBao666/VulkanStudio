@@ -212,7 +212,11 @@ public final class ChatGptDriverChecks implements AgentDriver.Host,AutoCloseable
             try{account.agentSpec(new ModelProvider.Selection("no-tools",""),false);throw new AssertionError();}
             catch(ModelProvider.Failure expected){}
             // A rejected model never triggers a second directory lookup within this login.
-            check(account.agentSpec(ModelProvider.Selection.AUTO,false).id().equals("trial")&&requests.isEmpty());
+            // The default explicitly lacks tools. Never fall through to the next
+            // account model, even when its capabilities are sufficient.
+            try{account.agentSpec(ModelProvider.Selection.AUTO,false);throw new AssertionError();}
+            catch(ModelProvider.Failure expected){check(requests.isEmpty());}
+            check(account.agentSpec(new ModelProvider.Selection("trial",""),false).id().equals("trial")&&requests.isEmpty());
             var content=new JSONArray().put(obj("type","input_text","text","probe"));
             var valid=obj("model","trial","stream",true,"store",false,"input",new JSONArray()
                 .put(obj("type","message","role","user","content",content)));

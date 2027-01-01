@@ -220,13 +220,50 @@ class ProviderContract {
         check(stopped.get(8,TimeUnit.SECONDS),"late response");
         System.out.println("PASS "+engine+" "+v+" tools + chat + errors + stop");
     }
+    private static void mediaProjection(ApiVendor v)throws Exception{
+        boolean nativeFiles=v==ApiVendor.GEMINI;
+        var claimed=v.media(true,true);
+        check(claimed.video()==nativeFiles&&claimed.pdf()==nativeFiles,"unverified file codec "+v);
+        var bare=new AgentDriver.Model(v.name(),"unknown","",0,0,true);
+        check(!bare.accepts("video/mp4")&&!bare.accepts("application/pdf"),"vision implied file support");
+        if(v==ApiVendor.GLM)return; // No directory on this account type.
+        var before=v.directorySnapshot();
+        try{
+            var models=new JSONArray();
+            for(String id:List.of("missing","pdf-only","video-only","no-vision","both")){
+                var row=v==ApiVendor.GEMINI?obj("name","models/"+id):obj("id",id);
+                if(!id.equals("missing"))row.put("input_modalities",new JSONArray(List.of("text","image","video/mp4","application/pdf")))
+                    .put("capabilities",obj("image_input",!id.equals("no-vision"),
+                        "video_input",!id.equals("pdf-only"),"pdf_input",!id.equals("video-only")));
+                models.put(row);
+            }
+            var catalog=ApiCatalog.fetch(v,path->obj(v==ApiVendor.GEMINI?"models":"data",models));
+            v.install(v.profile(),catalog);
+            for(String id:List.of("missing","pdf-only","video-only","no-vision","both")){
+                var spec=v.agentSpec(id,"");
+                check(spec.accepts("application/pdf")== (nativeFiles&&Set.of("both","pdf-only").contains(id))&&
+                    spec.accepts("video/mp4")== (nativeFiles&&Set.of("both","video-only").contains(id)),
+                    "directory escaped model/codec intersection "+v+" "+id);
+            }
+        }finally{v.install(v.profile(),before);}
+    }
     // Wire-only sentinels. Real document parsing and frame extraction use separate media fixtures.
     private static void attachmentContracts(ApiVendor v,AgentDriver.Engine engine)throws Exception{
+        mediaProjection(v);
         var selection=new Selection(v.ids.get(0),"");
         var model=v.agentSpec(selection.slug(),"");
         for(String mime:List.of("video/mp4","application/pdf")){
             check(model.accepts(mime)==(v==ApiVendor.GEMINI),"unexpected native file support "+v);
-            if(v!=ApiVendor.GEMINI)continue;
+            if(v!=ApiVendor.GEMINI){
+                var part=obj("inlineData",obj("mimeType",mime,"data","AA=="));
+                var messages=new JSONArray().put(obj("role","user","content",new JSONArray().put(part)));
+                var forged=obj("messages",messages,"model",selection.slug(),"stream",true,"store",false);
+                try(var blocked=new ApiProvider(v,new Events(),target->{throw new AssertionError("foreign media sent");})){
+                    try{blocked.stream(selection,forged.toString(),ignored->{});throw new AssertionError("foreign codec accepted media");}
+                    catch(Failure expected){check(expected.reason==Reason.OTHER&&expected.getMessage().contains("未发送"),"attachment warning");}
+                }
+                continue;
+            }
             String marker="SYNTHETIC-ATTACHMENT-"+mime;
             byte[] data=marker.getBytes(UTF_8);
             String encoded=Base64.getEncoder().encodeToString(data);
@@ -277,6 +314,13 @@ class ProviderContract {
                     try{blocked.stream(selection,invalid,ignored->{});throw new AssertionError("accepted unsupported media");}
                     catch(Failure expected){check(expected.reason==Reason.OTHER,"bad failure");}
                 }
+                var before=v.directorySnapshot();
+                var reduced=ApiCatalog.fetch(v,path->modelPage(v,selection.slug(),false));
+                try{
+                    blocked.stream(selection,body,ignored->{},(n,image)->v.install(v.profile(),reduced));
+                    throw new AssertionError("attachment accepted after downgrade");
+                }catch(Failure expected){check(expected.reason==Reason.OTHER&&expected.getMessage().contains("未发送"),"stale media");}
+                finally{v.install(v.profile(),before);}
             }
         }
         check(!model.accepts("video/webm")&&!model.accepts("text/html"),"overbroad formats");
@@ -362,6 +406,7 @@ class ProviderContract {
             check(ANSWER.equals(p.complete(new Request("Return JSON","explain",List.of(),choice))),"custom chat "+v);
             var spec=p.agentSpec(choice,false);
             check(spec.id().equals(id)&&!spec.vision()&&spec.contextTokens()==0&&spec.outputTokens()==0,"guessed window");
+            check(!spec.accepts("video/mp4")&&!spec.accepts("application/pdf"),"custom ID inferred native files");
             var host=new AgentDriver.Host(){
                 public AgentDriver.Actions actions(){return new AgentDriver.Actions(){
                     public List<AgentDriver.Definition> definitions(){return StudioActionSchema.builtIn();}

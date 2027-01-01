@@ -66,6 +66,19 @@ final class AcpDeviceChecks {
         check(result.getBoolean("isError")!=ok,"wrong tool status "+name+" "+result.toString().substring(0,Math.min(230,result.toString().length())));
         return result.getJSONArray("content").getJSONObject(0).getString("text");
     }
+    private void bind(JSONObject params)throws Exception{
+        check(params.getJSONArray("mcpServers").length()==1,"only vf is authorized");
+        var server=params.getJSONArray("mcpServers").getJSONObject(0);
+        url=URI.create(server.getString("url"));
+        String token=server.getJSONArray("headers").getJSONObject(0).getString("value");
+        check(!token.equals(auth),"ticket reused");
+        auth=token;
+    }
+    private JSONArray menu()throws Exception{
+        var init=mcp("initialize",obj("protocolVersion","2025-06-18","capabilities",obj(),"clientInfo",obj("name","qa","version","1")));
+        check(init.has("result"),"initialize");
+        return mcp("tools/list",obj()).getJSONObject("result").getJSONArray("tools");
+    }
     private void start(boolean again)throws Exception{
         var panel=menus.panel;
         ui(()->{
@@ -79,11 +92,7 @@ final class AcpDeviceChecks {
         var params=open.getJSONObject("params");
         check(AcpLink.CWD.equals(params.getString("cwd"))&&params.getJSONArray("additionalDirectories").length()==0,"roots");
         if(again)check("session-qa".equals(params.getString("sessionId")),"resume");
-        var server=params.getJSONArray("mcpServers").getJSONObject(0);
-        url=URI.create(server.getString("url"));
-        String token=server.getJSONArray("headers").getJSONObject(0).getString("value");
-        check(!token.equals(auth),"ticket reused");
-        auth=token;
+        bind(params);
         answer(open,config(again?"selected-qa":"default-qa"));
         if(!again){
             var select=request("session/set_config_option");
@@ -92,9 +101,7 @@ final class AcpDeviceChecks {
         }
         var turn=request("session/prompt");
         PlanBackgroundChecks.awake(test,a,StudioActivity.keepAwake(a),"ACP active");
-        var init=mcp("initialize",obj("protocolVersion","2025-06-18","capabilities",obj(),"clientInfo",obj("name","qa","version","1")));
-        check(init.has("result"),"initialize");
-        var tools=mcp("tools/list",obj()).getJSONObject("result").getJSONArray("tools");
+        var tools=menu();
         report.putInt("menu",tools.length());
         check(tools.toString().contains("\"edit\"")&&tools.toString().contains("\"terminal\""),"editor menu");
         if(again){
@@ -148,6 +155,80 @@ final class AcpDeviceChecks {
             report.putBoolean("undo",true);
         }
     }
+    private static final String WEB_SESSION="session-web-qa";
+    private String page(String name,JSONObject args,String project)throws Exception{
+        var result=mcp("tools/call",obj("name",name,"arguments",args)).getJSONObject("result");
+        var blocks=result.getJSONArray("content");
+        check(!result.getBoolean("isError")&&blocks.length()==2,"offline browser result "+name);
+        String text=blocks.getJSONObject(0).getString("text");
+        var details=new JSONObject(text);
+        var image=blocks.getJSONObject(1);
+        check(!text.contains(project)&&!text.contains("VF_MANUAL_81")&&details.getBoolean("untrusted")&&
+            "image".equals(image.getString("type"))&&"image/png".equals(image.getString("mimeType"))&&
+            image.getString("data").startsWith("iVBOR"),"isolated demo frame");
+        return details.getString("deviceFrame");
+    }
+    private void browserOnly(String original)throws Exception{
+        var before=ui(()->a.current().copy());
+        var panel=menus.panel;
+        ui(()->{
+            ((EditText)field(panel,"input")).setText("网页自测");
+            var send=(TextView)field(panel,"send");
+            check(send.isShown()&&"SEND".equals(String.valueOf(send.getTag()))&&send.performClick()&&a.operator.active(),"browser send");
+            return null;
+        });
+        var open=request("session/new");
+        var params=open.getJSONObject("params");
+        check(!params.has("sessionId")&&AcpLink.CWD.equals(params.getString("cwd"))&&
+            params.getJSONArray("additionalDirectories").length()==0,"fresh demo roots");
+        bind(params);
+        answer(open,config("default-qa").put("sessionId",WEB_SESSION));
+        var choose=request("session/set_config_option");
+        var selection=choose.getJSONObject("params");
+        check(WEB_SESSION.equals(selection.getString("sessionId"))&&
+            "selected-qa".equals(selection.getString("value")),"preserve explicit browser model");
+        answer(choose,config("selected-qa").put("sessionId",WEB_SESSION));
+        report.putBoolean("browserSelection",true);
+        var turn=request("session/prompt");
+        var input=turn.getJSONObject("params");
+        var blocks=input.getJSONArray("prompt");
+        check(WEB_SESSION.equals(input.getString("sessionId"))&&blocks.length()==1,"browser session only");
+        String text=blocks.getJSONObject(0).getString("text");
+        check(text.contains("网页自测")&&!text.contains(original)&&!text.contains(before.name)&&
+            !text.contains("VF_AUTO_81")&&!text.contains("VF_MANUAL_81")&&!text.contains("main.cpp")&&
+            !text.contains("读取当前工程")&&!text.contains("session-qa"),"project or history leaked into demo");
+        var tools=menu();
+        var names=new HashSet<String>();
+        for(int i=0;i<tools.length();i++)check(names.add(tools.getJSONObject(i).getString("name")),"duplicate browser tool");
+        check(names.equals(Set.of("ask_user","browser_open","browser_navigate","browser_reload","browser_bookmarks",
+            "browser_tabs","browser_window","browser_view","browser_click","browser_type","browser_scroll","browser_key")),
+            "unexpected browser-only projection "+names);
+        report.putInt("browserMenu",names.size());
+        for(String name:List.of("state","read","edit","run","terminal")){
+            var args=switch(name){
+                case "read"->obj("path",Project.ENTRY);
+                case "edit"->obj("path",Project.ENTRY,"old","VF_MANUAL_81","text","LEAKED_EDIT");
+                case "terminal"->obj("op","terminal_pwd");
+                default->obj();
+            };
+            var denied=mcp("tools/call",obj("name",name,"arguments",args));
+            check(denied.getJSONObject("error").getInt("code")==-32602,"accepted unadvertised tool "+name);
+        }
+        // BrowserWindow serves this address exclusively from the bundled demo.
+        String frame=page("browser_open",obj("url",BrowserWindow.DEMO),before.name);
+        check(!frame.isBlank()&&!frame.equals(page("browser_view",obj(),before.name)),"fresh demo frame");
+        call("browser_window",obj("target","strip"),true);
+        String done="VF_BROWSER_ONLY";
+        out.println(obj("jsonrpc","2.0","method","session/update","params",obj("sessionId",WEB_SESSION,"update",
+            obj("sessionUpdate","agent_message_chunk","content",obj("type","text","text",done)))));
+        answer(turn,obj("stopReason","end_turn"));
+        test.awaitUi(()->!a.operator.active(),"demo finish");
+        check(ui(()->a.current().sameContents(before)&&a.current().name.equals(before.name)&&
+            CodexUiChecks.text(((ChatFeed)field(panel,"feed")).view).contains(done)),"demo mutated project or missing reply");
+        PlanBackgroundChecks.awake(test,a,false,"ACP browser idle");
+        check(!link.resumeProject&&link.session.sessionId().equals(WEB_SESSION),"demo cannot be resumed as a project");
+        report.putBoolean("browserOnly",true);
+    }
     void run()throws Exception{
         var first=new Project("A"+Long.toHexString(SystemClock.elapsedRealtimeNanos()),"cpp",
             Map.of(Project.ENTRY,"// A\nint main(){return 0;}\n","private.md","NO_TRANSFER_2266")).check();
@@ -179,10 +260,10 @@ final class AcpDeviceChecks {
                 out.println(step);check("OK".equals(in.readLine()),"setup phase");
             }
             answer(request("initialize"),obj("protocolVersion",1,"agentInfo",obj("name","Antigravity ACP Server","version","1.6.7"),
-                "agentCapabilities",obj("mcpCapabilities",obj("http",true),"sessionCapabilities",obj("resume",obj(),"additionalDirectories",obj()))));
+                "agentCapabilities",obj("promptCapabilities",obj("image",true),"mcpCapabilities",obj("http",true),"sessionCapabilities",obj("resume",obj(),"additionalDirectories",obj()))));
             var discovery=request("session/new");
             check(discovery.getJSONObject("params").getJSONArray("mcpServers").length()==0,"discovery has no grant");
-            answer(discovery,config("default-qa"));
+            answer(discovery,config("default-qa").put("sessionId","discovery-qa"));
             var acp=(AcpPanel)field(panel,"acp");
             test.awaitUi(()->acp.ready()&&"default-qa".equals(acp.label())&&a.hasWindowFocus(),"wizard to model");
             test.waitForIdleSync();
@@ -196,7 +277,9 @@ final class AcpDeviceChecks {
             menus.ui.chooseApproval(Approval.MANUAL);
             start(true);
             report.putBoolean("continued",true);
-            out.println(obj("jsonrpc","2.0","method","session/update","params",obj("sessionId","session-qa",
+            menus.ui.chooseApproval(Approval.AUTO);
+            browserOnly(first.name);
+            out.println(obj("jsonrpc","2.0","method","session/update","params",obj("sessionId",WEB_SESSION,
                 "update",obj("sessionUpdate","config_option_update","configOptions",config("default-qa").getJSONArray("configOptions")))));
             test.awaitUi(()->!link.ready(),"unsolicited model change");
             check(link.client.failure() instanceof AcpClient.ModelChanged&&!a.operator.active(),"fail closed");

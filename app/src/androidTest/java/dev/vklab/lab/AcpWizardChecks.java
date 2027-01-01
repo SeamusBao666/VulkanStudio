@@ -31,7 +31,8 @@ final class AcpWizardChecks {
         @Override TermuxPackage.Status inspect(StudioActivity a){reads++;return status;}
         @Override void copy(StudioActivity a,String text){
             check(text.contains(AcpLink.SHA)&&text.contains(AgySetup.ARCHIVE)&&text.contains(AgySetup.URL)&&
-                text.contains("mv -nT")&&text.contains("--sandbox")&&text.contains("--login")==login&&!text.contains(link().pin),"wizard command");
+                text.contains("mv -nT")&&text.contains("--progress-bar")&&text.contains("trap finish EXIT")&&
+                text.contains("step DOWNLOAD")&&text.contains("fail ACK")&&text.contains("--sandbox")&&text.contains("--login")==login&&!text.contains(link().pin),"wizard command");
             copies++;
         }
         @Override android.content.ComponentName launcher(StudioActivity a){
@@ -109,6 +110,33 @@ final class AcpWizardChecks {
         ended(current,"connect");
         check(ui(()->CodexUiChecks.text(root()).contains(expected)),"wrong recovery message "+expected);
     }
+    // The editor can be backgrounded throughout PIN entry and confirmation.
+    // Losing the terminal after its download request must replace any earlier
+    // MISSING prompt on return, even if Android had removed the old window.
+    private void pausedDownload()throws Exception{
+        var current=start(false);
+        try(var socket=new Socket("127.0.0.1",current.listener.getLocalPort())){
+            socket.setSoTimeout(5000);
+            var in=new BufferedReader(new InputStreamReader(socket.getInputStream(),US_ASCII));
+            var out=new PrintWriter(new OutputStreamWriter(socket.getOutputStream(),US_ASCII),true);
+            ui(()->{test.callActivityOnPause(a);return null;});
+            try{
+                ui(()->{((AlertDialog)value("dialog")).dismiss();return null;});
+                out.println("VF82 "+current.pin);
+                var challenge=in.readLine();
+                check(challenge!=null&&challenge.matches("[0-9a-f]{32}"),"background challenge");
+                for(String step:new String[]{"MISSING","DOWNLOAD"}){
+                    out.println(step);
+                    check("OK".equals(in.readLine()),"missing background ACK");
+                }
+                socket.shutdownOutput();
+                test.awaitUi(()->current.closed&&link()==null&&root()==null,"terminal loss while away");
+            }finally{ui(()->{test.callActivityOnResume(a);return null;});}
+        }
+        ended(current,"connect");
+        check(ui(()->CodexUiChecks.text(root()).contains("连接已中断（下载与校验）")),"stale download state");
+        report.putBoolean("wizardBackgroundLoss",true);
+    }
     AcpLink run()throws Exception{
         TermuxPackageChecks.run();
         panel=(AcpPanel)field(menus.panel,"acp");
@@ -152,6 +180,11 @@ final class AcpWizardChecks {
         report.putBoolean("wizardPackageChanges",true);
         peer("配对码不正确");
         peer("未同意下载","MISSING","ERROR DECLINED");
+        peer("等待下载确认超时","MISSING","ERROR INPUT");
+        peer("连接已中断（等待安装确认）","MISSING");
+        peer("终端未收到有效响应","MISSING","DOWNLOAD","ERROR ACK");
+        peer("Google 下载失败","OTHER","DOWNLOAD","ERROR NETWORK");
+        pausedDownload();
         peer("官方版本或摘要不匹配","FOUND","ERROR VERSION");
         peer("Google 登录未完成","OTHER","DOWNLOAD","VERIFIED","LOGIN","ERROR LOGIN");
         peer("连接已中断","FOUND","VERIFIED","LOGIN","START");

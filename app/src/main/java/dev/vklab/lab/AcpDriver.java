@@ -51,15 +51,25 @@ final class AcpDriver implements AgentDriver,AgentProvider {
                 "headers",new JSONArray().put(obj("name","Authorization","value","Bearer "+http.token)));
             // No host paths or previous editor credentials. Every task gets a fresh MCP capability.
             AcpClient agent=link.client;
-            var session=agent.open(AcpLink.CWD,List.of(),new JSONArray().put(config),link.delivered?link.session:null);
+            // Cross the demo boundary in a fresh session in either direction. Never
+            // use an old session ID as an isolated one, even if the peer echoes it.
+            var previous=!workspace.browserOnly()&&link.resumeProject?link.session:null;
+            var session=agent.open(AcpLink.CWD,List.of(),new JSONArray().put(config),previous);
+            if(previous==null&&session.sessionId().equals(link.session.sessionId()))
+                throw new Failure("Antigravity 未建立独立会话，未发送任务。请重新连接。",Reason.INTERRUPTED);
             if(!chosen.equals(session.model())){
-                if(chosen.equals(link.session.model())||chosen.isEmpty()||!session.models().contains(chosen))throw new AcpClient.ModelChanged();
+                // A new session can start on the original default. Reapply only an
+                // explicit choice and require its acknowledgement before prompting.
+                // For resume, AcpClient has already checked the prior model and effort.
+                if(previous==null&&!session.model().equals(link.initialModel)||
+                    chosen.isEmpty()||!session.models().contains(chosen))throw new AcpClient.ModelChanged();
                 session=agent.select(chosen);
             }
             if(!session.model().equals(chosen)||!sessionActive())throw new AcpClient.ModelChanged();
             link.session=session;
             String input="The local directory is empty staging. Use only the vf MCP tools for VicoFun. "+
-                "Check state before changing targets. No credentials, external shell or other workspaces.\n"+guide+"\n"+text;
+                (workspace.browserOnly()?"Browser exercise only. No project or file access. ":"Check state before changing targets. ")+
+                "No credentials, external shell or other workspaces.\n"+guide+"\n"+text;
             ModelProvider.checkSize(input.getBytes(java.nio.charset.StandardCharsets.UTF_8).length,ModelProvider.requestBudget());
             observer.beforePost();
             if(!sessionActive()||task.update()!=null)throw new InterruptedIOException();
@@ -67,7 +77,7 @@ final class AcpDriver implements AgentDriver,AgentProvider {
             String result=agent.prompt(input,images,task::text);
             if(!sessionActive()||dispatching.get())throw new InterruptedIOException();
             if(!chosen.equals(agent.model()))throw new AcpClient.ModelChanged();
-            link.delivered=true;
+            link.resumeProject=!workspace.browserOnly();
             finished=true;
             return result;
         }catch(AcpClient.ModelChanged e){

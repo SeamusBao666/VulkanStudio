@@ -362,7 +362,7 @@ final class StudioOperator {
                 a.hint(a.getString(R.string.ui_project_or_access_changed_verify_again));return;
             }
             ProviderTask modelTask;
-            try{modelTask=new ProviderTask(provider,pinnedChoice,CodexDriver.open(a,engine));}
+            try{modelTask=new ProviderTask(provider,pinnedChoice,CodexDriver.open(a,engine),device==null&&browser.pages.demo(prompt));}
             catch(RuntimeException|LinkageError|ServiceConfigurationError unavailable){
                 a.hint(a.getString(R.string.ai_agent_unavailable));return;
             }
@@ -379,7 +379,7 @@ final class StudioOperator {
     boolean requestAcp(AcpDriver driver,String prompt,List<AiImage> images,boolean includeCode,boolean includeLog){
         if(!BuildConfig.CLI_RUNTIME||a.controls.clicking()||!a.foreground()||assistant.busy()||active()||
             assistant.connected()||AiRequestService.available()||!driver.sessionActive())return false;
-        var task=new ProviderTask(driver::observe,new ModelProvider.Selection(driver.modelName(),""),driver);
+        var task=new ProviderTask(driver::observe,new ModelProvider.Selection(driver.modelName(),""),driver,browser.pages.demo(prompt));
         task.tab=includeCode?a.activePath():null;
         task.log=includeLog?a.debugText():"";
         if(beginTask(prompt,sendGrant(a.approvalMode()),task,images))return true;
@@ -470,6 +470,8 @@ final class StudioOperator {
         boolean hasSurface(){var target=surface();return target!=null&&target.active();}
         private final AgentDriver driver;
         private final AgentProvider provider;
+        private final LocalContext.Budget budget;
+        private final LocalContext.OnDevice onDevice;
         private volatile AiRequestService.AgentTransfer transfer;
         private boolean checkpointed; // Accessed only by DISK.
         private final ApiVendor vendor=ApiVendor.selected;
@@ -479,7 +481,7 @@ final class StudioOperator {
         private boolean permitted(){
             return !closed&&device==null&&page==null&&provider.sessionActive()
                 &&vendor==ApiVendor.selected&&StudioActivity.backgroundTasks(a)
-                &&(provider instanceof AcpDriver|| (provider instanceof LocalLlama?LocalProfile.active():provider instanceof ApiProvider?vendor!=null:
+                &&(provider instanceof AcpDriver|| (onDevice!=null?LocalProfile.active():provider instanceof ApiProvider?vendor!=null:
                     provider instanceof ChatGptProvider&&assistant.codex.planBackground()));
         }
         boolean canTransfer(){
@@ -517,7 +519,7 @@ final class StudioOperator {
                 // Give the service a chance to enter foreground before a fast Home.
                 boolean starting=token!=null&&!token.ready()&&SystemClock.elapsedRealtime()-start<2000;
                 if(!starting&&(a.foreground()||canTransfer())&&!browser.pages.paused()){
-                    if(provider instanceof LocalLlama||provider instanceof AcpDriver||AiRequestService.online(a)){
+                    if(onDevice!=null||provider instanceof AcpDriver||AiRequestService.online(a)){
                         posting=submit;
                         // Close the race with onPause: it will either observe posting,
                         // or this second check will see the loss of authorization.
@@ -566,11 +568,19 @@ final class StudioOperator {
         final TaskUsage counters=new TaskUsage();
         private String scope;
         volatile boolean closed;
+        private final boolean browserOnly;
         ProviderTask(ModelProvider.Factory factory,ModelProvider.Selection choice,AgentDriver driver){
+            this(factory,choice,driver,false);
+        }
+        ProviderTask(ModelProvider.Factory factory,ModelProvider.Selection choice,AgentDriver driver,boolean browserOnly){
+            this.browserOnly=browserOnly;
             this.driver=Objects.requireNonNull(driver);
             provider=(AgentProvider)factory.open(observer);
+            budget=provider instanceof LocalContext.Budgeted source?Objects.requireNonNull(source.budget()):LocalContext.Budget.FULL;
+            onDevice=provider instanceof LocalContext.OnDevice local?local:null;
             selection=choice;scope=origin=a.current().key();
-            if(driver instanceof AcpDriver){
+            if(browserOnly||driver instanceof AcpDriver){
+                // The offline exercise never reads or appends project history.
                 // ACP authentication and session history stay in the CLI. Do not borrow the selected API store.
                 history=null;conversation="";return;
             }
@@ -581,18 +591,18 @@ final class StudioOperator {
             history=store;conversation=id;
         }
         void prepare(JSONObject request)throws Exception{
-            if(!(provider instanceof LocalLlama))request.put("sourceLibraryPresets",new JSONArray(a.libraries.names()));
+            if(!budget.compact())request.put("sourceLibraryPresets",new JSONArray(a.libraries.names()));
             if(tab!=null||!log.isEmpty()){
                 JSONObject attached=obj();
                 if(tab!=null)attached.put("activeFile",tab).put("source","use read(path,offset) for the live revision");
-                if(!log.isEmpty()){attached.put("log",provider instanceof LocalLlama?LocalContext.excerpt(log):log);log="";}
+                if(!log.isEmpty()){attached.put("log",budget.compact()?LocalContext.excerpt(log):log);log="";}
                 request.put("attachments",attached);
             }
             if(history==null){rows=new JSONArray();return;}
             rows=AiRequestService.DISK.submit(()->history.turns(conversation)).get();
             if(rows.length()>0&&scope.equals(origin)){
-                if(provider instanceof LocalLlama local){
-                    LocalLlama.addHistory(request,rows,local.contextTokens(selection,false));
+                if(budget.compact()){
+                    LocalContext.addHistory(request,rows,provider.contextTokens(selection,false));
                     return;
                 }
                 var page=AiHistory.context(rows,0,"",StudioActions.CHUNK);
@@ -714,8 +724,8 @@ final class StudioOperator {
             web=modelTask==null?null:new WebResearch(a,prompt,true);
             usage=modelTask!=null?modelTask.counters:new TaskUsage();
             dialogue.put(obj("user",prompt));
-            actions=new StudioActions(a,ui,runner,true);
-            actions.localSources=modelTask!=null&&modelTask.provider instanceof LocalLlama;
+            actions=new StudioActions(a,ui,runner,true,new EditGuard(),
+                modelTask==null?LocalContext.Budget.FULL:modelTask.budget);
             before=capture(a.current().copy());
             host=modelTask!=null?new DriverHost(modelTask):null;
         }
@@ -737,7 +747,7 @@ final class StudioOperator {
                 finish("设备授权已失效",false);return false;
             }
             if(host!=null&&!host.agent.provider.sessionActive()){
-                finish(host.agent.provider instanceof AcpDriver acp?acp.interruption():host.agent.provider instanceof LocalLlama local?local.stopReason():
+                finish(host.agent.provider instanceof AcpDriver acp?acp.interruption():host.agent.onDevice!=null?host.agent.onDevice.stopReason():
                     "账号或用量授权已变化，请重新发起任务",false);return false;
             }
             if(modelTask==null&&!a.foreground()||reply!=null&&!reply.active()){
@@ -822,7 +832,7 @@ final class StudioOperator {
         void finish(String message,boolean ok,boolean show){finish(message,ok,show,"");}
         void finish(String message,boolean ok,boolean show,String replyText){
             if(current!=this)return;
-            if(modelTask!=null&&modelTask.provider instanceof LocalLlama)
+            if(modelTask!=null&&modelTask.onDevice!=null)
                 LocalModel.record(a,obj("event","finish","ok",ok));
             if(!ok&&host!=null&&host.pendingSteer()&&modelTask.driver instanceof CodexDriver)
                 message+="\n"+a.getString(R.string.engine_codex_unconfirmed);
@@ -914,23 +924,24 @@ final class StudioOperator {
                 // A site name is an address hint, not a tool restriction. Only the offline
                 // exercise gets a browser-only menu. Text models can still search and fetch.
                 pageHint=agent.device==null&&browser.pages.requested(prompt);
-                pageTask=pageHint&&browser.pages.demo(prompt);
+                pageTask=agent.browserOnly;
                 suggestedPage=pageHint?browser.pages.suggested(prompt):"";
                 taskActions=new TaskActions(main,(command,pending)->
                     advance(()->dispatch(command,pending,null),localAction(command)),this::preview,
                     ()->vision&&agent.hasSurface(),
-                    agent.device!=null?agent.device.slots():null);
+                    agent.device!=null?agent.device.slots():null,agent.budget);
             }
             void start(List<AiImage> images){
                 selectedImagesAllowed=!images.isEmpty();
                 if(!reserve(images)){finish(a.getString(R.string.ai_images_too_large),false);return;}
-                var packet=actions.localSources?obj("task",prompt,"project",expected.name,
+                var packet=pageTask?obj("task",prompt,"taskBudget",usage.agentState(),"referenceImages",AiImage.metadata(images)):
+                    actions.budget.compact()?obj("task",prompt,"project",expected.name,
                     "sources",LocalContext.sources(expected,0)):
                     obj("task",prompt,"state",actions.state(),"taskBudget",usage.agentState(),
                     "imageAttached",!images.isEmpty(),"referenceImages",AiImage.metadata(images),"library",true);
                 if(!suggestedPage.isEmpty())try{packet.put("suggestedPage",suggestedPage);}
                 catch(JSONException invalid){finish("无法准备网页任务",false);return;}
-                try{attachSkills(packet);}catch(Exception invalid){finish(invalid.getMessage(),false);return;}
+                try{if(!pageTask)attachSkills(packet);}catch(Exception invalid){finish(invalid.getMessage(),false);return;}
                 agent.stage=ModelProvider.Stage.PREPARING;
                 progress("正在准备任务");
                 thread=new Thread(()->{
@@ -961,15 +972,13 @@ final class StudioOperator {
                             agent.stage=ModelProvider.Stage.PREPARING;
                             codex.preparingContext();
                         }
-                        agent.prepare(packet);
+                        if(pageTask)agent.rows=new JSONArray();else agent.prepare(packet);
                         boolean pages=vision&&agent.device==null;
                         boolean ready=pages&&(!grant.manual()&&admitted(true,()->a.foreground()&&continuingPage())||
                             browser.pages.currentRequest(prompt));
-                        if(agent.provider instanceof LocalLlama)
-                            taskActions.localTools=model.contextTokens()==4096?LocalLlama.SHORT_TOOLS:LocalLlama.TOOLS;
                         taskActions.configureBrowser(pageTask,pages,()->(ready||selectedLocalTab)&&agent.device==null);
                         if(ready)packet.put("browserReady",true);
-                        String guide=agent.provider instanceof LocalLlama?LocalLlama.GUIDE:pageTask?StudioActions.BROWSER_GUIDE:StudioActions.TOOL_GUIDE+
+                        String guide=agent.budget.compact()?LocalContext.GUIDE:pageTask?StudioActions.BROWSER_GUIDE:StudioActions.TOOL_GUIDE+
                             "\n"+StudioActions.TERMINAL_GUIDE+(pages?"\n所有 browser_* 均为 browser 的 op，例如 browser(op=browser_open,url=网址)。\n"+StudioActions.BROWSER_GUIDE:"");
                         if(agent.driver instanceof AcpDriver acp){
                             if(!admitted(true,()->{
@@ -1017,6 +1026,7 @@ final class StudioOperator {
             @Override public AgentDriver.Actions actions(){return taskActions;}
             private volatile boolean draftClosed;
             private final Set<CompletableFuture<?>> draftWaits=ConcurrentHashMap.newKeySet();
+            private BoundActions binding;
             private WorkingCopy copy;
             // A manual edit revokes this workspace even if the text is later restored.
             // Structural edits replace the live Project, so compare its identity too.
@@ -1037,11 +1047,14 @@ final class StudioOperator {
             }
 
             @Override public AgentDriver.Workspace workspace()throws IOException{
-                if(agent.driver.engine()==AgentDriver.Engine.ADK||pageTask||agent.device!=null)
+                if(agent.driver.engine()==AgentDriver.Engine.ADK||agent.device!=null)
                     throw new IOException("此任务没有本地工程访问权");
                 return onEditor(true,done->{
-                    if(copy==null)copy=new WorkingCopy();
-                    done.complete(copy);
+                    if(binding==null){
+                        if(pageTask)binding=new BrowserWorkspace();
+                        else binding=copy=new WorkingCopy();
+                    }
+                    done.complete(binding);
                 });
             }
             private void requireEditor()throws IOException{requireEditor(false);}
@@ -1085,11 +1098,9 @@ final class StudioOperator {
                     throw new IOException("工程同步失败");
                 }finally{done.cancel(false);draftWaits.remove(done);}
             }
-            private final class WorkingCopy implements AgentDriver.Workspace {
-                final CliDraft draft=new CliDraft(a,CliDraft.scope(selected.provider(),agent.history==null?"":agent.history.profileId(),
-                    agent.origin,agent.conversation));
-                private Project bound=a.current();
-                private volatile boolean moved=needsState||!agent.origin.equals(agent.scope);
+            /** A task ticket and its review belong to the same target throughout dispatch. */
+            private abstract class BoundActions implements AgentDriver.Workspace {
+                abstract boolean matches(AgentDriver.Draft target);
                 private volatile AgentDriver.Draft pinned;
                 private volatile Decision approved;
                 @Override public boolean awaitingState(){return needsState;}
@@ -1099,7 +1110,7 @@ final class StudioOperator {
                             var command=normalize(taskActions.bind(name,arguments));
                             boolean state="state".equals(command.opt("action"));
                             if(sent!=revision||answeredQuestion){done.complete(null);return;}
-                            if(!state&&(needsState||!draft.matches(target,a.current(),revision))){
+                            if(!state&&(needsState||!matches(target))){
                                 // A rejection is a tool result. A form decline loses the state recovery hint.
                                 // This callback can only return the error, even if the project changes again.
                                 done.complete((actions,draftTarget,tool,args)->new AgentDriver.Result(CHECK_PROJECT,true));
@@ -1133,9 +1144,33 @@ final class StudioOperator {
                 }
                 boolean accepts(String op){
                     var target=pinned;
+                    if(pageTask)return !needsState&&matches(target);
                     if(target==null||op.equals("state"))return true;
-                    return !needsState&&draft.matches(target,a.current(),revision);
+                    return !needsState&&matches(target);
                 }
+            }
+            private final class BrowserWorkspace extends BoundActions {
+                // Only the browser menu is bound. This token cannot be used as an editor draft.
+                private final AgentDriver.Draft token=new AgentDriver.Draft("",UUID.randomUUID().toString(),Map.of());
+                @Override boolean matches(AgentDriver.Draft target){return target==token;}
+                @Override public boolean browserOnly(){return true;}
+                @Override public String scope(){return token.revision();}
+                @Override public AgentDriver.Draft snapshot()throws IOException{
+                    return onEditor(true,done->done.complete(token));
+                }
+                @Override public boolean automatic(){return false;}
+                @Override public boolean confirm(String summary){return false;}
+                @Override public boolean confirmPatch(String summary,Set<String> paths){return false;}
+                @Override public AgentDriver.Draft commit(AgentDriver.Draft base,Map<String,String> files,String receipt)throws IOException{
+                    throw new IOException("网页自测无工程写入权限");
+                }
+            }
+            private final class WorkingCopy extends BoundActions {
+                final CliDraft draft=new CliDraft(a,CliDraft.scope(selected.provider(),agent.history==null?"":agent.history.profileId(),
+                    agent.origin,agent.conversation));
+                private Project bound=a.current();
+                private volatile boolean moved=needsState||!agent.origin.equals(agent.scope);
+                @Override boolean matches(AgentDriver.Draft target){return draft.matches(target,a.current(),revision);}
                 @Override public String scope(){return draft.scope();}
                 @Override public boolean remember(){return !moved&&!agent.conversation.isEmpty()&&agent.history.enabled();}
                 private boolean autoAllowed(){
@@ -1248,7 +1283,7 @@ final class StudioOperator {
                             lastPaint=0;
                             agent.stage=ModelProvider.Stage.PREPARING;
                             progress("第 "+usage.steps()+" 步 · "+(codex?"等待 Codex 处理回复":
-                                agent.provider instanceof LocalLlama?"准备本地推理":"正在思考"));
+                                agent.onDevice!=null?"准备本地推理":"正在思考"));
                             waitingCodex=codex;
                             return true;
                         }))throw new CodexStdio.Changed();
@@ -1301,7 +1336,7 @@ final class StudioOperator {
                 return addition==null?null:new AgentDriver.Turn(addition.text(),AiImage.urls(addition.images()));
             }
             @Override public void tool(String id,String name,AgentDriver.Phase phase){
-                if(agent.provider instanceof LocalLlama)
+                if(agent.onDevice!=null)
                     LocalModel.record(a,obj("event","tool","id",id,"name",name,"phase",phase.name()));
                 main.postAtTime(()->{
                     if(current!=Session.this)return;
@@ -1388,7 +1423,7 @@ final class StudioOperator {
                 incoming.error("上一条指令尚未完成");return;
             }
             observeChanges();
-            if(host!=null&&host.copy!=null&&!host.copy.accepts(c.optString("action"))){
+            if(host!=null&&host.binding!=null&&!host.binding.accepts(c.optString("action"))){
                 incoming.error(CHECK_PROJECT);return;
             }
             if(host!=null&&!host.draftCurrent()){incoming.error("工程已变化，请核对后重新发送");return;}
@@ -1491,7 +1526,7 @@ final class StudioOperator {
             }
             progress("第 "+usage.steps()+" 步 · "+label(op));
             try{
-                var prepared=host==null||host.copy==null?null:host.copy.approved;
+                var prepared=host==null||host.binding==null?null:host.binding.approved;
                 if(prepared!=null)recheck(c,prepared);
                 else{
                     var decision=decide(c);
@@ -1730,7 +1765,7 @@ final class StudioOperator {
             if(ui.commandsVisible()&&!ui.taskTerminal()){finish("用户正在使用工程命令行，未执行后续操作。",false,false);return;}
             String op=c.optString("action"),path=c.optString("path");
             if(!valid()||grant.manual()!=(a.approvalMode()==Approval.MANUAL)||
-                host!=null&&host.copy!=null&&!host.copy.accepts(op)){
+                host!=null&&host.binding!=null&&!host.binding.accepts(op)){
                 if(current==this)failed(op,"任务或目标已变化，未执行。");
                 return;
             }
@@ -2174,7 +2209,7 @@ final class StudioOperator {
         void startRun(JSONObject c)throws IOException{
             if(assistant.busy())throw new IOException("账号或请求正忙");
             initialFrame=null;
-            if(modelTask!=null&&modelTask.provider instanceof LocalLlama)
+            if(modelTask!=null&&modelTask.onDevice!=null)
                 progress(a.getString(R.string.ui_compiling_status));
             var receipt=a.runForOperator(c,usage);ownRun=runner.runToken();progressed=true;
             if(modelTask==null)deliver(c.optString("action"),receipt,null);
@@ -2280,10 +2315,10 @@ final class StudioOperator {
         }
         void failed(String op,String why){
             if(!valid())return;
-            if(actions.localSources&&"read".equals(op)){
+            if(actions.budget.compact()&&"read".equals(op)){
                 String path=lastCommand==null?"":lastCommand.optString("path");
                 if(!expected.files.containsKey(path)||Project.document(path)||Project.binaryFile(path))
-                    why=LocalLlama.READ_HINT;
+                    why=LocalContext.READ_HINT;
             }
             if(modelTask!=null)assistant.codex.step(clip(why,160));
             deliver(op,obj("status","error","error",clip(why,300)),null);
@@ -2300,13 +2335,9 @@ final class StudioOperator {
             try{
                 if(Set.of("build","run","play").contains(op)&&!result.has("error"))
                     result.put("autoSaved",false).put("dirty",a.unsaved());
-                if(modelTask==null||!(modelTask.provider instanceof LocalLlama))
-                    result.put("taskBudget",host!=null?usage.agentState():usage.state());
-                else{
-                    if(Set.of("log","run","build").contains(op)){
-                        var body=result.optJSONObject("result");
-                        LocalContext.limit(body==null?result:body);
-                    }
+                if(actions.budget.compact())actions.budget.limitReceipt(op,result);
+                else result.put("taskBudget",host!=null?usage.agentState():usage.state());
+                if(modelTask!=null&&modelTask.onDevice!=null){
                     LocalModel.record(a,obj("event","receipt","name",op,"error",result.has("error"),
                         "bytes",result.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length));
                 }

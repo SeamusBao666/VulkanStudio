@@ -294,14 +294,23 @@ public final class StudioFunctions extends AppFunctionService {
                     (!allowed.contains(scope)||!a.controls.owns(call.action(),scope))){
                 reply.onError(new AppFunctionException(ERROR_DENIED,"请重新获取目标"));return;
             }
+            boolean write=ActionPolicy.of(call.action())==ActionPolicy.WRITE;
+            if(write){
+                // A one-shot review cannot opt a document in. StudioActions also
+                // checks the live selection again when the approved edit executes.
+                try{StudioActions.requireEditableDocument(a,approved,call.action().optString("path"));}
+                catch(java.io.IOException denied){
+                    reply.onError(new AppFunctionException(ERROR_DENIED,"文档未选中"));return;
+                }
+            }
             String warning=operation.equals("terminal_save")?TerminalActions.saveWarning(a):
                 operation.startsWith("git_")?StudioActionSchema.gitWarning(call.action()):ui?a.controls.warning(call.action()):
-                "edit".equals(call.action().optString("action"))&&StudioActions.clearsFile(approved,call.action())?"清空文件？":null;
+                write&&StudioActions.clearsFile(approved,call.action())?"清空文件？":null;
             var mode=a.approvalMode();
             var current=prior==null?new Task(new TaskUsage(),new EditGuard(),new GitActions(),new TerminalActions()):prior;
             boolean externalSource=current.git.needsReview(a,approved,operation);
             if(externalSource&&ui&&warning==null)warning=a.controls.webWarning(call.action());
-            var decision=ActionPolicy.function(mode==Approval.MANUAL,externalSource,launch,warning!=null,allowed.contains(scope));
+            var decision=ActionPolicy.function(call.action(),mode==Approval.MANUAL,externalSource,launch,warning!=null,allowed.contains(scope));
             boolean once=decision==ActionPolicy.Check.REVIEW;
             var reads=new CheckBox(a);
             reads.setText("同时允许读取本工程状态、文件列表、源码和日志");

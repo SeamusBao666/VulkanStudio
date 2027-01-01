@@ -72,7 +72,8 @@ final class StudioActions {
     private final DeviceRunner runner;
     private final boolean library;
     private final LinkedHashMap<String,String> samples=new LinkedHashMap<>();
-    boolean changed,backed,localSources;
+    boolean changed,backed;
+    final LocalContext.Budget budget;
     final EditGuard edits;
     final GitActions git=new GitActions();
 
@@ -80,7 +81,11 @@ final class StudioActions {
         this(a,ui,runner,library,new EditGuard());
     }
     StudioActions(StudioActivity a,StudioUi ui,DeviceRunner runner,boolean library,EditGuard edits){
+        this(a,ui,runner,library,edits,LocalContext.Budget.FULL);
+    }
+    StudioActions(StudioActivity a,StudioUi ui,DeviceRunner runner,boolean library,EditGuard edits,LocalContext.Budget budget){
         this.a=a;this.ui=ui;this.runner=runner;this.library=library;this.edits=edits;
+        this.budget=budget;
         for(var item:Examples.catalog(a))samples.put(item.stem().substring("ondevice/".length()),item.title());
     }
 
@@ -156,7 +161,7 @@ final class StudioActions {
         if(fresh)a.loadNewDraft(next);else a.loadDraft(next);
         a.persist();changed=true;
     }
-    private void requireEditableDocument(Project p,String path)throws IOException{
+    static void requireEditableDocument(StudioActivity a,Project p,String path)throws IOException{
         if(Project.document(path)&&p.files.containsKey(path)&&!a.skills.editable(p,path,!a.operator.chatting()))
             throw new IOException("文档未选中");
     }
@@ -169,7 +174,7 @@ final class StudioActions {
         if(!writing&&(Project.document(path)||Project.document(c.optString("to"))||
             folder&&p.files.keySet().stream().anyMatch(k->k.startsWith(path+"/")&&Project.document(k))))
             throw new IOException("请在工程中管理文档和 Skill");
-        if(writing)requireEditableDocument(p,path);
+        if(writing)requireEditableDocument(a,p,path);
         switch(c.getString("action")){
             case "edit","write" -> {
                 String replacement=c.getString("text");
@@ -280,7 +285,7 @@ final class StudioActions {
             case "write","edit" -> {
                 // Reject before offering a review. A confirmation cannot select a private document.
                 var project=a.current();
-                requireEditableDocument(project,path);
+                requireEditableDocument(a,project,path);
                 yield clearsFile(project,c)?"清空文件 "+clip(path,180)+"？":null;
             }
             case "undo","redo" -> "撤销或重做当前工程的一次编辑？这可能同时修改多个文件，包括手动修改。";
@@ -483,7 +488,7 @@ final class StudioActions {
             case "skill_list":return a.skills.catalog(p,!a.operator.chatting(),offset);
             case "skill_read":return a.skills.read(p,!a.operator.chatting(),c.getString("name"),path,offset);
             case "list":{
-                if(localSources)return LocalContext.sources(p,offset);
+                if(budget.compact())return LocalContext.sources(p,offset);
                 JSONArray paths=new JSONArray();int i=0;
                 for(String k:p.files.keySet())if(!Project.document(k)&&i++>=offset&&paths.length()<128)paths.put(k);
                 var hidden=p.documentFolders();

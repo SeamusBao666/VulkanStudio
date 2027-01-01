@@ -22,14 +22,14 @@ public final class LocalAtomicChecks {
         var attachment=obj("activeFile","main.cpp","log","keep me");
         for(int window:List.of(4096,8192)){
             var packet=obj("task","continue","attachments",attachment);
-            LocalLlama.addHistory(packet,rows,window);
+            LocalContext.addHistory(packet,rows,window);
             var recent=packet.getJSONArray("history");
             require(recent.length()>0&&recent.length()+packet.getInt("historyOmitted")==rows.length());
             require(recent.getJSONObject(recent.length()-1).getString("user").equals("第79轮"));
             require(recent.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length<=window/4);
             String large="任务".repeat(window);
             var full=obj("task",large,"attachments",attachment);
-            LocalLlama.addHistory(full,rows,window);
+            LocalContext.addHistory(full,rows,window);
             require(!full.has("history")&&full.getInt("historyOmitted")==rows.length());
             require(full.getString("task").equals(large)&&full.getJSONObject("attachments")==attachment);
         }
@@ -60,10 +60,12 @@ public final class LocalAtomicChecks {
             actions.add(command.optString("action"));
             if(command.has("offset"))offsets.add(command.optInt("offset"));
             pending.json(obj("accepted",true));
-        })){
-            task.localTools=LocalLlama.SHORT_TOOLS;
+        },(details,png)->true,()->false,null,LocalContext.Budget.coding(4096))){
             require(task.definitions().stream().map(AgentDriver.Definition::name).collect(
-                java.util.stream.Collectors.toSet()).equals(LocalLlama.SHORT_TOOLS));
+                java.util.stream.Collectors.toSet()).equals(Set.of("list","read","edit","build","log","run")));
+            var readSchema=task.menu().describe("read").getJSONObject("inputSchema").getJSONObject("properties");
+            require(readSchema.has("path")&&readSchema.has("offset")&&readSchema.length()==2);
+            require(task.call("run",obj("capture",0).toString()).error());
             var edit=obj("path","main.cpp","old","anser","text","answer");
             require(!task.call("list","{}").error());
             require(task.call("read","{}").content().contains("list"));
@@ -84,8 +86,12 @@ public final class LocalAtomicChecks {
             require(task.call("write","{\"path\":\"main.cpp\",\"text\":\"\"}").error());
             require(actions.equals(List.of("list","log","read","read","list","edit","build","run")));
         }
-        try(var task=new TaskActions(new Handler(),(command,pending)->pending.json(obj("accepted",true)))){
-            task.localTools=LocalLlama.TOOLS;
+        try(var task=new TaskActions(new Handler(),(command,pending)->pending.json(obj("accepted",true)),
+            (details,png)->true,()->false,null,LocalContext.Budget.coding(8192))){
+            require(task.definitions().stream().map(AgentDriver.Definition::name).collect(
+                java.util.stream.Collectors.toSet()).equals(Set.of("state","list","read","find","edit","write","build","log","run","execution_status")));
+            require(!task.call("run",obj("capture",0).toString()).error());
+            require(task.call("workspace",obj("op","new","name","Example").toString()).error());
             require(!task.call("list",obj("offset",1).toString()).error());
             require(!task.call("state","{}").error());
             require(!task.call("read",obj("path","main.cpp","offset",1800,"limit",512).toString()).error());
@@ -100,15 +106,18 @@ public final class LocalAtomicChecks {
         var report=obj("exitCode",1,"diagnostics",diagnostics);
         var log="notice ".repeat(270)+"error: unknown identifier\n"+"tail ".repeat(580);
         var receipt=obj("report",report,"log",log);
-        LocalContext.limit(receipt);
+        LocalContext.Budget.FULL.limitReceipt("run",receipt);
+        LocalContext.Budget.coding(4096).limitReceipt("read",receipt);
+        require(receipt.getString("log").equals(log)&&receipt.getJSONObject("report")==report);
+        LocalContext.Budget.coding(4096).limitReceipt("run",obj("result",receipt));
         require(receipt.getString("log").length()<520&&receipt.getString("log").contains("error:"));
         require(receipt.getJSONObject("report").getJSONArray("diagnostics").getJSONObject(0).getInt("line")==6);
         require(receipt.getJSONObject("report").getJSONArray("diagnostics").length()==2);
         require(report.getJSONArray("diagnostics").length()==13);
         var page=obj("log",log,"next",log.length()+1000);
-        LocalContext.limit(page);
+        LocalContext.Budget.coding(8192).limitReceipt("log",page);
         require(page.getInt("next")==1512);
-        System.out.println("PASS source discovery, six bound tools, read paging, bounded history, injected/hidden arguments, LOCAL driver matrix and bounded logs");
+        System.out.println("PASS source discovery, six and ten bound tools, read paging, bounded history, injected/hidden arguments, LOCAL driver matrix and bounded logs");
         System.exit(0);
     }
 }

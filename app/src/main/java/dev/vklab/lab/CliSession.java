@@ -154,6 +154,7 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
         return true;
     }
     public String cwd(){return root;}
+    public boolean browserOnly(){return workspace.browserOnly();}
     public boolean remember(){return remember;}
     public String previous(){return prior;}
     public void started(String thread){
@@ -176,6 +177,7 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
     // A Studio edit changes the editor first. A native edit changes the staged tree first.
     // Reject two writers. Publish one whole-source transaction before any dependent call.
     public synchronized void nativeWork(String key,boolean start,boolean ok)throws IOException{
+        if(browserOnly())throw new IOException("网页自测不允许本地命令或补丁");
         if(start){
             if(!writers.add(key))throw new IOException();
             return;
@@ -223,6 +225,21 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
         if((namespace.isEmpty()||namespace.equals("functions"))&&name.startsWith("mcp__vf__"))return name.substring(9);
         return "mcp__vf".equals(namespace)||"vf".equals(namespace)?name:null;
     }
+    // Keep only capabilities supplied by this task. Filter both ordinary and deferred menus.
+    private JSONArray browserTools(JSONArray tools,String group)throws JSONException{
+        var safe=new JSONArray();
+        for(int i=0;i<tools.length();i++){
+            var def=tools.getJSONObject(i);
+            if(group.isEmpty()&&"namespace".equals(def.opt("type"))){
+                var nested=browserTools(def.getJSONArray("tools"),def.getString("name"));
+                if(nested.length()>0)safe.put(def.put("tools",nested));
+            }else if("function".equals(def.opt("type"))){
+                var name=tool(group.isEmpty()?def.optString("namespace"):group,def.getString("name"));
+                if(name!=null&&menu.stream().anyMatch(d->d.name().equals(name)))safe.put(def);
+            }
+        }
+        return safe;
+    }
     private synchronized String post(byte[] request)throws Exception{
         awaitingCodeMode=false;
         check();
@@ -232,6 +249,14 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
         var input=data.getJSONArray("input");
         boolean compact=CodexWire.compact(data)||data.has("tools")&&data.getJSONArray("tools").length()==0;
         if(compact&&!established)throw new IOException();
+        if(browserOnly()&&!compact){
+            var declarations=data.has("tools")?data:input.optJSONObject(0);
+            if(declarations==null||declarations!=data&&!"additional_tools".equals(declarations.opt("type")))throw new IOException();
+            var safe=browserTools(declarations.getJSONArray("tools"),"");
+            if(safe.length()==0)throw new IOException("Codex 未提供网页工具");
+            declarations.put("tools",safe);
+            body=data.toString();
+        }
         // A receipt closes any unused ticket (including a declined subagent action).
         // Replaying history cannot mint a grant.
         for(int i=0;i<input.length();i++){
@@ -265,6 +290,8 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
         var items=result.getJSONArray("output");
         for(int i=0;i<items.length();i++){
             var item=items.getJSONObject(i);
+            if(browserOnly()&&item.optString("type").endsWith("_call")&&!"function_call".equals(item.opt("type")))
+                throw new IOException("网页自测只允许当前浏览器工具");
             if(!compact&&"custom_tool_call".equals(item.opt("type"))&&"exec".equals(item.opt("name"))){
                 var metadata=data.getJSONObject("client_metadata").getString("x-codex-turn-metadata");
                 var turn=ApiReply.strict(metadata).getString("turn_id");
@@ -276,7 +303,7 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
             if(!"function_call".equals(item.opt("type")))continue;
             if(!compact&&item.isNull("namespace")&&"wait".equals(item.opt("name")))awaitingCodeMode=true;
             String name=tool(item.optString("namespace"),item.getString("name"));
-            if(name==null)continue;
+            if(name==null){if(browserOnly())throw new IOException("网页自测不允许原生命令");continue;}
             String key=item.getString("call_id");
             if(compact||menu.stream().noneMatch(d->d.name().equals(name)))throw new IOException();
             var metadata=data.getJSONObject("client_metadata").getString("x-codex-turn-metadata");

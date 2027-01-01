@@ -19,7 +19,7 @@ final class TaskActions implements AgentDriver.Actions,AutoCloseable {
     private final List<String> slots;
     private volatile boolean closed;
     private ToolMenu menu;
-    Set<String> localTools;
+    private final LocalContext.Budget budget;
     private boolean onlyPages,pages,withDevice;
     private volatile java.util.function.BooleanSupplier canResume=()->false;
     synchronized void configureBrowser(boolean onlyPages,boolean pages){
@@ -36,8 +36,7 @@ final class TaskActions implements AgentDriver.Actions,AutoCloseable {
         boolean current=!pages&&hasViewport.getAsBoolean();
         if(menu==null||withDevice!=current){
             var catalog=StudioActionSchema.agentTools(onlyPages,pages,current,slots);
-            if(localTools!=null)catalog=catalog.stream().filter(d->localTools.contains(d.name())).toList();
-            menu=new ToolMenu(catalog);
+            menu=new ToolMenu(budget.project(catalog));
             withDevice=current;
         }
         return menu;
@@ -55,6 +54,11 @@ final class TaskActions implements AgentDriver.Actions,AutoCloseable {
     }
     TaskActions(Handler main,BiConsumer<JSONObject,LocalBridge.Reply> dispatch,Preview preview,
                 java.util.function.BooleanSupplier hasViewport,List<String> slots){
+        this(main,dispatch,preview,hasViewport,slots,LocalContext.Budget.FULL);
+    }
+    TaskActions(Handler main,BiConsumer<JSONObject,LocalBridge.Reply> dispatch,Preview preview,
+                java.util.function.BooleanSupplier hasViewport,List<String> slots,LocalContext.Budget budget){
+        this.budget=Objects.requireNonNull(budget);
         this.slots=slots==null?null:List.copyOf(slots);
         this.hasViewport=hasViewport;
         this.preview=preview;
@@ -62,23 +66,12 @@ final class TaskActions implements AgentDriver.Actions,AutoCloseable {
         this.dispatch=dispatch;
     }
     @Override public List<AgentDriver.Definition> definitions(){
-        var all=menu().definitions;
-        if(localTools!=LocalLlama.SHORT_TOOLS)return all;
-        // Required fields plus the existing read/list cursors. No new routes or privileges.
-        return all.stream().map(LocalLlama::shortDefinition).toList();
+        return menu().definitions;
     }
 
     JSONObject bind(String name,String arguments)throws Exception{
         var command=menu().bind(name,arguments,slots,hasViewport.getAsBoolean(),canResume.getAsBoolean());
-        if(localTools==LocalLlama.SHORT_TOOLS){
-            var definition=definitions().stream().filter(d->d.name().equals(name)).findFirst().orElseThrow();
-            var fields=new JSONObject(definition.inputSchema()).getJSONObject("properties");
-            for(var keys=command.keys();keys.hasNext();){
-                String field=keys.next();
-                if(!field.equals("action")&&!fields.has(field))
-                    throw new IOException("Unexpected field for "+name);
-            }
-        }
+        if(budget.compact())budget.checkFields(definitions(),name,command);
         return command;
     }
     @Override public AgentDriver.Result call(String name,String arguments)throws IOException{
@@ -88,7 +81,7 @@ final class TaskActions implements AgentDriver.Actions,AutoCloseable {
             command=bind(name,arguments);
         }catch(Exception invalid){
             String reason=invalid.getClass()==IOException.class?invalid.getMessage():"无效工具参数";
-            if(localTools!=null&&"read".equals(name))reason+=" "+LocalLlama.READ_HINT;
+            if(budget.compact()&&"read".equals(name))reason+=" "+LocalContext.READ_HINT;
             return new AgentDriver.Result(reason,true);
         }
         var reply=new LocalBridge.Pending(main,this,()->!closed);

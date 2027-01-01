@@ -10,6 +10,10 @@
 
 | 操作 | 授权和范围 | 结果与失败处理 | 回归入口 |
 |---|---|---|---|
+| Android 16 App Functions 写入 | 保留 Android 调用资格及调用方授权。对同一工程版本再检查写入风险，已选 README、Skill 或不可信 Git 内容需要本次确认 | 未选文档拒绝。确认期间切换目标、撤权或取消不写入。单次批准不增加持久授权 | `LinkChecks.functions`、`ActionPolicyChecks` |
+| 独立网页自测 | 仅单独输入“网页自测”或“browser demo”等本地练习指令时使用 12 项浏览器及提问工具。任务不发送工程快照、历史、日志或 Skill | Codex 使用只读空目录及临时线程。ACP 双向切换时新建会话，先验证本人的选型，禁止旧会话绑定。普通浏览和混合请求继续用完整授权菜单 | `cli-proof-browser-only`、`cli-proof-acp`、`cli-proof-dispatch-browser-openai`、`cli-proof-adk-gemini` |
+| 资源预算与媒体 | `LocalContext.Budget` 限制已授权工具及其字段，在同一任务固定。文件输入由协议支持、模型声明、视觉能力和用户授权共同限制 | 缺少证据时禁用对应附件。发送前复核，能力变化中止。默认模型明确不支持工具时等待本人改选 | `LocalAtomicChecks`、`ProviderContract`、`ChatGptDriverChecks` |
+| Termux 连接与下载 | 用户在原厂终端确认，收到宿主应答才下载。只从官方地址获取，校验压缩包、二进制和版本 | 应答延迟时提示切回宿主。超时、断开、取消或校验失败均停止，重连先核对已有文件。未完成 Google 授权不发起推理 | `AcpWizardChecks`、`AcpDeviceChecks`，另用真实终端验证 |
 | 平面预览的 60 FPS 档位 | 复用已有运行、帧率、暂停、恢复、截帧和导出操作 | 不支持 VR 的预览按累计截止时间等待，暂停恢复或交换链重建后重新计时。支持 VR 的会话、空间面板和其他档位沿用原节奏。编辑器与导出 APK 分别核对实际呈现间隔 | `frames`、`viewport`、`glb`、`vr-rate`、`vr-switch`、`apk-xr`，另安装导出的 GLB 示例核对旋转和恢复 |
 | 本地 4B 模型（含个人 ARM64 候选版） | 用户从内置 AI 菜单选用，无需 CLI 组件。在前台手动下载或导入指定 GGUF、调整窗口和删除。Agent 复用 ADK、审批及原子执行器。4K 提供 list、read、edit、build、log、run。首个请求附当前工程的文本源码路径首页，list、read 支持 offset 续读。8K 增加 state、find、write、execution_status。Chat 无工具。外部 MCP、分享和 App Functions 未增权 | 显式下载权重需要网络，推理无需云服务。完整验收包保留 INTERNET 并单独采集测试 UID 流量。拒绝图像、未就绪、超窗、重复 ID、截断和异常终态。停止取消本机推理，任务结束释放模型 | [安装、隔离与复验](../tools/local-llama/README.md)。主机合成测试、真实推理和未验组合分列 |
 | 个人 ARM64 版安装和选用 Codex CLI | 使用 `-PphoneArm64 -Plocal4b -PlocalCodex -PcliProduct` 构建宿主。本人通过 Android 安装、升级或卸载独立组件，从前台启动任务。核对包名、签名级权限、同一签名、不同 UID 和协议版本 | 宿主不含 Codex JNI。组件缺失或校验失败时提示不可用，ADK 和本地 4B 仍可选。卸载清除组件会话，保留编辑器工程与已保存的对话 | [构建与协议](../tools/cli_runtime/README.md)、[设备脚本](../tools/cli_runtime/device.py)的 `absent`、`pair`、`remove` |

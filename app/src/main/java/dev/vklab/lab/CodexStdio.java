@@ -19,6 +19,7 @@ final class CodexStdio implements AgentDriver {
         default void result(String id,List<String> images){}
     }
     interface Native extends Proof {
+        default boolean browserOnly(){return false;}
         default void mark(String event){}
         String cwd();
         String previous();
@@ -256,7 +257,7 @@ final class CodexStdio implements AgentDriver {
         require(model.id().equals(settings.opt("model"))&&settings.isNull("serviceTier"),Problem.MODEL);
         require(provider.equals(settings.opt("modelProvider")),Problem.PROVIDER);
         if(runtime!=null){
-            require("workspaceWrite".equals(sandbox.opt("type"))&&!sandbox.optBoolean("networkAccess",true),Problem.SANDBOX);
+            require((runtime.browserOnly()?"readOnly":"workspaceWrite").equals(sandbox.opt("type"))&&!sandbox.optBoolean("networkAccess",true),Problem.SANDBOX);
             require("on-request".equals(settings.opt("approvalPolicy"))&&"user".equals(settings.opt("approvalsReviewer")),Problem.APPROVAL);
             if(initial)require(runtime.cwd().equals(settings.opt("cwd"))&&root(settings)&&!settings.optBoolean("isolatedDynamicTools"),Problem.ENVIRONMENT);
             return;
@@ -414,8 +415,9 @@ final class CodexStdio implements AgentDriver {
                 "developerInstructions",guide,"dynamicTools",tools));
             }else{
                 var options=obj("cwd",runtime.cwd(),"runtimeWorkspaceRoots",new JSONArray().put(runtime.cwd()),
-                    "approvalPolicy","on-request","sandbox","workspace-write","allowProviderModelFallback",false,
-                    "model",model.id(),"modelProvider",provider,"developerInstructions",guide+
+                    "approvalPolicy","on-request","sandbox",runtime.browserOnly()?"read-only":"workspace-write","allowProviderModelFallback",false,
+                    "model",model.id(),"modelProvider",provider,"developerInstructions",runtime.browserOnly()?
+                    guide+"\nBrowser exercise only. Use vf browser tools and ask_user only. No project, shell or filesystem access.":guide+
                     "\nUse the vf MCP server for VicoFun editor actions, project builds, run and output checks. "+
                     "This task can use all local VicoFun projects through vf. Use workspace(op=projects), "+
                     "workspace(op=open,name=...), workspace(op=new,name=...), or list workspace(op=samples) "+
@@ -423,6 +425,8 @@ final class CodexStdio implements AgentDriver {
                     "Check returned state before the next operation. If the user switches projects, call state first. "+
                     "The native working directory mirrors one target at a time. Never access credentials or other file roots. "+
                     "Use relative source paths. The terminal in the editor and native shell are distinct.");
+                if(runtime.browserOnly())options.put("config",obj("features",obj(
+                    "shell_tool",false,"code_mode",false,"multi_agent",false)));
                 // Keep upstream on-request and user review. Mixed tools have no group approval.
                 if(runtime.previous()==null)started=request(2,"thread/start",options.put("ephemeral",!runtime.remember()));
                 else started=request(2,"thread/resume",options.put("threadId",runtime.previous()));
