@@ -107,7 +107,7 @@ final class AcpDriver implements AgentDriver,AgentProvider {
         boolean success=false;
         try{
             // WorkingCopy pins project, revision and current authority again on the editor thread.
-            var result=workspace.invoke(host.actions(),target,name,args.toString());
+            var result=workspace.invoke(host.actions().forCall(id),target,name,args.toString());
             if(!sessionActive()||!link.client.active())throw new InterruptedIOException();
             if(!result.error()&&!workspace.awaitingState())target=workspace.snapshot();
             var content=new JSONArray().put(obj("type","text","text",result.content()));

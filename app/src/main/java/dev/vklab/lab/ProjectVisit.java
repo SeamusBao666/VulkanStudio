@@ -7,7 +7,17 @@ import java.util.Set;
  * only after the ordinary before.json backup succeeds. */
 record ProjectVisit(Project saved,StudioOperator.Snapshot draft,Set<String> protectedPaths){
     record Switch(Project next,ProjectVisit suspended,boolean returning){}
-    boolean dirty(){return !saved.sameContents(draft.project());}
+    String name(){return draft.project().name;}
+    boolean dirty(){return saved==null||!saved.sameContents(draft.project());}
+
+    Project resume(StudioActivity a)throws IOException{
+        // An unnamed draft must still have no save at its key. Never hide a new
+        // save or restore a stale copy over a deleted/replaced project.
+        if((saved!=null)!=a.getFileStreamPath(draft.project().key()).exists())
+            throw new IOException("暂存期间存档已变化，请核对后再操作。");
+        draft.project().checkSaveTarget(a,saved);
+        return draft.project().copy();
+    }
 
     static Switch prepare(StudioActivity a,Project saved,ProjectVisit current,EditGuard guard)throws IOException{
         Project draft=a.current();
@@ -21,9 +31,8 @@ record ProjectVisit(Project saved,StudioOperator.Snapshot draft,Set<String> prot
         if(current!=null){
             if(a.atRisk())throw new IOException("已有暂存工程，请先保存当前草稿再切换。");
             if(!a.standardInput().isEmpty())throw new IOException("请先保留或清空参考工程的标准输入，再返回暂存工程。");
-            if(!current.saved.name.equals(saved.name))return new Switch(saved,current,false);
-            saved.checkSaveTarget(a,current.saved);
-            return new Switch(current.draft.project().copy(),null,true);
+            if(!current.name().equals(saved.name))return new Switch(saved,current,false);
+            return new Switch(current.resume(a),null,true);
         }
         Project baseline=a.savedSnapshot();
         if(baseline==null||!a.getFileStreamPath(draft.key()).isFile()){
@@ -35,7 +44,8 @@ record ProjectVisit(Project saved,StudioOperator.Snapshot draft,Set<String> prot
     static ProjectVisit suspend(StudioActivity a,Project baseline,EditGuard guard)throws IOException{
         var draft=a.current();
         draft.checkSaveTarget(a,baseline);
-        var paths=EditGuard.differences(baseline,draft);
+        var paths=baseline==null?new java.util.LinkedHashSet<>(draft.files.keySet()):EditGuard.differences(baseline,draft);
+        paths.removeIf(Project::document);
         paths.addAll(guard.paths());
         var snapshot=new StudioOperator.Snapshot(draft.copy(),a.activePath(),a.standardInput(),a.ratePreference());
         return new ProjectVisit(baseline,snapshot,Set.copyOf(paths));

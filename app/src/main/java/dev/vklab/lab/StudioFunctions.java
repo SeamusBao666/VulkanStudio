@@ -19,7 +19,7 @@ public final class StudioFunctions extends AppFunctionService {
     static final String PREFIX="dev.vklab.lab.StudioFunctions#",STATE=PREFIX+"state";
     static String guide(String packageName){
         return SharePrompt.INTRO+"Android AppFunctions · "+packageName+"\n标识前缀 "+PREFIX+
-            "\nstate() · listFiles([offset]) · readFile(path,[offset]) · listSkills([offset]) · readSkill(name,[path],[offset]) 仅用户开放的文档或 Skill · diagnostics([offset]) · edit(path,old,text)"+
+            "\nstate() · listFiles([offset]) · samples([sample],[path],[offset],[limit]) 独立授权只读示例，依次查 ID、源码路径、正文，按 next 续读 · readFile(path,[offset]) · listSkills([offset]) · readSkill(name,[path],[offset]) 仅用户开放的文档或 Skill · diagnostics([offset]) · edit(path,old,text)"+
             "\nterminalTree、terminalGrep、terminalHead、terminalTail、terminalWc、terminalSort、terminalUniq、terminalDiff 和 terminalPipe 只读工程文字，不执行系统命令。"+
             "\nterminalPwd()、terminalCd([path])、terminalLs([path],[offset])、terminalSave()。仅本次前台调用方的工程目录。gitChanges(target,[path],[offset]) 查询 staged 或 unstaged。"+
             "\ngitStatus([offset]) 返回 revision，gitBranches([offset])、gitLog([offset])、gitDiff(path,[offset])。gitInit()、gitAdd(revision,path)、gitUnstage(revision,path)、gitCommit(revision,subject)、gitCreateBranch(revision,name)、gitSwitch(revision,name)、gitRestoreFile(revision,path)、gitRestore(revision,commit)。openGit() 交还本人配置身份、同步。"+
@@ -92,6 +92,11 @@ public final class StudioFunctions extends AppFunctionService {
                 title=execute?"允许保存、编译并运行当前工程？":"允许保存并编译当前工程？";
                 detail=(command.optInt("rebuild")==1?"本次强制重编。":"")+"编译前保存整个工程，可能更新同名存档。"+
                     (execute?"只运行可信代码。将使用当前标准输入，不开放输入文件。图形、VR 和 Spatial 程序可访问应用数据和网络。":"只编译，不启动程序。");
+            }
+            case "samples" -> {
+                command=obj("action","samples");
+                inputs(args,names,command);
+                title="允许查阅内置示例？";detail="仅限随应用提供的示例和源码，不读取工程副本，不切换工程。";
             }
             case "listSkills" -> {
                 command=obj("action","skill_list");title="允许查询 Skill？";detail="仅已选为外置 AI 可读的文档和 Skill 简介。";
@@ -242,6 +247,7 @@ public final class StudioFunctions extends AppFunctionService {
         if(pendingGit!=null)pendingGit.cancel();
         generation=new Object();
         if(visible!=null){
+            if(visible.operator!=null)visible.operator.functionReceipt(null);
             visible.controls.clear();
             visible.approvals.cancel(StudioFunctions.class);
         }
@@ -325,6 +331,10 @@ public final class StudioFunctions extends AppFunctionService {
                 var task=current.usage;
                 task.step();
                 if(once&&externalSource)current.git.reviewed(a,approved,operation);
+                java.util.function.Consumer<String> receipt=outcome->{
+                    if(epoch==generation&&visible==a&&!cancel.isCanceled())
+                        a.operator.functionReceipt(new ToolSummary(ToolSummary.label(call.action()),outcome));
+                };
                 java.util.function.Consumer<JSONObject> complete=data->{
                     // AppFunctions has no initialize exchange. Any function can be the caller's first.
                     try{
@@ -332,7 +342,7 @@ public final class StudioFunctions extends AppFunctionService {
                         data.put("environment",SharePrompt.INTRO);
                         if(ui){
                             if(epoch!=generation&&valid(task))data.put("projectChanged",true);
-                            if(visit!=null&&visit.owner==task)data.put("returnProject",visit.point.saved().name);
+                            if(visit!=null&&visit.owner==task)data.put("returnProject",visit.point.name());
                         }
                     }catch(org.json.JSONException impossible){throw new IllegalStateException(impossible);}
                     var result=new GenericDocument.Builder<>("","","studioState")
@@ -343,6 +353,7 @@ public final class StudioFunctions extends AppFunctionService {
                         allowed.add(scope);
                         if(reads.isChecked())for(String id:READS)allowed.add(new Scope(caller,id));
                     }
+                    receipt.accept(ToolSummary.outcome(operation,data));
                     reply.onResult(new ExecuteAppFunctionResponse(result));
                 };
                 if(operation.startsWith("git_")){
@@ -356,6 +367,7 @@ public final class StudioFunctions extends AppFunctionService {
                         dispatchPending=false;
                         if(error==null)complete.accept(data);
                         else{
+                            receipt.accept("未完成");
                             reply.onError(new AppFunctionException(cancel.isCanceled()?ERROR_CANCELLED:ERROR_DENIED,error));
                         }
                     });
@@ -380,6 +392,7 @@ public final class StudioFunctions extends AppFunctionService {
                     else complete.accept(a.functionCall(call.action(),approved,scope,ui,current.edits,task));
                 }catch(Exception denied){
                     String reason=denied instanceof EditGuard.Conflict?"文件已被修改，请先用 readFile 读取最新内容":"当前不可用，请重新获取目标";
+                    receipt.accept("未完成");
                     reply.onError(new AppFunctionException(ERROR_DENIED,reason));
                 }
             };

@@ -163,10 +163,11 @@ final class ChatGptResponses {
     private static String initialModel(JSONObject catalog){
         var all=catalog==null?null:catalog.optJSONArray("models");
         var first=new ModelProvider.Recommendation();
+        if(catalog!=null)first.page(catalog);
         for(int i=0;all!=null&&i<all.length();i++){
             var row=all.optJSONObject(i);
             // SIWC permits only visibility=list rows in the account picker.
-            if(row!=null&&"list".equals(row.opt("visibility")))first.accept(catalog,row,identifier(row.opt("slug")));
+            if(row!=null&&"list".equals(row.opt("visibility")))first.accept(row,identifier(row.opt("slug")));
         }
         return first.id();
     }

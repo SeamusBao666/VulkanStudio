@@ -360,8 +360,8 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
             boolean observe=workspace.awaitingState();
             host.tool(key,name,AgentDriver.Phase.STARTED);
             var result=(fresh&&!observe)||name.equals("state")?
-                (ticket==null?workspace.invoke(host.actions(),base,name,args.toString()):
-                    ticket.invoke(host.actions(),base,name,args.toString())):
+                (ticket==null?workspace.invoke(host.actions().forCall(key),base,name,args.toString()):
+                    ticket.invoke(host.actions().forCall(key),base,name,args.toString())):
                 new AgentDriver.Result("工程或版本已变化，旧操作未执行。请先用 state 核对当前工程。",true);
             check();
             changed();

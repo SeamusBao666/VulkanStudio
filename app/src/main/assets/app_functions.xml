@@ -5,6 +5,10 @@
         <enabled_by_default>true</enabled_by_default>
     </appfunction>
     <appfunction>
+        <function_id>dev.vklab.lab.StudioFunctions#samples</function_id>
+        <enabled_by_default>true</enabled_by_default>
+    </appfunction>
+    <appfunction>
         <function_id>dev.vklab.lab.StudioFunctions#listFiles</function_id>
         <enabled_by_default>true</enabled_by_default>
     </appfunction>

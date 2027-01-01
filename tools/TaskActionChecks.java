@@ -71,6 +71,85 @@ public final class TaskActionChecks {
             check(task.call("browser",view).error()&&calls.get()==2);
         }
     }
+    private static void summaries()throws Exception{
+        String secret="sk-private_value",source="int privateFunction(){ return 17; }";
+        var read=obj("action","read","path","src/main.cpp","line",7);
+        var page=obj("text",source,"eof",false);
+        String before=page.toString();
+        String label=ToolSummary.label(read),outcome=ToolSummary.outcome("read",page);
+        check(label.contains("读取")&&label.contains("src/main.cpp")&&label.contains("第 7 行"));
+        check(outcome.contains(source.length()+" 字符")&&!outcome.contains(source)&&before.equals(page.toString()));
+        var edit=obj("action","edit","path","src/main.cpp","old",secret,"text",source,"then","run");
+        String replace=ToolSummary.label(edit);
+        check(replace.contains("替换")&&replace.contains("src/main.cpp")&&replace.contains("试跑")&&
+            replace.contains(secret.length()+" → "+source.length())&&!replace.contains(secret)&&!replace.contains(source));
+        String sample=ToolSummary.label(obj("action","samples","sample","openxr","path","main.cpp"));
+        check(sample.contains("示例源码")&&sample.contains("openxr")&&sample.contains("main.cpp"));
+        var matches=new JSONArray().put(obj("path","src/main.cpp","line",7,"context",source));
+        var find=obj("action","find","text",secret);
+        String found=ToolSummary.label(find)+ToolSummary.outcome("find",obj("matches",matches,"next",1));
+        check(found.contains("查找")&&found.contains("src/main.cpp")&&found.contains("1 处")&&
+                !found.contains(secret)&&!found.contains(source));
+        check(ToolSummary.outcome("find",obj("matches",new JSONArray())).contains("0 处"));
+        check(ToolSummary.label(obj("action","move","path","a.cc","to","b.cc")).contains("a.cc → b.cc"));
+        check(StudioActionSchema.pageLabel("device_text").equals(StudioActionSchema.label("browser_type")));
+        check(ToolSummary.label(obj("action","git_add","path","a.cc","revision",secret)).contains("a.cc"));
+        for(String path:List.of("https://bad/?key="+secret,"../private.cpp","/data/private.cpp","main.cpp\nspoof",
+                "x\u202ef.cpp","src/"+secret+".hpp","src/passwords.cpp","core/api_key.hpp",".env","abc".repeat(35)))
+            check(ToolSummary.label(obj("action","read","path",path)).endsWith("已隐藏"));
+        for(String op:List.of("unknown","ui_input","device_text","git_commit","web_fetch","web_search","terminal_pipe")){
+            var input=obj("action",op,"text",secret,"subject",secret,"query",secret,"target",secret,
+                "message",secret,"url","https://test.invalid/?key="+secret);
+            check(!ToolSummary.label(input).contains(secret));
+            check(!ToolSummary.outcome(op,obj("error",secret,"message",source)).contains(secret));
+        }
+        check(ToolSummary.outcome("terminal_diff",obj("exitCode",1,"rows",9,"text",source)).equals("9 行 · 退出码 1"));
+        var error=obj("status","error","executed",false,"diagnostics",new JSONArray().put(obj("message",source)));
+        check(ToolSummary.outcome("build",obj("report",error)).equals("编译失败"));
+        check(ToolSummary.outcome("build",obj("startedBuild",true)).equals("已开始编译"));
+        check(ToolSummary.outcome("play",obj("started",true)).contains("待核对"));
+        check(ToolSummary.outcome("run",obj("result",obj("report",error),"stoppedAfterSample",true)).contains("请求停止"));
+        var report=obj("status","error","phase","finished","executed",true,"exitCode",17,"log",secret);
+        check(ToolSummary.outcome("execution_status",report).equals("退出码 17"));
+        check(ToolSummary.outcome("run",obj("report",report,"log",source)).equals("退出码 17"));
+        check(ToolSummary.outcome("execution_status",obj("phase","paused")).equals("已暂停"));
+        // Separate histories and late updates must not survive revocation.
+        var main=new Handler();
+        var paired=new McpTraffic();
+        var functions=new McpTraffic();
+        var pending=new LocalBridge.Pending(main,paired,()->true);
+        String empty=paired.summary();
+        paired.track("operate",pending,()->{});
+        var summary=new ToolSummary(label,outcome);
+        pending.summary(summary);
+        check(paired.busy()&&paired.active().contains("main.cpp")&&empty.equals(functions.summary()));
+        pending.json(page);
+        pending.summary(new ToolSummary(secret,secret));
+        pending.observer.accept(true);
+        check(!paired.busy()&&paired.summary().contains(outcome)&&!paired.summary().contains(secret));
+        functions.record(summary);
+        paired.clear();
+        pending.observer.accept(false);
+        check(empty.equals(paired.summary())&&functions.summary().contains(outcome));
+        functions.clear();
+        check(empty.equals(functions.summary()));
+        // Same tool twice, opposite completion order. The summary never changes the machine payload.
+        var waiting=new LinkedBlockingQueue<LocalBridge.Reply>();
+        var seen=new ConcurrentHashMap<String,ToolSummary>();
+        var pool=Executors.newFixedThreadPool(2);
+        try(var task=new TaskActions(main,(c,p)->waiting.add(p),(d,b)->true,()->false,null,LocalContext.Budget.FULL,seen::put)){
+            String args=obj("path","studio_input.hpp").toString();
+            var first=pool.submit(()->task.forCall("a").call("sdk_read",args));
+            var one=waiting.poll(5,SECONDS);check(one!=null);
+            var second=pool.submit(()->task.forCall("b").call("sdk_read",args));
+            var two=waiting.poll(5,SECONDS);check(two!=null);
+            var next=new ToolSummary("读取 SDK","20 字符");
+            two.summary(next);two.json(page);
+            check(before.equals(second.get(5,SECONDS).content())&&seen.equals(Map.of("b",next)));
+            one.summary(summary);one.json(page);
+            check(before.equals(first.get(5,SECONDS).content())&&seen.equals(Map.of("a",summary,"b",next)));
+        }finally{pool.shutdownNow();}
+    }
     private static void runtime()throws Exception{
         var count=new AtomicInteger();
         try(var task=new TaskActions(new Handler(),(command,pending)->{
@@ -254,6 +333,7 @@ public final class TaskActionChecks {
     private static void run(String[] args)throws Exception{
         approval();
         scopeChanges();
+        summaries();
         runtime();
         lifecycle();
         if(args.length==0)return;

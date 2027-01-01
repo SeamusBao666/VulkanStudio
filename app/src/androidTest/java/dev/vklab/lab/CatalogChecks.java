@@ -67,8 +67,59 @@ final class CatalogChecks {
         }catch(IOException expected){}
         var bad=ApiCatalog.fetch(ApiVendor.OPENAI,path->obj("data",list(obj("id","bad/route"),obj("id","paid"))));
         check(bad.initial().isEmpty()&&bad.get("paid")!=null,"silently stepped over invalid default");
+        var missing=ApiCatalog.fetch(ApiVendor.OPENAI,path->obj("default_model","absent",
+            "data",list(obj("id","paid","rank",1),obj("id","alternate","recommended",true))));
+        check(missing.initial().isEmpty()&&missing.get("paid")!=null,"silently replaced a missing named default");
+        calls.clear();
+        var overlap=ApiCatalog.fetch(ApiVendor.OPENAI,path->{
+            calls.add(path);
+            return calls.size()==1?obj("data",list(obj("id","first"),obj("id","overlap","supports_tools",true,
+                "input_modalities",list("text","image"),"supported_reasoning_efforts",list("low","high"))),
+                "last_id","overlap","has_more",true):
+                obj("default_model","overlap","data",list(obj("id","overlap","supports_tools",false,
+                    "input_modalities",list("text"),"supported_reasoning_efforts",list("low"))));
+        });
+        var repeated=overlap.get("overlap");
+        check(overlap.advertised().size()==2&&overlap.initial().equals("overlap")&&
+            !repeated.usable(true,false)&&!repeated.usable(false,true)&&repeated.usable(false,false)&&
+            repeated.model().efforts().equals(List.of("low")),"duplicate rows widened model capabilities");
+        calls.clear();
+        var late=ApiCatalog.fetch(ApiVendor.OPENAI,path->{
+            calls.add(path);
+            return calls.size()==1?obj("data",list(obj("id","first"),obj("id","earlier")),
+                "last_id","earlier","has_more",true):obj("recommended_model","earlier","data",list(obj("id","last")));
+        });
+        check(late.initial().equals("earlier"),"late recommendation did not match an earlier page");
+        pendingRefresh();
         staleLogin(false);
         staleLogin(true);
+    }
+
+    // The transport can wait for foreground or approval at both of these boundaries.
+    private static void pendingRefresh()throws Exception{
+        var vendor=ApiVendor.OPENAI;
+        check(!vendor.ready(),"requires an empty synthetic account");
+        var choice=new ModelProvider.Selection("example","");
+        var allowed=ApiCatalog.fetch(vendor,path->obj("data",list(obj("id",choice.slug(),"supports_tools",true))));
+        var denied=ApiCatalog.fetch(vendor,path->obj("data",list(obj("id",choice.slug(),"supports_tools",false))));
+        var body=obj("model",choice.slug(),"messages",list(),"stream",true,"store",false).toString();
+        vendor.configure("catalog-fixture-"+java.util.UUID.randomUUID());
+        try{
+            for(boolean late:new boolean[]{false,true}){
+                vendor.install(vendor.profile(),allowed);
+                var observer=new ModelProvider.Observer(){
+                    @Override public void beforePost()throws IOException{if(late)vendor.install(vendor.profile(),denied);}
+                };
+                try(var provider=new ApiProvider(vendor,observer,url->{throw new AssertionError("stale POST");})){
+                    provider.stream(choice,body,ignored->{},(chars,image)->{
+                        if(!late)vendor.install(vendor.profile(),denied);
+                    });
+                    throw new AssertionError("stale tool capability");
+                }catch(ModelProvider.Failure expected){
+                    check(expected.reason==ModelProvider.Reason.OTHER&&vendor.directorySnapshot()==denied,"stale catalog reason");
+                }
+            }
+        }finally{vendor.configure(null);}
     }
 
     // Deterministically finish an old GET after a later login has installed its own rows.

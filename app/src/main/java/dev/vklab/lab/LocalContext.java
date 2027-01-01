@@ -16,7 +16,7 @@ final class LocalContext {
     interface OnDevice extends Budgeted { String stopReason(); }
     enum Budget {
         FULL(Set.of(),false),
-        CODING(Set.of("state","list","read","find","edit","write","build","log","run","execution_status"),false),
+        CODING(Set.of("state","list","samples","read","find","edit","write","build","log","run","execution_status"),false),
         CODING_4K(Set.of("list","read","edit","build","log","run"),true);
 
         private final Set<String> names;

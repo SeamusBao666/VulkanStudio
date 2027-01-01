@@ -104,7 +104,7 @@ object McpProbe {
                     val remote = schemas.mapValues { (name, schema) ->
                         val tool = tools.getValue(name)
                         val width = tool.meta?.get("dev.vklab.lab/maxParallel")?.jsonPrimitive?.int ?: 1
-                        StudioAction(name, tool.description.orEmpty(), schema, width) { args ->
+                        StudioAction(name, tool.description.orEmpty(), schema, width) { _, args ->
                             val result = client.callTool(CallToolRequest(CallToolRequestParams(name, args)))
                             val data = result.structuredContent?.toString() ?: (result.content.single() as TextContent).text
                             AgentDriver.Result(data, result.isError == true)

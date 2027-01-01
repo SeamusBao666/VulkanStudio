@@ -447,7 +447,7 @@ public final class StudioAiChecks extends Instrumentation {
             }
             if(boundaries){
                 new LinkChecks(this).boundaries();
-                status.putString("boundaries","PASS · 39 AppFunctions bindings, import revalidation, edit parity, protected inputs and authority actions");
+                status.putString("boundaries","PASS · 40 AppFunctions bindings, import revalidation, edit parity, protected inputs and authority actions");
                 finish(Activity.RESULT_OK,status);return;
             }
             if(settingsOnly){

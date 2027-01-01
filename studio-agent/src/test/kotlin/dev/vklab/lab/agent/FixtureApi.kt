@@ -140,14 +140,16 @@ internal object FixtureApi {
     ): String = runInterruptible(Dispatchers.IO) {
         val offered = tools.associateBy { it.name }
         var attempt = 0
-        val actions = object : AgentDriver.Actions {
+        class FixtureActions(private val id: String) : AgentDriver.Actions {
+            override fun forCall(id: String) = FixtureActions(id)
             override fun definitions() = tools.map {
                 AgentDriver.Definition(it.name, it.description, it.schema.toString(), it.maxParallel)
             }
             override fun call(name: String, arguments: String) = runBlocking {
-                offered.getValue(name).call(Json.parseToJsonElement(arguments).jsonObject)
+                offered.getValue(name).call(id, Json.parseToJsonElement(arguments).jsonObject)
             }
         }
+        val actions = FixtureActions("fixture")
         val host = object : AgentDriver.Host {
             override fun actions() = actions
             override fun post(payload: String, event: Consumer<String>) {

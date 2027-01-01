@@ -529,11 +529,15 @@ final class Assistant {
                 try{
                     JSONObject query=StudioActions.parse(body.getString("command"));
                     int offset=query.optInt("offset");
-                    switch(query.getString("action")){
-                        case "skill_list" -> reply.json(a.skills.catalog(a.current(),true,offset));
-                        case "skill_read" -> reply.json(a.skills.read(a.current(),true,query.getString("name"),query.optString("path"),offset));
-                        default -> reply.error("只允许读取 Skill");
-                    }
+                    String action=query.getString("action");
+                    JSONObject result=switch(action){
+                        case "skill_list" -> a.skills.catalog(a.current(),true,offset);
+                        case "skill_read" -> a.skills.read(a.current(),true,query.getString("name"),query.optString("path"),offset);
+                        default -> null;
+                    };
+                    if(result==null){reply.error("只允许读取 Skill");return;}
+                    reply.summary(new ToolSummary(ToolSummary.label(query),ToolSummary.outcome(action,result)));
+                    reply.json(result);
                 }catch(Exception denied){reply.error("请在工程 Skills 中选择允许外置 AI 读取的内容，并核对参数");}
             }
             case "screenshot" -> {

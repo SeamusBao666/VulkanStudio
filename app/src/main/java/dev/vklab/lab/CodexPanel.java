@@ -949,7 +949,7 @@ final class CodexPanel {
     }
     private AgentAccess accessPage;
     void updateTraffic(){
-        if(showingMcp&&accessPage!=null)accessPage.updateTraffic();
+        if(accessOpen()&&accessPage!=null)accessPage.updateTraffic();
     }
     void refreshAccess(){
         if(panel==null||!accessOpen())return;
@@ -1336,6 +1336,7 @@ final class CodexPanel {
     }
     void step(String label){feed.step(label);}
     void tool(String id,String label,AgentDriver.Phase phase){feed.tool(id,label,phase);}
+    void describe(String id,ToolSummary summary){if(feed!=null)feed.describe(id,summary);}
     void reply(String value){feed.reply(value);}
     void partial(String value){feed.partial(value);}
     void running(String label){
@@ -1908,7 +1909,8 @@ final class CodexPanel {
             final boolean success=ok;
             main.post(()->{
                 if(!directoryRequests.remove(ticket,ai))return;
-                if(!success&&vendor!=null)vendor.directoryFailed(generation);
+                // Keep the last complete directory for this login on refresh failure. Clearing it
+                // would let a manual ID shed restrictions. Re-login already clears the directory.
                 if(listingAccount!=ai)return;
                 var waiting=waitingPicker;
                 listingAccount=null;waitingPicker=null;

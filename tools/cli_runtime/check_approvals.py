@@ -25,10 +25,12 @@ def includes(path, *fragments):
 # Verify both directions. Every current client reaches the editor. Providers
 # and adapters cannot introduce their own renderer or read the global switch.
 includes(adk / "GeminiClient.kt", 'part["functionCall"]', "calls+=Call(id,name,args)")
-includes(adk / "AdkDriver.kt", "studioActions(host.actions(),model)", "action.call(arguments)")
-includes(adk / "StudioAgent.kt", "actions.call(name,arguments.toString())")
-includes(app / "CliSession.java", "workspace.prepare(", "workspace.invoke(host.actions(),")
-includes(app / "AcpDriver.java", "workspace.invoke(host.actions(),")
+includes(adk / "AdkDriver.kt", "studioActions(host.actions(),model)", "action.call(id,arguments)")
+includes(adk / "StudioAgent.kt", "actions.forCall(id).call(name,arguments.toString())")
+includes(app / "CliSession.java", "workspace.prepare(", "workspace.invoke(host.actions().forCall(key),",
+         "ticket.invoke(host.actions().forCall(key),")
+includes(app / "AcpDriver.java", "workspace.invoke(host.actions().forCall(id),")
+includes(app / "CodexStdio.java", "current(host).forCall(key).call(name,call.arguments())")
 includes(app / "TaskActions.java", "menu().bind(", "command=bind(", "dispatch.accept(command,p)")
 adapters = list(adk.rglob("*.kt")) + [
     path for path in app.glob("*.java")

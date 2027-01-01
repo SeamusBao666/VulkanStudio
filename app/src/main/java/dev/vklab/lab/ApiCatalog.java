@@ -13,6 +13,18 @@ final class ApiCatalog {
         boolean usable(boolean withImage,boolean agent){
             return !(withImage&&!Boolean.TRUE.equals(image)||agent&&Boolean.FALSE.equals(tools));
         }
+        // Adjacent pages can overlap. Do not let an earlier row override a later denial.
+        private Entry merge(Entry other){
+            if(equals(other))return this;
+            var allowed=combine(tools,other.tools);
+            var efforts=model.efforts().stream().filter(other.model.efforts()::contains).toList();
+            String level=model.defaultEffort().equals(other.model.defaultEffort())?model.defaultEffort():"";
+            String id=model.slug();
+            return new Entry(new Model(id,ModelProvider.toolTitle(id,allowed),efforts,level),
+                combine(image,other.image),allowed,limit(context,other.context),limit(output,other.output),
+                video&&other.video,pdf&&other.pdf);
+        }
+        private static long limit(long a,long b){return a==0||b==0?Math.max(a,b):Math.min(a,b);}
     }
     private final Map<String,Entry> entries;
     // Each protocol has its own capability claims. A provider may advertise one and
@@ -74,6 +86,7 @@ final class ApiCatalog {
                 case GLM -> throw new IOException("GLM 无在线模型目录");
             };
             JSONObject root=page.read(path);
+            first.page(root);
             boolean gemini=vendor==ApiVendor.GEMINI;
             JSONArray models=root.getJSONArray(gemini?"models":"data");
             for(int i=0;i<models.length();i++){
@@ -82,10 +95,10 @@ final class ApiCatalog {
                 String id=gemini&&raw.startsWith("models/")?raw.substring(7):raw;
                 // Rank the original rows before filtering. Never step over a malformed
                 // recommendation and accidentally offer a different price tier as default.
-                first.accept(root,row,id);
+                first.accept(row,id);
                 if(gemini&&!raw.startsWith("models/")||!validId(vendor,id))continue;
                 var item=entry(vendor,id,row);
-                all.putIfAbsent(id,item);
+                all.merge(id,item,Entry::merge);
                 protocols.merge(id,protocols(vendor,row,item),Protocols::merge);
             }
             if(gemini)cursor=root.optString("nextPageToken","");

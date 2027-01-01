@@ -15,6 +15,7 @@ final class TaskActions implements AgentDriver.Actions,AutoCloseable {
     private final Set<LocalBridge.Pending> pending=ConcurrentHashMap.newKeySet();
     interface Preview { boolean attach(JSONObject details,byte[] png)throws IOException; }
     private final Preview preview;
+    private final BiConsumer<String,ToolSummary> summaries;
     private final java.util.function.BooleanSupplier hasViewport;
     private final List<String> slots;
     private volatile boolean closed;
@@ -58,6 +59,12 @@ final class TaskActions implements AgentDriver.Actions,AutoCloseable {
     }
     TaskActions(Handler main,BiConsumer<JSONObject,LocalBridge.Reply> dispatch,Preview preview,
                 java.util.function.BooleanSupplier hasViewport,List<String> slots,LocalContext.Budget budget){
+        this(main,dispatch,preview,hasViewport,slots,budget,(id,summary)->{});
+    }
+    TaskActions(Handler main,BiConsumer<JSONObject,LocalBridge.Reply> dispatch,Preview preview,
+                java.util.function.BooleanSupplier hasViewport,List<String> slots,LocalContext.Budget budget,
+                BiConsumer<String,ToolSummary> summaries){
+        this.summaries=summaries;
         this.budget=Objects.requireNonNull(budget);
         this.slots=slots==null?null:List.copyOf(slots);
         this.hasViewport=hasViewport;
@@ -74,7 +81,19 @@ final class TaskActions implements AgentDriver.Actions,AutoCloseable {
         if(budget.compact())budget.checkFields(definitions(),name,command);
         return command;
     }
+    @Override public AgentDriver.Actions forCall(String id){
+        // SDK queries may finish out of order. Never use a shared "last ID" or thread local.
+        return new AgentDriver.Actions(){
+            @Override public List<AgentDriver.Definition> definitions(){return TaskActions.this.definitions();}
+            @Override public AgentDriver.Result call(String name,String arguments)throws IOException{
+                return TaskActions.this.call(name,arguments,id);
+            }
+        };
+    }
     @Override public AgentDriver.Result call(String name,String arguments)throws IOException{
+        return call(name,arguments,null);
+    }
+    private AgentDriver.Result call(String name,String arguments,String id)throws IOException{
         if(closed||Thread.currentThread().isInterrupted())throw new CancellationException();
         final JSONObject command;
         try{
@@ -85,6 +104,7 @@ final class TaskActions implements AgentDriver.Actions,AutoCloseable {
             return new AgentDriver.Result(reason,true);
         }
         var reply=new LocalBridge.Pending(main,this,()->!closed);
+        if(id!=null)reply.onSummary(summary->summaries.accept(id,summary));
         pending.add(reply);
         try{
             if(closed||!reply.post(p->dispatch.accept(command,p)))throw new CancellationException();

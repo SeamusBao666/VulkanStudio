@@ -189,12 +189,19 @@ final class AgentChecks {
             var receipt=text(feed.view);
             check(receipt.contains("Agent · ADK · "+ApiVendor.selected.title+" · "+model+" · "+effort)&&
                 receipt.contains("总用时")&&receipt.contains(modelTask.stats()),"incomplete comparison receipt");
-            check(!receipt.contains(marker.strip()),"private field in receipt");
+            check(receipt.contains("读取 · main.cpp · "+SOURCE.length()+" 字符")&&
+                receipt.contains("替换 · main.cpp · 9 → 10 字符")&&
+                receipt.contains("搜索 SDK 声明 · openxr/")&&receipt.contains("读取 SDK 头文件 · studio_input.hpp"),
+                "missing operation, object or result");
+            check(!receipt.contains(marker.strip())&&!receipt.contains("return 17;")&&!receipt.contains("xrCreateInstance("),
+                "private field, source or query in tool cards");
         });
         test.uiScreen(model.startsWith("gpt-")?"adk-gpt-receipt":"adk-deepseek-receipt");
         check(totals.input()==100L*n+n*(n+1)/2&&totals.output()==10L*n,"synthetic usage mismatch");
         String seen=request(n-1).getJSONArray("messages").toString();
         check(seen.contains("return 17;")&&!seen.contains("任务已失效"),"no readback in model context");
+        check(!seen.contains("替换 · main.cpp")&&!seen.contains("读取 SDK 头文件 · studio_input.hpp"),
+            "local tool summary returned to provider");
         {
             String first=request(1).getJSONArray("messages").toString();
             check(first.contains("xrCreateInstance")&&first.contains("studio_input.hpp")&&
@@ -369,6 +376,8 @@ final class AgentChecks {
             request(3).toString().contains("exitCode"),"missing actual build or run result");
         var saved=Project.load(ctx,Project.key(project));
         check(saved!=null&&SOURCE.equals(saved.source()),"run overwrote task start");
+        test.runOnMainSync(()->check(text(((ChatFeed)getField(ui.panel,"feed")).view).contains("编译试跑 · 退出码 17"),
+            "missing exit status in tool card"));
         test.uiScreen("adk-run");
         report("PASS · approved local C++ build and run, exit 17, compileMs="+result.getLong("compileMs"));
     }

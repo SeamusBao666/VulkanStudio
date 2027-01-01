@@ -1,5 +1,7 @@
 # Claude、Gemini 与 GLM 兼容性复核
 
+目录只在选定的登录范围内使用。标准 API 刷新失败时提示并保留同一登录的上一次完整结果，重登清空。跨页重复声明以明确限制为准。指定的默认或推荐型号不可用时由本人选择，等待期间目录替换会中止旧请求。五家标准 API 可手填型号，未知的工具支持允许手动试用，附件仍须有明确能力。GLM 登录后才提供两项预设与自定义入口。ChatGPT 套餐只按本人目录可见项选择。
+
 默认使用 ADK，普通 Chat 走同一编解码的无工具入口。两者沿用原有账号、模型选择、附件检查和用量统计。[Claude 官方兼容层](https://platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk)明确不支持 Codex 所需的 Responses。[Gemini 的兼容示例](https://aistudio.google.com/docs/openai)使用 Chat Completions，VicoFun 尚未接入 Gemini 的 Codex 路径。驱动和渠道见[内置 Agent 驱动](AGENT-DRIVERS.md)。
 
 ## Claude Messages

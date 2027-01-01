@@ -48,19 +48,26 @@ final class AgentAccess {
         return row;
     }
     private TextView recent;
-    void updateTraffic(){if(recent!=null)recent.setText(assistant.traffic());}
-    private void connection(){
-        boolean read=assistant.canRead(),running=a.operator.remote();
-        note(assistant.linkStatus(),MINT);
+    private boolean functions;
+    void updateTraffic(){
+        if(recent!=null)recent.setText(functions?a.operator.functionTraffic.summary():assistant.traffic());
+    }
+    private void activity(boolean functions){
+        this.functions=functions;
         var activity=ui.box(true,BG);
         activity.setBackground(ui.round(BG,12));ui.pad(activity,12,8,12,8);
         activity.addView(ui.label(a.getString(R.string.ui_recent_requests),13,LILAC,true));
         recent=ui.label("",13,INK,false);
-        recent.setSingleLine(false);recent.setLines(4);recent.setLineSpacing(ui.dp(3),1);
+        recent.setSingleLine(false);recent.setMinLines(4);recent.setMaxLines(12);recent.setLineSpacing(ui.dp(3),1);
         recent.setGravity(Gravity.TOP|Gravity.START);
         activity.addView(recent);
         var slot=ui.params(-1,-2);slot.bottomMargin=ui.dp(8);body.addView(activity,slot);
         updateTraffic();
+    }
+    private void connection(){
+        boolean read=assistant.canRead(),running=a.operator.remote();
+        note(assistant.linkStatus(),MINT);
+        activity(false);
         if(!assistant.mcp()){
             var access=actions();
             button(access,running?a.getString(R.string.ui_revoke_execution):a.getString(R.string.ui_allow_external_ai_control),running?0xffffcc91:0xff0e2a26,
@@ -89,6 +96,7 @@ final class AgentAccess {
         }else{
             boolean supported=android.os.Build.VERSION.SDK_INT>=36&&a.getSystemService(android.app.appfunctions.AppFunctionManager.class)!=null;
             note(supported?a.getString(R.string.ui_service_available_you_choose_access):a.getString(R.string.ui_appfunctions_unavailable),supported?MINT:RED);
+            if(supported)activity(true);
             row(a.getString(R.string.ui_system_assistants_and_third_party_agents),a.getString(R.string.ui_android_authorization_is_required_for_cross),INK,null);
             row(a.getString(R.string.ui_projects_and_code),a.getString(R.string.ui_read_status_files_source_and_logs),INK,null);
             if(supported)row(a.getString(R.string.ui_copy_api_guide),a.getString(R.string.ui_package_name_function_ids_and_parameters),LILAC,()->{

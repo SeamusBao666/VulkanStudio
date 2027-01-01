@@ -216,7 +216,7 @@ private class AdkTool(private val action: StudioAction, private val binding: Stu
         })
         binding.host.tool(id, name, AgentDriver.Phase.STARTED)
         try {
-            val result = action.call(arguments)
+            val result = action.call(id, arguments)
             currentCoroutineContext().ensureActive()
             val parts = buildList {
                 if (!result.error()) result.images().forEach { add(inlinePng(it)) }

@@ -818,7 +818,7 @@ class JVMTests(unittest.TestCase):
             (Path(output.name) / (name+".java")).write_text(code, encoding="utf-8")
         subprocess.run([str(cls.java/"javac"), "-encoding", "UTF-8", "-classpath", deps, "-d", output.name,
                         *(str(f) for f in Path(output.name).glob("*.java")),
-                        str(src/"LocalBridge.java"), str(src/"McpServer.java"), str(src/"Protocol.java"),
+                        str(src/"LocalBridge.java"), str(src/"McpServer.java"), str(src/"Protocol.java"), str(src/"ToolSummary.java"), str(src/"McpTraffic.java"),
                         str(src/"StudioActionSchema.java"), str(src/"ToolMenu.java"), str(src/"SdkReads.java"), str(src/"ApiReply.java"),
                         str(TOOLS/"StudioContractChecks.java"), str(TOOLS/"TaskActionChecks.java"), str(src/"TaskActions.java"),
                         str(src/"AgentDriver.java"), str(src/"Approval.java"),
@@ -886,8 +886,8 @@ class JVMTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 return json.loads(result.stdout)
             functions = probe("FunctionContractChecks", *ids)
-            self.assertEqual(len(ids), 39)
-            self.assertEqual(len(functions), 43)
+            self.assertEqual(len(ids), 40)
+            self.assertEqual(len(functions), 44)
             self.assertEqual(functions["terminal_ls"]["function"], "terminalLs")
             self.assertNotIn("terminal_command", functions)
             self.assertEqual(functions["git_status"], {"function":"gitStatus","fields":["offset"]})

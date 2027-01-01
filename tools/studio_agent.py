@@ -39,7 +39,7 @@ ADB_PACKAGES = ("dev.vklab.lab", "dev.vklab.lab.koog", "dev.vklab.lab.spatial", 
 # The standalone stdio adapter also works with older hosts. test_agent checks
 # this public description against the one shipped by the Android app.
 ENVIRONMENT = "VicoFun · Android 空白 C++17、C17、源码库、.so、Vulkan、OpenXR、PICO Spatial 可按需组合。SDK 头文件 studio_input.hpp window_info() poll_motion() viewport，studio_window.hpp。TinyGLTF<tiny_gltf_v3.h> glTF/GLB。studio_files.hpp open_fd，文件输入输出，手动授权 pick_file 另存 save_file。AI 运行 input 为空。MediaMuxer。studio_permissions.hpp 仅手动申请。手动编译先保存，Agent 试跑用草稿。apk-manifest.json 仅导出，手动签名预览。"
-WORKSPACE_GUIDE = "本人允许执行后全局管理工程与标签，切换后重查 state。"
+WORKSPACE_GUIDE = "本人允许执行后全局管理工程与标签，切换后重查 state。workspace(op=samples) 查示例 ID，加 sample 列源码，再加 path 只读，next 作 offset 续读。sample 操作才打开副本。"
 MAX_INPUT, MAX_OUTPUT = 2 << 20, 16 << 20
 MAX_CODE, MAX_SHADER, MAX_FILES = 256 << 10, 16 << 10, 32
 CODE_SUFFIXES = (".c", ".cpp", ".cc", ".cxx", ".hpp", ".hh", ".h", ".hxx", ".inc", ".inl", ".tpp")

@@ -164,11 +164,12 @@ final class ApiProvider implements AgentProvider {
         var choice=request.choice();
         var images=request.images();
         var model=vendor.agentSpec(resolveChat(choice,!images.isEmpty(),false),choice.effort());
+        var selected=new Selection(model.id(),choice.effort());
         final Failure[] error={null};
         try(var driver=AgentDriver.open()){
             return driver.chat(new AgentDriver.Transport(){
                 public void post(String body,java.util.function.Consumer<String> sink)throws Exception{
-                    try{send(choice,body,sink,(n,i)->{},false);}
+                    try{send(selected,body,sink,(n,i)->{},false);}
                     catch(Failure failure){error[0]=failure;throw failure;}
                 }
                 public void text(String delta){events.output(delta.length());events.delta(delta);}
@@ -194,6 +195,8 @@ final class ApiProvider implements AgentProvider {
     }
     @Override public void streamCodex(Selection choice,String body,java.util.function.Consumer<String> sink,
                                       Admission admission)throws Exception{
+        var directory=vendor.directorySnapshot();
+        if(choice.slug().isEmpty()&&automatic!=null)choice=automatic;
         String model=resolve(choice,false,true);
         if(!vendor.codexSupported(model,choice.effort()))
             throw new Failure("该模型或思考强度不支持 Codex Responses，请重新选择",Reason.OTHER);
@@ -201,8 +204,8 @@ final class ApiProvider implements AgentProvider {
         var request=codex.prepare(spec,body,vendor.imageLimit(model));
         byte[] payload=ModelProvider.utf8(request.body(),vendor.bodyLimit());
         admission.before(request.characters(),request.image());
-        resolve(choice,request.image(),true);
-        post(vendor.codexUrl(),payload,(input,type)->{
+        resolve(new Selection(model,choice.effort()),request.image(),true);
+        post(vendor.codexUrl(),payload,directory,(input,type)->{
             codex.forward(input,type,events,this::check,sink);
             return null;
         });
@@ -253,6 +256,7 @@ final class ApiProvider implements AgentProvider {
             }
         }
         if(agent&&choice.slug().isEmpty()&&automatic!=null)choice=automatic;
+        var directory=vendor.directorySnapshot();
         String model=resolveChat(choice,images>0,agent);
         if(attachment!=null&&!vendor.agentSpec(model,choice.effort()).accepts(attachment))throw invalidImage();
         if(!google&&(!model.equals(request.opt("model"))||!Boolean.TRUE.equals(request.opt("stream")))||
@@ -262,21 +266,26 @@ final class ApiProvider implements AgentProvider {
             throw new Failure("图片数量超过 "+model+" 的单次请求上限，未发送",Reason.OTHER);
         byte[] bytes=ModelProvider.utf8(body,vendor.bodyLimit());
         admission.before(body.length()-images,images>0);
-        // Foreground admission can suspend. Never send on stale attachment capabilities.
-        if(attachment!=null&&!vendor.agentSpec(model,choice.effort()).accepts(attachment))throw invalidImage();
-        post(vendor.url(model),bytes,(input,type)->{
+        post(vendor.url(model),bytes,directory,(input,type)->{
             new ApiReply(vendor,events).forward(input,type,this::check,sink);
             return null;
         });
     }
     private Failure invalidImage(){return new Failure("所选连接不支持此附件，未发送",Reason.OTHER);}
     private interface Decoder {String read(InputStream input,String type)throws Exception;}
-    private String post(String endpoint,byte[] payload,Decoder decoder)throws Exception{
+    // Approval and foreground waits can suspend. The payload was built for one immutable
+    // directory snapshot, including protocol, effort, tool and attachment capabilities.
+    private void checkDirectory(ApiCatalog directory)throws IOException{
+        check();
+        if(directory!=vendor.directorySnapshot())
+            throw new Failure("模型目录已更新，请核对所选模型后重试，未发送",Reason.OTHER);
+    }
+    private String post(String endpoint,byte[] payload,ApiCatalog directory,Decoder decoder)throws Exception{
         final String key;
-        synchronized(vendor){check();key=vendor.credential();}
+        synchronized(vendor){checkDirectory(directory);key=vendor.credential();}
         HttpsURLConnection connection=null;
         try{
-            events.beforePost();check();
+            events.beforePost();checkDirectory(directory);
             active=connection=open.connection(new URL(endpoint));
             check();
             connection.setConnectTimeout(30000);connection.setReadTimeout(900000);

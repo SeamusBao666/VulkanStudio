@@ -381,6 +381,7 @@ public final class StudioActivity extends Activity {
     }
     // Do not call open()/backup(): the discarded contents must not become the recovery copy.
     boolean discardDraft(){
+        if(reservedBackup())return false;
         if(!dirty)return false;
         Project discarded=current();
         Project saved=Project.load(this,discarded.key());
@@ -640,11 +641,15 @@ public final class StudioActivity extends Activity {
     void newProject(){
         named("ondevice/hello");
     }
+    private boolean reservedBackup(){
+        if(!controls.clicking())return false;
+        boolean reserved=operator.keepTaskBackup()||Build.VERSION.SDK_INT>=36&&StudioFunctions.keepTaskBackup(this);
+        if(!reserved)return false;
+        controls.reject("请通过工程列表或 open 返回暂存工程");
+        return true;
+    }
     void restoreWorkspace(){
-        if(controls.clicking()&&(operator.keepTaskBackup()||
-                Build.VERSION.SDK_INT>=36&&StudioFunctions.keepTaskBackup(this))){
-            controls.reject("请通过工程列表或 open 返回暂存工程");return;
-        }
+        if(reservedBackup())return;
         Project previous=Project.load(this,"before.json");
         if(previous==null){hint(getString(R.string.ui_no_project_to_restore));return;}
         String label=previous.name.equals(project.name)?getString(R.string.restore_previous_version,previous.name):getString(R.string.ui_restore_previous_project,previous.name);

@@ -306,14 +306,19 @@ final class Project implements RunFiles.Scope {
         catch(IOException e){throw new IllegalStateException(filename,e);}
     }
     static Project sample(Context c,String stem,String label){
-        var files=new LinkedHashMap<String,String>();
-        try{
-            files.put(ENTRY,asset(c,stem+"/"+ENTRY));
-            sampleFiles(c,stem,"",files);
-            return new Project(label,"cpp",files).check();
-        }catch(IOException e){throw new IllegalStateException(stem,e);}
+        try{return new Project(label,"cpp",sampleFiles(c,stem,null)).check();}
+        catch(IOException e){throw new IllegalStateException(stem,e);}
     }
-    private static void sampleFiles(Context c,String stem,String prefix,Map<String,String> files)throws IOException{
+    // A copy loads everything. A reference lists source paths ("") or reads one exact
+    // match. Only names enumerated from the packaged catalog's asset tree are opened.
+    static Map<String,String> sampleFiles(Context c,String stem,String wanted)throws IOException{
+        var files=new LinkedHashMap<String,String>();
+        if(wanted==null||wanted.equals(ENTRY))files.put(ENTRY,asset(c,stem+"/"+ENTRY));
+        else if(wanted.isEmpty())files.put(ENTRY,"");
+        if(!ENTRY.equals(wanted))sampleFiles(c,stem,"",files,wanted);
+        return files;
+    }
+    private static void sampleFiles(Context c,String stem,String prefix,Map<String,String> files,String wanted)throws IOException{
         String[] entries=c.getAssets().list(stem);
         if(entries==null)throw new IOException(stem);
         for(String name:entries){
@@ -323,8 +328,11 @@ final class Project implements RunFiles.Scope {
             String[] children=c.getAssets().list(asset);
             if(children!=null&&children.length>0){
                 if(!folderName(path))throw new IOException(path);
-                sampleFiles(c,asset,path+"/",files);
-            }else try(InputStream in=c.getAssets().open(asset)){
+                if(wanted==null||wanted.isEmpty()||wanted.startsWith(path+"/"))
+                    sampleFiles(c,asset,path+"/",files,wanted);
+            }else if(wanted!=null&&(document(path)||binaryFile(path)||!deviceFileName(path)))continue;
+            else if(wanted!=null&&wanted.isEmpty())files.put(path,"");
+            else if(wanted==null||wanted.equals(path))try(InputStream in=c.getAssets().open(asset)){
                 files.put(path,binaryFile(path)?ProjectStorage.read(in,Long.MAX_VALUE,null):text(in.readAllBytes()));
             }
         }

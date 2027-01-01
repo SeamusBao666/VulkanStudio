@@ -49,24 +49,35 @@ interface ModelProvider extends AutoCloseable {
         private String candidate="";
         private long best=Long.MAX_VALUE;
         private boolean seen;
+        private final java.util.Set<String> order=new java.util.LinkedHashSet<>();
         private final java.util.Set<String> defaults=new java.util.HashSet<>(),suggestions=new java.util.HashSet<>();
         private static void add(java.util.Set<String> ids,Object value){
             if(value instanceof String id&&!id.isEmpty())ids.add(id.startsWith("models/")?id.substring(7):id);
         }
-        void accept(JSONObject root,JSONObject row,String id){
+        void page(JSONObject root){
             add(defaults,root.opt("default_model"));add(defaults,root.opt("default"));
             add(suggestions,root.opt("recommended_model"));add(suggestions,root.opt("recommended"));
-            boolean standard=Boolean.TRUE.equals(row.opt("default"))||Boolean.TRUE.equals(row.opt("is_default"))||
-                Boolean.TRUE.equals(row.opt("isDefault"))||defaults.contains(id);
-            boolean suggested=Boolean.TRUE.equals(row.opt("recommended"))||Boolean.TRUE.equals(row.opt("is_recommended"))||
-                Boolean.TRUE.equals(row.opt("isRecommended"))||suggestions.contains(id);
+        }
+        void accept(JSONObject row,String id){
+            order.add(id);
+            if(Boolean.TRUE.equals(row.opt("default"))||Boolean.TRUE.equals(row.opt("is_default"))||
+                Boolean.TRUE.equals(row.opt("isDefault")))defaults.add(id);
+            if(Boolean.TRUE.equals(row.opt("recommended"))||Boolean.TRUE.equals(row.opt("is_recommended"))||
+                Boolean.TRUE.equals(row.opt("isRecommended")))suggestions.add(id);
             var rank=row.opt("rank");
-            long score=standard?-2:suggested?-1:rank instanceof Number n&&Double.isFinite(n.doubleValue())&&
+            long score=rank instanceof Number n&&Double.isFinite(n.doubleValue())&&
                 n.doubleValue()==n.longValue()&&n.longValue()>=0?n.longValue():Long.MAX_VALUE;
             if(!seen||score<best){candidate=id;best=score;}
             seen=true;
         }
-        String id(){return candidate;}
+        String id(){
+            // A named choice can point back to an earlier page or be unavailable to this login.
+            // Only fall back to rank or the first row when the directory names no choice.
+            var named=defaults.isEmpty()?suggestions:defaults;
+            if(named.isEmpty())return candidate;
+            for(String id:order)if(named.contains(id))return id;
+            return "";
+        }
     }
     record Model(String slug,String title,List<String> efforts,String defaultEffort) {}
     record Selection(String slug,String effort) {

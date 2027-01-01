@@ -78,6 +78,8 @@ public interface AgentDriver extends AutoCloseable {
     interface Actions {
         List<Definition> definitions();
         Result call(String name,String arguments)throws IOException;
+        /** Bind a local UI row only. The ID is never added to the command or its result. */
+        default Actions forCall(String id){return this;}
     }
     interface Transport {
         void post(String json,Consumer<String> event)throws Exception;

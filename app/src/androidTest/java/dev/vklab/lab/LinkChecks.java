@@ -137,6 +137,20 @@ final class LinkChecks {
             check(Project.ENTRY.equals(a.activePath()),"unexpected edit target");
             editor.getText().append("\n// user revision B");
         });
+        // Group consent for project reads cannot grant sample access. Reading an
+        // example's main.cpp must never acknowledge this project's manual edit.
+        var catalog=invoke("samples",null,true);
+        check(catalog.has("openxr")&&catalog.has("hello"),"missing packaged examples");
+        var example=new android.app.appsearch.GenericDocument.Builder<>("","","params")
+            .setPropertyString("sample","hello").setPropertyString("path","main.cpp").setPropertyLong("limit",37).build();
+        var reference=invoke("samples",example,false);
+        check(reference.getString("text").equals(Project.sample(a,"ondevice/hello","Hello").source().substring(0,37)),
+            "wrong sample source");
+        test.runOnMainSync(()->{
+            String summary=a.operator.functionTraffic.summary();
+            check(summary.contains("hello")&&summary.contains("main.cpp")&&summary.contains("37 字符")&&
+                !summary.contains("#include")&&!summary.contains("function edit"),"unsafe or missing sample summary");
+        });
         check(invoke("edit",edit,false).optInt("error")==AppFunctionException.ERROR_DENIED,"stale edit accepted");
         check(invoke("readFile",file,false).getString("text").startsWith("// function edit"),"reread after manual edit");
         check(invoke("edit",edit,false).getBoolean("ok"),"unique replacement after reread");
@@ -149,6 +163,8 @@ final class LinkChecks {
         check(invoke("state",file,false).optInt("error")==AppFunctionException.ERROR_INVALID_ARGUMENT,"wrong parameter");
         choose(Approval.AUTO);
         check(invoke("state",null,true).getString("approval").equals("自动审批"),"global auto");
+        test.runOnMainSync(()->check(!a.operator.functionTraffic.summary().contains("hello"),"stale platform summary"));
+        check(invoke("samples",null,true).has("hello"),"new sample consent");
         check(invoke("state",null,false).has("active"),"reuse state grant");
         var invalid=new android.app.appsearch.GenericDocument.Builder<>("","","params").setPropertyString("action","run").build();
         check(invoke("ui",invalid,false).optInt("error")==AppFunctionException.ERROR_INVALID_ARGUMENT,"ui allowlist");
@@ -984,7 +1000,45 @@ final class LinkChecks {
     private void noProjectGrant()throws Exception{
         test.awaitUi(()->!assistant.connected()&&!a.operator.remote()&&!assistant.canRead(),"read-only session closed on workspace change");
     }
+    private void packagedReferences()throws Exception{
+        // Compare every page with the editable copy. Include shared headers, shaders,
+        // the export manifest and the Gradle-assembled renderer combinations.
+        var actions=new StudioActions(a,(StudioUi)field(a,"ui"),null,false);
+        int checked=0;
+        var compared=new java.util.TreeSet<String>();
+        for(var item:Examples.catalog(a)){
+            String id=item.stem().substring("ondevice/".length());
+            if(!java.util.Set.of("openxr","spatial","spatial_ui","spatial_xr","glb").contains(id))continue;
+            check(compared.add(id),"duplicate example");
+            var copy=Project.sample(a,item.stem(),"Reference");
+            var query=Protocol.obj("action","samples","sample",id);
+            var paths=actions.sampleSources(query).getJSONArray("paths");
+            var expected=new java.util.LinkedHashSet<String>();
+            for(String file:copy.files.keySet())if(!Project.document(file)&&!Project.binaryFile(file))expected.add(file);
+            check(paths.length()==expected.size(),id+" source list");
+            for(int n=0;n<paths.length();n++){
+                String path=paths.getString(n);
+                check(expected.remove(path),id+" unexpected path");
+                String source=copy.files.get(path);
+                for(int start=0;;){
+                    var page=actions.sampleSources(query.put("path",path).put("offset",start).put("limit",8000));
+                    int end=page.getInt("next");
+                    check(page.getInt("offset")==start&&page.getString("text").equals(source.substring(start,end))&&
+                        page.getBoolean("eof")== (end==source.length()),id+" page mismatch");
+                    if(page.getBoolean("eof"))break;
+                    check(end>start,id+" stalled page");
+                    start=end;
+                }
+                checked++;
+            }
+        }
+        check(compared.containsAll(java.util.Set.of("openxr","glb")),"missing XR samples");
+        if(java.util.Arrays.asList(a.getAssets().list("ondevice")).contains("spatial"))
+            check(compared.containsAll(java.util.Set.of("spatial","spatial_ui","spatial_xr")),"missing Spatial samples");
+        test.checkpoint("Compared "+checked+" packaged sources against editable copies "+compared);
+    }
     void workspaceGrant()throws Exception{
+        packagedReferences();
         Project[] saved={null};
         try{
             test.runOnMainSync(()->{
@@ -1004,6 +1058,33 @@ final class LinkChecks {
             lifecycle("ready",true,true);
             check(name.equals(call("operate",Protocol.obj("action","state"),false).getString("name")),"authorized switch lost");
             test.checkpoint("Authorized project switch kept MCP grant");
+            // Start without a named save. A reference must not consume the only
+            // backup, expose a private draft or acknowledge a manual revision.
+            var editor=((StudioUi)field(a,"ui")).editor;
+            test.runOnMainSync(()->{editor.getText().append("// private unsaved");a.setInput("original input");});
+            var query=Protocol.obj("action","samples","sample","openxr","path","main.cpp","limit",17);
+            var page=call("operate",query,false);
+            check(page.getInt("next")==17&&!page.toString().contains("private unsaved"),"MCP reference");
+            test.runOnMainSync(()->{
+                String summary=assistant.traffic();
+                check(summary.contains("openxr")&&summary.contains("main.cpp")&&summary.contains("17 字符")&&
+                    !summary.contains("private unsaved")&&!summary.contains("#include"),"MCP tool summary");
+            });
+            call("operate",Protocol.obj("action","samples","sample",name,"path","main.cpp"),true);
+            call("operate",Protocol.obj("action","write","path","main.cpp","text","bad"),true);
+            call("operate",Protocol.obj("action","new","name",name),true);
+            call("operate",Protocol.obj("action","sample","sample","input","name",name),true);
+            var copy=call("operate",Protocol.obj("action","sample","sample","input","name",name+"Ref"),false);
+            check(name.equals(copy.getJSONObject("state").getString("returnProject")),"missing draft return");
+            check(call("operate",Protocol.obj("action","read","path","main.cpp"),false).getString("text").contains("scanf"),
+                "MCP wrong example");
+            var back=call("operate",Protocol.obj("action","open","name",name),false);
+            check(back.getBoolean("draftRestored")&&!a.getFileStreamPath(Project.key(name)).exists()&&
+                !a.getFileStreamPath(Project.key(name+"Ref")).exists(),"MCP implicitly saved");
+            test.runOnMainSync(()->check(a.current().source().equals("// private unsaved")&&
+                a.standardInput().equals("original input"),"MCP lost draft"));
+            call("operate",Protocol.obj("action","write","path","main.cpp","text","bad"),true);
+            test.checkpoint("MCP read packaged source and returned from named input copy with original unsaved draft, stdin and guard");
             // A manually imported project can have exactly the same name as the previous draft.
             test.runOnMainSync(()->a.loadDraft(new Project(name,"cpp",java.util.Map.of("main.cpp","// scope-private"))));
             recheckWorkspace(name);
@@ -1016,6 +1097,7 @@ final class LinkChecks {
             lifecycle("read_only",true,false);
             call("operate",Protocol.obj("action","state"),true);
             call("operate",Protocol.obj("action","projects"),true);
+            call("operate",query,true);
             call("operate",Protocol.obj("action","tag","target","list","sample","triangle"),true);
             test.runOnMainSync(()->a.loadDraft(new Project(name+"C","cpp",java.util.Map.of("main.cpp","// scope-private C"))));
             noProjectGrant();

@@ -372,7 +372,7 @@ final class CodexStdio implements AgentDriver {
         host.tool(key,name,Phase.STARTED);
         boolean ok=false;
         try{
-            var result=current(host).call(name,call.arguments());
+            var result=current(host).forCall(key).call(name,call.arguments());
             current(host);
             require(result.attachment()==null&&(!result.error()||result.images().isEmpty()),Problem.ATTACHMENT);
             var text=result.error()?obj("isError",true,"message",result.content()).toString():result.content();
@@ -421,7 +421,7 @@ final class CodexStdio implements AgentDriver {
                     "\nUse the vf MCP server for VicoFun editor actions, project builds, run and output checks. "+
                     "This task can use all local VicoFun projects through vf. Use workspace(op=projects), "+
                     "workspace(op=open,name=...), workspace(op=new,name=...), or list workspace(op=samples) "+
-                    "then open an editable copy with workspace(op=sample,sample=...), without asking the user to click. "+
+                    "adding sample=id for source paths and path for read-only pages. Use workspace(op=sample,sample=id) only for a copy. "+
                     "Check returned state before the next operation. If the user switches projects, call state first. "+
                     "The native working directory mirrors one target at a time. Never access credentials or other file roots. "+
                     "Use relative source paths. The terminal in the editor and native shell are distinct.");

@@ -39,7 +39,7 @@ final class StudioActionSchema {
         Map.entry("pause",new Spec(Group.RUNTIME,ActionPolicy.LOCAL,"","暂停","暂停正在运行的程序。",Scope.BOTH,Effect.EXCLUSIVE)),
         Map.entry("resume",new Spec(Group.RUNTIME,ActionPolicy.LOCAL,"","继续","恢复暂停的程序。",Scope.BOTH,Effect.EXCLUSIVE)),
         Map.entry("vr",new Spec(Group.RUNTIME,ActionPolicy.HANDOFF,"","切换 VR","在已连接的 OpenXR 设备上请求进入 VR。",Scope.EXTERNAL,Effect.EXCLUSIVE)),
-        Map.entry("samples",new Spec(Group.WORKSPACE,ActionPolicy.READ,"","查看示例","列出可用示例及其标识。",Scope.BOTH,Effect.QUERY)),
+        Map.entry("samples",new Spec(Group.WORKSPACE,ActionPolicy.READ,"?sample ?path ?offset ?limit","查看示例","只读随包示例，不切工程。无参列 ID，sample=ID 列源码路径，再加 path 分页读取，按 next 续读至 eof。",Scope.BOTH,Effect.QUERY)),
         Map.entry("tools",new Spec(Group.WORKSPACE,ActionPolicy.READ,"?name","查看操作","查询可用操作。省略 name 列索引，name=network 查本任务联网操作，指定分类列出参数，指定操作名查看完整参数和调用方式。",Scope.BOTH,Effect.QUERY)),
         Map.entry("overwrite",new Spec(Group.EDITOR,ActionPolicy.SAVE,"","更新存档","更新当前工程的同名存档，可能覆盖原内容。",Scope.BUILT_IN,Effect.EXCLUSIVE)),
         Map.entry("restore",new Spec(Group.EDITOR,ActionPolicy.DRAFT,"","恢复工程","恢复备份中的上一个工程。",Scope.BUILT_IN,Effect.EXCLUSIVE)),
@@ -284,6 +284,8 @@ final class StudioActionSchema {
             default -> 0;
         };
         if(name.equals("library_import")&&key.equals("manifest"))return 32768;
+        if(name.equals("samples")&&key.equals("sample"))return 64;
+        if(name.equals("samples")&&key.equals("path"))return 256;
         if(key.equals("url"))return 2048;
         if(key.equals("deviceFrame"))return 8;
         if(key.equals("runId"))return 8;
@@ -308,6 +310,7 @@ final class StudioActionSchema {
     private static boolean nonempty(String name,String key){
         return name.startsWith("terminal_")&&Set.of("text","path","to").contains(key)||name.startsWith("git_")&&!key.equals("message")||key.equals("url")||key.equals("query")||key.equals("old")||key.equals("message")&&(name.equals("ask_user")||name.equals("done"))||
             key.equals("runId")||Set.of("sdk_read","image","output_image","output_stat").contains(name)&&key.equals("path")||
+            name.equals("samples")&&Set.of("sample","path").contains(key)||
             name.equals("tag")&&Set.of("text","to","sample","name").contains(key)||
             key.equals("text")&&(name.equals("sdk_search")||name.equals("find"));
     }
@@ -376,6 +379,8 @@ final class StudioActionSchema {
             }
             if(rules.length()>0)schema.put("allOf",rules);
         }
+        if(name.equals("samples"))schema.put("dependentRequired",obj("path",new JSONArray().put("sample"),
+            "offset",new JSONArray().put("path"),"limit",new JSONArray().put("path")));
         if(name.equals("tag"))schema.put("not",obj("required",new JSONArray(List.of("name","sample"))));
         if(properties.has("line")&&properties.has("offset"))
             schema.put("not",obj("required",new JSONArray(List.of("line","offset"))));
@@ -473,6 +478,10 @@ final class StudioActionSchema {
         return PAGE_ACTIONS.containsKey(name)||spec!=null&&spec.scope==Scope.BROWSER;
     }
     static String canonical(String name){return PAGE_ACTIONS.getOrDefault(name,name);}
+    static String pageLabel(String canonical){
+        for(var alias:PAGE_ACTIONS.entrySet())if(alias.getValue().equals(canonical))return label(alias.getKey());
+        return label(canonical);
+    }
     static List<AgentDriver.Definition> agentTools(boolean onlyPages,boolean pages,boolean adb,List<String> slots){
         var result=new ArrayList<AgentDriver.Definition>();
         if(!onlyPages)result.addAll(builtIn(adb,slots));
@@ -661,6 +670,13 @@ final class StudioActionSchema {
             throw new IOException("该操作不接受额外参数");
         if(name.equals("browser_open")&&c.has("target")&&(c.has("url")||c.has("layout")))
             throw new IOException("继续当前标签时保留原网址和显示模式");
+        if(name.equals("samples")){
+            if(c.has("sample")&&!c.getString("sample").matches("[a-zA-Z0-9_-]+"))throw new IOException("请使用示例 ID");
+            if(c.has("path")){
+                if(!c.has("sample")||Project.document(c.getString("path")))throw new IOException("请指定示例 ID 和源码路径");
+                Project.requireTextFile(c.getString("path"));
+            }else if(c.has("offset")||c.has("limit"))throw new IOException("分页读取需要提供 path");
+        }
         if(name.equals("tag")&&c.has("sample")&&c.has("name"))
             throw new IOException("请选择一个存档或示例");
         if(c.has("line")&&c.has("offset"))throw new IOException("line 和 offset 不能同时使用");

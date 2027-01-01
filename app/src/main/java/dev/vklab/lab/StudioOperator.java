@@ -21,6 +21,12 @@ final class StudioOperator {
     private final StudioUi ui;
     private final Assistant assistant;
     private final DeviceRunner runner;
+    // Separate from MCP. AppFunctions receipts live only for the current foreground grant.
+    final McpTraffic functionTraffic=new McpTraffic();
+    void functionReceipt(ToolSummary summary){
+        if(summary==null)functionTraffic.clear();else functionTraffic.record(summary);
+        assistant.codex.updateTraffic();
+    }
     private final OperatorPanel panel;
     private final Handler main=new Handler(Looper.getMainLooper());
     SdkReads.Reader sdkReader;
@@ -51,15 +57,23 @@ final class StudioOperator {
     private record Visit(ProjectVisit point,Snapshot before,TaskChanges changes,
                          boolean changed,boolean created,boolean incoming,List<SourceLibrary> sources){}
     String returnProject(){
-        return current==null||current.visit==null?null:current.visit.point().saved().name;
+        return current==null||current.visit==null?null:current.visit.point().name();
     }
     boolean keepTaskBackup(){return current!=null&&current.visit!=null;}
     boolean canVisit(String name){
         return active()&&!name.isBlank()&&!name.equals(a.projectName())&&
-            (keepTaskBackup()?!a.atRisk():a.getFileStreamPath(a.current().key()).isFile()&&a.savedSnapshot()!=null);
+            (keepTaskBackup()?!a.atRisk()||name.equals(returnProject())&&current.pristineSample():
+                a.getFileStreamPath(a.current().key()).isFile()&&a.savedSnapshot()!=null);
     }
-    Project taskDraft(Project saved)throws IOException{
+    Project taskDraft(String name)throws IOException{
         var task=current;
+        if(task!=null&&task.applying&&name.equals(returnProject())){
+            if(!task.pristineSample()&&(a.atRisk()||!a.standardInput().isEmpty()))
+                throw new IOException("请先保留参考工程的修改和标准输入，再返回暂存工程。");
+            return task.visit.point().resume(a);
+        }
+        Project saved=Project.load(a,Project.key(name));
+        if(saved==null||!saved.name.equals(name))throw new IOException("找不到存档");
         if(task==null||!task.applying)return saved;
         var next=ProjectVisit.prepare(a,saved,task.visit==null?null:task.visit.point(),task.actions.edits);
         // Only commit the return point once load() actually starts. The normal
@@ -67,13 +81,11 @@ final class StudioOperator {
         if(task.visit==null&&next.suspended()!=null)depart(task,next.suspended());
         return next.next();
     }
-    void preserveForNew()throws IOException{
+    void preserveForNew(boolean sample)throws IOException{
         var task=current;
-        if(task==null||task.host==null||!task.applying||task.visit!=null||
-            !a.atRisk()&&a.standardInput().isEmpty())return;
-        var baseline=a.savedSnapshot();
-        if(baseline!=null&&a.getFileStreamPath(baseline.key()).isFile())
-            depart(task,ProjectVisit.suspend(a,baseline,task.actions.edits));
+        if(task==null||!task.applying||task.visit!=null||!sample&&!a.atRisk()&&a.standardInput().isEmpty())return;
+        var baseline=a.getFileStreamPath(a.current().key()).isFile()?a.savedSnapshot():null;
+        depart(task,ProjectVisit.suspend(a,baseline,task.actions.edits));
     }
     private void depart(Session task,ProjectVisit point){
         task.departure=new Visit(point,task.before,task.changes,task.actions.changed,
@@ -707,11 +719,15 @@ final class StudioOperator {
         String initialFrameId="";
         TaskChanges changes=new TaskChanges();
         Visit visit,departure;
+        private Snapshot sampleCopy;
+        private boolean pristineSample(){
+            return sampleCopy!=null&&a.unchanged(sampleCopy.project())&&a.standardInput().equals(sampleCopy.input());
+        }
         private String leaveVisit(){
             var old=visit==null?null:visit.point();
             visit=departure=null;
             if(old==null||!old.dirty()&&old.draft().input().isEmpty())return "";
-            String note="「"+old.saved().name+"」的工程内容保留在「工程 → 恢复上一个工程」。"+
+            String note="「"+old.name()+"」的工程内容保留在「工程 → 恢复上一个工程」。"+
                 (old.draft().input().isEmpty()?"":"标准输入仅在本次任务内保留。");
             if(a.foreground())a.hint(note);
             return note;
@@ -795,7 +811,7 @@ final class StudioOperator {
             initialFrame=null;
             before=capture(latest);
             actions.backed=actions.changed=false;
-            if(modelTask!=null)assistant.codex.step("已同步手动修改  "+clip(String.join("、",paths),90));
+            if(modelTask!=null)assistant.codex.step("已同步手动修改  "+clip(paths.stream().map(ToolSummary::object).collect(java.util.stream.Collectors.joining("、")),90));
         }
         void later(Runnable action,long delay){
             main.postDelayed(()->advance(action),this,delay);
@@ -929,7 +945,9 @@ final class StudioOperator {
                 taskActions=new TaskActions(main,(command,pending)->
                     advance(()->dispatch(command,pending,null),localAction(command)),this::preview,
                     ()->vision&&agent.hasSurface(),
-                    agent.device!=null?agent.device.slots():null,agent.budget);
+                    agent.device!=null?agent.device.slots():null,agent.budget,(id,summary)->{
+                        if(current==Session.this)assistant.codex.describe(id,summary);
+                    });
             }
             void start(List<AiImage> images){
                 selectedImagesAllowed=!images.isEmpty();
@@ -1439,9 +1457,9 @@ final class StudioOperator {
             // Only calls whose callbacks check the exact reply identity are detachable.
             // Finish the abandoned tool with an error. Never submit a question or accept a dialog.
             if(reply==null)return;
-            String op=lastCommand==null?"":lastCommand.optString("action");
+            String op=lastCommand==null?"":lastCommand.has("then")?"run":lastCommand.optString("action");
             if(confirmation()==null&&question==null&&!op.startsWith("git_")&&
-                !Set.of("library_import","web_search","web_fetch","projects","capabilities","sdk_list","export_check","run","build","play").contains(op))return;
+                !Set.of("library_import","web_search","web_fetch","projects","samples","capabilities","sdk_list","export_check","run","build","play").contains(op))return;
             var stale=reply;
             reply=null;
             a.approvals.dismiss(this);freshReview=null;
@@ -1450,6 +1468,7 @@ final class StudioOperator {
             stale.error("工程已手动切换，旧请求作废。请重新核对当前工程。");
         }
         private void resetProjectState(){
+            sampleCopy=null;
             actions.edits.clear();actions.git.clear();
             changes.clear();initialFrame=null;initialFrameId="";
             ownRun=null;approvedOutputs=null;outputEpoch=0;
@@ -1554,11 +1573,16 @@ final class StudioOperator {
             String op=c.optString("action");
             pagePlan=null;viewOnly=false;
             if(visit!=null){
-                String name=visit.point().saved().name;
-                if(op.equals("restore")||Set.of("rename_project","delete_saved").contains(op)&&name.equals(c.optString("name")))
+                String name=visit.point().name();
+                if(Set.of("restore","discard").contains(op)||Set.of("rename_project","delete_saved").contains(op)&&name.equals(c.optString("name")))
                     throw new IOException("请先用 open 返回暂存工程，核对草稿后再操作。");
-                if(a.atRisk()&&Set.of("open","new","sample").contains(op))
-                    throw new IOException("已有暂存工程，请先保存当前草稿再切换。");
+                boolean returning=op.equals("open")&&name.equals(c.optString("name"));
+                if((a.atRisk()||!a.standardInput().isEmpty())&&Set.of("open","new","sample").contains(op)&&
+                    !(returning&&pristineSample()))
+                    throw new IOException("已有暂存工程，请先保留当前修改和标准输入再切换。");
+                if(Set.of("save","sample","new").contains(op)&&name.equals(c.optString("name",a.projectName()))||
+                    op.equals("rename_project")&&name.equals(c.optString("to")))
+                    throw new IOException("此名称已由暂存工程使用。");
             }
             if(modelTask==null&&StudioActions.internalOnly(c))
                 throw new IOException(op.equals("run")?"外部 run 仅支持 rebuild，在 status 确认视口可见后用 tap 试玩":"该操作或参数仅限内置 Agent");
@@ -1759,6 +1783,12 @@ final class StudioOperator {
                 },this::decline);
         }
         void decline(){if(current==this)finish("你取消了操作，保留此前的进度",false);}
+        private String toolLabel(JSONObject c){
+            String op=c.optString("action");
+            if(modelTask!=null&&modelTask.device==null&&StudioActionSchema.device(op))
+                return StudioActionSchema.pageLabel(op);
+            return ToolSummary.label(c);
+        }
         void execute(JSONObject c){
             // The user can also open Git from the overflow menu while a command is pending.
             if(a.gitVisible()){finish("已交还 Git 面板，未执行后续操作。",false,false);return;}
@@ -1771,6 +1801,7 @@ final class StudioOperator {
             }
             if(sent!=revision&&host!=null){failed(op,"指令已过时，请按用户补充重新核对");return;}
             if(host!=null&&!host.draftCurrent()){failed(op,"工程已变化，请核对后重新发送");return;}
+            if(reply!=null)reply.summary(new ToolSummary(toolLabel(c),""));
             if(ui.taskTerminal()&&(op.equals("library_import")||op.startsWith("git_")||op.equals("terminal_save")||
                     java.util.Set.of("build","run","play","open","save","new","sample").contains(op)))ui.setConsolePage(false);
             try{
@@ -1931,6 +1962,10 @@ final class StudioOperator {
                     }
                     case "library_import" -> importLibrary(c);
                     case "web_search","web_fetch" -> research(c);
+                    case "samples" -> {
+                        if(c.has("sample"))lookup(c);
+                        else deliver(op,actions.execute(c),null);
+                    }
                     case "export_check","projects","capabilities","sdk_list","sdk_search","sdk_read" -> lookup(c);
                     default -> {
                         JSONObject result;
@@ -1983,7 +2018,7 @@ final class StudioOperator {
                     var files=new JSONArray();
                     for(var item:spec.files())files.put(item.path(spec.name()));
                     files.put(spec.receipt());
-                    assistant.codex.step(a.getString(R.string.lib_added,spec.name()));
+                    assistant.codex.step(a.getString(R.string.lib_added,ToolSummary.object(spec.name())));
                     recordResult(command,"",op,obj("status","ok","name",spec.name(),"version",spec.version(),
                         "license",spec.license(),"sharedLibraryAbis",new JSONArray(spec.abis()),"files",files,"sha256Verified",true,"executed",false));
                 }catch(Exception e){failed(op,"import_failed");}
@@ -2004,7 +2039,6 @@ final class StudioOperator {
                     assistant.codex.step(a.getString(R.string.web_unavailable,reason));
                 }
                 else if("empty".equals(result.optString("status")))assistant.codex.step(a.getString(R.string.web_empty));
-                else assistant.codex.step(label(op)+" · "+clip(result.optString("title",result.optString("query")),100));
                 if(media==null){deliver(op,result,null);return;}
                 var file=media.file();
                 if(!media.sendImage())assistant.codex.image(host.imageCall,media.preview(),false);
@@ -2150,7 +2184,7 @@ final class StudioOperator {
                 resetProjectState();
                 createdProject=op.equals("new")||op.equals("sample");
                 actions.changed=false;
-                if(visit!=null&&op.equals("open")&&next.name.equals(visit.point().saved().name)){
+                if(visit!=null&&op.equals("open")&&next.name.equals(visit.point().name())){
                     var returning=visit;
                     var point=returning.point();
                     visit=null;
@@ -2174,7 +2208,7 @@ final class StudioOperator {
                 if(web!=null)web.localProject(next.name);
                 if(modelTask!=null){
                     result.put("state",actions.state(false));
-                    assistant.codex.step("当前工程 · "+next.name);
+                    assistant.codex.step("当前工程 · "+ToolSummary.object(next.name));
                 }
             }else{
                 boolean edited=!a.unchanged(expected);
@@ -2186,6 +2220,7 @@ final class StudioOperator {
                 }
             }
             if(switched&&!result.optBoolean("draftRestored"))before=capture(next);else capture(next);
+            if(op.equals("sample")&&visit!=null)sampleCopy=before;
             if(switched||!changes.empty()||changes==preview){
                 previewProject=next.name;preview=changes;
             }
@@ -2197,7 +2232,7 @@ final class StudioOperator {
             }
             if(c.has("then")){
                 progressed=true;
-                lastCommand=obj("action","run");
+                // Keep the edit as the original call label while reporting the run outcome.
                 // The compound operation was reviewed as a whole, including capture.
                 startRun(obj("action","run","capture",c.optInt("capture",0)));
                 return;
@@ -2240,6 +2275,8 @@ final class StudioOperator {
                     JSONObject result;
                     if(snapshot!=null){
                         result=ExportCheck.verify(a,snapshot,c.optString("format"));
+                    }else if(op.equals("samples")){
+                        result=actions.sampleSources(c);
                     }else if(op.startsWith("sdk_")){
                         result=sdkReader.query(c);
                     }else if(op.equals("capabilities")){
@@ -2260,7 +2297,7 @@ final class StudioOperator {
                         deliver(op,result,null);
                     }));
                 }catch(Exception e){
-                    String why=snapshot!=null?"导出读回失败，请检查剩余空间和工程格式，大文件请使用 ZIP":op.startsWith("sdk_")&&e instanceof IOException?Objects.toString(e.getMessage(),"读取失败"):"读取失败";
+                    String why=snapshot!=null?"导出读回失败，请检查剩余空间和工程格式，大文件请使用 ZIP":(op.startsWith("sdk_")||op.equals("samples"))&&e instanceof IOException?Objects.toString(e.getMessage(),"读取失败"):"读取失败";
                     main.post(()->advance(()->{if(reply==ticket){worker=null;failed(op,why);}}));
                 }
             },"Studio-Lookup");
@@ -2320,7 +2357,6 @@ final class StudioOperator {
                 if(!expected.files.containsKey(path)||Project.document(path)||Project.binaryFile(path))
                     why=LocalContext.READ_HINT;
             }
-            if(modelTask!=null)assistant.codex.step(clip(why,160));
             deliver(op,obj("status","error","error",clip(why,300)),null);
         }
         void toolResult(LocalBridge.Reply pending,String op,JSONObject command,JSONObject result,Bitmap image){
@@ -2348,6 +2384,10 @@ final class StudioOperator {
                 progressed=true;
             }
             if(web!=null)web.observed(op,result);
+            // A failed review must never disclose the requested object. Dispatched
+            // calls already have their local label and receive a failure phase.
+            if(command!=null&&!result.has("error"))
+                pending.summary(new ToolSummary(toolLabel(command),ToolSummary.outcome(op,result)));
             if(file!=null&&host!=null)host.taskActions.reviewed(pending,result,file);
             else if(png!=null)pending.previewPng(result,png);
             else if(image!=null&&host!=null)pending.preview(result,image);
@@ -2357,30 +2397,6 @@ final class StudioOperator {
         void deliver(String op,JSONObject result,Bitmap image){
             if(!valid())return;
             if(ui.taskTerminal()&&op.startsWith("terminal_"))ui.commands.write("AI · "+op+"\n"+result);
-            if(modelTask==null){
-                var pending=reply;reply=null;
-                toolResult(pending,op,lastCommand,result,null);return;
-            }
-            if(op.equals("run")||op.equals("play")||op.equals("build")){
-                JSONObject out=result.optJSONObject("result");
-                if(out==null)out=result;
-                JSONObject report=out.optJSONObject("report");
-                String summary=result.optBoolean("started")?"已启动，等待核对运行状态":result.optBoolean("stoppedAfterSample")?
-                    (result.optBoolean("imageAttached")?"已取得运行画面":"运行结束，未取得画面"):"试跑结束";
-                if(report!=null){
-                    JSONArray diagnostics=report.optJSONArray("diagnostics");
-                    if(diagnostics!=null&&diagnostics.length()>0){
-                        var item=diagnostics.optJSONObject(0);
-                        if(item!=null)summary=item.optString("file")+" 第 "+item.optInt("line")+" 行  "+clip(item.optString("message"),140);
-                    }else if(op.equals("build")){
-                        summary="ok".equals(report.optString("status"))?a.getString(R.string.ai_compiled_only)+
-                            " · "+report.optLong("compileMs")+" ms":a.getString(R.string.ui_build_failed);
-                    }else if(report.has("exitCode")){
-                        summary="编译 "+report.optLong("compileMs")+" ms   ·   退出码 "+report.optInt("exitCode");
-                    }
-                }
-                assistant.codex.step(summary);
-            }
             var pending=reply;reply=null;
             toolResult(pending,op,lastCommand,result,image);
         }

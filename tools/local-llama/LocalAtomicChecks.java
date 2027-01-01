@@ -89,11 +89,14 @@ public final class LocalAtomicChecks {
         try(var task=new TaskActions(new Handler(),(command,pending)->pending.json(obj("accepted",true)),
             (details,png)->true,()->false,null,LocalContext.Budget.coding(8192))){
             require(task.definitions().stream().map(AgentDriver.Definition::name).collect(
-                java.util.stream.Collectors.toSet()).equals(Set.of("state","list","read","find","edit","write","build","log","run","execution_status")));
+                java.util.stream.Collectors.toSet()).equals(Set.of("state","list","samples","read","find","edit","write","build","log","run","execution_status")));
             require(!task.call("run",obj("capture",0).toString()).error());
             require(task.call("workspace",obj("op","new","name","Example").toString()).error());
             require(!task.call("list",obj("offset",1).toString()).error());
             require(!task.call("state","{}").error());
+            require(!task.call("samples",obj("sample","openxr","path","main.cpp","offset",0).toString()).error());
+            require(task.call("samples",obj("path","main.cpp").toString()).error());
+            require(task.call("sample",obj("sample","openxr").toString()).error());
             require(!task.call("read",obj("path","main.cpp","offset",1800,"limit",512).toString()).error());
             require(!task.call("read",obj("path","main.cpp","line",2,"limit",512).toString()).error());
             require(task.call("read",obj("path","main.cpp","line",2,"offset",1).toString()).error());

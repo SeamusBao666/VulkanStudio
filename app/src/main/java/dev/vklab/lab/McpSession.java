@@ -61,7 +61,7 @@ final class McpSession {
     }
     private void handle(String op,JSONObject body,LocalBridge.Reply reply){
         if(active!=this||!reply.active()){reply.error("会话已撤销");return;}
-        traffic.track(op,body,reply,()->{if(owner!=null)owner.trafficChanged();});
+        traffic.track(op,reply,()->{if(owner!=null)owner.trafficChanged();});
         boolean front=owner!=null&&owner.inForeground()&&!restoring;
         // Only the transport can bind a peer. A first request may reach the UI
         // queue before the connection indicator has processed the handshake.

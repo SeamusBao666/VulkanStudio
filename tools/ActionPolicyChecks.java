@@ -278,6 +278,11 @@ public final class ActionPolicyChecks {
                 var original=new JSONObject(args.toString());original.remove("op");
                 if(!name.equals(atom))accept(atom.equals("stop")?"stop_run":atom,original,wanted);
             }
+            if(atom.equals("samples")){
+                reject(name,new JSONObject(args.toString()).put("path","main.cpp"));
+                reject(name,new JSONObject(args.toString()).put("sample","openxr").put("path","../main.cpp"));
+                reject(name,new JSONObject(args.toString()).put("sample","hello").put("offset",3));
+            }
             reject(name,new JSONObject(args.toString()).put("approval","auto"));
             reject(name,new JSONObject(args.toString()).put("action","state"));
             if(menu.group(name))reject(name,new JSONObject(args.toString()).put("op","state"));
@@ -306,6 +311,10 @@ public final class ActionPolicyChecks {
                 if(minimal.has(key)||key.equals("target")&&field.has("enum"))continue;
                 var args=new JSONObject(minimal.toString());
                 Object item=value(atom,key,field);
+                if(atom.equals("samples")&&Set.of("path","limit","offset").contains(key)){
+                    args.put("sample","openxr");
+                    if(!key.equals("path"))args.put("path","main.cpp");
+                }
                 switch(key){
                     case "bookmark" -> args.put("target","open");
                     case "tab" -> args.put("target","switch");
@@ -527,7 +536,7 @@ public final class ActionPolicyChecks {
         try(var port=new Port(true,true,false,null,false)){port.exercise("browser-only",12,12);}
         try(var port=new Port(false,false,true,null,false)){port.exercise("device fixture",20,110);}
         try(var port=new Port(false,false,false,LocalContext.Budget.coding(4096),false)){port.exercise("local short",6,6);}
-        try(var port=new Port(false,false,false,LocalContext.Budget.coding(8192),false)){port.exercise("local",10,10);}
+        try(var port=new Port(false,false,false,LocalContext.Budget.coding(8192),false)){port.exercise("local",11,11);}
         try(var port=new Port(false,false,false,null,true)){port.exercise("external MCP",15,88);}
         check(visited.equals(EXPECTED.keySet()),"catalog changed without acceptance rules");
         boundaries();

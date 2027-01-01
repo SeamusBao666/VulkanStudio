@@ -184,24 +184,40 @@ final class CliDeviceChecks {
                 case 4 -> {
                     check(last.contains("cube"),"sample discovery");
                     status.putBoolean("catalogCube",true);
-                    yield requestTool(n,"workspace",obj("op","sample","sample","cube","name",other.name));
+                    yield requestTool(n,"workspace",obj("op","samples","sample","spatial_xr"));
                 }
                 case 5 -> {
+                    check(last.contains("main.cpp")&&last.contains("gallery.hpp")&&!last.contains("dawn.glb"),"packaged paths");
+                    yield requestTool(n,"workspace",obj("op","samples","sample","spatial_xr","path","gallery.hpp","offset",0,"limit",96));
+                }
+                case 6 -> {
+                    check(last.contains("gallery.hpp")&&!last.contains("VF-A-78"),"reference receipt");
+                    check(ui(()->a.current().name.equals(startProject.name)&&a.current().source().equals(program("VF-A-78"))),
+                        "reference switched or changed A");
+                    check(Project.load(a,startProject.key()).sameContents(startProject),"reference wrote A");
+                    status.putBoolean("readOnlyReference",true);
+                    yield requestTool(n,"workspace",obj("op","samples","sample","openxr","path","main.cpp"));
+                }
+                case 7 -> {
+                    check(last.contains("main.cpp")&&!last.contains("VF-A-78"),"OpenXR read");
+                    yield requestTool(n,"workspace",obj("op","sample","sample","cube","name",other.name));
+                }
+                case 8 -> {
                     check(last.contains(other.name)&&ui(()->a.current().name.equals(other.name)&&
                         a.current().source().equals(Project.sample(a,"ondevice/cube",other.name).source())),"cube source");
                     status.putBoolean("openedCube",true);
                     yield requestTool(n,"read",obj("path","main.cpp"));
                 }
-                case 6 -> {
+                case 9 -> {
                     check(!last.contains("VF-A-78")&&last.length()>200,"sample read");
                     yield requestTool(n,"workspace",obj("op","save"));
                 }
-                case 7 -> {
+                case 10 -> {
                     check(Project.load(a,other.key())!=null,"sample saved");
                     status.putBoolean("verifiedB",true);
                     yield requestTool(n,"workspace",obj("op","open","name",startProject.name));
                 }
-                case 8 -> {
+                case 11 -> {
                     check(last.contains("draftRestored")&&ui(()->a.current().name.equals(startProject.name)&&
                         a.current().source().equals(program("VF-A-78"))),"sample return");
                     check(Project.load(a,startProject.key()).sameContents(startProject),"A disk");

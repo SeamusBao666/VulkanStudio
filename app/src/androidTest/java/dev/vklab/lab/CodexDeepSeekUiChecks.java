@@ -93,7 +93,22 @@ final class CodexDeepSeekUiChecks {
             check(PRO.equals(panel.choices().model().slug())&&FLASH.equals(VENDOR.initial(false)),
                 "same-account re-login changed a frozen choice");
             check(fixture.gets.get()==3,"re-login catalog count");
-            test.checkpoint("Authenticated catalog, fixed default, explicit refresh and one GET per login, no model POST");
+            // A transient refresh failure must not reset metadata for a remembered custom ID.
+            var snapshot=VENDOR.directorySnapshot();
+            fixture.fail=true;
+            ui.ui.click("modelPicker");
+            var beforeFailure=(AlertDialog)field(panel,"popup");
+            test.runOnMainSync(()->beforeFailure.getButton(AlertDialog.BUTTON_NEUTRAL).performClick());
+            test.awaitUi(()->{
+                try{return fixture.gets.get()==4&&field(panel,"popup") instanceof AlertDialog d&&d!=beforeFailure&&d.isShowing();}
+                catch(Exception e){throw new AssertionError(e);}
+            },"failed refresh menu");
+            var failed=(AlertDialog)field(panel,"popup");
+            check((boolean)field(panel,"directoryFailed")&&VENDOR.directorySnapshot()==snapshot&&
+                PRO.equals(panel.choices().model().slug()),"failed refresh discarded restrictions or changed model");
+            test.runOnMainSync(failed::dismiss);
+            test.waitForIdleSync();
+            test.checkpoint("Authenticated catalog, fixed default, explicit refresh success/failure and one GET per login, no model POST");
         }
         check(!picker.isEnabled()&&!picker.getText().toString().contains(PRO)&&!VENDOR.cached(),"signed-out residue");
         ui.ui.click("builtinTab");ui.option("OpenAI");ui.option("API Key");

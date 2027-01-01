@@ -82,6 +82,13 @@ public final class StudioContractChecks {
             var annotations=StudioActionSchema.tool(name,false).getJSONObject("annotations");
             check(annotations.getBoolean("readOnlyHint")&&annotations.getBoolean("openWorldHint"),name);
         }
+        for(boolean outside:List.of(false,true)){
+            var tool=StudioActionSchema.tool("samples",outside);
+            check(tool.getJSONObject("annotations").getBoolean("readOnlyHint"),"read-only example reference");
+            check(tool.getJSONObject("inputSchema").getJSONObject("dependentRequired").has("path"),"sample path scope");
+        }
+        var reference=obj("action","samples","sample","spatial_xr","path","main.cpp","offset",0,"limit",1);
+        check(!StudioActionSchema.internalOnly(StudioActionSchema.parse(reference.toString())),"reference scope");
         check(external.has("tag")&&!external.getJSONObject("tag").getJSONObject("properties").has("to"),"tag scope");
         for(String target:List.of("list","add","remove")){
             var tag=obj("action","tag","target",target,"sample","triangle");
@@ -111,6 +118,14 @@ public final class StudioContractChecks {
                 obj("action","ui_scroll","value",0,"target","t"),obj("action","fps","value",999),
                 obj("action","done","message",""),obj("action","ask_user","message",""),
                 obj("action","sdk_search","text","🚀".repeat(161)),obj("action","find","text","🚀".repeat(513)),
+                obj("action","samples","path","main.cpp"),obj("action","samples","sample","../openxr"),
+                obj("action","samples","sample","openxr","path","../main.cpp"),
+                obj("action","samples","sample","openxr","path","/main.cpp"),
+                obj("action","samples","sample","openxr","path","README.md"),
+                obj("action","samples","sample","openxr","path",".agents/skills/test/creds.txt"),
+                obj("action","samples","sample","glb","path","assets/dawn.glb"),
+                obj("action","samples","sample","openxr","path","main.cpp","limit",8001),
+                obj("action","samples","sample","hello","offset",0),obj("action","samples","sample",""),
                 obj("action","tag","target","list","name","X","sample","triangle"),
                 obj("action","tag","target","add"),obj("action","tag","target","remove","text",""),
                 obj("action","tag","target","rename","text","Test"),

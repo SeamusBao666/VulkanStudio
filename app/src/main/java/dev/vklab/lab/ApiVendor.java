@@ -119,9 +119,6 @@ enum ApiVendor {
     synchronized boolean manualOnly(String id){
         return ready()&&!listed(id)&&manual.getOrDefault(profile,Set.of()).contains(id);
     }
-    synchronized void directoryFailed(long token){
-        if(generation==token)catalog=null;
-    }
     synchronized String codexEffort(String id,String effort){
         if(!effort.isEmpty())return effort;
         var descriptor=entry(id);
