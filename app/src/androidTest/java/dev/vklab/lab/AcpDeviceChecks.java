@@ -154,8 +154,8 @@ final class AcpDeviceChecks {
         ui(()->{a.loadDraft(first);a.ai();return null;});test.waitForIdleSync();
         var panel=menus.panel;
         Approval previous=a.approvalMode();
-        link=ui(AcpLink::new);
-        String command=link.command(a);
+        link=new AcpWizardChecks(test,a,report,menus).run();
+        String command=link.command(a,false);
         check(!command.contains(link.pin)&&command.contains(AcpLink.SHA)&&command.contains("--sandbox"),"pairing command");
         var lib=NativeTools.installed(a,a.getPackageName());
         report.putBoolean("sharedTools",lib!=null);
@@ -171,21 +171,22 @@ final class AcpDeviceChecks {
             socket.setSoTimeout(14000);
             in=new BufferedReader(new InputStreamReader(socket.getInputStream(),UTF_8));
             out=new PrintWriter(new OutputStreamWriter(socket.getOutputStream(),UTF_8),true);
-            var open=new FutureTask<Void>(()->{link.connect();return null;});
-            new Thread(open,"QA ACP").start();
-            out.println(link.pin);
+            out.println("VF82 "+link.pin);
+            var challenge=in.readLine();
+            check(challenge!=null&&command.contains(TermuxPackage.digest(challenge.getBytes(UTF_8))),
+                "local port proof");
+            for(String step:List.of("FOUND","VERIFIED","START")){
+                out.println(step);check("OK".equals(in.readLine()),"setup phase");
+            }
             answer(request("initialize"),obj("protocolVersion",1,"agentInfo",obj("name","Antigravity ACP Server","version","1.6.7"),
                 "agentCapabilities",obj("mcpCapabilities",obj("http",true),"sessionCapabilities",obj("resume",obj(),"additionalDirectories",obj()))));
             var discovery=request("session/new");
             check(discovery.getJSONObject("params").getJSONArray("mcpServers").length()==0,"discovery has no grant");
             answer(discovery,config("default-qa"));
-            open.get(3,TimeUnit.SECONDS);
             var acp=(AcpPanel)field(panel,"acp");
-            for(String name:List.of("link","initial")){
-                var f=AcpPanel.class.getDeclaredField(name);f.setAccessible(true);
-                f.set(acp,name.equals("link")?link:"default-qa");
-            }
-            menus.ui.click("modePicker");menus.option("Agent · Antigravity");
+            test.awaitUi(()->acp.ready()&&"default-qa".equals(acp.label())&&a.hasWindowFocus(),"wizard to model");
+            test.waitForIdleSync();
+            menus.ui.click("modelPicker");
             var picker=(AlertDialog)field(acp,"dialog");
             ui(()->{var list=picker.getListView();check(list.getCount()==2&&list.performItemClick(list.getChildAt(1),1,1),"select");return null;});
             test.waitForIdleSync();
@@ -200,6 +201,12 @@ final class AcpDeviceChecks {
             test.awaitUi(()->!link.ready(),"unsolicited model change");
             check(link.client.failure() instanceof AcpClient.ModelChanged&&!a.operator.active(),"fail closed");
             report.putBoolean("downgradeStopped",true);
+            test.waitForIdleSync();
+            menus.ui.click("modePicker");menus.option("Agent · ADK");
+            test.waitForIdleSync();
+            check(!acp.selected&&!a.getSharedPreferences("agent_driver",0).getBoolean("agy_selected",false),
+                "driver preference survived explicit switch");
+            report.putBoolean("wizardExit",true);
         }finally{
             if(!a.operator.active()&&a.approvalMode()!=previous)menus.ui.chooseApproval(previous);
         }

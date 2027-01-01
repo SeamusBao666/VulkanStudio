@@ -695,7 +695,7 @@ final class CodexPanel {
             if(!current.getAsBoolean())return;
             if(next==AgentDriver.Engine.ANTIGRAVITY){
                 if(a.controls.clicking()||send==null||draft!=null)return;
-                acp.selected=true;
+                acp.select();
                 automaticScope=null;
                 mode(false,false);
                 controls();
@@ -712,7 +712,7 @@ final class CodexPanel {
             if(why!=0){a.hint(a.getString(why));return;}
             if(acp.selected){
                 if(a.controls.clicking())return;
-                acp.close();
+                acp.deselect();
             }
             var choice=a.getSharedPreferences("agent_driver",0).edit().putBoolean("chat",toChat);
             if(!toChat)choice.putString("engine",next.name());
@@ -743,7 +743,7 @@ final class CodexPanel {
         this.ui=ui;
         speech=new ReplySpeech(a,ui);
         auth=new ChatGptAuth(a);
-        acp=new AcpPanel(a,this::controls);
+        acp=new AcpPanel(a,ui,this::controls);
         menus=new AiMenus(a,ui);
         // Only a missing selection takes the default. A saved unavailable or
         // newer driver must never silently start a different upstream loop.
@@ -935,6 +935,7 @@ final class CodexPanel {
     void cameraPermission(boolean granted){if(screenshot!=null)screenshot.cameraPermission(granted);}
     void onResume(){
         AiRequestService.backgroundChanged(a);
+        acp.onResume();
         if(panel!=null){controls();loginStatus();refreshRequest();panel.post(this::welcome);initialDirectory();}
     }
     void showAccess(boolean mcp){
@@ -996,7 +997,7 @@ final class CodexPanel {
         if(busy()||assistant.preparing()||a.operator.chatting())return;
         leaveAccess();
         if(external==useExternal&&previewOnly==preview)return;
-        if(acp.selected&&(useExternal||preview))acp.close();
+        if(acp.selected&&(useExternal||preview))acp.deselect();
         speech.stop();
         previewOnly=preview;
         a.hideKeyboard();
@@ -2266,7 +2267,7 @@ final class CodexPanel {
             return;
         }
         if(acp.selected){
-            if(!acp.ready()){acp.show();return;}
+            if(!acp.current()){acp.show();return;}
             if(!screenshot.selected().isEmpty()&&!acp.acceptsImages()){a.hint(a.getString(R.string.ai_images_no_vision));return;}
             if(a.operator.requestAcp(acp.task(),prompt,screenshot.selected(),code.isChecked(),log.isChecked())){
                 input.setText("");code.setChecked(false);log.setChecked(false);screenshot.clear();
@@ -2699,7 +2700,7 @@ final class CodexPanel {
     void disconnectAcp(){acp.close();}
     void close(){
         // A project reload rebuilds the page, but keeps the editor-owned connection.
-        if(!acp.ready())acp.close();
+        acp.resetPage();
         maskApiKey();
         speech.stop();awaitingReply=false;
         menus.dismiss();

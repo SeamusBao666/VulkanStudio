@@ -184,7 +184,7 @@ android {
             versionCode 73
             versionName previewPlay ? '0.19.1-play-preview' : '0.19.1'
         }
-        if (cliProduct) versionCode 81
+        if (cliProduct) versionCode 82
         if (cliProof) {
             applicationIdSuffix '.cliproof'
             manifestPlaceholders.studioLabel = 'VicoFun CLI QA'
@@ -212,6 +212,8 @@ android {
     externalNativeBuild {
         cmake { path file('src/main/cpp/CMakeLists.txt'); version '3.22.1' }
     }
+    // Installer text and official binary URL must never ship in other channels.
+    sourceSets.main.java.srcDir(cliProduct ? 'src/cliProduct/java' : 'src/noCliProduct/java')
     if (cliProduct) {
         if (cliProof) {
             sourceSets.main.java.srcDir("src/cliProof/java")
@@ -231,6 +233,11 @@ android {
                 def full = base.replaceFirst(/(?s)<service android:name="\.CodexIsolation".*?\/>/,
                     '<activity android:name=".RuntimeGate" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>')
                     .replace('<queries>', '<uses-permission android:name="' + '$' + '{applicationId}.runtime.BIND"/><queries><package android:name="' + '$' + '{applicationId}.runtime"/><package android:name="' + '$' + '{applicationId}.tools"/>')
+                // Only the independent CLI profile can offer the Termux wizard.
+                def termuxNames = ['', '.api', '.boot', '.float', '.styling', '.tasker', '.widget']
+                full = full.replace('<queries>', '<queries>' + termuxNames.collect { suffix ->
+                    '<package android:name="com.termux' + suffix + '"/>'
+                }.join(''))
                 if (cliProof) full = full.replace('</application>', '<activity android:name=".CliCurtain" android:exported="false"/></application>')
                 if (!full.contains('.RuntimeGate') || full.contains('.CodexIsolation')) throw new GradleException('Runtime entry mismatch')
                 outputXml.parentFile.mkdirs()

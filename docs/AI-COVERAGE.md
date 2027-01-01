@@ -142,3 +142,9 @@
 每个活动由一个 AiApprovals 管理请求号、所有者、显示、应答、取消和关闭。ALLOW 不创建窗口。Session 仍负责页面、来源、附件、输出及工程版本检查。重复点击、切换工程或离开前台均不能续用旧确认。可恢复的本地请求回到前台后重新核对相同工程、版本、输入、标签页、帧率和风险说明，产生新请求，仍须用户再次确认。普通编辑器对话框、连接配对、账户登录及 Android 权限不走此操作审批窗口。
 
 运行 python -B tools/cli_runtime/check_approvals.py 核对上述代码路径，再运行 tools/test_agent.py 的 JVMTests.test_action_policy 检查映射、独立断言、同一组合指令的两个操作和越界反例。静态检查只覆盖已知结构。真机的 adk-gemini 用合成 FunctionCall 驱动实际输入框、工程、浏览器和暂停恢复，dispatch-browser 与 dispatch-browser-boundary-openai 核对授权和否定输入。acp 使用合成协议端和实际工程。空白 Android 16 模拟器另验 mcp、mcp-scope、adk-mcp 和 functions。
+
+## Antigravity 安装和配对
+
+仅独立 ARM64 CLI 渠道提供[安装和连接向导](ANTIGRAVITY.md)。安装 Termux、核验来源、在终端确认下载、配对、原厂账号和工作区授权由本人操作。内置 Agent、MCP、App Functions 和分享导入均没有代办入口。编辑器向导由 StudioControls 保护，配对码不写入命令或用户偏好。终端私有文件需要本人粘贴命令后才能核验。VicoFun 工程动作继续经 vf 和同一审批决策，未增加原子工具。
+
+设备测试 acp 从模式菜单进入向导。AcpWizardChecks 与 TermuxPackageChecks 覆盖缺包、签名与插件冲突、停用、错误配对码、拒绝下载、版本不符、取消、安装变化、断线和恢复。状态变化使用替身包信息和本机协议对端。AcpDeviceChecks 仅以合成 ACP 会话验证真实工程操作，原厂账号登录和授权后推理须另行核对。
