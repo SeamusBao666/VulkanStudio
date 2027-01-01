@@ -49,6 +49,9 @@ final class CliDraft {
     private boolean current(Project live,int turn){
         return source!=null&&version==turn&&source.name.equals(live.name)&&source.sameContents(live);
     }
+    boolean matches(AgentDriver.Draft target,Project live,int turn){
+        return issued==target&&current(live,turn);
+    }
     AgentDriver.Draft snapshot(Project live,int turn)throws IOException{
         if(!live.onDevice())throw new IOException("需要可编辑的 C++ 工程");
         if(!current(live,turn)){

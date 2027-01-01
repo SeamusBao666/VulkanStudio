@@ -10,14 +10,10 @@
     <string name="plan_remove_failed">Local sign-out could not finish. Retry clearing this login before signing in.</string>
     <string name="plan_no_change">Could not remove this registration.</string>
     <string name="plan_forgot">Registration removed from this device.</string>
-    <string name="plan_background">Foreground only · Allow background requests for this ChatGPT account</string>
-    <string name="plan_background_revoke">ChatGPT authorized · Revoke background access</string>
     <string name="plan_background_save_failed">Could not save this choice. Try again in General.</string>
-    <string name="plan_background_notice">With background tasks on and your permission, this ChatGPT account can keep sending messages, selected content and tool results to OpenAI while away or locked, using your plan. Revoking access stops the task.</string>
+    <string name="plan_background_notice">Allow active tasks to keep sending messages, selected content and tool results to OpenAI while you switch apps or lock the screen. This uses your current ChatGPT plan and is subject to system limits. Interactions and approvals wait for your return.</string>
     <string name="ai_foreground_only">\nForeground only. Keep VicoFun visible.</string>
-    <string name="plan_background_revoked">Background access turned off. Task stopped without retrying.</string>
     <string name="plan_background_unavailable">Android did not allow background transfer. Task stopped without retrying.</string>
     <string name="plan_paused">ChatGPT plan request stopped because VicoFun left the foreground.</string>
-    <string name="plan_foreground">\nKeep VicoFun in the foreground while using your ChatGPT plan.</string>
-    <string name="plan_disclosure">VicoFun is free. Eligible requests use your ChatGPT plan or credits. This does not enable separate API billing.\n\nYour browser opens OpenAI for sign-in and consent. OpenAI receives an installation ID and the permissions requested. Account registrations and credentials are protected locally. You can sign out here and disconnect VicoFun in ChatGPT settings.\n\nAfter you send, OpenAI processes your messages, selected context and authorized tool results. Use only material you may share. Background use of your plan requires separate permission in General. Signing in does not send your draft.</string>
+    <string name="plan_disclosure">VicoFun is free. Eligible requests use your ChatGPT plan or credits. This does not enable separate API billing.\n\nYour browser opens OpenAI for sign-in and consent. OpenAI receives an installation ID and the permissions requested. Account registrations and credentials are protected locally. You can sign out here and disconnect VicoFun in ChatGPT settings.\n\nAfter you send, OpenAI processes your messages, selected context and authorized tool results. Use only material you may share. Use Continue tasks in background in General to manage background requests for this account. Signing in does not send your draft.</string>
 </resources>

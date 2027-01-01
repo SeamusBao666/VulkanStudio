@@ -2,6 +2,7 @@ package dev.vklab.lab;
 
 import java.io.IOException;
 import java.util.List;
+import org.json.JSONObject;
 
 /** One cancellable provider per task. No token or vendor wire type crosses this interface. */
 interface ModelProvider extends AutoCloseable {
@@ -41,6 +42,24 @@ interface ModelProvider extends AutoCloseable {
         String display(java.util.function.IntFunction<String> strings){
             return hint==0?getMessage():getMessage()+" · "+strings.apply(hint);
         }
+    }
+    // Store only a candidate ID. Never sort, infer price, or fall through to a more costly row.
+    static final class Recommendation {
+        private String candidate="";
+        private long best=Long.MAX_VALUE;
+        private boolean seen;
+        void accept(JSONObject root,JSONObject row,String id){
+            boolean standard=Boolean.TRUE.equals(row.opt("default"))||Boolean.TRUE.equals(row.opt("is_default"))
+                ||id.equals(root.opt("default_model"))||id.equals(root.opt("default"));
+            boolean suggested=Boolean.TRUE.equals(row.opt("recommended"))||Boolean.TRUE.equals(row.opt("is_recommended"))
+                ||id.equals(root.opt("recommended_model"))||id.equals(root.opt("recommended"));
+            var rank=row.opt("rank");
+            long score=standard?-2:suggested?-1:rank instanceof Number n&&Double.isFinite(n.doubleValue())&&
+                n.doubleValue()==n.longValue()&&n.longValue()>=0?n.longValue():Long.MAX_VALUE;
+            if(!seen||score<best){candidate=id;best=score;}
+            seen=true;
+        }
+        String id(){return candidate;}
     }
     record Model(String slug,String title,List<String> efforts,String defaultEffort) {}
     record Selection(String slug,String effort) {

@@ -64,7 +64,8 @@ enum ApiVendor {
             ++generation;key=null;profile="";catalog=null;return;
         }
         validate(value);
-        if(!value.equals(key)){++generation;catalog=null;}
+        // Each successful add or unlock starts a new directory session, even for the same account.
+        ++generation;catalog=null;
         profile=Protocol.hash(name()+"\n"+value);
         var pending=manual.remove("");
         if(pending!=null)manual.computeIfAbsent(profile,k->new LinkedHashSet<>()).addAll(pending);
@@ -80,7 +81,28 @@ enum ApiVendor {
         if(this==GLM)throw new IOException("GLM 无在线模型目录");
         catalog=next;
     }
+    ApiCatalog directorySnapshot(){return catalog;}
+    private long queriedGeneration=-1;
+    synchronized boolean attempted(){return generation==queriedGeneration;}
+    synchronized void markAttempt(long token){if(token==generation)queriedGeneration=token;}
+    synchronized List<Model> directory(){
+        if(this==GLM)return models(false,false);
+        if(!ready()||catalog==null)return List.of();
+        return catalog.advertised().stream().map(ApiCatalog.Entry::model).filter(model->!model.slug().equals(key)).toList();
+    }
     boolean cached(){return catalog!=null;}
+    synchronized String initial(boolean image){
+        return this==GLM?defaultId(image):!ready()||catalog==null?"":catalog.initial();
+    }
+    synchronized boolean listed(String id){
+        return this==GLM&&ids.contains(id)||ready()&&catalog!=null&&!id.equals(key)&&catalog.advertised(id)!=null;
+    }
+    synchronized boolean manualOnly(String id){
+        return ready()&&!listed(id)&&manual.getOrDefault(profile,Set.of()).contains(id);
+    }
+    synchronized void directoryFailed(long token){
+        if(generation==token)catalog=null;
+    }
     synchronized String codexEffort(String id,String effort){
         if(!effort.isEmpty()||!ids.contains(id))return effort;
         String preferred=preset(id).model().defaultEffort();
@@ -113,9 +135,8 @@ enum ApiVendor {
     // entry is not an entitlement. Recheck scope and operation on selection and dispatch.
     synchronized List<Model> codexCandidates(){
         var items=new LinkedHashMap<String,Model>();
-        if(catalog==null){
-            for(String id:ids)items.put(id,preset(id).model());
-        }else for(var item:catalog.advertised()){
+        if(!ready())return List.of();
+        if(catalog!=null)for(var item:catalog.advertised()){
             String id=item.model().slug();
             if(ApiCatalog.codexText(this,id,true)&&!id.equals(key))items.put(id,item.model());
         }
@@ -176,10 +197,11 @@ enum ApiVendor {
         return catalog==null?preset(id):catalog.get(id);
     }
     synchronized List<Model> models(boolean image,boolean agent){
+        if(!ready()&&this!=GLM)return List.of();
         var available=new LinkedHashMap<String,Model>();
         if(catalog!=null){
-            for(var model:catalog.list(image,agent))available.put(model.slug(),model);
-        }else for(var id:ids){
+            for(var model:catalog.list(image,agent))if(!model.slug().equals(key))available.put(model.slug(),model);
+        }else if(this==GLM)for(var id:ids){
             var e=preset(id);
             if(e.usable(image,agent))available.put(id,e.model());
         }

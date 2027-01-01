@@ -59,9 +59,12 @@ final class CommonSettingsChecks {
         test.waitForUiFrame();
         boolean bg=title==R.string.settings_background_tasks;
         boolean before=bg?StudioActivity.keepAwake(a):StudioActivity.backgroundTasks(a);
-        check(toggle.isChecked()==(bg?StudioActivity.backgroundTasks(a):StudioActivity.keepAwake(a)),"settings readback");
+        var panel=a.feedbackPanel();
+        boolean effective=StudioActivity.backgroundTasks(a)&&(panel.backgroundSession()<0||panel.planBackground());
+        check(toggle.isChecked()==(bg?effective:StudioActivity.keepAwake(a)),"settings readback");
         if(toggle.isChecked()!=enabled)test.tapView(toggle);
-        test.awaitUi(()->toggle.isChecked()==enabled&&(bg?StudioActivity.backgroundTasks(a):StudioActivity.keepAwake(a))==enabled,
+        test.awaitUi(()->toggle.isChecked()==enabled&&(bg?StudioActivity.backgroundTasks(a)&&
+                (panel.backgroundSession()<0||panel.planBackground()):StudioActivity.keepAwake(a))==enabled,
             "persist "+a.getString(title));
         check((bg?StudioActivity.keepAwake(a):StudioActivity.backgroundTasks(a))==before,"independent switches");
         test.tapView(dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE));

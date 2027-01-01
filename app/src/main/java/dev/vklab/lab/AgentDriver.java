@@ -85,6 +85,10 @@ public interface AgentDriver extends AutoCloseable {
     }
     interface Workspace {
         Draft snapshot() throws IOException;
+        default boolean awaitingState(){return false;}
+        default Result invoke(Actions actions,Draft target,String name,String arguments)throws IOException{
+            return actions.call(name,arguments);
+        }
         Draft commit(Draft base,java.util.Map<String,String> files,String receipt) throws IOException;
         String scope();
         default boolean remember(){return false;}

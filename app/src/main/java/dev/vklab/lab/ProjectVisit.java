@@ -30,10 +30,14 @@ record ProjectVisit(Project saved,StudioOperator.Snapshot draft,Set<String> prot
             if(a.atRisk()||!a.standardInput().isEmpty())throw new IOException("当前草稿尚无可返回的存档，请先保存再切换。");
             return new Switch(saved,null,false);
         }
+        return new Switch(saved,suspend(a,baseline,guard),false);
+    }
+    static ProjectVisit suspend(StudioActivity a,Project baseline,EditGuard guard)throws IOException{
+        var draft=a.current();
         draft.checkSaveTarget(a,baseline);
         var paths=EditGuard.differences(baseline,draft);
         paths.addAll(guard.paths());
         var snapshot=new StudioOperator.Snapshot(draft.copy(),a.activePath(),a.standardInput(),a.ratePreference());
-        return new Switch(saved,new ProjectVisit(baseline,snapshot,Set.copyOf(paths)),false);
+        return new ProjectVisit(baseline,snapshot,Set.copyOf(paths));
     }
 }

@@ -2,6 +2,8 @@
 
 VicoFun 0.19.1（versionCode 72）在普通直装版中启用 Codex。空白模拟器测试另加 `-PdriverTest`。参见[驱动范围](AGENT-DRIVERS.md)、[双 ABI 隔离构建](CODEX-ISOLATED-BUILD.md)和[设备回归](DRIVER-DEVICE-TESTS.md)。本页的供应商响应均由测试夹具合成，不能证明真实账号、额度或线上推理可用。
 
+下表与 `isolatedDynamicTools` 约束描述上述 JNI 基准。[独立组件版](../tools/cli_runtime/README.md)另用原厂 Code Mode、项目 MCP 和受限的线程恢复。当前宿主按登录周期取得目录，每次发送前核对登录授权、型号和能力。仅刷新访问令牌时复用同一登录的目录，切换账号或重新登录会使原会话的请求授权失效。
+
 ## 四家供应商与两种 OpenAI 授权
 
 | 供应商 | 用户选择 | Codex 的 HTTPS 目标与能力 | 已验证范围 |
@@ -23,7 +25,7 @@ VicoFun 自有代码采用 [Apache-2.0](../LICENSE)，第三方组件按其[原�
 
 每次授权生成独立的 state、nonce 和 PKCE 参数，只监听本机回环地址。用 [OpenAI 发布的配置](https://auth.openai.com/.well-known/openid-configuration)核对固定端点，验证 ID 令牌的签名、签发方、目标客户端、时效和 nonce。注册记录按签发的客户端 ID 和已验证身份区分。重新授权核对原记录，退出后不再携带 ID 令牌提示。加密注册索引保留安装标识与注册映射，凭据单独保存。刷新按会话串行轮换，终态失效时停止使用旧令牌，网络故障不触发计费方式切换。退出、忘记与[远端撤销](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions)各自独立。
 
-官方 [app-server 示例](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server) 把令牌交给子进程。VicoFun 由 Android 宿主执行[官方 HTTPS 推理](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)，在每轮 POST 前重新获取有效令牌，令牌改变时重新查询目录，固定已选模型。宿主发送 VicoFun 的调用方名称与应用版本。隔离进程只收发管道上的请求体和已验证事件，无法取得 Android 宿主持有的 OAuth 令牌或 API Key。没有第二次 Codex 登录，也不读取桌面凭据。只有真实推理完成才能证明当次账户有权使用该模型。
+官方 [app-server 示例](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server) 把令牌交给子进程。VicoFun 由 Android 宿主执行[官方 HTTPS 推理](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)，在每轮 POST 前重新获取有效令牌并核对已选模型。宿主发送 VicoFun 的调用方名称与应用版本。隔离进程只收发管道上的请求体和已验证事件，无法取得 Android 宿主持有的 OAuth 令牌或 API Key。没有第二次 Codex 登录，也不读取桌面凭据。只有真实推理完成才能证明当次账户有权使用该模型。
 
 `isolatedDynamicTools` 使用临时线程，工具目录固定，不能 `thread/resume`。换令牌且身份、目录与授权仍有效时，宿主可在当前线程执行下一次 POST。账号或模型变更、停止或授权失效都要结束原任务。后续新任务从用户选择的历史和附件开始，无法恢复已终止的原生执行栈。
 

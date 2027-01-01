@@ -44,7 +44,9 @@ if ($LASTEXITCODE) { throw 'wire' }
 - `KEEP` 是完成时的最后一笔同步调用。仅当前签名宿主可确认。组件等待下属进程退出、核实占用标记已消失，随后删除暂存工程，只把会话记录和状态数据库移动到当前随机标识对应的留存目录。成功后宿主才可保存恢复信息。关闭历史、任务取消或未收到 `KEEP` 时，回收后移除当前工作区和会话。异常终止时未能安全清理的暂存目录会在下次确认可启动后处理，不能直接恢复。宿主和组件均要求协议 v3。
 - `CLOSE`、Binder 死亡或管道关闭都会中止本次连接。监督进程通过 `PR_SET_CHILD_SUBREAPER` 收养脱离原进程组的后代，只有 `waitid` 确认为自己未回收的直接子进程时才可终止。设备未提供子进程列表时，只将可见的数字目录名作为 waitid 候选，不打开其他进程文件。无法确认退出时等待内核 `ECHILD`。若监督进程本身被异常杀死，未完成标记会阻止新任务。可由本人在系统设置中强行停止该组件后重新打开，宿主会在启动前读取系统 `FLAG_STOPPED`，也支持设备重启后的新开机序号。
 
-每次启动只可恢复同一作用域下已确认的记录，重新导出宿主当前快照，重新生成配置。不同账号、工程或会话需要新作用域。原生命令与 CLI 使用同一组件 UID，工作目录和环境变量过滤不能提供独立安全域。组件具有 INTERNET 权限，宿主的真实凭据不得进入组件。仍须使用原厂审批并在宿主核验所有高权限操作。挂起、系统冻结、断电、异常终止和前后台行为应在目标机型复测。
+同一账号的可见对话可以跨本地工程延续。CLI 每批操作只镜像一份已授权的工程文本，工具执行前再次核对工程标识与修订。本人切换工程时先读 `state`，在途旧操作返回错误，不会转到新工程。Agent 用 `workspace(op=open)` 或 `workspace(op=new)` 切换时自动同步，读取返回状态后再发起下一次调用。写入冲突不覆盖草稿，旧回执不授权新目标。
+
+原生线程只在未切换工程且账号、会话、模型、工具范围、授权方式和快照仍匹配时恢复。每次启动都从宿主导出当前快照并重新配置 MCP。原生命令与 CLI 使用同一组件 UID，工作目录和环境变量过滤不能提供独立安全域。组件具有 INTERNET 权限，宿主的真实凭据不得进入组件。仍须使用原厂审批并在宿主核验所有高权限操作。挂起、系统冻结、断电、异常终止和前后台行为应在目标机型复测。
 
 组件包内 `assets/runtime/MANIFEST.json` 记录 ABI 文件摘要、构建来源与工具能力。基础 Shell 使用 `/system/bin/sh`，依赖系统现有命令，QA 组件附带 Code Mode 辅助程序，Git 和 rg 尚未随组件提供。扩展时按 ABI、版本、摘要和依赖闭包去重，校验 SONAME、许可证和系统可执行路径。新的 CLI 可复用签名入口、生命周期与工作区接口，使用各自的原厂协议。不同供应商不能借此共享凭据。终端界面、PTY 和扩展运行时不在本目录内。
 
@@ -76,7 +78,7 @@ python -B @probe remove absent clean
 
 ## ChatGPT 订阅的离线回归
 
-使用 `python -B tools/codex_android/test_transport.py` 回放合成响应。设备用例走现有模型选择和发送入口，拦截服务端响应。CLI、V8、MCP 服务、编辑器与编译运行均为本机代码。真实账户权益、服务端工具行为和识图效果需要单独验收。
+使用 `python -B tools/codex_android/test_transport.py` 回放合成响应。用 `python -B tools/codex_android/test_stdio.py --frames-only` 核对请求 ID 类型、重复请求及错误线程、服务或表单的拒绝。设备用例走现有模型选择和发送入口，拦截服务端响应。CLI、V8、MCP 服务、编辑器与编译运行均为本机代码。真实账户权益、服务端工具行为和识图效果需要单独验收。
 
 | 场景 | 必查内容 |
 |---|---|
@@ -85,13 +87,19 @@ python -B @probe remove absent clean
 | astra-mode-mcp、astra-mode-multi | 实际查询临时工程。任意脚本内可多次调用，跨 yield 仍须逐项核验 |
 | astra-mode-no-proof、astra-mode-edit | 缺少身份时报 CX-SSE-112。自动模式替换已授权工程中的唯一匹配，核对一次写入、撤销与重做 |
 | astra-mode-edit-run、astra-mode-edit-boundary | 明确要求试跑时核对控制台输出。仅要求测试时，相同的复合操作须先确认且不得提前修改 |
-| astra-decision-* | 手动模式下允许、等待后允许、拒绝、撤销、过期与窗口重建。允许时核对数字请求 ID 对应的回复、resolved、工具实际执行、完成、正文与回合结束 |
+| astra-mode-workspace-run | 同一原厂脚本依次列出工作区内容、编辑、试跑。自动模式对获准操作不弹窗，检查控制台 `VF_RUN_7` 和最终答复 |
+| astra-decision-* | 手动模式核对允许、延后允许、拒绝、撤销、过期和窗口重建。`astra-decision-run` 只在编辑器确认一次。原厂审批另核对原类型 ID、resolved、实际工具回执、正文与转次结束 |
+| projects、visit | Agent 修改并运行 A，新建 B 后写入并运行，再打开 A 核对。本人切换时拒绝旧编辑，读取 `state` 后修改并运行 B，核实 A 未变 |
 | astra-stream-*、deepseek-delay | 流式进度、推理与空白、超时、用户中止、Code Mode 回执和第二次模型请求延迟。模型用量为固定回放值 |
 | siwc-native、siwc-review | 延迟发现后直接调用 MCP，核对自动模式下查询与授权工程读取均只有一份回执 |
 | astra-mode-write、astra-mode-break、recover | 原生命令写入、真实编译运行与撤销重做。仅在一次发布且后续合成请求挂起时中止 QA 宿主，新进程复核草稿及无重交 |
 | astra-mode-resume、astra-mode-image | 核对原线程、作用域、根路径、第二次真实 MCP 回执及原始 PNG 字节 |
 
-内部 `vf` MCP 使用本次任务的本机地址和短期票据，不需要开启外部 MCP。在可信工程的自动模式下，仅将 `vf.read` 和 `vf.edit` 通过原厂逐工具配置交给宿主共享授权层。编辑前重新核对工程、来源、运行意图和附件范围。手动模式不传这些覆盖项。原生 Shell、文件审批和其他工具保留原有策略。授权模式变化后原生线程不复用旧策略。收到 `serverRequest/resolved` 仅代表请求已关闭，必须单独核对工具回执和任务结果。
+内部 `vf` MCP 使用本次任务的本机地址和短期票据，不需要开启外部 MCP。Codex 0.180.0 的 `thread/start` 和 `thread/resume` 使用 `approvalPolicy=on-request` 和 `sandbox=workspace-write`，核对返回的审核者为 `user`、工作区策略禁网。`turn/start` 不覆盖 `sandboxPolicy`。这些设置不提供 Android UID 隔离。
+
+只为本轮目录中指定的 `vf` 工具设置 `config` 下的 `mcp_servers.vf.tools.<name>.approval_mode=approve`，将决定交给共享编辑器授权。`build` 和 `run` 已有宿主审批，手动模式在宿主询问一次。`workspace`、`state`、`read`、`edit` 和 `write` 仅在可信工程的自动模式下使用这一配置。每次实际执行仍须验证来源、目标修订、操作范围和运行意图。原生 Shell、文件和其他服务不继承授权。切换审批方式后不复用旧策略。
+
+原厂请求按线程、转次及原始请求 ID 应答。整数 ID 与同文字符串分别匹配，重复请求不重新执行。`serverRequest/resolved` 只表示审批请求已关闭，工具完成、写入和转次结果须单独核对。
 
 签名组件上报的真实 `item/started` 与新鲜 SSE 调用共同建立关联。直接调用还须匹配原始参数与 call ID。嵌套调用用 `_meta.itemId` 找到对应 exec，并以独立的 `callId` 核验当前线程、回合、窗口、会话、名称和完整参数。HTTP 先到最多等待 500 ms，迟到、重放、缺失或有歧义的调用不执行。关联不授予操作权限。原厂审批和现有编辑器权限继续生效。已完成的子消息只在作用域、工程、线程及组件留存均匹配时按摘要恢复。
 
@@ -101,7 +109,9 @@ python -B @probe remove absent clean
 
 ## 厂商与数据范围
 
-OpenAI API、ChatGPT 订阅和 DeepSeek 沿用宿主的账户与连接。API 目录查询仅在现有入口执行。切换 Agent 时尽量保留同一型号和推理强度。改用其他型号前明确确认，拒绝后保留草稿。默认选项仍由原选择器解析。底栏只显示已解析的默认型号，未登录或尚无目录时显示选择入口。
+OpenAI API、ChatGPT 订阅和 DeepSeek 沿用宿主的账号与连接。登录或配置 Key 后读取对应目录，手动刷新只查目录，不试发模型请求。初次默认按厂商明确推荐、默认或排名解析，缺少这些信息时取原始列表第一项作为应用兜底。底栏显示已解析型号，未解析时不虚构名称。打开选择器再关闭不改变默认状态，手选后可主动恢复默认。
+
+切换 Agent 或刷新目录保留已解析的型号和推理强度，型号失效或不兼容时提示本人选择，不能自动转向其他价格档。记住登录时只保存按账号隔离的选择摘要与默认状态，目录中找不到原选择须重新确认。临时登录不持久保存型号。
 
 - DeepSeek 的 V4 Pro 文本目录和 Flash Code Mode 目录依据[厂商说明](https://api-docs.deepseek.com/quick_start/agent_integrations/codex/)。Flash 的原厂 Code Mode 工具调用及最终答复已验证，要求同签 v12 或更高组件。v11 继续使用 Pro，切换型号需确认。真实识图仍需单独验收。ADK 沿用原有能力。每次启动重建 MCP 和专用配置，不改桌面配置，不开启额外搜索、浏览器或 Node。
 - 两家 API 的其他合规型号可由本人显式试用。按所选账号核对工具、协议、输入和推理强度。保留厂商顺序。整条路由不可用时标明当前 Agent 不支持。仅缺图片能力时保留文本编程入口，有图才提示用户选择视觉模型或自行移除图片。未声明图片能力时保留附件并阻止提交。目录不接受可选默认强度时省略该参数，本人指定的强度不会被改写。未知型号使用 CLI 通用目录，传递用户选择的原始 ID，不套用其他型号参数。若厂商明确要求当前没有匹配目录的 Code Mode 专用模式，先拒绝。单次失败、超时或取消不改变后续模型选择。订阅使用独立登录目录。
@@ -109,7 +119,7 @@ OpenAI API、ChatGPT 订阅和 DeepSeek 沿用宿主的账户与连接。API 目
 
 生命周期回归在全新配套安装先运行 `resume steer pauseon cancel`。同会话恢复应验证原线程，第二轮不增加 gate 计数。后续热启动应为零。检查任务中的服务绑定及任务结束后的解绑，后台任务关闭时另测 pauseoff。系统回收组件后，部分设备仍要求前台连接。
 
-本地回归用 `device.py --flash-proof` 指向隔离的 QA 输出，在同一组 `--serial --runtime --log` 参数后指定 `install pair model-switch astra-model-label catalog-default catalog-pro catalog-flash trial-deepseek trial-openai flash clean`。目录测试只请求本机 app-server。trial 与 flash 使用本地合成回复和真实工具。可另外换回同签 v11 复测 model-switch 的确认与取消。保持正式安装与 QA 安装分离。
+本地回归用 `device.py --flash-proof` 指向隔离的 QA 输出，在同一组 `--serial --runtime --log` 参数后指定 `install pair model-switch astra-model-label catalog-default catalog-pro catalog-flash trial-deepseek trial-openai flash projects visit astra-mode-workspace-run astra-decision-run clean`。目录测试只请求本机 app-server。trial 与 flash 使用本地合成回复和真实工具。可另外换回同签 v11 复测 model-switch 的确认与取消。保持正式安装与 QA 安装分离。
 
 使用 `-PcliProof -PcliFlashProof` 指定独立 QA 输出目录。产品与 QA 通过同一份运行组件版本和厂商能力检查。运行 `model-switch astra-model-label partial trial-deepseek trial-openai deepseek astra-mode-edit-run astra-decision-allow astra-decision-deny astra-decision-stale astra-decision-cancel astra-stream-stop astra-mode-image pauseon pauseoff cancel write`。partial 检查 ADK 和 CLI 的取消保图、本人明确选择移除图片发送时提示模型、可恢复的工具错误和后续原厂工具回合。测试回复均为本机模拟。
 

@@ -69,7 +69,7 @@ final class CodexStdio implements AgentDriver {
     private final Map<String,Definition> menu=new LinkedHashMap<>();
     private final Set<String> calls=new HashSet<>();
     private final Map<String,Boolean> messages=new HashMap<>();
-    private final Set<Long> requests=new HashSet<>();
+    private final Set<Object> requests=new HashSet<>();
     private final Map<String,Invocation> pending=new HashMap<>();
     private record Invocation(String tool,String arguments,Boolean success){}
     private Model model;
@@ -279,8 +279,9 @@ final class CodexStdio implements AgentDriver {
             case "serverRequest/resolved" -> {
                 if(runtime==null)throw failure(Problem.NOTIFICATION);
                 // Informational only. No grant or task completion from a resolved request.
-                if(data.opt("requestId") instanceof BigDecimal n&&n.scale()==0&&n.precision()<19&&requests.contains(n.longValue()))
-                    runtime.mark("resolvedNumber");
+                Object resolved=data.opt("requestId");
+                if(thread!=null&&thread.equals(data.opt("threadId"))&&requests.contains(requestKey(resolved)))
+                    runtime.mark(resolved instanceof String?"resolvedString":"resolvedNumber");
             }
             case "error" -> throw failure(Problem.SERVER);
             // Native informational and progress notifications have no operation authority.
@@ -398,13 +399,22 @@ final class CodexStdio implements AgentDriver {
                     "approvalPolicy","on-request","sandbox","workspace-write","allowProviderModelFallback",false,
                     "model",model.id(),"modelProvider",provider,"developerInstructions",guide+
                     "\nUse the vf MCP server for VicoFun editor actions, project builds, run and output checks. "+
-                    "Only work on this authorized project. Never access credentials or use another project. "+
+                    "This task can use all local VicoFun projects through vf. Use workspace(op=projects), "+
+                    "workspace(op=open,name=...), workspace(op=new,name=...), or list workspace(op=samples) "+
+                    "then open an editable copy with workspace(op=sample,sample=...), without asking the user to click. "+
+                    "Check returned state before the next operation. If the user switches projects, call state first. "+
+                    "The native working directory mirrors one target at a time. Never access credentials or other file roots. "+
                     "Use relative source paths. The terminal in the editor and native shell are distinct.");
-                // Delegate only our editor's read and single-match edit to the existing task grant.
-                // No unscoped server approval, shell, raw file writes, network or run permission.
-                if(runtime.localApproval())options.put("config",obj(
-                    "mcp_servers.vf.tools.read.approval_mode","approve",
-                    "mcp_servers.vf.tools.edit.approval_mode","approve"));
+                // Delegate only named, advertised vf tools to Studio's task grant. The signed
+                // MCP bridge still checks the invocation and Studio rechecks the actual operation,
+                // project and revision. Manual build/run already have an editor review.
+                var delegated=new JSONObject();
+                for(String name:List.of("build","run","workspace","read","edit","write","state")){
+                    if(!menu.containsKey(name))continue;
+                    if(!runtime.localApproval()&&!name.equals("build")&&!name.equals("run"))continue;
+                    delegated.put("mcp_servers.vf.tools."+name+".approval_mode","approve");
+                }
+                if(delegated.length()!=0)options.put("config",delegated);
                 if(runtime.previous()==null)started=request(2,"thread/start",options.put("ephemeral",!runtime.remember()));
                 else started=request(2,"thread/resume",options.put("threadId",runtime.previous()));
             }
@@ -445,24 +455,35 @@ final class CodexStdio implements AgentDriver {
             throw failure(stage==Stage.TOOL?Problem.ACTION:Problem.INVALID);
         }
     }
+    // Codex 0.180.0 RequestId is int64 or string. Keep "7" and 7 separate and
+    // reply using the original JSON type. Invalid or reused IDs never reach a reviewer.
+    private static Object requestKey(Object value){
+        if(value instanceof String s&&!s.isBlank()&&s.length()<=1024)return s;
+        if(value instanceof BigDecimal n&&n.scale()==0&&n.precision()<=19){
+            try{return n.longValueExact();}catch(ArithmeticException invalid){return null;}
+        }
+        return null;
+    }
     private void nativeRequest(JSONObject frame,String method)throws Exception{
         var p=frame.getJSONObject("params");
         Object request=frame.get("id");
-        require(request instanceof BigDecimal n&&requests.add(n.longValueExact()),Problem.REPLAY);
+        var key=requestKey(request);
+        require(key!=null&&requests.add(key),Problem.REPLAY);
         boolean ok=false;
         if(method.equals("mcpServer/elicitation/request")){
-            runtime.mark("requestNumber");
+            String kind=request instanceof String?"String":"Number";
+            runtime.mark("request"+kind);
             // No login, arbitrary forms, URL launch, extra scopes or session-wide approval.
             var schema=p.optJSONObject("requestedSchema");
             var props=schema==null?null:schema.optJSONObject("properties");
             var required=schema==null?null:schema.optJSONArray("required");
-            String message=p.optString("message","");
             if(active&&thread.equals(p.opt("threadId"))&&turn.equals(p.opt("turnId"))&&"vf".equals(p.opt("serverName"))&&
                 "form".equals(p.opt("mode"))&&schema!=null&&"object".equals(schema.opt("type"))&&
-                (props==null||props.length()==0)&&(required==null||required.length()==0)&&!message.isBlank()&&message.length()<=2500)
+                props!=null&&props.length()==0&&(schema.isNull("required")||required!=null&&required.length()==0)&&
+                p.opt("message") instanceof String message&&!message.isBlank()&&message.length()<=2500)
                 ok=runtime.approve("Codex · VicoFun MCP\n"+message,null);
             send(obj("id",request,"result",obj("action",ok?"accept":"decline","content",ok?obj():JSONObject.NULL)));
-            runtime.mark(ok?"acceptedNumber":"declinedNumber");
+            runtime.mark((ok?"accepted":"declined")+kind);
             return;
         }
         String item=p.optString("itemId","");

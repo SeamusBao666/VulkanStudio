@@ -7,109 +7,157 @@ import dev.vklab.lab.AgentDriver.Engine;
 import dev.vklab.lab.ModelProvider.Selection;
 import static dev.vklab.lab.StudioAiChecks.*;
 
-/** The signed-out QA picker uses presets only. No provider request, key entry or device grant. */
+/** Isolated QA login and catalog GET. No real credential, inference or system prompt. */
 final class CodexDeepSeekUiChecks {
     private static final String FLASH="deepseek-flash",PRO="deepseek-v4-pro";
     private static final ApiVendor VENDOR=ApiVendor.DEEPSEEK;
 
+    private static void preference(StudioActivity a){
+        var wanted=new Selection("private-fixture","high");
+        var model=new ModelProvider.Model(wanted.slug(),"test",java.util.List.of("low","high"),"low");
+        var other=VENDOR.preset(PRO).model();
+        var refreshed=java.util.List.of(other,model);
+        for(boolean automatic:new boolean[]{false,true}){
+            String stored=ModelPreference.encode("fixture-1",wanted,automatic);
+            check(!stored.contains(wanted.slug())&&!stored.contains(wanted.effort()),"private preference");
+            var found=ModelPreference.match("fixture-1",stored,refreshed);
+            check(found.choice().equals(wanted)&&found.automatic()==automatic,"preserve actual default or explicit selection");
+            check(ModelPreference.match("fixture-1",stored,java.util.List.of(other)).choice().slug().isEmpty()&&
+                ModelPreference.match("fixture-2",stored,refreshed).choice().slug().isEmpty()&&
+                ModelPreference.match("fixture-1","broken",refreshed).choice().slug().isEmpty(),"unmatched choice must prompt");
+        }
+        var price=new Selection(other.slug(),"");
+        check(ModelPreference.match("fixture-1",ModelPreference.encode("fixture-1",price,true),refreshed).choice().equals(price),
+            "unspecified effort");
+        check(ModelPreference.read(a,VENDOR,null,refreshed)==null,"signed-out preference");
+    }
     static void run(StudioAiChecks test,StudioActivity a)throws Exception{
         check("dev.vklab.lab.cliproof".equals(a.getPackageName())&&RuntimePeer.available(a)&&
             !VENDOR.ready()&&(ApiVendor.selected==null||ApiVendor.selected==VENDOR)&&!a.operator.active(),"idle QA only");
+        preference(a);
         var ui=new CodexUiChecks(test,a,VENDOR,false);
         var panel=ui.panel;
         var previous=panel.engine();
         test.runOnMainSync(a::ai);
         test.waitForIdleSync();
         if(ApiVendor.selected!=VENDOR){ui.ui.click("builtinTab");ui.option(VENDOR.title);}
-        check(ApiVendor.selected==VENDOR&&!VENDOR.ready(),"DeepSeek presets");
-        ui.ui.click("modePicker");ui.option("Agent · ADK");
-        var input=(EditText)field(panel,"input");
-        test.runOnMainSync(()->input.setText("QA unsent model draft"));
-        boolean flash=a.getPackageManager().getPackageInfo(a.getPackageName()+".runtime",0).getLongVersionCode()>=12;
-        check(RuntimePeer.supportsFlash(a)==flash&&VENDOR.codexSupported(FLASH,"high"),"Flash runtime or provider gate");
-        String expected=flash?FLASH:PRO;
         var picker=(TextView)field(panel,"modelPicker");
-        ui.ui.click("modelPicker");ui.choose(FLASH);ui.choose("(high)");
-        var selected=new Selection(FLASH,"high");
-        check(selected.equals(panel.choices().model()),"ADK Flash");
-        ui.ui.click("modePicker");ui.option("Agent · Codex");
-        if(!flash){
-            confirm(test,panel,false);
-            check(panel.engine()==Engine.ADK&&selected.equals(panel.choices().model()),"cancel changed ADK");
-            ui.ui.click("modePicker");ui.option("Agent · Codex");
-            confirm(test,panel,true);
-        }
-        check(panel.engine()==Engine.CODEX&&panel.choices().model().equals(new Selection(expected,"high")),
-            "incompatible or changed explicit model");
-        ui.ui.click("modelPicker");
-        var rows=((AlertDialog)field(panel,"popup")).getListView();
-        check(rows.getCount()==4&&rows.getItemAtPosition(0).equals(a.getString(R.string.ui_auto_prefix)+expected)
-            &&PRO.equals(rows.getItemAtPosition(2))&&rows.getAdapter().isEnabled(2)
-            &&a.getString(R.string.ui_custom_model).equals(rows.getItemAtPosition(3)),"default, provider or custom order");
-        var flashLabel=rows.getItemAtPosition(1).toString();
-        check(flashLabel.startsWith(FLASH)&&rows.getAdapter().isEnabled(1)==flash,"Flash state");
-        if(!flash){
-            int why=CodexDriver.unavailable(a,Engine.CODEX,VENDOR,new Selection(FLASH,""));
-            check(why==R.string.engine_codex_flash_catalog
-                &&flashLabel.contains(a.getString(R.string.model_agent_unsupported))
-                &&flashLabel.contains(a.getString(why)),"Flash rejection reason");
-        }
-        ui.choose(PRO);ui.choose("(max)");
+        check(ApiVendor.selected==VENDOR&&!VENDOR.ready()&&!picker.isEnabled()&&
+            !picker.getText().toString().contains(FLASH)&&VENDOR.models(false,false).isEmpty()
+            &&VENDOR.codexCandidates().isEmpty(),"signed-out directory");
         ui.ui.click("modePicker");ui.option("Agent · ADK");
-        var pro=new Selection(PRO,"max");
-        check(panel.engine()==Engine.ADK&&pro.equals(panel.choices().model()),"shared Pro changed in ADK");
-        ui.ui.click("modePicker");ui.option("Agent · Codex");
-        check(panel.engine()==Engine.CODEX&&pro.equals(panel.choices().model()),"shared Pro changed in Codex");
-        ui.ui.click("modePicker");ui.option("Agent · ADK");
-        ui.ui.click("modelPicker");ui.choose(a.getString(R.string.ui_auto_prefix)+FLASH);
-        String unresolved=a.getString(R.string.ai_model,a.getString(R.string.ui_choose_model));
-        check(Selection.AUTO.equals(panel.choices().model())&&unresolved.contentEquals(picker.getText()),"unsigned ADK default");
-        ui.ui.click("modePicker");ui.option("Agent · Codex");
-        if(!flash){
-            confirm(test,panel,false);
-            check(panel.engine()==Engine.ADK&&Selection.AUTO.equals(panel.choices().model()),"cancel changed default");
+        test.runOnMainSync(()->{
+            try{((EditText)field(panel,"input")).setText("QA unsent model draft");}
+            catch(Exception e){throw new AssertionError(e);}
+        });
+        try(var fixture=DirectoryFixture.picker(test,a,VENDOR)){
+            check(panel.choices().automatic()&&FLASH.equals(panel.choices().model().slug())
+                &&picker.getText().toString().contains(FLASH),"resolved first ID");
+            check(RuntimePeer.supportsFlash(a),"paired runtime required");
+            ui.ui.click("modelPicker");ui.choose(FLASH);ui.choose("(high)");
+            var selected=new Selection(FLASH,"high");
+            check(!panel.choices().automatic()&&selected.equals(panel.choices().model()),"explicit ADK Flash");
             ui.ui.click("modePicker");ui.option("Agent · Codex");
-            confirm(test,panel,true);
+            check(panel.engine()==Engine.CODEX&&selected.equals(panel.choices().model()),"explicit switch");
+            ui.ui.click("modelPicker");
+            var rows=((AlertDialog)field(panel,"popup")).getListView();
+            check(rows.getCount()==4&&rows.getItemAtPosition(0).equals(a.getString(R.string.ui_auto_prefix)+FLASH)
+                &&PRO.equals(rows.getItemAtPosition(2))&&rows.getAdapter().isEnabled(2)
+                &&a.getString(R.string.ui_custom_model).equals(rows.getItemAtPosition(3)),"provider order");
+            ui.choose(PRO);ui.choose("(max)");
+            ui.ui.click("modePicker");ui.option("Agent · ADK");
+            var pro=new Selection(PRO,"max");
+            check(panel.engine()==Engine.ADK&&pro.equals(panel.choices().model()),"shared Pro");
+            ui.ui.click("modePicker");ui.option("Agent · Codex");
+            check(panel.engine()==Engine.CODEX&&pro.equals(panel.choices().model()),"shared Pro changed");
+            ui.ui.click("modelPicker");ui.choose(a.getString(R.string.ui_auto_prefix)+FLASH);
+            check(panel.choices().automatic()&&FLASH.equals(panel.choices().model().slug()),"default not frozen");
+            trial(test,a,ui,VENDOR,"deepseek-qa-preview",FLASH);
+            check(fixture.gets.get()==1,"extra catalog request");
+            fixture.reverse=true;
+            ui.ui.click("modelPicker");
+            var prior=(AlertDialog)field(panel,"popup");
+            test.runOnMainSync(()->prior.getButton(AlertDialog.BUTTON_NEUTRAL).performClick());
+            test.awaitUi(()->fixture.gets.get()==2&&PRO.equals(VENDOR.initial(false)),"explicit refresh");
+            test.awaitUi(()->{
+                try{return field(panel,"popup") instanceof AlertDialog d&&d!=prior&&d.isShowing();}
+                catch(Exception e){throw new AssertionError(e);}
+            },"refreshed menu");
+            check(panel.choices().automatic()&&FLASH.equals(panel.choices().model().slug()),"refresh changed default tier");
+            ui.choose(a.getString(R.string.ui_auto_prefix)+PRO);
+            check(panel.choices().automatic()&&PRO.equals(panel.choices().model().slug()),"manual default reset");
+            check("QA unsent model draft".contentEquals(((EditText)field(panel,"input")).getText()),"lost draft");
+            fixture.reverse=false;
+            fixture.relogin();
+            check(PRO.equals(panel.choices().model().slug())&&FLASH.equals(VENDOR.initial(false)),
+                "same-account re-login changed a frozen choice");
+            check(fixture.gets.get()==3,"re-login catalog count");
+            test.checkpoint("Authenticated catalog, fixed default, explicit refresh and one GET per login, no model POST");
         }
-        check(panel.engine()==Engine.CODEX&&Selection.AUTO.equals(panel.choices().model())&&
-            unresolved.contentEquals(picker.getText())&&expected.equals(
-                CodexDriver.resolveDefault(a,Engine.CODEX,VENDOR,panel.choices().model()).slug()),"unresolved default");
-        ui.ui.click("modelPicker");ui.choose(a.getString(R.string.ui_auto_prefix)+expected);
-        check(Selection.AUTO.equals(panel.choices().model())&&unresolved.contentEquals(picker.getContentDescription()),
-            "explicit choice or fabricated signed-out default");
-        // Exercise account-ready labels without opening a model list or constructing a network client.
-        var controls=CodexPanel.class.getDeclaredMethod("controls");
-        controls.setAccessible(true);
-        try{
-            VENDOR.configure("offline-test-"+java.util.UUID.randomUUID());
-            test.runOnMainSync(()->{
-                try{controls.invoke(panel);}catch(Exception e){throw new AssertionError(e);}
-            });
-            check(Selection.AUTO.equals(panel.choices().model())&&
-                a.getString(R.string.ai_model,expected).contentEquals(picker.getText()),"resolved Codex default");
-            test.checkpoint("Resolved API default "+expected+" / auto retained");
-        }finally{
-            VENDOR.configure(null);
-            test.runOnMainSync(()->{
-                try{controls.invoke(panel);}catch(Exception e){throw new AssertionError(e);}
-            });
-        }
-        check(unresolved.contentEquals(picker.getText()),"signed-out model residue");
-        trial(test,a,ui,VENDOR,"deepseek-qa-preview",expected);
+        check(!picker.isEnabled()&&!picker.getText().toString().contains(PRO)&&!VENDOR.cached(),"signed-out residue");
         ui.ui.click("builtinTab");ui.option("OpenAI");ui.option("API Key");
-        trial(test,a,ui,ApiVendor.OPENAI,"gpt-qa-codex",ApiVendor.OPENAI.defaultId(false));
+        try(var fixture=DirectoryFixture.picker(test,a,ApiVendor.OPENAI)){
+            trial(test,a,ui,ApiVendor.OPENAI,"gpt-qa-codex",ApiVendor.OPENAI.defaultId(false));
+            check(fixture.gets.get()==1,"duplicate OpenAI GET");
+            fixture.fail=true;
+            fixture.relogin();
+            ui.ui.click("modelPicker");
+            var failed=(AlertDialog)field(panel,"popup");
+            var rows=failed.getListView();
+            check(rows!=null&&rows.getCount()>0&&a.getString(R.string.ui_custom_model).equals(rows.getItemAtPosition(rows.getCount()-1)),
+                "manual ID option missing on failed directory");
+            for(int i=0;i<rows.getCount()-1;i++)check(rows.getItemAtPosition(i).toString().startsWith("gpt-qa-codex"),
+                "failed directory returned a bundled suggestion");
+            test.runOnMainSync(()->failed.getButton(AlertDialog.BUTTON_NEGATIVE).performClick());
+            test.waitForIdleSync();
+            check(fixture.gets.get()==2,"retry on open after unavailable directory");
+            fixture.fail=false;
+            fixture.relogin();
+            check(fixture.gets.get()==3,"re-login after failed directory");
+        }
+        ui.ui.click("modePicker");ui.option("Agent · ADK");
+        signedOutGlm(test,a,ui);
         ui.ui.click("builtinTab");ui.option(VENDOR.title);
-        if(previous==Engine.ADK){ui.ui.click("modePicker");ui.option("Agent · ADK");}
-        check(ApiVendor.selected==VENDOR&&!VENDOR.ready()&&!a.operator.active()&&!AiRequestService.busy()&&
-            "QA unsent model draft".contentEquals(((EditText)field(panel,"input")).getText()),
-            "switch changed account, sent or discarded draft");
-        test.checkpoint("DeepSeek picker explicit/default, cancel, shared Pro and effort, draft retained. Flash="+flash);
+        if(previous==Engine.CODEX){ui.ui.click("modePicker");ui.option("Agent · Codex");}
+        check(ApiVendor.selected==VENDOR&&!VENDOR.ready()&&!a.operator.active()&&!AiRequestService.busy(),"unexpected send");
+        test.checkpoint("DeepSeek and OpenAI picker checks");
+    }
+
+    private static void signedOutGlm(StudioAiChecks test,StudioActivity a,CodexUiChecks ui)throws Exception{
+        var glm=ApiVendor.GLM;
+        var panel=ui.panel;
+        check(!glm.ready()&&!ApiKeyStorage.saved(a,glm)&&!glm.cached(),"signed-out GLM fixture only");
+        ui.ui.click("builtinTab");ui.option(glm.title);
+        check(ApiVendor.selected==glm&&panel.engine()==Engine.ADK&&!glm.attempted(),"signed-out GLM discovery");
+        ui.ui.click("modelPicker");
+        var menu=(AlertDialog)field(panel,"popup");
+        var rows=menu.getListView();
+        check(rows!=null&&rows.getCount()==3&&!ApiChecks.visible(menu.getButton(AlertDialog.BUTTON_NEUTRAL))
+            &&(a.getString(R.string.ui_auto_prefix)+"glm-4.7-flash").equals(rows.getItemAtPosition(0))
+            &&"glm-4.7-flash".equals(rows.getItemAtPosition(1))&&"glm-4.6v-flash".equals(rows.getItemAtPosition(2)),
+            "expected only default and two signed-out GLM presets");
+        ui.choose("glm-4.6v-flash");
+        var input=(EditText)field(panel,"input");
+        test.runOnMainSync(()->input.setText("Offline GLM draft"));
+        test.waitForIdleSync();
+        var send=(TextView)field(panel,"send");
+        check("glm-4.6v-flash".equals(panel.choices().model().slug())&&"ACCOUNT".equals(String.valueOf(send.getTag())),
+            "signed-out GLM send must open account");
+        ui.ui.click("send");
+        var settings=(AlertDialog)field(panel,"popup");
+        check(settings!=menu&&settings.isShowing()&&ApiChecks.keyField(settings.getWindow().getDecorView())!=null&&
+            a.getString(R.string.api_login).contentEquals(settings.getButton(AlertDialog.BUTTON_POSITIVE).getText()),"GLM login form");
+        test.runOnMainSync(settings::dismiss);
+        test.waitForIdleSync();
+        check("Offline GLM draft".contentEquals(input.getText())&&!glm.ready()&&!glm.cached()&&!glm.attempted()
+            &&!a.operator.active()&&!AiRequestService.busy()&&!ApiKeyStorage.saved(a,glm),"GLM sent or lost signed-out draft");
+        test.checkpoint("Signed-out GLM: two presets, login instead of send, no discovery, draft retained");
     }
 
     private static void trial(StudioAiChecks test,StudioActivity a,CodexUiChecks ui,ApiVendor vendor,
                               String id,String automatic)throws Exception{
         var panel=ui.panel;
-        check(panel.engine()==Engine.CODEX&&ApiVendor.selected==vendor&&!vendor.ready(),"signed-out Codex only");
+        check(panel.engine()==Engine.CODEX&&ApiVendor.selected==vendor&&vendor.ready(),"test account only");
         var previous=panel.choices().model();
         ui.ui.click("modelPicker");ui.choose(a.getString(R.string.ui_custom_model));
         var form=(AlertDialog)field(panel,"popup");
@@ -134,10 +182,9 @@ final class CodexDeepSeekUiChecks {
         check(selected.equals(panel.choices().model()),"trial not selectable");
         if(vendor==VENDOR)checkImages(test,a,ui,selected);
         ui.ui.click("modelPicker");ui.choose(a.getString(R.string.ui_auto_prefix)+automatic);
-        check(Selection.AUTO.equals(panel.choices().model())&&
-            a.getString(R.string.ai_model,a.getString(R.string.ui_choose_model)).contentEquals(picker.getText()),
-            "trial promoted to default or fabricated signed-out selection");
-        test.checkpoint(vendor.title+" trial selected, foreign ID rejected, unsigned default retained");
+        check(panel.choices().automatic()&&automatic.equals(panel.choices().model().slug())&&
+            a.getString(R.string.ai_model,automatic).contentEquals(picker.getText()),"frozen default");
+        test.checkpoint(vendor.title+" trial selected, foreign ID rejected, default reset");
     }
 
     private static void checkImages(StudioAiChecks test,StudioActivity a,CodexUiChecks ui,Selection selected)throws Exception{
@@ -154,7 +201,7 @@ final class CodexDeepSeekUiChecks {
                 String label=rows.getItemAtPosition(i).toString();
                 if(!label.startsWith(PRO)&&!label.startsWith(selected.slug()))continue;
                 int message=label.startsWith(PRO)?R.string.model_no_images:R.string.ui_custom_model_images;
-                check(!rows.getAdapter().isEnabled(i)&&label.contains(a.getString(message))
+                check(rows.getAdapter().isEnabled(i)&&label.contains(a.getString(message))
                     &&!label.contains(a.getString(R.string.model_agent_unsupported)),"vision mistaken for agent support");
                 verified++;
             }
@@ -163,17 +210,8 @@ final class CodexDeepSeekUiChecks {
             test.waitForIdleSync();
             check(!dialog.isShowing()&&selected.equals(ui.panel.choices().model())&&screenshot.selected().equals(java.util.List.of(image)),
                 "cancel dropped image or changed model");
-            test.checkpoint("Known and unconfirmed image support, disabled rows and attachment retained");
+            test.checkpoint("Known and unconfirmed image support, enabled rows and attachment retained");
         }finally{test.runOnMainSync(screenshot::clear);}
     }
 
-    private static void confirm(StudioAiChecks test,CodexPanel panel,boolean accept)throws Exception{
-        var dialog=(AlertDialog)field(panel,"popup");
-        check(panel.engine()==Engine.ADK&&dialog!=null&&dialog.isShowing(),"switched before confirmation");
-        TextView message=dialog.findViewById(android.R.id.message);
-        check(message!=null&&message.getText().toString().contains(FLASH)&&message.getText().toString().contains(PRO),
-            "missing model change disclosure");
-        test.runOnMainSync(()->dialog.getButton(accept?AlertDialog.BUTTON_POSITIVE:AlertDialog.BUTTON_NEGATIVE).performClick());
-        test.waitForIdleSync();
-    }
 }

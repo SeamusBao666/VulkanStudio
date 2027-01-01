@@ -234,6 +234,68 @@ final class CodexRpcChecks implements Host,Actions {
             else check(parts.length()==2&&PNG.equals(parts.getJSONObject(1).getString("imageUrl")));
         }
     }
+    // Match app-server 0.180.0 ServerRequest and ServerRequestResolvedNotification.
+    // The synthetic provider never grants execution. Only Studio can authorize a real action.
+    private void approvals(boolean replay)throws Exception{
+        class ApprovalBridge implements CodexStdio.Native{
+            int reviews;
+            final List<String> marks=new ArrayList<>();
+            public void consume(String id,String name,JSONObject args){throw new AssertionError();}
+            public String cwd(){return "/qa";}
+            public String previous(){return null;}
+            public boolean remember(){return false;}
+            public boolean localApproval(){return true;}
+            public void started(String thread){check(thread.equals("a"));}
+            public boolean approve(String summary,Set<String> paths){return ++reviews==1;}
+            public void sync(){}
+            public void mark(String event){marks.add(event);}
+            public void nativeWork(String id,boolean start,boolean ok){throw new AssertionError();}
+            public void mcpEvent(JSONObject action,String turn,boolean start){throw new AssertionError();}
+        }
+        var bridge=new ApprovalBridge();
+        var roots=new JSONArray().put(bridge.cwd());
+        var env=obj("cwd",bridge.cwd(),"runtimeWorkspaceRoots",roots);
+        var thread=obj("id","a","model",MODEL.id(),"modelProvider","studio","ephemeral",true,
+            "cwd",bridge.cwd(),"environments",new JSONArray().put(env),"cliVersion","0.180.0");
+        var settings=obj("thread",thread,"model",MODEL.id(),"modelProvider","studio",
+            "cwd",bridge.cwd(),"runtimeWorkspaceRoots",roots,"approvalPolicy","on-request","approvalsReviewer","user",
+            "sandbox",obj("type","workspaceWrite","networkAccess",false));
+        var turn=obj("id","b","status","inProgress");
+        String input=obj("id",1,"result",obj("platformOs","android"))+"\n"+
+            obj("id",2,"result",settings)+"\n"+obj("id",3,"result",obj("turn",turn))+"\n"+
+            obj("method","turn/started","params",obj("threadId","a","turn",turn))+"\n";
+        var ids=List.of(7,"7","other","noTurn","url","fields","missingProps","wrongProps","wrongRequired","wrongMessage");
+        for(Object request:ids){
+            var schema=obj("type","object","properties","fields".equals(request)?obj("unsafe",obj("type","string")):obj());
+            var params=obj("threadId","a","turnId","noTurn".equals(request)?JSONObject.NULL:"b",
+                "serverName","other".equals(request)?"not-vf":"vf","mode","url".equals(request)?"url":"form",
+                "requestedSchema",schema,"message","Run tool workspace");
+            if("missingProps".equals(request))schema.remove("properties");
+            if("wrongProps".equals(request))schema.put("properties",new JSONArray());
+            if("wrongRequired".equals(request))schema.put("required",obj());
+            if("wrongMessage".equals(request))params.put("message",obj());
+            input+=obj("id",request,"method","mcpServer/elicitation/request","params",params)+"\n"+
+                obj("method","serverRequest/resolved","params",obj("threadId","a","requestId",request))+"\n";
+        }
+        if(replay)input+=obj("id","7","method","mcpServer/elicitation/request","params",obj())+"\n";
+        var msg=obj("type","agentMessage","text","done","id","z","phase","final_answer");
+        input+=event("started",msg)+event("completed",msg)+obj("method","turn/completed","params",obj("threadId","a",
+            "turn",obj("id","b","status","completed","items",new JSONArray().put(msg))))+"\n";
+        try(var cli=new CodexStdio(new ByteArrayInputStream(input.getBytes(UTF_8)),sent,()->stops++,bridge)){
+            String result=cli.run(this,MODEL,"fixture",TASK,List.of());
+            check(!replay&&result.equals("done")&&bridge.marks.contains("turnDone"));
+        }catch(CodexStdio.Failure rejected){check(replay&&rejected.code.equals("TOOL_REPLAY"));}
+        check(bridge.reviews==2&&stops==1&&actions==0&&bridge.marks.subList(0,6).equals(List.of(
+            "requestNumber","acceptedNumber","resolvedNumber","requestString","declinedString","resolvedString")));
+        var out=sent.toString(UTF_8).lines().toList();
+        check(out.size()==4+ids.size());
+        var config=new JSONObject(out.get(2)).getJSONObject("params").getJSONObject("config");
+        check(config.length()==1&&"approve".equals(config.getString("mcp_servers.vf.tools.edit.approval_mode")));
+        for(int i=0;i<ids.size();i++){
+            var reply=new JSONObject(out.get(i+4));
+            check(ids.get(i).equals(reply.get("id"))&&reply.getJSONObject("result").getString("action").equals(i==0?"accept":"decline"));
+        }
+    }
     public static void main(String[] args)throws Exception{
         if(args.length==1&&args[0].equals("--wire")){
             // The synthetic loopback server must exercise the Android decoder,
@@ -245,6 +307,8 @@ final class CodexRpcChecks implements Host,Actions {
             }
             return;
         }
+        for(boolean replay:new boolean[]{false,true})new CodexRpcChecks(Test.SUCCESS).approvals(replay);
+        System.out.println("PASS native approval identity, scoped config, typed replies, rejection and replay");
         for(var test:Test.values())new CodexRpcChecks(test).run();
         System.out.println("PASS "+Test.values().length+" offline pipe cases (synthetic Android RPC frames)");
     }

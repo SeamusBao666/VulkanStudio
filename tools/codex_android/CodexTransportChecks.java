@@ -153,8 +153,7 @@ public class CodexTransportChecks {
             var emitted=new ArrayList<String>();
             provider.streamCodex(selection,first.toString(),emitted::add,YES);
             check(stats.usage==1&&one.closed&&!emitted.toString().contains(SECRET));
-            vendor.configure(KEY);
-            check(provider.sessionActive()); // entering an unchanged active key is not revocation
+            check(provider.sessionActive());
             check(!one.sent().toString().contains("forbidden")&&!one.sent().toString().contains("summary"));
             check(one.sent().getJSONObject("reasoning").getString("effort").equals(selection.effort()));
             check(one.sent().has("include")!=deep);
@@ -179,6 +178,12 @@ public class CodexTransportChecks {
             if(!deep)reject(()->provider.streamCodex(selection,first.toString().replace("opaque","invented"),emitted::add,YES));
             var next=deep?new Selection("deepseek-flash","high"):new Selection("gpt-5.4","high");
             reject(()->provider.streamCodex(next,request(next).toString(),emitted::add,YES));
+            // A fresh login starts a new directory session, including with the same key.
+            var owner=vendor.profile();
+            vendor.configure(KEY);
+            check(owner.equals(vendor.profile())&&!provider.sessionActive());
+            reject(()->provider.streamCodex(selection,first.toString(),emitted::add,YES));
+            check(stats.posts==2&&queue.pending.isEmpty());
         }
     }
     static void longFlash()throws Exception{
@@ -458,9 +463,9 @@ public class CodexTransportChecks {
         var models=CATALOG.replace(MINI.slug(),ASTRA);
         try(var p=new ChatGptProvider(auth,stats)){
             queue.reply(MODELS,"synthetic-token-1",models);
+            p.models(false);
             check(p.agentSpec(Selection.AUTO,false).id().equals(ASTRA));
-            queue.reply(MODELS,"synthetic-token-2",models);
-            var post=queue.reply(ENDPOINT,"synthetic-token-2",data);
+            var post=queue.reply(ENDPOINT,"synthetic-token-3",data);
             post.codex=codex;
             post.mime=type;
             post.fragmented=true; // Split BOM, field names, JSON, UTF-8 and CRLF at every byte.
@@ -499,7 +504,7 @@ public class CodexTransportChecks {
                 check(result.stream().noneMatch(e->e.contains("response.completed")||e.contains("output_item.done")||e.contains("function_call")));
             }
             check(!result.toString().contains(SECRET));
-            check(post.closed&&stats.posts==1&&auth.tokens==2&&queue.pending.isEmpty());
+            check(post.closed&&stats.posts==1&&auth.tokens==3&&queue.pending.isEmpty());
             check(!post.sent().has("reasoning")&&ASTRA.equals(post.sent().getString("model")));
             checkPlanTools(post.sent(),codex?"functions":"studio");
             return terminal;
@@ -581,9 +586,9 @@ public class CodexTransportChecks {
             var stats=new Stats();
             try(var p=new ChatGptProvider(auth,stats)){
                 queue.reply(MODELS,"synthetic-token-1",CATALOG);
+                p.models(false);
                 p.agentSpec(MINI,false);
-                queue.reply(MODELS,"synthetic-token-2",CATALOG);
-                var post=queue.reply(ENDPOINT,"synthetic-token-2",metadata()+frames(call()));
+                var post=queue.reply(ENDPOINT,"synthetic-token-3",metadata()+frames(call()));
                 post.mime=null;
                 // Even when the terminal event arrived, an I/O failure in
                 // place of clean EOF must not release the pending tool.
@@ -686,9 +691,9 @@ public class CodexTransportChecks {
         Stats stats=new Stats();
         try(var p=new ChatGptProvider(auth,stats)){
             queue.reply(MODELS,"synthetic-token-1",CATALOG);
+            p.models(false);
             check(p.agentSpec(MINI,false).id().equals(MINI.slug()));
-            queue.reply(MODELS,"synthetic-token-2",CATALOG);
-            var post=queue.reply(ENDPOINT,"synthetic-token-2",frames(
+            var post=queue.reply(ENDPOINT,"synthetic-token-3",frames(
                 obj("type","reasoning","id","rs_1","summary",list(),"encrypted_content","opaque-siwc"),call()));
             var result=new ArrayList<String>();
             p.streamCodex(MINI,convert("CHATGPT",lite("turn"),false),result::add,YES);
@@ -702,8 +707,7 @@ public class CodexTransportChecks {
             check(!output.getJSONObject(1).has("namespace"));
             next.getJSONArray("input").put(output.get(0)).put(output.get(1))
                 .put(obj("type","function_call_output","call_id","c1","output","empty"));
-            queue.reply(MODELS,"synthetic-token-3",CATALOG);
-            var followup=queue.reply(ENDPOINT,"synthetic-token-3",frames(answer()));
+            var followup=queue.reply(ENDPOINT,"synthetic-token-4",frames(answer()));
             p.streamCodex(MINI,next.toString(),result::add,YES);
             check(followup.closed&&stats.usage==2&&followup.sent().toString().contains("opaque-siwc"));
             checkPlanTools(followup.sent(),"functions");
@@ -711,20 +715,22 @@ public class CodexTransportChecks {
             check(sent.getJSONObject(0).getString("role").equals("developer"));
             check(sent.getJSONObject(2).getString("namespace").equals("functions"));
             check(sent.getJSONObject(2).getString("call_id").equals(sent.getJSONObject(3).getString("call_id")));
-            queue.reply(MODELS,"synthetic-token-4",CATALOG.replace("\"list\"","\"hide\""));
+            // Explicit refresh invalidates the selected model. Rotating access tokens alone do not reload the directory.
+            queue.reply(MODELS,"synthetic-token-5",CATALOG.replace(MINI.slug(),ASTRA));
+            p.models(false);
             reject(()->p.streamCodex(MINI,request(MINI).toString(),result::add,YES));
             check(queue.pending.isEmpty()&&stats.posts==2);
             auth.session++;
             reject(()->p.streamCodex(MINI,request(MINI).toString(),result::add,YES));
-            check(auth.tokens==4&&!p.sessionActive());
+            check(auth.tokens==6&&!p.sessionActive());
         }
         // The subscription transport must not replace the decoder's safe
         // stage code with a generic login or network error.
         try(var p=new ChatGptProvider(new ChatGptAuth(),stats)){
             queue.reply(MODELS,"synthetic-token-1",CATALOG);
+            p.models(false);
             p.agentSpec(MINI,false);
-            queue.reply(MODELS,"synthetic-token-2",CATALOG);
-            queue.reply(ENDPOINT,"synthetic-token-2",frames(call()).replaceFirst("main.cpp",SECRET));
+            queue.reply(ENDPOINT,"synthetic-token-3",frames(call()).replaceFirst("main.cpp",SECRET));
             blocked("SSE-110",()->p.streamCodex(MINI,convert("CHATGPT",lite("turn"),false),x->{},YES));
             check(queue.pending.isEmpty()&&stats.posts==3);
         }
@@ -790,6 +796,7 @@ public class CodexTransportChecks {
             if(vendor==null){
                 mockSiwc(queue);
                 queue.reply(MODELS,"synthetic-token-1",syntheticCatalog);
+                provider.models(false);
             }
             check(provider.agentSpec(selection,images).id().equals(model));
             for(String line;(line=input.readLine())!=null;){
@@ -800,8 +807,7 @@ public class CodexTransportChecks {
                 if(mislabeled)check(vendor==null&&effort.isEmpty());
                 var reply=new StringBuilder(mislabeled?metadata():"");
                 for(int i=0;i<frames.length();i++)reply.append(sse(frames.getJSONObject(i)));
-                String token="synthetic-token-"+(posts+2);
-                if(vendor==null)queue.reply(MODELS,token,syntheticCatalog);
+                String token="synthetic-token-"+(posts+3);
                 var r=queue.reply(vendor==null?ENDPOINT:vendor.codexUrl(),vendor==null?token:KEY,reply.toString());
                 if(mislabeled){
                     r.mime=switch(posts%3){case 0->null;case 1->"application/json";default->"text/plain";};

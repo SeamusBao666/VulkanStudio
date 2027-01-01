@@ -83,6 +83,7 @@ final class AgentChecks {
         ui.switchTo(gpt?"OpenAI":"DeepSeek");
         if(!adkSelected()){ui.click("modePicker");test.press("Agent · ADK");}
         check(adkSelected(),"ADK mode missing");
+        ui.enterKey();
         ui.click("modelPicker");
         if(gpt){
             var list=((AlertDialog)field(ui.panel,"popup")).getListView();
@@ -92,7 +93,6 @@ final class AgentChecks {
             });
         }else test.press(model);
         test.press(gpt?"中  (medium)":"高  (high)");
-        ui.enterKey();
         check(adkSelected(),"first setup changed selected mode");
         check(ApiVendor.selected.ready()&&extra==0&&posts.isEmpty()&&!activity.operator.active(),"implicit request");
         ((AiHistory)field(ui.panel,"history")).enabled(false);

@@ -9,4 +9,8 @@
     <string name="model_without_images">若任务需要看图，请选择视觉模型。也可移除本轮图片，继续用同一个模型处理文字和其他已选内容。Agent 会收到未附图的说明。</string>
     <string name="model_send_without_images">移除图片并发送</string>
     <string name="model_omitted_images_note">本轮未发送图片，请说明这一限制。只处理能从现有文字、代码和日志独立确定的部分。若必须看图，请先询问，不要猜测图中内容。</string>
+    <string name="model_login">登录后查看模型</string>
+    <string name="model_fetching">正在查询模型</string>
+    <string name="model_empty">未查到可用模型</string>
+    <string name="model_missing">当前模型不可用，请重新选择。</string>
 </resources>

@@ -9,4 +9,8 @@
     <string name="model_without_images">If the image is essential, choose a vision model. You can remove the images and send only the text and other selected context to this same model. The Agent will be told that the images were omitted.</string>
     <string name="model_send_without_images">Remove images and send</string>
     <string name="model_omitted_images_note">Images were not sent. State this limitation. Work only from available text, code and logs. If an image is required, ask for it instead of guessing.</string>
+    <string name="model_login">Sign in to see models</string>
+    <string name="model_fetching">Loading models</string>
+    <string name="model_empty">No models returned</string>
+    <string name="model_missing">Model unavailable. Choose another model.</string>
 </resources>

@@ -367,6 +367,15 @@ public final class CodexCliPlanChecks {
             client.models(token,false);
             check(client.catalogDefault(false,false).equals("chat")&&client.catalogDefault(false,true).isEmpty());
             check(client.catalogDefault(true,false).isEmpty()&&queue.pending.isEmpty());
+            // The UI pins the login directory's recommendation, independently of the legacy
+            // decoder's unpinned fallback. A model name is not a vendor ranking.
+            var entries=list(listed("plain-first",false),listed("codex-second",false));
+            queue.reply(MODELS,token,obj("models",entries).toString());
+            client.models(token,false);
+            check(client.initialModel().equals("plain-first"));
+            queue.reply(MODELS,token,obj("models",entries,"default_model","codex-second").toString());
+            client.models(token,false);
+            check(client.initialModel().equals("codex-second")&&queue.pending.isEmpty());
         }finally{client.close();}
     }
     private static void subscription()throws Exception{
@@ -380,10 +389,10 @@ public final class CodexCliPlanChecks {
         blocked("REQ-MENU",()->convert("CHATGPT",execRequest(),false));
         try(var provider=new ChatGptProvider(auth,stats)){
             queue.reply(MODELS,"synthetic-token-1",catalog);
+            provider.models(false);
             var selected=provider.agentSpec(choice,false);
             check(selected.id().equals(ASTRA));
-            queue.reply(MODELS,"synthetic-token-2",catalog);
-            var post=queue.reply(ENDPOINT,"synthetic-token-2",finish(execCall(),completed(execCall())));
+            var post=queue.reply(ENDPOINT,"synthetic-token-3",finish(execCall(),completed(execCall())));
             post.mime=null;post.fragmented=true;
             var sink=new ArrayList<String>();
             provider.streamCodex(choice,editorRequest(false),sink::add,YES);
@@ -399,9 +408,8 @@ public final class CodexCliPlanChecks {
                     editorRequest(true,received,output("custom_tool_call_output").put("call_id","c2")),
                     editorRequest(true,received,output("function_call_output"))))
                 reject(()->provider.streamCodex(choice,bad,sink::add,YES));
-            check(auth.tokens==2&&stats.posts==1&&queue.pending.isEmpty());
-            queue.reply(MODELS,"synthetic-token-3",catalog);
-            var followup=queue.reply(ENDPOINT,"synthetic-token-3",frames(answer()));
+            check(auth.tokens==3&&stats.posts==1&&queue.pending.isEmpty());
+            var followup=queue.reply(ENDPOINT,"synthetic-token-4",frames(answer()));
             provider.streamCodex(choice,editorRequest(true,received,receipt),sink::add,YES);
             check(followup.closed&&stats.posts==2&&stats.usage==2&&queue.pending.isEmpty());
             var input=followup.sent().getJSONArray("input");
@@ -417,9 +425,9 @@ public final class CodexCliPlanChecks {
             var blockedStats=new Stats();
             try(var provider=new ChatGptProvider(new ChatGptAuth(),blockedStats)){
                 queue.reply(MODELS,"synthetic-token-1",catalog);
+                provider.models(false);
                 check(ASTRA.equals(provider.agentSpec(choice,false).id()));
-                queue.reply(MODELS,"synthetic-token-2",catalog);
-                var post=queue.reply(ENDPOINT,"synthetic-token-2",data);
+                var post=queue.reply(ENDPOINT,"synthetic-token-3",data);
                 post.mime=null;
                 var sink=new ArrayList<String>();
                 blocked("SSE-112",()->provider.streamCodex(choice,editorRequest(false),sink::add,YES));
@@ -502,6 +510,7 @@ public final class CodexCliPlanChecks {
         var ds=ApiVendor.DEEPSEEK;
         var oa=ApiVendor.OPENAI;
         String trial="deepseek-test-preview";
+        check(!ds.ready()&&ds.codexCandidates().isEmpty()&&ds.models(false,true).isEmpty()&&ds.directory().isEmpty());
         check("deepseek-v4-pro".equals(ds.codexDefaultId(false)));
         check(ds.codexSupported("deepseek-flash","high")&&ds.codexDefaultId(true).equals("deepseek-flash"));
         check(!ds.codexAllowed("deepseek-FLASH","",true));
@@ -512,6 +521,16 @@ public final class CodexCliPlanChecks {
         check(!oa.codexAllowed("sk-fake","",true)&&!ds.codexAllowed("https://example.invalid","",true));
         try{
             ds.configure("test-only-offline-provider");
+            var first=obj("id",trial);
+            var second=obj("id","deepseek-flash");
+            var directory=obj("data",list(first,second));
+            check(ApiCatalog.fetch(ds,path->directory).initial().equals(trial));
+            first.put("rank",7);second.put("rank",3);
+            check(ApiCatalog.fetch(ds,path->directory).initial().equals("deepseek-flash"));
+            first.put("recommended",true);
+            check(ApiCatalog.fetch(ds,path->directory).initial().equals(trial));
+            second.put("is_default",true);
+            check(ApiCatalog.fetch(ds,path->directory).initial().equals("deepseek-flash"));
             var rows=list(obj("id",trial,"input_modalities",list("text"),"effort",obj("supported_levels",list("high")),
                 "api_capabilities",obj("anthropic_messages",obj("tool_update","addition-only"))),
                 obj("id","deepseek-other","api_capabilities",obj("responses",obj("supported",false))),
@@ -535,6 +554,7 @@ public final class CodexCliPlanChecks {
             check(!ds.codexSupported(pro,"high")&&ds.codexEffort(pro,"high").equals("high"));
             check(!ds.entry(pro).usable(true,true)&&ds.entry(pro).usable(false,true));
             ds.configure("other-test-only-offline-provider");
+            check(ds.codexCandidates().isEmpty()&&ds.models(false,true).isEmpty()&&ds.initial(false).isEmpty());
             check(!ds.codexSupported(trial,"")&&ds.codexSupported("deepseek-v4-pro",""));
         }finally{ds.configure(null);}
         System.out.println("PASS official route, explicit unknown, negative capabilities, image, effort and account boundaries");

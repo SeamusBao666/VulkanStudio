@@ -1427,13 +1427,16 @@ public final class StudioActivity extends Activity {
         general.setOnDismissListener(d->{if(d==general)general=null;});
         setting(body,R.string.settings_background_tasks,R.string.settings_background_hint,"background_tasks",
             enabled->operator.backgroundChanged());
-        assistant.codex.planPermission(body,general);
         setting(body,R.string.settings_keep_awake,R.string.settings_awake_hint,"keep_awake",deviceRunner::keepAwake);
         general.show();
     }
     private void setting(LinearLayout body,int title,int hint,String key,Consumer<Boolean> change){
         var dialog=general;
         var prefs=settings(this);
+        boolean background=title==R.string.settings_background_tasks;
+        var panel=assistant.codex;
+        long login=background?panel.backgroundSession():-1;
+        java.util.function.BooleanSupplier effective=()->prefs.getBoolean(key,true)&&(login<0||panel.planBackground());
         var toggle=new CheckBox(this);
         toggle.setText(title);
         toggle.setTag(title);
@@ -1441,21 +1444,29 @@ public final class StudioActivity extends Activity {
         toggle.setTextSize(15);
         toggle.setMinHeight(ui.dp(48));
         toggle.setButtonTintList(android.content.res.ColorStateList.valueOf(MINT));
-        toggle.setChecked(prefs.getBoolean(key,true));
+        toggle.setChecked(effective.getAsBoolean());
         toggle.setSaveEnabled(false);
         toggle.setFilterTouchesWhenObscured(true);
         controls.protect(toggle);
         toggle.setOnClickListener(v->{
-            if(controls.clicking()||!foreground()||dialog!=general||!v.hasWindowFocus()){
-                toggle.setChecked(prefs.getBoolean(key,true));
+            boolean enabled=toggle.isChecked();
+            if(controls.clicking()||!foreground()||dialog!=general||!dialog.isShowing()||!v.hasWindowFocus()
+                ||background&&login!=panel.backgroundSession()||enabled==effective.getAsBoolean()){
+                toggle.setChecked(effective.getAsBoolean());
                 return;
             }
-            boolean enabled=toggle.isChecked();
+            // Only a deliberate touch on this protected control may change the current plan grant.
+            if(login>=0&&!panel.changePlanBackground(login,enabled)){
+                toggle.setChecked(effective.getAsBoolean());
+                operator.backgroundChanged();
+                hint(getString(R.string.plan_background_save_failed));
+                return;
+            }
             prefs.edit().putBoolean(key,enabled).apply();
             change.accept(enabled);
         });
         body.addView(toggle,ui.params(ui.match,ui.wrap));
-        var help=ui.label(getString(hint),13,MUTED,false);
+        var help=ui.label(getString(login>=0?R.string.plan_background_notice:hint),13,MUTED,false);
         help.setSingleLine(false);
         help.setEllipsize(null);
         ui.pad(help,4,0,4,8);

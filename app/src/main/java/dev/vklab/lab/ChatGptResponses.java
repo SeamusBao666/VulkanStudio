@@ -75,13 +75,15 @@ final class ChatGptResponses {
     private static final Observer NONE=new Observer(){};
     private final Observer observer;
     private final BooleanSupplier sessionActive;
-    // One task owns one connection. Never reuse a catalog across tokens or sessions.
+    // Connections are per task. Only the authenticated provider can attach its current login directory.
     private JSONObject catalog;
     private String catalogOwner;
     void reuseCatalogFor(String tokenFingerprint){
         if(!tokenFingerprint.equals(catalogOwner))catalog=null;
         catalogOwner=tokenFingerprint;
     }
+    JSONObject directory(){return catalog;}
+    void attachDirectory(JSONObject value){catalog=value;}
     ChatGptResponses(){this(NONE,()->true);}
     ChatGptResponses(Observer observer,BooleanSupplier sessionActive){
         this.observer=observer;
@@ -148,6 +150,25 @@ final class ChatGptResponses {
         turn.agent=agent;
         try{return select(turn,catalog);}
         catch(Failure unavailable){return "";}
+    }
+
+    List<Model> imageModels(){
+        var turn=new Turn();
+        turn.image=true;
+        turn.listing=true;
+        try{select(turn,catalog);}
+        catch(Failure unavailable){return List.of();}
+        return List.copyOf(turn.choices);
+    }
+    String initialModel(){
+        var all=catalog==null?null:catalog.optJSONArray("models");
+        var first=new ModelProvider.Recommendation();
+        for(int i=0;all!=null&&i<all.length();i++){
+            var row=all.optJSONObject(i);
+            if(row==null)row=new JSONObject();
+            first.accept(catalog,row,identifier(row.opt("slug")));
+        }
+        return first.id();
     }
 
     List<Model> models(String token,boolean image) throws Exception {
@@ -257,7 +278,7 @@ final class ChatGptResponses {
             turn.check();
             observer.stage(Stage.MODELS);
             String model;
-            if(!turn.listing&&catalog!=null&&catalogOwner!=null)model=select(turn,catalog);
+            if((!turn.listing||turn.agent)&&catalog!=null&&catalogOwner!=null)model=select(turn,catalog);
             else{
                 model=request(turn,accessToken,null);
                 if(catalogOwner!=null)catalog=turn.catalog;

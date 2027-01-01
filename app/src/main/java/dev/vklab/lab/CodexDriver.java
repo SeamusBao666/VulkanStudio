@@ -83,6 +83,7 @@ final class CodexDriver implements AgentDriver, ServiceConnection {
 
     // Never display a native or parser exception, request ID, payload, or URL.
     String describe(Throwable error,ModelProvider.Failure safe,ModelProvider.Stage stage){
+        if(error instanceof CliSession.Conflict)return context.getString(R.string.engine_codex_conflict);
         if(error instanceof CodexStdio.Changed)return context.getString(R.string.engine_codex_changed);
         if(error instanceof CodexStdio.Failure rpc&&safe==null){
             String location=switch(rpc.code.split("_",2)[0]){

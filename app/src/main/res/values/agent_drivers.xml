@@ -16,4 +16,5 @@
     <string name="runtime_missing">Install the signed VicoFun Runtime for Codex on ARM64.</string>
     <string name="runtime_unfinished">Could not verify that the previous task stopped. In Android app settings, force stop VicoFun Runtime and try again. Keep app data. [CX-BIND-009]</string>
     <string name="runtime_failed">Could not open VicoFun Runtime. Check the component and try again.</string>
+    <string name="engine_codex_conflict">The editor and CLI have different drafts. Earlier changes were kept. Review the active project before retrying.</string>
 </resources>

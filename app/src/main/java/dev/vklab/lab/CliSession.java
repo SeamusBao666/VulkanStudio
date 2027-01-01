@@ -35,6 +35,10 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
     private final Set<String> writers=new HashSet<>();
     private boolean abandoned;
     private int inputRevision;
+    // Only an opaque revision travels with a verified tool origin. No file content
+    // or project identity is taken from model-supplied arguments or MCP metadata.
+    private final Map<String,String> targets=new HashMap<>();
+    static final class Conflict extends IOException {}
     private String nonce;
     private record Request(String session,Object seq){}
     private final Set<Request> seen=new HashSet<>();
@@ -117,14 +121,15 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
             throw new ModelProvider.Failure("请等待设备降温后再启动 Codex。",ModelProvider.Reason.INTERRUPTED);
         power.addThermalStatusListener(heat);
         check();
+        // Freeze the starting tree before any cold-start Activity can change focus.
+        base=workspace.snapshot();
         peer=RuntimeGate.open(editor,()->!closed);
         check();
         responses=new CliEndpoint("/v1/responses","text/event-stream",bytes->{
             try{return post(bytes);}catch(Exception problem){if(!closed)failure.accept(problem);throw problem;}
         });
-        base=workspace.snapshot();
         mcp=new CliEndpoint("/mcp","application/json",this::mcp);
-        if(remember&&scope.equals(ledger.getString("scope",null))&&
+        if(remember&&workspace.remember()&&!workspace.awaitingState()&&scope.equals(ledger.getString("scope",null))&&
             hash(new JSONObject(new TreeMap<>(base.files())).toString()).equals(ledger.getString("tree",null)))
             prior=ledger.getString("thread",null);
         nonce=prior==null?null:ledger.getString("nonce",null);
@@ -175,25 +180,31 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
         check();
         var now=workspace.snapshot();
         var files=peer.snapshot();
-        if(!now.project().equals(base.project()))throw new CodexStdio.Changed();
-        if(abandoned&&!base.files().equals(files))throw new CodexStdio.Changed();
+        // A UI visit does not retarget the native tree. Only a successful state
+        // observation or a checked editor operation below can replace it.
+        if(workspace.awaitingState()){
+            if(!base.files().equals(files))throw new Conflict();
+            return;
+        }
+        if(!now.project().equals(base.project()))throw new Conflict();
+        if(abandoned&&!base.files().equals(files))throw new Conflict();
         abandoned=false;
         if(inputRevision!=images.delivered()&&base.files().equals(now.files())&&base.files().equals(files)){
             inputRevision=images.delivered();
             base=now;
         }
         if(!base.files().equals(files)){
-            if(!now.equals(base))throw new CodexStdio.Changed();
+            if(!now.equals(base))throw new Conflict();
             base=workspace.commit(base,files,UUID.randomUUID().toString());
             if(!base.files().equals(files))throw new CodexStdio.Changed();
         }else if(!now.equals(base)){
             // Only refresh from host actions below, never silently absorb a manual edit.
-            throw new CodexStdio.Changed();
+            throw new Conflict();
         }
     }
     private void changed()throws IOException{
         var now=workspace.snapshot();
-        if(!now.project().equals(base.project()))throw new CodexStdio.Changed();
+        if(workspace.awaitingState())return;
         if(!now.equals(base)){peer.replace(base.files(),now.files());base=now;}
     }
     public void consume(String key,String name,JSONObject args)throws IOException{
@@ -219,6 +230,8 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
             if("function_call_output".equals(entry.opt("type")))bindings.receipt(entry.getString("call_id"));
         }
         images.nativeInput(input,compact,prior!=null);
+        // Pin the request before waiting for the network, not after a possible UI switch.
+        String revision=base.revision();
         var frames=new ArrayList<String>();
         try{host.post(body,frames::add);}
         catch(Exception e){
@@ -235,6 +248,11 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
             var item=input.getJSONObject(i);
             if("agent_message".equals(item.opt("type")))messages.add(hash(item.toString()));
         }
+        if(inputRevision!=images.delivered()&&writers.isEmpty()){
+            // Only the request that actually contained the steer may adopt its revision.
+            sync();
+            revision=base.revision();
+        }
         var items=result.getJSONArray("output");
         for(int i=0;i<items.length();i++){
             var item=items.getJSONObject(i);
@@ -242,6 +260,7 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
                 var metadata=data.getJSONObject("client_metadata").getString("x-codex-turn-metadata");
                 var turn=ApiReply.strict(metadata).getString("turn_id");
                 bindings.register(item.getString("id"),item.getString("call_id"),id,turn);
+                targets.put(item.getString("id"),revision);
                 awaitingCodeMode=true;
                 mark("accepted");
             }
@@ -254,6 +273,7 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
             var metadata=data.getJSONObject("client_metadata").getString("x-codex-turn-metadata");
             bindings.register(item.getString("id"),key,id,ApiReply.strict(metadata).getString("turn_id"),
                 name,ApiReply.strict(item.getString("arguments")));
+            targets.put(item.getString("id"),revision);
             mark("direct");
         }
         var out=new StringBuilder();
@@ -316,10 +336,21 @@ final class CliSession implements CodexStdio.Native, AutoCloseable {
         mark("consumed");
         boolean success=false;
         try{
+            String origin=meta.getString("itemId");
             sync();
+            boolean fresh=base.revision().equals(targets.get(origin));
+            boolean observe=workspace.awaitingState();
             host.tool(key,name,AgentDriver.Phase.STARTED);
-            var result=host.actions().call(name,args.toString());
-            check();changed();
+            var result=(fresh&&!observe)||name.equals("state")?
+                workspace.invoke(host.actions(),base,name,args.toString()):
+                new AgentDriver.Result("工程或版本已变化，旧操作未执行。请先用 state 核对当前工程。",true);
+            check();
+            changed();
+            // A script can continue after its own edit. Project changes and state
+            // observations require a new model call before accepting another write.
+            if(!result.error()&&fresh&&!observe&&!workspace.awaitingState()&&
+                !"state".equals(name)&&!"workspace".equals(name))
+                targets.put(origin,base.revision());
             if(result.attachment()!=null)throw new IOException();
             var content=new JSONArray().put(obj("type","text","text",result.content()));
             for(var url:result.images()){

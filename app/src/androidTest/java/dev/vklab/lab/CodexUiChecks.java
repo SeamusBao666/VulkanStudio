@@ -228,14 +228,14 @@ final class CodexUiChecks {
         test.waitForIdleSync();
         try{
             ui.click("builtinTab");option(vendor.title);
+            ui.enterKey();
             if(!glm){
                 ui.click("modelPicker");choose(model);
                 if(vendor==ApiVendor.GEMINI)choose(a.getString(R.string.ui_provider_default));
             }
-            ui.enterKey();
             var selection=panel.choices().model();
             check(ApiVendor.selected==vendor&&vendor.ready()&&posts.isEmpty()&&!ApiKeyStorage.saved(a,vendor)&&
-                (glm?ModelProvider.Selection.AUTO.equals(selection):model.equals(selection.slug())),"account setup");
+                model.equals(selection.slug()),"account setup");
             var history=(AiHistory)field(panel,"history");
             boolean remember=history.enabled();
             history.enabled(false);
@@ -270,24 +270,25 @@ final class CodexUiChecks {
     private void glmMenu(boolean image,boolean manual)throws Exception{
         int count=posts.size();
         String automatic=a.getString(R.string.ui_auto_prefix)+vendor.ids.get(image?1:0);
-        String custom=a.getString(R.string.ui_custom_model);
-        String title=a.getString(R.string.ai_model,vendor.defaultId(image));
-        check(ModelProvider.Selection.AUTO.equals(panel.choices().model())
-            &&main(()->title.equals(text((View)field(panel,"modelPicker")))),"GLM default changed");
+        var frozen=panel.choices().model();
+        var title=a.getString(R.string.ai_model,frozen.slug());
+        check(frozen.slug().equals(vendor.ids.get(manual?1:0))&&panel.choices().automatic()
+            &&main(()->title.equals(text((View)field(panel,"modelPicker")))),"GLM auto changed on attachment");
         ui.click("modelPicker");
         main(()->{
             var dialog=(AlertDialog)field(panel,"popup");
             var rows=dialog.getListView();
-            var expected=image?List.of(automatic,vendor.ids.get(1),custom):List.of(automatic,model,vendor.ids.get(1),custom);
-            check(rows.getCount()==expected.size()&&rows.getCheckedItemPosition()==0
-                &&!ApiChecks.visible(dialog.getButton(AlertDialog.BUTTON_NEUTRAL)),"GLM presets or refresh");
-            for(int i=0;i<rows.getCount();i++)check(expected.get(i).equals(rows.getItemAtPosition(i)),"GLM model order");
+            check(rows.getCount()==4&&rows.getCheckedItemPosition()==(image&&!manual?1:0)
+                &&a.getString(R.string.ui_custom_model).equals(rows.getItemAtPosition(3))
+                &&!ApiChecks.visible(dialog.getButton(AlertDialog.BUTTON_NEUTRAL)),"GLM presets, manual ID or refresh");
+            check(automatic.equals(rows.getItemAtPosition(0)),"GLM default option");
+            for(int i=1;i<3;i++)check(rows.getItemAtPosition(i).toString().startsWith(vendor.ids.get(i-1)),"GLM model order");
             return null;
         });
         choose(manual?vendor.ids.get(1):automatic);
         var choice=panel.choices().model();
-        check(posts.size()==count&&choice.effort().isEmpty()&&choice.slug().equals(manual?vendor.ids.get(1):""),
-            "GLM model, discovery or reasoning level");
+        check(posts.size()==count&&choice.effort().isEmpty()&&choice.slug().equals(vendor.ids.get(image?1:0))
+            &&panel.choices().automatic()!=manual,"GLM model, discovery or reasoning level");
     }
     private void glmPost(ProviderContract.Mock post,AiImage image)throws Exception{
         var body=new JSONObject(post.sent.toString("UTF-8"));
@@ -366,14 +367,20 @@ final class CodexUiChecks {
         check(vendor==ApiVendor.selected&&!vendor.ready(),"unexpected account");
         if(!BuildConfig.CHATGPT_PLAN)check(main(()->"offline draft".contentEquals(((EditText)field(panel,"input")).getText())
             &&!AiRequestService.busy()&&!ChatGptAuth.authorizing()&&!a.operator.active()),"first provider changed draft or sent a request");
-        // Select a bundled preset while signed out so that no catalogue request is possible.
+        // Signed-out accounts have no model list. Seed a test-only authenticated directory.
         check(main(()->{
             var picker=(TextView)field(panel,"modelPicker");
             var label=picker.getText().toString();
-            return label.equals(a.getString(R.string.ai_model,a.getString(R.string.ui_choose_model)))
+            return !picker.isEnabled()&&label.equals(a.getString(R.string.ai_model,a.getString(R.string.model_login)))
                 &&label.contentEquals(picker.getContentDescription())&&label.contentEquals(picker.getTooltipText())
                 &&picker.getLineCount()==1&&picker.getLayout().getEllipsisCount(0)==0;
         }),"API selection mislabeled as plan");
+        main(()->{
+            vendor.configure("offline-test-"+UUID.randomUUID());
+            DirectoryFixture.ready(vendor,model);
+            var change=CodexPanel.class.getDeclaredMethod("keyChanged",ApiVendor.class,String.class);
+            change.setAccessible(true);change.invoke(panel,vendor,"");return null;
+        });
         ui.click("modelPicker");choose(model);choose("("+effort+")");
         var expected=new ModelProvider.Selection(model,effort);
         check(expected.equals(field(panel,"selection")),"model not selected");
@@ -413,7 +420,6 @@ final class CodexUiChecks {
             var input=(EditText)field(panel,"input");
             main(()->{
                 factory.set(panel,offline);
-                vendor.configure("offline-test-"+UUID.randomUUID());
                 var synthetic=new AiHistory(a,vendor);
                 synthetic.enabled(false);history.set(panel,synthetic);
                 // Mirror the normal account setup callback after the in-memory binding.

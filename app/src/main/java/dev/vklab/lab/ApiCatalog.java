@@ -16,10 +16,14 @@ final class ApiCatalog {
     }
     private final Map<String,Entry> entries;
     private final Set<String> incompatible;
+    private final String initial;
+    String initial(){return entries.containsKey(initial)?initial:"";}
+
     private final ApiVendor vendor;
     // Explicit protocol exclusions apply only to Codex. They must not hide working ADK models.
     private final Set<String> noResponses;
-    private ApiCatalog(ApiVendor vendor,Map<String,Entry> source,Set<String> incompatible,Set<String> noResponses){
+    private ApiCatalog(ApiVendor vendor,Map<String,Entry> source,Set<String> incompatible,Set<String> noResponses,String initial){
+        this.initial=initial;
         this.vendor=vendor;
         this.noResponses=Set.copyOf(noResponses);
         entries=Collections.unmodifiableMap(new LinkedHashMap<>(source));
@@ -41,6 +45,7 @@ final class ApiCatalog {
     }
     interface Page { JSONObject read(String path)throws Exception; }
     static ApiCatalog fetch(ApiVendor vendor,Page page)throws Exception{
+        var first=new ModelProvider.Recommendation();
         var all=new LinkedHashMap<String,Entry>();
         var incompatible=new HashSet<String>();
         var noResponses=new HashSet<String>();
@@ -60,7 +65,10 @@ final class ApiCatalog {
             JSONArray models=root.getJSONArray(gemini?"models":"data");
             for(int i=0;i<models.length();i++){
                 var row=models.getJSONObject(i);
-                if(!(row.opt(gemini?"name":"id") instanceof String id))continue;
+                String raw=row.opt(gemini?"name":"id") instanceof String value?value:"";
+                first.accept(root,row,gemini&&raw.startsWith("models/")?raw.substring(7):raw);
+                if(raw.isEmpty())continue;
+                String id=raw;
                 if(gemini){
                     if(!id.startsWith("models/"))continue;
                     id=id.substring(7);
@@ -102,7 +110,7 @@ final class ApiCatalog {
             }else cursor="";
             if(cursor.isEmpty()){
                 incompatible.forEach(all::remove);
-                return new ApiCatalog(vendor,all,incompatible,noResponses);
+                return new ApiCatalog(vendor,all,incompatible,noResponses,first.id());
             }
             if(cursor.length()>4096||!cursors.add(cursor))throw new IOException();
         }

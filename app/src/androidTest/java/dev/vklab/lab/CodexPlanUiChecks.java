@@ -102,8 +102,12 @@ final class CodexPlanUiChecks {
                     "access","not-a-token-offline","expires",System.currentTimeMillis()/1000+600));
                 check(auth.temporary()&&auth.planGranted()&&emptyStore(a),"synthetic plan not memory-only");
             }
-            history.enabled("astra-mode-resume".equals(mode)||"astra-mode-child-read".equals(mode));
-            if(report!=null)fixture.cliExercise(report,mode);
+            history.enabled("astra-mode-resume".equals(mode)||"astra-mode-child-read".equals(mode)||"astra-background".equals(mode));
+            if(report!=null){
+                fixture.cliExercise(report,mode);
+                report.putInt("catalogs",fixture.catalogs.get());
+                check(fixture.catalogs.get()==1,"additional catalog GET during a single SIWC login");
+            }
             else if(picker||background){
                 var old=fixture.panel.engine();
                 try{
@@ -135,6 +139,11 @@ final class CodexPlanUiChecks {
         var approval=a.approvalMode();
         result.putString("policy",approval.name());
         String readNonce=null;
+        boolean manualRun=mode.equals("astra-decision-run");
+        if(manualRun){
+            source.files.put(Project.ENTRY,"#include <stdio.h>\nint main(){puts(\"VF_RUN_7\");return 0;}");
+            source.check();
+        }
         if(mode.equals("astra-mode-child-read")){
             readNonce="VF_READ_"+UUID.randomUUID().toString().replace("-","");
             source.files.put("src/readback.h","// "+readNonce+"\n");
@@ -147,10 +156,12 @@ final class CodexPlanUiChecks {
         test.waitForIdleSync();
         ui.click("builtinTab");option("OpenAI");option(a.getString(R.string.ui_chatgpt_sign_in));
         ui.click("modePicker");option("Agent · Codex");
+        test.awaitUi(()->!panel.choices().model().slug().isEmpty()&&catalogs.get()==1,"one login catalog");
+        if(mode.equals("astra-background")){PlanBackgroundChecks.cli(test,a,this,result);return;}
         if(mode.equals("astra-model-label")){
             var picker=(TextView)field(panel,"modelPicker");
-            check(main(()->a.getString(R.string.ai_model,a.getString(R.string.ui_choose_model)).contentEquals(picker.getText())),
-                "fabricated subscription model before listing");
+            check(main(()->a.getString(R.string.ai_model,MODEL).contentEquals(picker.getText())),
+                "automatic subscription lookup");
             ui.click("modelPicker");waitForModels();
             main(()->{
                 var label=a.getString(R.string.ai_model,MODEL);
@@ -162,7 +173,7 @@ final class CodexPlanUiChecks {
                 return null;
             });
             test.waitForIdleSync();
-            check(main(()->panel.choices().model().equals(ModelProvider.Selection.AUTO))&&
+            check(main(()->panel.choices().automatic()&&panel.choices().model().equals(new ModelProvider.Selection(MODEL,"")))&&
                 catalogs.get()==1&&posts.isEmpty()&&unexpected.get()==0,"unexpected request or persistence");
             result.putString("label",MODEL);
             result.putInt("catalogs",catalogs.get());
@@ -182,8 +193,8 @@ final class CodexPlanUiChecks {
         }
         String decision=mode.startsWith("astra-decision-")?mode.substring("astra-decision-".length()):"";
         if(!decision.isEmpty()){
-            check(Set.of("allow","deny","stale","cancel","hold","recreate").contains(decision),"fixture choice");
-            mode="astra-mode-edit";
+            check(Set.of("allow","deny","stale","cancel","hold","recreate","run").contains(decision),"fixture choice");
+            mode=manualRun?"astra-mode-manual-run":"astra-mode-edit";
         }
         boolean review=mode.equals("siwc-review");
         boolean mcp=review||mode.equals("siwc-native");
@@ -191,7 +202,8 @@ final class CodexPlanUiChecks {
         boolean childCase=readNonce!=null||mode.equals("astra-mode-child");
         boolean probe=mode.startsWith("astra-mode-")||mode.equals("astra-native");
         boolean trial=mode.equals("astra-mode-edit-run"),boundary=mode.equals("astra-mode-edit-boundary");
-        boolean modify=mode.equals("astra-mode-edit")||trial||boundary;
+        boolean separate=mode.equals("astra-mode-workspace-run");
+        boolean modify=mode.equals("astra-mode-edit")||trial||boundary||separate;
         boolean interrupt=mode.equals("astra-mode-break");
         boolean write=interrupt||mode.equals("astra-mode-write");
         boolean resume=mode.equals("astra-mode-resume");
@@ -216,6 +228,12 @@ final class CodexPlanUiChecks {
                 case "astra-mode-write","astra-mode-break" -> ModeWrite.SCRIPT;
                 case "astra-mode-multi" -> "for(const q of ['31415','return']) {if(q==='return') await yield_control();text(await tools.mcp__vf__find({text:q}));}";
                 case "astra-mode-wait" -> "await yield_control();text(String(31000+415));";
+                case "astra-mode-manual-run" -> "text(await tools.mcp__vf__run({capture:0}));";
+                case "astra-mode-workspace-run" ->
+                    "text(await tools.mcp__vf__workspace({op:'list'}));"+
+                    "text(await tools.mcp__vf__edit({path:'main.cpp',old:'int main(){return 31415;}',"+
+                    "text:'#include <stdio.h>\\nint main(){puts(\"VF_RUN_7\");return 0;}'}));"+
+                    "text(await tools.mcp__vf__run({capture:0}));";
                 case "astra-mode-edit-run","astra-mode-edit-boundary" ->
                     "text(await tools.mcp__vf__edit({path:'main.cpp',old:'int main(){return 31415;}',"+
                     "text:'#include <stdio.h>\\nint main(){puts(\"VF_RUN_7\");return 0;}',then:'run',capture:0}));";
@@ -248,7 +266,7 @@ final class CodexPlanUiChecks {
             replies.clear();
             for(int n=0;n<8;n++)replies.add(new Reply(null,"CHILD_FIXTURE",false));
         }
-        var task=send(trial?"$vf-project 把 main.cpp 改成打印 VF_RUN_7，编译运行。":probe&&!mode.equals("astra-native")?"$vf-project 测试":"测试",replies.toArray(Reply[]::new));
+        var task=send(manualRun?"$vf-project 编译运行当前工程。":trial||separate?"$vf-project 把 main.cpp 改成打印 VF_RUN_7，编译运行。":probe&&!mode.equals("astra-native")?"$vf-project 测试":"测试",replies.toArray(Reply[]::new));
         var grant=field(a.operator,"current");
         int prompts=0;
         for(int n=0;n<200&&main(()->a.operator.active());n++){
@@ -280,6 +298,11 @@ final class CodexPlanUiChecks {
                         check(a.getPackageName().equals("dev.vklab.lab.cliproof")&&a.foreground()
                             &&a.current().sameContents(source)&&dialog.isShowing()&&field(grant,"confirmation")==dialog
                             &&field(a.operator,"current")==grant,"wrong QA dialog");
+                        if(manualRun){
+                            var message=(TextView)dialog.findViewById(android.R.id.message);
+                            check(message!=null&&message.getText().toString().contains(source.name)&&
+                                message.getText().toString().contains(a.getString(R.string.agent_draft_build)),"unexpected run prompt");
+                        }
                         if(decision.equals("stale"))a.setRate(a.ratePreference()==30?60:30);
                         if(decision.equals("cancel"))dialog.cancel();
                         else check(dialog.getButton(decision.equals("deny")?AlertDialog.BUTTON_NEGATIVE:
@@ -386,6 +409,22 @@ final class CodexPlanUiChecks {
             check(main(()->tabs.redo.isEnabled()&&tabs.redo.performClick()),"redo");
             test.awaitUi(()->ModeWrite.current(a),"reapplied");
             result.putBoolean("redone",true);return;
+        }
+        if(manualRun||separate){
+            var trace=result.getString("trace","");
+            int expected=manualRun?1:3;
+            check(prompts==(manualRun?1:0)&&result.getBoolean("needsUser")==manualRun&&
+                approval==(manualRun?Approval.MANUAL:Approval.AUTO)&&!trace.contains("requestNumber")&&
+                !trace.contains("requestString")&&task.totals().tools()==expected&&
+                trace.split("linked consumed",-1).length==expected+1&&trace.contains("turnDone"),
+                "one shared decision per actual operation");
+            if(manualRun)check(result.getBoolean("waitingCleared")&&result.getBoolean("reviewCleared"),"run decision cleared");
+            check(posts.size()==2&&feed.contains(DONE)&&posts.get(1).sent.toString("UTF-8").contains("VF_RUN_7")&&
+                main(()->a.deviceUi().console.getText().toString().contains("VF_RUN_7")&&
+                    a.current().files.get(Project.ENTRY).contains("VF_RUN_7")),"separate run and final answer");
+            result.putInt("prompts",prompts);
+            result.putBoolean("compiledRun",true);
+            return;
         }
         if(modify){
             if(boundary){
@@ -691,7 +730,7 @@ final class CodexPlanUiChecks {
             "input_modalities",new JSONArray().put("text").put("image"),"default_reasoning_level","high");
         if(omitToolHint)model.remove("supports_tools");
         String catalog=obj("models",new JSONArray().put(model)).toString();
-        String textCatalog=obj("models",new JSONArray().put(obj("slug","gpt-5.4-mini","visibility","list",
+        String textCatalog=obj("models",new JSONArray().put(obj("slug",selected,"visibility","list",
             "supports_tools",true,"input_modalities",new JSONArray().put("text")))).toString();
         // Only this instrumentation process lives for the duration of this exercise.
         // Never delegate http(s), including failed requests, to a platform handler.
@@ -813,7 +852,7 @@ final class CodexPlanUiChecks {
             return null;
         });
         test.waitForIdleSync();
-        check(catalogs.get()==2&&posts.isEmpty(),"unexpected requests during selection");
+        check(catalogs.get()==1&&posts.isEmpty(),"unexpected requests during selection");
     }
     StudioOperator.ProviderTask sendHeld(String prompt,String answer)throws Exception{
         return send(prompt,pictureReply("held",answer));
@@ -828,7 +867,7 @@ final class CodexPlanUiChecks {
         return send(posts.isEmpty()?"发送测试消息":"读取当前 main.cpp，核对返回值。",script);
     }
     private StudioOperator.ProviderTask send(String prompt,Reply... script)throws Exception{
-        return sendDraft(ModelProvider.Selection.AUTO,prompt,script);
+        return sendDraft(main(()->panel.choices().model()),prompt,script);
     }
     private StudioOperator.ProviderTask sendDraft(ModelProvider.Selection expected,String prompt,Reply... script)throws Exception{
         check(replies.isEmpty()&&unexpected.get()==0,"leftover request");
@@ -838,7 +877,7 @@ final class CodexPlanUiChecks {
             if(prompt!=null)input.setText(prompt);
             var send=(View)field(panel,"send");
             check(ApiVendor.selected==null&&(panel.manualApproval()||BuildConfig.CLI_RUNTIME&&"dev.vklab.lab.cliproof".equals(a.getPackageName()))
-                &&expected.equals(field(panel,"selection"))&&!a.operator.active()
+                &&!expected.slug().isEmpty()&&expected.equals(field(panel,"selection"))&&!a.operator.active()
                 &&send.isShown()&&send.isEnabled()&&"SEND".equals(send.getTag().toString()),"send state");
             check(send.performClick()&&a.operator.active(),"plan send ignored");
             var task=(StudioOperator.ProviderTask)field(field(a.operator,"current"),"modelTask");
@@ -899,7 +938,7 @@ final class CodexPlanUiChecks {
         var task=send(new Reply(mime,body,false));
         finish(task,prior+1,1,code);
         var visible=feed();
-        check(task.totals().tools()==0&&task.totals().reports()==0&&catalogs.get()==catalog+1&&
+        check(task.totals().tools()==0&&task.totals().reports()==0&&catalogs.get()==catalog&&
             visible.contains(code)&&(!old.contains(code)||visible.lastIndexOf(code)>old.lastIndexOf(code)),
             "missing "+code+" or incomplete response executed");
     }
@@ -1075,23 +1114,38 @@ final class CodexPlanUiChecks {
             ((AiScreenshot)field(panel,"screenshot")).selected().equals(List.of(image))&&
             ((CompoundButton)field(panel,"picture")).isChecked()),"lost draft or selected PNG");
     }
+    private void refreshModels()throws Exception{
+        int count=catalogs.get();
+        ui.click("modelPicker");
+        var old=main(()->(AlertDialog)field(panel,"popup"));
+        main(()->{check(old.isShowing()&&old.getButton(AlertDialog.BUTTON_NEUTRAL).performClick(),"manual refresh");return null;});
+        test.awaitUi(()->{
+            try{return field(panel,"popup") instanceof AlertDialog d&&d!=old&&d.isShowing();}
+            catch(Exception error){throw new AssertionError(error);}
+        },"manual directory refresh");
+        test.waitForIdleSync();
+        check(catalogs.get()==count+1,"unexpected refresh count");
+    }
     private void noVision(String prompt,AiImage image)throws Exception{
         int prior=posts.size(),catalog=catalogs.get();
         attach(image);
         textOnly=true;
         try{
+            refreshModels();
+            main(()->{((AlertDialog)field(panel,"popup")).dismiss();return null;});
+            test.waitForIdleSync();
             var blocked=send(prompt);
             test.awaitUi(()->!a.operator.active(),"text-only plan rejection");
             test.waitForIdleSync();
             String visible=feed();
-            check(visible.contains("当前没有可接收截图的文本模型，请取消附图后再试")||
+            check(visible.contains("所选模型不可用或不支持截图，请重选或取消附图")||
                 visible.contains(a.getString(R.string.ai_images_no_vision)),"missing NO_VISION explanation");
             check(blocked.closed&&blocked.totals().posts()==0&&blocked.totals().tools()==0&&catalogs.get()==catalog+1
-                &&posts.size()==prior&&unexpected.get()==0&&main(()->ModelProvider.Selection.AUTO.equals(field(panel,"selection"))),
+                &&posts.size()==prior&&unexpected.get()==0&&main(()->MODEL.equals(panel.choices().model().slug())),
                 "text-only catalog caused a POST or fallback");
             retained(prompt,image);
         }finally{textOnly=false;}
-        ui.click("modelPicker");
+        refreshModels();
         waitForModels();
         main(()->{
             var rows=((AlertDialog)field(panel,"popup")).getListView();
@@ -1266,7 +1320,7 @@ final class CodexPlanUiChecks {
         PlanBackgroundChecks.setting(test,a,panel,true,true);
         test.checkpoint("one read and one continuation completed before return from Home");
         var usage=task.totals();
-        check(catalogs.get()==catalog+1&&usage.tools()==1&&usage.reports()==2&&usage.input()==84&&usage.output()==16,
+        check(catalogs.get()==catalog&&usage.tools()==1&&usage.reports()==2&&usage.input()==84&&usage.output()==16,
             "plan accounting");
         for(int i=prior;i<posts.size();i++){
             var post=posts.get(i);

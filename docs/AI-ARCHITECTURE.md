@@ -26,7 +26,7 @@ Git 历史、差异和应用截图进入任务后，`GitActions.observe` 消费�
 
 [内置 Agent](AGENT-DRIVERS.md) 未保存驱动时默认 ADK。仅将旧 Koog 选择迁移到 ADK，保留对话模式与用户数据。每个任务按选择只启动一个上游循环。ADK 使用原生 `LlmAgent`、`Model` 和 `BaseTool`，通过同一供应商客户端保留调用 ID、附件、授权和续接语义。[直装版中的 Codex](CODEX-ISOLATED-BUILD.md)通过 Android 隔离服务和四条匿名管道运行上游 App Server。编辑器核验动态工具、模型终态、调用 ID 和入参，保留账号、网络与执行权。普通直装版包含此服务的原生组件，Lite 和 Play 不包含。
 
-个人候选配置 `-PphoneArm64 -PlocalCodex -Plocal4b -PcliProduct` 单独交付同签名、独立 UID 的 VicoFun Runtime，宿主不打包 Codex JNI。前台入口获得经过身份核验的连接，只把用户授权的代码快照交给组件。项目级 MCP 复用原有业务与权限。回写时复核账号、工程、修订、前台和授权，按收据去重。组件缺失不影响 ADK 和本地 4B。不得从候选配置回退到 JNI 或借用其他厂商的凭据。真实账号验收前仅用于个人验证。
+个人候选配置 `-PphoneArm64 -PlocalCodex -Plocal4b -PcliProduct` 单独交付同签名、独立 UID 的 VicoFun Runtime，宿主不打包 Codex JNI。前台入口获得经过身份核验的连接，只把用户授权的代码快照交给组件。同一账号的历史可跨本地工程延续。每批原生操作锁定一个工程和修订。切换目标后核对新状态，拒绝旧操作。MCP 复用编辑器工具与授权，回写时复核账号、工程、修订、前台和授权，按收据去重。组件缺失不影响 ADK 和本地 4B。不得从候选配置回退到 JNI 或借用其他厂商的凭据。真实账号验收前仅用于个人验证。
 
 ChatGPT 套餐登录仅在个人本地非 Play 构建启用，使用 `-PlocalCodex` 开启。普通直装版的 Codex 通过用户选择的 API 连接工作。ADK 和纯对话共用 OpenAI API、DeepSeek、Claude、Gemini 和 GLM 标准 API 的授权连接。参见[续接及流式错误检查](PROVIDER-COMPATIBILITY.md)。
 

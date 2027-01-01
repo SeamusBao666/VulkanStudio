@@ -81,6 +81,7 @@ final class ApiChecks extends ProviderContract {
         var activate=new FutureTask<Void>(()->{
             check(vendor==ApiVendor.selected&&!vendor.ready(),"provider changed during fixture setup");
             vendor.configure(value);
+            DirectoryFixture.ready(vendor,vendor.ids.get(0));
             change.invoke(panel,vendor,"");
             return null;
         });
@@ -104,6 +105,7 @@ final class ApiChecks extends ProviderContract {
         });
         switchTo("OpenAI");
         check(ApiVendor.selected==ApiVendor.OPENAI&&!ApiVendor.selected.ready(),"OpenAI selection");
+        enterKey();
         click("modelPicker");
         var models=((AlertDialog)field(panel,"popup")).getListView();
         test.runOnMainSync(()->{
@@ -111,7 +113,6 @@ final class ApiChecks extends ProviderContract {
             models.performItemClick(models.getChildAt(1),1,models.getItemIdAtPosition(1));
         });
         test.press("中  (medium)");
-        enterKey();
         check(ApiVendor.selected.ready()&&posts.size()==2,"implicit API request");
         var history=(AiHistory)field(panel,"history");
         history.enabled(false);
@@ -191,6 +192,14 @@ final class ApiChecks extends ProviderContract {
             !new ChatGptAuth(ctx).signedIn(),"dedicated signed-out AVD only");
         return ctx;
     }
+    private void modelDialog()throws Exception{
+        test.awaitUi(()->{
+            try{return field(panel,"popup") instanceof AlertDialog d&&d.isShowing()&&d.getListView()!=null
+                &&field(panel,"listingAccount")==null;}
+            catch(Exception e){throw new AssertionError(e);}
+        },"model list");
+        test.waitForIdleSync();
+    }
     void catalogPicker(StudioActivity a,CodexPanel view)throws Exception{
         panel=view;
         var f=CodexPanel.class.getDeclaredField("builtin");f.setAccessible(true);
@@ -208,24 +217,32 @@ final class ApiChecks extends ProviderContract {
                 if(n==3)mock.status=503;
                 return mock;
             }),old.settings());
-            vendor.configure(KEY+"picker");
-            f.set(panel,fake);
+            var init=new FutureTask<Void>(()->{
+                f.set(panel,fake);
+                vendor.configure(KEY+"picker");
+                var change=CodexPanel.class.getDeclaredMethod("keyChanged",ApiVendor.class,String.class);
+                change.setAccessible(true);change.invoke(panel,vendor,"");
+                return null;
+            });
+            test.runOnMainSync(init);init.get();
             click("modelPicker");
-            test.awaitUi(()->!panel.busy(),"model refresh");
+            modelDialog();check(gets.get()==1,"one automatic GET on login");
             test.uiScreen("model-list");
             test.press(a.getString(R.string.ai_refresh_models));
-            test.awaitUi(()->gets.get()==2&&!panel.busy(),"manual refresh");
+            modelDialog();check(gets.get()==2,"manual refresh");
             test.press(model);
             test.uiScreen("model-effort");
             test.press(a.getString(R.string.ui_high)+"  (high)");
             Selection selected=(Selection)field(panel,"selection");
             check(selected.slug().equals(model)&&selected.effort().equals("high"),"catalog choice");
             click("modelPicker");
-            test.awaitUi(()->gets.get()==3&&!panel.busy(),"catalog fallback");
+            modelDialog();check(gets.get()==2,"unexpected GET on reopen");
+            test.press(a.getString(R.string.ai_refresh_models));
+            modelDialog();check(gets.get()==3,"refresh failure");
             var dialog=(AlertDialog)field(panel,"popup");
             var rows=dialog.getListView();
-            check(rows.getCount()==4&&a.getString(R.string.ui_custom_model).equals(rows.getItemAtPosition(3)),
-                "cached models or custom entry lost");
+            check(rows.getCount()==1&&a.getString(R.string.ui_custom_model).equals(rows.getItemAtPosition(0)),
+                "failed directory must offer only explicit manual entry");
             test.runOnMainSync(()->dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick());
             check(selected.equals(field(panel,"selection")),"refresh overwrote selection");
         }finally{
@@ -290,8 +307,8 @@ final class ApiChecks extends ProviderContract {
             chooseApproval(Approval.MANUAL);
             click("builtinTab");test.uiScreen("providers");test.press("Claude");
             check(ApiVendor.selected==ApiVendor.CLAUDE,"selection");
-            click("modelPicker");test.press("claude-haiku-5-5");
             enterKey();
+            click("modelPicker");test.press("claude-haiku-5-5");
             check(posts.isEmpty()&&ApiVendor.selected.ready(),"implicit request");
             var history=(AiHistory)field(panel,"history");
             check(!history.enabled(),"restored key re-enabled history");
@@ -324,19 +341,20 @@ final class ApiChecks extends ProviderContract {
             test.awaitUi(()->activity.foreground()&&!activity.operator.active(),"resume");
             check(activity.ratePreference()==30&&posts.size()==2&&posts.get(1).sent.toString("UTF-8").contains("tool_use_id"),"resume packet, fps="+activity.ratePreference()+", posts="+posts.size());
             check(AiRequestService.DISK.submit(history::list).get().size()==1,"history");
-            switchTo("Gemini");click("modelPicker");
+            switchTo("Gemini");enterKey();click("modelPicker");
             // Accessibility substring search also matches the automatic row for this model.
             var gemini=((AlertDialog)field(panel,"popup")).getListView();
             test.runOnMainSync(()->check("gemini-3.1-flash-lite".equals(gemini.getItemAtPosition(1))
                 &&gemini.performItemClick(gemini.getChildAt(1),1,gemini.getItemIdAtPosition(1)),"specific Gemini model"));
             test.press(activity.getString(R.string.ui_provider_default));
             check(((AiHistory)field(panel,"history")).list().isEmpty(),"cross provider history");
-            switchTo("DeepSeek");click("modelPicker");test.press("deepseek-v4-pro");test.press("高  (high)");
+            switchTo("DeepSeek");enterKey();click("modelPicker");test.press("deepseek-v4-pro");test.press("高  (high)");
             check(((Selection)field(panel,"selection")).effort().equals("high"),"effort");
             switchTo("Claude");
             check(((Selection)field(panel,"selection")).slug().equals("claude-haiku-5-5"),"model isolation");
             check(((AiHistory)field(panel,"history")).list().size()==1,"lost provider history");
             ApiVendor.CLAUDE.configure(KEY+"other");
+            DirectoryFixture.ready(ApiVendor.CLAUDE,ApiVendor.CLAUDE.ids.get(0));
             check(new AiHistory(ctx,ApiVendor.CLAUDE).list().isEmpty(),"cross key history");
             history.clear();
             if(BuildConfig.CHATGPT_PLAN){

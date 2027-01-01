@@ -112,7 +112,7 @@ final class CliDeviceChecks {
         trial=mode.startsWith("trial-");
         flash=Set.of("flash","liveflash").contains(mode);
         if(flash)check(BuildConfig.CLI_CODE_MODE_PROOF&&RuntimePeer.supportsFlash(a),"Flash requires QA and the v12 catalog");
-        vendor=flash||Set.of("deepseek","deepseek-delay","live","write","trial-deepseek","partial").contains(mode)?ApiVendor.DEEPSEEK:ApiVendor.OPENAI;
+        vendor=flash||Set.of("deepseek","deepseek-delay","live","write","trial-deepseek","partial","projects","visit","samples").contains(mode)?ApiVendor.DEEPSEEK:ApiVendor.OPENAI;
         menus=new CodexUiChecks(t,editor,vendor,flash);panel=menus.panel;
         model=trial?(vendor==ApiVendor.DEEPSEEK?"deepseek-qa-preview":"gpt-qa-codex"):menus.model;
     }
@@ -128,6 +128,137 @@ final class CliDeviceChecks {
             names.add(ns+"."+name);
             if(name.equals("find")||name.endsWith("__find")){mcp=ns;readName=name;}
         }
+    }
+    private Project startProject,other;
+    private boolean projects(){return Set.of("projects","visit","samples").contains(mode);}
+    private JSONObject requestTool(int n,String tool,JSONObject args)throws Exception{
+        boolean qualified=names.contains("mcp__vf."+tool);
+        String call=qualified?tool:"mcp__vf__"+tool;
+        String ns=qualified?"mcp__vf":names.contains("functions."+call)?"functions":"";
+        check(names.contains(ns+"."+call),"missing editor tool "+tool);
+        var item=obj("type","function_call","name",call,"call_id","qa_step_"+n,"id","fc_step_"+n,
+            "arguments",args.toString(),"status","completed");
+        if(!ns.isEmpty())item.put("namespace",ns);
+        return item;
+    }
+    private static String program(String tag){return "#include <stdio.h>\nint main(){puts(\""+tag+"\");return 0;}\n";}
+    private JSONObject projectTool(int n,JSONObject body)throws Exception{
+        boolean visit=mode.equals("visit");
+        String last="";
+        var inputs=body.getJSONArray("input");
+        for(int i=0;i<inputs.length();i++){
+            var part=inputs.getJSONObject(i);
+            if(("qa_step_"+(n-1)).equals(part.optString("call_id"))&&"function_call_output".equals(part.opt("type")))
+                last=part.optString("output");
+        }
+        status.putInt("projectStep",n);
+        if(n>1)check(!last.isEmpty(),"missing tool result");
+        if(mode.equals("samples")){
+            return switch(n){
+                case 1 -> requestTool(n,"workspace",obj("op","projects","text",startProject.name));
+                case 2 -> {
+                    check(last.contains(startProject.name),"project list");
+                    yield requestTool(n,"edit",obj("path","main.cpp","old",startProject.source(),"text",program("VF-A-78")));
+                }
+                case 3 -> requestTool(n,"workspace",obj("op","samples"));
+                case 4 -> {
+                    check(last.contains("cube"),"sample discovery");
+                    status.putBoolean("catalogCube",true);
+                    yield requestTool(n,"workspace",obj("op","sample","sample","cube","name",other.name));
+                }
+                case 5 -> {
+                    check(last.contains(other.name)&&ui(()->a.current().name.equals(other.name)&&
+                        a.current().source().equals(Project.sample(a,"ondevice/cube",other.name).source())),"cube source");
+                    status.putBoolean("openedCube",true);
+                    yield requestTool(n,"read",obj("path","main.cpp"));
+                }
+                case 6 -> {
+                    check(!last.contains("VF-A-78")&&last.length()>200,"sample read");
+                    yield requestTool(n,"workspace",obj("op","save"));
+                }
+                case 7 -> {
+                    check(Project.load(a,other.key())!=null,"sample saved");
+                    status.putBoolean("verifiedB",true);
+                    yield requestTool(n,"workspace",obj("op","open","name",startProject.name));
+                }
+                case 8 -> {
+                    check(last.contains("draftRestored")&&ui(()->a.current().name.equals(startProject.name)&&
+                        a.current().source().equals(program("VF-A-78"))),"sample return");
+                    check(Project.load(a,startProject.key()).sameContents(startProject),"A disk");
+                    status.putBoolean("returnedA",true);
+                    yield null;
+                }
+                default -> throw new AssertionError();
+            };
+        }
+        if(visit){
+            switch(n){
+                case 1:
+                    // Actual project-open entry, while the old model response is in flight.
+                    ui(()->{a.open(other.copy());a.ai();return null;});
+                    check(ui(()->a.current().name.equals(other.name)),"switch");
+                    return requestTool(n,"edit",obj("path","main.cpp","old","return 0;","text","return 999;"));
+                case 2:
+                    check(last.contains("state")&&ui(()->a.current().sameContents(other)),"stale action");
+                    status.putBoolean("staleRejected",true);
+                    return requestTool(n,"state",obj());
+                case 3:
+                    check(last.contains(other.name),"missing current state");
+                    return requestTool(n,"read",obj("path","main.cpp"));
+                case 4:
+                    check(last.contains("VF_OTHER_578"),"wrong read");
+                    return requestTool(n,"edit",obj("path","main.cpp","old",other.source(),"text",program("VF-B-78")));
+                case 5:
+                    check(ui(()->a.current().name.equals(other.name)&&a.current().source().equals(program("VF-B-78"))),"B edit");
+                    return requestTool(n,"run",obj("capture",0));
+                case 6:
+                    check(last.contains("VF-B-78")&&ui(()->a.current().name.equals(other.name)),"B run");
+                    check(Project.load(a,startProject.key()).sameContents(startProject),"wrote A");
+                    status.putBoolean("verifiedB",true);
+                    return null;
+                default:throw new AssertionError();
+            }
+        }
+        return switch(n){
+            case 1 -> requestTool(n,"read",obj("path","main.cpp"));
+            case 2 -> {
+                check(last.contains("VF_SOURCE_4801"),"A read");
+                yield requestTool(n,"edit",obj("path","main.cpp","old",startProject.source(),"text",program("VF-A-78")));
+            }
+            case 3 -> requestTool(n,"run",obj("capture",0));
+            case 4 -> {
+                check(last.contains("VF-A-78")&&ui(()->a.current().name.equals(startProject.name)),"A run");
+                status.putBoolean("verifiedA",true);
+                yield requestTool(n,"workspace",obj("op","new","name",other.name));
+            }
+            case 5 -> {
+                check(last.contains(other.name)&&ui(()->a.current().name.equals(other.name)&&a.current().source().isEmpty()),"new B");
+                yield requestTool(n,"write",obj("path","main.cpp","text",program("VF-B-78")));
+            }
+            case 6 -> requestTool(n,"run",obj("capture",0));
+            case 7 -> {
+                check(last.contains("VF-B-78")&&ui(()->a.current().name.equals(other.name)),"B run");
+                status.putBoolean("verifiedB",true);
+                yield requestTool(n,"workspace",obj("op","save"));
+            }
+            case 8 -> {
+                check(Project.load(a,other.key())!=null,"saved B");
+                yield requestTool(n,"workspace",obj("op","open","name",startProject.name));
+            }
+            case 9 -> {
+                check(last.contains(startProject.name)&&last.contains("draftRestored"),"return A");
+                yield requestTool(n,"read",obj("path","main.cpp"));
+            }
+            case 10 -> {
+                check(Project.load(a,startProject.key()).sameContents(startProject),"saved A unchanged");
+                check(last.contains("VF-A-78")&&!last.contains("VF-B-78"),"target crossing");
+                check(Project.load(a,other.key()).source().equals(program("VF-B-78")),"saved B");
+                check(ui(()->a.current().name.equals(startProject.name)&&a.current().source().equals(program("VF-A-78"))),"returned A");
+                status.putBoolean("returnedA",true);
+                yield null;
+            }
+            default -> throw new AssertionError();
+        };
     }
     private String fixture(JSONObject body)throws Exception{
         int n=++posts;
@@ -181,7 +312,12 @@ final class CliDeviceChecks {
         status.putString("catalog",String.valueOf(names.stream().filter(v->v.contains("read")||v.contains("spawn")||v.contains("wait")||v.contains("exec_command")||v.contains("shell_command")||v.contains("apply_patch")).limit(8).toList()));
         if(n==1&&(mode.equals("steer")||mode.equals("cancel")||mode.equals("screen")||mode.startsWith("pause"))){blocked.countDown();release.await(20,TimeUnit.SECONDS);}
         JSONObject item;
-        if(n==1&&mode.equals("child")){
+        if(projects()){
+            try{item=projectTool(n,body);}
+            catch(AssertionError e){status.putString("projectFailure",e.getMessage());throw new IOException("fixture");}
+            if(item==null)item=obj("type","message","role","assistant","status","completed","id","msg_"+n,"phase","final_answer",
+                "content",new JSONArray().put(obj("type","output_text","text",marker,"annotations",new JSONArray())));
+        }else if(n==1&&mode.equals("child")){
             item=obj("type","function_call","namespace","multi_agent_v1","name","spawn_agent","call_id","qa_child","id","fc_a",
                 "arguments",obj("message","QA_CHILD_REQUEST","fork_context",false).toString(),"status","completed");
         }else if(mode.equals("child")&&childId!=null&&!spawned&&!input.contains("qa_wait")&&names.contains("multi_agent_v1.wait_agent")){
@@ -262,21 +398,32 @@ final class CliDeviceChecks {
         boolean live=mode.equals("live")||mode.equals("liveflash");
         var project=new Project("Runtime"+Long.toHexString(SystemClock.elapsedRealtimeNanos()),"cpp",
             Map.of(Project.ENTRY,"// VF_SOURCE_4801\nint main(){return 0;}\n","src/visible.h","// QA_SHELL_OK\n","private.md","NO_TRANSFER_2266")).check();
-        ui(()->{a.loadDraft(project);a.ai();return null;});test.waitForIdleSync();
+        if(projects()){
+            startProject=project.copy();
+            other=new Project("Target"+Long.toHexString(SystemClock.elapsedRealtimeNanos()),"cpp",
+                Map.of(Project.ENTRY,"// VF_OTHER_578\nint main(){return 0;}\n")).check();
+        }
+        ui(()->{
+            if(mode.equals("visit")){a.loadDraft(other.copy());check(a.save(),"save test B");}
+            a.loadDraft(project);if(projects())check(a.save(),"save test A");
+            a.ai();return null;
+        });test.waitForIdleSync();
         status.putString("stage","account");
         menus.ui.click("builtinTab");menus.option(vendor.title);
         if(vendor==ApiVendor.OPENAI)menus.option("API Key");
-        menus.ui.click("modelPicker");
-        if(trial){
-            menus.choose(a.getString(R.string.ui_custom_model));
-            ui(()->{
-                var form=(android.app.AlertDialog)field(panel,"popup");
-                ApiChecks.keyField(form.getWindow().getDecorView()).setText(model);
-                form.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
-                check(new ModelProvider.Selection(model,"").equals(panel.choices().model()),"explicit trial");
-                return null;
-            });
-        }else{menus.choose(model);menus.choose(live||flash?"(high)":"("+menus.effort+")");}
+        try(var fixture=DirectoryFixture.picker(test,a,vendor)){
+            menus.ui.click("modelPicker");
+            if(trial){
+                menus.choose(a.getString(R.string.ui_custom_model));
+                ui(()->{
+                    var form=(android.app.AlertDialog)field(panel,"popup");
+                    ApiChecks.keyField(form.getWindow().getDecorView()).setText(model);
+                    form.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+                    check(new ModelProvider.Selection(model,"").equals(panel.choices().model()),"explicit trial");
+                    return null;
+                });
+            }else{menus.choose(model);menus.choose(live||flash?"(high)":"("+menus.effort+")");}
+        }
         var factory=CodexPanel.class.getDeclaredField("builtin");factory.setAccessible(true);
         var original=(AiMenus.Provider)factory.get(panel);
         var offline=new AiMenus.Provider(original.name(),events->new ApiProvider(vendor,events,url->{
@@ -302,13 +449,18 @@ final class CliDeviceChecks {
             var input=(EditText)field(panel,"input");
             if(live)CliCloudChecks.receive(test,true);
             ui(()->{
-                factory.set(panel,active);if(!live)vendor.configure("offline-test-"+UUID.randomUUID());
+                factory.set(panel,active);
+                if(!live){
+                    vendor.configure("offline-test-"+UUID.randomUUID());
+                    DirectoryFixture.ready(vendor,model);
+                }
                 var history=CodexPanel.class.getDeclaredField("history");history.setAccessible(true);
                 var store=new AiHistory(a,vendor);
                 store.enabled(mode.equals("resume"));
                 history.set(panel,store);
                 var controls=CodexPanel.class.getDeclaredMethod("controls");controls.setAccessible(true);controls.invoke(panel);
-                input.setText(flash?"空白 C++ 测试，只授权当前 main.cpp。请仅使用一次 Code Mode exec，依次用 tools.mcp__vf__read 读取 main.cpp，确认含 VF_SOURCE_4801 后用 tools.mcp__vf__edit 唯一替换整个文件，改为以下两行。只可读写此文件，不调用网络、Shell 或子 Agent，不运行程序，我会用编辑器验证。若失败请直接说明，不重试。最后仅用一句话答复。\n#include <stdio.h>\nint main(){puts(\"VF-63\");return 0;}\n":
+                input.setText(projects()?"在全部本地工程中读取、修改、编译运行 "+startProject.name+" 和 "+other.name+
+                    (mode.equals("samples")?"，打开纹理立方体示例副本":"")+"，仅保存新建的 "+other.name+"，切回原工程核验。":flash?"空白 C++ 测试，只授权当前 main.cpp。请仅使用一次 Code Mode exec，依次用 tools.mcp__vf__read 读取 main.cpp，确认含 VF_SOURCE_4801 后用 tools.mcp__vf__edit 唯一替换整个文件，改为以下两行。只可读写此文件，不调用网络、Shell 或子 Agent，不运行程序，我会用编辑器验证。若失败请直接说明，不重试。最后仅用一句话答复。\n#include <stdio.h>\nint main(){puts(\"VF-63\");return 0;}\n":
                     live?"独立空白 C++ 练习，已授权仅编辑 main.cpp。请执行一个工具调用：用原生 exec_command 在当前工程把 main.cpp 写成下面两行，随即用 cat main.cpp 核验写入。可用 /system/bin/sh 和 printf。只限本工程，不访问网络，不委派，不修改其他文件，禁止重复。无需构建，我会用编辑器验证。\n"+
                     "#include <stdio.h>\nint main(){puts(\"VF-63\");return 0;}\n完成后仅用一句话说明是否写入。":
                     "$vf-project Inspect this project with the editor.");return null;
@@ -475,6 +627,12 @@ final class CliDeviceChecks {
                     check(posts==1&&!feed.contains(marker),"cancelled turn");status.putBoolean("stopped",true);return;
                 }
                 check(posts>turn&&feed.contains(marker)&&task.totals().posts()>0,"no final message");
+                if(projects()){
+                    check(status.getBoolean("verifiedB")&&status.getBoolean(mode.equals("visit")?"staleRejected":"returnedA"),"project receipt");
+                    check(!status.getBoolean("needsUser"),"extra approval");
+                    status.putString("stage","verified");
+                    return;
+                }
                 check(ui(()->a.current().sameContents(project)),"unexpected edits");
                 if(mode.equals("resume")){
                     String thread=(String)field(session,"id");
