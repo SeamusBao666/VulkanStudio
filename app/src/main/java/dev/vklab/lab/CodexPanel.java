@@ -1338,6 +1338,7 @@ final class CodexPanel {
         else feed.step(a.getString(R.string.ui_added_for_the_next_step));
     }
     void step(String label){feed.step(label);}
+    void dshStatus(DshDriver driver){feed.dshStatus(driver);}
     void tool(String id,String label,AgentDriver.Phase phase){feed.tool(id,label,phase);}
     void describe(String id,ToolSummary summary){if(feed!=null)feed.describe(id,summary);}
     void reply(String value){feed.reply(value);}

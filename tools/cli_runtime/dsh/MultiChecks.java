@@ -94,7 +94,10 @@ final class MultiChecks implements ModelProvider.Observer {
         int index=Integer.parseInt(id.substring(4))-1;
         String op=ops.get(index);
         require(name.equals(DriverChecks.MENU.route(op)));
-        if(phase==Phase.STARTED)require(started.add(id));
+        if(phase==Phase.STARTED){
+            ReceiptChecks.inTool(driver);
+            require(started.add(id));
+        }
         else{
             require(started.contains(id)&&finished.add(id));
             boolean failed=query&&op.equals("execution_status")||mode.equals("multi-raw")&&op.equals("frame");
@@ -188,6 +191,7 @@ final class MultiChecks implements ModelProvider.Observer {
         require(started.equals(finished)&&finished.size()==ops.size()&&lastTool>0&&posted[3]>=lastTool);
         require(invoked.equals(query?Set.of("state","log"):new HashSet<>(ops)));
         require(driver.verified()==usage);
+        ReceiptChecks.counts(driver,ops.size(),posted.length);
         if(mode.equals("multi-delay")||mode.equals("multi-eof"))require(paused>0&&resumed>paused);
     }
     void checkFile(String data){

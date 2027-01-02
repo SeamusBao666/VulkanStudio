@@ -17,6 +17,7 @@ SOURCES = ('AgentDriver AgentProvider ModelProvider ApiProvider ApiVendor ApiCat
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--receipts-only', action='store_true', help='Test receipt waits, cancellation and multi-tool calls only')
     parser.add_argument('--browser-only', action='store_true', help='Test browser tools only, including extensions when --pi-root is supplied')
     parser.add_argument('--node', required=True, type=Path)
     parser.add_argument('--sdk-root', required=True, type=Path, help='Parent directory of the verified sdk-* tree')
@@ -27,6 +28,8 @@ def main():
     parser.add_argument('--tmp', type=Path)
     parser.add_argument('--ui-classpath', help='Optional compiled QA87 CLI app and R classes plus android.jar for selection checks')
     options = parser.parse_args()
+    if options.receipts_only and (options.browser_only or options.pi_root):
+        parser.error('--receipts-only uses the base SDK independently')
     if not options.classes.is_dir() or not options.jars:
         parser.error('Supply compiled app classes and JVM test jars')
     node = options.node.resolve(strict=True)
@@ -60,7 +63,7 @@ def main():
         cp = os.pathsep.join([*deps, str(options.classes.resolve())])
         subprocess.run([JAVA / 'javac', '--release', '17', '-encoding', 'UTF-8', '-classpath', cp, '-d', out,
                         *out.glob('*.java'), *(APP / (f+'.java') for f in SOURCES),
-                        HERE / 'MultiChecks.java', HERE / 'BrowserChecks.java', *(HERE / (f+'.java') for f in checks)], check=True, timeout=60)
+                        HERE / 'ReceiptChecks.java', HERE / 'MultiChecks.java', HERE / 'BrowserChecks.java', *(HERE / (f+'.java') for f in checks)], check=True, timeout=60)
         if options.pi_root:
             vendors = [options.only] if options.only else ['GLM', 'CLAUDE', 'OPENAI', 'GEMINI']
             for vendor in vendors:
@@ -69,10 +72,12 @@ def main():
                                check=True, timeout=120)
         if options.only:
             return
-        for test in (['DriverChecks'] if options.browser_only else checks):
+        for test in (['DriverChecks'] if options.browser_only or options.receipts_only else checks):
             args = [node, sdk, ASSETS / 'sdk.mjs', out] if test == 'DriverChecks' else []
             if options.browser_only:
                 args.append('browser')
+            if options.receipts_only:
+                args.append('receipts')
             subprocess.run([JAVA / 'java', '-cp', cp, 'dev.vklab.lab.'+test, *args], check=True, timeout=120)
 
 

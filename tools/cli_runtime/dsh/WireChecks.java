@@ -64,7 +64,39 @@ public final class WireChecks {
     static DshWire second()throws Exception{
         var w=ready();w.reply(FIRST.getBytes(UTF_8));return w;
     }
+    private static void rejected(boolean request,String label,Test probe)throws Exception{
+        try{probe.run();throw new AssertionError("expected "+label);}
+        catch(DshWire.Rejected failure){
+            check((request?"DSH_REQUEST_REJECTED":"DSH_RESPONSE_REJECTED").equals(failure.getMessage()));
+            check(failure.hint.equals("DSH "+label+"，已停止。")&&failure.getCause()==null);
+        }
+    }
+    private static void response(String label,String sse)throws Exception{
+        var target=ready();
+        rejected(false,label,()->target.reply(sse.getBytes(UTF_8)));
+        reject(()->target.reply(FIRST.getBytes(UTF_8)));
+    }
+    private static void diagnostics()throws Exception{
+        rejected(true,"请求格式或模型设置不符",()->send(new DshWire(MODEL,MENU),request(false).put("model","private"),Map.of()));
+        rejected(true,"请求工具列表与本次任务不符",()->send(new DshWire(MODEL,MENU),request(false).put("tools",new JSONArray()),Map.of()));
+        var altered=new JSONObject(request(true).toString().replace("signed","private signature"));
+        rejected(true,"请求历史与本次会话不符",()->send(second(),altered,RECEIPT));
+        rejected(true,"工具回执与执行记录不符",()->send(second(),request(true),Map.of("call1",new AgentDriver.Result("private",false))));
+        response("响应分片缺失、乱序或格式错误",FIRST.substring(0,FIRST.length()-1));
+        response("响应消息编号无效或重复",FIRST.replace("msg1",""));
+        response("响应缺少有效的用量信息",FIRST.replace("output_tokens","private"));
+        response("工具调用编号无效或重复",FIRST.replace(USE,USE+block(2,call(obj()))));
+        response("模型请求了本轮未提供的工具",FIRST.replace(TOOL,"private tool"));
+        response("工具参数不完整或格式错误",FIRST.replace(USE,USE.replace("7}","7")));
+        response("工具参数不完整或格式错误",FIRST.replace(USE,block(1,call(obj()),
+            obj("type","input_json_delta","partial_json","  "))));
+        response("模型输出达到长度上限",FIRST.replace(end("tool_use"),end("max_tokens")));
+        response("响应结束状态与内容不符",FIRST.replace(end("tool_use"),end("private")));
+        try{ready().reply(FIRST.replace(MODEL,FLASH).getBytes(UTF_8));throw new AssertionError();}
+        catch(IOException mismatch){check("DSH_MODEL_MISMATCH".equals(mismatch.getMessage()));}
+    }
     public static void main(String[] args)throws Exception{
+        diagnostics();
         var w=ready();
         var first=w.reply(FIRST.getBytes(UTF_8));
         check(first.text().isEmpty()&&first.calls().size()==1&&first.input()==19&&first.cache()==7&&first.output()==3);

@@ -271,6 +271,20 @@ final class ChatFeed {
     private void clearOptions(){
         if(options!=null){live.removeView(options);options=null;}
     }
+    // Live error card only. Take a snapshot so no task, SDK or conversation is retained.
+    void dshStatus(DshDriver driver){
+        String counts="VicoFun DSH · Android API "+android.os.Build.VERSION.SDK_INT+driver.delayReceipt();
+        var copy=ui.action("复制脱敏状态",MINT,"",v->{
+            if(!a.foreground()||a.controls.clicking())return;
+            try{
+                var clipboard=a.getSystemService(android.content.ClipboardManager.class);
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("VicoFun DSH",counts));
+                ((TextView)v).setText("状态已复制");
+            }catch(RuntimeException denied){((TextView)v).setText("复制失败，点此重试");}
+        });
+        live.addView(copy,ui.params(ui.match,44));
+        bottom();
+    }
     void receipt(String stats,boolean quota,boolean interrupted,TaskChanges changes){
         receipt(live,stats,quota,interrupted,changes);
         bottom();

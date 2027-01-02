@@ -873,7 +873,7 @@ final class StudioOperator {
             if(!termuxHelpShown&&modelTask!=null&&modelTask.driver instanceof DshDriver dsh&&
                 a.foreground()&&confirmation()==null&&question==null&&dsh.waitingLocally()){
                 termuxHelpShown=true;
-                assistant.codex.step("本机 SDK 尚无新回执。可检查 Termux 任务通知和电池后台限制，或尝试分屏。请勿重复发送。");
+                assistant.codex.step("本机 SDK 暂无新回执。可切到 Termux 再返回，检查系统是否限制了 Termux 后台运行。停止后可复制脱敏状态，请勿重复发送。");
             }
             render();
             main.postDelayed(this::tick,this,1000);
@@ -938,6 +938,7 @@ final class StudioOperator {
             }else if(!canUndo()){undo=null;after=null;}
             changes.seal();
             if(modelTask!=null)assistant.codex.finished(message,ok,stats,quota,interrupted,changes,replyText);
+            if(!ok&&modelTask!=null&&modelTask.driver instanceof DshDriver dsh)assistant.codex.dshStatus(dsh);
             panel.result(ok,show&&modelTask!=null);
         }
         /** The driver owns the conversation. Only Session may admit a request or touch Studio. */
@@ -1165,9 +1166,19 @@ final class StudioOperator {
                 @Override public Prepared prepare(AgentDriver.Draft target,String name,String arguments)throws IOException{
                     return onEditor(true,done->{
                         try{
-                            var command=normalize(taskActions.bind(name,arguments));
-                            boolean state="state".equals(command.opt("action"));
                             if(sent!=revision||answeredQuestion){done.complete(null);return;}
+                            JSONObject raw;
+                            try{raw=taskActions.bind(name,arguments);}
+                            catch(IOException|JSONException invalid){
+                                // Binding is side-effect free. Return a tool error to the authenticated
+                                // caller so it can correct the arguments. Never grant or dispatch here.
+                                if(needsState||!matches(target)){done.complete(null);return;}
+                                var error=taskActions.invalid(name,invalid);
+                                done.complete((actions,draftTarget,tool,args)->error);
+                                return;
+                            }
+                            var command=normalize(raw);
+                            boolean state="state".equals(command.opt("action"));
                             if(!state&&(needsState||!matches(target))){
                                 // A rejection is a tool result. A form decline loses the state recovery hint.
                                 // This callback can only return the error, even if the project changes again.

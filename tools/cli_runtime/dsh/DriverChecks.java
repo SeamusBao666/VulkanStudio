@@ -346,6 +346,8 @@ public final class DriverChecks implements Host,Workspace,Actions {
         }
     }
     public static void main(String[] args)throws Exception{
+        boolean receipts=args.length==5&&args[4].equals("receipts");
+        if(receipts)args=Arrays.copyOf(args,4);
         if(args.length>4&&!args[4].equals("browser")){
             var vendor=ApiVendor.valueOf(args[4]);
             vendor.configure(ProviderChecks.KEY);
@@ -360,6 +362,11 @@ public final class DriverChecks implements Host,Workspace,Actions {
         ApiVendor.DEEPSEEK.configure(ProviderChecks.KEY);
         try{
             if(args.length==5&&args[4].equals("browser")){run(args,"browser");return;}
+            ReceiptChecks.run();
+            if(receipts){
+                for(String mode:List.of("multi","multi-query-deny","multi-wrong","multi-cancel"))run(args,mode);
+                return;
+            }
             for(String mode:List.of("ok","auto","deny","mismatch","cancel","revoke","switch","none","low","max"))
                 run(args,mode);
             for(String mode:MultiChecks.MODES)run(args,mode);

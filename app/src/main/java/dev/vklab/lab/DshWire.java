@@ -35,6 +35,25 @@ final class DshWire {
     private static void check(boolean valid)throws IOException{
         if(!valid)throw new IOException("DSH_PROTOCOL");
     }
+    // Only fixed labels cross the UI boundary. Parser messages and causes may
+    // contain model text, arguments, or credentials from a tool result.
+    private enum Fault{
+        REQUEST("请求格式或模型设置不符"),MENU("请求工具列表与本次任务不符"),
+        HISTORY("请求历史与本次会话不符"),RECEIPT("工具回执与执行记录不符"),
+        FRAME("响应分片缺失、乱序或格式错误"),MESSAGE_ID("响应消息编号无效或重复"),
+        USAGE("响应缺少有效的用量信息"),TOOL_ID("工具调用编号无效或重复"),
+        TOOL_NAME("模型请求了本轮未提供的工具"),ARGUMENTS("工具参数不完整或格式错误"),
+        LIMIT("模型输出达到长度上限"),FINISH("响应结束状态与内容不符");
+        final String label;
+        Fault(String label){this.label=label;}
+    }
+    static final class Rejected extends IOException{
+        final String hint;
+        private Rejected(boolean request,Fault fault){
+            super(request?"DSH_REQUEST_REJECTED":"DSH_RESPONSE_REJECTED");
+            hint="DSH "+fault.label+"，已停止。";
+        }
+    }
     private static final class ModelMismatch extends IOException{
         ModelMismatch(){super("DSH_MODEL_MISMATCH");}
     }
@@ -56,6 +75,7 @@ final class DshWire {
     synchronized void request(byte[] raw,String prompt,String effort,int maxTokens,
                               Map<String,AgentDriver.Result> receipts)throws IOException{
         begin(Phase.REQUEST);
+        Fault fault=Fault.REQUEST;
         try{
             check(raw.length<=Math.min(ModelProvider.requestBudget(),Protocol.LIMIT));
             var body=ApiReply.strict(UTF_8.newDecoder().decode(ByteBuffer.wrap(raw)).toString());
@@ -66,6 +86,7 @@ final class DshWire {
                 BigDecimal.valueOf(maxTokens).equals(body.opt("max_tokens"))&&SYSTEM.equals(body.opt("system"))&&
                 Protocol.same(obj("type",off?"disabled":"enabled"),body.opt("thinking"))&&
                 (off||Protocol.same(obj("effort",effort),body.opt("output_config"))));
+            fault=Fault.MENU;
             var menu=body.getJSONArray("tools");
             var remaining=new HashSet<>(tools.keySet());
             for(int i=0;i<menu.length();i++){
@@ -76,10 +97,16 @@ final class DshWire {
                 check(d.description().equals(tool.opt("description"))&&
                     Protocol.same(ApiReply.strict(d.inputSchema()),tool.opt("input_schema")));
             }
+            check(remaining.isEmpty());
+            fault=Fault.HISTORY;
             var rows=body.getJSONArray("messages");
-            check(remaining.isEmpty()&&rows.length()==1+history.size()*2&&receipts.keySet().equals(used));
+            check(rows.length()==1+history.size()*2);
+            fault=Fault.RECEIPT;
+            check(receipts.keySet().equals(used));
+            fault=Fault.HISTORY;
             check(Protocol.same(rows.get(0),obj("role","user","content",one(text(prompt)))));
             for(int i=0;i<history.size();i++){
+                fault=Fault.HISTORY;
                 var previous=history.get(i);
                 var row=rows.getJSONObject(1+2*i);
                 var content=row.getJSONArray("content");
@@ -90,6 +117,7 @@ final class DshWire {
                     if("tool_use".equals(block.opt("type")))pending.add(string(block,"id"));
                 }
                 check(Protocol.same(row,obj("role","assistant","content",previous)));
+                fault=Fault.RECEIPT;
                 var user=rows.getJSONObject(2+2*i);
                 var results=user.getJSONArray("content");
                 check(user.length()==2&&"user".equals(user.opt("role"))&&results.length()==pending.size());
@@ -105,15 +133,15 @@ final class DshWire {
                 }
             }
             phase=Phase.REPLY;
-        }catch(Exception e){throw new IOException("DSH_REQUEST_REJECTED");}
+        }catch(Exception e){throw new Rejected(true,fault);}
     }
 
     synchronized Reply reply(byte[] sse)throws IOException{
         begin(Phase.REPLY);
+        var stream=new Stream();
         try{
             check(sse.length<=Math.min(8*1024*1024,ModelProvider.requestBudget()));
             var reader=new BufferedReader(new InputStreamReader(new ByteArrayInputStream(sse),UTF_8.newDecoder()));
-            var stream=new Stream();
             String event=null;
             var data=new StringBuilder();
             for(String line;(line=reader.readLine())!=null;){
@@ -122,6 +150,7 @@ final class DshWire {
                         var frame=McpServer.parse(data.toString().getBytes(UTF_8));
                         check(frame!=null&&!frame.has("error")&&(event==null||event.equals(frame.opt("type"))));
                         stream.accept(frame);
+                        stream.fault=Fault.FRAME;
                     }else check(event==null);
                     event=null;data.setLength(0);
                 }else if(line.startsWith("event:")){
@@ -139,7 +168,7 @@ final class DshWire {
             return new Reply(stream.text.toString(),List.copyOf(stream.calls),stream.input+stream.cache+stream.created,
                 stream.cache,stream.output);
         }catch(ModelMismatch mismatch){throw mismatch;}
-        catch(Exception e){throw new IOException("DSH_RESPONSE_REJECTED");}
+        catch(Exception e){throw new Rejected(false,stream.fault);}
     }
 
     private static long count(JSONObject o,String key,long fallback)throws IOException{
@@ -149,6 +178,7 @@ final class DshWire {
     }
 
     private final class Stream{
+        Fault fault=Fault.FRAME;
         final List<Call> calls=new ArrayList<>();
         final StringBuilder text=new StringBuilder(),value=new StringBuilder(),signature=new StringBuilder();
         final JSONArray parts=new JSONArray();
@@ -171,23 +201,32 @@ final class DshWire {
                 check(!started);
                 var m=frame.getJSONObject("message");
                 if(!model.equals(m.opt("model")))throw new ModelMismatch();
+                fault=Fault.MESSAGE_ID;
                 String key=string(m,"id");
-                check(!key.isBlank()&&key.length()<=512&&messages.add(key)&&"assistant".equals(m.opt("role"))&&
+                check(!key.isBlank()&&key.length()<=512&&messages.add(key));
+                fault=Fault.FRAME;
+                check("assistant".equals(m.opt("role"))&&
                     "message".equals(m.opt("type"))&&m.getJSONArray("content").length()==0&&m.isNull("stop_reason"));
+                fault=Fault.USAGE;
                 usage(m.getJSONObject("usage"));
                 started=true;return;
             }
             check(started&&!frame.has("message"));
             if(type.equals("ping")){check(frame.length()==1);return;}
             if(type.equals("message_stop")){
-                check(settled&&input>=0&&output>=0&&!frame.has("delta"));
+                check(settled&&!frame.has("delta"));
+                fault=Fault.USAGE;
+                check(input>=0&&output>=0);
                 ended=true;return;
             }
             check(!settled);
             if(type.equals("message_delta")){
                 var d=frame.getJSONObject("delta");
-                check(block==null&&!d.has("model")&&(!calls.isEmpty()||!text.toString().isBlank()));
+                check(block==null&&!d.has("model"));
+                fault="max_tokens".equals(d.opt("stop_reason"))?Fault.LIMIT:Fault.FINISH;
+                check(!calls.isEmpty()||!text.toString().isBlank());
                 check((calls.isEmpty()?"end_turn":"tool_use").equals(d.opt("stop_reason")));
+                fault=Fault.USAGE;
                 usage(frame.getJSONObject("usage"));
                 settled=true;return;
             }
@@ -209,8 +248,13 @@ final class DshWire {
                             }
                         }
                         case "tool_use" -> {
-                            id=string(start,"id");name=string(start,"name");
-                            check(!id.isBlank()&&id.length()<=256&&used.add(id)&&tools.containsKey(name));
+                            fault=Fault.TOOL_ID;
+                            id=string(start,"id");
+                            check(!id.isBlank()&&id.length()<=256&&used.add(id));
+                            fault=Fault.TOOL_NAME;
+                            name=string(start,"name");
+                            check(tools.containsKey(name));
+                            fault=Fault.ARGUMENTS;
                             initial=start.getJSONObject("input");
                         }
                         default -> check(false);
@@ -221,6 +265,7 @@ final class DshWire {
                     check(block!=null&&!d.has("model"));
                     String kind=string(d,"type");
                     if(block.equals("tool_use")){
+                        fault=Fault.ARGUMENTS;
                         check(kind.equals("input_json_delta")&&initial.length()==0);
                         value.append(string(d,"partial_json"));
                     }else if(block.equals("thinking")&&kind.equals("signature_delta")){
@@ -233,6 +278,7 @@ final class DshWire {
                 case "content_block_stop" -> {
                     check(block!=null);
                     if(block.equals("tool_use")){
+                        fault=Fault.ARGUMENTS;
                         var args=value.length()==0?initial:McpServer.parse(value.toString().getBytes(UTF_8));
                         check(args!=null);
                         calls.add(new Call(id,name.substring(PREFIX.length()),args));

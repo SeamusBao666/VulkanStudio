@@ -101,15 +101,18 @@ final class TaskActions implements AgentDriver.Actions,AutoCloseable {
     @Override public AgentDriver.Result call(String name,String arguments)throws IOException{
         return call(name,arguments,null);
     }
+    AgentDriver.Result invalid(String name,Exception invalid){
+        String reason=invalid.getClass()==IOException.class?invalid.getMessage():"无效工具参数";
+        if(budget.compact()&&"read".equals(name))reason+=" "+LocalContext.READ_HINT;
+        return new AgentDriver.Result(reason,true);
+    }
     private AgentDriver.Result call(String name,String arguments,String id)throws IOException{
         if(closed||Thread.currentThread().isInterrupted())throw new CancellationException();
         final JSONObject command;
         try{
             command=bind(name,arguments);
         }catch(Exception invalid){
-            String reason=invalid.getClass()==IOException.class?invalid.getMessage():"无效工具参数";
-            if(budget.compact()&&"read".equals(name))reason+=" "+LocalContext.READ_HINT;
-            return new AgentDriver.Result(reason,true);
+            return invalid(name,invalid);
         }
         var reply=new LocalBridge.Pending(main,this,()->!closed);
         if(id!=null)reply.onSummary(summary->summaries.accept(id,summary));

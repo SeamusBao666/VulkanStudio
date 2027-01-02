@@ -13,7 +13,9 @@ final class CliEndpoint implements AutoCloseable {
     private final Set<Socket> active=ConcurrentHashMap.newKeySet();
     private final ThreadPoolExecutor io=new ThreadPoolExecutor(0,6,12,TimeUnit.SECONDS,new SynchronousQueue<>());
     private final String path,type,session,auth;
-    private final Handler handler;
+    interface Tracked { String post(byte[] request,Write write)throws Exception; }
+    static final class Write { Runnable flushed; }
+    private final Tracked handler;
     final String token=UUID.randomUUID().toString()+UUID.randomUUID();
     int port(){return socket.getLocalPort();}
     CliEndpoint(String path,String type,Handler handler)throws IOException{
@@ -27,6 +29,12 @@ final class CliEndpoint implements AutoCloseable {
         return new CliEndpoint(route.localPath(model),"text/event-stream",null,route.auth,handler);
     }
     private CliEndpoint(String path,String type,String session,String auth,Handler handler)throws IOException{
+        this(path,type,session,auth,(request,write)->handler.post(request));
+    }
+    static CliEndpoint tools(Tracked handler)throws IOException{
+        return new CliEndpoint("/mcp","application/json",null,"authorization",handler);
+    }
+    private CliEndpoint(String path,String type,String session,String auth,Tracked handler)throws IOException{
         this.auth=auth;
         this.path=path;this.type=type;this.session=session;this.handler=handler;
         socket=new ServerSocket(0,6,InetAddress.getByName("127.0.0.1"));
@@ -81,9 +89,14 @@ final class CliEndpoint implements AutoCloseable {
             var bytes=new byte[n];
             new DataInputStream(in).readFully(bytes);
             if(socket.isClosed())return;
-            String response=handler.post(bytes);
+            var write=new Write();
+            String response=handler.post(bytes,write);
             if(response==null)reply(out,"202 Accepted","");
-            else reply(out,"200 OK",response);
+            else{
+                reply(out,"200 OK",response);
+                // Only the local socket write completed. This is not a peer acknowledgement.
+                if(write.flushed!=null)write.flushed.run();
+            }
         }catch(Exception ignored){/* errors are reported locally, never reflected to the caller */}
         finally{active.remove(c);}
     }

@@ -53,7 +53,11 @@ final class DshDriver implements AgentDriver,DshClient.Events {
     // private reasoning, command, model payload or tool result into a stop receipt.
     private record Step(String name,long since){}
     private volatile Step step;
-    private volatile int bytes,verified;
+    private volatile int bytes,verified,modelPosts;
+    private int local,written,confirmed,batchLocal;
+    private Object receiptWatch;
+    private long progressAt;
+    private static final long RECEIPT_IDLE=TimeUnit.SECONDS.toNanos(90);
     private volatile long received,lastFrame;
     private long leftAt,returnedAt,maxLocalGap;
     private String resumed="";
@@ -80,8 +84,10 @@ final class DshDriver implements AgentDriver,DshClient.Events {
         else if(here&&leftAt!=0&&returnedAt==0)returnedAt=now;
     }
     synchronized String delayReceipt(){
-        if(maxLocalGap<8)return "";
-        return "\n本机 SDK 等待至少 "+maxLocalGap+" 秒"+(resumed.isEmpty()?"":" · "+resumed);
+        maxLocalGap=Math.max(maxLocalGap,quiet(System.nanoTime()));
+        return "\n工具本机返回 "+local+" · 已写出 "+written+" · SDK 确认 "+confirmed+
+            " · 模型请求 "+modelPosts+" / 已核验 "+verified+" · 最长静默 "+maxLocalGap+" 秒"+
+            (resumed.isEmpty()?"":" · "+resumed);
     }
     synchronized boolean waitingLocally(){
         long gap=quiet(System.nanoTime());
@@ -116,6 +122,49 @@ final class DshDriver implements AgentDriver,DshClient.Events {
         return label+" · 本阶段 "+seconds(now.since())+" 秒";
     }
     int verified(){return verified;}
+
+    // A batch includes every authenticated call, even those still queued for approval.
+    // Only the last local return arms the idle bound. No timer owns a tool or a model call.
+    private synchronized void returned(CliEndpoint.Write write){
+        if(closed.get())return;
+        local++;
+        phase("工具已返回，正在写出本机回执");
+        Step expected=step;
+        write.flushed=()->flushed(expected);
+        if(++batchLocal==pending.size()&&confirmed<local){
+            progressAt=System.nanoTime();
+            receiptWatch=new Object();
+            scheduleReceipt(receiptWatch,RECEIPT_IDLE);
+        }
+    }
+    private synchronized void flushed(Step expected){
+        if(closed.get())return;
+        written++;
+        if(step!=expected||posting.get())return;
+        long now=System.nanoTime();
+        maxLocalGap=Math.max(maxLocalGap,quiet(now));
+        progressAt=now;
+        phase("工具回执已写出，等待 SDK 确认");
+    }
+    private void scheduleReceipt(Object watch,long nanos){
+        var weak=new java.lang.ref.WeakReference<>(this);
+        CompletableFuture.delayedExecutor(nanos,TimeUnit.NANOSECONDS).execute(()->{
+            var driver=weak.get();
+            if(driver!=null)driver.checkReceipt(watch);
+        });
+    }
+    private void checkReceipt(Object watch){
+        synchronized(this){
+            if(receiptWatch!=watch||closed.get()||posting.get()||confirmed==local)return;
+            long now=System.nanoTime();
+            long left=RECEIPT_IDLE-(now-Math.max(progressAt,lastFrame));
+            if(left>0){scheduleReceipt(watch,left);return;}
+            maxLocalGap=Math.max(maxLocalGap,quiet(now));
+            problem.compareAndSet(null,"工具已返回，但本机 SDK 静默 90 秒仍未确认回执。已停止，未重发。");
+            closed.set(true);
+        }
+        close();
+    }
     // A fully verified final answer has no tool, approval or further model call pending.
     // Bound only the SDK's local confirmation. Never publish an unconfirmed answer.
     private void finalReceipt(){
@@ -152,8 +201,10 @@ final class DshDriver implements AgentDriver,DshClient.Events {
     }
     private void current()throws IOException{
         active();
-        if(host.update()!=null||!host.actions().definitions().equals(menu))
+        if(host.update()!=null||!host.actions().definitions().equals(menu)){
+            problem.compareAndSet(null,"任务上下文或可用工具已变化，请核对当前工程和授权后继续。");
             throw new IOException("DSH_CHANGED");
+        }
         active();
     }
     public String run(Host task,Model model,String guide,String text,List<String> images)throws Exception{
@@ -178,7 +229,7 @@ final class DshDriver implements AgentDriver,DshClient.Events {
             prompt="Use only vf MCP tools for this task. Verify state after changing projects. No external files or credentials.\n"+guide+"\n"+text;
             ModelProvider.utf8(prompt,Protocol.LIMIT);
             current();
-            tools=new CliEndpoint("/mcp","application/json",this::dispatch);
+            tools=CliEndpoint.tools(this::dispatch);
             api=wire!=null?CliEndpoint.messages(session,this::message):CliEndpoint.pi(route,model.id(),this::message);
             active();
             try(var socket=link.pair()){
@@ -211,18 +262,26 @@ final class DshDriver implements AgentDriver,DshClient.Events {
     // Neither an SDK event nor an MCP bearer authorizes an operation by itself.
     private String message(byte[] bytes)throws Exception{
         try{
-            check(posting.compareAndSet(false,true)&&answer==null);
+            synchronized(this){
+                active();
+                check(posting.compareAndSet(false,true)&&answer==null);
+                receiptWatch=null;
+                phase("收到 SDK 的模型请求，正在核对回执");
+            }
             for(var c:pending.values())c.recorded.get(5,TimeUnit.SECONDS);
             // Every item in one reply stays bound to the same draft. Only a
             // subsequent, receipt-backed model turn may see an advanced draft.
             if(!pending.isEmpty()&&!workspace.awaitingState())target=workspace.snapshot();
             pending.clear();
+            batchLocal=0;
+            phase("正在核对工程和模型请求");
             current();
             if(wire!=null)wire.request(bytes,prompt,effort,maxTokens,receipts);
             else requests.request(bytes,prompt,effort,maxTokens,receipts);
             this.bytes=0;received=0;
             phase("准备发送 模型请求");
             var raw=new AtomicReference<String>();
+            modelPosts++;
             host.post(new String(bytes,UTF_8),value->{
                 if(value==null||!raw.compareAndSet(null,value))throw new IllegalStateException();
             });
@@ -244,6 +303,7 @@ final class DshDriver implements AgentDriver,DshClient.Events {
             return response;
         }catch(Exception failure){
             problem.compareAndSet(null,failure instanceof ModelProvider.Failure f?f.getMessage():
+                failure instanceof DshWire.Rejected refused?refused.hint:
                 "DSH_MODEL_MISMATCH".equals(failure.getMessage())?"DSH 未能核实响应型号。型号缺失、不同或未确认的别名都会停止本次工具调用，请选择精确版本。":
                 "DSH 请求或响应未通过完整性检查，已停止。");
             close();
@@ -253,13 +313,17 @@ final class DshDriver implements AgentDriver,DshClient.Events {
     // A tool can wait for the main thread and SDK events. Never hold the
     // progress monitor across that wait. Keep MCP requests serialized.
     private final Object dispatchLock=new Object();
-    private String dispatch(byte[] request)throws Exception{
+    private String dispatch(byte[] request,CliEndpoint.Write write)throws Exception{
         synchronized(dispatchLock){
-            try{active();return mcp.dispatch(request,menu,this::invoke);}
-            catch(Exception bad){problem.compareAndSet(null,"DSH 工具身份或授权已失效。");close();throw bad;}
+            try{active();return mcp.dispatch(request,menu,(seq,params)->invoke(seq,params,write));}
+            catch(Exception bad){
+                problem.compareAndSet(null,bad instanceof TimeoutException?"DSH 未按时收到 SDK 的工具调用声明，未执行。":
+                    "DSH 工具请求与本轮调用记录不符，已停止。");
+                close();throw bad;
+            }
         }
     }
-    private String invoke(Object seq,JSONObject params)throws Exception{
+    private String invoke(Object seq,JSONObject params,CliEndpoint.Write write)throws Exception{
         active();
         check(!posting.get()&&seen.add(seq));
         String name=params.getString("name");
@@ -282,17 +346,28 @@ final class DshDriver implements AgentDriver,DshClient.Events {
         boolean ok=false;
         try{
             String json=args.toString();
-            var prepared=workspace.prepare(target,name,json);
-            check(prepared!=null);
+            Workspace.Prepared prepared;
+            try{
+                prepared=workspace.prepare(target,name,json);
+                check(prepared!=null);
+            }catch(IOException changed){
+                problem.compareAndSet(null,"工具未执行，无法确认当前工程或操作授权。");
+                throw changed;
+            }
             active();
-            var result=prepared.invoke(host.actions().forCall(id),target,name,json);
+            Result result;
+            try{result=prepared.invoke(host.actions().forCall(id),target,name,json);}
+            catch(IOException interrupted){
+                problem.compareAndSet(null,"工具执行时中断，未自动重试。请先核对当前工程。");
+                throw interrupted;
+            }
             active();
             if(!result.images().isEmpty()||result.attachment()!=null)
                 result=new Result("This DSH session supports text only. The requested media could not be sent.",true);
             check(receipts.putIfAbsent(rawId,result)==null);
             var content=new JSONArray().put(obj("type","text","text",result.content()));
             ok=!result.error();
-            phase("工具已执行，等待 SDK 核对回执");
+            returned(write);
             return obj("jsonrpc","2.0","id",seq,"result",obj("content",content,"isError",!ok)).toString();
         }finally{host.tool(id,name,ok?Phase.COMPLETED:Phase.FAILED);}
     }
@@ -316,13 +391,27 @@ final class DshDriver implements AgentDriver,DshClient.Events {
         var item=bySdkId.remove(id);
         check(item!=null);
         var result=receipts.get(item.call.id());
-        check(item!=null&&result!=null&&error==result.error()&&text.equals((error?"Error: ":"")+result.content())&&item.recorded.complete(null));
-        if(!posting.get())phase("工具回执已确认，等待 SDK 下一步");
+        check(result!=null&&error==result.error()&&text.equals((error?"Error: ":"")+result.content()));
+        synchronized(this){
+            active();
+            check(item.recorded.complete(null));
+            confirmed++;
+            if(confirmed==local)receiptWatch=null;
+            // An earlier result can arrive during another tool's approval or execution.
+            if(!posting.get()&&confirmed==local&&step!=null&&step.name()!=null){
+                maxLocalGap=Math.max(maxLocalGap,quiet(System.nanoTime()));
+                phase(batchLocal==pending.size()?"工具回执已确认，等待 SDK 下一步":"工具回执已确认，等待 SDK 分派下一项");
+            }
+        }
     }
     public void settling(){phase("SDK 已确认总结，正在关闭会话");}
     public void failed(){close();}
     public void close(){
-        closed.set(true);
+        synchronized(this){
+            maxLocalGap=Math.max(maxLocalGap,quiet(System.nanoTime()));
+            closed.set(true);
+            receiptWatch=null;
+        }
         for(var c:pending.values()){c.announced.cancel(false);c.recorded.cancel(false);}
         var a=api;if(a!=null)a.close();
         var t=tools;if(t!=null)t.close();
