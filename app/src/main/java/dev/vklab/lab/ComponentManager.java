@@ -108,11 +108,14 @@ final class ComponentManager {
     void show(){
         if(!idle()){if(a.foreground()&&!a.controls.clicking())a.hint(a.getString(R.string.manage_busy));return;}
         var rows=new ArrayList<Action>();
-        for(String kind:List.of("runtime","tools","dsh")){
+        for(String kind:List.of("runtime","dsh")){
             var version=RuntimeManager.installed(a,kind);
             var expected=RuntimeManager.expected(a,kind);
             rows.add(new Action(title(kind)+"\n"+status(kind,version,expected),()->detail(kind)));
         }
+        var legacy=RuntimeManager.installed(a,"tools");
+        if(legacy.trusted()&&legacy.code()==1)
+            rows.add(new Action(title("tools")+"\n"+status("tools",legacy,null),()->detail("tools")));
         if(BuildConfig.LOCAL_4B){
             int state=LocalModel.ready(a)?R.string.manage_ready:
                 LocalModel.hasFile(a)?R.string.local_verify:R.string.manage_missing;
@@ -142,7 +145,9 @@ final class ComponentManager {
         var entry=RuntimeManager.expected(a,kind);
         var actions=new ArrayList<Action>();
         String info=status(kind,state,entry);
-        if(state.code()==0||state.trusted()&&entry!=null&&state.code()<entry.versionCode()){
+        boolean legacy="tools".equals(kind);
+        if(legacy&&(!state.trusted()||state.code()!=1)){show();return;}
+        if(!legacy&&(state.code()==0||state.trusted()&&entry!=null&&state.code()<entry.versionCode())){
             if(entry!=null)actions.add(new Action(a.getString(R.string.component_local,size(entry.size())),()->choose(kind)));
             if(BuildConfig.CHECK_UPDATES)actions.add(new Action(a.getString(R.string.component_download),()->a.updates.component(kind)));
             info+="\n"+a.getString(R.string.component_source);
@@ -161,7 +166,8 @@ final class ComponentManager {
             }catch(PackageManager.NameNotFoundException|RuntimeException ignored){}
             info+="\n"+a.getString(switch(kind){
                 case "runtime" -> R.string.manage_runtime;
-                case "tools" -> R.string.manage_tools;
+                case "tools" -> RuntimeManager.installed(a,"runtime").code()==14
+                        ?R.string.manage_tools_upgrade:R.string.manage_tools;
                 default -> R.string.component_dsh;
             });
         }else if(state.code()<0)info+="\n"+a.getString(R.string.component_mismatch);

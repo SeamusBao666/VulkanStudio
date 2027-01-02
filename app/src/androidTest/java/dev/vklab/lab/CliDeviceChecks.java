@@ -61,7 +61,8 @@ final class CliDeviceChecks {
             if(mode.equals("cli-proof-acp")){new AcpDeviceChecks(test,a,status).run();return;}
             if(mode.equals("cli-proof-update-menu")){
                 check(BuildConfig.CHECK_UPDATES,"offline update menu");
-                boolean installed=RuntimePeer.available(a);
+                boolean runtime=RuntimeManager.installed(a,"runtime").code()>=15;
+                boolean dsh=RuntimeManager.installed(a,"dsh").code()>=2;
                 test.awaitUi(a::updateIdle,"idle");
                 test.runOnMainSync(a::options);
                 test.waitForIdleSync();
@@ -75,15 +76,22 @@ final class CliDeviceChecks {
                     }
                 });
                 check(selected.get(),"manual update check");
-                test.awaitUi(()->"offer".equals(a.updates.stage())||"failed".equals(a.updates.stage()),"no offer");
+                test.awaitUi(()->"offer".equals(a.updates.stage())||"failed".equals(a.updates.stage())||
+                    "idle".equals(a.updates.stage())&&"current".equals(a.updates.result()),"no update result");
                 status.putString("offerStage",a.updates.stage());
+                if(runtime&&dsh){
+                    check("idle".equals(a.updates.stage())&&"current".equals(a.updates.result())&&
+                        field(a.updates,"component")==null&&field(a.updates,"verified")==null,"unexpected offer");
+                    status.putInt("rows",0);
+                    return;
+                }
                 check("offer".equals(a.updates.stage())&&field(a.updates,"pending")==null&&field(a.updates,"component")!=null,
                     "expected component offer");
                 var dialog=(android.app.AlertDialog)field(a.updates,"dialog");
                 check(dialog.isShowing()&&field(a.updates,"verified")==null,"unexpected transfer");
                 var rows=dialog.getListView();
-                String expected=installed?".tools":".runtime";
-                check(rows.getCount()==(installed?1:2)&&
+                String expected=runtime?".dsh":".runtime";
+                check(rows.getCount()==(runtime||dsh?1:2)&&
                     (a.getPackageName()+expected).equals(field(field(a.updates,"component"),"packageName")),"wanted component");
                 status.putString("needed",expected);
                 status.putInt("rows",rows.getCount());
@@ -325,6 +333,13 @@ final class CliDeviceChecks {
                     if(out.contains(k))hints.add(k);
                 status.putString("flashProbe",String.join(",",hints));
             }
+            if(mode.equals("shell")&&"function_call_output".equals(in.opt("type"))&&"qa_cmd".equals(in.opt("call_id"))){
+                // Examine only the CLI receipt, never the command echoed in the request history.
+                String output=in.optString("output","");
+                status.putBoolean("rgBundled",output.contains("VF_RUNTIME_RG")&&output.contains("ripgrep 16."));
+                status.putBoolean("rgPcre",output.contains("PCRE2 10.")&&output.contains("QA_SHELL_OK"));
+                shell=status.getBoolean("rgBundled")&&status.getBoolean("rgPcre");
+            }
             if("function_call_output".equals(in.opt("type"))&&"qa_child".equals(in.opt("call_id"))){
                 String value=in.optString("output","");
                 var id=java.util.regex.Pattern.compile("[a-f0-9-]{8}-[a-f0-9-]{27}").matcher(value);
@@ -343,11 +358,7 @@ final class CliDeviceChecks {
         child|=delegated;
         spawned|=input.contains("QA_CHILD_FINISHED");
         read|=input.contains("VF_SOURCE_4801");
-        shell|=input.contains("QA_SHELL_OK");
-        if(mode.equals("shell")&&n>1&&status.getBoolean("extraTools")){
-            status.putBoolean("rgPcre",input.contains("ripgrep 16.")&&input.contains("vf123"));
-            check(status.getBoolean("rgPcre"),"native rg/PCRE2 output");
-        }
+        if(!mode.equals("shell"))shell|=input.contains("QA_SHELL_OK");
         steered|=input.contains("VF_STEER_61");
         names.clear();inspect(body.optJSONArray("tools"),"");
         status.putString("catalog",String.valueOf(names.stream().filter(v->v.contains("read")||v.contains("spawn")||v.contains("wait")||v.contains("exec_command")||v.contains("shell_command")||v.contains("apply_patch")).limit(8).toList()));
@@ -442,12 +453,16 @@ final class CliDeviceChecks {
                 "arguments",obj("cmd",cmd,"shell","/system/bin/sh","login",false).toString());
         }else if(n==1&&mode.equals("shell")){
             String name=names.contains(".exec_command")?"exec_command":"shell_command";
-            boolean extra;
-            try{a.getPackageManager().getPackageInfo(a.getPackageName()+".tools",0);extra=true;}
-            catch(android.content.pm.PackageManager.NameNotFoundException absent){extra=false;}
-            var cmd="toybox wc -c src/visible.h && "+(extra?
-                "rg --version && printf 'vf123\\n' | rg -P '^vf(?=123)' && ":"")+"cat src/visible.h";
-            status.putBoolean("extraTools",extra);
+            var runtime=RuntimeManager.installed(a,"runtime");
+            check(runtime.trusted()&&runtime.enabled()&&runtime.code()>=15,"bundled search runtime");
+            status.putLong("runtimeVersion",runtime.code());
+            status.putBoolean("extraTools",RuntimeManager.installed(a,"tools").code()!=0);
+            // Compare the symlink with the installed runtime's own read-only native directory.
+            var dir=a.getPackageManager().getApplicationInfo(runtime.packageName(),0).nativeLibraryDir;
+            check(dir!=null&&dir.matches("/[a-zA-Z0-9_/~.+=-]+"),"runtime library path");
+            var cmd="test \"$(toybox readlink \"$(command -v rg)\")\" = '"+dir+"/libvfrg.so' && "+
+                "echo VF_RUNTIME_RG && rg --version && rg --pcre2-version && "+
+                "rg --no-config --color=never -P '^// QA_(?=SHELL_OK)' src/visible.h";
             var args=name.equals("exec_command")?obj("cmd",cmd,"shell","/system/bin/sh","login",false)
                 :obj("command",cmd,"login",false);
             item=obj("type","function_call","name",name,"call_id","qa_cmd","id","fc_cmd","arguments",args.toString(),"status","completed");
@@ -836,7 +851,7 @@ final class CliDeviceChecks {
             if(mode.equals("child"))check(child&&spawned,"missing child request or result");
             if(mode.equals("image"))check(image,"missing image");
             if(mode.equals("steer"))check(steered,"missing steer");
-            if(command)check(shell,"missing shell output");
+            if(command)check(shell&&posts==2,"missing bundled rg/PCRE2 receipt");
             status.putString("stage","verified");
         }finally{test.removeMonitor(gates);release.countDown();ui(()->{vendor.configure(null);factory.set(panel,original);status.putBoolean("signedOut",!vendor.ready()&&!ApiKeyStorage.saved(a,vendor));return null;});}
     }

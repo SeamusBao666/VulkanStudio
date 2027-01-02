@@ -16,7 +16,11 @@ import static dev.vklab.lab.StudioAiChecks.check;
 
 /** Offline inventory and optional signed QA import. Stop before system settings or installation. */
 final class ComponentManagerChecks {
-    private static final List<String> PACKAGES=List.of("runtime","tools","dsh");
+    private static final List<String> PACKAGES=List.of("runtime","dsh","tools");
+    private static int visiblePackages(StudioActivity a){
+        var legacy=RuntimeManager.installed(a,"tools");
+        return legacy.trusted()&&legacy.code()==1?3:2;
+    }
 
     private static <T>T main(StudioAiChecks test,Callable<T> task)throws Exception{
         var job=new FutureTask<>(task);
@@ -30,18 +34,17 @@ final class ComponentManagerChecks {
     }
     private static ListView inventory(StudioActivity a)throws Exception{
         var list=current(a).getListView();
-        int count=PACKAGES.size()+(BuildConfig.LOCAL_4B?2:1);
+        int packages=visiblePackages(a),count=packages+(BuildConfig.LOCAL_4B?2:1);
         check(list!=null&&list.getCount()==count&&list.getOnItemClickListener()!=null,"component inventory");
         check(CodexUiChecks.text(current(a).getWindow().getDecorView()).contains(a.getString(R.string.component_retention)),
               "component retention notice");
         for(int i=0;i<count;i++){
             String title=list.getItemAtPosition(i).toString();
-            String expected=switch(i){
-                case 0 -> a.getString(R.string.runtime_download_title);
-                case 1 -> a.getString(R.string.tools_download_title);
-                case 2 -> AgentDriver.Engine.DSH.title;
-                default -> a.getString(i==count-1?R.string.component_cache:R.string.local_model_title);
-            };
+            String expected=i<packages?switch(PACKAGES.get(i)){
+                case "runtime" -> a.getString(R.string.runtime_download_title);
+                case "dsh" -> AgentDriver.Engine.DSH.title;
+                default -> a.getString(R.string.tools_download_title);
+            }:a.getString(i==count-1?R.string.component_cache:R.string.local_model_title);
             check(title.contains(expected),"row identity "+i);
             check(!title.isBlank()&&!title.contains("Termux")&&!title.contains("Antigravity")&&
                   !title.contains("OpenCode"),"inactive route");
@@ -54,12 +57,14 @@ final class ComponentManagerChecks {
     }
     private static void inspectActions(StudioActivity a,AlertDialog dialog,String kind,Bundle status)throws Exception{
         var installed=RuntimeManager.installed(a,kind);
-        var expected=RuntimeManager.expected(a,kind);
+        boolean legacy="tools".equals(kind);
+        var expected=legacy?null:RuntimeManager.expected(a,kind);
+        if(legacy)check(installed.trusted()&&installed.code()==1&&!RuntimeManager.known(kind),"cleanup-only legacy tool");
         var actions=dialog.getListView();
         String body=CodexUiChecks.text(dialog.getWindow().getDecorView());
         check(body.contains(installed.packageName()),kind+" package identity");
         var required=new ArrayList<String>();
-        boolean install=installed.code()==0||installed.trusted()&&expected!=null&&installed.code()<expected.versionCode();
+        boolean install=!legacy&&(installed.code()==0||installed.trusted()&&expected!=null&&installed.code()<expected.versionCode());
         if(install){
             check(body.contains(a.getString(R.string.component_source)),kind+" source disclosure");
             if(expected!=null)required.add(a.getString(R.string.component_local,
@@ -155,7 +160,7 @@ final class ComponentManagerChecks {
                 main(test,()->{
                     var detail=current(a);
                     check(detail.getListView()!=list,"detail must replace list");
-                    if(i<PACKAGES.size())inspectActions(a,detail,PACKAGES.get(i),status);
+                    if(i<visiblePackages(a))inspectActions(a,detail,PACKAGES.get(i),status);
                     else{
                         var body=CodexUiChecks.text(detail.getWindow().getDecorView());
                         check(body.contains(a.getString(i==count-1?R.string.component_cache_confirm:R.string.manage_model)),
@@ -174,6 +179,7 @@ final class ComponentManagerChecks {
             });
             localDsh(test,a,status);
             check(before.equals(PACKAGES.stream().map(kind->RuntimeManager.installed(ctx,kind)).toList()),"inventory mutated components");
+            status.putBoolean("legacyToolsVisible",visiblePackages(a)==3);
             status.putInt("componentRows",count);
             status.putBoolean("componentsOffline",true);
         }finally{test.runOnMainSync(a::finish);}

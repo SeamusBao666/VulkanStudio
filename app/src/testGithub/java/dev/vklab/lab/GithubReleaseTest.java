@@ -225,7 +225,7 @@ public final class GithubReleaseTest {
         };
         String[] ids={"runtime","tools","dsh"};
         String[] names={"VicoFun-Runtime-ARM64.apk","VicoFun-Tools-ARM64.apk","VicoFun-DSH-ARM64.apk"};
-        int[] codes={14,1,2},wire={3,1,1};
+        int[] codes={15,1,2},wire={3,1,1};
         var assets=new ArrayList<String>();
         var rows=new ArrayList<String>();
         for(int i=0;i<ids.length;i++){
@@ -238,7 +238,7 @@ public final class GithubReleaseTest {
                 .formatted(ids[i],5+i,PKG,ids[i],codes[i],SIGNER,hash(bytes),wire[i]));
         }
         String index="{\"schema\":1,\"hostSha256\":\""+hash(APK)+"\",\"runtimeSupport\":"+
-                "{\"min\":11,\"max\":14,\"protocol\":3},\"components\":["+String.join(",",rows)+"]}";
+                "{\"min\":11,\"max\":15,\"protocol\":3},\"components\":["+String.join(",",rows)+"]}";
         source.index=index.getBytes(StandardCharsets.UTF_8);
         source.latest=s->s.replace("]}",","+asset(4,"vicofun-components.json",source.index)+","+
             String.join(",",assets)+"]}");
@@ -246,19 +246,30 @@ public final class GithubReleaseTest {
         var absent=new GithubRelease.InstalledRuntime(0,0);
         var arm=new String[]{ARM};
         var plan=service.inspect(PKG,SIGNER,arm).plan(121,"1.2.1",arm,3,absent);
-        check(plan.offers().size()==3&&source.requests.size()==3,"metadata only");
-        for(int i=0;i<ids.length;i++){
-            var offer=plan.offers().get(i);
+        check(plan.offers().size()==2&&source.requests.size()==3,"ignore legacy Tools, metadata only");
+        for(int i:List.of(0,2)){
+            var offer=plan.offers().get(i==0?0:1);
             check(offer.packageName.equals(PKG+"."+ids[i])&&offer.protocol==wire[i]
                 &&offer.code==codes[i]&&!offer.local()&&offer.url.equals(BASE+(5+i)),"registered "+ids[i]);
         }
-        var file=plan.offers().get(2).download(cache,null);
+        var file=plan.offers().get(1).download(cache,null);
         check(Arrays.equals(Files.readAllBytes(file.toPath()),new byte[]{7})
             &&source.requests.size()==4&&source.requests.get(3).equals(BASE+7),"only selected component");
         Files.delete(file.toPath());
         source.index=index.replace(rows.get(2),rows.get(2).replace("\"protocol\":1","\"protocol\":9"))
             .getBytes(StandardCharsets.UTF_8);
-        check(service.inspect(PKG,SIGNER,arm).plan(121,"1.2.1",arm,3,absent).offers().size()==2,"unknown DSH wire");
+        check(service.inspect(PKG,SIGNER,arm).plan(121,"1.2.1",arm,3,absent).offers().size()==1,"unknown DSH wire");
+        for(String old:List.of(rows.get(0).replace("\"versionCode\":15","\"versionCode\":14"),
+                rows.get(0).replace("\"protocol\":3","\"protocol\":4"))){
+            source.index=index.replace(rows.get(0),old).getBytes(StandardCharsets.UTF_8);
+            var onlyDsh=service.inspect(PKG,SIGNER,arm).plan(121,"1.2.1",arm,3,absent).offers();
+            check(onlyDsh.size()==1&&onlyDsh.get(0).kind==GithubRelease.Component.DSH,"skip old or incompatible Runtime");
+        }
+        source.index=index.replace(rows.get(1)+",","").getBytes(StandardCharsets.UTF_8);
+        check(service.inspect(PKG,SIGNER,arm).plan(121,"1.2.1",arm,3,absent).offers().size()==2,"two-package menu");
+        var installed=new GithubRelease.InstalledRuntime(15,3);
+        var after=service.inspect(PKG,SIGNER,arm).plan(121,"1.2.1",arm,3,installed).offers();
+        check(after.size()==1&&after.get(0).kind==GithubRelease.Component.DSH,"no same-version reinstall");
         source.index=index.replace(PKG+".dsh",PKG+".runtime").getBytes(StandardCharsets.UTF_8);
         reject("component substitution",()->service.inspect(PKG,SIGNER,arm).plan(121,"1.2.1",arm,3,absent));
         source.index=index.getBytes(StandardCharsets.UTF_8);

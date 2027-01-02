@@ -1,6 +1,6 @@
 """Build the private host's offline component inventory from *already signed* APKs.
 
-Use --runtime/--tools/--dsh for ARM64. A QA host may pass just --dsh for x86_64.
+Use --runtime/--dsh for ARM64. A QA host may pass just --dsh for x86_64.
 No keystore, signing, publishing, asset URL or network is involved.
 """
 import argparse
@@ -14,7 +14,7 @@ import tempfile
 import zipfile
 
 # Minimum reviewed component version, wire protocol, native entry point.
-SPECS = {"runtime": (14, 3, "libcodex.so"), "tools": (1, 1, "libvfrg.so"),
+SPECS = {"runtime": (15, 3, "libcodex.so"),
          "dsh": (2, 1, "libvfnode.so")}
 MACHINE = {"arm64-v8a": 183, "x86_64": 62}
 
@@ -54,6 +54,9 @@ def read_apk(kind, apk, args):
         names = archive.namelist()
         require(len(names) == len(set(names)) and "lib/" + args.abi + "/" + runner in names,
                 "Duplicate entry or missing runner")
+        if kind == "runtime":
+            for file in ("lib/arm64-v8a/libvfrg.so", "lib/arm64-v8a/libpcre2-8.so", "assets/tools/NOTICE.txt"):
+                require(file in names and archive.getinfo(file).file_size > 0, "Missing runtime entry: " + file)
         for entry in archive.infolist():
             if entry.is_dir() or not entry.filename.startswith("lib/"):
                 continue
@@ -87,7 +90,8 @@ def main():
             and re.fullmatch(r"[a-f0-9]{64}", args.signer), "Invalid host or certificate digest")
     require(args.out.name == "vicofun-components.json", "Use a dedicated vicofun-components.json asset")
     rows = [read_apk(k, getattr(args, k), args) for k in SPECS if getattr(args, k)]
-    require(rows, "Supply at least one APK")
+    require(rows and (args.host != "dev.vklab.lab" or len(rows) == len(SPECS)),
+            "Supply both runtime and DSH for a personal build, or at least one APK for QA")
     data = dict(schema=1, hostPackage=args.host, components=rows)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=args.out.parent) as temp:

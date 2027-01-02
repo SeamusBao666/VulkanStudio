@@ -1,13 +1,14 @@
-# 个人 ARM64 版 95
+# 个人 ARM64 版 96
 
-主包为 dev.vklab.lab 0.19.2。主包与组件都要求 Android 14 及以上，目标 API 36。组件由同一发行证书签名，使用各自的 UID。系统安装目录保存只读原生文件。主包负责账号、模型、工程、副作用审批及短期任务凭据。独立组件不接收账号密钥。没有 Termux 安装步骤。
+主包为 dev.vklab.lab 0.19.3。主包与组件都要求 Android 14 及以上，目标 API 36。组件由同一发行证书签名，使用各自的 UID。系统安装目录保存只读原生文件。主包负责账号、模型、工程、副作用审批及短期任务凭据。独立组件不接收账号密钥。没有 Termux 安装步骤。
 
 | 选择 | 所需包 | 用途 |
 | --- | --- | --- |
 | ADK | 仅主包 | 默认 Agent，保留原有模型、工程终端与审批 |
-| Codex CLI | .runtime 14 | Codex 0.180.0，使用系统 shell |
+| Codex CLI | .runtime 15 | Codex 0.180.0、ripgrep 16.0.0 和 PCRE2 10.50，使用系统 shell |
 | DeepSeek Harness | .dsh 2 | Node Bionic、DSH SDK 0.4.0-rc.2 和 pi-ai 1.12.0，文本及工程工具 |
-| 可选检索 | .tools 1 | ripgrep 16.0.0 和 PCRE2 10.50，Codex 缺包时仍可使用系统命令 |
+
+升级 95 时先覆盖安装主包，再更新 Codex 运行组件至 15。已有 DSH 2 原样可用。若以前安装了 Tools 1，管理组件将提供旧包的系统详情和许可导出，升级运行组件后可自行卸载旧包。没有安装过旧包时不显示这一行。
 
 在编辑器保存工作并结束当前任务。打开“更多选项 → 管理组件”，查看安装状态和版本。可选择本地配套 APK，或在发行索引上线后检查下载。安装需本人确认。系统可能先要求允许此来源，用户也可以直接使用 Android 文件管理器安装。DSH 首次启用或被系统停止后需打开一次组件。回到编辑器后检查草稿并主动发送。
 
@@ -17,7 +18,7 @@
 
 ## 构建和验收
 
-准备已校验的 ARM64 编译工具链及本地推理库。分别按 [Codex 构建](README.md)、[Tools 与清单](TOOLS.md)、[DSH 构建](dsh/standalone/PACKAGING.md) 和 [DSH 许可](dsh/notices/README.md) 生成配套组件。先由本机获准的个人签名流程签署组件，再按实际成品生成清单。正式主包必须包含三个条目。不要将密钥、签名输入或本地清单作为通用测试数据提交。
+准备已校验的 ARM64 编译工具链及本地推理库。分别按 [Codex 构建](README.md)、[检索工具与清单](TOOLS.md)、[DSH 构建](dsh/standalone/PACKAGING.md) 和 [DSH 许可](dsh/notices/README.md) 生成配套组件。先由本机获准的个人签名流程签署组件，再按实际成品生成清单。正式主包必须包含 runtime、dsh 两个条目。不要将密钥、签名输入或本地清单作为通用测试数据提交。
 
 ~~~powershell
 $flags = @('-PphoneArm64','-PlocalCodex','-Plocal4b','-PcliProduct')
@@ -29,4 +30,4 @@ $catalog = (Resolve-Path $env:VICOFUN_COMPONENT_CATALOG).Path
 
 DSH 支持 DeepSeek、OpenAI API、Claude、Gemini 和国内 GLM 普通 API。Codex 使用 Responses，支持 OpenAI、DeepSeek 和国内 GLM 普通 API。GLM Coding Plan 是独立接入方式。已接入的 ChatGPT 订阅授权由主包保管，使用 ADK 或 Codex，DSH 的订阅事件适配尚未完成。未知的模型能力需要通过实际厂商服务核对。不会把 API Key、订阅凭据或模型互换。
 
-当前用途限个人验收。对外发布前应复核 Codex 清单中未关闭的分发项，以及实际 helper 静态链接来源和许可。正式分发索引与离线内置清单用途不同，生成方式见 [Tools 与清单](TOOLS.md)。
+当前用途限个人验收。对外发布前应复核 Codex 清单中未关闭的分发项，以及实际 helper 静态链接来源和许可。正式分发索引与离线内置清单用途不同，生成方式见 [检索工具与清单](TOOLS.md)。

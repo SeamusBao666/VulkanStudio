@@ -56,7 +56,7 @@ final class AppUpdates {
         if(requestedKind!=null||component!=null)finish("cancelled");
     }
     private boolean beginComponent(String kind){
-        if(!BuildConfig.CLI_RUNTIME||BuildConfig.PLAY||!RuntimeManager.known(kind)||!visible())return false;
+        if(!BuildConfig.CLI_RUNTIME||BuildConfig.PLAY||!("runtime".equals(kind)||"dsh".equals(kind))||!visible())return false;
         if(!"idle".equals(stage)||!host.updateIdle()||host.components.visible()){
             if(!host.controls.clicking())host.hint(host.getString(R.string.update_busy));
             return false;
@@ -169,9 +169,7 @@ final class AppUpdates {
         if(!local.name.equals(asset.host.packageName())||!local.sha.equals(asset.host.signerSha256())||
                 local.code!=asset.localCode||!BuildConfig.VERSION_NAME.equals(asset.localVersion))throw new IOException();
         long installed=installedCode(local,asset.packageName);
-        long runtime=asset.minRuntime==0||!RuntimePeer.available(host)?0:
-            installedCode(local,local.name+GithubRelease.Component.RUNTIME.suffix);
-        return asset.offered(installed,runtime)?installed:-1;
+        return asset.offered(installed)?installed:-1;
     }
 
     void resume(){
@@ -292,8 +290,7 @@ final class AppUpdates {
     }
     private String title(GithubRelease.RuntimeOffer asset){
         if(asset.kind==GithubRelease.Component.DSH)return host.getString(R.string.dsh_setup);
-        return host.getString(asset.kind==GithubRelease.Component.TOOLS?
-            R.string.tools_download_title:R.string.runtime_download_title);
+        return host.getString(R.string.runtime_download_title);
     }
 
     // No APK transfer on discovery or row selection. The host and the dependency are

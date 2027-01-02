@@ -31,17 +31,17 @@ final class UpdateSource {
                     "\",\"signerSha256\":\""+signer+"\",\"notes\":\"\",\"apks\":[{\"assetId\":2,"+
                     "\"abi\":\"arm64-v8a\",\"size\":"+file.length()+",\"sha256\":\""+sha+"\"}]}";
                 byte[] bytes=descriptor.getBytes(UTF_8);
-                String runtime="a".repeat(64),tools="b".repeat(64);
+                String runtime="a".repeat(64),dsh="b".repeat(64);
                 byte[] index=("{\"schema\":1,\"hostSha256\":\""+sha+"\",\"runtimeSupport\":{\"min\":11,\"max\":99,\"protocol\":3},\"components\":["+
-                    component("runtime",3,155808956,runtime,14,"0.180.0.14",3,"{}",self.packageName,signer)+","+
-                    component("tools",5,2302582,tools,1,"1",1,"{}",self.packageName,signer)+"]}").getBytes(UTF_8);
+                    component("runtime",3,158100000,runtime,15,"0.180.0.15",3,"{}",self.packageName,signer)+","+
+                    component("dsh",5,68093298,dsh,2,"0.4.0-rc.2.2",1,"{}",self.packageName,signer)+"]}").getBytes(UTF_8);
                 if(GithubRelease.LATEST.equals(url)){
                     String json="{\"draft\":false,\"prerelease\":false,\"tag_name\":\"v"+self.versionName+"\",\"assets\":["+
                         asset(1,"vicofun-update.json",bytes.length,UpdateApk.sha256(bytes))+","+
                         asset(2,"host.apk",file.length(),sha)+","+
-                        asset(3,"VicoFun-Runtime-ARM64.apk",155808956,runtime)+","+
+                        asset(3,"VicoFun-Runtime-ARM64.apk",158100000,runtime)+","+
                         asset(4,"vicofun-components.json",index.length,UpdateApk.sha256(index))+","+
-                        asset(5,"VicoFun-Tools-ARM64.apk",2302582,tools)+"]}";
+                        asset(5,"VicoFun-DSH-ARM64.apk",68093298,dsh)+"]}";
                     return new ByteArrayInputStream(json.getBytes(UTF_8));
                 }
                 if((GithubRelease.ASSETS+"1").equals(url))return new ByteArrayInputStream(bytes);

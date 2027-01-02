@@ -1,10 +1,10 @@
 # Android 可选运行组件
 
-个人 ARM64 主包内置 ADK。Codex CLI、DeepSeek Harness 和可选的 ripgrep 各自以独立 UID 安装。见[个人版交付与回收](PERSONAL.md)。以下说明针对 Codex Runtime。上游 Codex 负责模型回合、工具调度与会话记录。账户、模型、前台授权、原子操作、撤销和可见历史留在编辑器。
+个人 ARM64 主包内置 ADK。Codex CLI 和 DeepSeek Harness 各自以独立 UID 安装。检索工具包含在 Codex Runtime 内。见[个人版交付与回收](PERSONAL.md)。以下说明针对 Codex Runtime。上游 Codex 负责模型回合、工具调度与会话记录。账户、模型、前台授权、原子操作、撤销和可见历史留在编辑器。
 
 ## 本机生成与检查
 
-使用 Python 3.11+、JDK 17+、Android SDK 36、build-tools 36.0.0 和 NDK 27.2.12479018。设置 JAVA_HOME、ANDROID_HOME。离线输入为 Termux aarch64 的 codex 0.180.0 归档和 openssl 1:4.1.1 归档，分别命名为 `codex.deb` 和 `openssl.deb`。只解出脚本固定的普通文件，校验两份归档、四个原生文件及授权文本的 SHA-256，不运行包内安装脚本。未将可执行代码放入应用可写目录。
+使用 Python 3.11+、JDK 17+、Android SDK 36、build-tools 36.0.0 和 NDK 27.2.12479018。设置 JAVA_HOME、ANDROID_HOME。离线输入为 Termux aarch64 的 codex 0.180.0 归档和 openssl 1:4.1.1 归档，分别命名为 `codex.deb` 和 `openssl.deb`。还需准备[检索工具输入](TOOLS.md)。只解出脚本固定的普通文件，校验两份归档、四个原生文件及授权文本的 SHA-256，不运行包内安装脚本。未将可执行代码放入应用可写目录。
 
 从组件 10 开始，打包入口要求源码产物、独立复核的构建清单及声明包摘要。独立 QA 包使用专用测试签名，个人预览模式只生成未签名的指定包名。宿主拒绝 9 及更早组件。历史 v9 曾直接试改主程序同级资源名，仅作为设备行为对照，不再生成。固定 [Codex 0.180.0](https://github.com/openai/codex/tree/rust-v0.180.0) 和 Termux 补丁后，`android-apk-helper.patch` 仅对 Android 将安装目录内的同级 helper 名设为 `libcodexmodehost0.so`。原厂 stdio 和资源定位顺序不变。
 
@@ -16,7 +16,7 @@ python3 -B tools/cli_runtime/source_cli.py "$out" --cache "$cache" --audit "$aud
 
 ```powershell
 $packageArgs = @('--input',$inputs,'--source',$sourceOut,'--reviewed-provenance-sha256',$reviewedSha,
-    '--notices',$noticesZip,'--reviewed-notices-sha256',$noticesSha,'--version','14')
+    '--notices',$noticesZip,'--reviewed-notices-sha256',$noticesSha,'--tools-cache',$searchInputs,'--version','15')
 python -B tools/cli_runtime/pack.py @packageArgs --out "$output/runtime-test.apk" --host dev.vklab.lab.cliproof --debug-keystore $testKeystore
 python -B tools/cli_runtime/pack.py @packageArgs --out "$output/runtime-unsigned.apk" --host dev.vklab.lab --personal-preview
 ```
@@ -48,7 +48,7 @@ if ($LASTEXITCODE) { throw 'wire' }
 
 原生线程只在未切换工程且账号、会话、模型、工具范围、授权方式和快照仍匹配时恢复。每次启动都从宿主导出当前快照并重新配置 MCP。原生命令与 CLI 使用同一组件 UID，工作目录和环境变量过滤不能提供独立安全域。组件具有 INTERNET 权限，宿主的真实凭据不得进入组件。仍须使用原厂审批并在宿主核验所有高权限操作。挂起、系统冻结、断电、异常终止和前后台行为应在目标机型复测。
 
-组件包内 `assets/runtime/MANIFEST.json` 记录 ABI 文件摘要、构建来源与工具能力。基础 Shell 使用 `/system/bin/sh`，依赖系统现有命令，QA 组件附带 Code Mode 辅助程序，Git 复用工程事务。组件 14 起支持[独立可选的 rg 工具包](TOOLS.md)。扩展时按 ABI、版本、摘要和依赖闭包去重，校验 SONAME、许可证和系统可执行路径。新的 CLI 可复用签名入口、生命周期与工作区接口，使用各自的原厂协议。不同供应商不能借此共享凭据。终端界面、PTY 和扩展运行时不在本目录内。
+组件包内 `assets/runtime/MANIFEST.json` 记录 ABI 文件摘要、构建来源与工具能力。基础 Shell 使用 `/system/bin/sh`，依赖系统现有命令，QA 组件附带 Code Mode 辅助程序，Git 复用工程事务。组件 15 已包含 [rg 与 PCRE2](TOOLS.md)。扩展时按 ABI、版本、摘要和依赖闭包去重，校验 SONAME、许可证和系统可执行路径。新的 CLI 可复用签名入口、生命周期与工作区接口，使用各自的原厂协议。不同供应商不能借此共享凭据。终端界面、PTY 和扩展运行时不在本目录内。
 
 APK 在 `assets/runtime/` 保留原版 LICENSE、NOTICE、修改说明、Apache-2.0 正文及 `runtime-notices.zip`。后者包含声明索引、组件和工具链条款及所需对应源码。可在宿主许可页搜索文本，或打开 APK 提取这个 ZIP 再按 README.txt 找到相应源文件。配方固定在 [Termux 提交](https://github.com/termux/termux-packages/tree/a388fb4a9aa7c97e8cdef802f4ef769503266aa8/packages/codex)。这些材料只用于审查，正式分发前仍须复核二进制来源、静态依赖以及对应的授权和声明要求。
 
@@ -105,7 +105,7 @@ CLI 不为工具名或整组设置免审。签名 vf 组件的一次具体调用
 
 ## 个人版更新
 
-个人版沿用宿主的“检查更新”入口。安装或更新运行组件与工具包前，按实际版本核对宿主和运行组件的兼容顺序。详见[工具清单与更新兼容性](TOOLS.md)。
+个人版沿用宿主的“检查更新”入口。安装或更新运行组件前，按实际版本核对宿主和运行组件的兼容顺序。详见[工具清单与更新兼容性](TOOLS.md)。
 
 ## 厂商与数据范围
 

@@ -8,7 +8,8 @@ import java.util.*;
 import java.util.function.UnaryOperator;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
-/** All metadata/transport synthetic. The two local QA files are signed Android APKs. */
+/** Synthetic transport. Arguments: signed Host 74, Runtime 15, cache, signer,
+ * signed old Tools, Runtime 14, Runtime 14 signer, optionally Runtime 10. */
 public final class RuntimeUpdateTest {
     static final String PKG="dev.vklab.lab.cliproof", VERSION="0.19.1";
     static final String[] ARM={"arm64-v8a"};
@@ -26,6 +27,7 @@ public final class RuntimeUpdateTest {
     }
     static final class Mock implements GithubRelease.Transport{
         final File runtime;
+        final String hostSha, runtimeRow;
         final String signer;
         final String update;
         final String hostAsset, component;
@@ -36,7 +38,8 @@ public final class RuntimeUpdateTest {
         UnaryOperator<String> metadata=x->x;
         Mock(File host,File runtime,String signer)throws IOException{
             this.runtime=runtime; this.signer=signer;
-            String sha=UpdateApk.digest(host);
+            String sha=hostSha=UpdateApk.digest(host);
+            runtimeRow=component("runtime",3,runtime,15,"0.180.0.15",3,signer,"{}");
             update=("""
               {"schema":1,"channel":"stable","versionCode":74,"versionName":"0.19.1","packageName":"%s",
                "signerSha256":"%s","notes":"","apks":[{"assetId":2,"abi":"arm64-v8a","size":%d,"sha256":"%s"}]}""")
@@ -68,7 +71,15 @@ public final class RuntimeUpdateTest {
             throw new AssertionError("unexpected route");
         }
         GithubRelease.RuntimeOffer offer()throws IOException{
-            return new GithubRelease(this).inspect(PKG,signer,ARM).runtime(74,VERSION,ARM);
+            index=("{\"schema\":1,\"hostSha256\":\""+hostSha+"\",\"runtimeSupport\":{\"min\":11,\"max\":15,\"protocol\":3},\"components\":["+
+                runtimeRow+"]}").getBytes(UTF_8);
+            String descriptor=asset(4,"vicofun-components.json",index.length,UpdateApk.sha256(index));
+            var saved=metadata;
+            metadata=x->saved.apply(x.replace("]}",","+descriptor+"]}"));
+            try{
+                return new GithubRelease(this).inspect(PKG,signer,ARM)
+                    .plan(74,VERSION,ARM,3,new GithubRelease.InstalledRuntime(0,0)).offers().get(0);
+            }finally{metadata=saved;}
         }
     }
     // Modify only the in-memory binary manifest after verifying the real signed APK.
@@ -122,9 +133,10 @@ public final class RuntimeUpdateTest {
         var absent=new GithubRelease.InstalledRuntime(0,0);
         var v13=new GithubRelease.InstalledRuntime(13,3);
         var v14=new GithubRelease.InstalledRuntime(14,3);
+        var v15=new GithubRelease.InstalledRuntime(15,3);
         var legacy=api.inspect(PKG,signer,ARM).plan(74,VERSION,ARM,3,absent).offers();
-        ok(legacy.size()==1&&legacy.get(0).offered(0,0)&&!legacy.get(0).offered(11,0));
-        String runtimeRow=component("runtime",3,runtime,14,"0.180.0.14",3,signer,"{}");
+        ok(legacy.isEmpty()); // Unversioned releases cannot guarantee bundled search.
+        String runtimeRow=m.runtimeRow;
         String toolRow=component("tools",5,tools,1,"1",1,signer,"{}");
         String toolAsset=asset(5,"VicoFun-Tools-ARM64.apk",tools.length(),UpdateApk.digest(tools));
         String data="{\"schema\":1,\"hostSha256\":\""+UpdateApk.digest(host)+"\",\"runtimeSupport\":{\"min\":11,\"max\":15,\"protocol\":3},\"components\":["+
@@ -139,19 +151,18 @@ public final class RuntimeUpdateTest {
         ok(release.plan(74,"other",ARM,3,v13).offers().isEmpty());
         ok(release.plan(74,VERSION,new String[]{"x86_64"},3,v13).offers().isEmpty()&&m.indexRequests==0);
         var rows=release.plan(74,VERSION,ARM,3,v13).offers();
-        ok(rows.size()==2&&m.transfers==0&&m.indexRequests==1);
-        var engine=rows.get(0);var addOn=rows.get(1);
-        ok(engine.packageName.equals(PKG+".runtime")&&engine.offered(13,0)&&!engine.offered(14,0));
-        ok(!engine.offered(15,0)&&!engine.offered(-1,0));
-        ok(addOn.packageName.equals(PKG+".tools")&&addOn.offered(0,14)&&!addOn.offered(1,14));
-        ok(addOn.offered(0,0)&&!addOn.offered(2,14));
+        ok(rows.size()==1&&m.transfers==0&&m.indexRequests==1);
+        var engine=rows.get(0);
+        ok(engine.packageName.equals(PKG+".runtime")&&engine.offered(13)&&engine.offered(14));
+        ok(!engine.offered(15)&&!engine.offered(16)&&!engine.offered(-1));
         // Only the host changes when the current runtime is usable on both versions.
         var hostOnly=release.plan(73,"0.19.0",ARM,3,v13);
         ok(hostOnly.step()==GithubRelease.Step.HOST&&hostOnly.offers().isEmpty());
         var independent=release.plan(74,VERSION,ARM,3,v14);
         ok(independent.step()==GithubRelease.Step.COMPONENTS&&independent.offers().size()==1
-            &&independent.offers().get(0).kind==GithubRelease.Component.TOOLS);
-        ok(release.plan(74,VERSION,ARM,3,absent).offers().size()==2);
+            &&independent.offers().get(0).kind==GithubRelease.Component.RUNTIME);
+        ok(release.plan(74,VERSION,ARM,3,v15).offers().isEmpty());
+        ok(release.plan(74,VERSION,ARM,3,absent).offers().size()==1);
         ok(release.plan(73,VERSION,ARM,3,new GithubRelease.InstalledRuntime(16,3)).step()==GithubRelease.Step.BLOCKED);
         ok(release.plan(73,VERSION,ARM,3,new GithubRelease.InstalledRuntime(13,2)).step()==GithubRelease.Step.BLOCKED);
         String needs=data.replace("\"min\":11","\"min\":14");
@@ -163,8 +174,8 @@ public final class RuntimeUpdateTest {
         var first=retry.plan(73,"0.19.0",ARM,3,v13);
         ok(first.step()==GithubRelease.Step.RUNTIME_FIRST&&first.offers().size()==1);
         var bridge=first.offers().get(0);
-        ok(bridge.kind==GithubRelease.Component.RUNTIME&&bridge.code==14);
-        ok(RuntimeUpdate.verify(runtime,bridge,PKG,73,"0.19.0",signer,13,3,ARM,36).code()==14);
+        ok(bridge.kind==GithubRelease.Component.RUNTIME&&bridge.code==15);
+        ok(RuntimeUpdate.verify(runtime,bridge,PKG,73,"0.19.0",signer,13,3,ARM,36).code()==15);
         blocked(()->RuntimeUpdate.verify(runtime,bridge,PKG,72,"0.19.0",signer,13,3,ARM,36));
         // Cancel leaves the same step. Re-read the installed state after a successful upgrade or removal.
         ok(retry.plan(73,"0.19.0",ARM,3,v13).step()==GithubRelease.Step.RUNTIME_FIRST);
@@ -173,16 +184,16 @@ public final class RuntimeUpdateTest {
         m.index=data.replace(toolRow,toolRow.replace("\"requires\":{}","\"requires\":{\"runtime\":14}")).getBytes(UTF_8);
         var dependency=api.inspect(PKG,signer,ARM);
         ok(dependency.plan(74,VERSION,ARM,3,v13).offers().size()==1);
-        ok(dependency.plan(74,VERSION,ARM,3,v14).offers().get(0).kind==GithubRelease.Component.TOOLS);
+        ok(dependency.plan(74,VERSION,ARM,3,v14).offers().get(0).kind==GithubRelease.Component.RUNTIME);
+        ok(dependency.plan(74,VERSION,ARM,3,v15).offers().isEmpty());
         ok(m.transfers==0);
-        ok(RuntimeUpdate.verify(runtime,engine,PKG,74,VERSION,signer,13,3,ARM,36).code()==14);
-        File received=addOn.download(cache,null);
+        ok(RuntimeUpdate.verify(runtime,engine,PKG,74,VERSION,signer,14,3,ARM,36).code()==15);
+        File received=engine.download(cache,null);
         try{
-            ok(m.transfers==1&&RuntimeUpdate.verify(received,addOn,PKG,74,VERSION,signer,0,3,ARM,36).code()==1);
-            blocked(()->RuntimeUpdate.verify(received,addOn,PKG,74,VERSION,signer,1,3,ARM,36));
-            blocked(()->RuntimeUpdate.verify(received,addOn,PKG,74,VERSION,signer,0,3,new String[]{"x86_64"},36));
-            blocked(()->RuntimeUpdate.verify(runtime,addOn,PKG,74,VERSION,signer,0,3,ARM,36));
-            blocked(()->RuntimeUpdate.verify(received,engine,PKG,74,VERSION,signer,0,3,ARM,36));
+            ok(m.transfers==1&&RuntimeUpdate.verify(received,engine,PKG,74,VERSION,signer,0,3,ARM,36).code()==15);
+            blocked(()->RuntimeUpdate.verify(received,engine,PKG,74,VERSION,signer,15,3,ARM,36));
+            blocked(()->RuntimeUpdate.verify(received,engine,PKG,74,VERSION,signer,0,3,new String[]{"x86_64"},36));
+            blocked(()->RuntimeUpdate.verify(tools,engine,PKG,74,VERSION,signer,0,3,ARM,36));
         }finally{Files.delete(received.toPath());}
         for(String bad:List.of(
             data.replace("vicofun-signed","external"),data.replace("tools","antigravity"),
@@ -202,9 +213,8 @@ public final class RuntimeUpdateTest {
             ok(only.size()==1&&only.get(0).kind==GithubRelease.Component.RUNTIME);
         }
         m.index=data.replace("\"versionCode\":1,","\"versionCode\":2,").getBytes(UTF_8);
-        var changed=api.inspect(PKG,signer,ARM).plan(74,VERSION,ARM,3,v13).offers().get(1);
-        ok(changed.offered(1,14));
-        blocked(()->RuntimeUpdate.verify(tools,changed,PKG,74,VERSION,signer,1,3,ARM,36));
+        var changed=api.inspect(PKG,signer,ARM).plan(74,VERSION,ARM,3,v13).offers();
+        ok(changed.size()==1&&changed.get(0).kind==GithubRelease.Component.RUNTIME);
         blocked(()->release.plan(74,VERSION,ARM,3,v13).offers()); // previously pinned index changed
         ok(m.transfers==1);
     }
@@ -217,12 +227,13 @@ public final class RuntimeUpdateTest {
         UpdateApk.verify(host,hostInfo,PKG,72,signer,ARM,36);
         ok(api.check(PKG,74,signer,ARM)==null);
         var view=api.inspect(PKG,signer,ARM);
-        ok(view.runtime(72,VERSION,ARM)==null);
-        ok(view.runtime(75,VERSION,ARM)==null);
-        ok(view.runtime(74,"0.19.2",ARM)==null);
-        ok(view.runtime(74,VERSION,new String[]{"x86_64"})==null);
+        var absent=new GithubRelease.InstalledRuntime(0,0);
+        ok(view.plan(72,VERSION,ARM,3,absent).offers().isEmpty());
+        ok(view.plan(75,VERSION,ARM,3,absent).offers().isEmpty());
+        ok(view.plan(74,"0.19.2",ARM,3,absent).offers().isEmpty());
+        ok(view.plan(74,VERSION,new String[]{"x86_64"},3,absent).offers().isEmpty());
         m.metadata=x->x.replace(","+m.component,"");
-        ok(m.offer()==null);
+        blocked(m::offer);
         m.metadata=x->x.replace(","+m.hostAsset,"");
         blocked(m::offer);
         m.metadata=x->x.replace(m.component,m.component+","+m.component.replace("\"id\":3","\"id\":4"));
@@ -253,9 +264,9 @@ public final class RuntimeUpdateTest {
         try{
             ok(m.transfers==2&&received.length()==runtime.length());
             var info=RuntimeUpdate.verify(received,offer,PKG,74,VERSION,signer,0,3,ARM,36);
-            ok(info.code()==11&&info.version().equals("0.180.0.11")&&info.packageName().equals(PKG+".runtime"));
-            blocked(()->RuntimeUpdate.verify(received,offer,PKG,74,VERSION,signer,11,3,ARM,36));
-            blocked(()->RuntimeUpdate.verify(received,offer,PKG,74,VERSION,signer,12,3,ARM,36));
+            ok(info.code()==15&&info.version().equals("0.180.0.15")&&info.packageName().equals(PKG+".runtime"));
+            blocked(()->RuntimeUpdate.verify(received,offer,PKG,74,VERSION,signer,15,3,ARM,36));
+            blocked(()->RuntimeUpdate.verify(received,offer,PKG,74,VERSION,signer,16,3,ARM,36));
             ok(info.equals(RuntimeUpdate.verify(received,offer,PKG,74,VERSION,signer,10,3,ARM,36)));
             checkLease(received);
             if(args.length>7){
@@ -286,7 +297,7 @@ public final class RuntimeUpdateTest {
             blocked(()->RuntimeUpdate.verify(received,wrong.offer(),PKG,74,VERSION,wrong.signer,0,3,ARM,36));
             blocked(()->RuntimeUpdate.verify(host,offer,PKG,74,VERSION,signer,0,3,ARM,36));
         }finally{ Files.delete(received.toPath()); }
-        if(args.length>=10)components(host,new File(args[8]),new File(args[9]),signer,cache);
+        components(host,runtime,new File(args[4]),signer,cache);
         System.out.println("RuntimeUpdateTest PASS "+passed+" offline checks with QA APKs");
     }
 }

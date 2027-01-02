@@ -1,19 +1,13 @@
-"""Build the no-code, no-service ARM64 shell add-on offline. No CLI, shell or project data here."""
-import argparse
+"""Offline, pinned search dependencies and notices for Codex Runtime."""
 import hashlib
-import json
-import os
-from pathlib import Path
 import re
-import shutil
 import tarfile
-import tempfile
 import tomllib
 import zipfile
 
-import check_layout
-from pack import DEFAULT, EXT, align_and_sign, check, digest, extract, run
-from source_cli import pin
+from source_cli import pin, require as check
+
+CREDITS_SHA256 = "8d862b0ba791c876c1170be84e6e49d2d93c04b5ee2298504d93575b2c029b75"
 
 # Termux aarch64 index 2d70beec134ffd6ce187dd59e322745d005c6ad67c23d42e60f7a4cac02b0471
 ARCHIVES = {
@@ -104,75 +98,7 @@ https://github.com/zherczeg/sljit/tree/23d64b71b8f5fa51d774a01459770f7e1b68d371
 Includes notices for prospective build dependencies, not a statement of linkage.
 Rust 1.100.0, with supplemental standard library notices from 1.100.1 (identical library/Cargo.lock).
 """
-    return intro + b"".join(b"\n\n--- " + ", ".join(names).encode() + b" ---\n" + data
+    notice = intro + b"".join(b"\n\n--- " + ", ".join(names).encode() + b" ---\n" + data
                             for data, names in grouped.items())
-
-
-def build(opt, temp):
-    package = ("dev.vklab.lab.cliproof" if opt.debug_keystore else DEFAULT) + ".tools"
-    sdk = Path(os.environ["ANDROID_HOME"])
-    bt = sdk / "build-tools/36.0.0"
-    manifest = temp / "AndroidManifest.xml"
-    manifest.write_text(f"""<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="{package}" android:versionCode="1" android:versionName="1">
-    <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="36"/>
-    <application android:label="VicoFun · Tools" android:hasCode="false" android:allowBackup="false"
-                 android:debuggable="false" android:extractNativeLibs="true">
-        <meta-data android:name="toolsProtocol" android:value="1"/>
-    </application>
-</manifest>
-""", encoding="utf8")
-    extract(opt.input, temp, ARCHIVES)
-    notices = credits(opt.input, opt.runtime_notices, temp)
-    raw = temp / "base.apk"
-    run(bt / ("aapt2" + EXT), "link", "--manifest", manifest, "-I", sdk / "platforms/android-36/android.jar", "-o", raw)
-    meta = dict(package=package, version=1, protocol=1, rg="16.0.0", pcre2="10.50", abi="arm64-v8a",
-                ripgrepSource=RIPGREP_SOURCE, sljitLicense=SLJIT,
-                archives={k: v[0] for k, v in ARCHIVES.items()}, cargoLock=LOCK, standardLibraryLock=STD_LOCK,
-                noticesSha256=hashlib.sha256(notices).hexdigest(), native={})
-    with zipfile.ZipFile(raw, "a", zipfile.ZIP_DEFLATED, compresslevel=6) as apk:
-        for name, needs in NEEDS.items():
-            path = "lib/arm64-v8a/" + name
-            apk.write(temp / name, path)
-            entry = apk.getinfo(path)
-            meta["native"][path] = dict(bytes=entry.file_size, compressed=entry.compress_size,
-                                        sha256=digest(temp / name), needs=needs)
-        apk.writestr("assets/tools/NOTICE.txt", notices)
-        apk.writestr("assets/tools/MANIFEST.json", json.dumps(meta, indent=2))
-    artifact = align_and_sign(raw, opt.debug_keystore, bt, Path(os.environ["JAVA_HOME"]) / "bin")
-    audit = check_layout.audit(artifact)
-    check(len(audit) == len(NEEDS), "Unexpected executable count")
-    for row in audit:
-        expected = meta["native"][row["file"]]
-        check(row["aligned"] and row["needs"] == expected["needs"] and row["sha256"] == expected["sha256"],
-              "Unexpected tool ELF")
-    with zipfile.ZipFile(artifact) as apk:
-        check(apk.testzip() is None and apk.read("assets/tools/NOTICE.txt") == notices, "Invalid notices")
-    meta.update(sha256=digest(artifact), apkBytes=artifact.stat().st_size, signedForTest=bool(opt.debug_keystore))
-    with opt.out.open("xb") as output, artifact.open("rb") as src:
-        shutil.copyfileobj(src, output)
-    pin(opt.out, meta["sha256"])
-    with opt.out.with_suffix(".json").open("x", encoding="utf8") as report:
-        report.write(json.dumps(meta, indent=2) + "\n")
-    print(opt.out, meta["apkBytes"], meta["sha256"])
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--input", required=True, type=Path)
-    parser.add_argument("--runtime-notices", required=True, type=Path)
-    parser.add_argument("--out", required=True, type=Path)
-    group = parser.add_mutually_exclusive_group(required=True)
-    group.add_argument("--debug-keystore", type=Path, help="Dedicated QA only")
-    group.add_argument("--personal-preview", action="store_true", help="Unsigned preview only")
-    opt = parser.parse_args()
-    check(not opt.debug_keystore or opt.debug_keystore.name == "debug.keystore", "QA keystore only")
-    check(opt.out.suffix == ".apk" and not opt.out.exists() and not opt.out.with_suffix(".json").exists(),
-          "Choose a fresh APK and JSON output path")
-    opt.out.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=opt.out.parent) as td:
-        build(opt, Path(td))
-
-
-if __name__ == "__main__":
-    main()
+    check(hashlib.sha256(notice).hexdigest() == CREDITS_SHA256, "Search tools notices mismatch")
+    return notice

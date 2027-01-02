@@ -1,10 +1,10 @@
 <resources>
     <string name="runtime_download_title">VicoFun Runtime</string>
-    <string name="tools_download_title">VicoFun Tools · ripgrep</string>
+    <string name="tools_download_title">VicoFun Tools · Legacy</string>
     <string name="components_title">Editor up to date · optional components</string>
     <string name="component_optional">%1$s %2$s · Add · %3$s</string>
     <string name="component_upgrade">%1$s %2$s · Update · %3$s</string>
-    <string name="components_delivery">Install only what you use. Codex needs Runtime 14 or later for ripgrep. DeepSeek Harness uses the DSH component.</string>
+    <string name="components_delivery">Install Codex CLI or DeepSeek Harness as needed. The new Codex Runtime includes project search.</string>
     <string name="components_current">No compatible component updates are available.</string>
     <string name="runtime_install_confirm">Verified. Android will ask you to confirm installation of this optional component.</string>
     <string name="components_incompatible">No verified update order for this editor and Runtime. Both installed versions are unchanged.</string>
@@ -15,8 +15,8 @@
     <string name="manage_ready">Verified</string>
     <string name="manage_missing">Not detected</string>
     <string name="manage_untrusted">Unverified source · settings link disabled</string>
-    <string name="manage_runtime">Uninstalling Runtime disables Codex CLI. Projects and Tools stay on this device.</string>
-    <string name="manage_tools">Uninstalling removes optional ripgrep search from Codex. Other tools and your projects remain available.</string>
+    <string name="manage_runtime">Runtime 15 and later include project search. Removing Runtime disables Codex CLI and keeps your projects and accounts.</string>
+    <string name="manage_tools">The new Codex Runtime includes search. Uninstall this old app in App info. Projects, accounts and other components stay intact.</string>
     <string name="manage_termux">Antigravity and DeepSeek Harness share Termux. Uninstalling it erases its environment, files and account data and may affect other apps. Finish installations and tasks and back up first. For just one component, go back to its instructions.</string>
     <string name="manage_system">Check storage usage in Android App info. Choose Uninstall and confirm there. The list refreshes when you return.</string>
     <string name="manage_details">Open Android App info</string>
@@ -45,4 +45,5 @@
     <string name="component_source">You can select a matching APK even before online release. Android asks you to confirm installation.</string>
     <string name="component_mismatch">Check the package and installation source in Android settings. Do not remove an unfamiliar app.</string>
     <string name="component_file_invalid">Cannot read this file or verify its package, version, architecture or signature. Choose the matching component APK.</string>
+    <string name="manage_tools_upgrade">Runtime 14 can use this legacy app. Update Runtime to version 15 or later before uninstalling this app in App info. Projects and accounts stay intact.</string>
 </resources>

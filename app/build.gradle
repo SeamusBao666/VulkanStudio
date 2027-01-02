@@ -188,8 +188,8 @@ android {
             versionName previewPlay ? '0.19.1-play-preview' : '0.19.1'
         }
         if (cliProduct) {
-            versionCode 95
-            versionName '0.19.2'
+            versionCode 96
+            versionName '0.19.3'
         }
         if (cliProof) {
             applicationIdSuffix '.cliproof'
@@ -350,7 +350,7 @@ android {
             doFirst {
                 def index = new groovy.json.JsonSlurper().parse(catalog)
                 if (index.schema != 1 || index.hostPackage != (cliProof ? 'dev.vklab.lab.cliproof' : 'dev.vklab.lab') ||
-                        (!cliProof && index.components*.id.sort() != ['dsh','runtime','tools']))
+                        (!cliProof && index.components*.id.sort() != ['dsh','runtime']))
                     throw new GradleException('Component inventory does not match this host')
             }
             from(catalog)

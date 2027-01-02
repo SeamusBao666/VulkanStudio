@@ -22,7 +22,7 @@ final class RuntimeManager {
     record Status(String packageName,long code,String version,int uid,long updated,
             boolean enabled,boolean trusted){}
     static boolean known(String kind){
-        return "runtime".equals(kind)||"tools".equals(kind)||"dsh".equals(kind);
+        return "runtime".equals(kind)||"dsh".equals(kind);
     }
     private static String signer(PackageInfo app)throws Exception{
         var signing=app.signingInfo;
@@ -33,7 +33,8 @@ final class RuntimeManager {
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(certs[0].toByteArray()));
     }
     static Status installed(Context context,String kind){
-        if(!known(kind))throw new IllegalArgumentException();
+        // Old Tools may be inspected for removal only. It is never installable by this host.
+        if(!known(kind)&&!"tools".equals(kind))throw new IllegalArgumentException();
         var pm=context.getPackageManager();
         String host=context.getPackageName(),pkg=host+"."+kind;
         int flags=PackageManager.GET_SIGNING_CERTIFICATES|PackageManager.MATCH_DISABLED_COMPONENTS;
@@ -68,7 +69,7 @@ final class RuntimeManager {
             var json=new JSONObject(new String(input,java.nio.charset.StandardCharsets.UTF_8));
             require(json.length()==3&&number(json,"schema")==1&&host.equals(json.get("hostPackage")));
             var rows=json.getJSONArray("components");
-            require(rows.length()>=1&&rows.length()<=3);
+            require(rows.length()>=1&&rows.length()<=2);
             var ids=new HashSet<String>();
             var hashes=new HashSet<String>();
             Entry result=null;
@@ -83,7 +84,7 @@ final class RuntimeManager {
                         &&(host+"."+id).equals(row.get("packageName"))&&version.matches("[0-9A-Za-z][0-9A-Za-z._+-]{0,63}")
                         &&size<=2_000_000_000&&sha.matches("[a-f0-9]{64}")&&hashes.add(sha)
                         &&("arm64-v8a".equals(abi)||"dsh".equals(id)&&"x86_64".equals(abi))
-                        &&wire==("runtime".equals(id)?3:1)&&("dsh".equals(id)?code==2:!"runtime".equals(id)||code>=14));
+                        &&wire==("runtime".equals(id)?3:1)&&("dsh".equals(id)?code==2:code>=15));
                 if(kind.equals(id)&&Arrays.asList(abis).contains(abi))
                     result=new Entry(id,host+"."+id,code,version,signer,abi,size,sha,wire);
             }

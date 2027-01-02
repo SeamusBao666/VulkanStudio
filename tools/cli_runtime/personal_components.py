@@ -1,9 +1,9 @@
-"""Offline personal ARM64 pair. Build only unsigned APKs. Verify before and after separate signing.
+"""Offline personal ARM64 Codex Runtime. Build only unsigned APKs. Verify before and after separate signing.
 
 Python 3.11+, JAVA_HOME, ANDROID_HOME with build-tools 36.0.0, platform 36 and NDK r27c.
   python -B tools/cli_runtime/personal_components.py build --input CLI_DEBS --source SOURCE_OUT \
       --tools-cache TOOLS_INPUT --notices runtime-notices.zip --out NEW_OUTPUT_DIR
-  python -B tools/cli_runtime/personal_components.py verify RUNTIME.apk TOOLS.apk [--signed]
+  python -B tools/cli_runtime/personal_components.py verify RUNTIME.apk [--signed]
 
 Use the inputs in README.md and TOOLS.md. No signing stores, QA APKs or network are used.
 The payload pins cover every member including the compiled Android manifests, classes.dex,
@@ -22,21 +22,18 @@ import zipfile
 
 from pack import DEFAULT, EXT, HERE, check, digest, run
 from check_layout import audit
+from toolpack import CREDITS_SHA256, NEEDS
 
 CERT = "211ecb751f783e8928a21ea3c1e07b1efbbe6ede53530bb5268dbef46db6d67c"
 PROVENANCE = "51e58262c0a7a443cc5cf326e3ebda92cb9b2559f354b4d3c80f19ce3af30b31"
 NOTICES = "83e9f436504b44716501818d27f11d54ad66a9046fb493c6c9f51688600bfc23"
-TOOLS_NOTICE = "8d862b0ba791c876c1170be84e6e49d2d93c04b5ee2298504d93575b2c029b75"
-PAYLOAD = {
-    "runtime": (14, 3, "6154361793bf2b90206ff4b46497aa69f5ed2f3c8bfe029b35ff7477e9b41741"),
-    "tools": (1, 1, "bdef9ea866aa25b494f6c65aaa23e91c9433b5a6c6d154fdc55dc9f8a11d3a24"),
-}
+VERSION = 15
+PROTOCOL = 3
+PAYLOAD = "4eb70e8befe9f168fe601947ec9af5421025e6f25320ef15e54bd8129c8409ff"
 
 
-def verify(path, component, signed):
-    version, protocol, pin = PAYLOAD[component]
-    package = DEFAULT + "." + component
-    runtime = component == "runtime"
+def verify(path, signed):
+    package = DEFAULT + ".runtime"
     bt = Path(os.environ["ANDROID_HOME"]) / "build-tools/36.0.0"
     java = Path(os.environ["JAVA_HOME"]) / "bin" / ("java" + EXT)
     run(bt / ("zipalign" + EXT), "-c", "-P", "16", "4", path)
@@ -58,25 +55,24 @@ def verify(path, component, signed):
                 continue
             with apk.open(name) as stream:
                 payload.update(name.encode() + b"\0" + hashlib.file_digest(stream, "sha256").digest())
-        check(payload.hexdigest() == pin, "Different " + component + " APK content")
-        base = "assets/" + component + "/"
-        record = json.loads(apk.read(base + "MANIFEST.json"))
-        check((record["package"], record["version"], record["protocol"]) == (package, version, protocol),
+        check(payload.hexdigest() == PAYLOAD, "Different runtime APK content")
+        record = json.loads(apk.read("assets/runtime/MANIFEST.json"))
+        check((record["package"], record["version"], record["protocol"]) == (package, VERSION, PROTOCOL),
               "Package identity mismatch")
-        if runtime:
-            check(record["host"] == DEFAULT and record["provenanceSha256"] == PROVENANCE
-                  and record["optionalTools"] == dict(package=DEFAULT + ".tools", minVersion=1,
-                                                      protocol=1, commands=["rg"]), "Runtime contract mismatch")
-            label, notice = "runtime-notices.zip", NOTICES
-        else:
-            label, notice = "NOTICE.txt", TOOLS_NOTICE
-        check(hashlib.sha256(apk.read(base + label)).hexdigest() == record["noticesSha256"] == notice,
-              "Notices mismatch")
+        check(record["host"] == DEFAULT and record["provenanceSha256"] == PROVENANCE
+              and record["tools"]["rg"] is True and "optionalTools" not in record,
+              "Runtime contract mismatch")
+        check(hashlib.sha256(apk.read("assets/runtime/runtime-notices.zip")).hexdigest()
+              == record["noticesSha256"] == NOTICES, "Runtime notices mismatch")
+        check(hashlib.sha256(apk.read("assets/tools/NOTICE.txt")).hexdigest()
+              == record["search"]["noticesSha256"] == CREDITS_SHA256, "Search tool notices mismatch")
     rows = audit(path)
     check({r["file"] for r in rows} == set(record["native"]) and
           all(r["aligned"] and r["sha256"] == record["native"][r["file"]]["sha256"] for r in rows),
           "ELF mismatch")
-    print(package, version, protocol, "signed" if signed else "unsigned", path.stat().st_size, digest(path))
+    needs = {Path(r["file"]).name: r["needs"] for r in rows}
+    check(all(needs.get(k) == expected for k, expected in NEEDS.items()), "Missing or invalid search tools")
+    print(package, VERSION, PROTOCOL, "signed" if signed else "unsigned", path.stat().st_size, digest(path))
 
 
 def main():
@@ -87,25 +83,18 @@ def main():
         build.add_argument("--" + name, type=Path, required=True)
     verify_cmd = commands.add_parser("verify")
     verify_cmd.add_argument("runtime", type=Path)
-    verify_cmd.add_argument("tools", type=Path)
     verify_cmd.add_argument("--signed", action="store_true", help="Require the public personal certificate")
     args = parser.parse_args()
     if args.action == "build":
-        runtime = args.out / "VicoFun-Runtime-14-ARM64.apk"
-        tools = args.out / "VicoFun-Tools-1-ARM64.apk"
-        check(not any(p.exists() for apk in (runtime, tools) for p in (apk, apk.with_suffix(".json"))),
-              "Choose fresh output paths")
-        run(sys.executable, "-B", HERE / "toolpack.py", "--input", args.tools_cache, "--runtime-notices",
-            args.notices, "--personal-preview", "--out", tools)
+        runtime = args.out / f"VicoFun-Runtime-{VERSION}-ARM64.apk"
+        check(not runtime.exists() and not runtime.with_suffix(".json").exists(), "Choose fresh output paths")
         run(sys.executable, "-B", HERE / "pack.py", "--host", DEFAULT, "--package", DEFAULT + ".runtime",
-            "--version", "14", "--personal-preview", "--source", args.source, "--input", args.input,
-            "--reviewed-provenance-sha256", PROVENANCE, "--notices", args.notices,
-            "--reviewed-notices-sha256", NOTICES, "--out", runtime)
-        signed = False
+            "--version", str(VERSION), "--personal-preview", "--source", args.source, "--input", args.input,
+            "--tools-cache", args.tools_cache, "--reviewed-provenance-sha256", PROVENANCE,
+            "--notices", args.notices, "--reviewed-notices-sha256", NOTICES, "--out", runtime)
+        verify(runtime, False)
     else:
-        runtime, tools, signed = args.runtime, args.tools, args.signed
-    verify(runtime, "runtime", signed)
-    verify(tools, "tools", signed)
+        verify(args.runtime, args.signed)
 
 
 if __name__ == "__main__":

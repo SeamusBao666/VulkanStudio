@@ -12,6 +12,8 @@ import tempfile
 import zipfile
 
 import source_cli
+import toolpack
+from check_layout import audit
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -109,7 +111,7 @@ def align_and_sign(raw, debug_keystore, bt, java):
 def build(options, temp):
     qa = options.host == "dev.vklab.lab.cliproof" and options.debug_keystore and not options.personal_preview
     preview = options.host == DEFAULT and options.personal_preview and not options.debug_keystore
-    check((qa or preview) and options.package == options.host + ".runtime" and options.version >= 14,
+    check((qa or preview) and options.package == options.host + ".runtime" and options.version >= 15,
           "Expected dedicated QA or unsigned personal preview")
     check(re.fullmatch("[a-f0-9]{64}", options.reviewed_notices_sha256), "Pin the reviewed notices archive")
     source_cli.pin(options.notices, options.reviewed_notices_sha256)
@@ -136,7 +138,7 @@ def build(options, temp):
     classes = temp / "classes"
     classes.mkdir()
     run(java / ("javac" + EXT), "-encoding", "UTF-8", "--release", "17", "-cp", android,
-        "-d", classes, generated, PEER, PEER.with_name("NativeTools.java"), HERE / "RuntimeEndpoint.java", HERE / "OpenRuntime.java",
+        "-d", classes, generated, PEER, HERE / "RuntimeEndpoint.java", HERE / "OpenRuntime.java",
         HERE / "WorkspaceFiles.java", HERE / "RuntimeLease.java", HERE / "RuntimeTools.java")
     run(java / ("java" + EXT), "-cp", bt / "lib/d8.jar", "com.android.tools.r8.D8",
         "--lib", android, "--min-api", "34", "--output", classes, *sorted(classes.rglob("*.class")))
@@ -149,7 +151,7 @@ def build(options, temp):
     <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="36"/>
     <permission android:name="{options.package}.BIND" android:protectionLevel="signature"/>
     <uses-permission android:name="android.permission.INTERNET"/>
-    <queries><package android:name="{options.host}"/><package android:name="{options.host}.tools"/></queries>
+    <queries><package android:name="{options.host}"/></queries>
     <application android:label="VicoFun · Codex" android:extractNativeLibs="true"
                  android:allowBackup="false" android:debuggable="false">
         <activity android:name="dev.vklab.lab.OpenRuntime" android:exported="true"
@@ -162,15 +164,19 @@ def build(options, temp):
     raw = temp / "base.apk"
     run(bt / ("aapt2" + EXT), "link", "--manifest", manifest, "-I", android, "-o", raw)
     provenance = stage_native(options, temp, llvm / ("llvm-readelf" + EXT))
+    extract(options.tools_cache, temp, toolpack.ARCHIVES)
+    credits = toolpack.credits(options.tools_cache, options.notices, temp)
     native = {}
     with zipfile.ZipFile(raw, "a", zipfile.ZIP_DEFLATED, compresslevel=6) as apk:
         apk.write(classes / "classes.dex", "classes.dex")
-        for name in ("libcodex.so", "libcodexmodehost0.so", "libssl.so.4", "libcrypto.so.4", "libvfrun.so"):
+        for name in ("libcodex.so", "libcodexmodehost0.so", "libssl.so.4", "libcrypto.so.4", "libvfrun.so",
+                     *toolpack.NEEDS):
             source = temp / name
             dest = "lib/arm64-v8a/" + name
             apk.write(source, dest)
             native[dest] = dict(sha256=digest(source), bytes=source.stat().st_size,
                                 compressed=apk.getinfo(dest).compress_size)
+        apk.writestr("assets/tools/NOTICE.txt", credits)
         for name in ("LICENSE", "NOTICE"):
             apk.write(temp / name, "assets/runtime/" + name)
         apk.write(options.notices, "assets/runtime/runtime-notices.zip", compress_type=zipfile.ZIP_STORED)
@@ -181,12 +187,19 @@ def build(options, temp):
                       note="Private preview. This build is not a public release.",
                       noticesSha256=options.reviewed_notices_sha256,
                       sourceProvenance=provenance, provenanceSha256=options.reviewed_provenance_sha256,
-                      shell="/system/bin/sh", tools={"git": False, "rg": False, "codeModeHost": True},
-                      optionalTools={"package": options.host + ".tools", "minVersion": 1, "protocol": 1, "commands": ["rg"]},
-                      archives={k: v[0] for k, v in ARCHIVES.items()}, native=native)
+                      shell="/system/bin/sh", tools={"git": False, "rg": True, "codeModeHost": True},
+                      search=dict(ripgrep="16.0.0", pcre2="10.50", noticesSha256=toolpack.CREDITS_SHA256,
+                                  ripgrepSource=toolpack.RIPGREP_SOURCE, sljitLicense=toolpack.SLJIT,
+                                  cargoLock=toolpack.LOCK, standardLibraryLock=toolpack.STD_LOCK),
+                      archives={k: v[0] for k, v in (ARCHIVES | toolpack.ARCHIVES).items()}, native=native)
         apk.writestr("assets/runtime/MANIFEST.json", json.dumps(record, indent=2))
     artifact = align_and_sign(raw, options.debug_keystore, bt, java)
+    for row in audit(artifact):
+        name = Path(row["file"]).name
+        check(row["aligned"] and (name not in toolpack.NEEDS or row["needs"] == toolpack.NEEDS[name]),
+              "Unexpected runtime ELF layout or dependency: " + name)
     with zipfile.ZipFile(artifact) as apk:
+        check(apk.read("assets/tools/NOTICE.txt") == credits, "Search tool notices changed")
         check(hashlib.sha256(apk.read("assets/runtime/runtime-notices.zip")).hexdigest() ==
               options.reviewed_notices_sha256, "Notices changed while packaging")
         for item, meta in native.items():
@@ -209,7 +222,8 @@ def main():
     parser.add_argument("--out", required=True, type=Path, help="New APK filename, with adjacent .json")
     parser.add_argument("--source", required=True, type=Path, help="Output directory of source_cli.py")
     parser.add_argument("--reviewed-provenance-sha256", required=True, help="Independent SHA-256 pin for provenance.json")
-    parser.add_argument("--version", type=int, default=14)
+    parser.add_argument("--tools-cache", required=True, type=Path, help="Pinned ripgrep, PCRE2 and license inputs")
+    parser.add_argument("--version", type=int, default=15)
     parser.add_argument("--debug-keystore", type=Path, help="For separate test package names only")
     parser.add_argument("--personal-preview", action="store_true", help="Only produce unsigned dev.vklab.lab.runtime")
     parser.add_argument("--notices", type=Path, required=True)

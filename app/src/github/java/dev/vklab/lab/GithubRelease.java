@@ -153,13 +153,6 @@ final class GithubRelease {
                     && java.util.Arrays.asList(abis).contains("arm64-v8a");
         }
 
-        // Existing releases only identified the Codex asset by name. Never guess its version.
-        RuntimeOffer runtime(long installedHost, String installedVersion, String[] abis) throws IOException {
-            if (!matches(installedHost,installedVersion,abis)) return null;
-            var asset=unique(Component.RUNTIME.filename);
-            return asset==null ? null : new RuntimeOffer(host,asset,Component.RUNTIME,0,null,0,0,installedHost,installedVersion);
-        }
-
         // Check the *installed* pair before either upgrade. Return only the next safe step.
         // The v1 editor descriptor is unchanged so previous versions can still update.
         Plan plan(long installedHost, String installedVersion, String[] abis, int protocol,
@@ -170,10 +163,8 @@ final class GithubRelease {
             if (!java.util.Arrays.asList(abis).contains("arm64-v8a")) return new Plan(Step.BLOCKED,List.of());
             var index=unique("vicofun-components.json");
             if (index==null) {
-                // Legacy metadata cannot promise that an installed runtime will survive a host upgrade.
-                if (upgrade) return new Plan(Step.BLOCKED,List.of());
-                var legacy=runtime(installedHost,installedVersion,abis);
-                return new Plan(Step.COMPONENTS,legacy==null?List.of():List.of(legacy));
+                // A filename alone cannot attest the wire protocol or bundled search tools.
+                return new Plan(upgrade?Step.BLOCKED:Step.COMPONENTS,List.of());
             }
             var data=readJson(assetUrl(index),positive(index,"size",MAX_DESCRIPTOR),digest(index));
             require(data.size()==4 && positive(data,"schema",1)==1 && host.sha256().equals(string(data,"hostSha256")));
@@ -191,7 +182,7 @@ final class GithubRelease {
                 var row=object(element);
                 var kind=switch(string(row,"id")) {
                     case "runtime" -> Component.RUNTIME;
-                    case "tools" -> Component.TOOLS;
+                    case "tools" -> Component.LEGACY_TOOLS;
                     case "dsh" -> Component.DSH;
                     default -> throw invalid();
                 };
@@ -207,19 +198,20 @@ final class GithubRelease {
                 int wire=code(row,"protocol");
                 String version=string(row,"versionName");
                 var deps=object(row.get("requires"));
-                boolean tools=kind==Component.TOOLS,dsh=kind==Component.DSH;
+                boolean tools=kind==Component.LEGACY_TOOLS,dsh=kind==Component.DSH;
                 int runtime=tools && deps.size()>0 ? code(deps,"runtime") : 0;
                 require(min<=max && version.matches("[0-9A-Za-z][0-9A-Za-z._+-]{0,63}")
                         && (tools ? deps.size()==0 || deps.size()==1 && runtime>=14 : deps.size()==0 && code>=(dsh?2:11)));
                 if (installedHost<min || installedHost>max || host.code()<min || host.code()>max
                         || !"arm64-v8a".equals(string(row,"abi"))) continue;
-                if (tools) {
-                    if (upgrade || wire!=TOOLS_PROTOCOL || runtime>0 && (!compatible || installed.code()<runtime)) continue;
-                } else if (dsh) {
+                // Older indices contained a separately installable Tools APK. Validate the
+                // descriptor above but never offer it, regardless of the installed packages.
+                if (tools) continue;
+                if (dsh) {
                     if (upgrade || wire!=DSH_PROTOCOL || code!=2) continue;
-                } else if (code<low || code>high || wire!=wireTarget || wire!=protocol || code<=installed.code())
+                } else if (code<BUNDLED_RUNTIME || code<low || code>high || wire!=wireTarget || wire!=protocol || code<=installed.code())
                     continue;
-                offers.put(kind,new RuntimeOffer(host,asset,kind,code,version,wire,runtime,installedHost,installedVersion));
+                offers.put(kind,new RuntimeOffer(host,asset,kind,code,version,wire,installedHost,installedVersion));
             }
             if (upgrade) return new Plan(offers.isEmpty()?Step.BLOCKED:Step.RUNTIME_FIRST,List.copyOf(offers.values()));
             return new Plan(Step.COMPONENTS,List.copyOf(offers.values()));
@@ -232,10 +224,10 @@ final class GithubRelease {
     record InstalledRuntime(long code,int protocol) {}
     enum Step { HOST, COMPONENTS, RUNTIME_FIRST, BLOCKED }
     record Plan(Step step,List<RuntimeOffer> offers) {}
-    static final int TOOLS_PROTOCOL=1,DSH_PROTOCOL=1;
+    static final int BUNDLED_RUNTIME=15,DSH_PROTOCOL=1;
     enum Component {
         RUNTIME(".runtime","VicoFun-Runtime-ARM64.apk"),
-        TOOLS(".tools","VicoFun-Tools-ARM64.apk"),
+        LEGACY_TOOLS(".tools","VicoFun-Tools-ARM64.apk"),
         DSH(".dsh","VicoFun-DSH-ARM64.apk");
         final String suffix,filename;
         Component(String suffix,String filename){this.suffix=suffix;this.filename=filename;}
@@ -245,32 +237,33 @@ final class GithubRelease {
         final Component kind;
         final String packageName, url, sha, version, abi;
         private final Picked picked;
-        final int code, protocol, minRuntime;
+        final int code, protocol;
         final long size, localCode;
         final String localVersion;
         private RuntimeOffer(Info origin, JsonObject asset, Component type, int code, String version,
-                             int protocol, int minRuntime, long localCode, String localVersion) throws IOException {
+                             int protocol, long localCode, String localVersion) throws IOException {
+            require(type!=Component.LEGACY_TOOLS);
             this.localCode=localCode; this.localVersion=localVersion;
             host=origin; kind=type; packageName=origin.packageName()+type.suffix;
             url=assetUrl(asset); size=positive(asset,"size",MAX_APK); sha=digest(asset);
             abi="arm64-v8a";picked=null;
             require(!sha.equals(host.sha256()));
-            this.code=code; this.version=version; this.protocol=protocol; this.minRuntime=minRuntime;
+            this.code=code; this.version=version; this.protocol=protocol;
         }
         // Only a host-bundled digest can authorize a user-selected stream. No URL fallback.
         RuntimeOffer(Info local,Component type,int code,String version,int protocol,long bytes,
                      String digest,Picked input)throws IOException{
-            require(input!=null&&code>0&&protocol>0&&bytes>0&&bytes<=MAX_APK&&local.code()>0
+            require((type==Component.RUNTIME?code>=BUNDLED_RUNTIME:type==Component.DSH&&code==2)
+                    &&input!=null&&protocol>0&&bytes>0&&bytes<=MAX_APK&&local.code()>0
                     &&("arm64-v8a".equals(local.abi())||type==Component.DSH&&"x86_64".equals(local.abi())));
             host=local;kind=type;packageName=local.packageName()+type.suffix;
             localCode=local.code();localVersion=local.version();
             url=null;size=bytes;sha=sha256(digest);abi=local.abi();picked=input;
-            this.code=code;this.version=version;this.protocol=protocol;minRuntime=0;
+            this.code=code;this.version=version;this.protocol=protocol;
         }
         boolean local(){return picked!=null;}
-        boolean offered(long installed, long runtime) {
-            // Legacy releases cannot establish an upgrade before download. Offer only on absence.
-            return installed>=0 && (installed==0 || code>installed) && runtime>=minRuntime;
+        boolean offered(long installed) {
+            return installed>=0 && code>installed;
         }
         // This method is called only after an explicit user action.
         File download(File cache, Progress progress) throws IOException {

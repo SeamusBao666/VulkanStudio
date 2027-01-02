@@ -202,9 +202,11 @@ final class RuntimeEndpoint extends Binder implements IBinder.DeathRecipient {
         var supervisor=new File(dir,"libvfrun.so");
         var engine=new File(dir,"libcodex.so");
         var helper=new File(dir,"libcodexmodehost0.so");
-        for(var f:List.of(engine,supervisor,helper,new File(dir,"libssl.so.4"),new File(dir,"libcrypto.so.4"))){
+        var search=new File(dir,"libvfrg.so");
+        for(var f:List.of(engine,supervisor,helper,search,new File(dir,"libpcre2-8.so"),
+                          new File(dir,"libssl.so.4"),new File(dir,"libcrypto.so.4"))){
             require(f.isFile()&&f.canRead()&&!f.canWrite()&&f.getCanonicalFile().equals(new File(dir.getCanonicalFile(),f.getName())));
-            if(f==engine||f==supervisor||f==helper)require(f.canExecute());
+            if(f==engine||f==supervisor||f==helper||f==search)require(f.canExecute());
         }
         var skill=workspace.home.resolve("skills/vf-project");
         Files.createDirectories(skill);
@@ -234,7 +236,7 @@ final class RuntimeEndpoint extends Binder implements IBinder.DeathRecipient {
             "features.code_mode="+(catalog==RuntimeWire.Catalog.FLASH),
             "features.remote_control=false","web_search=\"disabled\"","shell_environment_policy.inherit=\"none\""
         })Collections.addAll(args,"-c",setting);
-        for(var entry:RuntimeTools.shell(context,workspace.home).entrySet())
+        for(var entry:RuntimeTools.shell(dir.toPath().toRealPath(),workspace.home).entrySet())
             Collections.addAll(args,"-c","shell_environment_policy.set."+entry.getKey()+"=\""+entry.getValue()+"\"");
         if(catalog!=RuntimeWire.Catalog.DEFAULT){
             var path=workspace.home.resolve("models.json");

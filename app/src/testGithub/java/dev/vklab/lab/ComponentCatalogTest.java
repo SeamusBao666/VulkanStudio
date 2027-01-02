@@ -39,29 +39,33 @@ public final class ComponentCatalogTest {
         }
         var api=offline();
         var type=GithubRelease.Component.valueOf(kind.toUpperCase(Locale.ROOT));
-        var local=new GithubRelease.Info(95,"test",host,signer,abi,"",null,0,null);
+        var local=new GithubRelease.Info(96,"test",host,signer,abi,"",null,0,null);
+        denied(()->api.new RuntimeOffer(local,GithubRelease.Component.LEGACY_TOOLS,1,"1",1,
+            row.size(),row.sha256(),()->null));
+        denied(()->api.new RuntimeOffer(local,GithubRelease.Component.RUNTIME,14,"0.180.0.14",3,
+            row.size(),row.sha256(),()->null));
         var offer=api.new RuntimeOffer(local,type,row.versionCode(),row.versionName(),row.protocol(),
             row.size(),row.sha256(),()->new FileInputStream(apk));
-        check(offer.local()&&offer.url==null&&offer.offered(0,0)&&offer.offered(row.versionCode()-1,0));
-        check(!offer.offered(row.versionCode(),0)&&!offer.offered(row.versionCode()+1,0)&&!offer.offered(-1,0));
+        check(offer.local()&&offer.url==null&&offer.offered(0)&&offer.offered(row.versionCode()-1));
+        check(!offer.offered(row.versionCode())&&!offer.offered(row.versionCode()+1)&&!offer.offered(-1));
         long[] last={0};
         var copy=offer.download(temp.toFile(),(done,total)->{
             if(total!=row.size()||done<last[0]||done>total)throw new AssertionError();
             last[0]=done;
         });
         check(last[0]==row.size());
-        var verified=RuntimeUpdate.verify(copy,offer,host,95,"test",signer,0,3,abis,36);
+        var verified=RuntimeUpdate.verify(copy,offer,host,96,"test",signer,0,3,abis,36);
         check(verified.packageName().equals(row.packageName())&&verified.code()==row.versionCode()
             &&verified.version().equals(row.versionName())&&verified.sha().equals(row.sha256()));
-        denied(()->RuntimeUpdate.verify(copy,offer,host,95,"test",signer,0,3,wrong,36));
-        denied(()->RuntimeUpdate.verify(copy,offer,host,95,"test",signer,row.versionCode(),3,abis,36));
-        denied(()->RuntimeUpdate.verify(copy,offer,host,95,"test","0".repeat(64),0,3,abis,36));
-        var fake=new GithubRelease.Info(95,"test",host,"0".repeat(64),abi,"",null,0,null);
+        denied(()->RuntimeUpdate.verify(copy,offer,host,96,"test",signer,0,3,wrong,36));
+        denied(()->RuntimeUpdate.verify(copy,offer,host,96,"test",signer,row.versionCode(),3,abis,36));
+        denied(()->RuntimeUpdate.verify(copy,offer,host,96,"test","0".repeat(64),0,3,abis,36));
+        var fake=new GithubRelease.Info(96,"test",host,"0".repeat(64),abi,"",null,0,null);
         var badSigner=api.new RuntimeOffer(fake,type,row.versionCode(),row.versionName(),row.protocol(),
             row.size(),row.sha256(),()->null);
-        denied(()->RuntimeUpdate.verify(copy,badSigner,host,95,"test",fake.signerSha256(),0,3,abis,36));
+        denied(()->RuntimeUpdate.verify(copy,badSigner,host,96,"test",fake.signerSha256(),0,3,abis,36));
         try(var file=new RandomAccessFile(copy,"rw")){file.write(0);}
-        denied(()->RuntimeUpdate.verify(copy,offer,host,95,"test",signer,0,3,abis,36));
+        denied(()->RuntimeUpdate.verify(copy,offer,host,96,"test",signer,0,3,abis,36));
         var keep=Files.writeString(temp.resolve("keep.apk"),"user-owned");
         var dir=Files.createDirectory(temp.resolve("vicofun-update-1.apk"));
         check(RuntimeManager.clearCache(temp.toFile())&&!copy.exists()&&Files.isDirectory(dir)
@@ -70,12 +74,12 @@ public final class ComponentCatalogTest {
         byte[] sample="TEST".getBytes(UTF_8);
         String sha=UpdateApk.sha256(sample);
         for(byte[] wrongBytes:new byte[][]{{1},{1,2,3,4},{1,2,3,4,5}}){
-            var broken=api.new RuntimeOffer(local,type,2,"test",1,sample.length,sha,
+            var broken=api.new RuntimeOffer(local,type,row.versionCode(),"test",row.protocol(),sample.length,sha,
                 ()->new ByteArrayInputStream(wrongBytes));
             denied(()->broken.download(temp.toFile(),null));
         }
         var cancelled=offline();
-        var abort=cancelled.new RuntimeOffer(local,type,2,"test",1,sample.length,sha,
+        var abort=cancelled.new RuntimeOffer(local,type,row.versionCode(),"test",row.protocol(),sample.length,sha,
             ()->new ByteArrayInputStream(sample){
                 public synchronized int read(byte[] bytes,int start,int count){
                     cancelled.cancel();

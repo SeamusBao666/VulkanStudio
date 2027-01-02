@@ -76,7 +76,7 @@ final class ComponentNotices {
                 return R.string.component_notice_missing;
             // Hold the verified APK open instead of resolving its path again after the SAF provider returns.
             try(var apk=new ZipFile(app.publicSourceDir)){
-                var entries=documents(apk,job.kind());
+                var entries=documents(apk,job.kind(),expected.code());
                 if(!expected.equals(RuntimeManager.installed(a,job.kind())))return R.string.component_notice_missing;
                 try(var out=a.getContentResolver().openOutputStream(target,"wt")){
                     if(out==null)throw new IOException();
@@ -92,7 +92,7 @@ final class ComponentNotices {
         }
     }
 
-    private static ZipEntry[] documents(ZipFile apk,String kind)throws IOException{
+    private static ZipEntry[] documents(ZipFile apk,String kind,long version)throws IOException{
         String[] names=switch(kind){
             case "runtime" -> new String[]{"assets/runtime/LICENSE","assets/runtime/NOTICE",
                     "assets/runtime/MODIFICATIONS.txt","assets/runtime/Apache-2.0.txt","assets/runtime/runtime-notices.zip"};
@@ -100,6 +100,10 @@ final class ComponentNotices {
             case "dsh" -> new String[]{"assets/dsh-notices.zip"};
             default -> throw new IOException();
         };
+        if("runtime".equals(kind)&&version>=15){
+            names=java.util.Arrays.copyOf(names,names.length+1);
+            names[names.length-1]="assets/tools/NOTICE.txt";
+        }
         var entries=new ZipEntry[names.length];
         long remaining=LIMIT;
         for(int i=0;i<names.length;i++){
