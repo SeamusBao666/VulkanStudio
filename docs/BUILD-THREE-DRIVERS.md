@@ -42,7 +42,9 @@ Linux 主机按环境将 `python` 换成 `python3`。核验工具需能找到 An
 
 确认目标设备支持 `arm64-v8a` 后，可只打包这个 ABI 的原生库。构建仍校验 Codex 的两套原生输入与许可材料。以下命令从仓库根目录运行，Linux 下可将 `.\gradlew.bat` 换为 `bash gradlew`。
 
-普通手机直装版包含三个驱动，使用 API 连接。核验时同时指定构建类型和 ABI。
+普通手机直装版使用 ADK 和内置 Codex JNI，通过 API 连接。下面两组命令仅针对这一构建系列。核验时同时指定构建类型和 ABI。
+
+个人版 0.19.4（97）使用另一套[主包与组件构建流程](../tools/cli_runtime/PERSONAL.md)。主包自带 ADK，Codex CLI 和 DeepSeek Harness 各自按需安装同签名、独立 UID 的组件。首次发送时连接，断开后可重新连接，不重发在途任务。本版尚未部署 GitHub Release。Play 仅提供 ADK，不包含个人组件安装、GitHub 更新或套餐登录。
 
 ```powershell
 .\gradlew.bat -PphoneArm64 :app:assembleDebug
@@ -60,13 +62,14 @@ python -B tools/verify_agent_preview.py --local-codex --phone-arm64 app/build/ph
 
 个人手机包从本仓库 GitHub Releases 检查公开稳定版本。发布清单与更新 APK 必须同属一条稳定版发布记录。清单名为 `vicofun-update.json`，校验规则见 [GithubRelease](../app/src/github/java/dev/vklab/lab/GithubRelease.java)。更新只接受相同包名、相同单签名和严格增长的版本号。签名前分别规划直装版和 Play 版的证书及版本号。签名不同的安装不能相互覆盖，应用也不会自动卸载旧版本。迁移前先验证工程导出和重新导入。
 
-两种手机包与通用直装包同为 `dev.vklab.lab`，版本 0.19.1（72），不能并装。核验 APK 可检查签名、包名、功能开关、原生库及许可材料，不能验证登录资格、远端推理或真机行为。通用交付请使用前面的双 ABI 命令。不要在手机包上安装测试插件。
+上述两个普通手机构建与通用直装包同为 `dev.vklab.lab`，版本 0.19.1（72），不能并装。核验 APK 可检查签名、包名、功能开关、原生库及许可材料，不能验证登录资格、远端推理或真机行为。通用交付请使用前面的双 ABI 命令。不要在手机包上安装测试插件。
 
 ## 构建选项
 
 | 入口 | 产物与可用功能 |
 | --- | --- |
-| 默认直装 | ADK、Codex。Codex 支持兼容的 OpenAI API 和 DeepSeek Responses 连接。 |
+| 默认直装 | ADK、Codex JNI。Codex 使用兼容的 OpenAI、DeepSeek 和国内 GLM 普通 API 的 Responses 接口。 |
+| 个人 ARM64 组件版 | ADK、按需安装的 Codex CLI 和 DSH。使用 `-PphoneArm64 -PlocalCodex -Plocal4b -PcliProduct` 和已签名组件的清单，按[配套说明](../tools/cli_runtime/PERSONAL.md)核验。 |
 | `-PstudioLite` | `app/build/lite` 下的轻量版，只含 ADK。版本名带 `-lite`。 |
 | `-PplayPreview :app:bundleRelease` | `app/build/play` 下的 Play 预览包（0.19.1-play-preview，版本码 73），只含 ADK。 |
 | `-PdriverTest` | 独立包名的[设备测试](DRIVER-DEVICE-TESTS.md)，仅用于无账号、无个人数据的空白模拟器，不能与 `-PphoneArm64` 组合。 |
@@ -77,7 +80,7 @@ python -B tools/verify_agent_preview.py --local-codex --phone-arm64 app/build/ph
 ## 原生输入和第三方材料
 
 - [OpenAI Codex rust-v0.180.0](https://github.com/openai/codex/tree/rust-v0.180.0) 按 [Apache-2.0](https://github.com/openai/codex/blob/rust-v0.180.0/LICENSE) 提供。[Termux Android 补丁](https://github.com/termux/termux-packages/tree/a388fb4a9aa7c97e8cdef802f4ef769503266aa8/packages/codex)以源码应用。构建使用 Rust 1.99.1、Linux NDK r27c、Android API 34。完整配方见 [tools/codex_android](../tools/codex_android)。
-- JNI 在隔离进程中承载上游 App Server。模型调用和工具经编辑器受控入口，所有驱动共用业务执行与本人审批。Android 适配不启用 Starlark 调试适配器及其 DAP 依赖。构建时按 Rust 类型路径排序 JNI 宏生成的检查。构建会检查依赖图、实际链接记录、ELF、变更标记和许可材料。
+- 普通直装版的 JNI 在隔离进程中承载上游 App Server。模型调用和工具经编辑器受控入口，所有驱动共用业务执行与本人审批。Android 适配不启用 Starlark 调试适配器及其 DAP 依赖。构建时按 Rust 类型路径排序 JNI 宏生成的检查。构建会检查依赖图、实际链接记录、ELF、变更标记和许可材料。
 - 从「更多选项 → 关于 VicoFun → 许可与源码」离线查看署名、许可和对应源码说明。将 APK 作为 ZIP 打开，分别在 `assets/codex-licenses/arm64-v8a/`、`assets/codex-licenses/x86_64/` 获取原始 LICENSE、NOTICE、Cargo.lock、依赖清单、ELF 记录和 `notices.zip`。归档内 `SOURCE-CODE.txt` 和 `sources.json` 列出来源，`sources/` 免费提供对应 MPL 组件源码。`.crate` 使用 tar.gz 解包，`.tar` 使用 tar 解包。
 - 编辑器工具链的 libiconv 1.19.1 源码及打包脚本在 `assets/licenses/sources/`，动态库替换说明见 [NATIVE-COMPONENTS.md](../licenses/NATIVE-COMPONENTS.md)。
 - 分享原版或修改版须遵守 [LICENSE](../LICENSE)、[NOTICE](../NOTICE) 和各组件自身许可。VicoFun 自有代码适用 Apache-2.0。请保留与实物对应的材料及修改说明。第三方组件、SDK、示例素材和商标各按其原条款处理。
