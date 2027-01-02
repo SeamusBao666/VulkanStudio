@@ -85,9 +85,16 @@ static int supervise(char **argv) {
 }
 
 int main(int argc, char **argv) {
+#ifdef VF_DSH
+    /* Internal transport probe. Same process ownership as Codex, fixed Node SDK only. */
+    if (argc != 10 || strcmp(argv[3], "--no-addons") || strcmp(argv[4], "--permission")) return 64;
+    const char *base = strrchr(argv[2], '/');
+    if (!base || strcmp(base, "/libvfnode.so") || access(argv[2], W_OK) == 0) return 64;
+#else
     if (argc < 5 || strcmp(argv[3], "app-server") || strcmp(argv[4], "--listen")) return 64;
     const char *base = strrchr(argv[2], '/');
     if (!base || strcmp(base, "/libcodex.so") || access(argv[2], W_OK) == 0) return 64;
+#endif
     pid_t owner = (pid_t)strtol(argv[1], NULL, 10);
     struct sigaction action = {0};
     action.sa_handler = stop;

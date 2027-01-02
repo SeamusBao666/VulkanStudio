@@ -1,0 +1,345 @@
+package dev.vklab.lab;
+import android.app.AlertDialog;
+import android.os.*;
+import android.widget.EditText;
+import android.view.View;
+import java.io.IOException;
+import java.io.*;
+import org.json.*;
+import static dev.vklab.lab.Protocol.obj;
+import static java.nio.charset.StandardCharsets.UTF_8;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.*;
+import javax.net.ssl.HttpsURLConnection;
+import static dev.vklab.lab.StudioAiChecks.*;
+
+/** Internal Android test. Real SDK, offline model transport. Counters and stack frames only. */
+final class DshSolo {
+    final StudioAiChecks test;
+    final StudioActivity a;
+    final Bundle report;
+    final CodexUiChecks menus;
+    final CodexPanel panel;
+    final ApiVendor vendor=ApiVendor.DEEPSEEK;
+    final AtomicInteger posts=new AtomicInteger(), gets=new AtomicInteger(), callbacks=new AtomicInteger();
+    final AtomicLong longest=new AtomicLong();
+    final Handler handler=new Handler(Looper.getMainLooper());
+    final String name="Run"+Long.toHexString(SystemClock.elapsedRealtimeNanos());
+    volatile boolean stop,stalled;
+    volatile long since=SystemClock.elapsedRealtime();
+
+    DshSolo(StudioAiChecks t,StudioActivity a,Bundle b)throws Exception{
+        this.test=t;this.a=a;report=b;
+        menus=new CodexUiChecks(t,a,vendor,true);panel=menus.panel;
+    }
+    void note(String code){
+        if(!code.matches("[A-Za-z0-9_./~-]{1,250}"))return;
+        var b=new Bundle();
+        b.putString("event",(SystemClock.elapsedRealtime()-since)+"ms_"+code);
+        test.sendStatus(1,b);
+    }
+    <T>T main(Callable<T> work)throws Exception{
+        var job=new FutureTask<>(work);
+        handler.post(job);
+        return job.get(8,TimeUnit.SECONDS);
+    }
+    void monitor(){
+        var guard=new Thread(()->{
+            while(!stop)try{
+                long before=SystemClock.elapsedRealtime();
+                var ok=new CountDownLatch(1);
+                handler.post(()->{
+                    callbacks.incrementAndGet();
+                    longest.accumulateAndGet(SystemClock.elapsedRealtime()-before,Math::max);
+                    ok.countDown();
+                });
+                if(!ok.await(2000,TimeUnit.MILLISECONDS)){
+                    note("UI_WAIT_2S");
+                    for(var e:Thread.getAllStackTraces().entrySet()){
+                        boolean main=e.getKey()==Looper.getMainLooper().getThread();
+                        if(!main&&Arrays.stream(e.getValue()).noneMatch(f->f.getClassName().contains("DshDriver")))continue;
+                        var text=new StringBuilder(main?"Main_":"Worker_").append(e.getKey().getState());
+                        for(var f:e.getValue())if(f.getClassName().startsWith("dev.vklab.lab.")&&text.length()<190){
+                            text.append("_").append(f.getClassName().substring("dev.vklab.lab.".length()).replace('$','_'))
+                                .append(".").append(f.getMethodName().replace('$','_')).append(".").append(f.getLineNumber());
+                        }
+                        note(text.toString());
+                    }
+                    if(!ok.await(3600,TimeUnit.MILLISECONDS)){stalled=true;note("UI_BLOCKED_5600");return;}
+                }
+                Thread.sleep(125);
+            }catch(InterruptedException exit){return;}
+        },"QA92-probe");
+        guard.setDaemon(true);guard.start();
+    }
+    static void run(StudioAiChecks test,StudioActivity a,Bundle report,String mode)throws Exception{
+        check(BuildConfig.DSH_STANDALONE&&"dev.vklab.lab.cliproof".equals(a.getPackageName())&&!new ChatGptAuth(a).signedIn()&&
+            Arrays.stream(ApiVendor.values()).noneMatch(v->v.ready()||ApiKeyStorage.saved(a,v)),"empty profile");
+        new DshSolo(test,a,report).exercise(mode.substring("cli-proof-dsh92-".length()));
+    }
+    static String source(String marker){
+        return "#include <stdio.h>\n#include <unistd.h>\nint main(){puts(\""+marker+"\");fflush(stdout);usleep(1450000);return 0;}\n";
+    }
+    String scenario;
+    int previews;
+    HttpsURLConnection open(java.net.URL u)throws IOException{
+        if(u.toString().equals("https://api.deepseek.com/models")){
+            note("DIRECTORY");
+            var list=new JSONArray();
+            for(var id:vendor.ids)list.put(obj("id",id,"supports_tools",true));
+            return new ProviderContract.Mock(u,obj("data",list).toString(),false);
+        }
+        if(!u.toString().equals("https://api.deepseek.com/anthropic/v1/messages"))throw new IOException("QA endpoint");
+        int n=posts.incrementAndGet();
+        note("POST_"+n);
+        return new ProviderContract.Mock(u,"",false){
+            @Override public InputStream getInputStream()throws IOException{
+                try{
+                    String v=sent.toString("UTF-8");
+                    var body=new JSONObject(v);
+                    if(!"deepseek-flash".equals(body.getString("model"))||v.contains("iVBORw0KGgo")||v.contains("data:image")||n>24)
+                        throw new IOException();
+                    if(n>1){
+                        var rows=body.getJSONArray("messages");
+                        String last=rows.getJSONObject(rows.length()-1).toString();
+                        boolean preview=last.contains("imageAttached")||last.contains("preview")||last.contains("width")||last.contains("localOnly");
+                        if(preview)previews++;
+                        if(scenario.equals("project"))note("PROJECT_"+(n-1)+"_PixelDog_"+last.contains("PixelDog")+"_ok_"+!last.contains("Error: ")+"_error_"+last.contains("error")+"_success_"+last.contains("success"));
+                        if(scenario.equals("bad"))note("BROWSER_"+(n-1)+"_enum_"+last.contains("枚举")+"_receipt_"+last.contains("browser_open"));
+                        note("REPLY_"+(n-1)+"_meta_"+preview+"_bytes_"+last.length()+"_localStart_"+last.contains("localStart")+"_error_"+last.contains("Error: "));
+                    }
+                    return new ByteArrayInputStream(sse(n).getBytes(UTF_8));
+                }catch(Exception e){note("FIXTURE_"+e.getClass().getSimpleName());throw new IOException("fixture",e);}
+            }
+        };
+    }
+    String frame(String type,JSONObject data)throws Exception{
+        return "event: "+type+"\ndata: "+data.put("type",type)+"\n\n";
+    }
+    String block(int i,JSONObject start,JSONObject delta)throws Exception{
+        return frame("content_block_start",obj("index",i,"content_block",start))+
+            frame("content_block_delta",obj("index",i,"delta",delta))+frame("content_block_stop",obj("index",i));
+    }
+    String sse(int n)throws Exception{
+        String tool=null;JSONObject args=obj();
+        switch(scenario){
+            case "long","cancel"->{
+                if(n==1){tool="run";args=obj("capture",1);}
+                else if(n<=11){Thread.sleep(10500);tool="runtime";args=obj("op",n%3==0?"execution_status":"frame");}
+            }
+            case "quick","repeat","cover","sleep"->{
+                if(n==1){tool="state";args=obj();}
+                if(n==2&&scenario.equals("cover"))Thread.sleep(4000);
+                if(n==2&&scenario.equals("sleep"))Thread.sleep(13500);
+            }
+            case "project","reject"->{
+                if(n==1){tool="workspace";args=obj("op","new","name",scenario.equals("reject")?"PixelDogRecheck":"PixelDog");}
+                if(n==2){tool=scenario.equals("reject")?"never_advertised_qa":"state";args=obj();}
+                if(n==3){tool="write";args=obj("path","main.cpp","text","// 像素小狗\nint main(){return 0;}\n");}
+                if(n==4){tool="build";args=obj();}
+            }
+            case "browser","manual","bad"->{
+                if(n==1){tool="runtime";args=obj("op","execution_status");}
+                if(n==2){tool="browser";args=scenario.equals("bad")?obj("op","open"):obj("op","browser_open");}
+                if(n==3&&scenario.equals("bad")){tool="browser";args=obj("op","browser_open");}
+            }
+            case "probe"->{if(n==1){tool="run";args=obj("capture",1);}else if(n==2){tool="runtime";args=obj("op","frame");}}
+            default->throw new IOException();
+        }
+        var msg=obj("type","message","role","assistant","content",new JSONArray(),"id","msg"+n,
+            "model","deepseek-flash","usage",obj("input_tokens",11,"cache_read_input_tokens",7,"cache_creation_input_tokens",1));
+        String start=frame("message_start",obj("message",msg));
+        String result=tool==null?block(0,obj("type","text","text",""),obj("type","text_delta","text","QA92-DONE")):
+            block(0,obj("type","thinking","thinking",""),obj("type","thinking_delta","thinking","plan"))+
+            block(1,obj("type","tool_use","id","call"+n,"name","mcp__vf__"+tool,"input",obj()),obj("type","input_json_delta","partial_json",args.toString()));
+        note("SSE_"+n+"_"+(tool==null?"final":tool));
+        return start+result+frame("message_delta",obj("delta",obj("stop_reason",tool==null?"end_turn":"tool_use"),"usage",obj("output_tokens",3)))+frame("message_stop",obj());
+    }
+    AlertDialog setup()throws Exception{
+        var f=DshSetup.class.getDeclaredField("visible");f.setAccessible(true);
+        return (AlertDialog)((java.lang.ref.WeakReference<?>)f.get(null)).get();
+    }
+    void exercise(String mode)throws Exception{
+        if(mode.equals("retained")){
+            var kept=Project.load(a,Project.key("PixelDog"));
+            check(kept!=null&&kept.files.get("main.cpp").contains("像素小狗")&&
+                kept.files.get("main.cpp").contains("int main(){return 0;}"),"retained project");
+            check(!main(()->DshSetup.ready(a)),"component absent");
+            note("RETAINED_1");return;
+        }
+        boolean disconnected=mode.equals("offline");
+        scenario=disconnected?"project":mode;
+        var provider=CodexPanel.class.getDeclaredField("builtin");provider.setAccessible(true);
+        var login=CodexPanel.class.getDeclaredMethod("keyChanged",ApiVendor.class,String.class);login.setAccessible(true);
+        monitor();
+        note("ENTER");
+        Object saved=null;
+        // The model service is an in-process fixture. Only that provider's availability signal
+        // is mocked. The device and Runtime have no default network or model credentials.
+        var connectivity=a.getSystemService(android.net.ConnectivityManager.class);
+        var online=AiRequestService.class.getDeclaredField("online");
+        online.setAccessible(true);
+        Object policy=online.get(null);
+        try{
+            if(disconnected){
+                check(connectivity.getActiveNetwork()==null,"device must be offline");
+                note("NO_NETWORK_START");
+                online.set(null,(java.util.function.Predicate<android.content.Context>)app->true);
+            }
+            main(()->{
+                var project=Project.sample(a,"ondevice/triangle",name).check();
+                check(!a.getFileStreamPath(project.key()).exists(),"fresh");
+                a.loadDraft(project);a.ai();return null;
+            });
+            test.waitForIdleSync();
+            menus.ui.click("modePicker");menus.option("Agent · ADK");
+            if(ApiVendor.selected!=vendor){menus.ui.click("builtinTab");menus.option(vendor.title);}
+            test.waitForIdleSync();
+            check(ApiVendor.selected==vendor&&!vendor.ready(),"account");
+            check(main(()->DshSetup.ready(a)),"component not ready");
+            note("LOCAL_FIXTURE");
+            var before=(AiMenus.Provider)provider.get(panel);
+            saved=before;
+            main(()->{
+                provider.set(panel,new AiMenus.Provider(before.name(),events->new ApiProvider(vendor,events,this::open),
+                        ()->{throw new AssertionError("settings");}));
+                vendor.configure("offline-test-"+UUID.randomUUID());login.invoke(panel,vendor,"");return null;
+            });
+            long deadline=SystemClock.elapsedRealtime()+26000;
+            while(!main(()->vendor.cached()&&!panel.choices().model().slug().isEmpty())
+                 &&!main(()->(boolean)field(panel,"directoryFailed"))&&SystemClock.elapsedRealtime()<deadline)Thread.sleep(120);
+            note("LISTED_"+vendor.listed("deepseek-flash"));
+            check(vendor.cached()&&vendor.listed("deepseek-flash"),"directory");
+            test.waitForIdleSync();
+            menus.ui.click("modePicker");menus.option("Agent · DeepSeek Harness");
+            test.awaitUi(()->panel.engine()==AgentDriver.Engine.DSH&&!a.hasWindowFocus(),"setup");
+            boolean first=main(()->"首次打开组件".contentEquals(setup().getButton(AlertDialog.BUTTON_POSITIVE).getText()));
+            note("FIRST_"+first);
+            main(()->{
+                check(DshSetup.ready(a)&&setup().getButton(AlertDialog.BUTTON_POSITIVE).performClick(),"ready");
+                return null;
+            });
+            if(first){
+                test.awaitUi(()->!a.foreground(),"component visible");
+                test.awaitUi(a::foreground,"activation complete");
+                note("VISIBLE_OPEN");
+            }
+            test.awaitUi(a::hasWindowFocus,"back");
+            test.waitForIdleSync();
+            menus.ui.click("modelPicker");menus.choose("deepseek-flash");
+            if(main(()->field(panel,"popup") instanceof AlertDialog d&&d.isShowing()))menus.choose("(high)");
+            check(main(()->panel.choices().model().slug().equals("deepseek-flash")&&panel.choices().model().effort().equals("high")),"picker");
+            var approval=scenario.equals("manual")?Approval.MANUAL:Approval.AUTO; if(main(()->a.approvalMode()!=approval))menus.ui.chooseApproval(approval);
+            var history=(AiHistory)field(panel,"history");
+            history.enabled(true);
+            note("PICKED_flash_high");
+            turn(1);
+            if(scenario.equals("repeat")){
+                for(int k=2;k<=3;k++){Thread.sleep(700);posts.set(0);turn(k);}
+            }
+            if(scenario.equals("project"))note("PROJECT_CLOSED_"+main(()->a.current().name.equals("PixelDog")));
+            if(disconnected){
+                check(connectivity.getActiveNetwork()==null,"network changed");
+                note("NO_NETWORK_END");
+                var after=main(()->a.current().copy());
+                check(after.name.equals("PixelDog")&&after.files.get("main.cpp").contains("像素小狗"),"source changed");
+                if(!a.getFileStreamPath(after.key()).exists())after.save(a);
+                check(after.sameContents(Project.load(a,after.key())),"saved");
+                note("PERSISTED_1");
+            }
+            note("COMPLETED");
+        }finally{
+            if(disconnected)online.set(null,policy);
+            stop=true;
+            if(vendor.ready())vendor.configure(null);
+            if(saved!=null)provider.set(panel,saved);
+            note("CLEAN_"+(!vendor.ready()&&!ApiKeyStorage.saved(a,vendor))+"_callbacks_"+callbacks.get()+"_maxMs_"+longest.get());
+            if(!stalled&&main(a.operator::active))main(()->{a.operator.interrupt("QA stop");return null;});
+        }
+    }
+    void turn(int index)throws Exception{
+        String prompt=Set.of("project","reject").contains(scenario)?"新建工程，写个卡通像素小狗":Set.of("browser","bad","manual").contains(scenario)?"打开内置浏览器":"编译并运行当前工程，测试并多次查看运行画面。";
+
+        int start=posts.get();
+        test.awaitUi(()->a.hasWindowFocus()&&a.foreground()&&!a.operator.active(),"send window");
+        main(()->{((EditText)field(panel,"input")).setText(prompt);return null;});
+        var send=main(()->(View)field(panel,"send"));
+        test.awaitUi(()->send.isShown()&&send.isEnabled()&&"SEND".equals(String.valueOf(send.getTag())),"send button");
+        test.waitForIdleSync();
+        long begin=SystemClock.elapsedRealtime();
+        var task=main(()->{
+            check(a.foreground()&&panel.engine()==AgentDriver.Engine.DSH,"mode");
+            note("READY_"+DshSetup.ready(a)+"_focus_"+a.hasWindowFocus());
+            check(send.performClick(),"click");
+            note("ACTIVE_"+a.operator.active());
+            check(a.operator.active(),"active");
+            return (StudioOperator.ProviderTask)field(field(a.operator,"current"),"modelTask");
+        });
+        var d=(DshDriver)field(task,"driver");
+        note("SEND_"+index);
+        boolean fg=true;
+        String prev="";boolean approved=false,covered=false;long last=begin;
+        while(!stalled&&main(a.operator::active)&&SystemClock.elapsedRealtime()-begin<162000){
+            fg&=main(a::foreground);
+            if(main(()->a.operator.active()&&field(field(a.operator,"current"),"confirmation")!=null)){
+                note("NEEDS_USER");
+                if(approved||!scenario.equals("manual"))break;
+                main(()->{
+                    var d1=(AlertDialog)field(field(a.operator,"current"),"confirmation");
+                    var msg=(android.widget.TextView)d1.findViewById(android.R.id.message);
+                    check(a.foreground()&&a.approvalMode()==Approval.MANUAL&&msg.getText().toString().startsWith("打开内置浏览器窗口"),"fixture only");
+                    check(d1.getButton(AlertDialog.BUTTON_POSITIVE).performClick(),"blank window only");return null;
+                });
+                approved=true;
+            }
+            if(!covered&&posts.get()==2&&(scenario.equals("cover")||scenario.equals("sleep"))&&main(a.operator::backgroundTransfer)){
+                covered=true;
+                if(scenario.equals("cover"))main(()->{a.startActivity(new android.content.Intent().setClassName(a,"dev.vklab.lab.CliCurtain"));return null;});
+                note("BG_READY");
+            }
+            if(scenario.equals("cancel")&&posts.get()>=2){
+                menus.ui.click("send");note("CANCEL");Thread.sleep(600);break;
+            }
+            if(SystemClock.elapsedRealtime()-last>3000){
+                var step=field(d,"step");String label=step==null?"":String.valueOf(field(step,"name"));
+                note("PULSE_"+(label.contains("核对回执")?"MCP":label.contains("模型")?"MODEL":"OTHER")+"_frames_"+field(d,"lastFrame")+"_fg_"+fg);
+                last=SystemClock.elapsedRealtime();
+            }
+            String now="turn_"+index+"_verified_"+d.verified()+"_posts_"+(posts.get()-start)+"_tools_"+task.totals().tools();
+            if(!now.equals(prev)){note(now);prev=now;}
+            Thread.sleep(130);
+        }
+        check(!stalled&&!main(a.operator::active),"incomplete");
+        boolean reply=Boolean.TRUE.equals(field(d,"succeeded"));
+        note("STATS_local_"+field(d,"local")+"_written_"+field(d,"written")+"_confirmed_"+field(d,"confirmed"));
+        if(!reply){
+            var v=d.interruption();
+            note("PHASE_"+(v.contains("独立")?"BINDER":v.contains("SDK 启动")?"BOOT":v.contains("内存")?"INIT":"OTHER"));
+            note("CATEGORY_"+(v.contains("已变化")?"CHANGED":v.contains("检查")?"CHECK":v.contains("身份")?"IDENTITY":v.contains("回执")?"RECEIPT":"OTHER"));
+        }
+        boolean finalText=main(()->CodexUiChecks.text(((ChatFeed)field(panel,"feed")).view).contains("QA92-DONE"));
+        note("END_fg_"+fg+"_verified_"+d.verified()+"_tools_"+task.totals().tools()+"_sdk_"+reply+"_feed_"+finalText+"_previews_"+previews+"_manual_"+approved+"_ms_"+(SystemClock.elapsedRealtime()-begin));
+        if(!reply){
+            String feed=main(()->CodexUiChecks.text(((ChatFeed)field(panel,"feed")).view));
+            note(feed.contains("身份")?"IDENTITY":feed.contains("连接")?"CONNECT":feed.contains("超时")?"TIMEOUT":"OTHER");
+        }
+        if(reply){
+            int returned=(int)field(d,"local"),sent=(int)field(d,"written"),confirmed=(int)field(d,"confirmed");
+            check(returned==sent&&sent==confirmed&&confirmed>0&&d.verified()==posts.get(),"ack");
+            if(scenario.equals("long"))check(confirmed==11&&previews>=7&&posts.get()==12,"long");
+            if(scenario.equals("repeat"))check(confirmed==1&&posts.get()==2,"repeat");
+        }
+        if(scenario.equals("cover")||scenario.equals("sleep")){
+            check(covered&&!fg&&main(a::foreground)&&reply&&finalText,"resume");
+        }else if(scenario.equals("reject")){
+            String feed=main(()->CodexUiChecks.text(((ChatFeed)field(panel,"feed")).view));
+            boolean denied=feed.contains("本轮未提供的工具");
+            boolean safe=feed.contains("复制脱敏状态")&&!feed.contains("never_advertised_qa");
+            boolean counters=feed.contains("已写出 1")&&feed.contains("SDK 确认 1")&&feed.contains("已核验 1");
+            note("DENIAL_"+denied+"_safe_"+safe+"_counters_"+counters);
+            check(!reply&&denied&&safe&&counters&&posts.get()==2&&task.totals().tools()==1,"rejected");
+        }else if(scenario.equals("cancel"))check(!reply&&!finalText&&posts.get()==2,"cancelled");
+        else check(fg&&reply&&finalText&&task.totals().tools()>0,"turn");
+    }
+}

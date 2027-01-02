@@ -17,6 +17,8 @@ def localPersonal = local4b && phone && localCodex
 // Independent runtime candidate. Keep the baseline build reproducible until device and account acceptance.
 def cliProduct = project.hasProperty('cliProduct')
 def cliProof = project.hasProperty('cliProof')
+def dshStandalone = project.hasProperty('dshStandalone')
+if (dshStandalone && (!cliProof || !cliProduct)) throw new GradleException('Internal CLI proof only')
 // Keeps the optional QA build in its own output tree. Capabilities come from the signed runtime.
 def flashProof = project.hasProperty('cliFlashProof')
 if (flashProof && !cliProof) throw new GradleException('Flash verification requires disposable QA')
@@ -192,6 +194,7 @@ android {
         manifestPlaceholders.codexEnabled = (withCodex && !cliProduct).toString()
         buildConfigField 'boolean', 'CLI_CODE_MODE_PROOF', cliProof.toString()
         buildConfigField 'boolean', 'CLI_RUNTIME', cliProduct.toString()
+        buildConfigField 'boolean', 'DSH_STANDALONE', dshStandalone.toString()
         buildConfigField 'boolean', 'CODEX_ISOLATED', (withCodex && !cliProduct).toString()
         buildConfigField 'boolean', 'CHATGPT_PLAN', localCodex.toString()
         buildConfigField 'boolean', 'PLAY', play.toString()
@@ -227,18 +230,23 @@ android {
             def outputXml = layout.buildDirectory.file('generated/cli/AndroidManifest.xml').get().asFile
             inputs.file(inputXml)
             inputs.property('proof', cliProof)
+            inputs.property('standalone', dshStandalone)
             outputs.file(outputXml)
             doLast {
                 def base = inputXml.getText('UTF-8')
                 def full = base.replaceFirst(/(?s)<service android:name="\.CodexIsolation".*?\/>/,
                     '<activity android:name=".RuntimeGate" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>')
                     .replace('<queries>', '<uses-permission android:name="' + '$' + '{applicationId}.runtime.BIND"/><queries><package android:name="' + '$' + '{applicationId}.runtime"/><package android:name="' + '$' + '{applicationId}.tools"/>')
-                // Only the independent CLI profile can offer the Termux wizard.
-                def termuxNames = ['', '.api', '.boot', '.float', '.styling', '.tasker', '.widget']
-                full = full.replace('</application>', '<receiver android:name=".TermuxRunner$Receiver" android:exported="false"/></application>')
-                full = full.replace('<queries>', '<uses-permission android:name="com.termux.permission.RUN_COMMAND"/><queries>' + termuxNames.collect { suffix ->
-                    '<package android:name="com.termux' + suffix + '"/>'
-                }.join(''))
+                if (dshStandalone) {
+                    full = full.replace('<queries>', '<uses-permission android:name="dev.vklab.lab.cliproof.dsh.BIND"/><queries><package android:name="dev.vklab.lab.cliproof.dsh"/>')
+                } else {
+                    // Only the independent CLI profile can offer the Termux wizard.
+                    def termuxNames = ['', '.api', '.boot', '.float', '.styling', '.tasker', '.widget']
+                    full = full.replace('</application>', '<receiver android:name=".TermuxRunner$Receiver" android:exported="false"/></application>')
+                    full = full.replace('<queries>', '<uses-permission android:name="com.termux.permission.RUN_COMMAND"/><queries>' + termuxNames.collect { suffix ->
+                        '<package android:name="com.termux' + suffix + '"/>'
+                    }.join(''))
+                }
                 if (cliProof) full = full.replace('</application>', '<activity android:name=".CliCurtain" android:exported="false"/></application>')
                 if (!full.contains('.RuntimeGate') || full.contains('.CodexIsolation')) throw new GradleException('Runtime entry mismatch')
                 outputXml.parentFile.mkdirs()

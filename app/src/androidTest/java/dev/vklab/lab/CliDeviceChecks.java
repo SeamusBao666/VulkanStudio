@@ -57,6 +57,7 @@ final class CliDeviceChecks {
         var a=(StudioActivity)test.startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try{
             test.awaitUi(a::foreground,"foreground");
+            if(mode.startsWith("cli-proof-dsh92-")){DshSolo.run(test,a,status,mode);return;}
             if(mode.equals("cli-proof-acp")){new AcpDeviceChecks(test,a,status).run();return;}
             if(mode.equals("cli-proof-update-menu")){
                 check(BuildConfig.CHECK_UPDATES,"offline update menu");

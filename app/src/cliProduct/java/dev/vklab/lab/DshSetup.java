@@ -34,6 +34,7 @@ final class DshSetup {
         return TermuxPackage.enabled(a);
     }
     static boolean ready(StudioActivity a){
+        if(BuildConfig.DSH_STANDALONE)return idle(a)&&ApiVendor.selected==ApiVendor.DEEPSEEK&&DshPeer.verify(a)>=0;
         if(installing!=null||!idle(a)||!enabled(a)||!TermuxRunner.available(a))return false;
         var status=TermuxPackage.inspect(a);
         return status.state()==TermuxPackage.State.READY&&status.updated()>0&&
@@ -52,6 +53,7 @@ final class DshSetup {
     private static final String WAITING="dsh_install_waiting";
     private static final String HELP="请打开现有 Termux 完成初始化，并核对 allow-external-apps 和系统权限。";
     static void resume(StudioActivity a){
+        if(BuildConfig.DSH_STANDALONE)return;
         if(!idle(a))return;
         var old=visible.get();
         if(owner.get()==a&&old!=null&&old.isShowing()&&!returning)return;
@@ -65,6 +67,18 @@ final class DshSetup {
         }catch(RuntimeException failure){a.hint(a.getString(R.string.dsh_failed));}
     }
     static void show(StudioActivity a){
+        if(BuildConfig.DSH_STANDALONE){
+            if(!idle(a))return;
+            boolean ready=ready(a),first=ready&&DshPeer.firstUse(a);
+            var window=StudioUi.privateDialog(new AlertDialog.Builder(a).setTitle("DeepSeek Harness · 本机组件")
+                .setMessage(first?"独立组件已核验。首次使用先打开一次，之后从编辑器发送。":ready?"已核验独立组件。发送时启动原厂 SDK，结束时关闭。仅支持 DeepSeek 文本任务。":
+                    "请先选择 DeepSeek 并安装同签名的独立 DSH 测试组件。")
+                .setPositiveButton(first?"首次打开组件":"确定",(dialog,which)->{if(first)DshPeer.open(a);}));
+            visible=new WeakReference<>(window);
+            window.show();
+            a.controls.protect(window.getWindow().getDecorView());
+            return;
+        }
         if(!idle(a))return;
         returning=false;
         var previous=visible.get();
@@ -188,6 +202,10 @@ final class DshSetup {
     }
 
     static AgentDriver open(Context context){
+        if(BuildConfig.DSH_STANDALONE){
+            if(!(context instanceof StudioActivity editor)||!ready(editor))throw new IllegalStateException();
+            return new DshDriver(new DshPeer(editor));
+        }
         if(!(context instanceof StudioActivity a)||!ready(a))throw new IllegalStateException();
         try{
             var link=new AcpLink(true);
