@@ -1,4 +1,4 @@
-package dev.vklab.lab.cliproof.dsh;
+package dev.vklab.lab.dsh;
 
 import android.app.Service;
 import android.content.Intent;
@@ -12,11 +12,11 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.zip.*;
+import dev.vklab.dsh.SdkBundle;
 
-/** QA only. One signed caller, one worker, no project, executable, arguments or directory from IPC. */
+/** One signed caller, one worker, no project, executable, arguments or directory from IPC. */
 public final class DshService extends Service {
-    private static final String HOST="dev.vklab.lab.cliproof", DESCRIPTOR=HOST+".dsh.v1";
+    private static final String HOST="dev.vklab.lab", DESCRIPTOR=HOST+".dsh.v1";
     /** Visible first use only. No task, URL, bootstrap or credential is accepted by this Activity. */
     public static final class Open extends android.app.Activity{
         @Override protected void onCreate(Bundle state){
@@ -106,33 +106,17 @@ public final class DshService extends Service {
             if(p!=null&&p.isAlive())p.destroy();
         }
         void active()throws InterruptedIOException{if(cancelled.get())throw new InterruptedIOException();}
-        Path prepare(Path root)throws IOException{
-            var sdk=root.resolve("sdk-0.4.0-rc2-0b7a19539e6c");
+        Path prepare(Path root)throws Exception{
+            long version=getPackageManager().getPackageInfo(getPackageName(),0).getLongVersionCode();
+            var bundle=SdkBundle.forVersion(version);
+            var sdk=root.resolve(bundle.cacheName());
             if(Files.isDirectory(sdk,LinkOption.NOFOLLOW_LINKS))return sdk;
             Path stage=root.resolve("extracting");
             purge(stage);
             Files.createDirectory(stage);
-            // APK signature covers the locked ZIP. Extract into fresh private storage, no native library.
-            int files=0;long total=0;
-            try(var zip=new ZipInputStream(new BufferedInputStream(getAssets().open("sdk.zip")))){
-                ZipEntry item;
-                byte[] buf=new byte[65536];
-                while((item=zip.getNextEntry())!=null){
-                    active();
-                    Path file=stage.resolve(item.getName()).normalize();
-                    if(!file.startsWith(stage)||item.isDirectory()||++files>6107)throw new IOException();
-                    Files.createDirectories(file.getParent());
-                    try(var dest=Files.newOutputStream(file,StandardOpenOption.CREATE_NEW)){
-                        int n;
-                        while((n=zip.read(buf))!=-1){
-                            if((total+=n)>48507386)throw new IOException();
-                            dest.write(buf,0,n);
-                        }
-                    }
-                    if(!file.toFile().setReadOnly())throw new IOException();
-                }
+            try(var payload=getAssets().open("sdk.zip")){
+                bundle.extract(stage,payload,this::active);
             }
-            if(total!=48507386||files!=6107)throw new IOException();
             return Files.move(stage,sdk,StandardCopyOption.ATOMIC_MOVE);
         }
         private void pump(InputStream from,OutputStream to){

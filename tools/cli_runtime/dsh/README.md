@@ -1,6 +1,10 @@
 # DeepSeek Harness
 
-## QA88 可选多账号扩展
+## 个人版 95
+
+当前个人版在一个签名独立的 [DSH 组件](standalone/PACKAGING.md) 中提供 DeepSeek SDK 和四家 API 扩展。安装、更新和回收见[个人版交付与回收](../PERSONAL.md)。不依赖 Termux。ChatGPT 订阅仍需单独适配，详见[协议验证边界](siwc/README.md)。
+
+## 历史 QA88 可选多账号扩展
 
 在个人 CLI 版的账号页绑定 API Key，选择账号和型号后点 Agent · DeepSeek Harness。首次使用以下四家时按提示安装或核验同一份官方 pi-ai 组件。DeepSeek 仍使用原有小组件。两套安装回执独立绑定 Termux 更新版本，停用时一起撤销，组件文件仍保留。选择模型、工具审批、停止及查看结果都在 VicoFun 内完成。模型目录缺少工具或协议声明时显示试用状态。收到明确否定时仅拦截相关型号或选项。
 

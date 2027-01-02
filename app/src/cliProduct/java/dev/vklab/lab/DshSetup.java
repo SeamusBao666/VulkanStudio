@@ -16,6 +16,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Setup never launches a prompt. Sending never installs or requests permission. */
 final class DshSetup {
     private DshSetup(){}
+    static boolean firstUse(StudioActivity a){return false;}
+    static void activate(StudioActivity a){}
     private static final String GRANT="dsh_sdk_040_rc2";
     private static final String PI_GRANT="dsh_pi_040_rc2_47a3ceb09639";
     private static String grant(){return ApiVendor.selected==ApiVendor.DEEPSEEK?GRANT:PI_GRANT;}
@@ -34,11 +36,6 @@ final class DshSetup {
         return TermuxPackage.enabled(a);
     }
     static boolean ready(StudioActivity a){
-        if(BuildConfig.DSH_STANDALONE){
-            if(!idle(a))return false;
-            var peer=DshPeer.inspect(a);
-            return peer!=null&&peer.supports(ApiVendor.selected)&&!DshPeer.firstUse(a);
-        }
         if(installing!=null||!idle(a)||!enabled(a)||!TermuxRunner.available(a))return false;
         var status=TermuxPackage.inspect(a);
         return status.state()==TermuxPackage.State.READY&&status.updated()>0&&
@@ -57,7 +54,6 @@ final class DshSetup {
     private static final String WAITING="dsh_install_waiting";
     private static final String HELP="请打开现有 Termux 完成初始化，并核对 allow-external-apps 和系统权限。";
     static void resume(StudioActivity a){
-        if(BuildConfig.DSH_STANDALONE)return;
         if(!idle(a))return;
         var old=visible.get();
         if(owner.get()==a&&old!=null&&old.isShowing()&&!returning)return;
@@ -70,35 +66,7 @@ final class DshSetup {
             returning=true;
         }catch(RuntimeException failure){a.hint(a.getString(R.string.dsh_failed));}
     }
-    private static void standalone(StudioActivity a,boolean recover){
-        if(!idle(a))return;
-        var peer=DshPeer.inspect(a);
-        var dialog=new AlertDialog.Builder(a).setTitle("DeepSeek Harness · 本机组件");
-        if(peer==null){
-            dialog.setMessage("请核对本机 DSH 组件的安装、签名和版本。").setPositiveButton("确定",null);
-        }else if(!peer.supports(ApiVendor.selected)){
-            dialog.setMessage(R.string.dsh_other_account).setPositiveButton("确定",null);
-        }else{
-            boolean first=DshPeer.firstUse(a);
-            String usage=ApiVendor.selected.title+" API · 仅文本和工程工具。每次发送启动独立会话，长回复、思考和纠正请求可能增加 API 费用。";
-            if(first||recover){
-                dialog.setMessage((recover?"系统未能启动 DSH 服务。":"首次使用或系统停止组件后，需要先打开一次。")+
-                    "打开后自动返回，草稿保留。请核对后再点发送。\n\n"+usage)
-                    .setPositiveButton(first?"首次打开组件":"重新打开组件",(d,w)->DshPeer.open(a))
-                    .setNegativeButton("取消",null);
-            }else{
-                dialog.setMessage("已核验独立组件。若升级后启动失败，请重新打开组件，再回到编辑器发送。\n\n"+usage)
-                    .setPositiveButton("确定",null)
-                    .setNeutralButton("重新打开组件",(d,w)->DshPeer.open(a));
-            }
-        }
-        var window=StudioUi.privateDialog(dialog);
-        visible=new WeakReference<>(window);
-        window.show();
-        a.controls.protect(window.getWindow().getDecorView());
-    }
     static void show(StudioActivity a){
-        if(BuildConfig.DSH_STANDALONE){standalone(a,false);return;}
         if(!idle(a))return;
         returning=false;
         var previous=visible.get();
@@ -222,15 +190,6 @@ final class DshSetup {
     }
 
     static AgentDriver open(Context context){
-        if(BuildConfig.DSH_STANDALONE){
-            if(!(context instanceof StudioActivity editor)||!ready(editor))throw new IllegalStateException();
-            try{return new DshDriver(new DshPeer(editor));}
-            catch(RuntimeException blocked){
-                // No SDK task was admitted. Only an explicit user action may open the signed Activity.
-                standalone(editor,true);
-                throw blocked;
-            }
-        }
         if(!(context instanceof StudioActivity a)||!ready(a))throw new IllegalStateException();
         try{
             var link=new AcpLink(true);

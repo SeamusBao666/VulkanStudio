@@ -30,6 +30,14 @@ python -B tools/cli_runtime/check_layout.py "$output/tools-test.apk"
 
 个人版的“检查更新”沿用同一个稳定 Release 和只描述宿主的 `vicofun-update.json`。新增 `vicofun-components.json` 作为同一条发布记录中限 32 KiB 的可选索引。仅沿用原有 GitHub 资产地址和摘要。根字段为 `schema=1`、所选宿主的 `hostSha256`、`runtimeSupport`（含 min、max、protocol）与 `components`。每行包含 id、assetId、packageName、versionCode、versionName、signerSha256、sha256、size、abi、protocol、minHost、maxHost、requires 和 distribution。版本范围均含端点。
 
-- 仅接受 runtime 与 tools，分别匹配 VicoFun-Runtime-ARM64.apk 和 VicoFun-Tools-ARM64.apk。要求同签、同宿主包名前缀、独立 UID 和 `vicofun-signed` 标志。该标志不能替代发布前授权审查。Antigravity 只走 Google 官方渠道，不进入组件目录。
-- 两个包均可声明空依赖。工具行也可明确要求运行组件最低版本（runtime ≥14）。QA13 不消费该搜索工具。宿主升级时先检查现有 Runtime 是否被新版接受，兼容则只提供宿主。必须先升级 Runtime 时，只提供同时兼容两代宿主的版本。无法确认安全顺序时不提供升级。没有索引时可在当前宿主手动选择缺失的旧版运行组件，不猜测其他版本关系。
+- 仅接受 runtime、tools 和 dsh，分别匹配 VicoFun-Runtime-ARM64.apk、VicoFun-Tools-ARM64.apk 和 VicoFun-DSH-ARM64.apk。要求同签、同宿主包名前缀、独立 UID 和 `vicofun-signed` 标志。该标志不能替代发布前授权审查。Antigravity 只走 Google 官方渠道，不进入组件目录。
+- 三个包均可声明空依赖。DSH 仅接受已核验的版本 2、协议 1，独立于 Codex。工具行也可明确要求运行组件最低版本（runtime ≥14）。QA13 不消费该搜索工具。宿主升级时先检查现有 Runtime 是否被新版接受，兼容则只提供宿主。必须先升级 Runtime 时，只提供同时兼容两代宿主的版本。无法确认安全顺序时不提供升级。没有索引时可在当前宿主手动选择缺失的旧版运行组件，不猜测其他版本关系。
 - 手动选择并确认后才下载。下载和提交安装前复核，安装由 Android 确认。任务活跃时不自动升级，取消后下次检查重新读取安装状态。QA 合成菜单仅限 `-PcliProof -PcliUpdateFixture`，不提供 APK 数据。普通 QA 不开启正式渠道，Play 仍走 Play。离线测试见 `RuntimeUpdateTest`，在原 QA74 与 Runtime 11 参数及旧版反例后追加 Runtime 14 和 Tools 1 的 APK 路径。
+
+## 个人版离线安装清单
+
+构建主 APK 前，运行 `tools/cli_runtime/component_catalog.py --host <宿主包名> --signer <宿主签名证书SHA256> --abi arm64-v8a --runtime <已签名APK> --tools <已签名APK> --dsh <已签名APK> --out <生成的assets目录>/vicofun-components.json`。脚本使用 Python 3.11+、JAVA_HOME、ANDROID_HOME 和 Android Build Tools 36.0.0。QA 可用独立的测试宿主包名、证书和 `--abi x86_64`，只传 `--dsh`。
+
+随宿主签名的离线清单只有 `schema`、`hostPackage`、`components`。每条记录包含 id、packageName、versionCode、versionName、signerSha256、abi、size、sha256、protocol。它没有下载地址，不能上传充当同名 GitHub 发行索引。用户在系统文件选择器中选入配套 APK，宿主按清单及实际签名、包名、架构、版本和受保护入口核验，禁止覆盖同版本或降级。仅在用户确认后提交 Android 安装会话。取消或失败后清理临时副本，用户选择的源文件保持原样。
+
+离线回归可使用 `ComponentCatalogTest <清单> <宿主包名> <签名证书SHA256> <组件id> <ABI> <APK> <临时目录>`。沿用 RuntimeUpdateTest 的 apksig、Gson 和 OkHttp 类路径，在 android.jar 之前放入桌面 org.json。GithubReleaseTest 使用合成索引，不发起公网请求。

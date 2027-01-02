@@ -53,6 +53,28 @@ final class CodexUiChecks {
         test.runOnMainSync(task);
         return task.get();
     }
+    /** The API route is selected through the actual mode popup. Test the user-visible rows, not the enum. */
+    void selectHarness()throws Exception{
+        ui.click("modePicker");
+        if(BuildConfig.DSH_STANDALONE)main(()->{
+            var popup=(PopupWindow)field(field(panel,"menus"),"popup");
+            var rows=(ViewGroup)((ViewGroup)popup.getContentView()).getChildAt(0);
+            var titles=new ArrayList<String>();
+            for(int i=0;i<rows.getChildCount();i++){
+                View row=rows.getChildAt(i);
+                if(!(row instanceof ViewGroup group)||group.getChildCount()!=2||
+                    !(group.getChildAt(0) instanceof TextView name))continue;
+                String title=name.getText().toString();
+                if(!Objects.toString(row.getContentDescription(),"").startsWith(title+" · "))continue;
+                check(!text(row).contains("Termux"),"external terminal in standalone menu");
+                titles.add(title);
+            }
+            check(titles.size()==4&&new HashSet<>(titles).equals(Set.of(a.getString(R.string.ui_chat_mode),
+                "Agent · ADK","Agent · Codex","Agent · DeepSeek Harness")),"expected Chat and three agents");
+            return null;
+        });
+        option("Agent · DeepSeek Harness");
+    }
     void option(String label)throws Exception{
         main(()->{
             var popup=(PopupWindow)field(field(panel,"menus"),"popup");

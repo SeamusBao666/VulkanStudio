@@ -239,14 +239,18 @@ final class AdkApprovalChecks {
                 // Same signed-out test vendor and synthetic catalog as the ADK case.
                 // Exercise the actual picker, never grant a system permission.
                 result.putString("stage","dsh-user-entry");
-                TermuxPackageChecks.run();
-                var status=main(()->TermuxPackage.inspect(a));
-                boolean missing=status.state()==TermuxPackage.State.MISSING;
-                boolean requested=TermuxRunner.requested(a);
+                var status=BuildConfig.DSH_STANDALONE?null:main(()->TermuxPackage.inspect(a));
+                boolean requested=status!=null&&TermuxRunner.requested(a);
                 int count=posts.size();
-                menus.ui.click("modePicker");menus.option("Agent · DeepSeek Harness");
-                test.awaitUi(()->"DSH".equals(panel.engine().name())&&!a.hasWindowFocus(),"DSH setup shown");
-                termuxEntry(status,true);
+                menus.selectHarness();
+                test.awaitUi(()->panel.engine()==AgentDriver.Engine.DSH&&!a.hasWindowFocus(),"DSH setup shown");
+                if(BuildConfig.DSH_STANDALONE){
+                    result.putString("dshSetup",main(()->DshSolo.checkSetup(a).name()));
+                    result.putBoolean("threeAgentMenu",true);
+                }else{
+                    TermuxPackageChecks.run();
+                    termuxEntry(status,true);
+                }
                 test.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
                 test.awaitUi(a::hasWindowFocus,"DSH setup dismissed");
                 test.waitForIdleSync();
@@ -254,7 +258,8 @@ final class AdkApprovalChecks {
                 var selected=panel.choices().model();
                 check(model.equals(selected.slug())&&"high".equals(selected.effort())&&
                     posts.size()==count&&!a.operator.active()&&a.approvalMode()==previous,"DSH selection changed");
-                if(missing||TermuxPackage.directVersion(status)&&!TermuxRunner.granted(a)){
+                if(status!=null&&(status.state()==TermuxPackage.State.MISSING||
+                        TermuxPackage.directVersion(status)&&!TermuxRunner.granted(a))){
                     menus.ui.click("modePicker");menus.option("Agent · Antigravity");
                     termuxEntry(status,false);
                     test.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);

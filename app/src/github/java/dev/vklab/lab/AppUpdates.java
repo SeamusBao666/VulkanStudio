@@ -28,6 +28,8 @@ final class AppUpdates {
     Supplier<Identity> identity=this::installed;
     private String stage="idle",result="none";
     private boolean manual,settings;
+    private String requestedKind;
+    private android.os.CancellationSignal picker;
     private AlertDialog dialog;
     private GithubRelease client;
     private Future<?> job;
@@ -46,6 +48,74 @@ final class AppUpdates {
     String result(){return result;}
     boolean installing(){return "staging".equals(stage);}
     private File cache(){return new File(host.getCacheDir(),"github-updates");}
+    private File componentCache(){return new File(host.getCacheDir(),"vicofun-components");}
+    boolean clearComponents(){
+        return "idle".equals(stage)&&host.updateIdle()&&RuntimeManager.clearCache(componentCache());
+    }
+    void cancelComponent(){
+        if(requestedKind!=null||component!=null)finish("cancelled");
+    }
+    private boolean beginComponent(String kind){
+        if(!BuildConfig.CLI_RUNTIME||BuildConfig.PLAY||!RuntimeManager.known(kind)||!visible())return false;
+        if(!"idle".equals(stage)||!host.updateIdle()||host.components.visible()){
+            if(!host.controls.clicking())host.hint(host.getString(R.string.update_busy));
+            return false;
+        }
+        main.removeCallbacks(automatic);
+        requestedKind=kind;
+        manual=true;
+        return true;
+    }
+    // Query only the existing stable-release channel. No fallback from a picked file.
+    void component(String kind){
+        if(!beginComponent(kind))return;
+        if(!BuildConfig.CHECK_UPDATES){
+            requestedKind=null;result="unpublished";
+            host.hint(host.getString(R.string.update_unpublished));
+            return;
+        }
+        startCheck(true);
+    }
+    void component(String kind,Uri uri){
+        if(!beginComponent(kind))return;
+        stage="checking";
+        int key=++attempt;
+        var signal=picker=new android.os.CancellationSignal();
+        if(uri==null||!"content".equals(uri.getScheme())||uri.getAuthority()==null){
+            fail(R.string.update_download_failed);return;
+        }
+        dialog=prompt().setMessage(R.string.update_verifying).show();
+        var api=client=new GithubRelease();
+        job=worker.submit(()->{
+            try{
+                var local=identity.get();
+                var row=RuntimeManager.expected(host,kind);
+                if(row==null||!local.sha.equals(row.signerSha256()))throw new IOException();
+                var type=GithubRelease.Component.valueOf(kind.toUpperCase(java.util.Locale.ROOT));
+                var info=new GithubRelease.Info(Math.toIntExact(local.code),BuildConfig.VERSION_NAME,
+                        local.name,local.sha,row.abi(),"",null,0,null);
+                var asset=api.new RuntimeOffer(info,type,row.versionCode(),row.versionName(),row.protocol(),
+                    row.size(),row.sha256(),()->{
+                        signal.throwIfCanceled();
+                        var fd=host.getContentResolver().openFileDescriptor(uri,"r",signal);
+                        if(fd==null)throw new IOException();
+                        return new android.os.ParcelFileDescriptor.AutoCloseInputStream(fd);
+                    });
+                var before=type==GithubRelease.Component.DSH?null:runtime(local);
+                long installed=componentCode(local,asset);
+                main.post(()->{
+                    if(key!=attempt||!ready())return;
+                    if(installed<0){
+                        finish("current");host.hint(host.getString(R.string.components_current));return;
+                    }
+                    pair=before;component=asset;
+                    download();
+                });
+            }catch(Exception error){
+                main.post(()->{if(key==attempt)fail(R.string.update_download_failed);});
+            }
+        });
+    }
     private boolean visible(){return host.foreground()&&!host.isFinishing()&&!host.isDestroyed();}
     private Identity installed(){
         try{
@@ -70,7 +140,10 @@ final class AppUpdates {
             var app=host.getPackageManager().getPackageInfo(name,PackageManager.GET_SIGNING_CERTIFICATES);
             var existing=identify(name,app);
             if(!name.equals(app.packageName)||!existing.sha.equals(local.sha)||app.applicationInfo==null||
-                    app.applicationInfo.uid==host.getApplicationInfo().uid)throw new IOException();
+                    !name.equals(app.applicationInfo.packageName)||app.sharedUserId!=null||
+                    app.applicationInfo.uid==host.getApplicationInfo().uid||
+                    !java.util.Arrays.equals(host.getPackageManager().getPackagesForUid(app.applicationInfo.uid),
+                        new String[]{name}))throw new IOException();
             return existing.code;
         }catch(PackageManager.NameNotFoundException absent){return 0;}
     }
@@ -86,7 +159,9 @@ final class AppUpdates {
         }catch(PackageManager.NameNotFoundException missing){/* unknown protocol cannot attest compatibility */}
         return new GithubRelease.InstalledRuntime(code,protocol);
     }
-    private void samePair(Identity local,GithubRelease.InstalledRuntime expected)throws IOException{
+    private void samePair(Identity local,GithubRelease.InstalledRuntime expected,
+                          GithubRelease.RuntimeOffer asset)throws IOException{
+        if(asset!=null&&asset.kind==GithubRelease.Component.DSH)return;
         if(BuildConfig.CLI_RUNTIME&&(expected==null||!expected.equals(runtime(local))))throw new IOException();
     }
 
@@ -100,14 +175,13 @@ final class AppUpdates {
     }
 
     void resume(){
-        if(!BuildConfig.CHECK_UPDATES)return;
         if(settings){
             settings=false;
             if(verified!=null&&ApkInstaller.available(host)){if(ready())confirm();}
             else finish("cancelled");
             return;
         }
-        main.postDelayed(automatic,2000);
+        if(BuildConfig.CHECK_UPDATES&&"idle".equals(stage))main.postDelayed(automatic,2000);
     }
     void pause(){
         main.removeCallbacks(automatic);
@@ -119,6 +193,8 @@ final class AppUpdates {
     private void finish(String outcome){
         ++attempt;
         dismiss();
+        if(picker!=null)picker.cancel();
+        picker=null;requestedKind=null;settings=false;
         if(client!=null)client.cancel();
         if(job!=null)job.cancel(true);
         if(verified!=null)verified.delete();
@@ -133,11 +209,19 @@ final class AppUpdates {
             .setOnCancelListener(d->finish("cancelled"));
     }
     private void fail(int message){
+        String kind=requestedKind;
+        boolean picked=picker!=null;
         finish("failed");
         if(!visible()||!manual)return;
+        if(picked){
+            host.hint(host.getString(message==R.string.update_download_failed?R.string.component_file_invalid:message));return;
+        }
         stage="failed";
         dialog=prompt().setMessage(message)
-            .setPositiveButton(R.string.update_retry,(d,i)->{finish("failed");startCheck(true);}).show();
+            .setPositiveButton(R.string.update_retry,(d,i)->{
+                finish("failed");
+                if(kind==null)startCheck(true);else component(kind);
+            }).show();
     }
     private boolean ready(){
         if(host.updateIdle())return true;
@@ -207,6 +291,7 @@ final class AppUpdates {
         });
     }
     private String title(GithubRelease.RuntimeOffer asset){
+        if(asset.kind==GithubRelease.Component.DSH)return host.getString(R.string.dsh_setup);
         return host.getString(asset.kind==GithubRelease.Component.TOOLS?
             R.string.tools_download_title:R.string.runtime_download_title);
     }
@@ -216,6 +301,7 @@ final class AppUpdates {
     private void checkComponent(GithubRelease.Release snapshot,Identity local){
         if(!ready())return;
         int key=attempt;
+        String filter=requestedKind;
         job=worker.submit(()->{
             try{
                 var offers=new ArrayList<GithubRelease.RuntimeOffer>();
@@ -223,6 +309,7 @@ final class AppUpdates {
                 var installedRuntime=runtime(local);
                 var plan=snapshot.plan(local.code,BuildConfig.VERSION_NAME,Build.SUPPORTED_ABIS,RuntimeWire.VERSION,installedRuntime);
                 for(var asset:plan.offers()){
+                    if(filter!=null&&!asset.kind.suffix.equals("."+filter))continue;
                     long installed=componentCode(local,asset);
                     if(installed<0)continue;
                     offers.add(asset);
@@ -233,6 +320,9 @@ final class AppUpdates {
                     if(key!=attempt)return;
                     if(!ready())return;
                     pair=installedRuntime;
+                    if(filter!=null&&offers.isEmpty()){
+                        finish("current");host.hint(host.getString(R.string.components_current));return;
+                    }
                     if(plan.step()==GithubRelease.Step.HOST){checked(snapshot.host());return;}
                     if(!manual){finish("available");return;}
                     boolean first=plan.step()==GithubRelease.Step.RUNTIME_FIRST;
@@ -286,7 +376,7 @@ final class AppUpdates {
         stage="downloading";
         var bar=new ProgressBar(host,null,android.R.attr.progressBarStyleHorizontal);
         bar.setMax(100);
-        dialog=prompt().setMessage(R.string.update_downloading).setView(bar).show();
+        dialog=prompt().setMessage(picker!=null?R.string.update_verifying:R.string.update_downloading).setView(bar).show();
         int key=attempt;
         var api=client;
         var info=pending;
@@ -301,11 +391,12 @@ final class AppUpdates {
                     if(done==total)dialog.setMessage(host.getString(R.string.update_verifying));
                 });
                 var before=identity.get();
-                samePair(before,expected);
+                samePair(before,expected,asset);
                 if(asset!=null&&componentCode(before,asset)<0)throw new IOException();
-                file=asset==null?api.download(info,cache(),progress):asset.download(cache(),progress);
+                if(asset!=null&&!RuntimeManager.clearCache(componentCache()))throw new IOException();
+                file=asset==null?api.download(info,cache(),progress):asset.download(componentCache(),progress);
                 var local=identity.get();
-                samePair(local,expected);
+                samePair(local,expected,asset);
                 var checkedRuntime=asset==null?null:RuntimeUpdate.verify(file,asset,local.name,local.code,
                     BuildConfig.VERSION_NAME,local.sha,componentCode(local,asset),RuntimeWire.VERSION,
                     Build.SUPPORTED_ABIS,Build.VERSION.SDK_INT);
@@ -351,7 +442,7 @@ final class AppUpdates {
         job=worker.submit(()->{
             try{
                 var local=identity.get();
-                samePair(local,expected);
+                samePair(local,expected,asset);
                 if(!ApkInstaller.available(host))throw new IOException();
                 if(asset==null){
                     if(!local.name.equals(info.packageName())||!local.sha.equals(info.signerSha256())

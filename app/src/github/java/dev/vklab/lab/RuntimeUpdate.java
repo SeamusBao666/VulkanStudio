@@ -22,26 +22,31 @@ final class RuntimeUpdate {
             var host=offer.host;
             require(host.packageName().equals(hostPackage)&&offer.localCode==hostCode
                 &&offer.localVersion.equals(hostVersion)&&host.signerSha256().equals(signer));
-            require(installedCode>=0&&protocol>0&&Arrays.asList(abis).contains("arm64-v8a"));
+            boolean dsh=offer.kind==GithubRelease.Component.DSH;
+            String abi=offer.abi;
+            require(installedCode>=0&&protocol>0&&Arrays.asList(abis).contains(abi)
+                &&("arm64-v8a".equals(abi)||dsh&&offer.local()&&"x86_64".equals(abi)));
             UpdateApk.verifyFile(apk,offer.size,offer.sha);
             String pkg=offer.packageName;
             boolean tools=offer.kind==GithubRelease.Component.TOOLS;
-            int wire=tools?GithubRelease.TOOLS_PROTOCOL:protocol;
-            require(offer.code==0?!tools:offer.protocol==wire);
+            int wire=tools?GithubRelease.TOOLS_PROTOCOL:dsh?GithubRelease.DSH_PROTOCOL:protocol;
+            require(offer.code==0?!tools&&!dsh:offer.protocol==wire);
+            if(dsh)require(offer.code==2);
             try(var zip=new ZipFile(apk)){
                 byte[] xml=UpdateApk.verifiedXml(apk,zip,signer,sdk);
                 var buf=ByteBuffer.wrap(xml);
                 require(pkg.equals(ApkUtils.getPackageNameFromBinaryAndroidManifest(buf.duplicate())));
                 long code=ApkUtils.getLongVersionCodeFromBinaryAndroidManifest(buf.duplicate());
-                if(code<(tools?1:11)||code<=installedCode||code>2_100_000_000L||
+                if(code<(tools?1:dsh?2:11)||code<=installedCode||code>2_100_000_000L||
                     offer.code!=0&&code!=offer.code)throw new IOException("Runtime version");
                 require(ApkUtils.getMinSdkVersionFromBinaryAndroidManifest(buf.duplicate())<=sdk
                     &&ApkUtils.getTargetSdkVersionFromBinaryAndroidManifest(buf.duplicate())>=36
                     &&!ApkUtils.getDebuggableFromBinaryAndroidManifest(buf.duplicate()));
                 String version=manifest(buf,pkg,wire);
                 require(offer.version==null||offer.version.equals(version));
-                UpdateApk.verifyLibraries(zip, Set.of("arm64-v8a"), tools?"libvfrg.so":"libcodex.so");
+                UpdateApk.verifyLibraries(zip, Set.of(abi), tools?"libvfrg.so":dsh?"libvfnode.so":"libcodex.so");
                 if(tools)requireTools(zip);
+                else if(dsh)requireDsh(zip,abi);
                 else requirePayload(zip);
                 return new Checked(pkg,code,version,offer.sha);
             }
@@ -55,6 +60,18 @@ final class RuntimeUpdate {
             var entry=zip.getEntry("lib/arm64-v8a/"+file);
             require(entry!=null&&!entry.isDirectory()&&entry.getSize()>=20);
         }
+    }
+
+    private static void requireDsh(ZipFile zip,String abi)throws IOException{
+        var files=new java.util.HashSet<>(Set.of("classes.dex","assets/sdk.zip","assets/sdk.mjs",
+                "assets/dsh-notices.zip","lib/"+abi+"/libvfnode.so","lib/"+abi+"/libvfrun.so"));
+        var seen=new java.util.HashSet<String>();
+        for(var entries=zip.entries();entries.hasMoreElements();){
+            var e=entries.nextElement();
+            require(seen.add(e.getName()));
+            if(files.remove(e.getName()))require(!e.isDirectory()&&e.getSize()>0);
+        }
+        require(files.isEmpty());
     }
 
     private static void requireTools(ZipFile zip)throws IOException{
@@ -72,8 +89,8 @@ final class RuntimeUpdate {
     static String manifest(ByteBuffer xml,String pkg,int protocol)throws Exception {
         var p=new AndroidBinXmlParser(xml);
         String version=null, permission=pkg+".BIND";
-        boolean tools=pkg.endsWith(".tools");
-        require(tools||pkg.endsWith(".runtime"));
+        boolean tools=pkg.endsWith(".tools"),dsh=pkg.endsWith(".dsh");
+        require(tools||dsh||pkg.endsWith(".runtime"));
         boolean declared=false,entry=false,bound=false,app=false,lease=false;
         String parent="",component="";
         for(int e=p.next();e!=AndroidBinXmlParser.EVENT_END_DOCUMENT;e=p.next()){
@@ -112,33 +129,34 @@ final class RuntimeUpdate {
                         &&flag(p,"extractNativeLibs",0x010104ea));
                 app=true;
             }else if(p.getDepth()==3&&tag.equals("activity")){
-                require(parent.equals("application")&&!entry&&p.getAttributeCount()==4
-                        &&"dev.vklab.lab.OpenRuntime".equals(text(p,"name",0x01010003))
-                        &&flag(p,"excludeFromRecents",0x01010017)&&flag(p,"exported",0x01010010)
+                require(parent.equals("application")&&!entry&&p.getAttributeCount()==(dsh?3:4)
+                        &&(dsh?".DshService$Open":"dev.vklab.lab.OpenRuntime").equals(text(p,"name",0x01010003))
+                        &&(dsh||flag(p,"excludeFromRecents",0x01010017))&&flag(p,"exported",0x01010010)
                         &&permission.equals(text(p,"permission",0x01010006)));
                 entry=true;
             }else if(p.getDepth()==3&&tag.equals("service")){
                 require(parent.equals("application")&&!lease&&p.getAttributeCount()==3
-                        &&"dev.vklab.lab.RuntimeLease".equals(text(p,"name",0x01010003))
+                        &&(dsh?".DshService":"dev.vklab.lab.RuntimeLease").equals(text(p,"name",0x01010003))
                         &&flag(p,"exported",0x01010010)&&permission.equals(text(p,"permission",0x01010006)));
                 lease=true;
             }else if(p.getDepth()==4&&tag.equals("meta-data")){
-                require(component.equals("activity")&&!bound&&p.getAttributeCount()==2
+                require(!dsh&&component.equals("activity")&&!bound&&p.getAttributeCount()==2
                         &&"runtimeProtocol".equals(text(p,"name",0x01010003))
                         &&integer(p,"value",0x01010024)==protocol);
                 bound=true;
             }else if(p.getDepth()>=3){
                 require(p.getDepth()==3&&parent.equals("queries")&&tag.equals("package")
                         &&p.getAttributeCount()==1);
-                String host=pkg.substring(0,pkg.length()-".runtime".length());
+                String host=pkg.substring(0,pkg.lastIndexOf('.'));
                 String name=text(p,"name",0x01010003);
-                require(name.equals(host)||name.equals(host+".tools"));
+                require(name.equals(host)||!dsh&&name.equals(host+".tools"));
             }else if(p.getDepth()==2){
                 require(tag.equals("queries")||tag.equals("uses-sdk")||tag.equals("uses-permission")
                         &&p.getAttributeCount()==1&&"android.permission.INTERNET".equals(text(p,"name",0x01010003)));
             }
         }
-        require(version!=null&&app&&bound&&(tools||declared&&entry&&lease));
+        // DSH protocol v1 is part of the reviewed v2 bundle and protected Binder interface.
+        require(version!=null&&app&&(dsh?protocol==GithubRelease.DSH_PROTOCOL:bound)&&(tools||declared&&entry&&lease));
         return version;
     }
     private static int attr(AndroidBinXmlParser p,String name,int resource,int type)throws Exception{

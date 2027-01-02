@@ -54,7 +54,7 @@ final class AcpPanel implements AutoCloseable {
 
     AcpPanel(StudioActivity editor,StudioUi ui,Runnable refresh){
         a=editor;this.ui=ui;changed=refresh;
-        if(BuildConfig.CLI_RUNTIME&&!BuildConfig.PLAY){
+        if(BuildConfig.CLI_RUNTIME&&!BuildConfig.DSH_STANDALONE&&!BuildConfig.PLAY){
             var prefs=a.getSharedPreferences("agent_driver",0);
             previous=prefs.getBoolean("agy_paired",false);
             selected=prefs.getBoolean("agy_selected",false)&&!prefs.getBoolean("chat",false);
@@ -64,6 +64,7 @@ final class AcpPanel implements AutoCloseable {
     // Preserve only the user's explicit driver preference. Neither a PIN,
     // a session ID, an account nor an authorization survives a restart.
     void select(){
+        if(!BuildConfig.CLI_RUNTIME||BuildConfig.DSH_STANDALONE||BuildConfig.PLAY)return;
         selected=true;
         a.getSharedPreferences("agent_driver",0).edit().putBoolean("agy_selected",true).putBoolean("chat",false).apply();
     }
@@ -93,7 +94,7 @@ final class AcpPanel implements AutoCloseable {
         invalidate();return false;
     }
     private boolean allowed(){
-        return BuildConfig.CLI_RUNTIME&&!BuildConfig.PLAY&&selected&&a.foreground()&&
+        return BuildConfig.CLI_RUNTIME&&!BuildConfig.DSH_STANDALONE&&!BuildConfig.PLAY&&selected&&a.foreground()&&
             !a.isDestroyed()&&!a.isFinishing()&&!a.controls.clicking()&&!a.operator.active();
     }
     private void dismiss(){
@@ -111,7 +112,7 @@ final class AcpPanel implements AutoCloseable {
         release();dismiss();notice="Termux 已更改，请重新检查安装和连接。";changed.run();
     }
     void onResume(){
-        if(!selected||!BuildConfig.CLI_RUNTIME||BuildConfig.PLAY)return;
+        if(!selected||!BuildConfig.CLI_RUNTIME||BuildConfig.DSH_STANDALONE||BuildConfig.PLAY)return;
         boolean visible=dialog!=null&&dialog.isShowing();
         if(bound!=null&&!bound.equals(platform.inspect(a)))invalidate();
         if(link!=null&&phase!=null)phase=link.stage;

@@ -4,8 +4,8 @@
     <string name="components_title">Editor up to date · optional components</string>
     <string name="component_optional">%1$s %2$s · Add · %3$s</string>
     <string name="component_upgrade">%1$s %2$s · Update · %3$s</string>
-    <string name="components_delivery">Tools can be installed separately. Codex needs Runtime 14 or later to use ripgrep. Install and update Antigravity through Google’s official CLI.</string>
-    <string name="components_current">No compatible component updates. Update Antigravity through Google’s official CLI.</string>
+    <string name="components_delivery">Install only what you use. Codex needs Runtime 14 or later for ripgrep. DeepSeek Harness uses the DSH component.</string>
+    <string name="components_current">No compatible component updates are available.</string>
     <string name="runtime_install_confirm">Verified. Android will ask you to confirm installation of this optional component.</string>
     <string name="components_incompatible">No verified update order for this editor and Runtime. Both installed versions are unchanged.</string>
     <string name="components_first">Update Runtime first to keep it compatible with this editor and the next one. Then check for updates again.</string>
@@ -16,7 +16,7 @@
     <string name="manage_missing">Not detected</string>
     <string name="manage_untrusted">Unverified source · settings link disabled</string>
     <string name="manage_runtime">Uninstalling Runtime disables Codex CLI. Projects and Tools stay on this device.</string>
-    <string name="manage_tools">Uninstalling Tools removes ripgrep search for Codex and Antigravity. The project terminal and Android sh remain available.</string>
+    <string name="manage_tools">Uninstalling removes optional ripgrep search from Codex. Other tools and your projects remain available.</string>
     <string name="manage_termux">Antigravity and DeepSeek Harness share Termux. Uninstalling it erases its environment, files and account data and may affect other apps. Finish installations and tasks and back up first. For just one component, go back to its instructions.</string>
     <string name="manage_system">Check storage usage in Android App info. Choose Uninstall and confirm there. The list refreshes when you return.</string>
     <string name="manage_details">Open Android App info</string>
@@ -28,4 +28,21 @@
     <string name="manage_private">This private APK must match the signing certificate of this VicoFun build. You can reinstall a compatible version from the original source.</string>
     <string name="manage_bytes_apk">APK size · %1$s excluding extracted files and cache</string>
     <string name="manage_bytes_model">Model and partial downloads on this device · %1$s</string>
+    <string name="component_dsh">Removing DSH deletes its local SDK and cache. VicoFun keeps projects, API accounts and chat history.</string>
+    <string name="component_retention">ADK is built in. Removing VicoFun leaves the separate components installed. Uninstall them below first if needed.</string>
+    <string name="component_cache">Clear installer cache</string>
+    <string name="component_cache_confirm">Remove only cached component installers. Installed apps, selected files, projects, accounts and models are kept.</string>
+    <string name="component_cache_done">Component installer cache cleared.</string>
+    <string name="component_cache_failed">Unable to clear the installer cache. Check whether an installation is in progress.</string>
+    <string name="component_disabled">Disabled in Android settings</string>
+    <string name="component_upgrade_available">Update available · %1$d → %2$d</string>
+    <string name="component_newer">Newer version %1$d · update VicoFun to check compatibility</string>
+    <string name="component_inactive">Installed · open once to activate</string>
+    <string name="component_open">Open DSH component</string>
+    <string name="component_details">App info and uninstall</string>
+    <string name="component_download">Check for a download</string>
+    <string name="component_local">Choose a local APK · %1$s</string>
+    <string name="component_source">You can select a matching APK even before online release. Android asks you to confirm installation.</string>
+    <string name="component_mismatch">Check the package and installation source in Android settings. Do not remove an unfamiliar app.</string>
+    <string name="component_file_invalid">Cannot read this file or verify its package, version, architecture or signature. Choose the matching component APK.</string>
 </resources>

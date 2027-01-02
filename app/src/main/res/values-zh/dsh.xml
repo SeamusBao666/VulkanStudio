@@ -25,4 +25,5 @@
     <string name="dsh_timeout">未收到安装回执。Termux 任务可能仍在运行，请等结束后重新核验。</string>
     <string name="dsh_disable">停用 DSH</string>
     <string name="dsh_disabled">已停用 DSH。已安装的组件和共享 Termux 权限仍保留。</string>
+    <string name="dsh_component_required">请在管理组件中安装或更新同签名的 DSH 组件。API 密钥仅由 VicoFun 保管。</string>
 </resources>

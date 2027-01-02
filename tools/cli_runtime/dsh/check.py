@@ -69,7 +69,7 @@ def main():
         cp = os.pathsep.join([*deps, str(options.classes.resolve())])
         ui_sources = []
         if options.bundle_only:
-            cli = ROOT/'app/src/cliProduct/java/dev/vklab/lab'
+            cli = ROOT/'app/src/dshStandalone/java/dev/vklab/lab'
             ui_sources = [APP/'CodexDriver.java', cli/'DshPeer.java', cli/'DshSetup.java',
                           HERE/'standalone/SdkBundle.java', HERE/'standalone/DshService.java']
         subprocess.run([JAVA / 'javac', '--release', '17', '-encoding', 'UTF-8', '-classpath', cp, '-d', out,

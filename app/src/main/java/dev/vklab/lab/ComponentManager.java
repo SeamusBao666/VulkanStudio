@@ -2,73 +2,55 @@ package dev.vklab.lab;
 
 import android.app.AlertDialog;
 import android.content.Intent;
-import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.provider.Settings;
-import android.widget.ListView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import java.util.ArrayList;
-import java.util.Arrays;
+import java.util.List;
 
-/** Offline, human-only inventory. No permission request, package mutation or Termux command. */
+/** Human-only component inventory. The updater owns verification and the system installation flow. */
 final class ComponentManager {
+    private static final int PICK=0x6e34;
     private final StudioActivity a;
     private AlertDialog dialog;
     private boolean returning;
+    private String picking;
+    private Uri pending;
+    private record Action(String label,Runnable run){}
 
     ComponentManager(StudioActivity a){this.a=a;}
     static boolean enabled(){return BuildConfig.CLI_RUNTIME&&!BuildConfig.PLAY;}
     boolean visible(){return dialog!=null&&dialog.isShowing();}
     void pause(){if(dialog!=null)dialog.dismiss();dialog=null;}
-    void resume(){
-        if(returning){returning=false;show();}
-    }
     private boolean idle(){
-        return enabled()&&a.updateIdle()&&(!BuildConfig.CHECK_UPDATES||"idle".equals(a.updates.stage()))&&!LocalModel.busy();
+        return enabled()&&a.updateIdle()&&"idle".equals(a.updates.stage())&&!LocalModel.busy();
     }
-    private enum Kind {RUNTIME,TOOLS,TERMUX,AGY,DSH,MODEL}
-    private record Row(Kind kind,String title,int info,String pkg,int uid,long code,long updated){
-        Row(Kind kind,String title,int info){this(kind,title,info,null,0,0,0);}
+    void resume(){
+        if(!returning||!a.foreground())return;
+        returning=false;
+        var kind=picking;
+        var uri=pending;
+        pending=null;picking=null;
+        if(!idle()){a.hint(a.getString(R.string.manage_busy));return;}
+        if(kind!=null&&uri!=null)a.updates.component(kind,uri);
+        else show();
     }
-    private static boolean single(PackageInfo app){
-        var s=app.signingInfo;
-        return s!=null&&!s.hasMultipleSigners()&&!s.hasPastSigningCertificates()
-            &&s.getApkContentsSigners()!=null&&s.getApkContentsSigners().length==1
-            &&s.getApkContentsSigners()[0]!=null;
+    boolean result(int request,int result,Intent data){
+        if(request!=PICK)return false;
+        if(picking==null||returning)return true;
+        pending=result==android.app.Activity.RESULT_OK&&data!=null?data.getData():null;
+        returning=true;
+        a.getWindow().getDecorView().post(this::resume);
+        return true;
     }
-    private Row installed(Kind kind){
-        var pm=a.getPackageManager();
-        boolean term=kind==Kind.TERMUX;
-        String name=switch(kind){
-            case RUNTIME -> a.getPackageName()+".runtime";
-            case TOOLS -> a.getPackageName()+".tools";
-            case TERMUX -> TermuxPackage.NAME;
-            default -> throw new IllegalArgumentException();
-        };
-        String title=term?"Termux":kind==Kind.RUNTIME?"Codex CLI · "+a.getString(R.string.runtime_download_title)
-            :a.getString(R.string.tools_download_title);
-        int info=term?R.string.manage_termux:kind==Kind.RUNTIME?R.string.manage_runtime:R.string.manage_tools;
-        int invalid=R.string.manage_untrusted;
-        try{
-            int flags=PackageManager.GET_SIGNING_CERTIFICATES|PackageManager.MATCH_DISABLED_COMPONENTS;
-            var target=pm.getPackageInfo(name,flags);
-            var app=target.applicationInfo;
-            boolean trusted=app!=null&&app.uid!=a.getApplicationInfo().uid&&name.equals(app.packageName)
-                &&name.equals(target.packageName)&&target.lastUpdateTime>0&&target.getLongVersionCode()>0;
-            if(term){
-                var status=TermuxPackage.inspect(a);
-                trusted&=status.updated()==target.lastUpdateTime&&(status.state()==TermuxPackage.State.READY
-                    ||status.state()==TermuxPackage.State.DISABLED);
-            }else{
-                var host=pm.getPackageInfo(a.getPackageName(),flags);
-                trusted&=single(host)&&single(target)&&Arrays.equals(host.signingInfo.getApkContentsSigners(),
-                    target.signingInfo.getApkContentsSigners());
-            }
-            if(trusted)return new Row(kind,title+" · "+a.getString(R.string.manage_installed,target.getLongVersionCode()),
-                info,name,app.uid,target.getLongVersionCode(),target.lastUpdateTime);
-        }catch(PackageManager.NameNotFoundException absent){invalid=R.string.manage_missing;}
-        catch(RuntimeException unavailable){/* Keep settings closed if identity is uncertain. */}
-        return new Row(kind,title+" · "+a.getString(invalid),invalid);
+    private void choose(String kind){
+        var pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        picking=kind;
+        try{a.startActivityForResult(pick,PICK);}
+        catch(RuntimeException failure){picking=null;a.hint(a.getString(R.string.component_file_invalid));}
     }
     private void present(AlertDialog.Builder builder){
         pause();
@@ -80,78 +62,124 @@ final class ComponentManager {
         a.controls.protect(decor);
         decor.setFilterTouchesWhenObscured(true);
     }
+    private void page(String title,String note,List<Action> actions,boolean back){
+        var head=new LinearLayout(a);
+        head.setOrientation(LinearLayout.VERTICAL);
+        int pad=Math.round(20*a.getResources().getDisplayMetrics().density);
+        head.setPadding(pad,pad,pad,pad/3);
+        var h=new TextView(a);
+        h.setText(title);h.setTextSize(19);h.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        head.addView(h);
+        var message=new TextView(a);
+        message.setPadding(0,pad/2,0,0);message.setText(note);message.setTextSize(14);
+        head.addView(message);
+        var box=new AlertDialog.Builder(a).setCustomTitle(head)
+            .setItems(actions.stream().map(Action::label).toArray(String[]::new),null)
+            .setNegativeButton(back?R.string.manage_back:R.string.ui_close,null);
+        present(box);
+        var owner=dialog;
+        if(back)owner.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v->{
+            if(dialog==owner&&owner.isShowing()&&idle())show();
+        });
+        owner.getListView().setOnItemClickListener((parent,v,i,id)->{
+            if(dialog!=owner||!owner.isShowing()||!idle()||i<0||i>=actions.size())return;
+            pause();
+            actions.get(i).run().run();
+        });
+    }
+    private String title(String kind){
+        return switch(kind){
+            case "runtime" -> "Codex CLI · "+a.getString(R.string.runtime_download_title);
+            case "tools" -> a.getString(R.string.tools_download_title);
+            case "dsh" -> "DeepSeek Harness";
+            default -> throw new IllegalArgumentException();
+        };
+    }
+    private String size(long bytes){return android.text.format.Formatter.formatFileSize(a,bytes);}
+    private String status(String kind,RuntimeManager.Status state,RuntimeManager.Entry entry){
+        if(state.code()==0)return a.getString(R.string.manage_missing)+(entry==null?"":" · "+size(entry.size()));
+        if(!state.trusted())return a.getString(R.string.manage_untrusted);
+        if(!state.enabled())return a.getString(R.string.component_disabled);
+        if(entry!=null&&state.code()<entry.versionCode())return a.getString(R.string.component_upgrade_available,state.code(),entry.versionCode());
+        if(entry!=null&&state.code()>entry.versionCode())return a.getString(R.string.component_newer,state.code());
+        if("dsh".equals(kind)&&DshSetup.firstUse(a))return a.getString(R.string.component_inactive);
+        return a.getString(R.string.manage_installed,state.code());
+    }
     void show(){
         if(!idle()){if(a.foreground()&&!a.controls.clicking())a.hint(a.getString(R.string.manage_busy));return;}
-        var rows=new ArrayList<Row>();
-        for(var k:new Kind[]{Kind.RUNTIME,Kind.TOOLS,Kind.TERMUX})rows.add(installed(k));
-        rows.add(new Row(Kind.AGY,"Antigravity · Termux",R.string.manage_agy));
-        rows.add(new Row(Kind.DSH,"DeepSeek Harness · Termux",R.string.manage_dsh));
+        var rows=new ArrayList<Action>();
+        for(String kind:List.of("runtime","tools","dsh")){
+            var version=RuntimeManager.installed(a,kind);
+            var expected=RuntimeManager.expected(a,kind);
+            rows.add(new Action(title(kind)+"\n"+status(kind,version,expected),()->detail(kind)));
+        }
         if(BuildConfig.LOCAL_4B){
             int state=LocalModel.ready(a)?R.string.manage_ready:
                 LocalModel.hasFile(a)?R.string.local_verify:R.string.manage_missing;
-            rows.add(new Row(Kind.MODEL,a.getString(R.string.local_model_title)+" · "+a.getString(state),R.string.manage_model));
+            rows.add(new Action(a.getString(R.string.local_model_title)+" · "+a.getString(state),this::model));
         }
-        present(new AlertDialog.Builder(a).setTitle(R.string.manage_components)
-            .setItems(rows.stream().map(Row::title).toArray(String[]::new),null)
-            .setNegativeButton(R.string.ui_close,null));
-        var owner=dialog;
-        ListView list=owner.getListView();
-        list.setFilterTouchesWhenObscured(true);
-        list.setOnItemClickListener((p,v,i,id)->{
-            if(dialog==owner&&owner.isShowing()&&idle()&&i>=0&&i<rows.size())detail(rows.get(i));
-        });
+        rows.add(new Action(a.getString(R.string.component_cache),this::clear));
+        page(a.getString(R.string.manage_components),a.getString(R.string.component_retention),rows,false);
     }
-    private String size(Row row){
-        // No usage-stats grant. Android's settings own data and cache totals.
-        try{
-            long bytes;
-            if(row.kind()==Kind.MODEL){
-                var file=LocalModel.file(a);
-                bytes=file.length()+new java.io.File(file.getPath()+".partial").length();
-            }else{
-                if(row.pkg()==null)return "";
-                var app=a.getPackageManager().getApplicationInfo(row.pkg(),PackageManager.MATCH_DISABLED_COMPONENTS);
-                if(row.uid()!=app.uid||app.sourceDir==null)return "";
-                bytes=new java.io.File(app.sourceDir).length();
-                if(app.splitSourceDirs!=null)for(var part:app.splitSourceDirs){
-                    long n=new java.io.File(part).length();
-                    if(n<=0)return "";
-                    bytes+=n;
-                }
-            }
-            if(bytes<=0)return "";
-            return a.getString(row.kind()==Kind.MODEL?R.string.manage_bytes_model:R.string.manage_bytes_apk,
-                android.text.format.Formatter.formatFileSize(a,bytes))+"\n\n";
-        }catch(PackageManager.NameNotFoundException|RuntimeException unavailable){return "";}
+    private void clear(){
+        present(new AlertDialog.Builder(a).setTitle(R.string.component_cache)
+            .setMessage(R.string.component_cache_confirm)
+            .setNegativeButton(android.R.string.cancel,null)
+            .setPositiveButton(R.string.component_cache,(d,w)->{
+                if(!idle())return;
+                a.hint(a.getString(a.updates.clearComponents()?R.string.component_cache_done:R.string.component_cache_failed));
+            }));
     }
-    private void detail(Row row){
-        var box=new AlertDialog.Builder(a).setTitle(row.title())
-            .setMessage(size(row)+a.getString(row.info())+
-                (row.kind()==Kind.RUNTIME||row.kind()==Kind.TOOLS?"\n\n"+a.getString(R.string.manage_private):"")+
-                (row.pkg()==null?"":"\n\n"+row.pkg()+"\n"+a.getString(R.string.manage_system)))
-            .setNegativeButton(R.string.manage_back,null);
-        if(row.pkg()!=null)box.setPositiveButton(R.string.manage_details,null);
-        present(box);
-        var owner=dialog;
-        owner.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v->{
-            if(dialog==owner&&owner.isShowing()&&idle())show();
-        });
-        if(row.pkg()!=null)owner.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
-            if(dialog!=owner||!owner.isShowing()||!idle())return;
-            if(!row.equals(installed(row.kind()))){show();return;}
-            var intent=new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.fromParts("package",row.pkg(),null));
-            var pm=a.getPackageManager();
+    private void model(){
+        var f=LocalModel.file(a);
+        long bytes=f.length()+new java.io.File(f.getPath()+".partial").length();
+        present(new AlertDialog.Builder(a).setTitle(R.string.local_model_title)
+            .setMessage((bytes>0?a.getString(R.string.manage_bytes_model,size(bytes))+"\n\n":"")+a.getString(R.string.manage_model))
+            .setNegativeButton(R.string.manage_back,(d,w)->show()));
+    }
+    private void detail(String kind){
+        var state=RuntimeManager.installed(a,kind);
+        var entry=RuntimeManager.expected(a,kind);
+        var actions=new ArrayList<Action>();
+        String info=status(kind,state,entry);
+        if(state.code()==0||state.trusted()&&entry!=null&&state.code()<entry.versionCode()){
+            if(entry!=null)actions.add(new Action(a.getString(R.string.component_local,size(entry.size())),()->choose(kind)));
+            if(BuildConfig.CHECK_UPDATES)actions.add(new Action(a.getString(R.string.component_download),()->a.updates.component(kind)));
+            info+="\n"+a.getString(R.string.component_source);
+        }
+        if(state.trusted()){
+            if("dsh".equals(kind)&&state.enabled()&&DshSetup.firstUse(a))
+                actions.add(new Action(a.getString(R.string.component_open),()->DshSetup.activate(a)));
+            actions.add(new Action(a.getString(R.string.component_details),()->settings(kind,state)));
+            actions.add(new Action(a.getString(R.string.component_notice_export),()->a.componentNotices.export(a,kind)));
             try{
-                var target=pm.resolveActivity(intent,PackageManager.MATCH_SYSTEM_ONLY|PackageManager.MATCH_DEFAULT_ONLY);
-                if(target==null||target.activityInfo==null||!target.activityInfo.exported){
-                    a.hint(a.getString(R.string.manage_no_settings));return;
+                var app=a.getPackageManager().getApplicationInfo(state.packageName(),PackageManager.MATCH_DISABLED_COMPONENTS);
+                if(state.uid()==app.uid&&app.sourceDir!=null){
+                    long bytes=new java.io.File(app.sourceDir).length();
+                    if(bytes>0)info+="\n"+a.getString(R.string.manage_bytes_apk,size(bytes));
                 }
-                intent.setClassName(target.activityInfo.packageName,target.activityInfo.name);
-                returning=true;
-                a.startActivity(intent);
-            }catch(RuntimeException unavailable){
-                returning=false;a.hint(a.getString(R.string.manage_no_settings));
+            }catch(PackageManager.NameNotFoundException|RuntimeException ignored){}
+            info+="\n"+a.getString(switch(kind){
+                case "runtime" -> R.string.manage_runtime;
+                case "tools" -> R.string.manage_tools;
+                default -> R.string.component_dsh;
+            });
+        }else if(state.code()<0)info+="\n"+a.getString(R.string.component_mismatch);
+        info+="\n"+state.packageName();
+        page(title(kind),info,actions,true);
+    }
+    private void settings(String kind,RuntimeManager.Status state){
+        if(!state.equals(RuntimeManager.installed(a,kind))){show();return;}
+        var intent=new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.fromParts("package",state.packageName(),null));
+        try{
+            var pm=a.getPackageManager();
+            var target=pm.resolveActivity(intent,PackageManager.MATCH_SYSTEM_ONLY|PackageManager.MATCH_DEFAULT_ONLY);
+            if(target==null||target.activityInfo==null||!target.activityInfo.exported){
+                a.hint(a.getString(R.string.manage_no_settings));return;
             }
-        });
+            intent.setClassName(target.activityInfo.packageName,target.activityInfo.name);
+            returning=true;
+            a.startActivity(intent);
+        }catch(RuntimeException blocked){returning=false;a.hint(a.getString(R.string.manage_no_settings));}
     }
 }

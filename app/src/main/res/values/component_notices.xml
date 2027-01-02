@@ -1,0 +1,8 @@
+<resources>
+    <string name="component_notice_export">Export third-party notices</string>
+    <string name="component_notice_manual">Only you can export component notices.</string>
+    <string name="component_notice_busy">A notice export is already in progress.</string>
+    <string name="component_notice_missing">The component changed or has no verified notices. Check the installed version.</string>
+    <string name="component_notice_failed">Could not export the notices. Check the component and save location.</string>
+    <string name="component_notice_saved">Third-party notices saved</string>
+</resources>

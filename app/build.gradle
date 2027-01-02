@@ -17,8 +17,9 @@ def localPersonal = local4b && phone && localCodex
 // Independent runtime candidate. Keep the baseline build reproducible until device and account acceptance.
 def cliProduct = project.hasProperty('cliProduct')
 def cliProof = project.hasProperty('cliProof')
-def dshStandalone = project.hasProperty('dshStandalone')
-if (dshStandalone && (!cliProof || !cliProduct)) throw new GradleException('Internal CLI proof only')
+// Personal direct installs never expose the retired terminal-based experiments.
+def dshStandalone = (cliProduct && !cliProof) || project.hasProperty('dshStandalone')
+if (dshStandalone && !cliProduct) throw new GradleException('Standalone DSH requires the personal CLI host')
 // Keeps the optional QA build in its own output tree. Capabilities come from the signed runtime.
 def flashProof = project.hasProperty('cliFlashProof')
 if (flashProof && !cliProof) throw new GradleException('Flash verification requires disposable QA')
@@ -186,7 +187,10 @@ android {
             versionCode 73
             versionName previewPlay ? '0.19.1-play-preview' : '0.19.1'
         }
-        if (cliProduct) versionCode(cliProof ? 91 : 84)
+        if (cliProduct) {
+            versionCode 95
+            versionName '0.19.2'
+        }
         if (cliProof) {
             applicationIdSuffix '.cliproof'
             manifestPlaceholders.studioLabel = 'VicoFun CLI QA'
@@ -216,7 +220,9 @@ android {
         cmake { path file('src/main/cpp/CMakeLists.txt'); version '3.22.1' }
     }
     // Installer text and official binary URL must never ship in other channels.
-    sourceSets.main.java.srcDir(cliProduct ? 'src/cliProduct/java' : 'src/noCliProduct/java')
+    if (!cliProduct || dshStandalone) sourceSets.main.java.srcDir('src/noExternalTerminal/java')
+    sourceSets.main.java.srcDir(dshStandalone ? 'src/dshStandalone/java' :
+        cliProduct ? 'src/cliProduct/java' : 'src/noCliProduct/java')
     if (cliProduct) {
         if (cliProof) {
             sourceSets.main.java.srcDir("src/cliProof/java")
@@ -238,7 +244,7 @@ android {
                     '<activity android:name=".RuntimeGate" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>')
                     .replace('<queries>', '<uses-permission android:name="' + '$' + '{applicationId}.runtime.BIND"/><queries><package android:name="' + '$' + '{applicationId}.runtime"/><package android:name="' + '$' + '{applicationId}.tools"/>')
                 if (dshStandalone) {
-                    full = full.replace('<queries>', '<uses-permission android:name="dev.vklab.lab.cliproof.dsh.BIND"/><queries><package android:name="dev.vklab.lab.cliproof.dsh"/>')
+                    full = full.replace('<queries>', '<uses-permission android:name="' + '$' + '{applicationId}.dsh.BIND"/><queries><package android:name="' + '$' + '{applicationId}.dsh"/>')
                 } else {
                     // Only the independent CLI profile can offer the Termux wizard.
                     def termuxNames = ['', '.api', '.boot', '.float', '.styling', '.tasker', '.widget']
@@ -335,7 +341,27 @@ android {
     }
     sourceSets.main.assets.setSrcDirs([layout.buildDirectory.dir('generated/device'), layout.buildDirectory.dir('generated/courses')])
     sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/lessons'))
-    if (cliProduct) sourceSets.main.assets.srcDir('src/cliProduct/assets')
+    if (cliProduct && !dshStandalone) sourceSets.main.assets.srcDir('src/cliProduct/assets')
+    if (dshStandalone && project.hasProperty('componentCatalog')) {
+        def catalog = file(project.property('componentCatalog'))
+        def copyCatalog = tasks.register('personalComponentCatalog', Sync) {
+            inputs.file(catalog)
+            inputs.property('qa', cliProof)
+            doFirst {
+                def index = new groovy.json.JsonSlurper().parse(catalog)
+                if (index.schema != 1 || index.hostPackage != (cliProof ? 'dev.vklab.lab.cliproof' : 'dev.vklab.lab') ||
+                        (!cliProof && index.components*.id.sort() != ['dsh','runtime','tools']))
+                    throw new GradleException('Component inventory does not match this host')
+            }
+            from(catalog)
+            rename { 'vicofun-components.json' }
+            into layout.buildDirectory.dir('generated/components')
+        }
+        sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/components'))
+        tasks.named('preBuild').configure { dependsOn copyCatalog }
+    } else if (dshStandalone && !cliProof) {
+        throw new GradleException('Supply the signed components catalogue with -PcomponentCatalog=<file>')
+    }
     if (local4b && !localControl && !localEmulator)
         sourceSets.main.assets.srcDir(rootProject.file('tools/local-llama/notices'))
     sourceSets.androidTest.assets.srcDir(rootProject.file('samples/spatial'))

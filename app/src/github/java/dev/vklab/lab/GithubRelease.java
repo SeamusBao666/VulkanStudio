@@ -52,10 +52,12 @@ final class GithubRelease {
                 String notes, String url, long size, String sha256) {}
     interface Progress { void update(long done, long total); }
     interface Transport { InputStream open(String url) throws IOException; }
+    interface Picked { InputStream open() throws IOException; }
 
     private final Transport transport;
     private volatile boolean cancelled;
     private volatile Call active;
+    private volatile InputStream reading;
 
     GithubRelease() { transport = this::open; }
     GithubRelease(Transport transport) { this.transport = transport; }
@@ -66,6 +68,8 @@ final class GithubRelease {
         cancelled = true;
         Call call = active;
         if (call != null) call.cancel();
+        var input=reading;
+        if(input!=null)try{input.close();}catch(IOException ignored){}
     }
 
     private void checkCancelled() throws InterruptedIOException {
@@ -188,6 +192,7 @@ final class GithubRelease {
                 var kind=switch(string(row,"id")) {
                     case "runtime" -> Component.RUNTIME;
                     case "tools" -> Component.TOOLS;
+                    case "dsh" -> Component.DSH;
                     default -> throw invalid();
                 };
                 var asset=unique(kind.filename);
@@ -202,14 +207,16 @@ final class GithubRelease {
                 int wire=code(row,"protocol");
                 String version=string(row,"versionName");
                 var deps=object(row.get("requires"));
-                boolean tools=kind==Component.TOOLS;
+                boolean tools=kind==Component.TOOLS,dsh=kind==Component.DSH;
                 int runtime=tools && deps.size()>0 ? code(deps,"runtime") : 0;
                 require(min<=max && version.matches("[0-9A-Za-z][0-9A-Za-z._+-]{0,63}")
-                        && (tools ? deps.size()==0 || deps.size()==1 && runtime>=14 : deps.size()==0 && code>=11));
+                        && (tools ? deps.size()==0 || deps.size()==1 && runtime>=14 : deps.size()==0 && code>=(dsh?2:11)));
                 if (installedHost<min || installedHost>max || host.code()<min || host.code()>max
                         || !"arm64-v8a".equals(string(row,"abi"))) continue;
                 if (tools) {
                     if (upgrade || wire!=TOOLS_PROTOCOL || runtime>0 && (!compatible || installed.code()<runtime)) continue;
+                } else if (dsh) {
+                    if (upgrade || wire!=DSH_PROTOCOL || code!=2) continue;
                 } else if (code<low || code>high || wire!=wireTarget || wire!=protocol || code<=installed.code())
                     continue;
                 offers.put(kind,new RuntimeOffer(host,asset,kind,code,version,wire,runtime,installedHost,installedVersion));
@@ -225,17 +232,19 @@ final class GithubRelease {
     record InstalledRuntime(long code,int protocol) {}
     enum Step { HOST, COMPONENTS, RUNTIME_FIRST, BLOCKED }
     record Plan(Step step,List<RuntimeOffer> offers) {}
-    static final int TOOLS_PROTOCOL=1;
+    static final int TOOLS_PROTOCOL=1,DSH_PROTOCOL=1;
     enum Component {
         RUNTIME(".runtime","VicoFun-Runtime-ARM64.apk"),
-        TOOLS(".tools","VicoFun-Tools-ARM64.apk");
+        TOOLS(".tools","VicoFun-Tools-ARM64.apk"),
+        DSH(".dsh","VicoFun-DSH-ARM64.apk");
         final String suffix,filename;
         Component(String suffix,String filename){this.suffix=suffix;this.filename=filename;}
     }
     final class RuntimeOffer {
         final Info host;
         final Component kind;
-        final String packageName, url, sha, version;
+        final String packageName, url, sha, version, abi;
+        private final Picked picked;
         final int code, protocol, minRuntime;
         final long size, localCode;
         final String localVersion;
@@ -244,16 +253,28 @@ final class GithubRelease {
             this.localCode=localCode; this.localVersion=localVersion;
             host=origin; kind=type; packageName=origin.packageName()+type.suffix;
             url=assetUrl(asset); size=positive(asset,"size",MAX_APK); sha=digest(asset);
+            abi="arm64-v8a";picked=null;
             require(!sha.equals(host.sha256()));
             this.code=code; this.version=version; this.protocol=protocol; this.minRuntime=minRuntime;
         }
+        // Only a host-bundled digest can authorize a user-selected stream. No URL fallback.
+        RuntimeOffer(Info local,Component type,int code,String version,int protocol,long bytes,
+                     String digest,Picked input)throws IOException{
+            require(input!=null&&code>0&&protocol>0&&bytes>0&&bytes<=MAX_APK&&local.code()>0
+                    &&("arm64-v8a".equals(local.abi())||type==Component.DSH&&"x86_64".equals(local.abi())));
+            host=local;kind=type;packageName=local.packageName()+type.suffix;
+            localCode=local.code();localVersion=local.version();
+            url=null;size=bytes;sha=sha256(digest);abi=local.abi();picked=input;
+            this.code=code;this.version=version;this.protocol=protocol;minRuntime=0;
+        }
+        boolean local(){return picked!=null;}
         boolean offered(long installed, long runtime) {
             // Legacy releases cannot establish an upgrade before download. Offer only on absence.
             return installed>=0 && (installed==0 || code>installed) && runtime>=minRuntime;
         }
         // This method is called only after an explicit user action.
         File download(File cache, Progress progress) throws IOException {
-            return transfer(url,size,sha,cache,progress);
+            return local()?transfer(picked,size,sha,cache,progress):transfer(url,size,sha,cache,progress);
         }
     }
 
@@ -338,6 +359,9 @@ final class GithubRelease {
     private File transfer(String url,long size,String sha,File directory,Progress progress) throws IOException {
         require(url.startsWith(ASSETS) && url.substring(ASSETS.length()).matches("[1-9][0-9]{0,18}")
                 && size>0 && size<=MAX_APK);
+        return transfer(()->transport.open(url),size,sha,directory,progress);
+    }
+    private File transfer(Picked input,long size,String sha,File directory,Progress progress) throws IOException {
         sha256(sha);
         checkCancelled();
         Path cache = Files.createDirectories(directory.toPath());
@@ -346,7 +370,7 @@ final class GithubRelease {
         boolean success = false;
         try {
             try (OutputStream out = Files.newOutputStream(temp, LinkOption.NOFOLLOW_LINKS)) {
-                copy(url, out, size, sha, progress);
+                copy(input, out, size, sha, progress);
             }
             checkCancelled();
             success = true;
@@ -357,7 +381,7 @@ final class GithubRelease {
     }
 
     // Enforce the actual byte count regardless of Content-Length, even for chunked responses.
-    private void copy(String url, OutputStream out, long limit, String expected, Progress progress)
+    private void copy(Picked source, OutputStream out, long limit, String expected, Progress progress)
             throws IOException {
         MessageDigest digest;
         try {
@@ -368,7 +392,9 @@ final class GithubRelease {
         checkCancelled();
         long count = 0;
         long tick = System.nanoTime();
-        try (InputStream in = transport.open(url)) {
+        try (InputStream in = source.open()) {
+            require(in!=null);
+            if(active==null)reading=in; // A network Call owns cancellation of its socket.
             byte[] buffer = new byte[65536];
             while (true) {
                 checkCancelled();
@@ -385,6 +411,7 @@ final class GithubRelease {
                 }
             }
         } finally {
+            reading=null;
             active = null;
         }
         checkCancelled();
@@ -399,7 +426,7 @@ final class GithubRelease {
 
     private JsonObject readJson(String url, long limit, String expected) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        copy(url, bytes, limit, expected, null);
+        copy(()->transport.open(url), bytes, limit, expected, null);
         String json = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes.toByteArray())).toString();
         try (JsonReader reader = new JsonReader(new StringReader(json))) {
             reader.setStrictness(Strictness.STRICT);

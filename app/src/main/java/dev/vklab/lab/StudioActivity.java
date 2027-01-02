@@ -879,6 +879,7 @@ public final class StudioActivity extends Activity {
     }
     final AppUpdates updates=new AppUpdates(this);
     final ComponentManager components=new ComponentManager(this);
+    final ComponentNotices componentNotices=new ComponentNotices();
     boolean updateIdle(){
         return foreground()&&!isFinishing()&&!isDestroyed()&&!controls.clicking()
             &&!deviceActive()&&!deviceRunner.inXr()&&!operator.active()&&!assistant.busy()&&!AiRequestService.available()
@@ -1184,6 +1185,7 @@ public final class StudioActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(componentNotices.result(this,request,result,data)||components.result(request,result,data))return;
         if(BuildConfig.LOCAL_4B&&request==LocalModel.PICK){
             Uri selected=result==RESULT_OK&&data!=null?data.getData():null;
             getWindow().getDecorView().post(()->assistant.codex.localPicked(selected));

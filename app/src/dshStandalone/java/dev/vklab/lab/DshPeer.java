@@ -16,14 +16,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /** No shell, path, task data or credentials in the service Intent. */
 final class DshPeer implements DshDriver.Link {
-    static final String PKG="dev.vklab.lab.cliproof.dsh";
+    static final String PKG=BuildConfig.APPLICATION_ID+".dsh";
     private static final String PERMISSION=PKG+".BIND", WIRE=PKG+".v1";
     private static final ComponentName SERVICE=new ComponentName(PKG,PKG+".DshService");
     record Binding(int uid,long version,long installedAt){
         boolean supports(ApiVendor vendor){return DshRoute.bundled(version,vendor);}
     }
     static Binding inspect(Context a){
-        if(!BuildConfig.DSH_STANDALONE || !a.getPackageName().equals("dev.vklab.lab.cliproof"))return null;
+        if(!BuildConfig.DSH_STANDALONE || !a.getPackageName().equals(BuildConfig.APPLICATION_ID))return null;
         try{
             var pm=a.getPackageManager();
             var svc=pm.getServiceInfo(SERVICE,0);
@@ -52,7 +52,7 @@ final class DshPeer implements DshDriver.Link {
     }
     static void open(StudioActivity a){
         var peer=inspect(a);
-        if(peer==null||!peer.supports(ApiVendor.selected)||!a.foreground()||a.controls.clicking()||a.operator.active())return;
+        if(peer==null||!a.foreground()||a.controls.clicking()||a.operator.active())return;
         var entry=new ComponentName(PKG,PKG+".DshService$Open");
         try{a.startActivityForResult(new Intent().setComponent(entry),0x5292);}
         catch(RuntimeException blocked){a.hint("系统未能打开独立组件");}

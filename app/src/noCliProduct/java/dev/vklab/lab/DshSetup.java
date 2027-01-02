@@ -5,6 +5,8 @@ import android.content.Context;
 /** No Termux command surface or SDK assets outside the personal CLI build. */
 final class DshSetup {
     private DshSetup(){}
+    static boolean firstUse(StudioActivity a){return false;}
+    static void activate(StudioActivity a){}
     static boolean ready(StudioActivity a){return false;}
     static void resume(StudioActivity a){}
     static void show(StudioActivity a){}

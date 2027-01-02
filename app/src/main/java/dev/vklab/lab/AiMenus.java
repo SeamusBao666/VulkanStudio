@@ -166,9 +166,10 @@ final class AiMenus {
         for(var engine:AgentCompatibility.engines()){
             int why=issue.applyAsInt(engine);
             String status=a.getString(engineNote(engine,why));
-            modeOption(box,"Agent · "+engine.title,status,!chat&&engine==current,why==0?()->choose.accept(engine):null);
+            modeOption(box,"Agent · "+engine.title,status,!chat&&engine==current,why==0?()->choose.accept(engine):
+                why==R.string.runtime_missing&&ComponentManager.enabled()?a.components::show:null);
         }
-        if(BuildConfig.CLI_RUNTIME)modeOption(box,"Agent · Antigravity",a.getString(R.string.agy_entry),
+        if(BuildConfig.CLI_RUNTIME&&!BuildConfig.DSH_STANDALONE)modeOption(box,"Agent · Antigravity",a.getString(R.string.agy_entry),
             current==AgentDriver.Engine.ANTIGRAVITY,()->choose.accept(AgentDriver.Engine.ANTIGRAVITY));
         display(anchor,box,true,true);
     }

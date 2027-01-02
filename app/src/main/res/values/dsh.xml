@@ -25,4 +25,5 @@
     <string name="dsh_timeout">No installation receipt. The Termux job may still be running. Verify again after it finishes.</string>
     <string name="dsh_disable">Disable DSH</string>
     <string name="dsh_disabled">DSH disabled. Components and the shared Termux permission remain installed.</string>
+    <string name="dsh_component_required">Install or update the signed DSH component in Manage components. Your API key stays in VicoFun.</string>
 </resources>
