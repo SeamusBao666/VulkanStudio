@@ -154,4 +154,6 @@
 
 仅独立 ARM64 CLI 渠道提供[安装和连接向导](ANTIGRAVITY.md)。安装 Termux、核验来源、在终端确认下载、配对、原厂账号和工作区授权由本人操作。内置 Agent、MCP、App Functions 和分享导入均没有代办入口。编辑器向导由 StudioControls 保护，配对码不写入命令或用户偏好。终端私有文件需要本人粘贴命令后才能核验。VicoFun 工程动作继续经 vf 和同一审批决策，未增加原子工具。
 
-设备测试 acp 从模式菜单进入向导。AcpWizardChecks 与 TermuxPackageChecks 覆盖缺包、签名与插件冲突、停用、错误配对码、拒绝下载、版本不符、取消、安装变化、断线和恢复。状态变化使用替身包信息和本机协议对端。AcpDeviceChecks 仅以合成 ACP 会话验证真实工程操作，原厂账号登录和授权后推理须另行核对。
+设备测试 acp 从模式菜单进入向导。AcpWizardChecks 与 TermuxPackageChecks 覆盖缺包、签名与插件冲突、停用、无票据准备、分开复制、错误配对码、取消、安装变化、旧回执拒绝、后台丢失连接和恢复。状态变化使用替身包信息和本机协议对端。AcpDeviceChecks 仅以合成 ACP 会话验证真实工程操作，原厂账号登录和授权后推理须另行核对。
+
+QA86 的「安装与登录」仅复制本人可检查的命令。下载、双摘要校验和原厂登录全程在 Termux 内进行，回到编辑器后另行点击「连接」发起限时握手。取消、重建及超时都使旧票据失效。准备进度以终端为准，编辑器不声称读取私有文件。见[真实与合成验收范围](ANTIGRAVITY.md)。OpenCode 仅保留[独立准入实验](../tools/cli_runtime/opencode_gate/README.md)，没有产品入口。

@@ -39,7 +39,7 @@ final class AcpPanel implements AutoCloseable {
     private TermuxPackage.Status bound;
     private AcpLink.Phase phase;
     private String notice="";
-    private boolean login,previous,resumeWizard;
+    private boolean preparing,previous,resumeWizard;
     boolean selected;
 
     AcpPanel(StudioActivity editor,StudioUi ui,Runnable refresh){
@@ -89,7 +89,7 @@ final class AcpPanel implements AutoCloseable {
         if(old!=null)old.dismiss();
     }
     private void release(){
-        var old=link;link=null;bound=null;phase=null;resumeWizard=false;
+        var old=link;link=null;bound=null;phase=null;preparing=false;resumeWizard=false;
         if(old!=null)old.close();
     }
     private void invalidate(){
@@ -100,7 +100,7 @@ final class AcpPanel implements AutoCloseable {
         boolean visible=dialog!=null&&dialog.isShowing();
         if(bound!=null&&!bound.equals(platform.inspect(a)))invalidate();
         if(link!=null&&phase!=null)phase=link.stage;
-        if((visible||phase!=null||resumeWizard)&&allowed()){resumeWizard=false;show();}
+        if((visible||phase!=null||preparing||resumeWizard)&&allowed()){resumeWizard=false;show();}
     }
     private void present(AlertDialog.Builder builder){
         dismiss();
@@ -166,26 +166,34 @@ final class AcpPanel implements AutoCloseable {
                     line(box,"命令已复制  ·  2 分钟内输入配对码",14,INK,false);
                     var code=line(box,pending.pin.substring(0,5)+"  "+pending.pin.substring(5),27,MINT,true);
                     code.setGravity(Gravity.CENTER);code.setFontFeatureSettings("tnum");
-                    line(box,"打开 Termux，等初始化完成。长按粘贴，按回车，再输入上方 10 位数字，不含空格。输入时不会显示数字。",14,INK,false);
-                    line(box,"终端询问下载时，输入 y 再回车同意，直接回车拒绝。若终端在等应用响应，先回到这里再切回 Termux。勿分享配对码。",13,MUTED,false);
+                    line(box,"在 Termux 长按粘贴并回车。完成版本检查后，输入上方 10 位数字并回车，立即切回 VicoFun。数字不会回显。",14,INK,false);
+                    line(box,"连接不会安装或登录。若找不到 CLI，请取消并选「安装与登录」。不要分享命令或配对码。",13,MUTED,false);
                     action(box,"launch","打开 Termux",true,()->launch(status));
                     action(box,"copy","重新复制命令",false,()->copy(pending));
-                    details(box,pending.command(a,login));
+                    details(box,pending.command(a));
                 }else{
                     line(box,progress(),16,INK,true);
-                    line(box,"请保持终端会话开启。取消将关闭本机连接，已开始的下载或 Google 登录可在终端按 Ctrl+C 停止。",13,MUTED,false);
+                    line(box,"请留在 VicoFun，保持 Termux 会话开启。取消将使本次配对失效。",13,MUTED,false);
                     action(box,"launch","返回 Termux",true,()->launch(status));
                 }
                 action(box,"cancel","取消连接",false,()->cancel(pending));
                 builder.setOnCancelListener(d->{if(dialog==d)cancel(pending);});
+            }else if(preparing){
+                line(box,"第一步 · 安装与登录命令已复制",16,INK,true);
+                line(box,"打开 Termux，等初始化完成，长按粘贴并回车。缺少 CLI 时输入 y 确认下载。已有专用登录可在登录提示处直接回车跳过。",14,INK,false);
+                line(box,"整个过程在 Termux 内完成，无需配对。看到 [READY] 后回到这里点「连接」。进度与错误请看终端，按 Ctrl+C 可停止。",13,MUTED,false);
+                action(box,"launch","打开 Termux",true,()->launch(status));
+                action(box,"connect","连接 · 复制新的配对命令",false,()->pair(status));
+                action(box,"copy","重新复制安装与登录命令",false,()->prepare(status));
+                details(box,AgySetup.prepare());
             }else{
-                line(box,"待检查  ·  Google 官方 CLI "+AgySetup.VERSION,16,INK,true);
-                line(box,"在 Termux 粘贴一条命令即可检查。已有匹配版本会直接复用。缺少或版本不符时，由你确认从 Google 下载约 90 MB，原安装保留。",14,INK,false);
-                line(box,"首次使用请在终端完成 Google 登录。任务和选中内容会发给 Google，额度和费用取决于本人账号。",13,MUTED,false);
-                if(previous)action(box,"connect","直接连接",true,()->pair(status,false));
-                action(box,"login",previous?"重新登录并连接":"首次登录并连接",!previous,()->pair(status,true));
-                if(!previous)action(box,"connect","已登录，直接连接",false,()->pair(status,false));
-                line(box,"\n点击后复制命令并显示配对码。使用独立目录 ~/.vf-acp，原厂工作区信任和工具权限仍需本人决定。",12,MUTED,false);
+                line(box,"Google 官方 CLI "+AgySetup.VERSION,16,INK,true);
+                line(box,"首次使用先安装与登录，再返回连接。已有匹配文件会复用。缺少时在 Termux 确认从 Google 下载约 90 MB，保留原安装。",14,INK,false);
+                line(box,"只在原厂登录。任务和选中内容会发给 Google，额度和费用取决于本人账号。",13,MUTED,false);
+                if(previous)action(box,"connect","连接",true,()->pair(status));
+                action(box,"login","安装与登录",!previous,()->prepare(status));
+                if(!previous)action(box,"connect","已登录，连接",false,()->pair(status));
+                line(box,"\n安装与连接分别复制命令。使用独立目录 ~/.vf-acp，原厂工作区信任和工具权限仍需本人决定。",12,MUTED,false);
             }
         }else{
             line(box,problem(status.state()),15,INK,false);
@@ -201,7 +209,10 @@ final class AcpPanel implements AutoCloseable {
             }
             if(status.state()!=UNSUPPORTED)action(box,"recheck","重新检查",false,()->{notice="";show();});
         }
-        if(!pairing)action(box,"close","关闭",false,this::dismiss);
+        if(!pairing){
+            action(box,"close","关闭",false,()->{if(preparing)release();dismiss();});
+            if(preparing)builder.setOnCancelListener(d->{if(dialog==d)release();});
+        }
         present(builder);
     }
     private void details(LinearLayout box,String text){
@@ -236,63 +247,54 @@ final class AcpPanel implements AutoCloseable {
         if(link!=candidate)return;
         release();notice="已取消连接，原配对码失效。";changed.run();show();
     }
+    private void prepare(TermuxPackage.Status status){
+        if(status.state()!=READY||!status.equals(platform.inspect(a))){show();return;}
+        release();notice="";
+        try{
+            platform.copy(a,AgySetup.prepare());
+            bound=status;preparing=true;
+        }catch(RuntimeException error){notice="复制失败，请检查剪贴板权限后重试。";}
+        show();
+    }
     private boolean copy(AcpLink candidate){
         if(candidate!=link||bound==null||!bound.equals(platform.inspect(a))){invalidate();show();return false;}
-        try{platform.copy(a,candidate.command(a,login));return true;}
+        try{platform.copy(a,candidate.command(a));return true;}
         catch(RuntimeException error){release();notice="复制失败，请检查剪贴板权限后重试。";show();return false;}
     }
     private String progress(){
         return switch(phase){
-            case MISSING -> "已配对，等待 Termux 确认下载。若已输入 y 和回车，请切回终端查看进度。";
-            case OTHER -> "已有版本不匹配，等待 Termux 确认并行安装。原文件会保留。";
-            case DOWNLOAD -> "已同意安装，正在复查本机缓存。缺少时从 Google 下载并验证，具体进度见 Termux。";
-            case FOUND -> "正在核对已装的官方 CLI。";
-            case VERIFIED -> "✓  官方版本和摘要已核对。";
-            case LOGIN -> "请在 Termux 按提示完成 Google 登录，然后回到这里。";
-            default -> "正在连接官方 CLI 并读取可用型号。";
+            case PIN -> "等待配对码";
+            case PROOF -> "已接收配对码，正在等待终端核对本机连接。";
+            case START -> "正在启动官方 CLI 并核对身份。";
+            case DISCOVERY -> "正在读取可用型号。";
         };
     }
     private String lastStep(){
         return switch(phase){
-            case PIN -> "配对与终端检查";
-            case MISSING,OTHER -> "等待安装确认";
-            case DOWNLOAD -> "下载与校验";
-            case FOUND,VERIFIED -> "已装版本检查";
-            case LOGIN -> "Google 登录";
+            case PIN -> "配对码";
+            case PROOF -> "终端回执";
             case START -> "启动原厂 CLI";
+            case DISCOVERY -> "认证与型号";
         };
     }
     private String error(Exception e){
         if(e instanceof AcpClient.RpcError rpc&&rpc.code==-32000){
-            previous=false;return "需要 Google 授权。请选择登录并连接，按终端提示完成登录。";
+            previous=false;return "需要 Google 授权。请选择「安装与登录」，完成登录后再连接。";
         }
-        if(e instanceof SocketTimeoutException)return phase==AcpLink.Phase.PIN?"配对码已过期，请重新连接。":"等待超时（"+lastStep()+"）。请检查终端和网络，使用新命令重试。";
+        if(e instanceof SocketTimeoutException)return phase==AcpLink.Phase.PIN?"配对码已过期，请重新连接。":"等待超时（"+lastStep()+"）。请检查终端并使用新命令重试。";
         if(e instanceof AcpLink.SetupError issue)return switch(issue.reason){
             case "PIN" -> "配对码不正确，已作废。请使用新命令和新配对码。";
-            case "LINK","ACK","WAIT" -> "终端未收到有效响应（"+lastStep()+"）。请在两个应用间切换确认状态，然后重新连接。";
-            case "INPUT" -> "等待下载确认超时。请重新连接，按提示输入 y 再回车。";
-            case "INTERRUPTED" -> "终端操作已中断（"+lastStep()+"）。需要继续时请重新连接。";
-            case "SETUP" -> "终端操作失败（"+lastStep()+"）。请核对 Termux 中的步骤和错误，再重新连接。";
-            case "ABI" -> "终端环境不是 Android ARM64。";
-            case "HOME" -> "无法安全使用 ~/.vf-acp，请检查目录和权限。";
-            case "CACHE" -> "专用目录里的 agy 文件未通过验证。请先备份并移走该文件，原文件不会被覆盖。";
-            case "TOOLS" -> "Termux 工具不全。请在终端检查 curl、tar、gzip 和 coreutils。";
-            case "DECLINED" -> "未同意下载，已取消。";
-            case "MODE" -> "未能在 Termux 专用目录设置执行权限，请检查终端提示。";
-            case "STORAGE" -> "无法写入专用目录。请检查可用空间和目录权限。";
-            case "NETWORK" -> "Google 下载失败。请检查网络和存储空间，稍后重试。";
-            case "ARCHIVE","BINARY","VERSION" -> "官方版本或摘要不匹配，已停止。请核对 1.6.7 和终端提示。";
-            case "LOGIN" -> "Google 登录未完成。请在终端核对账号授权。";
-            default -> "连接步骤不匹配，请复制新命令。";
+            case "VERSION" -> "官方版本或身份不匹配，请核对 Termux 中的 CLI。";
+            default -> "连接步骤不匹配（"+lastStep()+"）。请复制新命令。";
         };
         return "连接已中断（"+lastStep()+"）。请检查 Termux 中的最后提示，重新复制命令。已有安装会复查，任务不会自动重发。";
     }
-    private void pair(TermuxPackage.Status status,boolean signIn){
+    private void pair(TermuxPackage.Status status){
         if(status.state()!=READY||!status.equals(platform.inspect(a))){show();return;}
         release();notice="";
         final AcpLink candidate;
         try{candidate=new AcpLink();}catch(IOException e){notice="无法打开本机连接，稍后重试。";show();return;}
-        link=candidate;bound=status;login=signIn;phase=AcpLink.Phase.PIN;
+        link=candidate;bound=status;phase=AcpLink.Phase.PIN;
         candidate.disconnected=()->a.runOnUiThread(()->{
             if(link!=candidate||phase!=null||a.isDestroyed())return;
             notice=candidate.client!=null&&candidate.client.modelChanged()?"型号或配置已变更，任务已停止。请重连核对。":
@@ -304,7 +306,7 @@ final class AcpPanel implements AutoCloseable {
         show();changed.run();
         new Thread(()->{
             try{
-                candidate.connect(signIn,next->a.runOnUiThread(()->{
+                candidate.connect(next->a.runOnUiThread(()->{
                     if(link==candidate&&phase!=null&&!candidate.closed){phase=candidate.stage;if(allowed())show();}
                 }));
                 if(!candidate.ready())throw new EOFException();

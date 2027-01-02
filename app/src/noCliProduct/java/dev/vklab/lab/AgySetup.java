@@ -4,7 +4,8 @@ package dev.vklab.lab;
 final class AgySetup {
     private AgySetup(){}
     static final String VERSION="", SHA="", CWD="", ARCHIVE="", URL="";
-    static String command(int port,String proof,boolean login,String lib){
+    static String prepare(){throw new UnsupportedOperationException("CLI unavailable");}
+    static String command(int port,String proof,String lib){
         throw new UnsupportedOperationException("CLI unavailable");
     }
 }

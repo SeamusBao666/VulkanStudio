@@ -236,8 +236,8 @@ final class AcpDeviceChecks {
         var panel=menus.panel;
         Approval previous=a.approvalMode();
         link=new AcpWizardChecks(test,a,report,menus).run();
-        String command=link.command(a,false);
-        check(!command.contains(link.pin)&&command.contains(AcpLink.SHA)&&command.contains("--sandbox"),"pairing command");
+        String command=link.command(a);
+        check(!command.contains(link.pin)&&command.contains(AgySetup.SHA)&&command.contains("--sandbox"),"pairing command");
         var lib=NativeTools.installed(a,a.getPackageName());
         report.putBoolean("sharedTools",lib!=null);
         check((lib!=null)==command.contains("libvfrg.so"),"optional CLI path");
@@ -252,13 +252,11 @@ final class AcpDeviceChecks {
             socket.setSoTimeout(14000);
             in=new BufferedReader(new InputStreamReader(socket.getInputStream(),UTF_8));
             out=new PrintWriter(new OutputStreamWriter(socket.getOutputStream(),UTF_8),true);
-            out.println("VF82 "+link.pin);
+            out.println("VF86 "+link.pin);
             var challenge=in.readLine();
             check(challenge!=null&&command.contains(TermuxPackage.digest(challenge.getBytes(UTF_8))),
                 "local port proof");
-            for(String step:List.of("FOUND","VERIFIED","START")){
-                out.println(step);check("OK".equals(in.readLine()),"setup phase");
-            }
+            out.println("START");check("OK START".equals(in.readLine()),"setup phase");
             answer(request("initialize"),obj("protocolVersion",1,"agentInfo",obj("name","Antigravity ACP Server","version","1.6.7"),
                 "agentCapabilities",obj("promptCapabilities",obj("image",true),"mcpCapabilities",obj("http",true),"sessionCapabilities",obj("resume",obj(),"additionalDirectories",obj()))));
             var discovery=request("session/new");

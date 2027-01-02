@@ -30,9 +30,15 @@ final class AcpWizardChecks {
         boolean login;
         @Override TermuxPackage.Status inspect(StudioActivity a){reads++;return status;}
         @Override void copy(StudioActivity a,String text){
-            check(text.contains(AcpLink.SHA)&&text.contains(AgySetup.ARCHIVE)&&text.contains(AgySetup.URL)&&
-                text.contains("mv -nT")&&text.contains("--progress-bar")&&text.contains("trap finish EXIT")&&
-                text.contains("step DOWNLOAD")&&text.contains("fail ACK")&&text.contains("--sandbox")&&text.contains("--login")==login&&!text.contains(link().pin),"wizard command");
+            check(text.contains(AgySetup.SHA)&&text.contains("trap finish EXIT"),"integrity checks");
+            if(login){
+                check(link()==null&&text.contains(AgySetup.ARCHIVE)&&text.contains(AgySetup.URL)&&
+                    text.contains("mv -nT")&&text.contains("--progress-bar")&&text.contains("--login")&&
+                    !text.contains("/dev/tcp")&&!text.contains("PIN")&&!text.contains(">&3"),"offline preparation");
+            }else{
+                check(!text.contains("curl")&&!text.contains("--login")&&!text.contains(AgySetup.URL)&&
+                    text.contains("OK START")&&text.contains("--sandbox")&&!text.contains(link().pin),"pair only");
+            }
             copies++;
         }
         @Override android.content.ComponentName launcher(StudioActivity a){
@@ -78,10 +84,10 @@ final class AcpWizardChecks {
         });
         test.waitForIdleSync();
     }
-    private AcpLink start(boolean login)throws Exception{
+    private AcpLink start()throws Exception{
         int count=platform.copies;
-        platform.login=login;
-        click(login?"login":"connect");
+        platform.login=false;
+        click("connect");
         var next=ui(this::link);
         check(next!=null&&!next.closed&&platform.copies==count+1&&!next.ready(),"pending pair");
         return next;
@@ -91,30 +97,29 @@ final class AcpWizardChecks {
         check(previous.listener.isClosed()&&!panel.ready(),"stale listener");
     }
     private void peer(String expected,String... phases)throws Exception{
-        var current=start(true);
+        var current=start();
         try(var socket=new Socket("127.0.0.1",current.listener.getLocalPort())){
             socket.setSoTimeout(5000);
             var in=new BufferedReader(new InputStreamReader(socket.getInputStream(),US_ASCII));
             var out=new PrintWriter(new OutputStreamWriter(socket.getOutputStream(),US_ASCII),true);
-            if(phases.length==0)out.println("VF82 000000000X");
+            if(phases.length==0)out.println("VF86 000000000X");
             else{
-                out.println("VF82 "+current.pin);
+                out.println("VF86 "+current.pin);
                 var challenge=in.readLine();
                 check(challenge!=null&&challenge.matches("[0-9a-f]{32}"),"local challenge");
             }
             for(String phase:phases){
                 out.println(phase);
-                if(!phase.startsWith("ERROR "))check("OK".equals(in.readLine()),"setup phase "+phase);
+                if(phase.equals("START"))check("OK START".equals(in.readLine()),"setup phase "+phase);
             }
         }
         ended(current,"connect");
         check(ui(()->CodexUiChecks.text(root()).contains(expected)),"wrong recovery message "+expected);
     }
-    // The editor can be backgrounded throughout PIN entry and confirmation.
-    // Losing the terminal after its download request must replace any earlier
-    // MISSING prompt on return, even if Android had removed the old window.
-    private void pausedDownload()throws Exception{
-        var current=start(false);
+    // A long interactive installation never opens a listener or needs the
+    // editor to survive. A later short exchange fails closed on socket loss.
+    private void pausedPair()throws Exception{
+        var current=start();
         try(var socket=new Socket("127.0.0.1",current.listener.getLocalPort())){
             socket.setSoTimeout(5000);
             var in=new BufferedReader(new InputStreamReader(socket.getInputStream(),US_ASCII));
@@ -122,19 +127,15 @@ final class AcpWizardChecks {
             ui(()->{test.callActivityOnPause(a);return null;});
             try{
                 ui(()->{((AlertDialog)value("dialog")).dismiss();return null;});
-                out.println("VF82 "+current.pin);
+                out.println("VF86 "+current.pin);
                 var challenge=in.readLine();
                 check(challenge!=null&&challenge.matches("[0-9a-f]{32}"),"background challenge");
-                for(String step:new String[]{"MISSING","DOWNLOAD"}){
-                    out.println(step);
-                    check("OK".equals(in.readLine()),"missing background ACK");
-                }
                 socket.shutdownOutput();
                 test.awaitUi(()->current.closed&&link()==null&&root()==null,"terminal loss while away");
             }finally{ui(()->{test.callActivityOnResume(a);return null;});}
         }
         ended(current,"connect");
-        check(ui(()->CodexUiChecks.text(root()).contains("连接已中断（下载与校验）")),"stale download state");
+        check(ui(()->CodexUiChecks.text(root()).contains("连接已中断（终端回执）")),"stale pairing state");
         report.putBoolean("wizardBackgroundLoss",true);
     }
     AcpLink run()throws Exception{
@@ -161,35 +162,36 @@ final class AcpWizardChecks {
         refresh(State.CONFLICT,1);
         check(ui(()->root()!=null&&button("login")==null&&button("connect")==null&&link()==null),"mixed signing");
         refresh(State.READY,2);
-        var cancelled=start(true);
+        platform.login=true;
+        click("login");
+        check(ui(()->link()==null&&button("launch")!=null&&button("connect")!=null),"setup without ticket");
+        click("copy");
+        ui(()->{test.callActivityOnPause(a);test.callActivityOnResume(a);return null;});
+        check(ui(()->link()==null&&button("connect")!=null&&platform.copies==2),"setup survives return");
+        report.putBoolean("wizardOfflineSetup",true);
+        var cancelled=start();
         check(platform.opens==0,"unexpected external launch");
         click("copy");
-        check(platform.copies==2&&ui(this::link)==cancelled,"copy replaced pending request");
+        check(platform.copies==4&&ui(this::link)==cancelled,"copy replaced pending request");
         click("launch");
         check(platform.opens==1,"launch trusted terminal");
         ui(()->{test.callActivityOnPause(a);test.callActivityOnResume(a);return null;});
-        check(ui(this::link)==cancelled&&platform.copies==2,"unchanged foreground return");
+        check(ui(this::link)==cancelled&&platform.copies==4,"unchanged foreground return");
         click("cancel");ended(cancelled,"connect");
         report.putBoolean("wizardCancel",true);
 
-        var updated=start(false);
+        var updated=start();
         refresh(State.READY,3);ended(updated,"connect");
-        var deleted=start(false);
+        var deleted=start();
         refresh(State.MISSING,0);ended(deleted,"store");
         refresh(State.READY,4);
         report.putBoolean("wizardPackageChanges",true);
         peer("配对码不正确");
-        peer("未同意下载","MISSING","ERROR DECLINED");
-        peer("等待下载确认超时","MISSING","ERROR INPUT");
-        peer("连接已中断（等待安装确认）","MISSING");
-        peer("终端未收到有效响应","MISSING","DOWNLOAD","ERROR ACK");
-        peer("Google 下载失败","OTHER","DOWNLOAD","ERROR NETWORK");
-        pausedDownload();
-        peer("官方版本或摘要不匹配","FOUND","ERROR VERSION");
-        peer("Google 登录未完成","OTHER","DOWNLOAD","VERIFIED","LOGIN","ERROR LOGIN");
-        peer("连接已中断","FOUND","VERIFIED","LOGIN","START");
+        peer("连接步骤不匹配","DOWNLOAD");
+        pausedPair();
+        peer("连接已中断","START");
         report.putBoolean("wizardRecovery",true);
         check(platform.stores==1&&platform.opens==1,"implicit install or launch");
-        return start(false);
+        return start();
     }
 }
