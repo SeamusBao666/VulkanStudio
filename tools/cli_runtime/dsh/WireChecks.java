@@ -1,0 +1,122 @@
+package dev.vklab.lab;
+
+import java.io.IOException;
+import java.util.*;
+import org.json.*;
+import static dev.vklab.lab.Protocol.obj;
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+/** JVM-only. Uses the JSON stand-ins from tools/test_agent.py. */
+public final class WireChecks {
+    static final String MODEL="deepseek-v4-pro", FLASH="deepseek-v4-flash", TOOL="mcp__vf__proof";
+    static final String SYSTEM="Use only the authorized VicoFun tools.\n\n### MCP server: vf\n\nUse the authorized editor task only. Verify results before continuing.";
+    static final JSONObject SCHEMA=obj("type","object","properties",obj("value",obj("type","integer","enum",new JSONArray().put(7))));
+    static final List<AgentDriver.Definition> MENU=List.of(new AgentDriver.Definition("proof","Read.",SCHEMA.toString(),1));
+    static final Map<String,AgentDriver.Result> RECEIPT=Map.of("call1",new AgentDriver.Result("checked",false));
+    static int checks;
+    static void check(boolean ok){if(!ok)throw new AssertionError("check "+checks);checks++;}
+    interface Test {void run()throws Exception;}
+    static void reject(Test test)throws Exception{
+        try{test.run();throw new AssertionError("accepted invalid case "+checks);}
+        catch(IOException rejected){check(!rejected.getMessage().contains("private"));}
+    }
+    static JSONObject msg(String role,JSONObject... blocks){return obj("role",role,"content",new JSONArray(Arrays.asList(blocks)));}
+    static JSONObject text(String value){return obj("type","text","text",value);}
+    static JSONObject thought(){return obj("type","thinking","thinking","private","signature","signed");}
+    static JSONObject call(JSONObject args){return obj("type","tool_use","id","call1","name",TOOL,"input",args);}
+    static JSONObject request(boolean again){
+        var rows=new JSONArray().put(msg("user",text("test")));
+        if(again){
+            rows.put(msg("assistant",thought(),call(obj("value",7))));
+            rows.put(msg("user",obj("type","tool_result","tool_use_id","call1","is_error",false,"content",new JSONArray().put(text("checked")))));
+        }
+        return obj("model",MODEL,"stream",true,"max_tokens",1024,"thinking",obj("type","enabled"),
+            "output_config",obj("effort","high"),"system",SYSTEM,"messages",rows,
+            "tools",new JSONArray().put(obj("name",TOOL,"description","Read.","input_schema",SCHEMA)));
+    }
+    static void send(DshWire wire,JSONObject body,Map<String,AgentDriver.Result> receipts)throws Exception{
+        wire.request(body.toString().getBytes(UTF_8),"test","high",1024,receipts);
+    }
+    static DshWire ready()throws Exception{
+        var wire=new DshWire(MODEL,MENU);send(wire,request(false),Map.of());return wire;
+    }
+    static String event(String type,JSONObject frame){
+        return "event: "+type+"\ndata: "+frame.put("type",type)+"\n\n";
+    }
+    static String block(int i,JSONObject start,JSONObject... deltas){
+        String data=event("content_block_start",obj("index",i,"content_block",start));
+        for(var d:deltas)data+=event("content_block_delta",obj("index",i,"delta",d));
+        return data+event("content_block_stop",obj("index",i));
+    }
+    static String start(String id){
+        return event("message_start",obj("message",obj("type","message","role","assistant","content",new JSONArray(),"id",id,
+            "model",MODEL,"usage",obj("input_tokens",11,"cache_read_input_tokens",7,"cache_creation_input_tokens",1))));
+    }
+    static String end(String reason){
+        return event("message_delta",obj("delta",obj("stop_reason",reason),"usage",obj("output_tokens",3)))+event("message_stop",obj());
+    }
+    static final String THINK=block(0,obj("type","thinking","thinking",""),
+        obj("type","thinking_delta","thinking","private"),obj("type","signature_delta","signature","signed"));
+    static final String USE=block(1,call(obj()),obj("type","input_json_delta","partial_json","{\"value\":"),
+        obj("type","input_json_delta","partial_json","7}"));
+    static final String FIRST=start("msg1")+THINK+USE+end("tool_use");
+    static final String LAST=start("msg2")+block(0,text("do"),obj("type","text_delta","text","ne"))+end("end_turn");
+    static DshWire second()throws Exception{
+        var w=ready();w.reply(FIRST.getBytes(UTF_8));return w;
+    }
+    public static void main(String[] args)throws Exception{
+        var w=ready();
+        var first=w.reply(FIRST.getBytes(UTF_8));
+        check(first.text().isEmpty()&&first.calls().size()==1&&first.input()==19&&first.cache()==7&&first.output()==3);
+        var c=first.calls().get(0);
+        check(c.name().equals("proof")&&c.id().equals("call1")&&Protocol.same(c.args(),obj("value",7L)));
+        send(w,request(true),RECEIPT);
+        var last=w.reply((": keepalive\n\n"+LAST).replace("\n","\r\n").getBytes(UTF_8));
+        check(last.text().equals("done")&&last.calls().isEmpty());
+        reject(()->send(w,request(false),Map.of()));
+        reject(()->new DshWire(MODEL,MENU).reply(FIRST.getBytes(UTF_8)));
+        var outOfOrder=ready();
+        reject(()->send(outOfOrder,request(false),Map.of()));
+        reject(()->outOfOrder.reply(FIRST.getBytes(UTF_8)));
+        var off=request(false).put("thinking",obj("type","disabled"));
+        off.remove("output_config");
+        var withoutThinking=new DshWire(MODEL,MENU);
+        withoutThinking.request(off.toString().getBytes(UTF_8),"test","off",1024,Map.of());
+        check(withoutThinking.reply(LAST.getBytes(UTF_8)).text().equals("done"));
+        var failure=request(true);
+        var error=failure.getJSONArray("messages").getJSONObject(2).getJSONArray("content").getJSONObject(0);
+        error.put("is_error",true).put("content",new JSONArray().put(text("Error: checked")));
+        send(second(),failure,Map.of("call1",new AgentDriver.Result("checked",true)));
+        var malformed=FIRST.getBytes(UTF_8);
+        malformed[0]=(byte)0xff;
+        reject(()->ready().reply(malformed));
+        var changed=start("msg1")+THINK+USE+event("message_delta",obj("delta",
+            obj("stop_reason","tool_use","model",FLASH),"usage",obj("output_tokens",3)))+event("message_stop",obj());
+        var bad=List.of(
+            changed,FIRST.replace(MODEL,FLASH), FIRST.replace("\"model\"","\"hidden\""),FIRST.replace("\"model\":","\"model\":\"wrong\",\"model\":"),
+            FIRST.replace(THINK,start("again")),FIRST+FIRST,FIRST.substring(0,FIRST.length()-1),FIRST.replace("event: message_start","event: error"),
+            FIRST.replace(TOOL,"mcp__vf__wrong"),FIRST.replace(TOOL,"shell"),FIRST.replace("7}","7"),FIRST.replace("7}","7,\\\"value\\\":7}"),
+            FIRST.replace("event: content_block_stop","event: ping"), FIRST.replace("tool_use\"","max_tokens\""),FIRST.replace("call1",""),
+            FIRST.replace(end("tool_use"),end("end_turn")),FIRST.replace(end("tool_use"),end("max_tokens")),
+            FIRST.replace(THINK,THINK+event("ping",obj("model",FLASH))),FIRST.replace(USE,USE+block(2,call(obj()))),
+            FIRST.replace("data: ","data: {\"type\":\"error\"}\ndata: "),FIRST.replace("partial_json","unexpected"));
+        for(String item:bad){
+            check(!item.equals(FIRST));
+            var target=ready();reject(()->target.reply(item.getBytes(UTF_8)));
+            reject(()->target.reply(FIRST.getBytes(UTF_8)));
+        }
+        var repeat=second();send(repeat,request(true),RECEIPT);
+        reject(()->repeat.reply(FIRST.replace("msg1","msg2").getBytes(UTF_8)));
+        var reusedMessage=second();send(reusedMessage,request(true),RECEIPT);
+        reject(()->reusedMessage.reply(LAST.replace("msg2","msg1").getBytes(UTF_8)));
+        for(String field:List.of("session_log","plugin_inventory","metadata"))
+            reject(()->send(new DshWire(MODEL,MENU),request(false).put(field,"private"),Map.of()));
+        for(String key:List.of("model","system","max_tokens","output_config","tools","stream"))
+            reject(()->send(new DshWire(MODEL,MENU),request(false).put(key,"wrong"),Map.of()));
+        for(String value:List.of("test","private","signed","checked","call1",TOOL,"Read.","value"))
+            reject(()->send(second(),new JSONObject(request(true).toString().replace(value,"changed")),RECEIPT));
+        reject(()->send(second(),request(true),Map.of()));
+        reject(()->send(second(),request(true),Map.of("call1",new AgentDriver.Result("checked",true))));
+        System.out.println("DSH wire PASS "+checks);
+    }
+}

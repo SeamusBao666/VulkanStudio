@@ -30,10 +30,11 @@ final class ApiCatalog {
     // Each protocol has its own capability claims. A provider may advertise one and
     // be silent on another. Keep even unusable rows so the UI can explain the reason.
     private record Protocols(boolean excluded,boolean noChat,boolean noChatTools,
-                             Boolean responses,boolean needsCodeMode,boolean noCodeMode){
+                             Boolean responses,boolean needsCodeMode,boolean noCodeMode,boolean noDsh){
         Protocols merge(Protocols other){
             return new Protocols(excluded||other.excluded,noChat||other.noChat,noChatTools||other.noChatTools,
-                combine(responses,other.responses),needsCodeMode||other.needsCodeMode,noCodeMode||other.noCodeMode);
+                combine(responses,other.responses),needsCodeMode||other.needsCodeMode,noCodeMode||other.noCodeMode,
+                noDsh||other.noDsh);
         }
     }
     private final Map<String,Protocols> protocols;
@@ -45,6 +46,11 @@ final class ApiCatalog {
         entries=Collections.unmodifiableMap(new LinkedHashMap<>(source));
     }
     boolean excludes(String id){var p=protocols.get(id);return p!=null&&p.excluded();}
+    // Only a listed DeepSeek ID can drive Messages. Chat and Responses claims are independent.
+    boolean allowsDsh(String id){
+        var p=id==null?null:protocols.get(id);
+        return p!=null&&!p.excluded()&&!p.noDsh();
+    }
     boolean rejectsResponses(String id){
         var p=protocols.get(id);
         return p!=null&&(p.excluded()||Boolean.FALSE.equals(p.responses()));
@@ -125,6 +131,13 @@ final class ApiCatalog {
     private static boolean noTools(JSONObject api){
         return Boolean.FALSE.equals(combine(supported(api,"tool_use",null),supported(api,"function_calling",null)));
     }
+    private static boolean deniesMessages(JSONObject source){
+        if(source==null||!source.has("anthropic_messages"))return false;
+        Object value=source.opt("anthropic_messages");
+        if(!(value instanceof JSONObject api))return !Boolean.TRUE.equals(value);
+        return noTools(api)||Boolean.FALSE.equals(combine(supported(api,"supported",null),
+            supported(api,"tools",null),supported(api,"streaming",null),supported(api,"supports_tools",null)));
+    }
     private static Protocols protocols(ApiVendor vendor,JSONObject row,Entry item){
         var inputs=row.optJSONArray("input_modalities");
         var outputs=row.optJSONArray("output_modalities");
@@ -150,8 +163,11 @@ final class ApiCatalog {
         boolean codeOnly="code_mode_only".equals(row.opt("tool_mode"))||
             responses!=null&&"code_mode_only".equals(responses.opt("tool_mode"));
         boolean codeDenied=Boolean.FALSE.equals(combine(supported(caps,"code_mode",null),supported(responses,"code_mode",null)));
+        boolean noDsh=vendor!=ApiVendor.DEEPSEEK||noTools||deniesMessages(apis)||deniesMessages(caps)||
+            row.has("api_capabilities")&&apis==null||Boolean.FALSE.equals(combine(
+                supported(caps,"tools",null),supported(row,"supports_anthropic_messages",null)));
         return new Protocols(excluded,Boolean.FALSE.equals(supported(apis,chatApi,null)),noTools||noTools(chat),
-            support,codeOnly,codeDenied);
+            support,codeOnly,codeDenied,noDsh);
     }
     private static boolean contains(JSONArray array,String value){
         if(array!=null)for(int i=0;i<array.length();i++)if(value.equalsIgnoreCase(array.optString(i)))return true;

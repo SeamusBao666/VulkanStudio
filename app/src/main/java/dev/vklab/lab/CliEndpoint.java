@@ -12,12 +12,18 @@ final class CliEndpoint implements AutoCloseable {
     private final ServerSocket socket;
     private final Set<Socket> active=ConcurrentHashMap.newKeySet();
     private final ThreadPoolExecutor io=new ThreadPoolExecutor(0,6,12,TimeUnit.SECONDS,new SynchronousQueue<>());
-    private final String path,type;
+    private final String path,type,session;
     private final Handler handler;
     final String token=UUID.randomUUID().toString()+UUID.randomUUID();
     int port(){return socket.getLocalPort();}
     CliEndpoint(String path,String type,Handler handler)throws IOException{
-        this.path=path;this.type=type;this.handler=handler;
+        this(path,type,null,handler);
+    }
+    static CliEndpoint messages(String session,Handler handler)throws IOException{
+        return new CliEndpoint("/v1/messages","text/event-stream",Objects.requireNonNull(session),handler);
+    }
+    private CliEndpoint(String path,String type,String session,Handler handler)throws IOException{
+        this.path=path;this.type=type;this.session=session;this.handler=handler;
         socket=new ServerSocket(0,6,InetAddress.getByName("127.0.0.1"));
         new Thread(this::accept,"Runtime-"+port()).start();
     }
@@ -53,7 +59,10 @@ final class CliEndpoint implements AutoCloseable {
                 if(k<=0||headers.put(h.substring(0,k).toLowerCase(Locale.ROOT),h.substring(k+1).strip())!=null)return;
             }
             var out=c.getOutputStream();
-            if(!("Bearer "+token).equals(headers.get("authorization"))||headers.containsKey("origin")||
+            boolean authorized=session==null?("Bearer "+token).equals(headers.get("authorization")):
+                token.equals(headers.get("x-api-key"))&&!headers.containsKey("authorization")&&
+                session.equals(headers.get("x-deepseek-harness-session-id"));
+            if(!authorized||headers.containsKey("origin")||
                !("127.0.0.1:"+port()).equals(headers.get("host"))){
                 reply(out,"401 Unauthorized","");return;
             }

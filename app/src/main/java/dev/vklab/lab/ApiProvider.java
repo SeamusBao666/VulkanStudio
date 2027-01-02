@@ -210,6 +210,48 @@ final class ApiProvider implements AgentProvider {
             return null;
         });
     }
+    private static final String DSH_URL="https://api.deepseek.com/anthropic/v1/messages";
+    // The caller validates the exact SDK prompt, tools, history and complete raw reply.
+    // This account boundary pins the directory entry, reasoning choice and destination.
+    void streamDsh(Selection choice,String body,java.util.function.Consumer<String> sink,
+                   Admission admission)throws Exception{
+        var directory=vendor.directorySnapshot();
+        String id=choice.slug();
+        if(vendor!=ApiVendor.DEEPSEEK||directory==null||!directory.allowsDsh(id)||!vendor.listed(id))
+            throw new Failure("DSH 需要从当前 DeepSeek 目录选择支持 Messages 和工具的模型",Reason.OTHER);
+        String level=switch(choice.effort()){case "off"->"none";case ""->"high";default->choice.effort();};
+        boolean off=level.equals("none");
+        var efforts=directory.advertised(id).model().efforts();
+        if(!Set.of("none","low","high","max").contains(level)||!efforts.isEmpty()&&!efforts.contains(level)||
+                !id.equals(resolve(new Selection(id,choice.effort().isEmpty()?"":level),false,true)))
+            throw new Failure("DSH 不支持当前思考强度",Reason.OTHER);
+        byte[] payload=ModelProvider.utf8(body,vendor.bodyLimit());
+        try{
+            var request=ApiReply.strict(body);
+            if(!id.equals(request.opt("model"))||!Boolean.TRUE.equals(request.opt("stream"))||
+                    !Protocol.same(Protocol.obj("type",off?"disabled":"enabled"),request.opt("thinking"))||
+                    (off?request.has("output_config"):!Protocol.same(Protocol.obj("effort",level),request.opt("output_config"))))
+                throw new IOException();
+        }catch(Exception bad){throw new Failure("DSH 请求与所选模型或思考强度不匹配",Reason.OTHER);}
+        checkDirectory(directory);
+        admission.before(body.length(),false);
+        String reply=post(DSH_URL,payload,directory,(input,type)->{
+            if(type==null||!"text/event-stream".equalsIgnoreCase(type.split(";",2)[0].trim()))throw new IOException();
+            var out=new ByteArrayOutputStream();
+            byte[] buffer=new byte[8192];
+            for(int n;(n=input.read(buffer))!=-1;){
+                checkDirectory(directory);
+                if(out.size()+n>Math.min(8*1024*1024,ModelProvider.requestBudget()))throw new IOException();
+                out.write(buffer,0,n);
+                events.received(n);
+            }
+            String text=UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(out.toByteArray())).toString();
+            if(!(text.endsWith("\n\n")||text.endsWith("\r\n\r\n")))throw new IOException();
+            return text;
+        });
+        checkDirectory(directory);
+        sink.accept(reply);
+    }
     // The provider codec serializes messages. Only the selected app account decides the model,
     // destination and credentials. Never follow a remote attachment or redirect.
     private void send(Selection choice,String body,java.util.function.Consumer<String> sink,
@@ -294,9 +336,15 @@ final class ApiProvider implements AgentProvider {
             connection.setFixedLengthStreamingMode(payload.length);
             connection.setRequestProperty("Content-Type","application/json");
             connection.setRequestProperty("Cache-Control","no-store");
-            connection.setRequestProperty("Accept","text/event-stream, application/json");
-            authenticate(connection,key);
-            events.stage(Stage.UPLOAD);check();
+            if(vendor==ApiVendor.DEEPSEEK&&DSH_URL.equals(endpoint)){
+                connection.setRequestProperty("Accept","text/event-stream");
+                connection.setRequestProperty("x-api-key",key);
+                connection.setRequestProperty("anthropic-version","2023-06-01");
+            }else{
+                connection.setRequestProperty("Accept","text/event-stream, application/json");
+                authenticate(connection,key);
+            }
+            events.stage(Stage.UPLOAD);checkDirectory(directory);
             try(OutputStream out=connection.getOutputStream()){
                 for(int at=0;at<payload.length;){
                     check();int length=Math.min(16384,payload.length-at);
