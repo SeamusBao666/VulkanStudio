@@ -27,12 +27,14 @@ final class AcpClient implements AutoCloseable {
         RpcError(int code,boolean auth){super("ACP_RPC_"+code);this.code=code;this.auth=auth;}
     }
     static final class ModelChanged extends IOException {
-        enum Field { CURRENT, ACK, BOTH }
+        enum Field { CURRENT, ACK, REMOVED }
         final Field field;
         ModelChanged(){this(Field.CURRENT);}
         ModelChanged(Field field){super("ACP_MODEL_CHANGED");this.field=field;}
     }
-    private record Models(String key,String current,List<String> values,String effort){}
+    private record Models(String key,String current,List<String> values,boolean listed){
+        boolean excludes(String id){return listed&&!values.contains(id);}
+    }
     private record Turn(Consumer<String> chunks,StringBuilder text){}
     private interface Accept {void result(JSONObject data)throws IOException;}
     private record Request(int id,String method,Accept accept,Turn turn,String selecting,CompletableFuture<JSONObject> reply){}
@@ -49,17 +51,21 @@ final class AcpClient implements AutoCloseable {
     // Read only by the frame reader, discarded before the next session.
     private String announced;
     private Models announcedModels,selectionUpdate;
-    // Only discovery (one session/new with no MCP, no prompt) may accept a late
-    // first declaration. Never take the request monitor on the reader thread.
+    // Before an implicit-default turn the CLI may still be resolving its account catalog.
+    // Never take the request monitor on the reader thread.
     private final Object catalogLock=new Object();
-    private boolean discovering;
+    private volatile boolean discovering;
+    private String selected; // under catalogLock except while handling the selection reply
     volatile Runnable catalogChanged=()->{};
     Session snapshot(){return session;}
     void sealDiscovery(){synchronized(catalogLock){discovering=false;}}
+    // Only after the driver has recorded the completed turn's own model.
+    void followDefault(){
+        synchronized(catalogLock){if(selected==null&&pending.get()==null)discovering=true;}
+    }
     synchronized Session discover(String cwd)throws IOException{
         require(session==null&&initialized,"STATE");
-        synchronized(catalogLock){discovering=true;}
-        return open(cwd,List.of(),new JSONArray(),null);
+        return open(cwd,List.of(),new JSONArray(),null,true);
     }
     private int serial;
     private boolean initialized,roots,load,resume,http,options,images,canClose;
@@ -148,7 +154,10 @@ final class AcpClient implements AutoCloseable {
         return servers;
     }
     synchronized Session open(String cwd,List<String> extra,JSONArray trusted,Session previous)throws IOException{
-        if(session!=null)sealDiscovery();
+        return open(cwd,extra,trusted,previous,previous==null);
+    }
+    synchronized Session open(String cwd,List<String> extra,JSONArray trusted,Session previous,boolean followDefault)throws IOException{
+        if(session!=null&&!followDefault)sealDiscovery();
         var params=scope(cwd,extra,previous);
         try{params.put("mcpServers",servers(trusted));}catch(JSONException e){throw new IOException("ACP_MCP");}
         require(previous==null||resume||load,"RESTORE_UNSUPPORTED");
@@ -157,7 +166,7 @@ final class AcpClient implements AutoCloseable {
         // A resumed session may report no config at all. Preserve only its own
         // previously bound declarations, never a default from another session.
         Models prior=previous==null?null:previous.equals(session)?models:
-            new Models(null,previous.model(),previous.models(),"");
+            new Models(null,previous.model(),previous.models(),!previous.models().isEmpty());
         if(session!=null&&canClose){
             closing=true;
             try{request("session/close",obj("sessionId",session.sessionId()),data->{},null,null);}
@@ -168,12 +177,13 @@ final class AcpClient implements AutoCloseable {
         String method=previous==null?"session/new":resume?"session/resume":"session/load";
         loading=previous;
         announcedModels=prior;
+        synchronized(catalogLock){discovering=followDefault;selected=null;}
         request(method,params,result->{
             String id=previous==null?string(result,"sessionId"):previous.sessionId();
             require(!result.has("sessionId")||id.equals(result.opt("sessionId")),"SESSION");
             var list=catalog(result);
             require(announced==null||announced.equals(id),"SESSION");
-            if(announcedModels!=null)list=metadata(announcedModels,list);
+            if(announcedModels!=null)list=metadata(announcedModels,list,followDefault);
             announced=null;
             announcedModels=null;
             install(id,cwd,list);
@@ -204,69 +214,86 @@ final class AcpClient implements AutoCloseable {
             }
         }
     }
-    // Notifications and the reply can each contain only a part of the opening
-    // catalog. Candidate order or availability is not an active model change.
-    // A positive contradiction must still close the connection immediately.
-    private static Models metadata(Models before,Models after)throws ModelChanged{
+    // Never combine two selectors' ID spaces. A modern selector supersedes a
+    // legacy snapshot, including a legacy reply following an early modern update.
+    private static Models metadata(Models before,Models after,boolean follow)throws ModelChanged{
         if(before==null)return after;
-        if(!before.current().isEmpty()&&!after.current().isEmpty()&&!before.current().equals(after.current()))
+        if(!follow&&!before.current().isEmpty()&&!after.current().isEmpty()&&!before.current().equals(after.current()))
             throw new ModelChanged();
-        // VicoFun does not set thought_level. Changing the offered effort or the
-        // selector key is not evidence of a model switch.
-        return new Models(after.key()==null?before.key():after.key(),
-            after.current().isEmpty()?before.current():after.current(),
-            after.values().isEmpty()?before.values():after.values(),
-            after.effort().isEmpty()?before.effort():after.effort());
+        if(before.key()!=null&&after.key()==null)return before;
+        if(before.key()==null&&after.key()!=null)return after;
+        return new Models(after.key(),after.current().isEmpty()?before.current():after.current(),
+            after.listed()?after.values():before.values(),after.listed()||before.listed());
     }
     private static String optional(JSONObject obj,String field)throws IOException{
         return obj.isNull(field)||"".equals(obj.opt(field))?"":string(obj,field);
     }
     private static Models catalog(JSONObject data)throws IOException{
-        String key=null,current="",effort="";
+        String key=null,current="";
+        boolean listed=false;
         var ids=new LinkedHashSet<String>();
         var config=data.optJSONArray("configOptions");
         for(int i=0;config!=null&&i<config.length();i++){
             var option=config.optJSONObject(i);
             if(option==null)continue;
-            if("thought_level".equals(option.opt("id"))){
-                if(option.opt("currentValue") instanceof String s)effort=s;
-                continue;
-            }
+            if("thought_level".equals(option.opt("id")))continue;
             if(!option.isNull("type")&&!"select".equals(option.opt("type")))continue;
             if(!"model".equals(option.opt("category"))&&!"model".equals(option.opt("id")))continue;
             require(key==null,"MODEL_DUPLICATE");
             key=string(option,"id");
             current=optional(option,"currentValue");
+            listed=option.optJSONArray("options")!=null;
             values(option.optJSONArray("options"),ids,false,true);
         }
+        // Google advertises "model" via session config options. Only older
+        // servers without a model selector use the legacy models extension.
         var old=data.optJSONObject("models");
-        if(old!=null){
-            String effective=optional(old,"currentModelId");
-            if(!effective.isEmpty()){
-                if(!current.isEmpty()&&!effective.equals(current))throw new ModelChanged(ModelChanged.Field.BOTH);
-                current=effective;
-            }
-            if(ids.isEmpty())values(old.optJSONArray("availableModels"),ids,true,false);
+        if(key==null&&old!=null){
+            current=optional(old,"currentModelId");
+            listed=old.optJSONArray("availableModels")!=null;
+            values(old.optJSONArray("availableModels"),ids,true,false);
         }
-        return new Models(key,current,List.copyOf(ids),effort);
+        return new Models(key,current,List.copyOf(ids),listed);
+    }
+    boolean removed(String id){
+        var current=models;
+        return current!=null&&current.excludes(id);
     }
 
-    synchronized Session select(String id)throws IOException{
+    String selector(){return models==null?null:models.key();}
+    Session select(String id)throws IOException{return select(id,null);}
+    synchronized Session select(String id,String priorSelector)throws IOException{
         check();
         require(session!=null&&id!=null&&!id.isBlank(),"STATE");
         sealDiscovery();
-        if(id.equals(model()))return session;
+        synchronized(catalogLock){
+            if(id.equals(model())){
+                if(removed(id))throw new ModelChanged(ModelChanged.Field.REMOVED);
+                selected=id;
+                return session;
+            }
+        }
         selectionUpdate=null;
-        require(models.values().contains(id),"MODEL_UNAVAILABLE");
-        boolean legacy=models.key()==null;
+        // A session may omit the menu discovered earlier. Re-request the explicit
+        // ID via the same selector, without inheriting a previous session's value.
+        // Only a positive acknowledgement from this session admits the prompt.
+        var available=models;
+        require(!available.listed()||available.values().contains(id),"MODEL_UNAVAILABLE");
+        String key=available.key()==null&&!available.listed()&&available.current().isEmpty()
+            ?priorSelector:available.key();
+        boolean legacy=key==null;
         var params=legacy?obj("sessionId",session.sessionId(),"modelId",id):
-            obj("sessionId",session.sessionId(),"configId",models.key(),"value",id);
+            obj("sessionId",session.sessionId(),"configId",key,"value",id);
         request(legacy?"session/set_model":"session/set_config_option",params,result->{
             // An empty acknowledgement alone proves nothing. A matching declaration
             // from this session during this request + a successful reply does.
-            var next=metadata(selectionUpdate,catalog(result));
+            require(!result.has("sessionId")||session.sessionId().equals(result.opt("sessionId")),"SESSION");
+            var next=metadata(selectionUpdate,catalog(result),false);
             selectionUpdate=null;
-            if(!id.equals(next.current()))throw new ModelChanged(ModelChanged.Field.ACK);
+            if(!id.equals(next.current())||!legacy&&!key.equals(next.key()))
+                throw new ModelChanged(ModelChanged.Field.ACK);
+            if(next.excludes(id))throw new ModelChanged(ModelChanged.Field.REMOVED);
+            selected=id;
             install(session.sessionId(),session.cwd(),next);
         },null,id);
         return session;
@@ -287,9 +314,13 @@ final class AcpClient implements AutoCloseable {
         var turn=new Turn(Objects.requireNonNull(chunks),new StringBuilder());
         request("session/prompt",obj("sessionId",session.sessionId(),"prompt",blocks),result->{
             if(result.has("modelId")||result.has("models")||result.has("configOptions")){
-                var next=metadata(models,catalog(result));
+                var next=metadata(models,catalog(result),false);
                 String declared=optional(result,"modelId");
-                if(!declared.isEmpty())next=metadata(next,new Models(null,declared,List.of(),""));
+                if(!declared.isEmpty()){
+                    if(!next.current().isEmpty()&&!next.current().equals(declared))throw new ModelChanged();
+                    next=new Models(next.key(),declared,next.values(),next.listed());
+                }
+                if(selected!=null&&next.excludes(selected))throw new ModelChanged(ModelChanged.Field.REMOVED);
                 install(session.sessionId(),session.cwd(),next);
             }
             require("end_turn".equals(result.opt("stopReason")),"INCOMPLETE");
@@ -425,7 +456,7 @@ final class AcpClient implements AutoCloseable {
             announced=id;
             if("config_option_update".equals(type)){
                 var next=catalog(update);
-                announcedModels=metadata(announcedModels,next);
+                announcedModels=metadata(announcedModels,next,discovering);
             }else require(Set.of("available_commands_update","session_info_update","current_mode_update",
                 "usage_update").contains(type),"SESSION");
             return;
@@ -433,7 +464,7 @@ final class AcpClient implements AutoCloseable {
         var previous=loading;
         if(session==null&&previous!=null&&id.equals(previous.sessionId())){
             if("config_option_update".equals(type)){
-                announcedModels=metadata(announcedModels,catalog(update));
+                announcedModels=metadata(announcedModels,catalog(update),discovering);
             }
             return;
         }
@@ -443,14 +474,17 @@ final class AcpClient implements AutoCloseable {
             boolean notify=false;
             synchronized(catalogLock){
                 if(discovering){
-                    var combined=metadata(models,next);
+                    var combined=metadata(models,next,true);
                     notify=!combined.equals(models);
                     if(notify)install(id,session.cwd(),combined);
                 }else if(call!=null&&call.selecting()!=null){
                     if(!next.current().isEmpty()&&!call.selecting().equals(next.current()))throw new ModelChanged();
-                    selectionUpdate=metadata(selectionUpdate,next);
+                    if(next.excludes(call.selecting()))throw new ModelChanged(ModelChanged.Field.REMOVED);
+                    selectionUpdate=metadata(selectionUpdate,next,false);
                 }else{
-                    install(id,session.cwd(),metadata(models,next));
+                    var combined=metadata(models,next,false);
+                    if(selected!=null&&combined.excludes(selected))throw new ModelChanged(ModelChanged.Field.REMOVED);
+                    install(id,session.cwd(),combined);
                 }
             }
             if(notify)catalogChanged.run();

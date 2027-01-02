@@ -45,7 +45,8 @@ final class AcpDeviceChecks {
     }
     private JSONObject config(String model){
         var choices=new JSONArray().put(obj("value","default-qa")).put(obj("value","selected-qa"));
-        return obj("sessionId","session-qa","configOptions",new JSONArray()
+        return obj("sessionId","session-qa","models",obj("currentModelId","legacy-qa",
+            "availableModels",new JSONArray().put(obj("modelId","legacy-qa"))),"configOptions",new JSONArray()
             .put(obj("id","model","category","model","type","select","currentValue",model,"options",choices)));
     }
     private JSONObject mcp(String method,JSONObject args)throws Exception{
@@ -95,7 +96,9 @@ final class AcpDeviceChecks {
         bind(params);
         // Same-session resume can omit the config, while the first session must
         // still receive explicit confirmation for a user-chosen model.
-        answer(open,again?obj():config("default-qa"));
+        var opened=again?obj():config("default-qa");
+        if(!again)opened.getJSONArray("configOptions").getJSONObject(0).remove("options");
+        answer(open,opened);
         if(!again){
             var select=request("session/set_config_option");
             check("selected-qa".equals(select.getJSONObject("params").getString("value")),"effective selection");
@@ -271,8 +274,11 @@ final class AcpDeviceChecks {
             answer(discovery,obj("sessionId","discovery-qa","configOptions",new JSONArray()));
             test.awaitUi(()->link.ready()&&link.chosen.isEmpty(),"undeclared default");
             out.println(obj("jsonrpc","2.0","method","session/update","params",obj("sessionId","discovery-qa",
-                "update",obj("sessionUpdate","config_option_update","configOptions",
-                    config("default-qa").getJSONArray("configOptions")))));
+                "update",config("selected-qa").put("sessionUpdate","config_option_update"))));
+            test.awaitUi(()->"selected-qa".equals(link.chosen),"modern selector wins over legacy");
+            out.println(obj("jsonrpc","2.0","method","session/update","params",obj("sessionId","discovery-qa",
+                "update",config("default-qa").put("sessionUpdate","config_option_update"))));
+            report.putBoolean("modernCatalog",true);
             report.putBoolean("delayedCatalog",true);
             var acp=(AcpPanel)field(panel,"acp");
             test.awaitUi(()->acp.ready()&&"default-qa".equals(acp.label())&&a.hasWindowFocus(),"wizard to model");

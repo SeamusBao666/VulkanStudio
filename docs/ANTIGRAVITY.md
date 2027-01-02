@@ -37,7 +37,7 @@
 | `[PROOF/WAIT]`、`[START/WAIT]` 或连接中断 | 保持终端会话开启，重新选择「连接」。输入新配对码后立即切回 VicoFun。 |
 | 配对码错误、超时、取消、重启或终端退出 | 回向导重新连接，使用新命令和新配对码。核对工程进度，旧任务不会自动重发。 |
 | `[DISCOVERY/AUTH]`，终端 `[ACP/AUTH] exit=0` | 本机配对和原厂初始化已通过，原厂在创建会话时要求认证。宿主关闭后正常退出 0 不代表已登录。 |
-| `[DISCOVERY/MODEL]` | 本地握手和版本核对通过，但当前型号有明确冲突。宿主关闭流后 CLI 也可能正常退出 0。请看向导中标注的具体冲突，无需重复安装。 |
+| `[DISCOVERY/MODEL]` | 已通过握手和版本核对。QA88 会因同一答复中的新旧型号字段不同而停止，后续版本优先使用原厂会话配置。无需重装或重复登录。若仍出现提示，请记录向导显示的阶段与原因，不要发送配对码或登录信息。 |
 | `EOF` | 数据流已结束，没有完整回复。单看退出码无法判断是未登录还是连接中断。 |
 | `CLI`、`TIMEOUT`、`RPC`、`PROTOCOL`、`LOST` | 分别表示先观察到进程退出、超时、原厂请求错误、协议错误、未收到结束回执。记录阶段及退出码即可，请勿发送终端全文、配对码或登录链接。时区初始化日志单独出现不代表连接异常。 |
 | 要求认证 | 选择「打开 Termux 登录 Google」，完成后返回连接。在普通 Termux 主目录登录的账号可能不适用于这个独立环境。 |
@@ -76,7 +76,9 @@
 [官方 ACP 文档](https://antigravity.google/docs/ide/extensions/acp/)描述当前服务器能力。固定版以握手和会话答复为准。
 
 - **真实原厂，无登录。** 在 PICO ARM64 的独立空白环境中，生产 `AcpClient` 使用上述连接参数成功初始化，服务器报告 `Antigravity ACP Server` 1.6.7、协议 1。空客户端能力下返回 `oauth-personal`、`gemini-api-key`、`agent-platform` 三种认证方式。向导仅引导本人使用原厂个人登录。声明了 HTTP MCP、图片、音频、嵌入上下文以及会话加载、恢复、列举、派生、关闭和附加目录。当前客户端发送文字和受支持的 PNG。空目录的 `session/new` 携带空的 `additionalDirectories` 和 `mcpServers`，返回 `-32000 Authentication required`。未触发登录或推理。
-- **会话与型号。** 固定版没有声明 `session/options`。每次配对仅用一次无编辑器工具授权的 `session/new` 发现目录，不发送提示词。首次任务新建带 `vf` 的会话，后续按声明用 `session/resume` 或 `session/load`，保持工作目录不变。仅在 `sessionCapabilities.additionalDirectories` 为对象时发送全部授权附加根，目前为空。工程数据通过编辑器工具读取。只显示服务器报告的型号，缺失时标明“CLI 默认（未声明型号）”。手选须由服务器回执确认。同一会话首次目录可早于或晚于开场回复。选项重排、未声明的配置、原厂的思考档位变化和同会话恢复缺字段不会中断任务。手选型号须获同一请求的明确确认。若原厂报告的当前型号确实不一致，宿主停止，且不会自动重发。无法识别上游未披露的内部路由。顶层 CLI 的 `--model`、`--effort`、`--mode`、`--settings` 未出现在本版 `acp --help`，`models --help` 也未声明 JSON 输出。
+- **会话与型号。** 固定版没有声明 `session/options`。配对时仅发一次不附 MCP 或提示词的 `session/new`，首次任务另开带 `vf` 的会话。后续按声明使用 `session/resume` 或 `session/load`，不更换工作目录。仅在 `sessionCapabilities.additionalDirectories` 为对象时发送授权附加根，目前为空。
+- **目录优先级。** [Google 官方说明](https://antigravity.google/docs/ide/extensions/acp/)将 `model` 列为型号选项。[ACP v1 会话配置](https://agentclientprotocol.com/protocol/v1/session-config-options)以 `currentValue` 表示当前值，使用 `session/set_config_option` 变更。VicoFun 优先读取 `configOptions` 中的型号选择器，按原厂 ID 和原值操作。仅当没有新选择器时才兼容旧 `models` 和 `session/set_model`。两套目录的 ID 不混用，不从 `_meta`、显示名或思考档位猜测型号。
+- **确认与停止。** 未手选时跟随原厂当前值，允许目录先于或晚于开场答复、重排、更新默认项或在恢复时省略。缺失时显示“CLI 默认（未声明型号）”。手选只在目标会话中生效，若需要变更，必须获得成功回执和匹配的型号声明。型号被移除、请求被拒、确认缺失或正在执行的回合报告不同型号时停止，未自动重发。原厂未披露的内部路由无法核实。
 - **QA88。** Android 16 单窗口模拟器实测 Termux 0.118.3 与合成 ACP 文本会话，明确认证拒绝、型号冲突和正常完成都可得到退出 0。另以实际编辑器和合成对端验证延迟目录、手选、编译运行、授权、撤销和跨工程目标。未在模拟器翻译层运行真实已登录 Google 推理。
 - **QA87。** 原生 ARM64 PICO 上实际编辑器和 F-Droid Termux 0.118.3 验证了未授权时不发命令、手动下载安装、跳过登录、错误配对被拒、新配对启动初始化、未登录拒绝后宿主关闭和退出 0。另用 API 36 普通 x86_64 模拟器和真实 Termux 在配对回车后立即切回独立测试宿主，合成 ACP 认证、其他同号错误、流式任务和提前退出归因正确。真实 ARM64 原厂文件在该模拟器系统自带翻译层崩溃，识别为 CLI/139。未在用户手机验证故障原因。未更改外部调用开关、代授系统权限或登录账号。已获授权的官方 Intent、浏览器跳转、真实模型与推理仍待本人验证。
 - **QA86 真机。** PICO B3110（Android 16、ARM64）的空白环境安装 [F-Droid Termux 0.118.3（1002）](https://verification.f-droid.org/com.termux_1002.apk.json)，APK SHA-256 为 `e6265a57eb5ca363808488e3b01955958bed93bc0c8a0d281849b363b11027ec`。实际编辑器向导、系统剪贴板、Google 下载、终端安装、摘要与版本校验通过。输入 y 后让编辑器留在后台 53 秒，跳过登录。错误配对码被拒，换用新命令后原厂 ACP 初始化成功，发现会话返回未登录的 -32000。未代办 Google 登录或认证后推理。

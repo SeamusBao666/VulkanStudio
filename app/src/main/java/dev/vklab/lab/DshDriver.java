@@ -250,9 +250,14 @@ final class DshDriver implements AgentDriver,DshClient.Events {
             throw failure;
         }
     }
-    private synchronized String dispatch(byte[] request)throws Exception{
-        try{active();return mcp.dispatch(request,menu,this::invoke);}
-        catch(Exception bad){problem.compareAndSet(null,"DSH 工具身份或授权已失效。");close();throw bad;}
+    // A tool can wait for the main thread and SDK events. Never hold the
+    // progress monitor across that wait. Keep MCP requests serialized.
+    private final Object dispatchLock=new Object();
+    private String dispatch(byte[] request)throws Exception{
+        synchronized(dispatchLock){
+            try{active();return mcp.dispatch(request,menu,this::invoke);}
+            catch(Exception bad){problem.compareAndSet(null,"DSH 工具身份或授权已失效。");close();throw bad;}
+        }
     }
     private String invoke(Object seq,JSONObject params)throws Exception{
         active();

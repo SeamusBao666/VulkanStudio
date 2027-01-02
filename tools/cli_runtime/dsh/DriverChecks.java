@@ -39,12 +39,15 @@ public final class DriverChecks implements Host,Workspace,Actions {
     private final DshDriver driver;
     private final MultiChecks multi;
     private final BrowserChecks browser;
+    private final android.os.Handler editor;
+    private volatile int responsiveTools;
     DriverChecks(String mode,Path project,DshDriver.Link link,ApiVendor vendor){
         this.vendor=vendor;pi=vendor!=ApiVendor.DEEPSEEK;transport=new ProviderChecks.Fixture(vendor);
         this.mode=mode;this.project=project;driver=new DshDriver(link);
         choice=Set.of("none","low","max").contains(mode);
         multi=MultiChecks.MODES.contains(mode)?new MultiChecks(mode,driver):null;
         browser=mode.equals("browser")?new BrowserChecks(vendor):null;
+        editor=browser==null?null:new android.os.Handler();
         selected=switch(vendor){
             case CLAUDE->"claude-sonnet-4-6";
             case GEMINI->"gemini-3.1-flash-lite";
@@ -69,10 +72,38 @@ public final class DriverChecks implements Host,Workspace,Actions {
     public Draft commit(Draft base,Map<String,String> files,String receipt){throw new AssertionError();}
     public boolean confirmPatch(String summary,Set<String> paths){throw new AssertionError();}
     public boolean confirm(String summary){require(!automatic());return !mode.equals("deny");}
+    // As in StudioOperator.onEditor, dispatch cannot return until the UI has answered.
+    // Queue the progress/lifecycle work before that answer. The SDK must also keep
+    // reporting activity during dispatch. No sleeps or timing-based pass criteria.
+    private Prepared prepareOnEditor(Draft target,String name,String args)throws IOException{
+        var ui=CompletableFuture.supplyAsync(()->{
+            require(!driver.waitingLocally());
+            driver.foreground(false);
+            driver.foreground(true);
+            driver.delayReceipt();
+            return browser.prepare(target,name,args);
+        },editor::post);
+        var sdk=CompletableFuture.runAsync(driver::activity,job->{
+            var thread=new Thread(job,"fake-sdk-events");
+            thread.setDaemon(true);
+            thread.start();
+        });
+        try{
+            CompletableFuture.allOf(ui,sdk).get(5,TimeUnit.SECONDS); // Deadlock watchdog only.
+            responsiveTools++;
+            return ui.join();
+        }catch(InterruptedException stopped){
+            Thread.currentThread().interrupt();
+            throw new IOException(stopped);
+        }catch(ExecutionException|TimeoutException blocked){
+            System.err.println("DSH pending tool: editorDone="+ui.isDone()+" sdkActivityDone="+sdk.isDone());
+            throw new IOException(blocked);
+        }
+    }
     public Prepared prepare(Draft target,String name,String args)throws IOException{
         if(browser!=null){
             require(target.equals(snapshot()));
-            return browser.prepare(target,name,args);
+            return prepareOnEditor(target,name,args);
         }
         if(multi!=null){
             require(target.equals(snapshot()));
@@ -242,6 +273,7 @@ public final class DriverChecks implements Host,Workspace,Actions {
                     require(requests==3&&answer.equals("done")&&answer.equals(output)&&!driver.revoked());
                     require(Files.readString(project).equals(BEFORE));
                     browser.check();
+                    require(responsiveTools>0);
                 }
                 return;
             }
@@ -302,7 +334,7 @@ public final class DriverChecks implements Host,Workspace,Actions {
                     if(host.browser!=null)host.browser.checkFile(data);
                 }
             }
-            String stats=host.browser!=null?host.browser.stats():host.multi!=null?host.multi.stats(start):"read="+host.reads+" edit="+host.writes+" denied="+host.denials;
+            String stats=host.browser!=null?host.browser.stats()+" responsiveTools="+host.responsiveTools:host.multi!=null?host.multi.stats(start):"read="+host.reads+" edit="+host.writes+" denied="+host.denials;
             System.out.println("PASS driver "+host.vendor+" "+mode+" requests="+host.requests+" "+stats+" firstRequestMs="+
                 (host.firstRequest-start)/1_000_000+" elapsedMs="+(System.nanoTime()-start)/1_000_000);
         }catch(Throwable bad){

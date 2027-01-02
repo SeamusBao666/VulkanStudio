@@ -502,7 +502,7 @@ final class AcpPanel implements AutoCloseable {
         String field=error instanceof AcpClient.ModelChanged changed?switch(changed.field){
             case CURRENT -> "当前型号前后不一致";
             case ACK -> "所选型号未获原厂确认";
-            case BOTH -> "新旧目录声明的当前型号不一致";
+            case REMOVED -> "目录已不含所选型号";
         }:"型号或配置不一致";
         return "原厂会话的"+field+"。VicoFun 已主动断开，未换型或重发。请核对 CLI 的型号设置，无需重装。";
     }

@@ -10,6 +10,8 @@ import static dev.vklab.lab.Protocol.obj;
 final class AcpDriver implements AgentDriver,AgentProvider {
     private final AcpLink link;
     private final String chosen;
+    private final boolean explicit;
+    private volatile String effective;
     private final CliMcp rpc=new CliMcp();
     private final Set<String> ids=new HashSet<>();
     private final java.util.concurrent.atomic.AtomicBoolean dispatching=new java.util.concurrent.atomic.AtomicBoolean();
@@ -21,15 +23,15 @@ final class AcpDriver implements AgentDriver,AgentProvider {
     private volatile boolean closed,finished;
     private volatile CliEndpoint endpoint;
 
-    AcpDriver(AcpLink link){this.link=link;chosen=link.chosen;}
+    AcpDriver(AcpLink link){
+        this.link=link;chosen=effective=link.chosen;explicit=link.explicitChoice();
+    }
     ModelProvider observe(Observer value){observer=value;return this;}
     public Engine engine(){return Engine.ANTIGRAVITY;}
-    // An empty choice explicitly means the CLI's default. A newly disclosed
-    // default is not a user-requested switch. The reader pins its first value.
-    private boolean matches(String actual){
-        return chosen.isEmpty()||chosen.equals(actual)||actual.isEmpty()&&!link.explicitChoice();
-    }
-    public String modelName(){return chosen.isEmpty()?"CLI 默认（未声明型号）":chosen;}
+    // A displayed default is not a user selection. The client pins the actual
+    // model while a prompt is running, including every tool call.
+    private boolean matches(String actual){return !explicit||chosen.equals(actual);}
+    public String modelName(){return effective.isEmpty()?"CLI 默认（未声明型号）":effective;}
     String interruption(){
         return link.client!=null&&link.client.failure() instanceof AcpClient.ModelChanged?"Antigravity 的实际模型或配置发生变化，任务已停止。请重新连接核对。":
             "Antigravity 连接已中断。请在官方 CLI 检查授权后重新连接，未自动重发。";
@@ -59,19 +61,18 @@ final class AcpDriver implements AgentDriver,AgentProvider {
             // Cross the demo boundary in a fresh session in either direction. Never
             // use an old session ID as an isolated one, even if the peer echoes it.
             var previous=!workspace.browserOnly()&&link.resumeProject?link.session:null;
-            var session=agent.open(AcpLink.CWD,List.of(),new JSONArray().put(config),previous);
+            String priorSelector=agent.selector();
+            // Resolve the new session's own default before reapplying a user choice.
+            var session=agent.open(AcpLink.CWD,List.of(),new JSONArray().put(config),previous,true);
             if(previous==null&&session.sessionId().equals(link.session.sessionId()))
                 throw new Failure("Antigravity 未建立独立会话，未发送任务。请重新连接。",Reason.INTERRUPTED);
-            if(!matches(session.model())){
-                // A new session can start on the original default. Reapply only an
-                // explicit choice and require its acknowledgement before prompting.
-                // A missing default does not compel a model switch. A positive
-                // mismatch with an implicit default must never be silently reset.
-                if(!link.explicitChoice()||!session.models().contains(chosen))
-                    throw new AcpClient.ModelChanged();
-                session=agent.select(chosen);
+            if(explicit){
+                if(agent.removed(chosen))
+                    throw new AcpClient.ModelChanged(AcpClient.ModelChanged.Field.REMOVED);
+                session=agent.select(chosen,priorSelector);
             }
             if(!matches(session.model())||!sessionActive())throw new AcpClient.ModelChanged();
+            effective=session.model();
             link.session=session;
             String input="The local directory is empty staging. Use only the vf MCP tools for VicoFun. "+
                 (workspace.browserOnly()?"Browser exercise only. No project or file access. ":"Check state before changing targets. ")+
@@ -84,13 +85,18 @@ final class AcpDriver implements AgentDriver,AgentProvider {
             if(!sessionActive()||dispatching.get())throw new InterruptedIOException();
             if(!matches(agent.model()))throw new AcpClient.ModelChanged();
             link.session=agent.snapshot();
-            if(chosen.isEmpty()&&!link.session.model().isEmpty())
-                link.chosen=link.initialModel=link.session.model();
+            effective=link.session.model();
+            if(!explicit){
+                link.chosen=link.initialModel=effective;
+                agent.followDefault();
+            }
             link.resumeProject=!workspace.browserOnly();
             finished=true;
             return result;
         }catch(AcpClient.ModelChanged e){
-            throw new Failure("Antigravity 的实际模型或配置发生变化，任务已停止。请重新连接核对。",Reason.INTERRUPTED);
+            throw new Failure(e.field==AcpClient.ModelChanged.Field.REMOVED?
+                "原厂目录中已无所选型号。请重新连接并选择，未改用其他型号。":
+                "Antigravity 的实际模型或配置发生变化，任务已停止。请重新连接核对。",Reason.INTERRUPTED);
         }catch(AcpClient.RpcError e){
             String why=e.auth?"请在 Termux 完成本人 Google 登录":switch(e.code){
                 case -32601 -> "该 CLI 不支持本次会话操作";

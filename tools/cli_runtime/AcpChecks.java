@@ -240,7 +240,7 @@ public final class AcpChecks {
         try(var p=new Peer()){
             p.client.initialize();
             p.beforeReply=()->p.model("b");
-            fail(()->p.client.open(CWD,List.of(),NONE,null),"ACP_MODEL_CHANGED");
+            check("a".equals(p.client.open(CWD,List.of(),NONE,null).model()));
         }
         try(var p=new Peer()){
             p.start();
@@ -302,7 +302,7 @@ public final class AcpChecks {
             p.params(3,"session/cancel");
         }
         try(var p=new Peer()){
-            p.start();
+            p.start();p.client.select("a");
             p.model("b");
             p.stopped();
             check(p.client.failure() instanceof AcpClient.ModelChanged&&p.client.modelChanged());
@@ -457,8 +457,8 @@ public final class AcpChecks {
             p.event("one",update(choices("choice","a","low","c","a","d")));
             awaitSnapshot(p,"a","c","a","d");
             p.model("b");
-            p.stopped();
-            check(c.modelChanged()&&p.sent.size()==2);
+            awaitSnapshot(p,"b","a","b");
+            check(!c.modelChanged()&&p.sent.size()==2);
         }
         try(var p=new Peer()){
             var c=p.client;
@@ -470,7 +470,7 @@ public final class AcpChecks {
             // The result supplies effort, the preceding event did not.
             p.event("one",update(choices("choice","a","low","a","c","d")));
             awaitSnapshot(p,"a","a","c","d");
-            p.model("b");
+            c.select("a");p.model("b");
             p.stopped();
             check(c.modelChanged());
         }
@@ -478,14 +478,14 @@ public final class AcpChecks {
             p.client.initialize();
             p.initial=obj("sessionId","one","configOptions",choices("choice","a",null),"models",legacy("a"));
             p.client.discover(CWD);
-            awaitSnapshot(p,"a","a","b");
+            awaitSnapshot(p,"a"); // Never borrow legacy candidates for an empty selector.
         }
         try(var p=new Peer()){
             p.client.initialize();
-            p.initial=obj("sessionId","one","models",legacy(null));
-            p.beforeReply=()->p.event("one",update(choices("choice","a",null)));
+            p.initial=obj("sessionId","one","models",legacy("b"));
+            p.beforeReply=()->p.event("one",update(choices("choice","a",null,"a","c")));
             p.client.discover(CWD);
-            awaitSnapshot(p,"a","a","b");
+            awaitSnapshot(p,"a","a","c");
         }
         try(var p=new Peer()){
             p.client.initialize();
@@ -503,15 +503,13 @@ public final class AcpChecks {
                 p.client.initialize();
                 p.initial=obj("sessionId","one","configOptions",choices("choice","a","high","a","b"));
                 p.beforeReply=()->p.event("one",update(conflict));
-                if("b".equals(conflict.getJSONObject(0).optString("currentValue")))
-                    fail(()->p.client.discover(CWD),"ACP_MODEL_CHANGED");
-                else check("a".equals(p.client.discover(CWD).model()));
+                check("a".equals(p.client.discover(CWD).model()));
             }
         }
         try(var p=new Peer()){
             p.client.initialize();
             p.initial=obj("sessionId","one","configOptions",config("a"),"models",legacy("b"));
-            fail(()->p.client.discover(CWD),"ACP_MODEL_CHANGED");
+            check(p.client.discover(CWD).model().equals("a"));
         }
         try(var p=new Peer()){
             p.client.initialize();
@@ -527,7 +525,89 @@ public final class AcpChecks {
             check(p.client.failure() instanceof EOFException&&p.sent.size()==2);
         }
     }
+    private static void priority()throws Exception{
+        // Real failure shape: two independent model ID spaces, in the same frame.
+        try(var p=new Peer()){
+            p.client.initialize();
+            p.initial=obj("sessionId","one","models",legacy("b"),"configOptions",choices("model","x",null,"x","y"));
+            p.beforeReply=()->p.model("early-default");
+            p.client.discover(CWD);
+            awaitSnapshot(p,"x","x","y");
+            fail(()->p.client.select("b"),"ACP_MODEL_UNAVAILABLE");
+            p.beforeReply=null;
+            p.ack=obj("models",legacy("a"),"configOptions",choices("model","y",null,"x","y"));
+            check(p.client.select("y").model().equals("y"));
+            var sent=p.params(2,"session/set_config_option");
+            check(sent.getString("configId").equals("model")&&sent.getString("value").equals("y"));
+            p.finish=obj("stopReason","end_turn","models",legacy("a"),"configOptions",p.ack.get("configOptions"));
+            p.client.prompt("bound",s->{});
+            check(p.client.model().equals("y")&&p.sent.size()==4);
+        }
+        try(var p=new Peer()){
+            p.client.initialize();
+            p.initial=obj("sessionId","one","models",legacy("b"));
+            p.client.discover(CWD);
+            p.event("one",update(choices("model","x",null,"x","y")));
+            awaitSnapshot(p,"x","x","y");
+            var delta=obj("id","model","type","select","currentValue","y");
+            p.event("one",update(new JSONArray().put(delta)));
+            awaitSnapshot(p,"y","x","y");
+            p.initial=obj("configOptions",choices("model","x",null,"x","y"));
+            check(p.client.open(CWD,List.of(),NONE,p.client.snapshot(),true).model().equals("x"));
+            p.beforeReply=()->p.event("one",update(choices("model","y",null,"x","y")));
+            fail(()->p.client.prompt("pinned",s->{}),"ACP_MODEL_CHANGED");
+        }
+        try(var p=new Peer()){
+            p.initial=obj("sessionId","one","models",legacy("b"),"configOptions",choices("model",null,null,"x"));
+            check(p.start().model().isEmpty());
+            awaitSnapshot(p,"","x");
+            p.client.prompt("default",s->{});
+            check(p.client.model().isEmpty());
+        }
+        try(var p=new Peer()){
+            p.start();
+            p.client.prompt("first",s->{});
+            p.client.followDefault();
+            p.model("b");
+            awaitSnapshot(p,"b","a","b");
+            check(!p.client.modelChanged());
+        }
+        try(var p=new Peer()){
+            p.start();p.client.select("a");
+            p.client.followDefault();
+            p.finish=obj("stopReason","end_turn","models",legacy("b"));
+            fail(()->p.client.prompt("bound",s->{}),"ACP_MODEL_CHANGED");
+        }
+        try(var p=new Peer()){
+            p.start();p.ack=session("b").put("sessionId","other");
+            fail(()->p.client.select("b"),"ACP_SESSION");
+        }
+        for(var wrong:List.of(obj("models",legacy("b"),"configOptions",config("a")),
+            obj("models",legacy("b")),obj("configOptions",choices("choice","b",null,"a")))){
+            try(var p=new Peer()){
+                p.start();p.ack=wrong;
+                fail(()->p.client.select("b"),"ACP_MODEL_CHANGED");
+                check(p.sent.size()==3&&!p.client.model().equals("b"));
+            }
+        }
+        try(var p=new Peer()){
+            p.start();p.client.select("b");
+            p.event("one",update(choices("choice","b",null)));
+            p.stopped();
+            check(p.client.modelChanged()&&p.sent.size()==3);
+        }
+    }
     private static void selection()throws Exception{
+        for(boolean omitSelector:new boolean[]{false,true})try(var p=new Peer()){
+            p.start();
+            var c=p.client;
+            var selector=c.selector();
+            p.initial=omitSelector?obj("sessionId","one"):session("a");
+            if(!omitSelector)p.initial.getJSONArray("configOptions").getJSONObject(0).remove("options");
+            c.open(CWD,List.of(),new JSONArray(),null,true);
+            check(c.select("b",selector).model().equals("b"));
+            check(p.params(p.sent.size()-1,"session/set_config_option").getString("configId").equals("choice"));
+        }
         for(boolean old:List.of(false,true)){
             try(var p=new Peer()){
                 if(old)p.initial=obj("sessionId","one","models",legacy("a"));
@@ -594,7 +674,7 @@ public final class AcpChecks {
     }
     public static void main(String[] args)throws Exception{
         var checksRun=new FutureTask<Void>(()->{
-            core();boundaries();policy();teardown();downgrade();wire();discovery();selection();
+            core();boundaries();policy();teardown();downgrade();wire();discovery();priority();selection();
             System.out.println("ACP v1 synthetic duplex checks: "+checks+" passed");
             return null;
         });

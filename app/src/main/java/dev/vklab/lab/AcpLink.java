@@ -43,7 +43,7 @@ final class AcpLink implements AutoCloseable {
     // The editor owns the displayed selection. The reader publishes immutable
     // snapshots only; delayed callbacks cannot replace an explicit choice.
     void syncCatalog(){
-        if(!discovery||!ready())return;
+        if(!ready()||!discovery&&explicit)return;
         var now=client.snapshot();
         if(now==null||!now.sessionId().equals(session.sessionId()))return;
         session=now;
@@ -57,7 +57,7 @@ final class AcpLink implements AutoCloseable {
     }
     void sealCatalog(){
         if(!discovery)return;
-        client.sealDiscovery();
+        if(explicit)client.sealDiscovery();
         syncCatalog();
         discovery=false;
     }
