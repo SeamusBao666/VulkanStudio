@@ -134,7 +134,9 @@ final class ApiCatalog {
     private static boolean deniesDsh(JSONObject source,String protocol){
         if(source==null||!source.has(protocol))return false;
         Object value=source.opt(protocol);
-        if(!(value instanceof JSONObject api))return !Boolean.TRUE.equals(value);
+        // Unknown claim formats carry no permission or compatibility verdict.
+        // Keep explicit negative claims, including an overlapping page's denial.
+        if(!(value instanceof JSONObject api))return Boolean.FALSE.equals(value);
         return noTools(api)||Boolean.FALSE.equals(combine(supported(api,"supported",null),
             supported(api,"tools",null),supported(api,"streaming",null),supported(api,"supports_tools",null)));
     }
@@ -170,7 +172,7 @@ final class ApiCatalog {
             case GLM -> "chat_completions";
         };
         boolean noDsh=noTools||deniesDsh(apis,dshApi)||deniesDsh(caps,dshApi)||
-            row.has("api_capabilities")&&apis==null||Boolean.FALSE.equals(combine(
+            Boolean.FALSE.equals(combine(
                 supported(caps,"tools",null),supported(row,"supports_"+dshApi,null)));
         return new Protocols(excluded,Boolean.FALSE.equals(supported(apis,chatApi,null)),noTools||noTools(chat),
             support,codeOnly,codeDenied,noDsh);

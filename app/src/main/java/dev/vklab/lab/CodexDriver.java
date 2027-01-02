@@ -156,7 +156,6 @@ final class CodexDriver implements AgentDriver, ServiceConnection {
         if(engine==Engine.DSH){
             if(!BuildConfig.CLI_RUNTIME)return R.string.engine_unsupported_account;
             if(vendor==null)return R.string.dsh_plan;
-            if(BuildConfig.DSH_STANDALONE&&vendor!=ApiVendor.DEEPSEEK)return R.string.dsh_other_account;
             String id=choice.slug();
             if(!custom&&id.isEmpty())return 0; // Let the user open setup before picking a model.
             return DshRoute.allows(vendor,choice,custom)?0:R.string.dsh_model;

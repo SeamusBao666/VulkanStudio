@@ -348,6 +348,17 @@ public final class DriverChecks implements Host,Workspace,Actions {
         }
     }
     public static void main(String[] args)throws Exception{
+        if(args.length==6&&args[5].equals("bundle")){
+            var vendor=ApiVendor.valueOf(args[4]);
+            vendor.configure(ProviderChecks.KEY);
+            try{
+                run(args,"ok");
+                run(args,"mismatch");
+                if(vendor==ApiVendor.DEEPSEEK)for(String mode:List.of("auto","switch","cancel"))run(args,mode);
+                if(vendor==ApiVendor.OPENAI)run(args,"deny");
+            }finally{vendor.configure(null);}
+            return;
+        }
         boolean receipts=args.length==5&&args[4].equals("receipts");
         if(receipts)args=Arrays.copyOf(args,4);
         if(args.length>4&&!args[4].equals("browser")){

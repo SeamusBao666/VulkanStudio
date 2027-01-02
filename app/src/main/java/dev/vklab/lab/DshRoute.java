@@ -32,6 +32,14 @@ enum DshRoute {
         return Set.of("minimal","low","medium","high","xhigh","max").contains(level)?level:null;
     }
 
+    // The editor's model directory describes the provider, not the SDK modules
+    // installed on this device. Only a verified, supported bundle can run them.
+    static boolean bundled(long version,ApiVendor vendor){
+        if(vendor==null)return false;
+        if(version==1)return vendor==ApiVendor.DEEPSEEK;
+        return version==2&&AgentDriver.Engine.DSH.supports(vendor.name());
+    }
+
     static boolean allows(ApiVendor vendor,ModelProvider.Selection choice,boolean custom){
         if(vendor==null||!vendor.ready())return false;
         String id=choice.slug();

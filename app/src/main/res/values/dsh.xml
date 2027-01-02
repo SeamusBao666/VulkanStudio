@@ -11,9 +11,9 @@
     <string name="dsh_consent">Allow direct commands</string>
     <string name="dsh_permissions">Android permissions</string>
     <string name="dsh_size">Verify or install 151 pinned npm packages. About 11 MB to download and 68 MB installed. A compatible Node is reused. Otherwise, signed Termux packages add about 24 MB to download and 108 MB in ~/.vf-dsh. Existing packages stay unchanged. Allow extra space for indexes and temporary files.</string>
-    <string name="dsh_plan">This version of DSH has no ChatGPT subscription route. Choose a DeepSeek API account.</string>
-    <string name="dsh_other_account">This standalone DSH component supports DeepSeek API accounts only. Other account routes are not implemented.</string>
-    <string name="dsh_standalone_entry">DeepSeek API · Open or reconnect the local component</string>
+    <string name="dsh_plan">ChatGPT subscription sign-in isn’t connected to DSH yet. Choose an API account.</string>
+    <string name="dsh_other_account">This installed DSH component includes DeepSeek only. Update it to use another API account.</string>
+    <string name="dsh_standalone_entry">API accounts · Open or reconnect the local component</string>
     <string name="dsh_pi_size">OpenAI, Claude, Gemini and GLM share this optional extension. Verify or install 238 pinned npm packages. Download about 25 MB, or 14 MB with the verified DeepSeek package. A separate folder uses about 180 MB. If needed, signed Termux packages add about 24 MB to download and 108 MB installed for Node. Allow extra space for indexes and temporary files.</string>
     <string name="dsh_install">Install or verify</string>
     <string name="dsh_installing">Checking components in Termux…</string>

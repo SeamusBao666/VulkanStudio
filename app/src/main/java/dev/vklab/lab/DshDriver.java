@@ -13,6 +13,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 final class DshDriver implements AgentDriver,DshClient.Events {
     interface Link extends AutoCloseable {
         Socket pair()throws Exception;
+        default boolean supports(DshRoute route){return true;}
         default String stage(){return "等待本机连接";}
         default String failure(){return null;}
         void close();
@@ -217,6 +218,7 @@ final class DshDriver implements AgentDriver,DshClient.Events {
             active();
             if(!images.isEmpty())throw new ModelProvider.Failure("DSH 当前仅支持文本，请移除图片。",ModelProvider.Reason.NO_VISION);
             route=DshRoute.valueOf(model.provider());
+            if(!link.supports(route))throw new ModelProvider.Failure("DSH 组件或当前账号已变化，请重新核对后发送。",ModelProvider.Reason.INTERRUPTED);
             effort=route.effort(model.effort());
             check(effort!=null&&ApiCatalog.validId(ApiVendor.valueOf(model.provider()),model.id()));
             modelLimit=model.outputTokens();

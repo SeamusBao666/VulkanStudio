@@ -14,40 +14,59 @@ import java.net.SocketException;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** Internal QA product adapter. No shell, path, task data or credentials in the service Intent. */
+/** No shell, path, task data or credentials in the service Intent. */
 final class DshPeer implements DshDriver.Link {
     static final String PKG="dev.vklab.lab.cliproof.dsh";
     private static final String PERMISSION=PKG+".BIND", WIRE=PKG+".v1";
     private static final ComponentName SERVICE=new ComponentName(PKG,PKG+".DshService");
-    static int verify(Context a){
-        if(!BuildConfig.DSH_STANDALONE || !a.getPackageName().equals("dev.vklab.lab.cliproof"))return -1;
+    record Binding(int uid,long version,long installedAt){
+        boolean supports(ApiVendor vendor){return DshRoute.bundled(version,vendor);}
+    }
+    static Binding inspect(Context a){
+        if(!BuildConfig.DSH_STANDALONE || !a.getPackageName().equals("dev.vklab.lab.cliproof"))return null;
         try{
             var pm=a.getPackageManager();
             var svc=pm.getServiceInfo(SERVICE,0);
             var permission=pm.getPermissionInfo(PERMISSION,0);
+            var info=pm.getPackageInfo(PKG,PackageManager.GET_SIGNING_CERTIFICATES);
+            var ours=pm.getPackageInfo(a.getPackageName(),PackageManager.GET_SIGNING_CERTIFICATES);
+            if(info.signingInfo==null||ours.signingInfo==null)return null;
+            var current=info.signingInfo.getApkContentsSigners();
+            var expected=ours.signingInfo.getApkContentsSigners();
+            if(current==null||expected==null||current.length!=1||!java.util.Arrays.equals(current,expected))return null;
+            long version=info.getLongVersionCode();
             int uid=svc.applicationInfo.uid;
             if(uid==Process.myUid()||!svc.enabled||!svc.exported||!svc.applicationInfo.enabled||
                !PERMISSION.equals(svc.permission)||!PKG.equals(permission.packageName)||
                permission.getProtection()!=PermissionInfo.PROTECTION_SIGNATURE||
                a.checkSelfPermission(PERMISSION)!=PackageManager.PERMISSION_GRANTED||
-               pm.getPackageInfo(PKG,0).getLongVersionCode()!=1||
+               !DshRoute.bundled(version,ApiVendor.DEEPSEEK)||
                pm.checkSignatures(a.getPackageName(),PKG)!=PackageManager.SIGNATURE_MATCH||
-               !java.util.Arrays.equals(pm.getPackagesForUid(uid),new String[]{PKG}))return -1;
-            return uid;
-        }catch(Exception unavailable){return -1;}
+               !java.util.Arrays.equals(pm.getPackagesForUid(uid),new String[]{PKG}))return null;
+            return new Binding(uid,version,info.lastUpdateTime);
+        }catch(Exception unavailable){return null;}
     }
     static boolean firstUse(Context app){
         try{return (app.getPackageManager().getApplicationInfo(PKG,0).flags & ApplicationInfo.FLAG_STOPPED)!=0;}
         catch(PackageManager.NameNotFoundException missing){return false;}
     }
     static void open(StudioActivity a){
-        if(verify(a)<0||!a.foreground()||a.controls.clicking()||a.operator.active())return;
+        var peer=inspect(a);
+        if(peer==null||!peer.supports(ApiVendor.selected)||!a.foreground()||a.controls.clicking()||a.operator.active())return;
         var entry=new ComponentName(PKG,PKG+".DshService$Open");
         try{a.startActivityForResult(new Intent().setComponent(entry),0x5292);}
         catch(RuntimeException blocked){a.hint("系统未能打开独立组件");}
     }
     private final Context app;
-    private final int uid;
+    private final Binding peer;
+    private final ApiVendor account;
+    private final long generation;
+    private boolean current(){
+        return ApiVendor.selected==account&&account.generation()==generation&&peer.equals(inspect(app));
+    }
+    @Override public boolean supports(DshRoute route){
+        return route.name().equals(account.name())&&peer.supports(account)&&current();
+    }
     private final Binder owner=new Binder();
     private final CompletableFuture<IBinder> connected=new CompletableFuture<>();
     private final AtomicBoolean closed=new AtomicBoolean();
@@ -57,7 +76,7 @@ final class DshPeer implements DshDriver.Link {
     private final IBinder.DeathRecipient death=this::lost;
     private final ServiceConnection lease=new ServiceConnection(){
         public void onServiceConnected(ComponentName name,IBinder b){
-            if(!SERVICE.equals(name)||b==null||uid!=verify(app)){lost();return;}
+            if(!SERVICE.equals(name)||b==null||!current()){lost();return;}
             connected.complete(b);
         }
         public void onServiceDisconnected(ComponentName name){lost();}
@@ -66,9 +85,11 @@ final class DshPeer implements DshDriver.Link {
     };
     DshPeer(StudioActivity a){
         app=a.getApplicationContext();
-        uid=verify(app);
-        if(uid<0||!a.foreground()||a.controls.clicking()||a.operator.active())
+        account=ApiVendor.selected;
+        peer=inspect(app);
+        if(peer==null||!peer.supports(account)||!account.ready()||!a.foreground()||a.controls.clicking()||a.operator.active())
             throw new IllegalStateException();
+        generation=account.generation();
         if(!app.bindService(new Intent().setComponent(SERVICE),lease,Context.BIND_AUTO_CREATE)){
             try{app.unbindService(lease);}catch(RuntimeException ignored){}
             throw new IllegalStateException();
@@ -82,7 +103,7 @@ final class DshPeer implements DshDriver.Link {
     public String failure(){return reason;}
     public String stage(){return "连接本机独立 DSH 服务";}
     private void check()throws IOException{
-        if(closed.get()||uid!=verify(app))throw new IOException();
+        if(closed.get()||!current())throw new IOException();
     }
     public Socket pair()throws Exception{
         IBinder b;
@@ -108,7 +129,7 @@ final class DshPeer implements DshDriver.Link {
             other.writeToParcel(data,0);
             if(!b.transact(IBinder.FIRST_CALL_TRANSACTION,data,reply,0))throw new IOException();
             reply.readException();
-            if(reply.readInt()!=uid)throw new IOException();
+            if(reply.readInt()!=peer.uid())throw new IOException();
             check();return local;
         }catch(Exception failure){
             reason="独立组件未接受任务，未重发。";

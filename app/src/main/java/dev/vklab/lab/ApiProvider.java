@@ -242,7 +242,7 @@ final class ApiProvider implements AgentProvider {
             if(!DshRoute.allows(vendor,choice,false)||!id.equals(resolve(choice,false,true)))
                 throw new Failure("DSH 需要重新核对当前目录、型号和工具能力",Reason.OTHER);
             // The driver already checked the exact path (including Gemini ID), history,
-            // tool schemas, limits and effort. Never take an endpoint from Termux.
+            // tool schemas, limits and effort. Only this provider chooses the remote endpoint.
             var request=ApiReply.strict(body);
             if(vendor==ApiVendor.GEMINI?request.has("model")||request.has("stream"):
                 !id.equals(request.opt("model"))||!Boolean.TRUE.equals(request.opt("stream"))||

@@ -33,11 +33,12 @@ final class DshSetup {
     private static boolean enabled(StudioActivity a){
         return TermuxPackage.enabled(a);
     }
-    private static boolean installed(StudioActivity a){
-        return idle(a)&&ApiVendor.selected==ApiVendor.DEEPSEEK&&DshPeer.verify(a)>=0;
-    }
     static boolean ready(StudioActivity a){
-        if(BuildConfig.DSH_STANDALONE)return installed(a)&&!DshPeer.firstUse(a);
+        if(BuildConfig.DSH_STANDALONE){
+            if(!idle(a))return false;
+            var peer=DshPeer.inspect(a);
+            return peer!=null&&peer.supports(ApiVendor.selected)&&!DshPeer.firstUse(a);
+        }
         if(installing!=null||!idle(a)||!enabled(a)||!TermuxRunner.available(a))return false;
         var status=TermuxPackage.inspect(a);
         return status.state()==TermuxPackage.State.READY&&status.updated()>0&&
@@ -71,12 +72,15 @@ final class DshSetup {
     }
     private static void standalone(StudioActivity a,boolean recover){
         if(!idle(a))return;
-        boolean installed=installed(a),first=installed&&DshPeer.firstUse(a);
+        var peer=DshPeer.inspect(a);
         var dialog=new AlertDialog.Builder(a).setTitle("DeepSeek Harness · 本机组件");
-        if(!installed){
-            dialog.setMessage("请先选择 DeepSeek API 账号并安装同签名的独立 DSH 组件。").setPositiveButton("确定",null);
+        if(peer==null){
+            dialog.setMessage("请核对本机 DSH 组件的安装、签名和版本。").setPositiveButton("确定",null);
+        }else if(!peer.supports(ApiVendor.selected)){
+            dialog.setMessage(R.string.dsh_other_account).setPositiveButton("确定",null);
         }else{
-            String usage="使用原厂 SDK 的动态输出预算。长回复、思考和纠正请求可能增加 API 费用。";
+            boolean first=DshPeer.firstUse(a);
+            String usage=ApiVendor.selected.title+" API · 仅文本和工程工具。每次发送启动独立会话，长回复、思考和纠正请求可能增加 API 费用。";
             if(first||recover){
                 dialog.setMessage((recover?"系统未能启动 DSH 服务。":"首次使用或系统停止组件后，需要先打开一次。")+
                     "打开后自动返回，草稿保留。请核对后再点发送。\n\n"+usage)

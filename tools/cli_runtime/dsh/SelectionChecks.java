@@ -13,6 +13,11 @@ public final class SelectionChecks {
         DEEPSEEK.configure(KEY);
         try{
             check(AgentCompatibility.engines().contains(DSH));
+            check(DshRoute.bundled(1,DEEPSEEK)&&DshRoute.bundled(2,DEEPSEEK));
+            check(!DshRoute.bundled(2,null)&&!DshRoute.bundled(1,null));
+            for(var account:ApiVendor.values()){
+                check(!DshRoute.bundled(0,account)&&!DshRoute.bundled(3,account));
+            }
             check(AiMenus.engineNote(DSH,0)==(BuildConfig.DSH_STANDALONE?R.string.dsh_standalone_entry:R.string.dsh_entry));
             check(CodexDriver.unavailable(DSH,null,PRO)==R.string.dsh_plan);
             for(var account:ApiVendor.values())if(account!=DEEPSEEK){
@@ -22,10 +27,7 @@ public final class SelectionChecks {
                     var pick=new ModelProvider.Selection(id,"");
                     check(DSH.supports(account.name()));
                     check(CodexDriver.resolveDefault(null,DSH,account,pick).equals(pick));
-                    if(BuildConfig.DSH_STANDALONE){
-                        check(CodexDriver.unavailable(DSH,account,pick)==R.string.dsh_other_account);
-                        continue;
-                    }
+                    check(!DshRoute.bundled(1,account)&&DshRoute.bundled(2,account));
                     if(account!=ApiVendor.GLM){
                         check(CodexDriver.unavailable(DSH,account,pick)!=0);
                         String method=switch(account){case OPENAI->"responses";case CLAUDE->"anthropic_messages";default->"generateContent";};
@@ -34,6 +36,11 @@ public final class SelectionChecks {
                         account.install(account.profile(),ApiCatalog.fetch(account,path->list));
                         check(CodexDriver.unavailable(DSH,account,pick)==0);
                         check(CodexDriver.unavailable(DSH,account,new ModelProvider.Selection(id,"unknown"))!=0);
+                        for(Object unknown:List.of("unspecified",obj(method,"preview"))){
+                            row.put("api_capabilities",unknown);
+                            account.install(account.profile(),ApiCatalog.fetch(account,path->list));
+                            check(CodexDriver.unavailable(DSH,account,pick)==0);
+                        }
                         row.put("api_capabilities",obj(method,obj("streaming",false)));
                         account.install(account.profile(),ApiCatalog.fetch(account,path->list));
                         check(CodexDriver.unavailable(DSH,account,pick)!=0);
