@@ -18,11 +18,16 @@ final class DshWire {
         "Use the authorized editor task only. Verify results before continuing.";
     private final String model;
     private final Map<String,AgentDriver.Definition> tools=new HashMap<>();
-    private final Set<String> used=new HashSet<>(),messages=new HashSet<>();
+    private final Set<String> used=new HashSet<>(),seen=new HashSet<>(),messages=new HashSet<>();
+    private final EnumSet<Fault> corrected=EnumSet.noneOf(Fault.class);
+    private String validated;
+    private Rejected withheld;
+    private JSONArray declined;
     private final List<JSONArray> history=new ArrayList<>();
     private enum Phase { REQUEST,REPLY,STOP }
     private Phase phase=Phase.REQUEST;
     private void begin(Phase expected)throws IOException{
+        withheld=null;declined=null;
         var previous=phase;
         phase=Phase.STOP; // fail closed on malformed, duplicate or out-of-order frames
         check(previous==expected);
@@ -49,8 +54,13 @@ final class DshWire {
     }
     static final class Rejected extends IOException{
         final String hint;
-        private Rejected(boolean request,Fault fault){
+        private final Fault fault;
+        final Reply usage;
+        private Rejected(boolean request,Fault fault){this(request,fault,null);}
+        private Rejected(boolean request,Fault fault,Reply usage){
             super(request?"DSH_REQUEST_REJECTED":"DSH_RESPONSE_REJECTED");
+            this.fault=fault;
+            this.usage=usage;
             hint="DSH "+fault.label+"，已停止。";
         }
     }
@@ -78,7 +88,8 @@ final class DshWire {
         Fault fault=Fault.REQUEST;
         try{
             check(raw.length<=Math.min(ModelProvider.requestBudget(),Protocol.LIMIT));
-            var body=ApiReply.strict(UTF_8.newDecoder().decode(ByteBuffer.wrap(raw)).toString());
+            String original=UTF_8.newDecoder().decode(ByteBuffer.wrap(raw)).toString();
+            var body=ApiReply.strict(original);
             check(!model.isBlank()&&model.equals(body.opt("model")));
             boolean off="off".equals(effort);
             check(Set.of("off","low","high","max").contains(effort)&&maxTokens>0);
@@ -132,8 +143,59 @@ final class DshWire {
                         "content",value.isEmpty()?new JSONArray():one(text(value)))));
                 }
             }
+            validated=Protocol.hash(original);
             phase=Phase.REPLY;
         }catch(Exception e){throw new Rejected(true,fault);}
+    }
+
+    String guidance(){
+        return "The guide, tool index and previous tasks use shorthand. Call only exact names in this request's tools: "+
+            String.join(", ",new TreeSet<>(tools.keySet()))+". An op is an argument of its listed group, never a separate tool. "+
+            "Check the current state before continuing. Do not repeat completed changes. Read only needed excerpts. "+
+            "Split large edits into small, complete operations.";
+    }
+
+    // Retry only a fully framed, model-identified but withheld step. No bytes of that
+    // reply reached the SDK. The provider sees refusals only for complete calls.
+    // One correction per cause per task. Never retry transport, authorization or protocol errors.
+    synchronized String correction(Rejected rejection,String original,long modelLimit)throws Exception{
+        if(rejection==null||rejection!=withheld||phase!=Phase.STOP)return null;
+        var batch=declined;
+        withheld=null;declined=null;
+        if(!corrected.add(rejection.fault))return null;
+        check(validated.equals(Protocol.hash(original)));
+        var request=ApiReply.strict(original);
+        boolean limit=rejection.fault==Fault.LIMIT;
+        var rows=request.getJSONArray("messages");
+        if(limit){
+            String note="The last output hit max_tokens. Nothing in that batch ran. Produce just one small complete operation or a short final answer.";
+            rows.getJSONObject(rows.length()-1).getJSONArray("content").put(text(note+" "+guidance()));
+        }else{
+            // The Messages API ignores is_error. Pair the complete original assistant
+            // (including thinking/signatures) with a textual refusal for EACH withheld
+            // tool. These are host refusals, never successful MCP receipts or SDK events.
+            var results=new JSONArray();
+            for(int i=0;i<batch.length();i++){
+                var part=batch.getJSONObject(i);
+                if(!"tool_use".equals(part.opt("type")))continue;
+                String why=tools.containsKey(part.getString("name"))?"Batch rejected because another tool was unavailable.":
+                    "Tool unavailable. Use only exact advertised tool names and the listed group op.";
+                results.put(obj("type","tool_result","tool_use_id",part.getString("id"),"is_error",true,
+                    "content",one(text("Error: "+why+" Nothing in that batch ran."))));
+            }
+            check(results.length()>0);
+            rows.put(obj("role","assistant","content",batch));
+            rows.put(obj("role","user","content",results));
+        }
+        // The installed bridge and SDK header keep their original budget. Allow a single
+        // larger provider response only on explicit truncation, bounded by the selected model.
+        long cap=request.getLong("max_tokens");
+        if(limit&&modelLimit>cap)request.put("max_tokens",BigDecimal.valueOf(Math.min(modelLimit,cap*2)));
+        String result=request.toString();
+        check(result!=null&&Protocol.same(request,ApiReply.strict(result)));
+        ModelProvider.utf8(result,Math.min(ModelProvider.requestBudget(),Protocol.LIMIT));
+        phase=Phase.REPLY;
+        return result;
     }
 
     synchronized Reply reply(byte[] sse)throws IOException{
@@ -161,13 +223,21 @@ final class DshWire {
                 }else check(line.startsWith(":"));
             }
             check(event==null&&data.length()==0&&stream.ended);
+            if(stream.limited||stream.unknown){
+                var usage=new Reply("",List.of(),stream.input+stream.cache+stream.created,stream.cache,stream.output);
+                if(!stream.limited)declined=stream.parts;
+                withheld=new Rejected(false,stream.limited?Fault.LIMIT:Fault.TOOL_NAME,usage);
+                throw withheld;
+            }
             if(!stream.calls.isEmpty()){
+                for(var call:stream.calls)used.add(call.id());
+                for(int i=0;i<stream.parts.length();i++)compact(stream.parts.getJSONObject(i));
                 history.add(stream.parts);
                 phase=Phase.REQUEST;
             }
             return new Reply(stream.text.toString(),List.copyOf(stream.calls),stream.input+stream.cache+stream.created,
                 stream.cache,stream.output);
-        }catch(ModelMismatch mismatch){throw mismatch;}
+        }catch(ModelMismatch|Rejected rejection){throw rejection;}
         catch(Exception e){throw new Rejected(false,stream.fault);}
     }
 
@@ -182,7 +252,7 @@ final class DshWire {
         final List<Call> calls=new ArrayList<>();
         final StringBuilder text=new StringBuilder(),value=new StringBuilder(),signature=new StringBuilder();
         final JSONArray parts=new JSONArray();
-        boolean started,settled,ended,signed;
+        boolean started,settled,ended,signed,limited,unknown,incomplete;
         int index;
         String block,id,name;
         JSONObject initial;
@@ -223,9 +293,14 @@ final class DshWire {
             if(type.equals("message_delta")){
                 var d=frame.getJSONObject("delta");
                 check(block==null&&!d.has("model"));
-                fault="max_tokens".equals(d.opt("stop_reason"))?Fault.LIMIT:Fault.FINISH;
-                check(!calls.isEmpty()||!text.toString().isBlank());
-                check((calls.isEmpty()?"end_turn":"tool_use").equals(d.opt("stop_reason")));
+                limited="max_tokens".equals(d.opt("stop_reason"));
+                if(!limited){
+                    fault=Fault.ARGUMENTS;
+                    check(!incomplete);
+                    fault=Fault.FINISH;
+                    check(!calls.isEmpty()||unknown||!text.toString().isBlank());
+                    check((calls.isEmpty()&&!unknown?"end_turn":"tool_use").equals(d.opt("stop_reason")));
+                }
                 fault=Fault.USAGE;
                 usage(frame.getJSONObject("usage"));
                 settled=true;return;
@@ -250,10 +325,13 @@ final class DshWire {
                         case "tool_use" -> {
                             fault=Fault.TOOL_ID;
                             id=string(start,"id");
-                            check(!id.isBlank()&&id.length()<=256&&used.add(id));
+                            check(!id.isBlank()&&id.length()<=256&&seen.add(id));
                             fault=Fault.TOOL_NAME;
                             name=string(start,"name");
-                            check(tools.containsKey(name));
+                            if(!tools.containsKey(name)){
+                                check(name.matches("[a-zA-Z0-9_-]{1,128}"));
+                                unknown=true;
+                            }
                             fault=Fault.ARGUMENTS;
                             initial=start.getJSONObject("input");
                         }
@@ -279,14 +357,20 @@ final class DshWire {
                     check(block!=null);
                     if(block.equals("tool_use")){
                         fault=Fault.ARGUMENTS;
-                        var args=value.length()==0?initial:McpServer.parse(value.toString().getBytes(UTF_8));
-                        check(args!=null);
-                        calls.add(new Call(id,name.substring(PREFIX.length()),args));
-                        parts.put(obj("type",block,"id",id,"name",name,"input",ApiReply.strict(args.toString())));
+                        JSONObject args=initial;
+                        if(value.length()!=0)try{args=McpServer.parse(value.toString().getBytes(UTF_8));}
+                        catch(IOException|JSONException malformed){args=null;}
+                        // stop_reason arrives after block_stop. An incomplete JSON fragment
+                        // may only be discarded on an explicit max_tokens terminal frame.
+                        if(args==null)incomplete=true;
+                        else{
+                            if(tools.containsKey(name))calls.add(new Call(id,name.substring(PREFIX.length()),args));
+                            parts.put(obj("type",block,"id",id,"name",name,"input",ApiReply.strict(args.toString())));
+                        }
                     }else if(block.equals("thinking")||value.length()!=0){
                         var part=obj("type",block,block,value.toString());
                         if(signed)part.put("signature",signature.toString());
-                        compact(part);parts.put(part);
+                        parts.put(part);
                         if(block.equals("text"))text.append(value);
                     }
                     block=null;index++;

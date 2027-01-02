@@ -1794,6 +1794,7 @@ final class CodexPanel {
         int issue(String id){
             if(chat)return vendor!=null&&vendor.rejectsChat(id,false)?R.string.engine_model_protocol:0;
             var route=compatibility.get(driver,id);
+            if(route==null&&driver==AgentDriver.Engine.DSH)return R.string.dsh_model;
             return route==null?R.string.ai_agent_unavailable:route.issue();
         }
         boolean current(){

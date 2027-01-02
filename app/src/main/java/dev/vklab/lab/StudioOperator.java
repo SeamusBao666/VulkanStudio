@@ -386,9 +386,18 @@ final class StudioOperator {
                 a.hint(a.getString(R.string.ui_project_or_access_changed_verify_again));return;
             }
             ProviderTask modelTask;
-            try{modelTask=new ProviderTask(provider,pinnedChoice,CodexDriver.open(a,engine),device==null&&browser.pages.demo(prompt));}
-            catch(RuntimeException|LinkageError|ServiceConfigurationError unavailable){
-                a.hint(a.getString(R.string.ai_agent_unavailable));return;
+            AgentDriver opened=null;
+            try{
+                opened=CodexDriver.open(a,engine);
+                modelTask=new ProviderTask(provider,pinnedChoice,opened,device==null&&browser.pages.demo(prompt));
+            }catch(RuntimeException|LinkageError|ServiceConfigurationError unavailable){
+                if(opened!=null)opened.close();
+                if(engine==AgentDriver.Engine.DSH){
+                    // No request was admitted. Keep the draft, do not change the account or resubmit.
+                    a.hint(opened==null?"未能启动 DSH 组件，请检查组件状态。草稿未发送。":
+                        "未能初始化 DSH 账号或工程会话。草稿未发送，请核对当前账号和工程。");
+                }else a.hint(a.getString(R.string.ai_agent_unavailable));
+                return;
             }
             // Explicit code attachment identifies the live file. The model reads
             // current pages through the checked workspace, never stale prefixes.

@@ -83,6 +83,7 @@ final class DshSolo {
     }
     String scenario;
     int previews;
+    int turnIndex;String beforeRetry;
     HttpsURLConnection open(java.net.URL u)throws IOException{
         if(u.toString().equals("https://api.deepseek.com/models")){
             note("DIRECTORY");
@@ -100,6 +101,41 @@ final class DshSolo {
                     var body=new JSONObject(v);
                     if(!"deepseek-flash".equals(body.getString("model"))||v.contains("iVBORw0KGgo")||v.contains("data:image")||n>24)
                         throw new IOException();
+                    var rows1=body.getJSONArray("messages");
+                    String first=rows1.getJSONObject(0).getJSONArray("content").getJSONObject(0).getString("text");
+                    check(first.contains("mcp__vf__state")&&first.contains("op is an argument"),"exact tool guidance");
+                    var parts=rows1.getJSONObject(rows1.length()-1).getJSONArray("content");
+                    String lastText=parts.getJSONObject(parts.length()-1).optString("text","");
+                    if(parts.getJSONObject(0).has("tool_use_id")&&parts.getJSONObject(0).getBoolean("is_error")&&
+                            parts.getJSONObject(0).toString().contains("Nothing in that batch ran.")){
+                        var copy=new JSONObject(body.toString());
+                        var all=copy.getJSONArray("messages");
+                        var calls=all.getJSONObject(all.length()-2).getJSONArray("content");
+                        check(parts.length()==2&&calls.length()==3&&calls.getJSONObject(0).getString("thinking").equals("plan"),"complete batch");
+                        for(int i=0;i<2;i++){
+                            var r=parts.getJSONObject(i);
+                            String refusal=r.getJSONArray("content").getJSONObject(0).getString("text");
+                            check(r.getBoolean("is_error")&&refusal.contains("Nothing in that batch ran.")&&
+                                (i==0||refusal.contains("Tool unavailable"))&&
+                                calls.getJSONObject(i+1).getString("id").equals(r.getString("tool_use_id")),"error pairing");
+                        }
+                        all.remove(all.length()-1);all.remove(all.length()-1);
+                        check(Protocol.same(ApiReply.strict(copy.toString()),ApiReply.strict(beforeRetry)),"history mismatch");
+                        note("CORRECT_"+n+"_pairedText_2_thinking_true");
+                    }else if(lastText.contains("Nothing in that batch ran.")){
+                        var copy=new JSONObject(body.toString());
+                        var all=copy.getJSONArray("messages");
+                        var tail=all.getJSONObject(all.length()-1).getJSONArray("content");
+                        tail.remove(tail.length()-1);
+                        int cap=copy.getInt("max_tokens");
+                        check(cap==(lastText.contains("max_tokens")?16384:8192),"recovery cap");
+                        copy.put("max_tokens",8192);
+                        check(Protocol.same(ApiReply.strict(copy.toString()),ApiReply.strict(beforeRetry)),"prior history changed");
+                        note("CORRECT_"+n+"_cap_"+cap+"_sameHistory_true");
+                    }else{
+                        check(body.getInt("max_tokens")==8192,"initial cap");
+                        beforeRetry=v;
+                    }
                     if(n>1){
                         var rows=body.getJSONArray("messages");
                         String last=rows.getJSONObject(rows.length()-1).toString();
@@ -124,7 +160,25 @@ final class DshSolo {
     String sse(int n)throws Exception{
         String tool=null;JSONObject args=obj();
         switch(scenario){
-            case "long","cancel"->{
+            case "continue"->{
+                if(turnIndex==1){
+                    if(n==1){tool="workspace";args=obj("op","new","name",name+"Dog");}
+                    if(n==2)tool="state";
+                }else{
+                    if(n==1)tool="state";
+                    if(turnIndex==2&&n==3){tool="write";args=obj("path","main.cpp","text","// 像素小狗\nint main(){return 0;}\n");}
+                    if(turnIndex==2&&n==4)tool="build";
+                }
+            }
+            case "draft"->{
+                if(n==1)tool="state";
+                if(n==4){tool="write";args=obj("path","main.cpp","text","// 像素小狗\nint main(){return 0;}\n");}
+            }
+            case "cancelrepair"->{
+                if(n==1)tool="state";
+                if(n==3)Thread.sleep(5000);
+            }
+            case "longrepair","long","cancel"->{
                 if(n==1){tool="run";args=obj("capture",1);}
                 else if(n<=11){Thread.sleep(10500);tool="runtime";args=obj("op",n%3==0?"execution_status":"frame");}
             }
@@ -150,6 +204,21 @@ final class DshSolo {
         var msg=obj("type","message","role","assistant","content",new JSONArray(),"id","msg"+n,
             "model","deepseek-flash","usage",obj("input_tokens",11,"cache_read_input_tokens",7,"cache_creation_input_tokens",1));
         String start=frame("message_start",obj("message",msg));
+        boolean limit=scenario.equals("continue")&&turnIndex==1&&n>=3||scenario.equals("longrepair")&&n==12||
+            (scenario.equals("cancelrepair")||scenario.equals("draft"))&&n==2;
+        boolean unknown=scenario.equals("continue")&&(turnIndex==2&&n==2||turnIndex==3&&n>=2)||
+            scenario.equals("longrepair")&&n==13||(scenario.equals("reject")||scenario.equals("draft"))&&n==3;
+        if(limit||unknown){
+            // This complete but withheld write must not run, even with a second, incomplete call.
+            String write=block(0,obj("type","thinking","thinking",""),obj("type","thinking_delta","thinking","plan"))+
+                block(1,obj("type","tool_use","id","discard"+n,"name","mcp__vf__write","input",obj()),
+                obj("type","input_json_delta","partial_json",obj("path","qa93-unsafe.cpp","text","forbidden").toString()));
+            String invalid=block(2,obj("type","tool_use","id","bad"+n,"name",limit?"mcp__vf__write":"write","input",obj()),
+                obj("type","input_json_delta","partial_json",limit?"{":"{}"));
+            note("WITHHOLD_"+n+(limit?"_limit":"_unknown"));
+            return start+write+invalid+frame("message_delta",obj("delta",obj("stop_reason",limit?"max_tokens":"tool_use"),
+                "usage",obj("output_tokens",limit?8192:3,"output_tokens_details",obj("thinking_tokens",limit?8180:1))))+frame("message_stop",obj());
+        }
         String result=tool==null?block(0,obj("type","text","text",""),obj("type","text_delta","text","QA92-DONE")):
             block(0,obj("type","thinking","thinking",""),obj("type","thinking_delta","thinking","plan"))+
             block(1,obj("type","tool_use","id","call"+n,"name","mcp__vf__"+tool,"input",obj()),obj("type","input_json_delta","partial_json",args.toString()));
@@ -235,6 +304,12 @@ final class DshSolo {
             history.enabled(true);
             note("PICKED_flash_high");
             turn(1);
+            if(scenario.equals("continue")){
+                for(int k=2;k<=4;k++){Thread.sleep(700);posts.set(0);turn(k);}
+                var after=main(()->a.current().copy());
+                check(after.name.equals(name+"Dog")&&after.files.get("main.cpp").contains("像素小狗"),"edit retained");
+                note("RESUMED_edit_retained");
+            }
             if(scenario.equals("repeat")){
                 for(int k=2;k<=3;k++){Thread.sleep(700);posts.set(0);turn(k);}
             }
@@ -259,17 +334,47 @@ final class DshSolo {
         }
     }
     void turn(int index)throws Exception{
-        String prompt=Set.of("project","reject").contains(scenario)?"新建工程，写个卡通像素小狗":Set.of("browser","bad","manual").contains(scenario)?"打开内置浏览器":"编译并运行当前工程，测试并多次查看运行画面。";
+        turnIndex=index;
+        String prompt=index>1?"继续":Set.of("project","reject","continue").contains(scenario)?"新建工程，写个卡通像素小狗":Set.of("browser","bad","manual").contains(scenario)?"打开内置浏览器":"编译并运行当前工程，测试并多次查看运行画面。";
 
         int start=posts.get();
         test.awaitUi(()->a.hasWindowFocus()&&a.foreground()&&!a.operator.active(),"send window");
-        main(()->{((EditText)field(panel,"input")).setText(prompt);return null;});
+        main(()->{
+            var input=(EditText)field(panel,"input");
+            if(scenario.equals("continue")&&index==2){
+                var button=(View)field(field(panel,"feed"),"resume");
+                check(button!=null&&button.isShown()&&button.performClick(),"resume button");
+                check(input.getText().toString().contains(a.getString(R.string.ui_resume_the_interrupted_task_check_current))&&!a.operator.active(),"draft");
+                note("RESUME_DRAFT_only");
+            }else input.setText(prompt);
+            return null;
+        });
         var send=main(()->(View)field(panel,"send"));
         test.awaitUi(()->send.isShown()&&send.isEnabled()&&"SEND".equals(String.valueOf(send.getTag())),"send button");
         test.waitForIdleSync();
+        if(scenario.equals("draft")){
+            main(()->{
+                var f=CodexPanel.class.getDeclaredField("builtin");f.setAccessible(true);
+                var before=(AiMenus.Provider)f.get(panel);
+                var generation=vendor.generation();
+                var opened=new AtomicBoolean();
+                try{
+                    f.set(panel,new AiMenus.Provider(before.name(),events->{
+                        opened.set(true);throw new IllegalStateException("fixture session unavailable");
+                    },()->{throw new AssertionError("settings");}));
+                    check(send.performClick()&&opened.get()&&!a.operator.active()&&posts.get()==0,"open failed");
+                    check(((EditText)field(panel,"input")).getText().toString().equals(prompt)&&
+                        panel.engine()==AgentDriver.Engine.DSH&&vendor.generation()==generation,"retained draft");
+                    note("DRAFT_failedInit_unsent_retained");
+                }finally{f.set(panel,before);}
+                return null;
+            });
+            test.waitForIdleSync();
+        }
         long begin=SystemClock.elapsedRealtime();
         var task=main(()->{
-            check(a.foreground()&&panel.engine()==AgentDriver.Engine.DSH,"mode");
+            check(a.foreground()&&panel.engine()==AgentDriver.Engine.DSH&&ApiVendor.selected==vendor&&
+                panel.choices().model().slug().equals("deepseek-flash")&&panel.choices().model().effort().equals("high"),"mode");
             note("READY_"+DshSetup.ready(a)+"_focus_"+a.hasWindowFocus());
             check(send.performClick(),"click");
             note("ACTIVE_"+a.operator.active());
@@ -298,7 +403,7 @@ final class DshSolo {
                 if(scenario.equals("cover"))main(()->{a.startActivity(new android.content.Intent().setClassName(a,"dev.vklab.lab.CliCurtain"));return null;});
                 note("BG_READY");
             }
-            if(scenario.equals("cancel")&&posts.get()>=2){
+            if(scenario.equals("cancel")&&posts.get()>=2||scenario.equals("cancelrepair")&&posts.get()>=3){
                 menus.ui.click("send");note("CANCEL");Thread.sleep(600);break;
             }
             if(SystemClock.elapsedRealtime()-last>3000){
@@ -324,21 +429,39 @@ final class DshSolo {
             String feed=main(()->CodexUiChecks.text(((ChatFeed)field(panel,"feed")).view));
             note(feed.contains("身份")?"IDENTITY":feed.contains("连接")?"CONNECT":feed.contains("超时")?"TIMEOUT":"OTHER");
         }
+        int withheld=(int)field(d,"withheld");
+        check(main(()->!a.current().files.containsKey("qa93-unsafe.cpp")),"withheld operation executed");
+        note("WITHHELD_"+withheld+"_noSideEffect");
         if(reply){
             int returned=(int)field(d,"local"),sent=(int)field(d,"written"),confirmed=(int)field(d,"confirmed");
-            check(returned==sent&&sent==confirmed&&confirmed>0&&d.verified()==posts.get(),"ack");
+            check(returned==sent&&sent==confirmed&&confirmed>0&&d.verified()+withheld==posts.get(),"ack");
+            if(scenario.equals("longrepair"))check(confirmed==11&&previews>=7&&posts.get()==14&&withheld==2,"long recovery");
             if(scenario.equals("long"))check(confirmed==11&&previews>=7&&posts.get()==12,"long");
             if(scenario.equals("repeat"))check(confirmed==1&&posts.get()==2,"repeat");
         }
         if(scenario.equals("cover")||scenario.equals("sleep")){
             check(covered&&!fg&&main(a::foreground)&&reply&&finalText,"resume");
+        }else if(scenario.equals("continue")){
+            int completed=(int)field(d,"confirmed");
+            switch(index){
+                case 1->check(!reply&&withheld==2&&completed==2&&posts.get()==4&&d.interruption().contains("长度上限"),"bounded limit");
+                case 2->check(reply&&withheld==1&&completed==3&&posts.get()==5&&finalText,"resume correction");
+                case 3->check(!reply&&withheld==2&&completed==1&&posts.get()==3&&d.interruption().contains("未提供的工具"),"bounded unknown");
+                case 4->check(reply&&withheld==0&&completed==1&&posts.get()==2&&finalText,"ordinary send");
+            }
+        }else if(scenario.equals("draft")){
+            var totals=task.totals();
+            check(reply&&finalText&&totals.tools()==2&&withheld==2&&totals.posts()==5&&totals.reports()==5&&totals.output()==8204,"accounting");
+            note("USAGE_posts_5_reports_5_output_8204");
+        }else if(scenario.equals("cancelrepair")){
+            check(!reply&&!finalText&&posts.get()==3&&withheld==1&&(int)field(d,"confirmed")==1,"retry cancelled");
         }else if(scenario.equals("reject")){
             String feed=main(()->CodexUiChecks.text(((ChatFeed)field(panel,"feed")).view));
             boolean denied=feed.contains("本轮未提供的工具");
             boolean safe=feed.contains("复制脱敏状态")&&!feed.contains("never_advertised_qa");
             boolean counters=feed.contains("已写出 1")&&feed.contains("SDK 确认 1")&&feed.contains("已核验 1");
             note("DENIAL_"+denied+"_safe_"+safe+"_counters_"+counters);
-            check(!reply&&denied&&safe&&counters&&posts.get()==2&&task.totals().tools()==1,"rejected");
+            check(!reply&&denied&&safe&&counters&&posts.get()==3&&task.totals().tools()==1,"rejected");
         }else if(scenario.equals("cancel"))check(!reply&&!finalText&&posts.get()==2,"cancelled");
         else check(fg&&reply&&finalText&&task.totals().tools()>0,"turn");
     }

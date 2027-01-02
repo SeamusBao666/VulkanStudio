@@ -46,6 +46,9 @@ final class DshDriver implements AgentDriver,DshClient.Events {
     private final Map<String,Candidate> bySdkId=new ConcurrentHashMap<>();
     private String prompt,effort;
     private int maxTokens;
+    private long modelLimit;
+    private volatile int withheld;
+    private volatile boolean correcting;
     private volatile boolean succeeded;
     ModelProvider.Observer observer;
 
@@ -86,7 +89,8 @@ final class DshDriver implements AgentDriver,DshClient.Events {
     synchronized String delayReceipt(){
         maxLocalGap=Math.max(maxLocalGap,quiet(System.nanoTime()));
         return "\n工具本机返回 "+local+" · 已写出 "+written+" · SDK 确认 "+confirmed+
-            " · 模型请求 "+modelPosts+" / 已核验 "+verified+" · 最长静默 "+maxLocalGap+" 秒"+
+            " · 模型请求 "+modelPosts+" / 已核验 "+verified+
+            (withheld==0?"":" · 整批未执行 "+withheld)+" · 最长静默 "+maxLocalGap+" 秒"+
             (resumed.isEmpty()?"":" · "+resumed);
     }
     synchronized boolean waitingLocally(){
@@ -119,7 +123,7 @@ final class DshDriver implements AgentDriver,DshClient.Events {
                 "接收响应流 "+bytes+" B · 最近收包 "+seconds(received)+" 秒前";
         }
         if(waitingLocally())return label+" · "+seconds(now.since())+" 秒 · 请检查 Termux 后台限制";
-        return label+" · 本阶段 "+seconds(now.since())+" 秒";
+        return (correcting&&posting.get()?"本批未执行，正在纠正 · ":"")+label+" · 本阶段 "+seconds(now.since())+" 秒";
     }
     int verified(){return verified;}
 
@@ -215,7 +219,9 @@ final class DshDriver implements AgentDriver,DshClient.Events {
             route=DshRoute.valueOf(model.provider());
             effort=route.effort(model.effort());
             check(effort!=null&&ApiCatalog.validId(ApiVendor.valueOf(model.provider()),model.id()));
-            maxTokens=(int)Math.min(8192,model.outputTokens()>0?model.outputTokens():8192);
+            modelLimit=model.outputTokens();
+            // v1 sdk.mjs accepts up to 8192. Do not raise normal requests to the model maximum.
+            maxTokens=(int)Math.min(8192,modelLimit>0?modelLimit:8192);
             host=task;
             workspace=host.workspace();
             check(!workspace.browserOnly());
@@ -227,6 +233,7 @@ final class DshDriver implements AgentDriver,DshClient.Events {
                 replies=new DshPiReply(route.protocol,model.id(),menu);
             }
             prompt="Use only vf MCP tools for this task. Verify state after changing projects. No external files or credentials.\n"+guide+"\n"+text;
+            if(wire!=null)prompt="VicoFun MCP naming: "+wire.guidance()+"\n"+prompt;
             ModelProvider.utf8(prompt,Protocol.LIMIT);
             current();
             tools=CliEndpoint.tools(this::dispatch);
@@ -258,6 +265,9 @@ final class DshDriver implements AgentDriver,DshClient.Events {
         catch(Exception bad){throw new ModelProvider.Failure(interruption(),ModelProvider.Reason.INTERRUPTED);}
         finally{close();}
     }
+    private void recordUsage(DshWire.Reply reply){
+        if(observer!=null&&reply.input()>=0&&reply.output()>=0)observer.usage(reply.input(),reply.cache(),reply.output());
+    }
     // The original provider response is checked in full before the SDK can see any bytes.
     // Neither an SDK event nor an MCP bearer authorizes an operation by itself.
     private String message(byte[] bytes)throws Exception{
@@ -278,21 +288,43 @@ final class DshDriver implements AgentDriver,DshClient.Events {
             current();
             if(wire!=null)wire.request(bytes,prompt,effort,maxTokens,receipts);
             else requests.request(bytes,prompt,effort,maxTokens,receipts);
-            this.bytes=0;received=0;
-            phase("准备发送 模型请求");
-            var raw=new AtomicReference<String>();
-            modelPosts++;
-            host.post(new String(bytes,UTF_8),value->{
-                if(value==null||!raw.compareAndSet(null,value))throw new IllegalStateException();
-            });
-            active();
-            var response=Objects.requireNonNull(raw.get());
-            phase("核验完整响应和型号");
-            byte[] sse=response.getBytes(UTF_8);
-            var reply=wire!=null?wire.reply(sse):replies.reply(sse);
+            String original=new String(bytes,UTF_8),payload=original,response;
+            DshWire.Reply reply;
+            for(;;){
+                current();
+                this.bytes=0;received=0;
+                correcting=!payload.equals(original);
+                phase("准备发送模型请求");
+                var raw=new AtomicReference<String>();
+                modelPosts++;
+                host.post(payload,value->{
+                    if(value==null||!raw.compareAndSet(null,value))throw new IllegalStateException();
+                });
+                active();
+                response=Objects.requireNonNull(raw.get());
+                phase("核验完整响应和型号");
+                byte[] sse=response.getBytes(UTF_8);
+                try{
+                    reply=wire!=null?wire.reply(sse):replies.reply(sse);
+                    break;
+                }catch(DshWire.Rejected rejected){
+                    if(wire==null||rejected.usage==null)throw rejected;
+                    withheld++;
+                    recordUsage(rejected.usage);
+                    current();
+                    // Reissue this unexecuted model step, never the task or any MCP call.
+                    // Per-task cause limits are enforced by DshWire, including across steps.
+                    payload=wire.correction(rejected,original,modelLimit);
+                    if(payload==null){
+                        problem.compareAndSet(null,rejected.hint+" 本批未执行，先前已确认的进度保留。");
+                        throw rejected;
+                    }
+                }
+            }
+            correcting=false;
             if(wire==null&&!reply.calls().isEmpty())requests.record(reply,replies.metadata(),sdkIds);
             verified++;
-            if(observer!=null&&reply.input()>=0&&reply.output()>=0)observer.usage(reply.input(),reply.cache(),reply.output());
+            recordUsage(reply);
             current();
             if(reply.calls().isEmpty())answer=reply.text();
             else for(var action:reply.calls())check(pending.putIfAbsent(action.id(),new Candidate(action))==null);

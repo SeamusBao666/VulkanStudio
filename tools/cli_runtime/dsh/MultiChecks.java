@@ -183,7 +183,7 @@ final class MultiChecks implements ModelProvider.Observer {
             switch(mode){
                 case "multi-403" -> require(failure.getMessage().contains("403"));
                 case "multi-cancel" -> require(paused>0&&cancelled.await(2,TimeUnit.SECONDS));
-                case "multi-tail" -> require(resumed>paused&&failure.getMessage().contains("完整性"));
+                case "multi-tail" -> require(resumed>paused&&failure.getMessage().equals("DSH 响应分片缺失、乱序或格式错误，已停止。"));
                 case "multi-wrong" -> require(failure.getMessage().contains("型号"));
                 default -> throw failure;
             }

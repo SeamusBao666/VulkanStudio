@@ -95,8 +95,59 @@ public final class WireChecks {
         try{ready().reply(FIRST.replace(MODEL,FLASH).getBytes(UTF_8));throw new AssertionError();}
         catch(IOException mismatch){check("DSH_MODEL_MISMATCH".equals(mismatch.getMessage()));}
     }
+    static DshWire.Rejected failure(DshWire wire,String sse)throws Exception{
+        try{wire.reply(sse.getBytes(UTF_8));throw new AssertionError("expected withholding");}
+        catch(DshWire.Rejected e){return e;}
+    }
+    static void recovery()throws Exception{
+        String raw=request(false).toString();
+        String partial=start("msg1")+THINK+block(1,call(obj()),obj("type","input_json_delta","partial_json","{"))+end("max_tokens");
+        String unknown=FIRST.replace(TOOL,"write");
+        for(String sse:List.of(partial,unknown)){
+            var w=ready();
+            var e=failure(w,sse);
+            if(e.usage==null)throw new AssertionError(e.hint);
+            check(e.usage.calls().isEmpty()&&e.usage.input()==19&&e.usage.output()==3);
+            String corrected=w.correction(e,raw,1500);
+            var b=ApiReply.strict(corrected);
+            check(b.getLong("max_tokens")==(sse.equals(partial)?1500:1024));
+            check(Protocol.same(b.getJSONArray("tools"),ApiReply.strict(raw).getJSONArray("tools")));
+            var rows=b.getJSONArray("messages");
+            if(sse.equals(partial))check(rows.length()==1&&!corrected.contains("private")&&!corrected.contains("call1"));
+            else{
+                check(rows.length()==3&&Protocol.same(rows.getJSONObject(1).getJSONArray("content").getJSONObject(0),thought()));
+                var refusal=rows.getJSONObject(2).getJSONArray("content").getJSONObject(0);
+                check(refusal.getBoolean("is_error")&&"call1".equals(refusal.getString("tool_use_id"))&&
+                    refusal.getJSONArray("content").getJSONObject(0).getString("text").contains("Tool unavailable"));
+            }
+            check(w.correction(e,raw,1500)==null);
+            check(w.reply(LAST.getBytes(UTF_8)).text().equals("done"));
+        }
+        for(String bad:List.of(partial+LAST,partial.replace(end("max_tokens"),""),
+                unknown.replace(end("tool_use"),end("end_turn")),unknown.replace("7}","7"),
+                partial.replace(end("max_tokens"),end("tool_use")),unknown.replace("call1",""),FIRST.replace(TOOL,"private tool"))){
+            var w=ready();var e=failure(w,bad);
+            check(e.usage==null&&w.correction(e,raw,4096)==null);
+        }
+        var bound=ready();var e=failure(bound,partial);
+        reject(()->bound.correction(e,raw.replace("test","changed"),4096));
+        var w=second();
+        String prior=request(true).toString();send(w,request(true),RECEIPT);
+        var denied=failure(w,unknown.replace("call1","call2").replace("msg1","msg2"));
+        String retry=w.correction(denied,prior,0);
+        check(retry!=null&&retry.contains("checked")&&retry.contains("call2")&&retry.contains("Tool unavailable"));
+        var twice=failure(w,unknown.replace("call1","call3").replace("msg1","msg3"));
+        check(w.correction(twice,prior,0)==null);
+        var replay=second();send(replay,request(true),RECEIPT);
+        var reused=failure(replay,partial.replace("msg1","msg3"));
+        check(reused.usage==null&&replay.correction(reused,prior,4096)==null);
+        var wrong=ready();var cut=failure(wrong,partial);
+        check(wrong.correction(cut,raw,0)!=null);
+        reject(()->wrong.reply(LAST.replace(MODEL,FLASH).getBytes(UTF_8)));
+    }
     public static void main(String[] args)throws Exception{
         diagnostics();
+        recovery();
         var w=ready();
         var first=w.reply(FIRST.getBytes(UTF_8));
         check(first.text().isEmpty()&&first.calls().size()==1&&first.input()==19&&first.cache()==7&&first.output()==3);
