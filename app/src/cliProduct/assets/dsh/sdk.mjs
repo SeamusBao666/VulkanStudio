@@ -1,5 +1,5 @@
 // Fixed Cordis application. The paired editor sends only short-lived loopback
-// capabilities and a catalog-selected ID, never the DeepSeek account secret.
+// capabilities and a catalog-selected ID, never an API account secret.
 import {createRequire} from 'node:module'
 import {join} from 'node:path'
 import {pathToFileURL} from 'node:url'
@@ -28,8 +28,19 @@ const setup = await new Promise(resolve => {
   }
   process.stdin.on('data',read)
 })
-const {model, api, mcp, apiToken, mcpToken} = setup
-check(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,191}$/.test(model))
+const {model, api, mcp, apiToken, mcpToken, vendor, effort, maxTokens} = setup
+const direct = vendor === 'DEEPSEEK'
+const routes = {
+  OPENAI: ['openai-responses','/v1'],
+  CLAUDE: ['anthropic-messages',''],
+  GEMINI: ['google-generative-ai','/v1beta'],
+  GLM: ['openai-completions','/api/paas/v4']
+}
+check(direct || Object.hasOwn(routes,vendor))
+check(/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,191}$/.test(model) && !model.includes('..'))
+check(!model.includes(':') || (vendor === 'OPENAI' && model.startsWith('ft:')))
+check(['','off','minimal','low','medium','high','xhigh','max'].includes(effort))
+check(Number.isInteger(maxTokens) && maxTokens > 0 && maxTokens <= 8192)
 for (const port of [api,mcp]) check(Number.isInteger(port) && port > 0 && port <= 65535)
 for (const key of [apiToken,mcpToken]) check(/^[a-f0-9-]{72}$/.test(key))
 check(api !== mcp && apiToken !== mcpToken)
@@ -40,7 +51,7 @@ net.Socket.prototype.connect = function (...args) {
   check(target?.host === '127.0.0.1' && [api,mcp].includes(Number(target.port)))
   return connect.apply(this,args)
 }
-process.env.DEEPSEEK_API_KEY = apiToken
+process.env[direct?'DEEPSEEK_API_KEY':'VF_CAP'] = apiToken
 process.env.VF_MCP_AUTH = 'Bearer '+mcpToken
 process.env.DSH_TELEMETRY_DISABLED = '1'
 function moduleURL(name) {
@@ -53,9 +64,28 @@ const rows = []
 function add(name, config, id=name) {
   rows.push({id,name:moduleURL(name),config})
 }
-add('deepseek-auth')
-add('llm-deepseek-api-key',{baseURL:'http://127.0.0.1:'+api,models:[{id:model}],
-  retryPolicy:{mode:'normal',maxRetries:0},streamIdleTimeoutMs:900000},'llm-deepseek')
+const origin='http://127.0.0.1:'+api
+const retryPolicy={mode:'normal',maxRetries:0}
+if (direct) {
+  add('deepseek-auth')
+  add('llm-deepseek-api-key',{baseURL:origin,models:[{id:model}],retryPolicy,streamIdleTimeoutMs:900000},'llm-deepseek')
+} else {
+  // An explicit one-model route prevents ambient OAuth, discovery and vendor defaults.
+  // The upstream schema needs at least one non-off entry even for an off-only request.
+  const [protocol,path]=routes[vendor]
+  const entry={id:model, maxTokens}
+  if (effort) entry.reasoningEfforts=effort==='off'?{off:null,high:'high'}:{[effort]:effort}
+  const profile={apiKeyEnv:'VF_CAP',api:protocol,baseURL:origin+path,models:[entry],
+    cacheRetention:'none',retryPolicy}
+  if (vendor==='GLM') profile.compat={thinkingFormat:'zai',maxTokensField:'max_tokens',supportsStore:false}
+  if (effort && effort!=='off') {
+    // Only levels explicitly offered by the account picker enter this branch.
+    // Never turn a selected level into an inferred or clipped token budget.
+    if (vendor==='CLAUDE') profile.compat={forceAdaptiveThinking:true}
+    if (vendor==='GEMINI') profile.compat={thinkingConfig:'level'}
+  }
+  add('llm-pi-ai',{providers:{vfroute:profile}})
+}
 add('session-projection')
 add('llm')
 add('session-store',undefined,'session')
@@ -75,8 +105,9 @@ writeFileSync(config,yaml+'\n',{flag:'wx',mode:0o600})
 const ctx = await boot('dsh',config)
 check(ctx.get('loader').internal === undefined)
 const providers = ctx.get('llm').listProviders()
-check(providers.length===1 && providers[0].id==='deepseek-official')
-for (const name of ['agents','tools','deepseekAuth','sdkSessionActivation']) check(ctx.get(name))
+check(providers.length===1 && providers[0].id===(direct?'deepseek-official':'vfroute'))
+check(Boolean(ctx.get('deepseekAuth'))===direct)
+for (const name of ['agents','tools','sdkSessionActivation']) check(ctx.get(name))
 for (const name of ['sessionPersistence','deepseekLlmApiExtensions','pluginPackages','shell','terminal',
   'pty','subprocess','sandbox','fs','attachments','permissionPresets','sdkAppStartup']) check(!ctx.get(name))
 process.stdout.write('VF DSH 0.4.0-rc.2\n')

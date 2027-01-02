@@ -277,7 +277,10 @@ final class AdkApprovalChecks {
             history.enabled(false);
             try{
                 policy(Approval.AUTO);
-                if(vendor==ApiVendor.OPENAI||vendor==ApiVendor.DEEPSEEK||plan!=null){
+                // The single-window x86_64 test image runs the Host alone. The ARM64
+                // suite installs the signed runtime and always exercises mode switching.
+                if((vendor==ApiVendor.OPENAI||vendor==ApiVendor.DEEPSEEK||plan!=null)&&
+                    (!"x86_64".equals(android.os.Build.SUPPORTED_ABIS[0])||RuntimePeer.available(a))){
                     menus.ui.click("modePicker");menus.option("Agent · Codex");
                     check(panel.engine()==AgentDriver.Engine.CODEX&&a.approvalMode()==Approval.AUTO,"Codex policy");
                     menus.ui.click("modePicker");menus.option("Agent · ADK");

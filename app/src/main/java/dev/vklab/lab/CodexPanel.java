@@ -1953,7 +1953,7 @@ final class CodexPanel {
         boolean automatic=!autoId.isEmpty()&&(vendor==null||vendor.listed(autoId))&&available.stream().anyMatch(m->m.slug().equals(autoId)&&
             scope.issue(m.slug())==0);
         int offset=automatic?1:0;
-        int custom=vendor==null||!vendor.ready()||!scope.chat&&scope.driver==AgentDriver.Engine.DSH?-1:available.size()+offset;
+        int custom=vendor==null||!vendor.ready()||!scope.chat&&scope.driver==AgentDriver.Engine.DSH&&vendor!=ApiVendor.GLM?-1:available.size()+offset;
         String[] labels=new String[available.size()+offset+(custom<0?0:1)];
         int[] issues=new int[labels.length];
         if(custom>=0)labels[custom]=a.getString(R.string.ui_custom_model);
@@ -1965,13 +1965,13 @@ final class CodexPanel {
             var route=scope.chat?null:compatibility.get(engine,m.slug());
             int why=scope.issue(m.slug());
             issues[row]=why;
-            if(scope.chat&&why!=0||why==R.string.engine_codex_account||why==R.string.engine_codex_claude||
+            if(scope.chat&&why!=0||why==R.string.dsh_model||why==R.string.dsh_plan||why==R.string.engine_codex_account||why==R.string.engine_codex_claude||
                     why==R.string.runtime_missing||why==R.string.engine_codex_flash_catalog)
                 labels[row]=m.slug()+" · "+a.getString(why);
             else if(why!=0)labels[row]=m.slug()+" · "+a.getString(R.string.model_agent_unsupported)+"\n"+a.getString(why);
             else{
                 boolean trial=route!=null&&route.trial()||vendor!=null&&vendor.manualOnly(m.slug());
-                labels[row]=trial&&vendor!=ApiVendor.GLM?m.slug()+" · "+a.getString(R.string.model_trial):m.title();
+                labels[row]=trial&&(vendor!=ApiVendor.GLM||!scope.chat&&scope.driver==AgentDriver.Engine.DSH)?m.slug()+" · "+a.getString(R.string.model_trial):m.title();
                 if(image&&route!=null&&!Boolean.TRUE.equals(route.image()))
                     labels[row]+="\n"+a.getString(route.image()==null?R.string.ui_custom_model_images:R.string.model_no_images);
             }
@@ -2064,14 +2064,16 @@ final class CodexPanel {
 
     private void chooseEffort(ModelScope scope,Model model,boolean custom){
         boolean dsh=!scope.chat&&scope.driver==AgentDriver.Engine.DSH;
-        var efforts=dsh?model.efforts().stream().filter(e->!DshDriver.effort(e).isBlank()).toList():scope.cli?
+        var efforts=dsh?model.efforts().stream().filter(e->scope.vendor!=null&&DshRoute.valueOf(scope.vendor.name()).effort(e)!=null).toList():scope.cli?
             model.efforts().stream().filter(e->scope.vendor.codexAllowed(model.slug(),e,custom)).toList():model.efforts();
         if(efforts.isEmpty()){
             setModel(scope,model,"",custom);
             return;
         }
         String[] labels=new String[efforts.size()+1];
-        String initial=dsh&&model.defaultEffort().isEmpty()?"high":model.defaultEffort();
+        String initial=model.defaultEffort();
+        if(dsh&&scope.vendor!=ApiVendor.DEEPSEEK)initial="";
+        else if(dsh&&initial.isEmpty())initial="high";
         labels[0]=a.getString(R.string.ui_provider_default)+(efforts.contains(initial)?" · "+level(a,initial):"");
         int checked=0;
         for(int i=0;i<efforts.size();i++){

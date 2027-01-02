@@ -221,6 +221,8 @@ public final class AcpChecks {
             p.beforeReply=()->{
                 p.event("one",obj("sessionUpdate","available_commands_update"));
                 p.event("one",obj("sessionUpdate","session_info_update"));
+                p.event("one",obj("sessionUpdate","current_mode_update","currentModeId","default"));
+                p.event("one",obj("sessionUpdate","usage_update","used",0));
                 p.model("a");
             };
             check("a".equals(p.client.open(CWD,List.of(),NONE,null).model()));

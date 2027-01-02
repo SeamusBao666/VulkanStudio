@@ -1,19 +1,21 @@
 <resources>
     <string name="dsh_copy_setup">复制配置并打开 Termux</string>
-    <string name="dsh_entry">在此选择 DeepSeek API 模型，点击配置 Termux</string>
-    <string name="dsh_model">请刷新 DeepSeek 官方目录，选择支持 Messages 和工具的型号。</string>
+    <string name="dsh_entry">在此选择 API 模型，点击配置 Termux</string>
+    <string name="dsh_model">请核对账号、型号、思考强度和工具能力，必要时刷新模型目录。</string>
     <string name="dsh_text">DeepSeek Harness 当前仅支持文本和编辑器工具。</string>
     <string name="dsh_supplement">本轮结束或停止后才能追加消息。</string>
     <string name="dsh_setup">DeepSeek Harness · 0.4.0-rc.2</string>
-    <string name="dsh_privacy">每次发送启动一个新的官方 SDK 进程。Termux 中的进程可见本轮任务、随附历史和工具回执。VicoFun 保管 API 密钥、请求 DeepSeek 并控制工具审批。SDK 会话仅在内存中，编辑器历史仍按原设置处理。请只使用可信的 Termux 环境。</string>
+    <string name="dsh_privacy">每次发送启动一个新的官方 SDK 进程。Termux 中的进程可见本轮任务、随附历史和工具回执。VicoFun 保管 API 密钥、仅请求所选账号的模型服务并控制工具审批。SDK 会话仅在内存中，编辑器历史仍按原设置处理。请只使用可信的 Termux 环境。</string>
     <string name="dsh_platform">需要 ARM64 和启用的 F-Droid 版 Termux 0.118.3。请先核对来源、版本并首次打开完成初始化。</string>
     <string name="dsh_grant">运行命令权限允许以 Termux 身份访问终端文件和账号，其他获授权的应用也能执行命令。请只授权可信应用并关闭详细日志。初始化 Termux 后，在 ~/.termux/termux.properties 设置 allow-external-apps=true 并运行 termux-reload-settings。撤销时关闭系统授权并改回 false。 若尚未配置，复制后在 Termux 亲自粘贴执行，再回到 VicoFun 重选此模式申请权限。</string>
     <string name="dsh_consent">启用直接调用</string>
     <string name="dsh_permissions">系统权限设置</string>
     <string name="dsh_size">从 npm 安装或核验 151 个固定版本包，约下载 11 MB，占用约 68 MB。优先复用兼容的 Node。若不可用，再从已签名的 Termux 软件源下载约 24 MB，在 ~/.vf-dsh 内单独解包 Node 和依赖，约占 108 MB。保留原有终端环境，索引和临时文件另需空间。</string>
+    <string name="dsh_plan">ChatGPT 订阅的 DSH 工具协议尚待验证，请选择 API 账号。</string>
+    <string name="dsh_pi_size">OpenAI、Claude、Gemini 和智谱共用此可选扩展。安装或核验 238 个固定版本 npm 包，首次约下载 25 MB，已有核验通过的 DeepSeek 小组件时约下载 14 MB。独立目录约占 180 MB。优先复用兼容的 Node，缺少时从已签名的 Termux 软件源另下载约 24 MB，占用约 108 MB。索引和临时文件另需空间。</string>
     <string name="dsh_install">安装或核验</string>
     <string name="dsh_installing">正在 Termux 中核验组件…</string>
-    <string name="dsh_installed">已核验组件。请在 VicoFun 选择 DeepSeek 型号并发送文本任务。</string>
+    <string name="dsh_installed">已核验组件。请在 VicoFun 选择 API 型号并发送文本任务。</string>
     <string name="dsh_failed">未能核验组件，请检查 Termux 初始化、外部调用设置、系统权限和空间。</string>
     <string name="dsh_node">请检查 Termux 的 Node 版本和软件源，需要 Node 24.24 或兼容的更新版本。</string>
     <string name="dsh_network">请检查 Termux 签名软件源、npm 官方仓库、网络和证书。</string>

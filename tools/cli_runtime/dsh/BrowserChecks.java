@@ -16,6 +16,8 @@ final class BrowserChecks {
     private static final String URL="https://fixture.invalid/";
     private static final JSONObject EMPTY=obj("op","browser_open"),OPEN=obj("op","browser_open","url",URL);
     private final List<String> phases=new java.util.concurrent.CopyOnWriteArrayList<>();
+    private final ApiVendor vendor;
+    private final List<String> started=new java.util.concurrent.CopyOnWriteArrayList<>();
     private volatile int dispatches,opened,previews;
     final TaskActions task=new TaskActions(new Handler(),this::dispatch,(details,png)->{
         require(png.length>0);
@@ -24,13 +26,15 @@ final class BrowserChecks {
         return false;
     },()->opened==2);
 
-    BrowserChecks(){
+    BrowserChecks(ApiVendor vendor){
+        this.vendor=vendor;
         task.configureBrowser(false,true,()->false,false);
         var text=task.menu();
         // Codex, ADK and DSH all obtain this same task-scoped list from Host.actions().
         var original=new ToolMenu(StudioActionSchema.agentTools(false,false,false,null));
         var visual=new ToolMenu(StudioActionSchema.agentTools(false,true,false,null,true));
         require(text.definitions.equals(new ToolMenu(StudioActionSchema.agentTools(false,true,false,null,false)).definitions));
+        require(original.definitions.size()==19&&text.definitions.size()==20);
         for(var menu:List.of(text,visual)){
             require(menu.definitions.stream().filter(d->!d.name().equals("browser")).toList().equals(original.definitions));
             require(menu.group("browser")&&!menu.group("device")&&!menu.advertised("browser_open"));
@@ -76,30 +80,62 @@ final class BrowserChecks {
         };
     }
     void tool(String id,String name,Phase phase){
-        require(name.equals("browser"));
+        require(name.equals("browser")&&!id.isBlank());
+        if(phase==Phase.STARTED){
+            require(!started.contains(id));
+            started.add(id);
+        }
         phases.add(id+" "+phase);
     }
-    String response(int request,JSONObject body){
-        // Match each tool actually sent to the synthetic Messages peer, including the schema.
-        var sent=body.getJSONArray("tools");
-        var names=new HashSet<String>();
-        for(var d:task.definitions()){
-            var expected=obj("name","mcp__vf__"+d.name(),"description",d.description(),"input_schema",new JSONObject(d.inputSchema()));
-            boolean found=false;
-            for(int i=0;i<sent.length();i++)if(Protocol.same(sent.getJSONObject(i),expected)){found=true;break;}
-            require(found&&names.add(d.name()));
+    private void checkMenu(JSONArray sent){
+        // DshPiRequest validates the full protocol projection before POST. Independently
+        // check the real outbound tool set and the complete browser schema on every turn.
+        if(vendor==ApiVendor.GEMINI){
+            require(sent.length()==1);
+            sent=sent.getJSONObject(0).getJSONArray("functionDeclarations");
         }
-        require(sent.length()==names.size()&&names.contains("browser")&&!names.contains("device"));
-        String json=body.getJSONArray("messages").toString();
+        String schema=switch(vendor){
+            case GEMINI -> "parametersJsonSchema";
+            case CLAUDE,DEEPSEEK -> "input_schema";
+            case GLM,OPENAI -> "parameters";
+        };
+        var expected=new HashMap<String,Definition>();
+        for(var d:task.definitions())require(expected.put("mcp__vf__"+d.name(),d)==null);
+        require(sent.length()==20&&expected.containsKey("mcp__vf__browser")&&!expected.containsKey("mcp__vf__device"));
+        for(int i=0;i<sent.length();i++){
+            var tool=sent.getJSONObject(i);
+            if(vendor==ApiVendor.GLM)tool=tool.getJSONObject("function");
+            var d=expected.remove(tool.getString("name"));
+            require(d!=null&&d.description().equals(tool.getString("description")));
+            if(vendor==ApiVendor.DEEPSEEK)require(tool.length()==3);
+            if(vendor==ApiVendor.DEEPSEEK||d.name().equals("browser"))
+                require(Protocol.same(new JSONObject(d.inputSchema()),tool.getJSONObject(schema)));
+        }
+        require(expected.isEmpty());
+    }
+    String response(int request,JSONObject body,String selected){
+        checkMenu(body.getJSONArray("tools"));
+        String json=body.getJSONArray(switch(vendor){
+            case GEMINI -> "contents";
+            case OPENAI -> "input";
+            default -> "messages";
+        }).toString();
         require(!json.contains("base64")&&!json.contains("iVBORw0")&&opened==request-1);
         if(request>=2)require(json.contains("localStart"));
-        String head=start("msg"+request).replace(MODEL,FLASH);
-        if(request<3)return head+THINK+DriverChecks.use(1,request,"browser",request==1?EMPTY:OPEN)+end("tool_use");
-        require(json.contains("VF_LOCAL_ONLY")&&json.contains("VF_VISIBLE_CONTROL")&&json.contains("a123beef"));
+        if(request==3)require(json.contains("VF_LOCAL_ONLY")&&json.contains("VF_VISIBLE_CONTROL")&&json.contains("a123beef"));
+        var args=request==1?EMPTY:OPEN;
+        if(vendor!=ApiVendor.DEEPSEEK)
+            return PiReplyChecks.sample(vendor,selected,request,request<3?"browser":null,args);
+        String head=start("msg"+request).replace(MODEL,selected);
+        if(request<3)return head+THINK+DriverChecks.use(1,request,"browser",args)+end("tool_use");
         return head+block(0,text(""),obj("type","text_delta","text","done"))+end("end_turn");
     }
     void check()throws Exception{
-        require(opened==2&&previews==1&&phases.equals(List.of("call1 STARTED","call1 COMPLETED","call2 STARTED","call2 COMPLETED")));
+        require(opened==2&&previews==1&&started.size()==2);
+        // Some SDK providers assign their own IDs. Each start still needs the same completion.
+        if(vendor==ApiVendor.DEEPSEEK)require(started.equals(List.of("call1","call2")));
+        require(phases.equals(List.of(started.get(0)+" STARTED",started.get(0)+" COMPLETED",
+            started.get(1)+" STARTED",started.get(1)+" COMPLETED")));
         // Check binding with a simulated page present. No gestures, keys or private-device tools.
         String frame="a123beef";
         for(var invalid:List.of(obj("op","browser_scroll"),obj("op","browser_key"),obj("op","device_view"),

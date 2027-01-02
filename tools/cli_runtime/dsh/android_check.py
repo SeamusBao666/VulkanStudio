@@ -15,7 +15,7 @@ JAVA = Path(os.environ['JAVA_HOME']) / 'bin'
 SDK = Path(os.environ['ANDROID_HOME'])
 ANDROID = SDK / 'platforms/android-36/android.jar'
 AAPT = SDK / 'build-tools/36.0.0' / ('aapt2.exe' if os.name == 'nt' else 'aapt2')
-CHANGED = ('DshDriver DshClient DshWire AgentDriver AgentCompatibility ApiCatalog ApiProvider '
+CHANGED = ('DshDriver DshClient DshWire DshPiRequest DshPiReply DshRoute AgentDriver AgentCompatibility ApiCatalog ApiProvider '
            'AiMenus CodexDriver CodexPanel StudioOperator CliEndpoint TermuxPackage AcpPanel ToolSummary StudioActions').split()
 
 

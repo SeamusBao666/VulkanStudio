@@ -210,12 +210,19 @@ final class AcpWizardChecks {
         menus.ui.click("modePicker");menus.option("Agent · Antigravity");
         test.waitForIdleSync();
         ui(()->{
-            check(button("store")!=null&&button("download")!=null&&CodexUiChecks.text(root()).contains("前往 F-Droid")&&link()==null,
-                "requires empty Termux fixture");
+            var actual=TermuxPackage.inspect(a);
+            if(actual.state()==State.MISSING){
+                check(button("store")!=null&&button("download")!=null&&CodexUiChecks.text(root()).contains("前往 F-Droid")&&link()==null,
+                    "store for absent Termux");
+                report.putBoolean("wizardMissing",true);
+            }else{
+                check(TermuxPackage.directVersion(actual)&&!TermuxRunner.granted(a)&&!TermuxRunner.requested(a)&&
+                    button("store")==null&&button("download")==null&&button("access")!=null&&link()==null,"existing clean Termux");
+                report.putBoolean("wizardUnprivileged",true);
+            }
             var f=AcpPanel.class.getDeclaredField("platform");f.setAccessible(true);f.set(panel,platform);
             return null;
         });
-        report.putBoolean("wizardMissing",true);
         ui(()->{
             var restored=new AcpPanel(a,(StudioUi)field(a,"ui"),()->{});
             check(restored.selected&&!restored.ready()&&field(restored,"link")==null,"unsafe restart");

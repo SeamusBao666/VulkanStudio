@@ -11,10 +11,11 @@ const root = fs.mkdtempSync(join(resolve(process.argv[3]), 'deps-'))
 const assets = fileURLToPath(new URL('../../../app/src/cliProduct/assets/dsh/', import.meta.url))
 const installer = join(assets, 'install.mjs')
 const lock = JSON.parse(fs.readFileSync(join(assets, 'lock.json')))
+const pi = JSON.parse(fs.readFileSync(join(assets, 'pi-lock.json')))
 const {ensureSdk} = await import(pathToFileURL(installer))
 net.Socket.prototype.connect = () => { throw Error('unexpected socket') }
 const cache = new Map()
-for (const [path, version, , , hash] of lock.packages) {
+for (const [path, version, , , hash] of [...lock.packages, ...pi.packages]) {
   const name = path.split('node_modules/').at(-1)
   const url = 'https://registry.npmjs.org/' + name + '/-/' + name.split('/').at(-1) + '-' + version + '.tgz'
   const h = Buffer.from(hash,'base64').toString('hex')
@@ -22,7 +23,7 @@ for (const [path, version, , , hash] of lock.packages) {
 }
 let calls = 0
 let mode
-const abort = new AbortController()
+let abort = new AbortController()
 globalThis.fetch = async (url, opts) => {
   calls++
   assert.equal(opts.redirect,'error')
@@ -49,6 +50,7 @@ try {
   assert.equal(missing.stdout,'')
   assert.equal(missing.stderr.trim(),'DSH_SDK_MISSING')
   await assert.rejects(ensureSdk(root),/DSH_SDK_MISSING/)
+  await assert.rejects(ensureSdk(root,false,undefined,true),/DSH_SDK_MISSING/)
   assert.equal(calls,0)
   for (const test of ['corrupt','redirect','foreign','cancel']) {
     mode = test
@@ -95,6 +97,7 @@ try {
   const original = fs.readFileSync(licence)
   fs.writeFileSync(licence,Buffer.alloc(original.length))
   await assert.rejects(ensureSdk(root,true),/DSH_SDK_INVALID/)
+  await assert.rejects(ensureSdk(root,true,undefined,true),/DSH_SDK_INVALID/)
   assert.equal(calls,151)
   fs.writeFileSync(licence,original)
   const extra = join(dir,'node_modules/.cache')
@@ -110,6 +113,55 @@ try {
   fs.unlinkSync(extra)
   assert.equal(await ensureSdk(root),dir)
   console.log('PASS modified license, unexpected directory, hardlink and symlink rejected without replacing files')
+
+  fs.copyFileSync(join(assets,'lock.json'),join(bad,'lock.json'))
+  fs.writeFileSync(join(bad,'pi-lock.json'),'{}')
+  const wrong = run('--import',noNetwork,join(bad,'install.mjs'),'install-pi',root)
+  assert.equal(wrong.status,1)
+  assert.equal(wrong.stderr.trim(),'DSH_SDK_INVALID')
+  assert.equal(run(join(bad,'install.mjs'),'verify',root).status,0)
+  abort = new AbortController()
+  for (const test of ['corrupt','cancel']) {
+    mode = test
+    await assert.rejects(ensureSdk(root,true,abort.signal,true), {message:{
+      corrupt:'DSH_SDK_INVALID',cancel:'DSH_SDK_CANCELLED'
+    }[mode]})
+    assert.equal(await ensureSdk(root),dir)
+    assert(!fs.readdirSync(root).some(f=>f.startsWith('.sdk-stage-')))
+  }
+  console.log('PASS invalid pi lock, corrupt archive, cancellation and staging cleanup preserve base SDK')
+  mode = 'ok'
+  calls = 0
+  const upgrade = performance.now()
+  const all = await ensureSdk(root,true,undefined,true)
+  assert.equal(calls,87)
+  assert.notEqual(all,dir)
+  assert.notEqual(fs.statSync(licence).ino,fs.statSync(join(all,'node_modules/@deepseek-ai/dsh-app-boot/LICENSE')).ino)
+  console.log('PASS verified base + 87 cached archives',Math.round(performance.now()-upgrade),'ms')
+  const checkStart = performance.now()
+  const recheck = run('--import',noNetwork,installer,'verify-pi',root)
+  assert.equal(recheck.status,0,recheck.stderr)
+  assert.equal(recheck.stdout.trim(),all)
+  console.log('PASS pi full CLI verification',Math.round(performance.now()-checkStart),'ms')
+  const adapter = pathToFileURL(join(all,'node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js')).href
+  const imported = run('--permission','--allow-fs-read='+all,'--input-type=module','-e',
+    'import net from "node:net";net.Socket.prototype.connect=()=>process.exit(32);'+
+    'const m=await import('+JSON.stringify(adapter)+');console.log(JSON.stringify(m.supportedProtocols()))')
+  assert.equal(imported.status,0,imported.stderr)
+  assert.deepEqual(JSON.parse(imported.stdout).sort(),
+    ['anthropic-messages','google-generative-ai','openai-completions','openai-responses'])
+  console.log('PASS scoped official pi-ai adapter import and protocols',imported.stdout.trim())
+  fs.writeFileSync(join(all,'node_modules/@deepseek-ai/dsh-llm-pi-ai/LICENSE'),'corrupt')
+  await assert.rejects(ensureSdk(root,true,undefined,true),/DSH_SDK_INVALID/)
+  assert.equal(await ensureSdk(root),dir)
+  assert.equal(calls,87)
+  const fresh = fs.mkdtempSync(join(root,'fresh-'))
+  const initial = performance.now()
+  calls = 0
+  const full = await ensureSdk(fresh,true,undefined,true)
+  assert.equal(calls,238)
+  assert.deepEqual(fs.readdirSync(fresh),[full.slice(fresh.length+1)])
+  console.log('PASS fresh 238 archives offline install',Math.round(performance.now()-initial),'ms')
 } finally {
   fs.rmSync(root,{recursive:true,force:true})
 }

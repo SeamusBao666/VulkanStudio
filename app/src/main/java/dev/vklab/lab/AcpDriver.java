@@ -26,7 +26,9 @@ final class AcpDriver implements AgentDriver,AgentProvider {
     public Engine engine(){return Engine.ANTIGRAVITY;}
     // An empty choice explicitly means the CLI's default. A newly disclosed
     // default is not a user-requested switch. The reader pins its first value.
-    private boolean matches(String actual){return chosen.isEmpty()||chosen.equals(actual);}
+    private boolean matches(String actual){
+        return chosen.isEmpty()||chosen.equals(actual)||actual.isEmpty()&&!link.explicitChoice();
+    }
     public String modelName(){return chosen.isEmpty()?"CLI 默认（未声明型号）":chosen;}
     String interruption(){
         return link.client!=null&&link.client.failure() instanceof AcpClient.ModelChanged?"Antigravity 的实际模型或配置发生变化，任务已停止。请重新连接核对。":
@@ -63,9 +65,9 @@ final class AcpDriver implements AgentDriver,AgentProvider {
             if(!matches(session.model())){
                 // A new session can start on the original default. Reapply only an
                 // explicit choice and require its acknowledgement before prompting.
-                // For resume, AcpClient has already checked the prior model and effort.
-                if(previous==null&&!session.model().isEmpty()&&!link.initialModel.isEmpty()&&
-                    !session.model().equals(link.initialModel)||!session.models().contains(chosen))
+                // A missing default does not compel a model switch. A positive
+                // mismatch with an implicit default must never be silently reset.
+                if(!link.explicitChoice()||!session.models().contains(chosen))
                     throw new AcpClient.ModelChanged();
                 session=agent.select(chosen);
             }

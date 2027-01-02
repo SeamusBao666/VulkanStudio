@@ -1,4 +1,24 @@
-# QA87 · DeepSeek Harness
+# DeepSeek Harness
+
+## QA88 可选多账号扩展
+
+在个人 CLI 版的账号页绑定 API Key，选择账号和型号后点 Agent · DeepSeek Harness。首次使用以下四家时按提示安装或核验同一份官方 pi-ai 组件。DeepSeek 仍使用原有小组件。两套安装回执独立绑定 Termux 更新版本，停用时一起撤销，组件文件仍保留。选择模型、工具审批、停止及查看结果都在 VicoFun 内完成。模型目录缺少工具或协议声明时显示试用状态。收到明确否定时仅拦截相关型号或选项。
+
+| 现有 API 账号 | 固定官方请求 | 回复中核对的字段 |
+| --- | --- | --- |
+| OpenAI 平台 | api.openai.com/v1/responses，Bearer，store 为 false | response.model |
+| Claude | api.anthropic.com/v1/messages，x-api-key | message_start 中的 message.model |
+| Gemini | generativelanguage.googleapis.com/v1beta/models/{id}:streamGenerateContent?alt=sse，x-goog-api-key | modelVersion |
+| 智谱国内通用 API | open.bigmodel.cn/api/paas/v4/chat/completions，Bearer | Chat Completions 分块的 model |
+| DeepSeek | api.deepseek.com/anthropic/v1/messages，x-api-key | message_start 中的 message.model |
+
+OpenAI、Claude 和 Gemini 沿用现有账号的动态目录。智谱沿用本地预设及用户手填的精确型号，不推断 Coding Plan 或国际站授权。ChatGPT 订阅的 SIWC 接口使用独立工具契约，当前未核实 pi-ai 的平铺函数及输入格式，保留待验证提示，未接入私有服务。没有账号或型号回退。扩展沿用用户选定的思考等级，未选时使用服务默认。Claude 显式等级使用 adaptive，Gemini 显式等级使用 thinkingLevel。
+
+扩展启动时只注册一个 vfroute 账号、一个型号和对应协议。进程只获得本次回环授权，无厂商密钥。DshPiRequest 核验出站系统提示、历史摘要、回执和完整工具目录的协议投影。Claude 及 Gemini 的 schema 转换仅用于发往模型的声明。编辑器执行前仍核验原始参数、草稿、范围和审批。ApiProvider 使用当前账号请求固定厂商，忽略终端的请求头和目的地。DshPiReply 在放行每次原始 SSE 前核验响应型号、工具、参数和完整结束事件，DshClient 另核验 SDK 事件。返回不同快照或未证实别名、缺失型号、截断或取消均不得执行该回复声明的工具。型号只代表厂商响应中的声明。SDK 的默认模型名不能单独证明实际使用的型号。
+
+在下方离线命令增加 `--pi-root "$piRoot"` 可同时验证扩展。该目录包含经 install-pi 安装的独立 SDK 目录。Windows 桌面使用打包启动脚本和原厂 SDK，模拟 HTTPS、授权宿主及 Termux 管道。四家均覆盖读取、修改、回执、最终正文、错型零工具、取消后不写入及拒绝修改。另覆盖 OpenAI 的 none 及 Claude、Gemini 的 high。测试不代表真实账号权限、手机可用性或服务返回精确型号。合并后需在个人 CLI 版复验授权与安装、目录和实际服务响应。
+
+## QA87 原有 DeepSeek 小组件
 
 仅面向个人 CLI 构建。QA87 已合并基于 QA86 的共享 Termux 和 DSH 改动。共享侧已提供以下接口，无需另改启动器或粘贴命令。
 
@@ -18,7 +38,7 @@
 - 账号密钥仅供编辑器的固定 HTTPS 连接使用，禁止重定向。DSH 只收到本轮 127.0.0.1 Messages 与 MCP 能力。DshWire 检查整个请求的系统说明、初始提示、历史、思考签名、工具定义和回执，再经 ApiProvider 发往 https://api.deepseek.com/anthropic/v1/messages。无 SDK 遥测、插件清单、会话日志或本地请求头转发。SDK 仅加载固定官方模块，不修改上游、文件锁、fsync 或 V8 私有接口。
 - 每轮最多请求 8192 个输出 token，并服从模型声明的更低上限。先完整核验原始 UTF-8 SSE，最大 8 MiB 且服从现有内存预算。要求 message_start 的真实响应模型字段与选择一致，输出截断、错型、身份缺失或未知事件都停止。字段证明仅限服务端声明。为在工具前完成核验，当前不流式展示正文。
 - 原始 tool_use、SDK 事件、MCP 调用须匹配并只能消费一次。执行走 StudioOperator 的同一 Workspace.prepare、草稿版本、审批和 TaskActions 路径。新批次要核对上一批回执。撤权或断线会关闭端点及配对，迟到的批准无效。工具的原始媒体不发往文本会话。
-- 详见 [组件锁与许可](package_README.md)。APK 个人版只增加三份启动和安装资产共 33,503 字节，另有 Java 和文案。用户确认后才安装官方包。已有兼容 Node 时约 11 MB 下载、68 MB 占用。PICO 上 Node 与 6 个依赖额外下载 24,175,956 字节，私有目录占 105,558 KiB。SDK 目录 65,876 KiB。两者合计约 167.4 MiB，不含 Termux、索引和临时缓存。安装先尝试已有可执行的兼容 Node。若不可用，使用签名仓库索引和 apt-get download 取 nodejs-lts、libc++、openssl、c-ares、libicu、libsqlite、zlib，逐包核对架构、版本和 SHA-256，再由 dpkg-deb -x 在临时目录完整解包。验证 Node 后原子发布到 ~/.vf-dsh/node-aarch64，仅 Node 进程使用独立的动态库路径。未替换用户原有安装或执行系统升级。不对其他 CLI 设置动态库路径。不依赖 npm、pnpm、原生插件或 VM。Node 权限和 TCP 限制是纵深校验，不能抵御已攻陷的 Termux。
+- 详见 [组件锁与许可](package_README.md)。QA87 的 APK 个人版增加三份启动和安装资产共 33,503 字节，另有 Java 和文案。用户确认后才安装官方包。已有兼容 Node 时约 11 MB 下载、68 MB 占用。PICO 上 Node 与 6 个依赖额外下载 24,175,956 字节，私有目录占 105,558 KiB。SDK 目录 65,876 KiB。两者合计约 167.4 MiB，不含 Termux、索引和临时缓存。安装先尝试已有可执行的兼容 Node。若不可用，使用签名仓库索引和 apt-get download 取 nodejs-lts、libc++、openssl、c-ares、libicu、libsqlite、zlib，逐包核对架构、版本和 SHA-256，再由 dpkg-deb -x 在临时目录完整解包。验证 Node 后原子发布到 ~/.vf-dsh/node-aarch64，仅 Node 进程使用独立的动态库路径。未替换用户原有安装或执行系统升级。不对其他 CLI 设置动态库路径。不依赖 npm、pnpm、原生插件或 VM。Node 权限和 TCP 限制是纵深校验，不能抵御已攻陷的 Termux。
 - 上游提供适用的 Android 官方宿主、可强制限定工具与持久化的配置，以及工具执行前可核验的响应型号时，可逐项撤掉启动器、依赖安装器和双重校验。版本升级要重审锁文件、许可证、默认插件和实际载荷，不能仅更新版本字符串。
 
 ## 离线复验

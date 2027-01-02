@@ -59,13 +59,25 @@ def check_registry(cache, name, entry):
     return dist['signatures'][0]['keyid']
 
 
-def closure(old):
+PI_MANIFEST = MANIFEST.with_name('pi-lock.json')
+# No root LICENSE in these exact tarballs. Do not infer a grant from this exception.
+# Audit the original license sources and keep any separate notices with the release.
+NO_ROOT_NOTICE = {'@aws-sdk/credential-provider-http', '@aws-sdk/credential-provider-login',
+                  '@aws-sdk/nested-clients', '@earendil-works/pi-ai', '@earendil-works/pi-schema',
+                  '@earendil-works/pi-telemetry', 'data-uri-to-buffer', 'proxy-agent-negotiate'}
+DUPLICATES = {'node_modules/gaxios/node_modules/' + p + '/dist/index.js'
+              for p in ('agent-base', 'https-proxy-agent')}
+
+
+def closure(old, pi=False):
     raw = (old/'android-arm64/package-lock.json').read_bytes()
     assert hashlib.sha256(raw).hexdigest() == LOCK_SHA
     lock = json.loads(raw)['packages']
     plan = (old/'android-arm64/dry-run.json').read_text('utf-8-sig')
     android = {Path(i['path']).relative_to(old/'android-arm64').as_posix() for i in json.loads(plan[plan.index('{'):])['add']}
     todo = ['node_modules/@deepseek-ai/dsh-' + p for p in ROOTS.split()]
+    if pi:
+        todo.append('node_modules/@deepseek-ai/dsh-llm-pi-ai')
     assert all(lock[key]['version'] == VERSION for key in todo)
     picked = {}
     while todo:
@@ -74,7 +86,9 @@ def closure(old):
             continue
         assert key in android
         entry = picked[key] = lock[key]
-        assert not entry.get('hasInstallScript')
+        # The pinned protobufjs warning checks dependency notation only. Never run it.
+        assert not entry.get('hasInstallScript') or (
+            pi and key == 'node_modules/protobufjs' and entry['version'] == '7.6.6')
         for kind in ('dependencies', 'optionalDependencies', 'peerDependencies'):
             for dep in entry.get(kind, {}):
                 root = key
@@ -88,16 +102,18 @@ def closure(old):
                                 or entry.get('peerDependenciesMeta', {}).get(dep, {}).get('optional')), dep
                         break
                     root = root.rsplit('/node_modules/', 1)[0] if '/node_modules/' in root else ''
-    assert len(picked) == 151
+    assert len(picked) == (238 if pi else 151)
     return picked
 
 
-def generate(old):
+def generate(old, pi=False):
     cache = old/'npm-cache/_cacache'
     rows, files = [], {}
     keys, licenses = Counter(), Counter()
     notices = []
-    for key, entry in sorted(closure(old).items()):
+    missing, duplicates = set(), set()
+    baseline = closure(old) if pi else {}
+    for key, entry in sorted(closure(old, pi).items()):
         name = key.split('node_modules/')[-1]
         keys[check_registry(cache, name, entry)] += 1
         archive = content(cache, entry['integrity'])
@@ -105,32 +121,45 @@ def generate(old):
         assert license_id in ('MIT', 'ISC', 'BSD-3-Clause', 'Apache-2.0', '0BSD')
         licenses[license_id] += 1
         assert entry['integrity'].startswith('sha512-')
-        rows.append([key.removeprefix('node_modules/'), entry['version'], license_id,
-                     archive.stat().st_size, entry['integrity'][7:]])
+        if key not in baseline:
+            rows.append([key.removeprefix('node_modules/'), entry['version'], license_id,
+                         archive.stat().st_size, entry['integrity'][7:]])
+        root = {'@types/node':'node', '@types/retry':'retry'}.get(name, 'package')
         manifest = None
         licensed = False
         with tarfile.open(archive, 'r|gz') as tar:
             for m in tar:
                 if m.isdir():
                     continue
-                assert m.isfile() and m.name.startswith('package/') and re.fullmatch(r'[a-zA-Z0-9_.$@+/-]+', m.name)
+                assert m.isfile() and m.name.startswith(root + '/') and re.fullmatch(r'[a-zA-Z0-9_.$@+/-]+', m.name)
                 path = PurePosixPath(key, *PurePosixPath(m.name).parts[1:])
                 assert '..' not in path.parts and path.suffix not in ('.node', '.so', '.wasm', '.exe')
                 data = tar.extractfile(m).read()
-                if m.name == 'package/package.json':
+                if m.name == root + '/package.json':
                     manifest = json.loads(data)
                 if path.name.lower().startswith(('license', 'licence', 'copyright', 'copying', 'notice')):
                     assert data.strip()
                     notices.append(path)
                     licensed |= path.parent == PurePosixPath(key)
-                assert path.as_posix() not in files
-                files[path.as_posix()] = len(data), hashlib.sha256(data).digest()
-        assert licensed and manifest and manifest['name'] == name and manifest['version'] == entry['version']
+                posix = path.as_posix()
+                value = len(data), hashlib.sha256(data).digest()
+                if posix in files:
+                    assert pi and posix in DUPLICATES and posix not in duplicates and files[posix] == value
+                    duplicates.add(posix)
+                files[posix] = value
+        if not licensed:
+            missing.add(name)
+        assert manifest and manifest['name'] == name and manifest['version'] == entry['version']
         assert manifest['license'] == license_id
-        assert not set(manifest.get('scripts', {})).intersection(('preinstall', 'install', 'postinstall'))
-    assert len(files) == 6106 and sum(n for n, _ in files.values()) == 48507354
-    assert sum(p[3] for p in rows) == 10982723
-    assert len(notices) == 154
+        hooks = {k:v for k,v in manifest.get('scripts', {}).items() if k in ('preinstall','install','postinstall')}
+        assert not hooks or (pi and name == 'protobufjs' and entry['version'] == '7.6.6'
+                            and hooks == {'postinstall':'node scripts/postinstall'})
+    assert missing == (NO_ROOT_NOTICE if pi else set())
+    assert duplicates == (DUPLICATES if pi else set())
+    assert len(files) == (17806 if pi else 6106)
+    assert sum(n for n, _ in files.values()) == (127432902 if pi else 48507354)
+    assert sum(p[3] for p in rows) == (13676072 if pi else 10982723)
+    assert len(notices) == (238 if pi else 154)
     tree = hashlib.sha256()
     for path, (_, digest) in sorted(files.items()):
         tree.update(path.encode() + b'\0' + digest)
@@ -149,9 +178,10 @@ if __name__ == '__main__':
     parser.add_argument('r3', type=Path, help='R3 lab with Android plan, npm lock and cached tarballs')
     parser.add_argument('--write', action='store_true', help='regenerate the reviewed lock file')
     args = parser.parse_args()
-    payload = generate(args.r3.resolve())
-    print('lock.json bytes', len(payload), 'sha256', hashlib.sha256(payload).hexdigest())
-    if args.write:
-        MANIFEST.write_bytes(payload)
-    else:
-        assert payload == MANIFEST.read_bytes()
+    for target in (MANIFEST,PI_MANIFEST):
+        payload = generate(args.r3.resolve(), target == PI_MANIFEST)
+        print(target.name, 'bytes', len(payload), 'sha256', hashlib.sha256(payload).hexdigest())
+        if args.write and target == PI_MANIFEST:
+            target.write_bytes(payload)
+        else:
+            assert payload == target.read_bytes()

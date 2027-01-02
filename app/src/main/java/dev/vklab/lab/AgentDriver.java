@@ -19,7 +19,8 @@ public interface AgentDriver extends AutoCloseable {
 
         public boolean supports(String provider){
             return switch(this){
-                case DSH -> "DEEPSEEK".equals(provider);
+                case DSH -> "DEEPSEEK".equals(provider)||"OPENAI".equals(provider)||"CLAUDE".equals(provider)
+                    ||"GEMINI".equals(provider)||"GLM".equals(provider);
                 case ANTIGRAVITY -> "ANTIGRAVITY".equals(provider);
                 case CODEX -> "CHATGPT".equals(provider)||"OPENAI".equals(provider)||"DEEPSEEK".equals(provider)||"GLM".equals(provider);
                 case ADK -> "LOCAL".equals(provider)||"CHATGPT".equals(provider)||"OPENAI".equals(provider)||"DEEPSEEK".equals(provider)

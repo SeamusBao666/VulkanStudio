@@ -12,14 +12,16 @@ APP = ROOT / 'app/src/main/java/dev/vklab/lab'
 ASSETS = ROOT / 'app/src/cliProduct/assets/dsh'
 JAVA = Path(os.environ['JAVA_HOME']) / 'bin'
 SOURCES = ('AgentDriver AgentProvider ModelProvider ApiProvider ApiVendor ApiCatalog Protocol ApiReply StudioActionSchema ToolMenu McpServer TaskActions LocalBridge ToolSummary McpTraffic '
-           'CliMcpBindings CliMcp CliEndpoint DshClient DshWire DshDriver').split()
+           'CliMcpBindings CliMcp CliEndpoint DshClient DshWire DshDriver DshRoute DshPiRequest DshPiReply').split()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--browser-only', action='store_true', help='Exercise only the shared text browser menu through the DSH SDK')
+    parser.add_argument('--browser-only', action='store_true', help='Test browser tools only, including extensions when --pi-root is supplied')
     parser.add_argument('--node', required=True, type=Path)
     parser.add_argument('--sdk-root', required=True, type=Path, help='Parent directory of the verified sdk-* tree')
+    parser.add_argument('--pi-root', type=Path, help='Also run the official pi-ai SDK extension against mock HTTPS')
+    parser.add_argument('--only', choices=['OPENAI','GLM','GEMINI','CLAUDE'], help='Run the specified extension fixture only')
     parser.add_argument('--classes', type=Path, default=ROOT / 'app/build/intermediates/javac/debug/compileDebugJavaWithJavac/classes')
     parser.add_argument('--jars', default=os.environ.get('STUDIO_TEST_JARS'), help='org.json and Gson jars on the classpath')
     parser.add_argument('--tmp', type=Path)
@@ -31,6 +33,12 @@ def main():
     sdk = subprocess.check_output([node, '--no-addons', ASSETS / 'install.mjs', 'verify',
                                    options.sdk_root.resolve(strict=True)], text=True, timeout=60,
                                   env={k: v for k, v in os.environ.items() if k.upper() in ('SYSTEMROOT', 'WINDIR')}).strip()
+    if options.only and not options.pi_root:
+        parser.error('--only requires --pi-root')
+    if options.pi_root:
+        pi = subprocess.check_output([node, '--no-addons', ASSETS / 'install.mjs', 'verify-pi',
+                                      options.pi_root.resolve(strict=True)], text=True, timeout=60,
+                                     env={k: v for k, v in os.environ.items() if k.upper() in ('SYSTEMROOT', 'WINDIR')}).strip()
     with tempfile.TemporaryDirectory(dir=options.tmp, prefix='dsh-check-') as work:
         out = Path(work).resolve()
         # Same Android JSON substitutes as the editor's desktop contract checks.
@@ -42,7 +50,7 @@ def main():
             if name in ('JsonReader', 'JsonToken', 'MalformedJsonException', 'Bitmap', 'SystemClock', 'Handler'):
                 (out / (name+'.java')).write_text(ast.literal_eval(value), encoding='utf-8')
         deps = [str(out), options.jars]
-        checks = ['ClientChecks', 'WireChecks', 'ProviderChecks', 'DriverChecks']
+        checks = ['ClientChecks', 'WireChecks', 'ProviderChecks', 'PiRequestChecks', 'PiReplyChecks', 'DriverChecks']
         if options.ui_classpath:
             deps.append(options.ui_classpath)
             checks.append('SelectionChecks')
@@ -53,6 +61,14 @@ def main():
         subprocess.run([JAVA / 'javac', '--release', '17', '-encoding', 'UTF-8', '-classpath', cp, '-d', out,
                         *out.glob('*.java'), *(APP / (f+'.java') for f in SOURCES),
                         HERE / 'MultiChecks.java', HERE / 'BrowserChecks.java', *(HERE / (f+'.java') for f in checks)], check=True, timeout=60)
+        if options.pi_root:
+            vendors = [options.only] if options.only else ['GLM', 'CLAUDE', 'OPENAI', 'GEMINI']
+            for vendor in vendors:
+                subprocess.run([JAVA / 'java', '-cp', cp, 'dev.vklab.lab.DriverChecks', node, pi,
+                                ASSETS / 'sdk.mjs', out, vendor, *(['browser'] if options.browser_only else [])],
+                               check=True, timeout=120)
+        if options.only:
+            return
         for test in (['DriverChecks'] if options.browser_only else checks):
             args = [node, sdk, ASSETS / 'sdk.mjs', out] if test == 'DriverChecks' else []
             if options.browser_only:

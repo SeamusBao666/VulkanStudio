@@ -59,7 +59,9 @@ public final class ProviderChecks {
     }
     static final class Fixture implements ApiProvider.Open,ModelProvider.Observer {
         final List<String> replies=new ArrayList<>();
-        final ApiProvider provider=new ApiProvider(DEEPSEEK,this,this);
+        final ApiProvider provider;
+        Fixture(){this(DEEPSEEK);}
+        Fixture(ApiVendor account){provider=new ApiProvider(account,this,this);}
         java.util.function.Consumer<Mock> setup=c->{};
         Mock last;
         int opened,received,posted;

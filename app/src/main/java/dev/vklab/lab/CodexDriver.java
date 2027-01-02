@@ -154,12 +154,11 @@ final class CodexDriver implements AgentDriver, ServiceConnection {
         if(engine==Engine.CODEX&&!BuildConfig.CLI_RUNTIME&&!BuildConfig.CODEX_ISOLATED)
             return BuildConfig.PLAY?R.string.engine_no_play:R.string.engine_no_server;
         if(engine==Engine.DSH){
-            if(!BuildConfig.CLI_RUNTIME||vendor!=ApiVendor.DEEPSEEK)return R.string.engine_unsupported_account;
+            if(!BuildConfig.CLI_RUNTIME)return R.string.engine_unsupported_account;
+            if(vendor==null)return R.string.dsh_plan;
             String id=choice.slug();
             if(!custom&&id.isEmpty())return 0; // Let the user open setup before picking a model.
-            var list=vendor.directorySnapshot();
-            return !custom&&list!=null&&vendor.listed(id)&&list.allowsDsh(id)&&!DshDriver.effort(choice.effort()).isEmpty()?
-                0:R.string.dsh_model;
+            return DshRoute.allows(vendor,choice,custom)?0:R.string.dsh_model;
         }
         if(vendor==null)return 0; // SIWC enrollment and model list are verified by ChatGptProvider.
         if(!engine.supports(vendor.name())){

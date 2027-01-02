@@ -93,7 +93,9 @@ final class AcpDeviceChecks {
         check(AcpLink.CWD.equals(params.getString("cwd"))&&params.getJSONArray("additionalDirectories").length()==0,"roots");
         if(again)check("session-qa".equals(params.getString("sessionId")),"resume");
         bind(params);
-        answer(open,config(again?"selected-qa":"default-qa"));
+        // Same-session resume can omit the config, while the first session must
+        // still receive explicit confirmation for a user-chosen model.
+        answer(open,again?obj():config("default-qa"));
         if(!again){
             var select=request("session/set_config_option");
             check("selected-qa".equals(select.getJSONObject("params").getString("value")),"effective selection");
@@ -264,6 +266,8 @@ final class AcpDeviceChecks {
             check(discovery.getJSONObject("params").getJSONArray("mcpServers").length()==0,"discovery has no grant");
             // Open with no model, then publish the account catalog on its own frame.
             // No permissions or tools are attached until a real editor task starts.
+            out.println(obj("jsonrpc","2.0","method","session/update","params",obj("sessionId","discovery-qa",
+                "update",obj("sessionUpdate","current_mode_update","currentModeId","default"))));
             answer(discovery,obj("sessionId","discovery-qa","configOptions",new JSONArray()));
             test.awaitUi(()->link.ready()&&link.chosen.isEmpty(),"undeclared default");
             out.println(obj("jsonrpc","2.0","method","session/update","params",obj("sessionId","discovery-qa",

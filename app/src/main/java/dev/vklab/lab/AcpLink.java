@@ -50,6 +50,7 @@ final class AcpLink implements AutoCloseable {
         initialModel=now.model();
         if(!explicit)chosen=initialModel;
     }
+    boolean explicitChoice(){return explicit;}
     void choose(String id){
         chosen=id;
         explicit=!id.isEmpty();

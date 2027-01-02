@@ -17,7 +17,8 @@ final class DshCommand {
         if(install?link!=null:link==null||!link.direct)throw new IllegalArgumentException();
         try{
             return build(install,install?0:link.port(),install?null:link.proof(),
-                asset(context,"install.mjs"),asset(context,"lock.json"),asset(context,"sdk.mjs"));
+                asset(context,"install.mjs"),asset(context,"lock.json"),asset(context,"sdk.mjs"),
+                ApiVendor.selected==ApiVendor.DEEPSEEK?null:asset(context,"pi-lock.json"));
         }catch(IOException e){throw new IllegalStateException("DSH assets unavailable",e);}
     }
 
@@ -34,7 +35,8 @@ final class DshCommand {
         catch(NoSuchAlgorithmException e){throw new AssertionError(e);}
     }
 
-    private static String[] build(boolean install,int port,String proof,byte[] installer,byte[] lock,byte[] boot){
+    private static String[] build(boolean install,int port,String proof,byte[] installer,byte[] lock,byte[] boot,byte[] piLock){
+        String action=(install?"install":"verify")+(piLock==null?"":"-pi");
         String setup="""
             for tool in apt-get apt-cache dpkg-deb; do [[ -x $PREFIX/bin/$tool ]] || fail TOOLS; done
             fetch=$(mktemp -d "$tmp/fetch.XXXXXXXXXX") || fail STORAGE
@@ -86,7 +88,7 @@ final class DshCommand {
               if [[ -n $tmp && $tmp == "$ROOT"/task.* && -d $tmp && ! -L $tmp && -O $tmp ]]; then
                 cd "$ROOT" || exit "$code"
                 if [[ $fetch == "$tmp"/fetch.* && -d $fetch && ! -L $fetch && -O $fetch ]]; then rm -rf -- "$fetch"; fi
-                rm -f -- "$tmp/install.mjs" "$tmp/lock.json" "$tmp/sdk.mjs"
+                rm -f -- "$tmp/install.mjs" "$tmp/lock.json" "$tmp/pi-lock.json" "$tmp/sdk.mjs"
                 if [[ -d $tmp/home && ! -L $tmp/home ]]; then
                   rm -f -- "$tmp/home/package.json" "$tmp/home/sdk.yml" "$tmp/home/.anonymous-user-id"
                   if [[ -d $tmp/home/.cordis && ! -L $tmp/home/.cordis ]]; then
@@ -125,6 +127,7 @@ final class DshCommand {
             unpack "$1" install.mjs @INSTALL
             unpack "$2" lock.json @LOCK
             unpack "$3" sdk.mjs @BOOT
+            @EXTRA
             set --
             # Keep the private dynamic linker path out of the shell, apt and all editor tools.
             private="$ROOT/node-aarch64"
@@ -165,13 +168,18 @@ final class DshCommand {
             vf_step @READY
             @FINISH
             """.replace("@STATUS",TermuxCommand.STATUS).replace("@STEP",install?"SDK":"VERIFY")
-                .replace("@PREPARE",install?setup:"fail VERSION").replace("@ACTION",install?"install":"verify")
+                .replace("@PREPARE",install?setup:"fail VERSION").replace("@ACTION",action)
+                .replace("@EXTRA",piLock==null?"":"unpack \"$4\" pi-lock.json "+hash(piLock))
                 .replace("@INSTALL",hash(installer)).replace("@LOCK",hash(lock)).replace("@BOOT",hash(boot))
                 .replace("@READY",install?"DONE":"CONNECT").replace("@FINISH",launch).strip();
         var b64=Base64.getEncoder();
-        return new String[]{"-i","ROOT="+ROOT,"HOME="+ROOT,"PREFIX="+PREFIX,"PATH="+PREFIX+"/bin:/system/bin",
+        String[] args={"-i","ROOT="+ROOT,"HOME="+ROOT,"PREFIX="+PREFIX,"PATH="+PREFIX+"/bin:/system/bin",
             "TMPDIR="+PREFIX+"/tmp","LANG=C.UTF-8","TERM=xterm-256color","ANDROID_DATA=/data","ANDROID_ROOT=/system",
             "NODE_NO_WARNINGS=1",PREFIX+"/bin/bash","--noprofile","--norc","-c",script,"vf",
             b64.encodeToString(installer),b64.encodeToString(lock),b64.encodeToString(boot)};
+        if(piLock==null)return args;
+        var extended=java.util.Arrays.copyOf(args,args.length+1);
+        extended[args.length]=b64.encodeToString(piLock);
+        return extended;
     }
 }

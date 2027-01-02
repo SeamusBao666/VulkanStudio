@@ -238,7 +238,21 @@ final class ApiProvider implements AgentProvider {
                    Admission admission)throws Exception{
         var directory=vendor.directorySnapshot();
         String id=choice.slug();
-        if(vendor!=ApiVendor.DEEPSEEK||directory==null||!directory.allowsDsh(id)||!vendor.listed(id))
+        if(vendor!=ApiVendor.DEEPSEEK){
+            if(!DshRoute.allows(vendor,choice,false)||!id.equals(resolve(choice,false,true)))
+                throw new Failure("DSH 需要重新核对当前目录、型号和工具能力",Reason.OTHER);
+            // The driver already checked the exact path (including Gemini ID), history,
+            // tool schemas, limits and effort. Never take an endpoint from Termux.
+            var request=ApiReply.strict(body);
+            if(vendor==ApiVendor.GEMINI?request.has("model")||request.has("stream"):
+                !id.equals(request.opt("model"))||!Boolean.TRUE.equals(request.opt("stream"))||
+                vendor==ApiVendor.OPENAI&&!Boolean.FALSE.equals(request.opt("store")))
+                throw new Failure("DSH 请求与所选协议或型号不匹配",Reason.OTHER);
+            deliverDsh(vendor==ApiVendor.OPENAI?vendor.codexUrl():vendor.url(id),
+                ModelProvider.utf8(body,vendor.bodyLimit()),body.length(),directory,sink,admission);
+            return;
+        }
+        if(directory==null||!directory.allowsDsh(id)||!vendor.listed(id))
             throw new Failure("DSH 需要从当前 DeepSeek 目录选择支持 Messages 和工具的模型",Reason.OTHER);
         String level=switch(choice.effort()){case "off"->"none";case ""->"high";default->choice.effort();};
         boolean off=level.equals("none");
@@ -254,9 +268,13 @@ final class ApiProvider implements AgentProvider {
                     (off?request.has("output_config"):!Protocol.same(Protocol.obj("effort",level),request.opt("output_config"))))
                 throw new IOException();
         }catch(Exception bad){throw new Failure("DSH 请求与所选模型或思考强度不匹配",Reason.OTHER);}
+        deliverDsh(DSH_URL,payload,body.length(),directory,sink,admission);
+    }
+    private void deliverDsh(String endpoint,byte[] payload,int characters,ApiCatalog directory,
+                            java.util.function.Consumer<String> sink,Admission admission)throws Exception{
         checkDirectory(directory);
-        admission.before(body.length(),false);
-        String reply=post(DSH_URL,payload,directory,(input,type)->{
+        admission.before(characters,false);
+        String reply=post(endpoint,payload,directory,(input,type)->{
             if(type==null||!"text/event-stream".equalsIgnoreCase(type.split(";",2)[0].trim()))throw new IOException();
             var out=new ByteArrayOutputStream();
             var marker=new EndMarker();

@@ -12,17 +12,22 @@ final class CliEndpoint implements AutoCloseable {
     private final ServerSocket socket;
     private final Set<Socket> active=ConcurrentHashMap.newKeySet();
     private final ThreadPoolExecutor io=new ThreadPoolExecutor(0,6,12,TimeUnit.SECONDS,new SynchronousQueue<>());
-    private final String path,type,session;
+    private final String path,type,session,auth;
     private final Handler handler;
     final String token=UUID.randomUUID().toString()+UUID.randomUUID();
     int port(){return socket.getLocalPort();}
     CliEndpoint(String path,String type,Handler handler)throws IOException{
-        this(path,type,null,handler);
+        this(path,type,null,"authorization",handler);
     }
     static CliEndpoint messages(String session,Handler handler)throws IOException{
-        return new CliEndpoint("/v1/messages","text/event-stream",Objects.requireNonNull(session),handler);
+        return new CliEndpoint("/v1/messages","text/event-stream",Objects.requireNonNull(session),"x-api-key",handler);
     }
-    private CliEndpoint(String path,String type,String session,Handler handler)throws IOException{
+    static CliEndpoint pi(DshRoute route,String model,Handler handler)throws IOException{
+        if(route==DshRoute.DEEPSEEK)throw new IllegalArgumentException();
+        return new CliEndpoint(route.localPath(model),"text/event-stream",null,route.auth,handler);
+    }
+    private CliEndpoint(String path,String type,String session,String auth,Handler handler)throws IOException{
+        this.auth=auth;
         this.path=path;this.type=type;this.session=session;this.handler=handler;
         socket=new ServerSocket(0,6,InetAddress.getByName("127.0.0.1"));
         new Thread(this::accept,"Runtime-"+port()).start();
@@ -59,9 +64,11 @@ final class CliEndpoint implements AutoCloseable {
                 if(k<=0||headers.put(h.substring(0,k).toLowerCase(Locale.ROOT),h.substring(k+1).strip())!=null)return;
             }
             var out=c.getOutputStream();
-            boolean authorized=session==null?("Bearer "+token).equals(headers.get("authorization")):
-                token.equals(headers.get("x-api-key"))&&!headers.containsKey("authorization")&&
-                session.equals(headers.get("x-deepseek-harness-session-id"));
+            String expected=auth.equals("authorization")?"Bearer "+token:token;
+            boolean authorized=expected.equals(headers.get(auth))&&
+                (session==null||session.equals(headers.get("x-deepseek-harness-session-id")));
+            for(String name:List.of("authorization","x-api-key","x-goog-api-key"))
+                if(!auth.equals(name)&&headers.containsKey(name))authorized=false;
             if(!authorized||headers.containsKey("origin")||
                !("127.0.0.1:"+port()).equals(headers.get("host"))){
                 reply(out,"401 Unauthorized","");return;

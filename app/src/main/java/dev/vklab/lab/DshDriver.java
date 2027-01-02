@@ -39,6 +39,11 @@ final class DshDriver implements AgentDriver,DshClient.Events {
     private volatile Draft target;
     private List<Definition> menu;
     private DshWire wire;
+    private DshRoute route;
+    private DshPiRequest requests;
+    private DshPiReply replies;
+    private final Map<String,String> sdkIds=new ConcurrentHashMap<>();
+    private final Map<String,Candidate> bySdkId=new ConcurrentHashMap<>();
     private String prompt,effort;
     private int maxTokens;
     private volatile boolean succeeded;
@@ -86,8 +91,8 @@ final class DshDriver implements AgentDriver,DshClient.Events {
     private void phase(String text){step=new Step(text,System.nanoTime());}
     void network(ModelProvider.Stage state){
         if(!posting.get())return;
-        if(state==ModelProvider.Stage.WAITING)phase("已发送，等待 DeepSeek 响应");
-        if(state==ModelProvider.Stage.HEADERS)phase("接收 DeepSeek 响应");
+        if(state==ModelProvider.Stage.WAITING)phase("已发送，等待模型响应");
+        if(state==ModelProvider.Stage.HEADERS)phase("接收模型响应");
         if(state==ModelProvider.Stage.CHECKING)phase("收到结束标记，等待传输结束");
     }
     void received(int n){
@@ -103,7 +108,7 @@ final class DshDriver implements AgentDriver,DshClient.Events {
         if(posting.get()&&transfer!=null){
             if(transfer==ModelProvider.Stage.CHECKING)label="收到结束标记，等待传输结束 · "+bytes+" B";
             if(transfer==ModelProvider.Stage.UPLOAD)label="正在上传请求";
-            if(transfer==ModelProvider.Stage.WAITING)label="已发送，等待 DeepSeek 响应";
+            if(transfer==ModelProvider.Stage.WAITING)label="已发送，等待模型响应";
             if(transfer==ModelProvider.Stage.HEADERS)label=bytes==0?"已连接，等待响应数据":
                 "接收响应流 "+bytes+" B · 最近收包 "+seconds(received)+" 秒前";
         }
@@ -145,9 +150,6 @@ final class DshDriver implements AgentDriver,DshClient.Events {
     private void active()throws IOException{
         if(closed.get()||Thread.currentThread().isInterrupted())throw new InterruptedIOException();
     }
-    static String effort(String level){
-        return switch(level){case "none","off"->"off";case ""->"high";case "low","high","max"->level;default->"";};
-    }
     private void current()throws IOException{
         active();
         if(host.update()!=null||!host.actions().definitions().equals(menu))
@@ -159,34 +161,40 @@ final class DshDriver implements AgentDriver,DshClient.Events {
         try{
             active();
             if(!images.isEmpty())throw new ModelProvider.Failure("DSH 当前仅支持文本，请移除图片。",ModelProvider.Reason.NO_VISION);
-            effort=effort(model.effort());
-            check("DEEPSEEK".equals(model.provider())&&!model.id().isBlank()&&!effort.isEmpty());
+            route=DshRoute.valueOf(model.provider());
+            effort=route.effort(model.effort());
+            check(effort!=null&&ApiCatalog.validId(ApiVendor.valueOf(model.provider()),model.id()));
             maxTokens=(int)Math.min(8192,model.outputTokens()>0?model.outputTokens():8192);
             host=task;
             workspace=host.workspace();
             check(!workspace.browserOnly());
             target=workspace.snapshot();
             menu=List.copyOf(host.actions().definitions());
-            wire=new DshWire(model.id(),menu);
+            if(route==DshRoute.DEEPSEEK)wire=new DshWire(model.id(),menu);
+            else{
+                requests=new DshPiRequest(route.protocol,model.id(),menu);
+                replies=new DshPiReply(route.protocol,model.id(),menu);
+            }
             prompt="Use only vf MCP tools for this task. Verify state after changing projects. No external files or credentials.\n"+guide+"\n"+text;
             ModelProvider.utf8(prompt,Protocol.LIMIT);
             current();
             tools=new CliEndpoint("/mcp","application/json",this::dispatch);
-            api=CliEndpoint.messages(session,this::message);
+            api=wire!=null?CliEndpoint.messages(session,this::message):CliEndpoint.pi(route,model.id(),this::message);
             active();
             try(var socket=link.pair()){
                 phase("已连接，等待 SDK 启动");
                 socket.setSoTimeout(45000);
                 active();
                 var bootstrap=obj("model",model.id(),"api",api.port(),"apiToken",api.token,
-                    "mcp",tools.port(),"mcpToken",tools.token);
+                    "mcp",tools.port(),"mcpToken",tools.token,
+                    "vendor",route.name(),"effort",effort,"maxTokens",maxTokens);
                 var out=socket.getOutputStream();
                 out.write((bootstrap+"\n").getBytes(UTF_8));out.flush();
                 var in=socket.getInputStream();
                 for(byte b:"VF DSH 0.4.0-rc.2\n".getBytes(UTF_8))check(in.read()==b);
                 current();
                 phase("初始化 SDK 和内存会话");
-                client=new DshClient(socket,session,model.id(),effort,maxTokens,this);
+                client=new DshClient(socket,session,model.id(),effort,maxTokens,this,route);
                 active();
                 String result=client.run(prompt);
                 current();
@@ -199,7 +207,7 @@ final class DshDriver implements AgentDriver,DshClient.Events {
         catch(Exception bad){throw new ModelProvider.Failure(interruption(),ModelProvider.Reason.INTERRUPTED);}
         finally{close();}
     }
-    // The original Messages response is checked in full before the SDK can see any bytes.
+    // The original provider response is checked in full before the SDK can see any bytes.
     // Neither an SDK event nor an MCP bearer authorizes an operation by itself.
     private String message(byte[] bytes)throws Exception{
         try{
@@ -210,9 +218,10 @@ final class DshDriver implements AgentDriver,DshClient.Events {
             if(!pending.isEmpty()&&!workspace.awaitingState())target=workspace.snapshot();
             pending.clear();
             current();
-            wire.request(bytes,prompt,effort,maxTokens,receipts);
+            if(wire!=null)wire.request(bytes,prompt,effort,maxTokens,receipts);
+            else requests.request(bytes,prompt,effort,maxTokens,receipts);
             this.bytes=0;received=0;
-            phase("准备发送 DeepSeek 请求");
+            phase("准备发送 模型请求");
             var raw=new AtomicReference<String>();
             host.post(new String(bytes,UTF_8),value->{
                 if(value==null||!raw.compareAndSet(null,value))throw new IllegalStateException();
@@ -220,9 +229,11 @@ final class DshDriver implements AgentDriver,DshClient.Events {
             active();
             var response=Objects.requireNonNull(raw.get());
             phase("核验完整响应和型号");
-            var reply=wire.reply(response.getBytes(UTF_8));
+            byte[] sse=response.getBytes(UTF_8);
+            var reply=wire!=null?wire.reply(sse):replies.reply(sse);
+            if(wire==null&&!reply.calls().isEmpty())requests.record(reply,replies.metadata(),sdkIds);
             verified++;
-            if(observer!=null)observer.usage(reply.input(),reply.cache(),reply.output());
+            if(observer!=null&&reply.input()>=0&&reply.output()>=0)observer.usage(reply.input(),reply.cache(),reply.output());
             current();
             if(reply.calls().isEmpty())answer=reply.text();
             else for(var action:reply.calls())check(pending.putIfAbsent(action.id(),new Candidate(action))==null);
@@ -233,7 +244,7 @@ final class DshDriver implements AgentDriver,DshClient.Events {
             return response;
         }catch(Exception failure){
             problem.compareAndSet(null,failure instanceof ModelProvider.Failure f?f.getMessage():
-                "DSH_MODEL_MISMATCH".equals(failure.getMessage())?"DeepSeek 响应型号与所选型号不符，已停止，未转发本次工具。":
+                "DSH_MODEL_MISMATCH".equals(failure.getMessage())?"DSH 未能核实响应型号。型号缺失、不同或未确认的别名都会停止本次工具调用，请选择精确版本。":
                 "DSH 请求或响应未通过完整性检查，已停止。");
             close();
             throw failure;
@@ -258,7 +269,9 @@ final class DshDriver implements AgentDriver,DshClient.Events {
         check(found!=null&&found.consumed.compareAndSet(false,true));
         found.announced.get(5,TimeUnit.SECONDS);
         current();
-        String id=found.call.id();
+        String rawId=found.call.id();
+        String id=sdkIds.get(rawId);
+        check(id!=null);
         phase(null);
         host.tool(id,name,Phase.STARTED);
         boolean ok=false;
@@ -271,7 +284,7 @@ final class DshDriver implements AgentDriver,DshClient.Events {
             active();
             if(!result.images().isEmpty()||result.attachment()!=null)
                 result=new Result("This DSH session supports text only. The requested media could not be sent.",true);
-            check(receipts.putIfAbsent(id,result)==null);
+            check(receipts.putIfAbsent(rawId,result)==null);
             var content=new JSONArray().put(obj("type","text","text",result.content()));
             ok=!result.error();
             phase("工具已执行，等待 SDK 核对回执");
@@ -281,13 +294,23 @@ final class DshDriver implements AgentDriver,DshClient.Events {
     public void call(String id,String name,JSONObject args)throws IOException{
         active();
         var item=pending.get(id);
-        try{check(item!=null&&item.call.name().equals(name)&&Protocol.same(item.call.args(),args)&&item.announced.complete(null));}
+        try{
+            // Gemini may omit IDs. Bind the SDK-generated ID once, only for a unique
+            // same-turn candidate with identical arguments. Never use it as authority.
+            if(route==DshRoute.GEMINI&&item==null&&id.matches("mcp__vf__"+java.util.regex.Pattern.quote(name)+"_[0-9]{13}_[1-9][0-9]*")){
+                for(var c:pending.values())if(c.call.id().startsWith("@gemini-")&&c.call.name().equals(name)&&
+                        Protocol.same(c.call.args(),args)){check(item==null);item=c;}
+            }
+            check(item!=null&&item.call.name().equals(name)&&Protocol.same(item.call.args(),args)&&
+                sdkIds.putIfAbsent(item.call.id(),id)==null&&bySdkId.putIfAbsent(id,item)==null&&item.announced.complete(null));
+        }
         catch(JSONException bad){throw new IOException("DSH_CALL");}
     }
     public void result(String id,String text,boolean error)throws IOException{
         active();
-        var item=pending.get(id);
-        var result=receipts.get(id);
+        var item=bySdkId.remove(id);
+        check(item!=null);
+        var result=receipts.get(item.call.id());
         check(item!=null&&result!=null&&error==result.error()&&text.equals((error?"Error: ":"")+result.content())&&item.recorded.complete(null));
         if(!posting.get())phase("工具回执已确认，等待 SDK 下一步");
     }

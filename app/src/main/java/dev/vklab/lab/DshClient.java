@@ -23,7 +23,8 @@ final class DshClient implements AutoCloseable {
     }
     // Match sdk.mjs streamIdleTimeoutMs. A pending tool may wait for a human decision.
     private static final int MODEL_IDLE_MS=900_000;
-    private static final String PROVIDER="deepseek-official", PREFIX="mcp__vf__";
+    private static final String PREFIX="mcp__vf__";
+    private final String provider,protocol;
     private final Socket socket;
     private final String session,model,effort;
     private final int maxTokens;
@@ -37,6 +38,11 @@ final class DshClient implements AutoCloseable {
     private String receipt,userMessage,answer;
 
     DshClient(Socket socket,String session,String model,String effort,int maxTokens,Events events){
+        this(socket,session,model,effort,maxTokens,events,DshRoute.DEEPSEEK);
+    }
+    DshClient(Socket socket,String session,String model,String effort,int maxTokens,Events events,DshRoute route){
+        provider=route==DshRoute.DEEPSEEK?"deepseek-official":"vfroute";
+        protocol=route.protocol;
         this.socket=socket;this.session=session;this.model=model;this.effort=effort;
         this.maxTokens=maxTokens;this.events=events;
     }
@@ -62,8 +68,9 @@ final class DshClient implements AutoCloseable {
         try{
             active();
             input=new BufferedInputStream(socket.getInputStream());
-            var startup=rpc("initialize",obj("provider",PROVIDER,"model",model,"reasoningEffort",effort,
-                "maxTokens",maxTokens,"cwd","."),45);
+            var options=obj("provider",provider,"model",model,"maxTokens",maxTokens,"cwd",".");
+            if(!effort.isEmpty())options.put("reasoningEffort",effort);
+            var startup=rpc("initialize",options,45);
             require("deepseek-harness-sdk-runtime".equals(startup.getJSONObject("serverInfo").opt("name")));
             receipt=string(rpc("session/prompt",obj("sessionId",session,"timeZone","UTC",
                 "contentBlocks",new JSONArray().put(obj("type","text","text",prompt))),45),"messageId");
@@ -138,7 +145,7 @@ final class DshClient implements AutoCloseable {
         switch(type){
             case "agent/inbox/spliced","system/message" -> {}
             case "request/context" -> require(inStep&&!answered&&model.equals(row.opt("model"))&&
-                PROVIDER.equals(row.opt("provider")));
+                provider.equals(row.opt("provider")));
             case "turn/start" -> {require(!started&&number(row.opt("turn"))==1);started=true;}
             case "step/start" -> {
                 require(started&&!inStep&&(step==0||hasTools)&&number(row.opt("turn"))==1&&
@@ -152,8 +159,8 @@ final class DshClient implements AutoCloseable {
             }
             case "request/header" -> {
                 var config=row.getJSONObject("header").getJSONObject("config");
-                require(inStep&&!answered&&model.equals(config.opt("model"))&&PROVIDER.equals(config.opt("provider"))&&
-                    effort.equals(config.opt("reasoningEffort"))&&number(config.opt("maxTokens"))==maxTokens);
+                require(inStep&&!answered&&model.equals(config.opt("model"))&&provider.equals(config.opt("provider"))&&
+                    (effort.isEmpty()?!config.has("reasoningEffort"):effort.equals(config.opt("reasoningEffort")))&&number(config.opt("maxTokens"))==maxTokens);
                 header=true;
             }
             case "turn/end" -> {
@@ -180,8 +187,11 @@ final class DshClient implements AutoCloseable {
     private void assistant(JSONObject message)throws Exception{
         var source=message.getJSONObject("source");
         require(header&&!answered&&receipt!=null&&receipt.equals(userMessage)&&"assistant".equals(message.opt("role"))&&
-            PROVIDER.equals(source.opt("provider"))&&model.equals(source.opt("model"))&&
-            model.equals(source.getJSONObject("replayState").getJSONObject("response").opt("model")));
+            provider.equals(source.opt("provider"))&&model.equals(source.opt("model")));
+        var replay=source.getJSONObject("replayState").getJSONObject("response");
+        require(model.equals(replay.opt("model"))&&(!replay.has("responseModel")||model.equals(replay.opt("responseModel"))));
+        if(!protocol.isEmpty())require("pi-ai".equals(replay.opt("kind"))&&protocol.equals(replay.opt("api"))
+            &&provider.equals(replay.opt("provider")));
         answered=true;
         var text=new StringBuilder();
         var blocks=message.getJSONArray("content");

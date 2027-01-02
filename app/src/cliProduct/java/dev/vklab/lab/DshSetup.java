@@ -17,6 +17,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 final class DshSetup {
     private DshSetup(){}
     private static final String GRANT="dsh_sdk_040_rc2";
+    private static final String PI_GRANT="dsh_pi_040_rc2_47a3ceb09639";
+    private static String grant(){return ApiVendor.selected==ApiVendor.DEEPSEEK?GRANT:PI_GRANT;}
     private static TermuxRunner.Ticket installing; // UI thread only
 
     static String[] direct(TermuxRunner.Mode mode,AcpLink link,Context context){
@@ -26,7 +28,7 @@ final class DshSetup {
     }
     private static boolean idle(StudioActivity a){
         return BuildConfig.CLI_RUNTIME&&!BuildConfig.PLAY&&!a.isFinishing()&&!a.isDestroyed()&&
-            a.foreground()&&!a.controls.clicking()&&!a.operator.active()&&ApiVendor.selected==ApiVendor.DEEPSEEK;
+            a.foreground()&&!a.controls.clicking()&&!a.operator.active()&&ApiVendor.selected!=null;
     }
     private static boolean enabled(StudioActivity a){
         return TermuxPackage.enabled(a);
@@ -35,7 +37,7 @@ final class DshSetup {
         if(installing!=null||!idle(a)||!enabled(a)||!TermuxRunner.available(a))return false;
         var status=TermuxPackage.inspect(a);
         return status.state()==TermuxPackage.State.READY&&status.updated()>0&&
-            a.getSharedPreferences("agent_driver",0).getLong(GRANT,-1)==status.updated();
+            a.getSharedPreferences("agent_driver",0).getLong(grant(),-1)==status.updated();
     }
     private static void visit(StudioActivity a,Intent intent){
         if(!idle(a))return;
@@ -69,6 +71,8 @@ final class DshSetup {
         if(previous!=null&&previous.isShowing())previous.dismiss();
         owner=new WeakReference<>(a);
         var status=TermuxPackage.inspect(a);
+        var vendor=ApiVendor.selected;
+        var profile=grant();
         var prefs=a.getSharedPreferences("agent_driver",0);
         if(noticeFor!=null&&!noticeFor.equals(status))notice="";
         noticeFor=status;
@@ -114,13 +118,13 @@ final class DshSetup {
             String reuse=verified?"已核验，关闭后即可发送。每次启动只做本地完整性检查，无需重复安装。":
                 "首次安装需本人确认。完成后请重新发送，不会自动重发。";
             dialog.setMessage(intro+reuse+"\n后台命令不打开终端窗口。若切到 Termux 才恢复，请检查其任务通知和电池后台限制，或尝试分屏。\n"+
-                TermuxPackage.access(a)+"\n\n"+a.getString(R.string.dsh_size)+"\n\n"+a.getString(R.string.dsh_privacy));
+                TermuxPackage.access(a)+"\n\n"+a.getString(profile.equals(GRANT)?R.string.dsh_size:R.string.dsh_pi_size)+"\n\n"+a.getString(R.string.dsh_privacy));
             android.content.DialogInterface.OnClickListener install=(d,w)->{
-                    if(!idle(a)||!enabled(a)||installing!=null||!status.equals(TermuxPackage.inspect(a)))return;
-                    prefs.edit().remove(GRANT).putBoolean(WAITING,true).apply();
+                    if(!idle(a)||vendor!=ApiVendor.selected||!enabled(a)||installing!=null||!status.equals(TermuxPackage.inspect(a)))return;
+                    prefs.edit().remove(profile).putBoolean(WAITING,true).apply();
                     notice="";
                     var app=a.getApplicationContext();
-                    installing=TermuxRunner.startDsh(a,TermuxRunner.Mode.INSTALL,null,r->installed(app,status,r));
+                    installing=TermuxRunner.startDsh(a,TermuxRunner.Mode.INSTALL,null,r->installed(app,status,profile,r));
                     show(a);
                 };
             if(verified)dialog.setPositiveButton("使用已有组件",null)
@@ -144,14 +148,14 @@ final class DshSetup {
             .setPositiveButton(R.string.dsh_copy_setup,(d,w)->settings(a,status))
             .setNeutralButton(R.string.dsh_disable,(d,w)->{
                 if(!idle(a))return;
-                a.getSharedPreferences("agent_driver",0).edit().remove(GRANT).apply();
+                a.getSharedPreferences("agent_driver",0).edit().remove(GRANT).remove(PI_GRANT).apply();
                 notice=a.getString(R.string.dsh_disabled);show(a);
             }).setNegativeButton(android.R.string.cancel,null));
         window.show();
         a.controls.protect(window.getWindow().getDecorView());
     }
     private static String waitText(TermuxRunner.Ticket task){
-        return task.label()+"\n\n后台命令不显示终端窗口。已有组件会复用。测试机首次安装约 22 秒，实际取决于网络。安装回执上限 7 分钟。收起后可重新选择 DSH 查看进度。停止等待不能终止已派发的下载。";
+        return task.label()+"\n\n后台命令不显示终端窗口。已有组件会复用。实际取决于网络。安装回执上限 7 分钟。收起后可重新选择 DSH 查看进度。停止等待不能终止已派发的下载。";
     }
     private static String error(Context app,TermuxRunner.Result r){
         if(r.state()==TermuxRunner.State.TIMEOUT)return app.getString(R.string.dsh_timeout);
@@ -168,12 +172,12 @@ final class DshSetup {
             default -> app.getString(R.string.dsh_failed);
         }+"（exit="+r.exitCode()+"）";
     }
-    private static void installed(Context app,TermuxPackage.Status status,TermuxRunner.Result r){
+    private static void installed(Context app,TermuxPackage.Status status,String profile,TermuxRunner.Result r){
         installing=null;
         boolean ok=r.state()==TermuxRunner.State.EXIT&&r.exitCode()==0;
         boolean same=TermuxPackage.enabled(app)&&status.equals(TermuxPackage.inspect(app));
         var prefs=app.getSharedPreferences("agent_driver",0).edit().remove(WAITING);
-        if(ok&&same)prefs.putLong(GRANT,status.updated());
+        if(ok&&same)prefs.putLong(profile,status.updated());
         prefs.apply();
         notice=!same?"Termux 或授权已变化，旧回执已失效。":ok?app.getString(R.string.dsh_installed):error(app,r);
         var a=owner.get();

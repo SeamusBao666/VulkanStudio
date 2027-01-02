@@ -420,13 +420,14 @@ final class AcpClient implements AutoCloseable {
         // remains grounds to stop, even if the subsequent load reply looks valid.
         if(session==null&&call!=null&&"session/new".equals(call.method())){
             // Metadata can race the opening reply. Never accept text, actions or
-            // grants here. The reply must bind the same session and model list.
+            // grants here. The reply must bind the same session and active model.
             require(announced==null||id.equals(announced),"SESSION");
             announced=id;
             if("config_option_update".equals(type)){
                 var next=catalog(update);
                 announcedModels=metadata(announcedModels,next);
-            }else require("available_commands_update".equals(type)||"session_info_update".equals(type),"SESSION");
+            }else require(Set.of("available_commands_update","session_info_update","current_mode_update",
+                "usage_update").contains(type),"SESSION");
             return;
         }
         var previous=loading;

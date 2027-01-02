@@ -45,7 +45,8 @@ final class AgentCompatibility {
                     why=CodexDriver.runtimeIssue(vendor,id,why,available,withFlash);
                 Boolean tools=plan!=null?ChatGptResponses.tools(plan.raw(),id):entry==null?null:entry.tools();
                 if(why==0&&Boolean.FALSE.equals(tools))why=R.string.ui_custom_model_tools;
-                boolean unknown=tools==null||vendor!=null&&engine==Engine.CODEX&&vendor.codexTrial(id);
+                boolean unknown=tools==null||vendor!=null&&engine==Engine.CODEX&&vendor.codexTrial(id)||
+                    engine==Engine.DSH&&vendor!=null&&vendor!=ApiVendor.DEEPSEEK;
                 Boolean image=entry==null?null:entry.image();
                 if(plan!=null)image=plan.image().stream().anyMatch(m->m.slug().equals(id));
                 if(engine==Engine.DSH)image=false;

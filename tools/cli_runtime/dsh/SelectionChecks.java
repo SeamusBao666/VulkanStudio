@@ -14,7 +14,38 @@ public final class SelectionChecks {
         try{
             check(AgentCompatibility.engines().contains(DSH));
             check(AiMenus.engineNote(DSH,0)==R.string.dsh_entry);
-            check(CodexDriver.unavailable(DSH,null,PRO)!=0);
+            check(CodexDriver.unavailable(DSH,null,PRO)==R.string.dsh_plan);
+            for(var account:ApiVendor.values())if(account!=DEEPSEEK){
+                account.configure(KEY);
+                try{
+                    var id=account==ApiVendor.GLM?"glm-4.7-flash":"future-text-model";
+                    var pick=new ModelProvider.Selection(id,"");
+                    check(DSH.supports(account.name()));
+                    check(CodexDriver.resolveDefault(null,DSH,account,pick).equals(pick));
+                    if(account!=ApiVendor.GLM){
+                        check(CodexDriver.unavailable(DSH,account,pick)!=0);
+                        String method=switch(account){case OPENAI->"responses";case CLAUDE->"anthropic_messages";default->"generateContent";};
+                        var row=obj("id",id,"name","models/"+id,"supportedGenerationMethods",new JSONArray().put("generateContent"));
+                        var list=obj("data",new JSONArray().put(row),"models",new JSONArray().put(row));
+                        account.install(account.profile(),ApiCatalog.fetch(account,path->list));
+                        check(CodexDriver.unavailable(DSH,account,pick)==0);
+                        check(CodexDriver.unavailable(DSH,account,new ModelProvider.Selection(id,"unknown"))!=0);
+                        row.put("api_capabilities",obj(method,obj("streaming",false)));
+                        account.install(account.profile(),ApiCatalog.fetch(account,path->list));
+                        check(CodexDriver.unavailable(DSH,account,pick)!=0);
+                        row.put("api_capabilities",obj(method,false));
+                        account.install(account.profile(),ApiCatalog.fetch(account,path->list));
+                        check(CodexDriver.unavailable(DSH,account,pick)!=0);
+                    }else{
+                        check(CodexDriver.unavailable(DSH,account,pick)==0);
+                        var custom=new ModelProvider.Selection("glm-future-model","");
+                        check(CodexDriver.unavailable(DSH,account,custom,true)==0);
+                        check(CodexDriver.unavailable(DSH,account,custom)!=0);
+                        check(account.rememberCustom(custom.slug()));
+                        check(CodexDriver.unavailable(DSH,account,custom)==0);
+                    }
+                }finally{account.configure(null);}
+            }
             for(var v:ApiVendor.values())if(v!=DEEPSEEK)check(CodexDriver.unavailable(DSH,v,PRO)!=0);
             check(CodexDriver.unavailable(DSH,DEEPSEEK,PRO)!=0);
             var rows=catalog(listed().put("effort",obj("default_level","low",

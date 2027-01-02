@@ -46,7 +46,7 @@ final class ApiCatalog {
         entries=Collections.unmodifiableMap(new LinkedHashMap<>(source));
     }
     boolean excludes(String id){var p=protocols.get(id);return p!=null&&p.excluded();}
-    // Only a listed DeepSeek ID can drive Messages. Chat and Responses claims are independent.
+    // Evaluate the protocol DSH actually sends. Chat and Responses claims are independent.
     boolean allowsDsh(String id){
         var p=id==null?null:protocols.get(id);
         return p!=null&&!p.excluded()&&!p.noDsh();
@@ -131,9 +131,9 @@ final class ApiCatalog {
     private static boolean noTools(JSONObject api){
         return Boolean.FALSE.equals(combine(supported(api,"tool_use",null),supported(api,"function_calling",null)));
     }
-    private static boolean deniesMessages(JSONObject source){
-        if(source==null||!source.has("anthropic_messages"))return false;
-        Object value=source.opt("anthropic_messages");
+    private static boolean deniesDsh(JSONObject source,String protocol){
+        if(source==null||!source.has(protocol))return false;
+        Object value=source.opt(protocol);
         if(!(value instanceof JSONObject api))return !Boolean.TRUE.equals(value);
         return noTools(api)||Boolean.FALSE.equals(combine(supported(api,"supported",null),
             supported(api,"tools",null),supported(api,"streaming",null),supported(api,"supports_tools",null)));
@@ -163,9 +163,15 @@ final class ApiCatalog {
         boolean codeOnly="code_mode_only".equals(row.opt("tool_mode"))||
             responses!=null&&"code_mode_only".equals(responses.opt("tool_mode"));
         boolean codeDenied=Boolean.FALSE.equals(combine(supported(caps,"code_mode",null),supported(responses,"code_mode",null)));
-        boolean noDsh=vendor!=ApiVendor.DEEPSEEK||noTools||deniesMessages(apis)||deniesMessages(caps)||
+        String dshApi=switch(vendor){
+            case DEEPSEEK,CLAUDE -> "anthropic_messages";
+            case OPENAI -> "responses";
+            case GEMINI -> "generateContent";
+            case GLM -> "chat_completions";
+        };
+        boolean noDsh=noTools||deniesDsh(apis,dshApi)||deniesDsh(caps,dshApi)||
             row.has("api_capabilities")&&apis==null||Boolean.FALSE.equals(combine(
-                supported(caps,"tools",null),supported(row,"supports_anthropic_messages",null)));
+                supported(caps,"tools",null),supported(row,"supports_"+dshApi,null)));
         return new Protocols(excluded,Boolean.FALSE.equals(supported(apis,chatApi,null)),noTools||noTools(chat),
             support,codeOnly,codeDenied,noDsh);
     }
