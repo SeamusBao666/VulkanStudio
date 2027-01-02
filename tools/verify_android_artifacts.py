@@ -244,10 +244,7 @@ def inspect(path, preview, args):
         issues = [key for key, value in expected.items()
                   if type(cfg.get(key)) is not type(value) or cfg[key] != value]
         check(not issues, "Unexpected DEX BuildConfig: " + ", ".join(issues))
-        for suffix, driver in (("", "KoogDriver"), ("$Adk", "AdkDriver")):
-            service = ("base/root/" if preview else "") + "META-INF/services/dev.vklab.lab.AgentDriver"
-            check(bundle.read(service + suffix).decode().strip() == "dev.vklab.lab.agent." + driver,
-                  "Missing driver " + driver)
+        # payload() uses check_editor for the ADK service and retired driver checks.
         check_abis(bundle, prefix)
         payload(bundle, names, preview)
     if not preview:
