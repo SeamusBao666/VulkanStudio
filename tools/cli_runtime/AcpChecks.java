@@ -211,11 +211,35 @@ public final class AcpChecks {
             fail(()->p.client.open(CWD,List.of("relative"),NONE,null),"ACP_ROOT");
             p.error=-32000;
             try{p.client.open(CWD,List.of(),NONE,null);throw new AssertionError();}
-            catch(AcpClient.RpcError e){check(e.code==-32000&&!e.getMessage().contains("sensitive"));}
+            catch(AcpClient.RpcError e){check(e.code==-32000&&!e.auth&&!e.getMessage().contains("sensitive"));}
         }
     }
 
     private static void policy()throws Exception{
+        try(var p=new Peer()){
+            p.client.initialize();
+            p.beforeReply=()->{
+                p.event("one",obj("sessionUpdate","available_commands_update"));
+                p.event("one",obj("sessionUpdate","session_info_update"));
+                p.model("a");
+            };
+            check("a".equals(p.client.open(CWD,List.of(),NONE,null).model()));
+        }
+        try(var p=new Peer()){
+            p.client.initialize();
+            p.beforeReply=()->p.event("wrong",obj("sessionUpdate","available_commands_update"));
+            fail(()->p.client.open(CWD,List.of(),NONE,null),"ACP_SESSION");
+        }
+        try(var p=new Peer()){
+            p.client.initialize();
+            p.beforeReply=()->p.delta("premature");
+            fail(()->p.client.open(CWD,List.of(),NONE,null),"ACP_SESSION");
+        }
+        try(var p=new Peer()){
+            p.client.initialize();
+            p.beforeReply=()->p.model("b");
+            fail(()->p.client.open(CWD,List.of(),NONE,null),"ACP_MODEL_CHANGED");
+        }
         try(var p=new Peer()){
             p.start();
             p.beforeReply=()->{

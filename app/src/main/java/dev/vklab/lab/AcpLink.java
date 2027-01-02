@@ -6,11 +6,12 @@ import java.security.SecureRandom;
 import java.util.*;
 import org.json.*;
 
-/**
- * One user-paired stdio stream. The one-time code is typed in the user's terminal,
- * never sent in an Intent, command line, clipboard, log or persistent preference.
- * The editor cannot start an executable in another UID's private directory.
- */
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicReference;
+
+/** One authenticated local stdio stream, plus one strictly framed exit receipt.
+ * Manual PINs are never copied. Direct launch uses a fresh 128-bit nonce on
+ * Termux stdin, valid for this foreground request only. */
 final class AcpLink implements AutoCloseable {
     static final String CWD=AgySetup.CWD;
     enum Phase { PIN,PROOF,START,DISCOVERY }
@@ -18,7 +19,13 @@ final class AcpLink implements AutoCloseable {
         final String reason;
         SetupError(String reason){super("ACP_"+reason);this.reason=reason;}
     }
-    private final long deadline=android.os.SystemClock.elapsedRealtime()+120_000;
+    private final long deadline;
+    final boolean direct;
+    private volatile Socket report;
+    private final AtomicReference<String> end=new AtomicReference<>();
+    private final CompletableFuture<Integer> exit=new CompletableFuture<>();
+    private volatile boolean watching;
+    volatile int exitCode=-1;
     private final int port;
     private final String challenge;
     private final String proof;
@@ -33,12 +40,14 @@ final class AcpLink implements AutoCloseable {
     String initialModel="",chosen="";
     boolean resumeProject;
 
-    AcpLink()throws IOException{
-        listener=new ServerSocket(0,1,InetAddress.getByName("127.0.0.1"));
+    AcpLink()throws IOException{this(false);}
+    AcpLink(boolean direct)throws IOException{
+        this.direct=direct;
+        deadline=android.os.SystemClock.elapsedRealtime()+(direct?20_000:120_000);
+        listener=new ServerSocket(0,2,InetAddress.getByName("127.0.0.1"));
         port=listener.getLocalPort();
-        listener.setSoTimeout(120_000);
         var rng=new SecureRandom();
-        pin=String.format(Locale.ROOT,"%010d",rng.nextLong()&0x1ffffffffL);
+        pin=direct?HexFormat.of().formatHex(rng.generateSeed(16)):String.format(Locale.ROOT,"%010d",rng.nextLong()&0x1ffffffffL);
         byte[] bytes=new byte[16];
         rng.nextBytes(bytes);
         challenge=HexFormat.of().formatHex(bytes);
@@ -47,7 +56,14 @@ final class AcpLink implements AutoCloseable {
                 .digest(challenge.getBytes(java.nio.charset.StandardCharsets.US_ASCII)));
         }catch(java.security.NoSuchAlgorithmException impossible){listener.close();throw new IOException();}
     }
+    String autoSecret(){
+        if(!direct||closed||stage!=Phase.PIN)throw new IllegalStateException();
+        return pin;
+    }
+    int port(){return port;}
+    String proof(){return proof;}
     String command(android.content.Context context){
+        if(direct)throw new IllegalStateException();
         var lib=NativeTools.installed(context,context.getPackageName());
         return AgySetup.command(port,proof,lib==null?null:lib.toString());
     }
@@ -77,21 +93,39 @@ final class AcpLink implements AutoCloseable {
         return left;
     }
     void connect(java.util.function.Consumer<Phase> progress)throws Exception{
+        try{open(progress);}
+        catch(Exception failure){record(failure);close();throw failure;}
+    }
+    Socket pairing()throws IOException{
+        if(!direct)throw new IllegalStateException();
+        try{return transport(ignored->{});}
+        catch(IOException failure){record(failure);close();throw failure;}
+    }
+    private Socket transport(java.util.function.Consumer<Phase> progress)throws IOException{
         Socket socket;
-        try(listener){socket=listener.accept();}
-        pipe=socket;
-        if(closed){socket.close();throw new IOException();}
-        // Installation and account sign-in have no ticket or socket. Both
-        // directions of this short handshake share a single absolute deadline.
-        expect(socket,"VF86 "+pin,"PIN");
-        stage=Phase.PROOF;
-        send(socket,challenge);
-        progress.accept(stage);
-        expect(socket,"START","PROTOCOL");
-        stage=Phase.START;
-        send(socket,"OK START");
-        progress.accept(stage);
+        try(listener){
+            listener.setSoTimeout((int)remaining());
+            pipe=socket=listener.accept();
+            expect(socket,"VF87 "+pin,"PIN");
+            stage=Phase.PROOF;
+            send(socket,challenge);
+            progress.accept(stage);
+            expect(socket,"START","PROTOCOL");
+            listener.setSoTimeout((int)remaining());
+            report=listener.accept();
+            expect(report,"REPORT "+challenge,"PROTOCOL");
+            report.setSoTimeout(0);
+            stage=Phase.START;
+            watching=true;
+            new Thread(this::watch,"ACP-Exit").start();
+            send(socket,"OK START");
+            progress.accept(stage);
+        }
         socket.setSoTimeout(45_000);
+        return socket;
+    }
+    private void open(java.util.function.Consumer<Phase> progress)throws Exception{
+        var socket=transport(progress);
         client=new AcpClient(socket.getInputStream(),socket.getOutputStream(),this::release);
         JSONObject info=client.initialize().getJSONObject("agentInfo");
         if(!AgySetup.VERSION.equals(info.opt("version"))||!"Antigravity ACP Server".equals(info.opt("name")))
@@ -99,16 +133,61 @@ final class AcpLink implements AutoCloseable {
         stage=Phase.DISCOVERY;
         progress.accept(stage);
         // 1.6.7 has no session/options. A new session is the only discovery request, never a prompt.
-        session=client.open(CWD,List.of(),new JSONArray(),null);
+        var discovered=client.open(CWD,List.of(),new JSONArray(),null);
         socket.setSoTimeout(0);
-        chosen=initialModel=session.model();
+        chosen=initialModel=discovered.model();
+        session=discovered;
     }
     boolean ready(){return !closed&&session!=null&&client.failure()==null;}
+    String reason(){return end.get();}
+    private void record(Exception e){
+        String value="PROTOCOL";
+        if(e instanceof AcpClient.RpcError rpc)value=rpc.auth&&stage==Phase.DISCOVERY?"AUTH":"RPC";
+        else if(e instanceof SetupError setup)value=setup.reason;
+        else if(e instanceof SocketTimeoutException||"ACP_TIMEOUT".equals(e.getMessage()))value="TIMEOUT";
+        else if(e instanceof EOFException||e instanceof SocketException)value="EOF";
+        else if("ACP_CANCELLED".equals(e.getMessage())||"ACP_CLOSED".equals(e.getMessage()))value="HOST";
+        else if(client!=null&&client.modelChanged())value="MODEL";
+        end.compareAndSet(null,value);
+    }
+    private void watch(){
+        try(var ctl=report){
+            StringBuilder line=new StringBuilder();
+            while(line.length()<9){
+                int c=ctl.getInputStream().read();
+                if(c<0)throw new EOFException();
+                if(c=='\n')break;
+                line.append((char)c);
+            }
+            if(!line.toString().matches("EXIT [0-9]{1,3}"))throw new IOException();
+            int rc=Integer.parseInt(line.substring(5));
+            if(rc>255)throw new IOException();
+            exitCode=rc;
+            end.compareAndSet(null,"CLI");
+            send(ctl,"END "+end.get());
+        }catch(IOException lost){end.compareAndSet(null,"LOST");}
+        finally{
+            exit.complete(exitCode);
+            // Valid EXIT can overtake the last JSON line on the other socket.
+            // Let the wrapper close stdout after END, bounding a stuck peer.
+            if(exitCode<0)shut(pipe);
+            else CompletableFuture.delayedExecutor(2,TimeUnit.SECONDS).execute(()->shut(pipe));
+        }
+    }
+    private static void shut(Socket s){
+        if(s!=null)try{s.close();}catch(IOException ignored){}
+    }
+    // Never wait on the UI thread. A stale receipt may not replace a new attempt.
+    void reported(java.util.function.IntConsumer update){exit.thenAccept(update::accept);}
     private void release(){
+        var c=client;
+        if(c!=null&&c.failure()!=null)record(c.failure());
+        end.compareAndSet(null,"HOST");
         closed=true;
         try{listener.close();}catch(IOException ignored){}
-        var s=pipe;
-        if(s!=null)try{s.close();}catch(IOException ignored){}
+        shut(pipe);
+        if(!watching){shut(report);exit.complete(-1);}
+        else if(!exit.isDone())CompletableFuture.delayedExecutor(6,TimeUnit.SECONDS).execute(()->shut(report));
         if(session!=null)disconnected.run();
     }
     @Override public void close(){

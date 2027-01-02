@@ -184,7 +184,7 @@ android {
             versionCode 73
             versionName previewPlay ? '0.19.1-play-preview' : '0.19.1'
         }
-        if (cliProduct) versionCode(cliProof ? 86 : 84)
+        if (cliProduct) versionCode(cliProof ? 87 : 84)
         if (cliProof) {
             applicationIdSuffix '.cliproof'
             manifestPlaceholders.studioLabel = 'VicoFun CLI QA'
@@ -235,7 +235,8 @@ android {
                     .replace('<queries>', '<uses-permission android:name="' + '$' + '{applicationId}.runtime.BIND"/><queries><package android:name="' + '$' + '{applicationId}.runtime"/><package android:name="' + '$' + '{applicationId}.tools"/>')
                 // Only the independent CLI profile can offer the Termux wizard.
                 def termuxNames = ['', '.api', '.boot', '.float', '.styling', '.tasker', '.widget']
-                full = full.replace('<queries>', '<queries>' + termuxNames.collect { suffix ->
+                full = full.replace('</application>', '<receiver android:name=".TermuxRunner$Receiver" android:exported="false"/></application>')
+                full = full.replace('<queries>', '<uses-permission android:name="com.termux.permission.RUN_COMMAND"/><queries>' + termuxNames.collect { suffix ->
                     '<package android:name="com.termux' + suffix + '"/>'
                 }.join(''))
                 if (cliProof) full = full.replace('</application>', '<activity android:name=".CliCurtain" android:exported="false"/></application>')

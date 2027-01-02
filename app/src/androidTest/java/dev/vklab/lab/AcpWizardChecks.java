@@ -79,7 +79,7 @@ final class AcpWizardChecks {
     }
     private void refresh(State state,long time)throws Exception{
         ui(()->{
-            platform.status=new TermuxPackage.Status(state,time==0?"":"0.119",time);
+            platform.status=new TermuxPackage.Status(state,time==0?"":"0.118.3",time);
             panel.onResume();return null;
         });
         test.waitForIdleSync();
@@ -102,15 +102,27 @@ final class AcpWizardChecks {
             socket.setSoTimeout(5000);
             var in=new BufferedReader(new InputStreamReader(socket.getInputStream(),US_ASCII));
             var out=new PrintWriter(new OutputStreamWriter(socket.getOutputStream(),US_ASCII),true);
-            if(phases.length==0)out.println("VF86 000000000X");
+            String challenge=null;
+            if(phases.length==0)out.println("VF87 000000000X");
             else{
-                out.println("VF86 "+current.pin);
-                var challenge=in.readLine();
+                out.println("VF87 "+current.pin);
+                challenge=in.readLine();
                 check(challenge!=null&&challenge.matches("[0-9a-f]{32}"),"local challenge");
             }
             for(String phase:phases){
-                out.println(phase);
-                if(phase.equals("START"))check("OK START".equals(in.readLine()),"setup phase "+phase);
+                if(phase.equals("START")||phase.equals("BAD")){
+                    try(var ctl=new Socket("127.0.0.1",current.listener.getLocalPort())){
+                        ctl.setSoTimeout(5000);
+                        var report=new PrintWriter(new OutputStreamWriter(ctl.getOutputStream(),US_ASCII),true);
+                        report.println("REPORT "+(phase.equals("START")?challenge:"bad"));
+                        out.println("START");
+                        if(phase.equals("START")){
+                            check("OK START".equals(in.readLine()),"setup phase");
+                            report.println("EXIT 37");
+                            check("END CLI".equals(new BufferedReader(new InputStreamReader(ctl.getInputStream(),US_ASCII)).readLine()),"cli exit");
+                        }else check(in.readLine()==null,"untrusted reporter");
+                    }
+                }else out.println(phase);
             }
         }
         ended(current,"connect");
@@ -127,7 +139,7 @@ final class AcpWizardChecks {
             ui(()->{test.callActivityOnPause(a);return null;});
             try{
                 ui(()->{((AlertDialog)value("dialog")).dismiss();return null;});
-                out.println("VF86 "+current.pin);
+                out.println("VF87 "+current.pin);
                 var challenge=in.readLine();
                 check(challenge!=null&&challenge.matches("[0-9a-f]{32}"),"background challenge");
                 socket.shutdownOutput();
@@ -162,6 +174,12 @@ final class AcpWizardChecks {
         refresh(State.CONFLICT,1);
         check(ui(()->root()!=null&&button("login")==null&&button("connect")==null&&link()==null),"mixed signing");
         refresh(State.READY,2);
+        click("access");
+        check(ui(()->button("config")!=null&&button("grant")!=null&&button("manual")!=null&&
+            CodexUiChecks.text(root()).contains("任意命令")&&link()==null&&platform.copies==0),"explicit external consent");
+        click("manual");
+        check(!TermuxRunner.granted(a)&&!TermuxRunner.requested(a)&&ui(()->button("autoConnect")==null),"manual fallback");
+        report.putBoolean("wizardExplicitConsent",true);
         platform.login=true;
         click("login");
         check(ui(()->link()==null&&button("launch")!=null&&button("connect")!=null),"setup without ticket");
@@ -189,7 +207,9 @@ final class AcpWizardChecks {
         peer("配对码不正确");
         peer("连接步骤不匹配","DOWNLOAD");
         pausedPair();
-        peer("连接已中断","START");
+        peer("连接步骤不匹配","BAD");
+        peer("CLI 在","START");
+        report.putBoolean("wizardExitReceipt",true);
         report.putBoolean("wizardRecovery",true);
         check(platform.stores==1&&platform.opens==1,"implicit install or launch");
         return start();

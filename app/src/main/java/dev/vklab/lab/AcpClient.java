@@ -23,7 +23,8 @@ final class AcpClient implements AutoCloseable {
     }
     static final class RpcError extends IOException {
         final int code;
-        RpcError(int code){super("ACP_RPC_"+code);this.code=code;}
+        final boolean auth;
+        RpcError(int code,boolean auth){super("ACP_RPC_"+code);this.code=code;this.auth=auth;}
     }
     static final class ModelChanged extends IOException {
         ModelChanged(){super("ACP_MODEL_CHANGED");}
@@ -31,7 +32,7 @@ final class AcpClient implements AutoCloseable {
     private record Models(String key,String current,List<String> values,String effort){}
     private record Turn(Consumer<String> chunks,StringBuilder text){}
     private interface Accept {void result(JSONObject data)throws IOException;}
-    private record Request(int id,Accept accept,Turn turn,String selecting,CompletableFuture<JSONObject> reply){}
+    private record Request(int id,String method,Accept accept,Turn turn,String selecting,CompletableFuture<JSONObject> reply){}
 
     private final Reader input;
     private final OutputStream output;
@@ -43,6 +44,9 @@ final class AcpClient implements AutoCloseable {
     private volatile Models models;
     private volatile Session loading;
     private volatile String loadingEffort;
+    // Read only by the frame reader, discarded before the next session.
+    private String announced;
+    private Models announcedModels;
     private int serial;
     private boolean initialized,roots,load,resume,http,options,images,canClose;
     private volatile boolean closing;
@@ -150,6 +154,10 @@ final class AcpClient implements AutoCloseable {
             String id=previous==null?string(result,"sessionId"):previous.sessionId();
             require(!result.has("sessionId")||id.equals(result.opt("sessionId")),"SESSION");
             var list=catalog(result);
+            require(announced==null||announced.equals(id),"SESSION");
+            if(announcedModels!=null&&!announcedModels.equals(list))throw new ModelChanged();
+            announced=null;
+            announcedModels=null;
             if(previous!=null&&!previous.model().isEmpty()&&!list.current().equals(previous.model()))throw new ModelChanged();
             if(priorEffort!=null&&!priorEffort.equals(list.effort()))throw new ModelChanged();
             install(id,cwd,list);
@@ -268,7 +276,7 @@ final class AcpClient implements AutoCloseable {
     // an unsolicited downgrade invalidates the connection before the next turn.
     private JSONObject request(String method,JSONObject params,Accept accept,Turn turn,String selecting)throws IOException{
         check();
-        var call=new Request(++serial,accept,turn,selecting,new CompletableFuture<>());
+        var call=new Request(++serial,method,accept,turn,selecting,new CompletableFuture<>());
         require(pending.compareAndSet(null,call),"BUSY");
         try{
             send(obj("jsonrpc","2.0","id",call.id(),"method",method,"params",params));
@@ -343,7 +351,7 @@ final class AcpClient implements AutoCloseable {
             var error=frame.optJSONObject("error");
             require(error!=null,"ERROR");
             int code=integer(error.opt("code"));
-            if(!closing||code!=-32002)throw new RpcError(code);
+            if(!closing||code!=-32002)throw new RpcError(code,code==-32000&&"Authentication required".equals(error.opt("message")));
             if(pending.compareAndSet(call,null))call.reply().complete(obj());
             return;
         }
@@ -358,6 +366,18 @@ final class AcpClient implements AutoCloseable {
         String type=string(update,"sessionUpdate");
         // Replayed text cannot become current output. A conflicting model update
         // remains grounds to stop, even if the subsequent load reply looks valid.
+        if(session==null&&call!=null&&"session/new".equals(call.method())){
+            // Metadata can race the opening reply. Never accept text, actions or
+            // grants here. The reply must bind the same session and model list.
+            require(announced==null||id.equals(announced),"SESSION");
+            announced=id;
+            if("config_option_update".equals(type)){
+                var next=catalog(update);
+                if(announcedModels!=null&&!announcedModels.equals(next))throw new ModelChanged();
+                announcedModels=next;
+            }else require("available_commands_update".equals(type)||"session_info_update".equals(type),"SESSION");
+            return;
+        }
         var previous=loading;
         if(session==null&&previous!=null&&id.equals(previous.sessionId())){
             if("config_option_update".equals(type)){

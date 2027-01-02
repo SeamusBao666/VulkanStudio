@@ -248,14 +248,15 @@ final class AcpDeviceChecks {
             check(child.waitFor(3,TimeUnit.SECONDS)&&child.exitValue()==0&&
                 new String(child.getInputStream().readAllBytes(),UTF_8).contains("ripgrep 16."),"shared rg");
         }
-        try(var connection=link;var socket=new Socket("127.0.0.1",link.listener.getLocalPort())){
+        try(var connection=link;var socket=new Socket("127.0.0.1",link.listener.getLocalPort());var ctl=new Socket("127.0.0.1",link.listener.getLocalPort())){
             socket.setSoTimeout(14000);
             in=new BufferedReader(new InputStreamReader(socket.getInputStream(),UTF_8));
             out=new PrintWriter(new OutputStreamWriter(socket.getOutputStream(),UTF_8),true);
-            out.println("VF86 "+link.pin);
+            out.println("VF87 "+link.pin);
             var challenge=in.readLine();
             check(challenge!=null&&command.contains(TermuxPackage.digest(challenge.getBytes(UTF_8))),
                 "local port proof");
+            new PrintWriter(new OutputStreamWriter(ctl.getOutputStream(),UTF_8),true).println("REPORT "+challenge);
             out.println("START");check("OK START".equals(in.readLine()),"setup phase");
             answer(request("initialize"),obj("protocolVersion",1,"agentInfo",obj("name","Antigravity ACP Server","version","1.6.7"),
                 "agentCapabilities",obj("promptCapabilities",obj("image",true),"mcpCapabilities",obj("http",true),"sessionCapabilities",obj("resume",obj(),"additionalDirectories",obj()))));

@@ -10,15 +10,28 @@ final class AgySetup {
     static final String ROOT="/data/data/com.termux/files/home/.vf-acp";
     static final String CWD=ROOT+"/studio";
 
-    static String prepare(){return build(null,null);}
-    static String command(int port,String proof,String lib){
-        if(lib!=null&&!lib.matches("/[a-zA-Z0-9_./~=+-]+"))throw new IllegalArgumentException();
-        return build(TermuxCommand.pairing(port,proof),lib);
+    private static final String PREFIX="/data/data/com.termux/files/usr";
+    static String prepare(){return manual(null,null);}
+    private static String manual(String pairing,String lib){
+        var args=build(pairing,lib,null);
+        return PREFIX+"/bin/env "+String.join(" ",java.util.Arrays.copyOf(args,args.length-3))+
+            " '"+args[args.length-3]+"' vf \"$(type -P agy 2>/dev/null || :)\"";
     }
-    private static String build(String pairing,String lib){
+    static String[] direct(TermuxRunner.Mode mode,AcpLink link,android.content.Context context){
+        java.util.Objects.requireNonNull(mode);
+        if(mode!=TermuxRunner.Mode.CONNECT)return build(null,null,mode);
+        if(!link.direct)throw new IllegalArgumentException();
+        var lib=NativeTools.installed(context,context.getPackageName());
+        return build(TermuxCommand.pairing(link.port(),link.proof(),true),lib==null?null:lib.toString(),mode);
+    }
+    static String command(int port,String proof,String lib){
+        return manual(TermuxCommand.pairing(port,proof),lib);
+    }
+    private static String[] build(String pairing,String lib,TermuxRunner.Mode mode){
+        if(lib!=null&&!lib.matches("/[a-zA-Z0-9_./~=+-]+"))throw new IllegalArgumentException();
         // Use a clean child environment. Do not inherit a provider key, a base URL,
         // a startup script or a custom CA. The existing Termux shell is unchanged.
-        String prefix="/data/data/com.termux/files/usr";
+        String prefix=PREFIX;
         // Preparation runs entirely in Termux, even if Android destroys the
         // activity. A connection rechecks the executable and never downloads.
         String code="""
@@ -30,7 +43,7 @@ final class AgySetup {
               trap - EXIT
               trap "" PIPE
               set +eu
-              if (( result )); then
+              if (( result )) && [[ $stage != DONE ]]; then
                 echo "VicoFun [$stage/$why] 已停止。请回到向导，核对提示后使用新命令重连。"
                 case $why in
                   NETWORK) echo "请检查 Google 下载地址的网络连接。";;
@@ -39,14 +52,21 @@ final class AgySetup {
                   LOGIN) echo "Google 登录未完成。请重新选择安装与登录。";;
                   LINK|WAIT|PROOF|ACK|INPUT) echo "请回到 VicoFun 重新复制命令，配对时请及时切回应用。";;
                 esac
-              elif [[ $stage == ACP ]]; then echo "VicoFun [ACP] 会话已结束。如需继续请重新连接。"; fi
+              fi
               if [[ -n $tmp ]]; then rm -f -- "$tmp/archive" "$tmp/agy"; rmdir "$tmp"; fi
               if [[ -n $bin ]]; then rm -f -- "$bin/rg"; rmdir "$bin"; fi
             }
             trap finish EXIT
             trap "why=LINK; exit 1" PIPE
             trap "why=INTERRUPTED; exit 1" HUP INT TERM
-            fail(){ why=$1; exit 1; }
+            fail(){
+              why=$1
+              case $why in
+                NETWORK) exit 21;; STORAGE|HOME|MODE) exit 22;; CACHE) exit 23;;
+                ARCHIVE|BINARY) exit 24;; VERSION) exit 25;; TOOLS) exit 26;; ABI) exit 27;;
+                *) exit 1;;
+              esac
+            }
             [[ $(uname -m) == aarch64 ]] || fail ABI
             [[ ! -L $HOME && ! -L $HOME/studio ]] || fail HOME
             mkdir -p "$HOME/studio" && cd "$HOME/studio" || fail HOME
@@ -64,7 +84,7 @@ final class AgySetup {
             @PREPARE
             stage=VERSION
             match "$exe" || fail BINARY
-            ver=$("$exe" --version) && [[ $ver == @VERSION ]] || fail VERSION
+            ver=$("$exe" --version </dev/null) && [[ $ver == @VERSION ]] || fail VERSION
             @FINISH
             """;
         String install="""
@@ -72,7 +92,7 @@ final class AgySetup {
               [[ ! -e $dest && ! -L $dest ]] || fail CACHE
               for x in curl tar gzip sha512sum mktemp chmod mv; do command -v "$x" >/dev/null || { echo "缺少 $x"; fail TOOLS; }; done
               echo "Install Google agy @VERSION (90 MB) in ~/.vf-acp? Existing versions stay unchanged."
-              read -r -p "[y/N] " ans || fail DECLINED
+              @CONSENT
               [[ $ans == [yY] ]] || fail DECLINED
               stage=DOWNLOAD
               echo "VicoFun [DOWNLOAD] 正在复查本机安装，无需切换应用。"
@@ -99,15 +119,25 @@ final class AgySetup {
               echo "已找到匹配的 agy @VERSION，跳过下载。"
             fi
             """;
+        install=install.replace("@CONSENT",mode==TermuxRunner.Mode.INSTALL?"ans=y":"read -r -p \"[y/N] \" ans || fail DECLINED");
+        String login="""
+            stage=LOGIN
+            echo "请在系统浏览器完成 Google 授权。如未自动打开，请从终端打开官方链接，授权码只交给 CLI。"
+            if [[ -x $PREFIX/bin/termux-open-url ]]; then export BROWSER="$PREFIX/bin/termux-open-url"; fi
+            "$exe" acp --login --disable-telemetry || fail LOGIN
+            echo "VicoFun [LOGIN] 登录流程已结束。请回到 VicoFun 点击连接，以原厂实际认证为准。"
+            """;
         String auth="""
             echo "VicoFun [VERIFIED] 已核验 Google agy @VERSION。"
             stage=LOGIN
             read -r -p "开始 Google 登录？已有登录可直接回车跳过。[y/N] " ans || fail LOGIN
             if [[ $ans == [yY] ]]; then
-              "$exe" acp --login --disable-telemetry || fail LOGIN
+              @LOGIN
+            else
+              echo "VicoFun [SKIPPED] 已跳过登录。若没有已登录的专用账号，请重新选择登录。"
             fi
-            echo "VicoFun [READY] 请回到 VicoFun，选择「连接」，再粘贴新的配对命令。"
-            """;
+            echo "VicoFun [READY] 安装已核验。请回到 VicoFun，选择「连接」。"
+            """.replace("@LOGIN",login);
         String require="""
             if [[ -z $exe ]]; then
               echo "找不到已核验的 agy @VERSION，请回向导选择「安装与登录」。"
@@ -115,14 +145,18 @@ final class AgySetup {
             fi
             """;
         String tools=lib==null?"":"lib="+lib+"; if [[ -x $lib/libvfrg.so ]] && bin=$(mktemp -d \"$HOME/bin.XXXXXXXX\") && ln -s \"$lib/libvfrg.so\" \"$bin/rg\"; then export PATH=\"$bin:$PATH\" LD_LIBRARY_PATH=\"$lib\"; fi";
-        String start=pairing==null?auth:tools+"\n"+pairing+
-            "\"$exe\" acp --stdio --sandbox --disable-telemetry <&3 >&3 3>&-";
-        code=code.replace("@PREPARE",pairing==null?install:require).replace("@FINISH",start)
+        String start=pairing==null?auth:tools+"\n"+pairing+TermuxCommand.run();
+        if(mode==TermuxRunner.Mode.LOGIN)start=login;
+        if(mode==TermuxRunner.Mode.INSTALL)start="exit 0";
+        boolean canInstall=mode==TermuxRunner.Mode.INSTALL||(mode==null&&pairing==null);
+        if(mode==TermuxRunner.Mode.CONNECT||mode==TermuxRunner.Mode.INSTALL)code="exec >/dev/null 2>&1\n"+code;
+        code=code.replace("@PREPARE",canInstall?install:require).replace("@FINISH",start)
             .replace("@SHA",SHA).replace("@ARCHIVE",ARCHIVE).replace("@URL",URL)
             .replace("@VERSION",VERSION).strip();
         if(code.indexOf('\'')>=0)throw new IllegalStateException();
-        return prefix+"/bin/env -i HOME="+ROOT+" PATH="+prefix+"/bin:/system/bin PREFIX="+prefix+
-            " TMPDIR="+prefix+"/tmp TERM=xterm-256color LANG=C.UTF-8 ANDROID_DATA=/data ANDROID_ROOT=/system"+
-            " AGY_CLI_DISABLE_AUTO_UPDATE=true "+prefix+"/bin/bash --noprofile --norc -c '"+code+"' vf \"$(type -P agy 2>/dev/null || :)\"";
+        return new String[]{"-i","HOME="+ROOT,"PATH="+prefix+"/bin:/system/bin","PREFIX="+prefix,
+            "TMPDIR="+prefix+"/tmp","TERM=xterm-256color","LANG=C.UTF-8","ANDROID_DATA=/data","ANDROID_ROOT=/system",
+            "AGY_CLI_DISABLE_AUTO_UPDATE=true",prefix+"/bin/bash","--noprofile","--norc","-c",code,"vf",
+            prefix+"/bin/agy"};
     }
 }

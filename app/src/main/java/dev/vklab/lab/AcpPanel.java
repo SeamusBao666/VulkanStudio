@@ -39,7 +39,9 @@ final class AcpPanel implements AutoCloseable {
     private TermuxPackage.Status bound;
     private AcpLink.Phase phase;
     private String notice="";
-    private boolean preparing,previous,resumeWizard;
+    private boolean preparing,previous,resumeWizard,access,installing;
+    private TermuxRunner.Ticket ticket;
+    private long generation;
     boolean selected;
 
     AcpPanel(StudioActivity editor,StudioUi ui,Runnable refresh){
@@ -48,7 +50,7 @@ final class AcpPanel implements AutoCloseable {
             var prefs=a.getSharedPreferences("agent_driver",0);
             previous=prefs.getBoolean("agy_paired",false);
             selected=prefs.getBoolean("agy_selected",false)&&!prefs.getBoolean("chat",false);
-            if(selected)notice="应用已重启。请重新复制命令，已有安装将再次核对。未恢复旧任务或配对码。";
+            if(selected)notice="应用已重启。请重新连接，已有安装将再次核对。未恢复旧任务或配对码。";
         }
     }
     // Preserve only the user's explicit driver preference. Neither a PIN,
@@ -89,6 +91,9 @@ final class AcpPanel implements AutoCloseable {
         if(old!=null)old.dismiss();
     }
     private void release(){
+        generation++;
+        if(ticket!=null){ticket.close();ticket=null;}
+        installing=access=false;
         var old=link;link=null;bound=null;phase=null;preparing=false;resumeWizard=false;
         if(old!=null)old.close();
     }
@@ -100,7 +105,7 @@ final class AcpPanel implements AutoCloseable {
         boolean visible=dialog!=null&&dialog.isShowing();
         if(bound!=null&&!bound.equals(platform.inspect(a)))invalidate();
         if(link!=null&&phase!=null)phase=link.stage;
-        if((visible||phase!=null||preparing||resumeWizard)&&allowed()){resumeWizard=false;show();}
+        if((visible||phase!=null||preparing||installing||access||resumeWizard)&&allowed()){resumeWizard=false;show();}
     }
     private void present(AlertDialog.Builder builder){
         dismiss();
@@ -161,7 +166,7 @@ final class AcpPanel implements AutoCloseable {
         if(status.state()==READY){
             line(box,"✓  Termux  "+status.version()+"  ·  F-Droid 签名",14,MINT,true);
             if(pairing){
-                boolean pin=phase==AcpLink.Phase.PIN;
+                boolean pin=phase==AcpLink.Phase.PIN&&!pending.direct;
                 if(pin){
                     line(box,"命令已复制  ·  2 分钟内输入配对码",14,INK,false);
                     var code=line(box,pending.pin.substring(0,5)+"  "+pending.pin.substring(5),27,MINT,true);
@@ -174,13 +179,18 @@ final class AcpPanel implements AutoCloseable {
                 }else{
                     line(box,progress(),16,INK,true);
                     line(box,"请留在 VicoFun，保持 Termux 会话开启。取消将使本次配对失效。",13,MUTED,false);
-                    action(box,"launch","返回 Termux",true,()->launch(status));
+                    if(!pending.direct)action(box,"launch","返回 Termux",true,()->launch(status));
                 }
                 action(box,"cancel","取消连接",false,()->cancel(pending));
                 builder.setOnCancelListener(d->{if(dialog==d)cancel(pending);});
+            }else if(installing){
+                line(box,"正在等待 Termux 安装或核验已有 CLI。收到退出状态后会显示结果。",15,INK,false);
+                line(box,"关闭只停止等待。若中途退出，稍后可再次点安装来核对已有文件。",13,MUTED,false);
+            }else if(access){
+                access(box,status);
             }else if(preparing){
                 line(box,"第一步 · 安装与登录命令已复制",16,INK,true);
-                line(box,"打开 Termux，等初始化完成，长按粘贴并回车。缺少 CLI 时输入 y 确认下载。已有专用登录可在登录提示处直接回车跳过。",14,INK,false);
+                line(box,"打开 Termux，等初始化完成，长按粘贴并回车。缺少 CLI 时输入 y 确认下载。首次登录时，在另一条 Google 登录提示输入 y，按原厂提示完成授权。回车会跳过登录。",14,INK,false);
                 line(box,"整个过程在 Termux 内完成，无需配对。看到 [READY] 后回到这里点「连接」。进度与错误请看终端，按 Ctrl+C 可停止。",13,MUTED,false);
                 action(box,"launch","打开 Termux",true,()->launch(status));
                 action(box,"connect","连接 · 复制新的配对命令",false,()->pair(status));
@@ -188,11 +198,23 @@ final class AcpPanel implements AutoCloseable {
                 details(box,AgySetup.prepare());
             }else{
                 line(box,"Google 官方 CLI "+AgySetup.VERSION,16,INK,true);
-                line(box,"首次使用先安装与登录，再返回连接。已有匹配文件会复用。缺少时在 Termux 确认从 Google 下载约 90 MB，保留原安装。",14,INK,false);
+                line(box,"首次使用依次安装、登录、连接。核验通过的已有文件可复用，缺少时从 Google 下载约 90 MB。",14,INK,false);
                 line(box,"只在原厂登录。任务和选中内容会发给 Google，额度和费用取决于本人账号。",13,MUTED,false);
-                if(previous)action(box,"connect","连接",true,()->pair(status));
-                action(box,"login","安装与登录",!previous,()->prepare(status));
-                if(!previous)action(box,"connect","已登录，连接",false,()->pair(status));
+                boolean supported="0.118.3".equals(status.version());
+                boolean direct=supported&&enabled();
+                if(direct){
+                    action(box,"autoConnect","直接连接",true,()->pair(status,true));
+                    action(box,"autoLogin","打开 Termux 登录 Google",false,()->run(status,TermuxRunner.Mode.LOGIN));
+                    action(box,"autoInstall","安装或核验 · 缺少时下载约 90 MB",false,()->run(status,TermuxRunner.Mode.INSTALL));
+                }
+                if(supported)action(box,"access",direct?"管理 Termux 授权":"设置一次授权 · 以后免粘贴和配对码",!direct,()->{
+                    release();bound=status;access=true;notice="";show();
+                });
+                else line(box,"直接调用当前仅核验过 Termux 0.118.3。请保留原安装，使用手动方式。",13,MUTED,false);
+                line(box,"手动方式 · 无需外部命令权限",13,MUTED,true);
+                if(previous)action(box,"connect","手动连接",false,()->pair(status));
+                action(box,"login","手动安装与登录",false,()->prepare(status));
+                if(!previous)action(box,"connect","已登录，手动连接",false,()->pair(status));
                 line(box,"\n安装与连接分别复制命令。使用独立目录 ~/.vf-acp，原厂工作区信任和工具权限仍需本人决定。",12,MUTED,false);
             }
         }else{
@@ -210,10 +232,82 @@ final class AcpPanel implements AutoCloseable {
             if(status.state()!=UNSUPPORTED)action(box,"recheck","重新检查",false,()->{notice="";show();});
         }
         if(!pairing){
-            action(box,"close","关闭",false,()->{if(preparing)release();dismiss();});
-            if(preparing)builder.setOnCancelListener(d->{if(dialog==d)release();});
+            action(box,"close","关闭",false,()->{if(preparing||access||installing)release();dismiss();});
+            if(preparing||access||installing)builder.setOnCancelListener(d->{if(dialog==d)release();});
         }
         present(builder);
+    }
+    private boolean enabled(){
+        return TermuxRunner.granted(a)&&a.getSharedPreferences("agent_driver",0).getBoolean("termux_direct",false);
+    }
+    private static final String CONFIG="mkdir -p ~/.termux && printf '\\nallow-external-apps=true\\n' >> ~/.termux/termux.properties && termux-reload-settings";
+    private void access(LinearLayout box,TermuxPackage.Status status){
+        line(box,"一次授权 · 可选",17,INK,true);
+        line(box,"Android 会授予 VicoFun 以 Termux 身份运行任意命令的权限，可访问终端文件和账号。开启外部调用后，其他获此权限的应用也能执行命令。只授权可信应用。",14,0xffffc481,true);
+        line(box,"本向导只在你点击时发送固定命令，不向 Agent 开放此权限。无需手输配对码。请关闭 Termux 详细日志，避免短期连接凭据出现在调试信息里。",13,INK,false);
+        line(box,"1. 首次打开 Termux，等初始化完成。确认要开启后，复制并亲自粘贴执行以下配置一次。已有设置可跳过。",14,INK,false);
+        line(box,CONFIG,12,MUTED,false);
+        action(box,"config","复制配置并打开 Termux",false,()->{
+            if(!status.equals(platform.inspect(a))){invalidate();show();return;}
+            try{platform.copy(a,CONFIG);launch(status);}
+            catch(RuntimeException e){notice="未能复制。请手动核对 Termux 配置。";show();}
+        });
+        line(box,"2. 在 Android 授予 VicoFun 运行 Termux 命令的权限。可随时在系统应用权限中撤销，并在 Termux 把 allow-external-apps 改回 false 后重新加载设置。",14,INK,false);
+        boolean granted=TermuxRunner.granted(a);
+        if(granted||!TermuxRunner.requested(a)){
+            action(box,"grant",granted?"已授权 · 启用直接操作":"我了解风险，申请系统授权",true,()->{
+                if(!status.equals(platform.inspect(a))){invalidate();show();return;}
+                a.getSharedPreferences("agent_driver",0).edit().putBoolean("termux_direct",true).apply();
+                release();notice="";
+                if(granted){show();return;}
+                try{resumeWizard=true;TermuxRunner.request(a);}
+                catch(RuntimeException denied){notice="无法申请权限。请在系统设置中检查，或使用手动方式。";show();}
+            });
+        }
+        action(box,"permissions","系统应用权限设置",false,()->open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+a.getPackageName()))));
+        action(box,"manual","仅使用手动方式",false,()->{
+            a.getSharedPreferences("agent_driver",0).edit().remove("termux_direct").apply();
+            release();notice="直接操作已停用。系统授权需在应用权限中另行撤销。";show();
+        });
+        action(box,"back","返回",false,()->{release();notice="";show();});
+    }
+    private void run(TermuxPackage.Status status,TermuxRunner.Mode mode){
+        if(!enabled()||!status.equals(platform.inspect(a))||status.state()!=READY){show();return;}
+        release();bound=status;notice="";
+        installing=mode==TermuxRunner.Mode.INSTALL;
+        if(!installing)notice="请在 Termux 完成 Google 登录。若浏览器未打开，请从终端打开官方链接，授权码仅交给原厂 CLI。完成后回到这里点「直接连接」。";
+        dispatch(mode);show();
+    }
+    private String result(TermuxRunner.Result r){
+        String help="请核对 Termux 外部调用配置和系统权限，或改用手动方式。";
+        if(r.state()==TermuxRunner.State.TIMEOUT)return "未收到安装回执。"+help;
+        if(r.state()!=TermuxRunner.State.EXIT)return "无法启动终端命令。"+help;
+        return switch(r.exitCode()){
+            case 21 -> "Google 下载失败，请检查连接。";
+            case 22 -> "请检查 Termux 存储空间与目录权限。";
+            case 23 -> "专用目录中已有其他文件，请先备份。";
+            case 24 -> "下载或文件校验失败。未启动 CLI。";
+            case 25 -> "未找到匹配的 CLI。请先安装或核验。";
+            case 26 -> "Termux 工具缺失，请使用手动安装查看具体提示。";
+            case 27 -> "该终端没有原生 ARM64 环境。";
+            default -> "Termux 提前退出（exit="+r.exitCode()+"）。"+help;
+        };
+    }
+    private void dispatch(TermuxRunner.Mode mode){
+        long id=generation;
+        ticket=TermuxRunner.start(a,mode,link,r->{
+            if(id!=generation||a.isDestroyed()||!selected)return;
+            if(bound==null||!bound.equals(platform.inspect(a))){invalidate();show();return;}
+            if(r.state()==TermuxRunner.State.LOGIN_SENT){
+                resumeWizard=true;
+                if(allowed())launch(bound);
+                return;
+            }
+            if(mode==TermuxRunner.Mode.CONNECT&&link!=null&&link.pipe!=null)return;
+            boolean ok=mode==TermuxRunner.Mode.INSTALL&&r.state()==TermuxRunner.State.EXIT&&r.exitCode()==0;
+            release();notice=ok?"已核验 Google agy "+AgySetup.VERSION+"。首次使用请先登录，再直接连接。":result(r);
+            changed.run();if(allowed())show();else resumeWizard=true;
+        });
     }
     private void details(LinearLayout box,String text){
         var view=line(box,text,11,MUTED,false);view.setVisibility(View.GONE);
@@ -221,7 +315,7 @@ final class AcpPanel implements AutoCloseable {
     }
     private String problem(TermuxPackage.State state){
         return switch(state){
-            case MISSING -> "先安装 Termux。只有 Antigravity 需要它。";
+            case MISSING -> "先安装 Termux。完成初始化后回到这里。";
             case DISABLED -> "Termux 已停用、暂停或没有可启动的入口，请先在系统中检查。";
             case GITHUB -> "已装 Termux 使用公开的 GitHub 测试签名，无法验证发布者。请保留原数据，不要直接覆盖安装。此向导只连接 F-Droid 签名版。";
             case PLAY -> "已装的是独立的 Google Play 版本。此向导只验证 F-Droid 版本，不会覆盖或更换现有渠道。";
@@ -263,46 +357,70 @@ final class AcpPanel implements AutoCloseable {
     }
     private String progress(){
         return switch(phase){
-            case PIN -> "等待配对码";
-            case PROOF -> "已接收配对码，正在等待终端核对本机连接。";
+            case PIN -> link.direct?"已请求 Termux，正在检查安装与本机身份。":"等待配对码";
+            case PROOF -> "已接收配对信息，正在核对本机连接。";
             case START -> "正在启动官方 CLI 并核对身份。";
             case DISCOVERY -> "正在读取可用型号。";
         };
     }
     private String lastStep(){
         return switch(phase){
-            case PIN -> "配对码";
+            case PIN -> link.direct?"Termux 启动":"配对码";
             case PROOF -> "终端回执";
             case START -> "启动原厂 CLI";
             case DISCOVERY -> "认证与型号";
         };
     }
     private String error(Exception e){
-        if(e instanceof AcpClient.RpcError rpc&&rpc.code==-32000){
-            previous=false;return "需要 Google 授权。请选择「安装与登录」，完成登录后再连接。";
+        if("AUTH".equals(link.reason())){
+            previous=false;return "需要 Google 授权。CLI 已启动，但原厂拒绝新建会话（-32000）。请完成 Google 登录后再连接，无需重新安装。";
         }
-        if(e instanceof SocketTimeoutException)return phase==AcpLink.Phase.PIN?"配对码已过期，请重新连接。":"等待超时（"+lastStep()+"）。请检查终端并使用新命令重试。";
+        if("CLI".equals(link.reason()))return "CLI 在「"+lastStep()+"」阶段先退出。请查看原厂提示。";
+        if("TIMEOUT".equals(link.reason())&&link.direct&&phase==AcpLink.Phase.PIN)return "Termux 未响应。请核对外部命令设置和权限，或使用手动连接。";
+        if(e instanceof SocketTimeoutException||"TIMEOUT".equals(link.reason()))return phase==AcpLink.Phase.PIN?"配对码已过期，请重新连接。":"等待超时（"+lastStep()+"）。请检查终端并使用新命令重试。";
+        if(e instanceof AcpClient.RpcError rpc)return "原厂拒绝请求（"+lastStep()+"，RPC "+rpc.code+"）。请核对账号与服务状态。";
         if(e instanceof AcpLink.SetupError issue)return switch(issue.reason){
             case "PIN" -> "配对码不正确，已作废。请使用新命令和新配对码。";
             case "VERSION" -> "官方版本或身份不匹配，请核对 Termux 中的 CLI。";
             default -> "连接步骤不匹配（"+lastStep()+"）。请复制新命令。";
         };
-        return "连接已中断（"+lastStep()+"）。请检查 Termux 中的最后提示，重新复制命令。已有安装会复查，任务不会自动重发。";
+        String detail=switch(String.valueOf(e.getMessage())){
+            case "ACP_JSON","ACP_SESSION","ACP_FRAME","ACP_REPLY","ACP_CAPABILITIES","ACP_FIELD","ACP_SIZE",
+                "ACP_VERSION","ACP_MODEL_DUPLICATE","ACP_RESULT","ACP_ERROR","ACP_PROTOCOL" -> e.getMessage();
+            default -> "";
+        };
+        return "连接已中断（"+lastStep()+"）。"+detail+" 请检查 Termux 中的最后提示，再重新连接。任务不会自动重发。";
     }
-    private void pair(TermuxPackage.Status status){
+    private void failed(AcpLink candidate,String message){
+        boolean display=phase!=null||dialog!=null&&dialog.isShowing()||!a.foreground();
+        release();dismiss();
+        long id=generation;
+        var reason=candidate.reason();
+        notice=message+(reason==null?"":" ["+candidate.stage+"/"+reason+"]");
+        changed.run();
+        if(display){if(allowed())show();else resumeWizard=true;}
+        else a.hint(notice);
+        candidate.reported(rc->a.runOnUiThread(()->{
+            if(generation!=id||a.isDestroyed()||!selected||rc<0)return;
+            notice+=" · CLI exit="+rc;
+            if(allowed()&&dialog!=null&&dialog.isShowing())show();
+        }));
+    }
+    private void pair(TermuxPackage.Status status){pair(status,false);}
+    private void pair(TermuxPackage.Status status,boolean direct){
+        if(direct&&!enabled()){show();return;}
         if(status.state()!=READY||!status.equals(platform.inspect(a))){show();return;}
         release();notice="";
         final AcpLink candidate;
-        try{candidate=new AcpLink();}catch(IOException e){notice="无法打开本机连接，稍后重试。";show();return;}
+        try{candidate=new AcpLink(direct);}catch(IOException e){notice="无法打开本机连接，稍后重试。";show();return;}
         link=candidate;bound=status;phase=AcpLink.Phase.PIN;
         candidate.disconnected=()->a.runOnUiThread(()->{
             if(link!=candidate||phase!=null||a.isDestroyed())return;
-            notice=candidate.client!=null&&candidate.client.modelChanged()?"型号或配置已变更，任务已停止。请重连核对。":
-                "连接已断开。请重新连接，未自动重发。";
-            boolean visible=dialog!=null&&dialog.isShowing();
-            release();dismiss();changed.run();if(visible)show();
+            failed(candidate,candidate.client!=null&&candidate.client.modelChanged()?"型号或配置已变更，任务已停止。请重连核对。":
+                "连接已断开。请重新连接，未自动重发。");
         });
-        if(!copy(candidate))return;
+        if(!direct&&!copy(candidate))return;
+        if(direct)dispatch(TermuxRunner.Mode.CONNECT);
         show();changed.run();
         new Thread(()->{
             try{
@@ -315,15 +433,14 @@ final class AcpPanel implements AutoCloseable {
                 a.runOnUiThread(()->{
                     if(link==candidate&&!a.isDestroyed()){
                         phase=candidate.stage;
-                        notice=error(failure);release();changed.run();
-                        if(allowed())show();else resumeWizard=true;
+                        failed(candidate,error(failure));
                     }
                 });
                 return;
             }
             a.runOnUiThread(()->{
                 if(link!=candidate||a.isDestroyed()||!selected){candidate.close();return;}
-                if(!current()){if(link==candidate)cancel(candidate);return;}
+                if(!current()){if(link==candidate)failed(candidate,"CLI 在建立会话时断开。请重新连接。");return;}
                 dismiss();phase=null;previous=true;notice="";
                 a.getSharedPreferences("agent_driver",0).edit().putBoolean("agy_paired",true).apply();
                 changed.run();
