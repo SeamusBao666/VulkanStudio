@@ -1,0 +1,36 @@
+# QA87 · DeepSeek Harness
+
+仅面向个人 CLI 构建。合并时取同一 QA86 基线上的 QA87 共享 Termux 改动和本分支的两个提交，在两者都就位后构建。共享侧已提供以下接口，无需另改启动器或粘贴命令。
+
+* TermuxRunner.startDsh(Activity, Mode, AcpLink, Consumer<Result>) 复用安装签名、前台、系统授权、直接操作偏好、PendingIntent 和退出回执。只接受 INSTALL 或 CONNECT。DshSetup.direct 提供固定参数；没有第三方账号登录入口。
+* AcpLink(true).pairing() 返回通过 PIN、双向挑战和 OK START 的原始套接字。TermuxCommand.pairing(port, proof, true) 和 TermuxCommand.run(fixed) 负责终端一侧的配对与退出通知。
+* 认证后的第一行是本轮回环端口、两个随机令牌和目录型号的 JSON。启动器确认 VF DSH 0.4.0-rc.2 后，DshClient 使用官方 SDK JSON-RPC 的 initialize、session/prompt、session/wait 和 shutdown。不要调用 ACP initialize、启动 CLI 登录或恢复前次 SDK 进程。
+
+## 用户入口
+
+在 VicoFun 绑定 DeepSeek API 账号，刷新官方目录，选择可用型号。在模式菜单点 Agent · DeepSeek Harness，按提示初始化可信的 F-Droid Termux 0.118.3 并授权直接调用。授权只打开系统权限。再次点该模式才可安装或核验。已有共享授权时直接提供安装或核验。安装回执只对当前 Termux 安装版本生效，发送时仍离线核对完整依赖树。停用 DSH 不卸载组件或撤销其他引擎的共享权限。
+
+选择模型和思考强度后发送文本任务。新任务新建内存会话；停止、换账号、进程退出都不自动重放。仅支持 ask_user 文本回答，不支持在途追加、图片、SDK 持久化恢复、原厂 CLI 的本地 Shell、文件系统、PTY、第三方插件或任意联网。编辑器仍按用户的历史设置准备和保存对话。Termux 能看到随附的上下文和授权结果，不能把同 UID 内的恶意进程视为已隔离。请关闭 Termux 详细日志，避免暴露短期配对信息。
+
+## 安全边界
+
+- 模型及额度归现有 ApiVendor.DEEPSEEK。UI 与发起调用都要求 /models 目录中存在精确 ID，拒绝仅手填的 ID、明确禁止工具或 Messages 的记录。目录只列 ID 时可尝试，不能据此宣称模型已可用。明确的目录默认思考强度会在发送前固定；没有声明且用户未选强度时用 high。none 映射到 SDK off。未适配的强度直接停止。
+- 账号密钥仅供编辑器的固定 HTTPS 连接使用，禁止重定向。DSH 只收到本轮 127.0.0.1 Messages 与 MCP 能力。DshWire 检查整个请求的系统说明、初始提示、历史、思考签名、工具定义和回执，再经 ApiProvider 发往 https://api.deepseek.com/anthropic/v1/messages。无 SDK 遥测、插件清单、会话日志或本地请求头转发。SDK 仅加载固定官方模块，不修改上游、文件锁、fsync 或 V8 私有接口。
+- 每轮最多请求 8192 个输出 token，并服从模型声明的更低上限。先完整核验原始 UTF-8 SSE，最大 8 MiB 且服从现有内存预算。要求 message_start 的真实响应模型字段与选择一致，输出截断、错型、身份缺失或未知事件都停止。字段证明仅限服务端声明。为在工具前完成核验，当前不流式展示正文。
+- 原始 tool_use、SDK 事件、MCP 调用须匹配并只能消费一次。执行走 StudioOperator 的同一 Workspace.prepare、草稿版本、审批和 TaskActions 路径。新批次要核对上一批回执。撤权或断线会关闭端点及配对，迟到的批准无效。工具的原始媒体不发往文本会话。
+- 详见 [组件锁与许可](package_README.md)。APK 个人版只增加三份启动和安装资产共 33,503 字节，另有 Java 和文案。用户确认后才安装官方包。已装合格 Node 时约 11 MB 下载、65 MB 占用。含 Node LTS 及估计依赖约 38 MB 下载、182 MB 占用，不含 Termux、索引和临时缓存。安装端使用 Termux 的 Bash 和 coreutils，缺少 Node 时申请 nodejs-lts，不替换已有不兼容 Node。不依赖 npm、pnpm、原生插件或 VM。Node 权限和 TCP 限制是纵深校验，不能抵御已攻陷的 Termux。
+- 上游提供适用的 Android 官方宿主、可强制限定工具与持久化的配置，以及工具执行前可核验的响应型号时，可逐项撤掉启动器、依赖安装器和双重校验。版本升级要重审锁文件、许可证、默认插件和实际载荷，不能仅更新版本字符串。
+
+## 离线复验
+
+Python 3.13、JDK 17+、Android 36 SDK、build-tools 36.0.0、Bash、Windows Node 24.24.0。使用项目 JVM 测试的 org.json 与 Gson，已编译的个人 CLI classes 和按组件锁安装的 SDK 父目录。合并后可省略 --bridge，拆分时指定共享 Termux 源码根目录。TMP 为已存在的临时父目录。示例使用 PowerShell。
+
+~~~powershell
+python tools/cli_runtime/dsh/android_check.py --bridge "$bridge" --classes "$classes" --bash "$bash" --node "$node" --sdk-root "$sdkRoot" --jars "$jsonJar;$gsonJar" --tmp "$tmp"
+~~~
+
+脚本编译资源及受影响的个人 CLI 和非 CLI 源文件，用原有 classes 补齐其他类型。它不生成应用 APK，也没有验证完整 Gradle 变体。仅测试 SDK 时可用 check.py 并去掉 --bridge、--bash。测试使用本地 HTTPS 替身和临时工作区，不使用真实密钥、网络或 Android 设备。
+
+2027-01-02 的实测包括共享 Bash 命令 9 组、JSON-RPC 23 组、线协议 93 项、账号及目录 96 项、菜单与分发条件 17 项。正式 DshDriver.run 调用实际 sdk.mjs 和原厂 SDK，复用真实文本 Agent 工具目录及 ApiProvider，10 个合成场景通过。手工和自动允许后读改成功并核对两个回执。拒绝、跨工程、取消、批准迟到均无写入。Pro 请求返回 Flash 时零工具。另覆盖 off、low、max。桌面启动到首请求 303–377 ms，手工允许读改到总结 446 ms，不含安装、验树和配对。检查每次新目录只产生配置、Cordis 辅助文件及匿名 ID，无提示、回执或能力令牌留存。
+
+仍需在统一 QA87 中走实际用户点击、F-Droid 签名与权限、Termux 安装和 HTTPS、ARM64 Node 权限、进程终止与回到前台。再用安全交付的少量真实官方 API 核对目录、响应格式、实际型号和调用量。未经这些步骤不能宣称已在手机上可用或已验证真实模型。遇到服务端不返回精确型号的情况保持拒绝。

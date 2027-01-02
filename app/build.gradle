@@ -327,6 +327,7 @@ android {
     }
     sourceSets.main.assets.setSrcDirs([layout.buildDirectory.dir('generated/device'), layout.buildDirectory.dir('generated/courses')])
     sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/lessons'))
+    if (cliProduct) sourceSets.main.assets.srcDir('src/cliProduct/assets')
     if (local4b && !localControl && !localEmulator)
         sourceSets.main.assets.srcDir(rootProject.file('tools/local-llama/notices'))
     sourceSets.androidTest.assets.srcDir(rootProject.file('samples/spatial'))

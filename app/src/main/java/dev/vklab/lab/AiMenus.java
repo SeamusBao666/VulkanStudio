@@ -154,6 +154,7 @@ final class AiMenus {
         if(why!=0)return why;
         return switch(engine){
             case ADK -> R.string.engine_default;
+            case DSH -> R.string.dsh_entry;
             case ANTIGRAVITY -> R.string.agy_entry;
             case CODEX -> R.string.engine_codex_providers;
         };
@@ -162,7 +163,7 @@ final class AiMenus {
                java.util.function.ToIntFunction<AgentDriver.Engine> issue,Runnable chooseChat,Consumer<AgentDriver.Engine> choose){
         var box=start(a.getString(R.string.ui_mode));
         modeOption(box,a.getString(R.string.ui_chat_mode),a.getString(R.string.ui_apply_manually),chat,chooseChat);
-        for(var engine:AgentDriver.Engine.editorAccounts()){
+        for(var engine:AgentCompatibility.engines()){
             int why=issue.applyAsInt(engine);
             String status=a.getString(engineNote(engine,why));
             modeOption(box,"Agent · "+engine.title,status,!chat&&engine==current,why==0?()->choose.accept(engine):null);

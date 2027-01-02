@@ -693,6 +693,7 @@ final class CodexPanel {
             model.equals(selection)&&image==(picture!=null&&picture.isChecked());
         java.util.function.Consumer<AgentDriver.Engine> choose=next->{
             if(!current.getAsBoolean())return;
+            if(next==AgentDriver.Engine.DSH&&(a.controls.clicking()||!BuildConfig.CLI_RUNTIME))return;
             if(next==AgentDriver.Engine.ANTIGRAVITY){
                 if(a.controls.clicking()||send==null||draft!=null)return;
                 acp.select();
@@ -717,6 +718,7 @@ final class CodexPanel {
             var choice=a.getSharedPreferences("agent_driver",0).edit().putBoolean("chat",toChat);
             if(!toChat)choice.putString("engine",next.name());
             choice.apply();
+            if(next==AgentDriver.Engine.DSH)DshSetup.show(a);
             if(same)return;
             if(!toChat)engine=next;
             automaticScope=null;
@@ -755,7 +757,7 @@ final class CodexPanel {
             engine=AgentDriver.Engine.ADK;
             if("KOOG".equals(saved))a.getSharedPreferences("agent_driver",0).edit().putString("engine","ADK").apply();
         }
-        else for(var candidate:AgentDriver.Engine.editorAccounts())if(candidate.name().equals(saved))engine=candidate;
+        else for(var candidate:AgentCompatibility.engines())if(candidate.name().equals(saved))engine=candidate;
         apiKeys=new ApiKeyStorage(a);
         LocalProfile.restore(a);
         bind(ApiVendor.selected);
@@ -1950,7 +1952,7 @@ final class CodexPanel {
         boolean automatic=!autoId.isEmpty()&&(vendor==null||vendor.listed(autoId))&&available.stream().anyMatch(m->m.slug().equals(autoId)&&
             scope.issue(m.slug())==0);
         int offset=automatic?1:0;
-        int custom=vendor==null||!vendor.ready()?-1:available.size()+offset;
+        int custom=vendor==null||!vendor.ready()||!scope.chat&&scope.driver==AgentDriver.Engine.DSH?-1:available.size()+offset;
         String[] labels=new String[available.size()+offset+(custom<0?0:1)];
         int[] issues=new int[labels.length];
         if(custom>=0)labels[custom]=a.getString(R.string.ui_custom_model);
@@ -2060,14 +2062,16 @@ final class CodexPanel {
     }
 
     private void chooseEffort(ModelScope scope,Model model,boolean custom){
-        var efforts=scope.cli?
+        boolean dsh=!scope.chat&&scope.driver==AgentDriver.Engine.DSH;
+        var efforts=dsh?model.efforts().stream().filter(e->!DshDriver.effort(e).isBlank()).toList():scope.cli?
             model.efforts().stream().filter(e->scope.vendor.codexAllowed(model.slug(),e,custom)).toList():model.efforts();
         if(efforts.isEmpty()){
             setModel(scope,model,"",custom);
             return;
         }
         String[] labels=new String[efforts.size()+1];
-        labels[0]=a.getString(R.string.ui_provider_default)+(efforts.contains(model.defaultEffort())?" · "+level(a,model.defaultEffort()):"");
+        String initial=dsh&&model.defaultEffort().isEmpty()?"high":model.defaultEffort();
+        labels[0]=a.getString(R.string.ui_provider_default)+(efforts.contains(initial)?" · "+level(a,initial):"");
         int checked=0;
         for(int i=0;i<efforts.size();i++){
             String value=efforts.get(i);

@@ -262,7 +262,7 @@ final class StudioOperator {
         session.host.projectLoaded();
         // A navigation is not another user message. The CLI receives a stale-tool receipt
         // until it observes state. Never inject text into, or replay, a live turn.
-        if(!(session.modelTask.driver instanceof CodexDriver||session.modelTask.driver instanceof AcpDriver)){
+        if(!(session.modelTask.driver instanceof CodexDriver||session.modelTask.driver instanceof AcpDriver||session.modelTask.driver instanceof DshDriver)){
             session.updates.add("用户手动切换了工程。旧工程指令已失效。先用 state 核对新工程，不要把旧工程的修改用于新工程。");
             session.revision++;
         }
@@ -274,13 +274,16 @@ final class StudioOperator {
     boolean canSee(){return chatting()&&current.host.vision;}
     boolean add(String prompt,List<AiImage> images){
         if(a.controls.clicking()||!chatting()||!a.foreground()||!current.valid()||prompt.isBlank())return false;
+        if(current.modelTask.driver instanceof DshDriver&&!waiting()){
+            a.hint(a.getString(R.string.dsh_supplement));return false;
+        }
         if(current.modelTask.driver instanceof AcpDriver&&!waiting()){
             a.hint("当前 ACP 会话不支持在途追加。请等待本轮结束或停止后再发送。");return false;
         }
         var codex=current.modelTask.driver instanceof CodexDriver driver?driver:null;
         // A pending ask_user is answered through its typed text result. Never
         // discard an attachment or silently send it via a different channel.
-        if((codex!=null||current.modelTask.driver instanceof AcpDriver)&&waiting()&&!images.isEmpty()){
+        if((codex!=null||current.modelTask.driver instanceof AcpDriver||current.modelTask.driver instanceof DshDriver)&&waiting()&&!images.isEmpty()){
             a.hint(a.getString(R.string.engine_codex_text_answer));return false;
         }
         // A typed follow-up during public-page observation supersedes the old frame.
@@ -364,6 +367,11 @@ final class StudioOperator {
         var pinnedChoice=CodexDriver.resolveDefault(a,engine,vendor,choice);
         int unsupported=CodexDriver.unavailable(a,engine,vendor,pinnedChoice);
         if(unsupported!=0){a.hint(a.getString(unsupported));return;}
+        if(engine==AgentDriver.Engine.DSH){
+            if(pinnedChoice.slug().isEmpty()){a.hint(a.getString(R.string.dsh_model));return;}
+            if(!images.isEmpty()||browser.pages.demo(prompt)){a.hint(a.getString(R.string.dsh_text));return;}
+            if(!DshSetup.ready(a)){DshSetup.show(a);return;}
+        }
         var scope=codex.sendScope();
         if(scope==null){a.hint(a.getString(R.string.ui_project_or_access_changed_verify_again));return;}
         var approval=a.approvalMode();
@@ -591,6 +599,7 @@ final class StudioOperator {
             budget=provider instanceof LocalContext.Budgeted source?Objects.requireNonNull(source.budget()):LocalContext.Budget.FULL;
             onDevice=provider instanceof LocalContext.OnDevice local?local:null;
             selection=choice;scope=origin=a.current().key();
+            if(driver instanceof DshDriver dsh)dsh.observer=observer;
             if(browserOnly||driver instanceof AcpDriver){
                 // The offline exercise never reads or appends project history.
                 // ACP authentication and session history stay in the CLI. Do not borrow the selected API store.
@@ -761,6 +770,11 @@ final class StudioOperator {
             }
             if(modelTask!=null&&modelTask.device!=null&&!devices.granted(modelTask.device)){
                 finish("设备授权已失效",false);return false;
+            }
+            if(host!=null&&host.agent.driver instanceof DshDriver dsh&&dsh.revoked()){
+                var failure=host.agent.failure;
+                if(failure!=null)quota=failure.reason==ModelProvider.Reason.QUOTA;
+                finish(failure==null?dsh.interruption():failure.display(a::getString),false);return false;
             }
             if(host!=null&&!host.agent.provider.sessionActive()){
                 finish(host.agent.provider instanceof AcpDriver acp?acp.interruption():host.agent.onDevice!=null?host.agent.onDevice.stopReason():
@@ -984,8 +998,9 @@ final class StudioOperator {
                         if((agent.device!=null||pageTask)&&!model.vision()){
                             main.post(()->finish(pageTask?"浏览网页需要支持图片的模型":"设备控制需要支持图片的模型",false));return;
                         }
-                        selected=model;
-                        vision=model.vision();
+                        selected=agent.driver instanceof DshDriver?new AgentDriver.Model(model.provider(),model.id(),
+                            model.effort(),model.contextTokens(),model.outputTokens(),false):model;
+                        vision=selected.vision();
                         if(agent.driver instanceof CodexDriver codex){
                             agent.stage=ModelProvider.Stage.PREPARING;
                             codex.preparingContext();
@@ -1154,7 +1169,7 @@ final class StudioOperator {
                     pinned=target;
                     try{
                         var result=actions.call(name,arguments);
-                        if(agent.driver instanceof AcpDriver&&!result.error())
+                        if((agent.driver instanceof AcpDriver||agent.driver instanceof DshDriver)&&!result.error())
                             onEditor(true,done->{answeredQuestion=false;done.complete(true);});
                         return result;
                     }
@@ -1307,7 +1322,10 @@ final class StudioOperator {
                         }))throw new CodexStdio.Changed();
                     };
                     if(codex)agent.provider.streamCodex(agent.selection,payload,event,admission);
-                    else agent.provider.stream(agent.selection,payload,event,admission);
+                    else if(agent.driver instanceof DshDriver){
+                        if(!(agent.provider instanceof ApiProvider api))throw new IOException();
+                        api.streamDsh(agent.selection,payload,event,admission);
+                    }else agent.provider.stream(agent.selection,payload,event,admission);
                 }catch(ModelProvider.Failure failure){agent.failure=failure;throw failure;}
                 finally{agent.posting=false;}
             }
@@ -1328,7 +1346,7 @@ final class StudioOperator {
                     if(sent==revision&&queued.isEmpty()&&!webReturned&&!webClosed)return null;
                     // The app-server consumes supplements via turn/steer.
                     // A workspace or browser change must still invalidate the turn.
-                    if(agent.driver instanceof AcpDriver)return new Addition("",List.of());
+                    if(agent.driver instanceof AcpDriver||agent.driver instanceof DshDriver)return new Addition("",List.of());
                     if(agent.driver.engine()==AgentDriver.Engine.CODEX)
                         return pendingSteer()?null:new Addition("",List.of());
                     String amendment=String.join("\n",updates.subList(sent,revision));

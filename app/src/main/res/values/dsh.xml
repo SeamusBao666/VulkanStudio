@@ -1,0 +1,23 @@
+<resources>
+    <string name="dsh_entry">Choose a DeepSeek API model here. Tap to set up Termux.</string>
+    <string name="dsh_model">Refresh the DeepSeek catalog and select a model with Messages and tool support.</string>
+    <string name="dsh_text">DeepSeek Harness currently accepts text and editor tools only.</string>
+    <string name="dsh_supplement">Finish or stop this task before sending another message.</string>
+    <string name="dsh_setup">DeepSeek Harness · 0.4.0-rc.2</string>
+    <string name="dsh_privacy">Each send starts a new official SDK process. It can see this task, shared history and tool results in Termux. VicoFun keeps the API key, contacts DeepSeek and approves tools. SDK sessions stay in memory. VicoFun history settings still apply. Only use a trusted Termux environment.</string>
+    <string name="dsh_platform">Requires ARM64 and the enabled F-Droid build of Termux 0.118.3. Open it once to initialize. Check the source and version before continuing.</string>
+    <string name="dsh_grant">Run commands as Termux grants access to its files and accounts. Any other authorized app can also run commands. Only authorize trusted apps. Turn off verbose logging. After initializing Termux, set allow-external-apps=true in ~/.termux/termux.properties and run termux-reload-settings. To revoke access, disable the Android permission and restore false.</string>
+    <string name="dsh_consent">Allow direct commands</string>
+    <string name="dsh_permissions">Android permissions</string>
+    <string name="dsh_size">Install or verify 151 pinned packages from npm. About 11 MB to download and 65 MB installed. If Node is missing, Termux also installs Node LTS and dependencies, about 27 MB to download and 117 MB installed. Allow extra room for caches and temporary files. Existing incompatible Node versions will not be replaced.</string>
+    <string name="dsh_install">Install or verify</string>
+    <string name="dsh_installing">Checking components in Termux…</string>
+    <string name="dsh_installed">Components verified. Choose the DeepSeek model in VicoFun and send a text task.</string>
+    <string name="dsh_failed">Could not verify components. Check Termux initialization, external app access, permission and storage.</string>
+    <string name="dsh_node">Check the installed Termux Node version and package sources. Node 24.24 or a compatible newer version is required.</string>
+    <string name="dsh_network">Could not download the official npm packages. Check the connection and certificates.</string>
+    <string name="dsh_cache">The component files failed verification. Do not run them. Check ~/.vf-dsh in Termux.</string>
+    <string name="dsh_timeout">No installation receipt. The Termux job may still be running. Verify again after it finishes.</string>
+    <string name="dsh_disable">Disable DSH</string>
+    <string name="dsh_disabled">DSH disabled. Components and the shared Termux permission remain installed.</string>
+</resources>

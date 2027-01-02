@@ -16,6 +16,12 @@ final class AgentCompatibility {
     private List<Model> directory=List.of();
     private boolean installed,flash,local;
 
+    static List<Engine> engines(){
+        if(!BuildConfig.CLI_RUNTIME)return Engine.editorAccounts();
+        var engines=new ArrayList<>(Engine.editorAccounts());
+        engines.add(Engine.DSH);
+        return engines;
+    }
     void update(Context app,ApiVendor vendor,List<Model> models){
         long login=vendor==null?new ChatGptAuth(app).sessionRevision():vendor.generation();
         var plan=vendor==null?ChatGptProvider.directory(login):null;
@@ -28,7 +34,7 @@ final class AgentCompatibility {
         source=vendor;session=login;catalog=current;installed=available;flash=withFlash;local=offline;
         directory=List.copyOf(models);
         rows.clear();
-        for(var engine:Engine.editorAccounts()){
+        for(var engine:engines()){
             var table=new LinkedHashMap<String,Route>();
             for(var model:directory){
                 String id=model.slug();
@@ -42,6 +48,7 @@ final class AgentCompatibility {
                 boolean unknown=tools==null||vendor!=null&&engine==Engine.CODEX&&vendor.codexTrial(id);
                 Boolean image=entry==null?null:entry.image();
                 if(plan!=null)image=plan.image().stream().anyMatch(m->m.slug().equals(id));
+                if(engine==Engine.DSH)image=false;
                 table.put(id,new Route(why,why==0&&unknown,image));
             }
             rows.put(engine,table);

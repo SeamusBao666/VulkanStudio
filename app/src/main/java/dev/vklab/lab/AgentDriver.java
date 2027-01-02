@@ -11,7 +11,7 @@ import java.util.function.Consumer;
  */
 public interface AgentDriver extends AutoCloseable {
     enum Engine {
-        CODEX("Codex"), ADK("ADK"), ANTIGRAVITY("Antigravity");
+        CODEX("Codex"), ADK("ADK"), DSH("DeepSeek Harness"), ANTIGRAVITY("Antigravity");
         // The official ACP runtime owns its account. Never bind it to an editor API credential.
         public static List<Engine> editorAccounts(){return List.of(CODEX,ADK);}
         public final String title;
@@ -19,6 +19,7 @@ public interface AgentDriver extends AutoCloseable {
 
         public boolean supports(String provider){
             return switch(this){
+                case DSH -> "DEEPSEEK".equals(provider);
                 case ANTIGRAVITY -> "ANTIGRAVITY".equals(provider);
                 case CODEX -> "CHATGPT".equals(provider)||"OPENAI".equals(provider)||"DEEPSEEK".equals(provider)||"GLM".equals(provider);
                 case ADK -> "LOCAL".equals(provider)||"CHATGPT".equals(provider)||"OPENAI".equals(provider)||"DEEPSEEK".equals(provider)
@@ -35,6 +36,7 @@ public interface AgentDriver extends AutoCloseable {
     static AgentDriver open(Engine engine){
         Class<? extends AgentDriver> type=switch(engine){
             case ADK -> Adk.class;
+            case DSH -> throw new UnsupportedOperationException("Pair the optional DeepSeek SDK first");
             case ANTIGRAVITY -> throw new UnsupportedOperationException("Connect the official ACP client first");
             case CODEX -> throw new UnsupportedOperationException("Codex requires the signed Android runtime");
         };

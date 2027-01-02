@@ -117,6 +117,13 @@ final class CodexDriver implements AgentDriver, ServiceConnection {
         throw new UnsupportedOperationException();
     }
     static ModelProvider.Selection resolveDefault(Context app,Engine engine,ApiVendor vendor,ModelProvider.Selection choice){
+        if(engine==Engine.DSH){
+            if(vendor!=ApiVendor.DEEPSEEK||choice.slug().isEmpty()||!choice.effort().isEmpty())return choice;
+            var catalog=vendor.directorySnapshot();
+            var entry=catalog==null?null:catalog.advertised(choice.slug());
+            if(entry==null||entry.model().defaultEffort().isEmpty())return choice;
+            return new ModelProvider.Selection(choice.slug(),entry.model().defaultEffort());
+        }
         if(vendor==null||!choice.slug().isEmpty())return choice;
         return new ModelProvider.Selection(vendor.initial(false),choice.effort());
     }
@@ -146,6 +153,14 @@ final class CodexDriver implements AgentDriver, ServiceConnection {
         if(LocalProfile.active())return engine.supports("LOCAL")?0:R.string.local_adk;
         if(engine==Engine.CODEX&&!BuildConfig.CLI_RUNTIME&&!BuildConfig.CODEX_ISOLATED)
             return BuildConfig.PLAY?R.string.engine_no_play:R.string.engine_no_server;
+        if(engine==Engine.DSH){
+            if(!BuildConfig.CLI_RUNTIME||vendor!=ApiVendor.DEEPSEEK)return R.string.engine_unsupported_account;
+            String id=choice.slug();
+            if(!custom&&id.isEmpty())return 0; // Let the user open setup before picking a model.
+            var list=vendor.directorySnapshot();
+            return !custom&&list!=null&&vendor.listed(id)&&list.allowsDsh(id)&&!DshDriver.effort(choice.effort()).isEmpty()?
+                0:R.string.dsh_model;
+        }
         if(vendor==null)return 0; // SIWC enrollment and model list are verified by ChatGptProvider.
         if(!engine.supports(vendor.name())){
             if(engine!=Engine.CODEX)return R.string.engine_unsupported_account;
@@ -165,6 +180,7 @@ final class CodexDriver implements AgentDriver, ServiceConnection {
         return vendor.codexAllowed(id,choice.effort(),custom)?0:R.string.engine_codex_model;
     }
     static AgentDriver open(Context app,Engine engine){
+        if(engine==Engine.DSH)return DshSetup.open(app);
         if(engine!=Engine.CODEX)return AgentDriver.open(engine);
         if(!BuildConfig.CLI_RUNTIME&&!BuildConfig.CODEX_ISOLATED)throw new UnsupportedOperationException();
         return new CodexDriver(app);
