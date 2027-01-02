@@ -28,6 +28,10 @@ final class DshClient implements AutoCloseable {
     private final Socket socket;
     private final String session,model,effort;
     private final int maxTokens;
+    // Zero requests native adapter defaults on the direct route. The session
+    // header and the HTTP payload travel on independent local channels.
+    private final CompletableFuture<Integer> configuredBudget=new CompletableFuture<>();
+    int budget()throws Exception{return configuredBudget.get(45,TimeUnit.SECONDS);}
     private final Events events;
     private final AtomicBoolean used=new AtomicBoolean(),closed=new AtomicBoolean();
     private BufferedInputStream input;
@@ -68,7 +72,9 @@ final class DshClient implements AutoCloseable {
         try{
             active();
             input=new BufferedInputStream(socket.getInputStream());
-            var options=obj("provider",provider,"model",model,"maxTokens",maxTokens,"cwd",".");
+            var options=obj("provider",provider,"model",model,"cwd",".");
+            if(maxTokens>0)options.put("maxTokens",maxTokens);
+            else require(maxTokens==0&&protocol.isEmpty());
             if(!effort.isEmpty())options.put("reasoningEffort",effort);
             var startup=rpc("initialize",options,45);
             require("deepseek-harness-sdk-runtime".equals(startup.getJSONObject("serverInfo").opt("name")));
@@ -159,8 +165,11 @@ final class DshClient implements AutoCloseable {
             }
             case "request/header" -> {
                 var config=row.getJSONObject("header").getJSONObject("config");
+                int budget=number(config.opt("maxTokens"));
                 require(inStep&&!answered&&model.equals(config.opt("model"))&&provider.equals(config.opt("provider"))&&
-                    (effort.isEmpty()?!config.has("reasoningEffort"):effort.equals(config.opt("reasoningEffort")))&&number(config.opt("maxTokens"))==maxTokens);
+                    (effort.isEmpty()?!config.has("reasoningEffort"):effort.equals(config.opt("reasoningEffort")))&&
+                    budget>0&&(maxTokens==0||budget==maxTokens));
+                require(configuredBudget.complete(budget)||configuredBudget.getNow(0)==budget);
                 header=true;
             }
             case "turn/end" -> {
@@ -235,6 +244,7 @@ final class DshClient implements AutoCloseable {
 
     private boolean stop(boolean failed){
         if(!closed.compareAndSet(false,true))return false;
+        configuredBudget.cancel(false);
         try{if(failed)events.failed();}
         finally{try{socket.close();}catch(IOException ignored){}}
         return true;

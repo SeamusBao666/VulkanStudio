@@ -154,7 +154,7 @@ final class AiMenus {
         if(why!=0)return why;
         return switch(engine){
             case ADK -> R.string.engine_default;
-            case DSH -> R.string.dsh_entry;
+            case DSH -> BuildConfig.DSH_STANDALONE?R.string.dsh_standalone_entry:R.string.dsh_entry;
             case ANTIGRAVITY -> R.string.agy_entry;
             case CODEX -> R.string.engine_codex_providers;
         };

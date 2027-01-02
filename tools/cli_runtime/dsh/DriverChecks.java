@@ -197,6 +197,8 @@ public final class DriverChecks implements Host,Workspace,Actions {
         if(!pi){
             var rows=body.getJSONArray("messages");
             require(selected.equals(body.get("model"))&&SYSTEM.equals(body.get("system")));
+            // Pinned DSH 0.4.0-rc.2 chooses this default when initialize omits maxTokens.
+            require(body.getInt("max_tokens")==256000);
             require(rows.length()==request*2-1&&body.getJSONArray("tools").length()==actions().definitions().size());
         }
         require(json.contains(TASK)&&json.contains(GUIDE)&&!json.contains("127.0.0.1")&&

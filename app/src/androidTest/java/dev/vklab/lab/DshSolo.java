@@ -88,7 +88,11 @@ final class DshSolo {
         if(u.toString().equals("https://api.deepseek.com/models")){
             note("DIRECTORY");
             var list=new JSONArray();
-            for(var id:vendor.ids)list.put(obj("id",id,"supports_tools",true));
+            for(var id:vendor.ids){
+                if("catalog".equals(scenario)||"wide".equals(scenario))
+                    list.put(obj("id",id,"supports_tools",true,"max_output_tokens","wide".equals(scenario)?393216:32768));
+                else list.put(obj("id",id,"supports_tools",true));
+            }
             return new ProviderContract.Mock(u,obj("data",list).toString(),false);
         }
         if(!u.toString().equals("https://api.deepseek.com/anthropic/v1/messages"))throw new IOException("QA endpoint");
@@ -101,6 +105,11 @@ final class DshSolo {
                     var body=new JSONObject(v);
                     if(!"deepseek-flash".equals(body.getString("model"))||v.contains("iVBORw0KGgo")||v.contains("data:image")||n>24)
                         throw new IOException();
+                    int budget=body.getInt("max_tokens");
+                    note("POST_BUDGET_"+n+"_"+budget);
+                    check(budget==("catalog".equals(scenario)?32768:256000),"SDK model limit");
+                    check("enabled".equals(body.getJSONObject("thinking").getString("type"))&&
+                        "high".equals(body.getJSONObject("output_config").getString("effort")),"effort");
                     var rows1=body.getJSONArray("messages");
                     String first=rows1.getJSONObject(0).getJSONArray("content").getJSONObject(0).getString("text");
                     check(first.contains("mcp__vf__state")&&first.contains("op is an argument"),"exact tool guidance");
@@ -128,12 +137,9 @@ final class DshSolo {
                         var tail=all.getJSONObject(all.length()-1).getJSONArray("content");
                         tail.remove(tail.length()-1);
                         int cap=copy.getInt("max_tokens");
-                        check(cap==(lastText.contains("max_tokens")?16384:8192),"recovery cap");
-                        copy.put("max_tokens",8192);
                         check(Protocol.same(ApiReply.strict(copy.toString()),ApiReply.strict(beforeRetry)),"prior history changed");
                         note("CORRECT_"+n+"_cap_"+cap+"_sameHistory_true");
                     }else{
-                        check(body.getInt("max_tokens")==8192,"initial cap");
                         beforeRetry=v;
                     }
                     if(n>1){
@@ -141,6 +147,11 @@ final class DshSolo {
                         String last=rows.getJSONObject(rows.length()-1).toString();
                         boolean preview=last.contains("imageAttached")||last.contains("preview")||last.contains("width")||last.contains("localOnly");
                         if(preview)previews++;
+                        if(scenario.equals("wide")&&n==7){
+                            check(!last.contains("Error: ")&&main(()->"ok".equals(a.report().optString("status"))&&
+                                "build".equals(a.report().optString("operation"))),"build receipt");
+                            note("BUILD_receipt_success");
+                        }
                         if(scenario.equals("project"))note("PROJECT_"+(n-1)+"_PixelDog_"+last.contains("PixelDog")+"_ok_"+!last.contains("Error: ")+"_error_"+last.contains("error")+"_success_"+last.contains("success"));
                         if(scenario.equals("bad"))note("BROWSER_"+(n-1)+"_enum_"+last.contains("枚举")+"_receipt_"+last.contains("browser_open"));
                         note("REPLY_"+(n-1)+"_meta_"+preview+"_bytes_"+last.length()+"_localStart_"+last.contains("localStart")+"_error_"+last.contains("Error: "));
@@ -157,9 +168,40 @@ final class DshSolo {
         return frame("content_block_start",obj("index",i,"content_block",start))+
             frame("content_block_delta",obj("index",i,"delta",delta))+frame("content_block_stop",obj("index",i));
     }
+    private static String largeSource(){
+        var file=new StringBuilder("// 像素小狗\n");
+        for(int i=0;i<5400;i++)file.append("// tile ").append(i).append(" = ").append((i*31)%997).append(" 色\n");
+        return file.append("int main(){return 0;} // split-point\n").toString();
+    }
+    private String longWrite(String start,int n)throws Exception{
+        String raw=obj("path","main.cpp","text",largeSource()).toString();
+        var stream=new StringBuilder(start);
+        stream.append(block(0,obj("type","thinking","thinking",""),obj("type","thinking_delta","thinking","plan")));
+        stream.append(frame("content_block_start",obj("index",1,"content_block",obj("type","tool_use","id","call"+n,
+            "name","mcp__vf__write","input",obj()))));
+        int chunks=0;
+        for(int i=0;i<raw.length();i+=32){
+            stream.append(frame("content_block_delta",obj("index",1,"delta",obj("type","input_json_delta",
+                "partial_json",raw.substring(i,Math.min(i+32,raw.length()))))));
+            chunks++;
+        }
+        stream.append(frame("content_block_stop",obj("index",1)));
+        stream.append(frame("message_delta",obj("delta",obj("stop_reason","tool_use"),"usage",
+            obj("output_tokens",57344,"output_tokens_details",obj("thinking_tokens",96)))));
+        stream.append(frame("message_stop",obj()));
+        String out=stream.toString();
+        note("LARGE_args_"+raw.length()+"_utf8_"+raw.getBytes(UTF_8).length+"_chunks_"+chunks+"_sse_"+out.getBytes(UTF_8).length);
+        check(raw.length()>100000&&chunks>3000,"long arguments");
+        return out;
+    }
     String sse(int n)throws Exception{
         String tool=null;JSONObject args=obj();
         switch(scenario){
+            case "wide"->{
+                if(n==1)tool="state";
+                if(n==5){tool="edit";args=obj("path","main.cpp","old","return 0;} // split-point","text","return 7;} // checked");}
+                if(n==6)tool="build";
+            }
             case "continue"->{
                 if(turnIndex==1){
                     if(n==1){tool="workspace";args=obj("op","new","name",name+"Dog");}
@@ -182,7 +224,7 @@ final class DshSolo {
                 if(n==1){tool="run";args=obj("capture",1);}
                 else if(n<=11){Thread.sleep(10500);tool="runtime";args=obj("op",n%3==0?"execution_status":"frame");}
             }
-            case "quick","repeat","cover","sleep"->{
+            case "quick","repeat","cover","sleep","cold","catalog","reopen"->{
                 if(n==1){tool="state";args=obj();}
                 if(n==2&&scenario.equals("cover"))Thread.sleep(4000);
                 if(n==2&&scenario.equals("sleep"))Thread.sleep(13500);
@@ -204,9 +246,10 @@ final class DshSolo {
         var msg=obj("type","message","role","assistant","content",new JSONArray(),"id","msg"+n,
             "model","deepseek-flash","usage",obj("input_tokens",11,"cache_read_input_tokens",7,"cache_creation_input_tokens",1));
         String start=frame("message_start",obj("message",msg));
-        boolean limit=scenario.equals("continue")&&turnIndex==1&&n>=3||scenario.equals("longrepair")&&n==12||
+        if(scenario.equals("wide")&&n==2)return longWrite(start,n);
+        boolean limit=scenario.equals("wide")&&n==3||scenario.equals("continue")&&turnIndex==1&&n>=3||scenario.equals("longrepair")&&n==12||
             (scenario.equals("cancelrepair")||scenario.equals("draft"))&&n==2;
-        boolean unknown=scenario.equals("continue")&&(turnIndex==2&&n==2||turnIndex==3&&n>=2)||
+        boolean unknown=scenario.equals("wide")&&n==4||scenario.equals("continue")&&(turnIndex==2&&n==2||turnIndex==3&&n>=2)||
             scenario.equals("longrepair")&&n==13||(scenario.equals("reject")||scenario.equals("draft"))&&n==3;
         if(limit||unknown){
             // This complete but withheld write must not run, even with a second, incomplete call.
@@ -217,7 +260,7 @@ final class DshSolo {
                 obj("type","input_json_delta","partial_json",limit?"{":"{}"));
             note("WITHHOLD_"+n+(limit?"_limit":"_unknown"));
             return start+write+invalid+frame("message_delta",obj("delta",obj("stop_reason",limit?"max_tokens":"tool_use"),
-                "usage",obj("output_tokens",limit?8192:3,"output_tokens_details",obj("thinking_tokens",limit?8180:1))))+frame("message_stop",obj());
+                "usage",obj("output_tokens",limit?256000:3,"output_tokens_details",obj("thinking_tokens",limit?255988:1))))+frame("message_stop",obj());
         }
         String result=tool==null?block(0,obj("type","text","text",""),obj("type","text_delta","text","QA92-DONE")):
             block(0,obj("type","thinking","thinking",""),obj("type","thinking_delta","thinking","plan"))+
@@ -266,7 +309,8 @@ final class DshSolo {
             if(ApiVendor.selected!=vendor){menus.ui.click("builtinTab");menus.option(vendor.title);}
             test.waitForIdleSync();
             check(ApiVendor.selected==vendor&&!vendor.ready(),"account");
-            check(main(()->DshSetup.ready(a)),"component not ready");
+            boolean initiallyReady=main(()->DshSetup.ready(a));
+            note("INITIAL_"+initiallyReady);
             note("LOCAL_FIXTURE");
             var before=(AiMenus.Provider)provider.get(panel);
             saved=before;
@@ -285,11 +329,14 @@ final class DshSolo {
             test.awaitUi(()->panel.engine()==AgentDriver.Engine.DSH&&!a.hasWindowFocus(),"setup");
             boolean first=main(()->"首次打开组件".contentEquals(setup().getButton(AlertDialog.BUTTON_POSITIVE).getText()));
             note("FIRST_"+first);
+            boolean defer=scenario.equals("cold"),reopen=scenario.equals("reopen");
             main(()->{
-                check(DshSetup.ready(a)&&setup().getButton(AlertDialog.BUTTON_POSITIVE).performClick(),"ready");
+                check(first!=initiallyReady&&(!defer||first)&&(!reopen||!first),"initial state");
+                int button=defer?AlertDialog.BUTTON_NEGATIVE:reopen?AlertDialog.BUTTON_NEUTRAL:AlertDialog.BUTTON_POSITIVE;
+                check(setup().getButton(button).isShown()&&setup().getButton(button).performClick(),"ready");
                 return null;
             });
-            if(first){
+            if(!defer&&(first||reopen)){
                 test.awaitUi(()->!a.foreground(),"component visible");
                 test.awaitUi(a::foreground,"activation complete");
                 note("VISIBLE_OPEN");
@@ -352,6 +399,18 @@ final class DshSolo {
         var send=main(()->(View)field(panel,"send"));
         test.awaitUi(()->send.isShown()&&send.isEnabled()&&"SEND".equals(String.valueOf(send.getTag())),"send button");
         test.waitForIdleSync();
+        if(scenario.equals("cold")){
+            main(()->{
+                check(!DshSetup.ready(a)&&send.performClick()&&!a.operator.active(),"cold admission");
+                check(setup().isShowing()&&posts.get()==0&&((EditText)field(panel,"input")).getText().toString().equals(prompt),"retained prompt");
+                check(setup().getButton(AlertDialog.BUTTON_POSITIVE).performClick(),"activate");
+                note("COLD_unsent_preserved");
+                return null;
+            });
+            test.awaitUi(()->!a.foreground(),"bring up");
+            test.awaitUi(()->a.foreground()&&a.hasWindowFocus()&&DshSetup.ready(a),"return");
+            check(posts.get()==0,"no automatic send");
+        }
         if(scenario.equals("draft")){
             main(()->{
                 var f=CodexPanel.class.getDeclaredField("builtin");f.setAccessible(true);
@@ -449,10 +508,16 @@ final class DshSolo {
                 case 3->check(!reply&&withheld==2&&completed==1&&posts.get()==3&&d.interruption().contains("未提供的工具"),"bounded unknown");
                 case 4->check(reply&&withheld==0&&completed==1&&posts.get()==2&&finalText,"ordinary send");
             }
+        }else if(scenario.equals("wide")){
+            String actual=main(()->a.current().files.get("main.cpp"));
+            check(actual.equals(largeSource().replace("return 0;} // split-point","return 7;} // checked")),"write and anchored edit");
+            check(reply&&finalText&&withheld==2&&posts.get()==7&&(int)field(d,"confirmed")==4&&
+                task.totals().reports()==7&&task.totals().output()==313359,"long receipt");
+            note("LARGE_write_57344_edit_verified_build_4_4_4");
         }else if(scenario.equals("draft")){
             var totals=task.totals();
-            check(reply&&finalText&&totals.tools()==2&&withheld==2&&totals.posts()==5&&totals.reports()==5&&totals.output()==8204,"accounting");
-            note("USAGE_posts_5_reports_5_output_8204");
+            check(reply&&finalText&&totals.tools()==2&&withheld==2&&totals.posts()==5&&totals.reports()==5&&totals.output()==256012,"accounting");
+            note("USAGE_posts_5_reports_5_output_256012");
         }else if(scenario.equals("cancelrepair")){
             check(!reply&&!finalText&&posts.get()==3&&withheld==1&&(int)field(d,"confirmed")==1,"retry cancelled");
         }else if(scenario.equals("reject")){

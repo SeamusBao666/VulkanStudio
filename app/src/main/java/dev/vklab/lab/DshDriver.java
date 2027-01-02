@@ -45,7 +45,7 @@ final class DshDriver implements AgentDriver,DshClient.Events {
     private final Map<String,String> sdkIds=new ConcurrentHashMap<>();
     private final Map<String,Candidate> bySdkId=new ConcurrentHashMap<>();
     private String prompt,effort;
-    private int maxTokens;
+    private int bootstrapTokens;
     private long modelLimit;
     private volatile int withheld;
     private volatile boolean correcting;
@@ -122,7 +122,7 @@ final class DshDriver implements AgentDriver,DshClient.Events {
             if(transfer==ModelProvider.Stage.HEADERS)label=bytes==0?"已连接，等待响应数据":
                 "接收响应流 "+bytes+" B · 最近收包 "+seconds(received)+" 秒前";
         }
-        if(waitingLocally())return label+" · "+seconds(now.since())+" 秒 · 请检查 Termux 后台限制";
+        if(waitingLocally())return label+" · "+seconds(now.since())+" 秒 · 正在等待本机 SDK 响应";
         return (correcting&&posting.get()?"本批未执行，正在纠正 · ":"")+label+" · 本阶段 "+seconds(now.since())+" 秒";
     }
     int verified(){return verified;}
@@ -197,7 +197,7 @@ final class DshDriver implements AgentDriver,DshClient.Events {
         if(why==null)why=link.failure();
         if(why!=null)return why;
         var state=step;
-        return "DSH 连接中断，未重发。"+(state==null||state.name()==null?"请检查 Termux 和组件。":"最后阶段 · "+state.name());
+        return "DSH 连接中断，未重发。"+(state==null||state.name()==null?"请检查本机 DSH 组件。":"最后阶段 · "+state.name());
     }
     private static void check(boolean valid)throws IOException{if(!valid)throw new IOException("DSH_PROTOCOL");}
     private void active()throws IOException{
@@ -220,8 +220,9 @@ final class DshDriver implements AgentDriver,DshClient.Events {
             effort=route.effort(model.effort());
             check(effort!=null&&ApiCatalog.validId(ApiVendor.valueOf(model.provider()),model.id()));
             modelLimit=model.outputTokens();
-            // v1 sdk.mjs accepts up to 8192. Do not raise normal requests to the model maximum.
-            maxTokens=(int)Math.min(8192,modelLimit>0?modelLimit:8192);
+            // v1 sdk.mjs requires this legacy field even on the direct route, where
+            // it is ignored. Only the optional pi-ai extension uses it for models.
+            bootstrapTokens=(int)Math.min(8192,modelLimit>0?modelLimit:8192);
             host=task;
             workspace=host.workspace();
             check(!workspace.browserOnly());
@@ -245,14 +246,14 @@ final class DshDriver implements AgentDriver,DshClient.Events {
                 active();
                 var bootstrap=obj("model",model.id(),"api",api.port(),"apiToken",api.token,
                     "mcp",tools.port(),"mcpToken",tools.token,
-                    "vendor",route.name(),"effort",effort,"maxTokens",maxTokens);
+                    "vendor",route.name(),"effort",effort,"maxTokens",bootstrapTokens);
                 var out=socket.getOutputStream();
                 out.write((bootstrap+"\n").getBytes(UTF_8));out.flush();
                 var in=socket.getInputStream();
                 for(byte b:"VF DSH 0.4.0-rc.2\n".getBytes(UTF_8))check(in.read()==b);
                 current();
                 phase("初始化 SDK 和内存会话");
-                client=new DshClient(socket,session,model.id(),effort,maxTokens,this,route);
+                client=new DshClient(socket,session,model.id(),effort,wire==null?bootstrapTokens:0,this,route);
                 active();
                 String result=client.run(prompt);
                 current();
@@ -286,9 +287,13 @@ final class DshDriver implements AgentDriver,DshClient.Events {
             batchLocal=0;
             phase("正在核对工程和模型请求");
             current();
-            if(wire!=null)wire.request(bytes,prompt,effort,maxTokens,receipts);
-            else requests.request(bytes,prompt,effort,maxTokens,receipts);
-            String original=new String(bytes,UTF_8),payload=original,response;
+            String original;
+            if(wire!=null)original=wire.request(bytes,prompt,effort,client.budget(),modelLimit,receipts);
+            else{
+                requests.request(bytes,prompt,effort,bootstrapTokens,receipts);
+                original=new String(bytes,UTF_8);
+            }
+            String payload=original,response;
             DshWire.Reply reply;
             for(;;){
                 current();
@@ -314,7 +319,7 @@ final class DshDriver implements AgentDriver,DshClient.Events {
                     current();
                     // Reissue this unexecuted model step, never the task or any MCP call.
                     // Per-task cause limits are enforced by DshWire, including across steps.
-                    payload=wire.correction(rejected,original,modelLimit);
+                    payload=wire.correction(rejected,original);
                     if(payload==null){
                         problem.compareAndSet(null,rejected.hint+" 本批未执行，先前已确认的进度保留。");
                         throw rejected;

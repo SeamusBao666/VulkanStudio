@@ -35,7 +35,7 @@ public final class WireChecks {
             "tools",new JSONArray().put(obj("name",TOOL,"description","Read.","input_schema",SCHEMA)));
     }
     static void send(DshWire wire,JSONObject body,Map<String,AgentDriver.Result> receipts)throws Exception{
-        wire.request(body.toString().getBytes(UTF_8),"test","high",1024,receipts);
+        wire.request(body.toString().getBytes(UTF_8),"test","high",1024,0,receipts);
     }
     static DshWire ready()throws Exception{
         var wire=new DshWire(MODEL,MENU);send(wire,request(false),Map.of());return wire;
@@ -108,9 +108,9 @@ public final class WireChecks {
             var e=failure(w,sse);
             if(e.usage==null)throw new AssertionError(e.hint);
             check(e.usage.calls().isEmpty()&&e.usage.input()==19&&e.usage.output()==3);
-            String corrected=w.correction(e,raw,1500);
+            String corrected=w.correction(e,raw);
             var b=ApiReply.strict(corrected);
-            check(b.getLong("max_tokens")==(sse.equals(partial)?1500:1024));
+            check(b.getLong("max_tokens")==1024);
             check(Protocol.same(b.getJSONArray("tools"),ApiReply.strict(raw).getJSONArray("tools")));
             var rows=b.getJSONArray("messages");
             if(sse.equals(partial))check(rows.length()==1&&!corrected.contains("private")&&!corrected.contains("call1"));
@@ -120,32 +120,52 @@ public final class WireChecks {
                 check(refusal.getBoolean("is_error")&&"call1".equals(refusal.getString("tool_use_id"))&&
                     refusal.getJSONArray("content").getJSONObject(0).getString("text").contains("Tool unavailable"));
             }
-            check(w.correction(e,raw,1500)==null);
+            check(w.correction(e,raw)==null);
             check(w.reply(LAST.getBytes(UTF_8)).text().equals("done"));
         }
         for(String bad:List.of(partial+LAST,partial.replace(end("max_tokens"),""),
                 unknown.replace(end("tool_use"),end("end_turn")),unknown.replace("7}","7"),
                 partial.replace(end("max_tokens"),end("tool_use")),unknown.replace("call1",""),FIRST.replace(TOOL,"private tool"))){
             var w=ready();var e=failure(w,bad);
-            check(e.usage==null&&w.correction(e,raw,4096)==null);
+            check(e.usage==null&&w.correction(e,raw)==null);
         }
         var bound=ready();var e=failure(bound,partial);
-        reject(()->bound.correction(e,raw.replace("test","changed"),4096));
+        reject(()->bound.correction(e,raw.replace("test","changed")));
         var w=second();
         String prior=request(true).toString();send(w,request(true),RECEIPT);
         var denied=failure(w,unknown.replace("call1","call2").replace("msg1","msg2"));
-        String retry=w.correction(denied,prior,0);
+        String retry=w.correction(denied,prior);
         check(retry!=null&&retry.contains("checked")&&retry.contains("call2")&&retry.contains("Tool unavailable"));
         var twice=failure(w,unknown.replace("call1","call3").replace("msg1","msg3"));
-        check(w.correction(twice,prior,0)==null);
+        check(w.correction(twice,prior)==null);
         var replay=second();send(replay,request(true),RECEIPT);
         var reused=failure(replay,partial.replace("msg1","msg3"));
-        check(reused.usage==null&&replay.correction(reused,prior,4096)==null);
+        check(reused.usage==null&&replay.correction(reused,prior)==null);
         var wrong=ready();var cut=failure(wrong,partial);
-        check(wrong.correction(cut,raw,0)!=null);
+        check(wrong.correction(cut,raw)!=null);
         reject(()->wrong.reply(LAST.replace(MODEL,FLASH).getBytes(UTF_8)));
     }
+    static void budgets()throws Exception{
+        String atLimit="{\"text\":\""+"a".repeat(512000-11)+"\"}";
+        check(atLimit.length()==512000&&StudioActionSchema.arguments(atLimit,"write").has("text"));
+        reject(()->StudioActionSchema.arguments(atLimit+" ","write"));
+        for(int limit:new int[]{0,1024,393216}){
+            var w=new DshWire(MODEL,MENU);
+            // The SDK already fitted this call to the context. Do not expand it.
+            var body=request(false).put("max_tokens",18765);
+            var data=w.request(body.toString().getBytes(UTF_8),"test","high",256000,limit,Map.of());
+            int expected=limit==1024?1024:18765;
+            check(ApiReply.strict(data).getInt("max_tokens")==expected);
+            var e=failure(w,FIRST.replace(end("tool_use"),end("max_tokens")));
+            check(ApiReply.strict(w.correction(e,data)).getInt("max_tokens")==expected);
+        }
+        for(Object cap:List.of(0,-1,256001,1.5,"12345")){
+            var w=new DshWire(MODEL,MENU);
+            reject(()->w.request(request(false).put("max_tokens",cap).toString().getBytes(UTF_8),"test","high",256000,0,Map.of()));
+        }
+    }
     public static void main(String[] args)throws Exception{
+        budgets();
         diagnostics();
         recovery();
         var w=ready();
@@ -164,7 +184,7 @@ public final class WireChecks {
         var off=request(false).put("thinking",obj("type","disabled"));
         off.remove("output_config");
         var withoutThinking=new DshWire(MODEL,MENU);
-        withoutThinking.request(off.toString().getBytes(UTF_8),"test","off",1024,Map.of());
+        withoutThinking.request(off.toString().getBytes(UTF_8),"test","off",1024,0,Map.of());
         check(withoutThinking.reply(LAST.getBytes(UTF_8)).text().equals("done"));
         var failure=request(true);
         var error=failure.getJSONArray("messages").getJSONObject(2).getJSONArray("content").getJSONObject(0);

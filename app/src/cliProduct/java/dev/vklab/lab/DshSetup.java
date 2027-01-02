@@ -33,8 +33,11 @@ final class DshSetup {
     private static boolean enabled(StudioActivity a){
         return TermuxPackage.enabled(a);
     }
+    private static boolean installed(StudioActivity a){
+        return idle(a)&&ApiVendor.selected==ApiVendor.DEEPSEEK&&DshPeer.verify(a)>=0;
+    }
     static boolean ready(StudioActivity a){
-        if(BuildConfig.DSH_STANDALONE)return idle(a)&&ApiVendor.selected==ApiVendor.DEEPSEEK&&DshPeer.verify(a)>=0;
+        if(BuildConfig.DSH_STANDALONE)return installed(a)&&!DshPeer.firstUse(a);
         if(installing!=null||!idle(a)||!enabled(a)||!TermuxRunner.available(a))return false;
         var status=TermuxPackage.inspect(a);
         return status.state()==TermuxPackage.State.READY&&status.updated()>0&&
@@ -66,19 +69,32 @@ final class DshSetup {
             returning=true;
         }catch(RuntimeException failure){a.hint(a.getString(R.string.dsh_failed));}
     }
-    static void show(StudioActivity a){
-        if(BuildConfig.DSH_STANDALONE){
-            if(!idle(a))return;
-            boolean ready=ready(a),first=ready&&DshPeer.firstUse(a);
-            var window=StudioUi.privateDialog(new AlertDialog.Builder(a).setTitle("DeepSeek Harness · 本机组件")
-                .setMessage(first?"独立组件已核验。首次使用先打开一次，之后从编辑器发送。":ready?"已核验独立组件。发送时启动原厂 SDK，结束时关闭。仅支持 DeepSeek 文本任务。":
-                    "请先选择 DeepSeek 并安装同签名的独立 DSH 测试组件。")
-                .setPositiveButton(first?"首次打开组件":"确定",(dialog,which)->{if(first)DshPeer.open(a);}));
-            visible=new WeakReference<>(window);
-            window.show();
-            a.controls.protect(window.getWindow().getDecorView());
-            return;
+    private static void standalone(StudioActivity a,boolean recover){
+        if(!idle(a))return;
+        boolean installed=installed(a),first=installed&&DshPeer.firstUse(a);
+        var dialog=new AlertDialog.Builder(a).setTitle("DeepSeek Harness · 本机组件");
+        if(!installed){
+            dialog.setMessage("请先选择 DeepSeek API 账号并安装同签名的独立 DSH 组件。").setPositiveButton("确定",null);
+        }else{
+            String usage="使用原厂 SDK 的动态输出预算。长回复、思考和纠正请求可能增加 API 费用。";
+            if(first||recover){
+                dialog.setMessage((recover?"系统未能启动 DSH 服务。":"首次使用或系统停止组件后，需要先打开一次。")+
+                    "打开后自动返回，草稿保留。请核对后再点发送。\n\n"+usage)
+                    .setPositiveButton(first?"首次打开组件":"重新打开组件",(d,w)->DshPeer.open(a))
+                    .setNegativeButton("取消",null);
+            }else{
+                dialog.setMessage("已核验独立组件。若升级后启动失败，请重新打开组件，再回到编辑器发送。\n\n"+usage)
+                    .setPositiveButton("确定",null)
+                    .setNeutralButton("重新打开组件",(d,w)->DshPeer.open(a));
+            }
         }
+        var window=StudioUi.privateDialog(dialog);
+        visible=new WeakReference<>(window);
+        window.show();
+        a.controls.protect(window.getWindow().getDecorView());
+    }
+    static void show(StudioActivity a){
+        if(BuildConfig.DSH_STANDALONE){standalone(a,false);return;}
         if(!idle(a))return;
         returning=false;
         var previous=visible.get();
@@ -204,7 +220,12 @@ final class DshSetup {
     static AgentDriver open(Context context){
         if(BuildConfig.DSH_STANDALONE){
             if(!(context instanceof StudioActivity editor)||!ready(editor))throw new IllegalStateException();
-            return new DshDriver(new DshPeer(editor));
+            try{return new DshDriver(new DshPeer(editor));}
+            catch(RuntimeException blocked){
+                // No SDK task was admitted. Only an explicit user action may open the signed Activity.
+                standalone(editor,true);
+                throw blocked;
+            }
         }
         if(!(context instanceof StudioActivity a)||!ready(a))throw new IllegalStateException();
         try{

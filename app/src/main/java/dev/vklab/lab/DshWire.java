@@ -82,7 +82,7 @@ final class DshWire {
             if(block.has("signature"))block.put("signature",Protocol.hash(string(block,"signature")));
         }
     }
-    synchronized void request(byte[] raw,String prompt,String effort,int maxTokens,
+    synchronized String request(byte[] raw,String prompt,String effort,int maxTokens,long modelLimit,
                               Map<String,AgentDriver.Result> receipts)throws IOException{
         begin(Phase.REQUEST);
         Fault fault=Fault.REQUEST;
@@ -93,8 +93,12 @@ final class DshWire {
             check(!model.isBlank()&&model.equals(body.opt("model")));
             boolean off="off".equals(effort);
             check(Set.of("off","low","high","max").contains(effort)&&maxTokens>0);
+            // The SDK fits each request to the remaining context. Its positive
+            // integral budget may shrink but cannot exceed the verified session header.
+            int requested=((BigDecimal)body.get("max_tokens")).intValueExact();
+            check(requested>0&&requested<=maxTokens);
             check(body.length()==(off?7:8)&&Boolean.TRUE.equals(body.opt("stream"))&&
-                BigDecimal.valueOf(maxTokens).equals(body.opt("max_tokens"))&&SYSTEM.equals(body.opt("system"))&&
+                SYSTEM.equals(body.opt("system"))&&
                 Protocol.same(obj("type",off?"disabled":"enabled"),body.opt("thinking"))&&
                 (off||Protocol.same(obj("effort",effort),body.opt("output_config"))));
             fault=Fault.MENU;
@@ -143,8 +147,19 @@ final class DshWire {
                         "content",value.isEmpty()?new JSONArray():one(text(value)))));
                 }
             }
+            // Only the account owner has the endpoint's catalog. A lower explicit
+            // ceiling may narrow the request. Never enlarge an SDK-selected budget.
+            if(modelLimit>0&&modelLimit<requested){
+                fault=Fault.REQUEST;
+                var projected=ApiReply.strict(original); // history in body is now compacted
+                projected.put("max_tokens",BigDecimal.valueOf(modelLimit));
+                original=projected.toString();
+                check(original!=null&&Protocol.same(projected,ApiReply.strict(original)));
+                ModelProvider.utf8(original,Math.min(ModelProvider.requestBudget(),Protocol.LIMIT));
+            }
             validated=Protocol.hash(original);
             phase=Phase.REPLY;
+            return original;
         }catch(Exception e){throw new Rejected(true,fault);}
     }
 
@@ -152,13 +167,14 @@ final class DshWire {
         return "The guide, tool index and previous tasks use shorthand. Call only exact names in this request's tools: "+
             String.join(", ",new TreeSet<>(tools.keySet()))+". An op is an argument of its listed group, never a separate tool. "+
             "Check the current state before continuing. Do not repeat completed changes. Read only needed excerpts. "+
-            "Split large edits into small, complete operations.";
+            "Split long files into complete edits. write replaces the whole file. Continue with edit at a unique anchor. "+
+            "Keep each complete tool argument JSON below 512000 UTF-16 units, including escaping.";
     }
 
     // Retry only a fully framed, model-identified but withheld step. No bytes of that
     // reply reached the SDK. The provider sees refusals only for complete calls.
     // One correction per cause per task. Never retry transport, authorization or protocol errors.
-    synchronized String correction(Rejected rejection,String original,long modelLimit)throws Exception{
+    synchronized String correction(Rejected rejection,String original)throws Exception{
         if(rejection==null||rejection!=withheld||phase!=Phase.STOP)return null;
         var batch=declined;
         withheld=null;declined=null;
@@ -187,10 +203,6 @@ final class DshWire {
             rows.put(obj("role","assistant","content",batch));
             rows.put(obj("role","user","content",results));
         }
-        // The installed bridge and SDK header keep their original budget. Allow a single
-        // larger provider response only on explicit truncation, bounded by the selected model.
-        long cap=request.getLong("max_tokens");
-        if(limit&&modelLimit>cap)request.put("max_tokens",BigDecimal.valueOf(Math.min(modelLimit,cap*2)));
         String result=request.toString();
         check(result!=null&&Protocol.same(request,ApiReply.strict(result)));
         ModelProvider.utf8(result,Math.min(ModelProvider.requestBudget(),Protocol.LIMIT));

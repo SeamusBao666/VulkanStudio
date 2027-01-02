@@ -1967,7 +1967,7 @@ final class CodexPanel {
             var route=scope.chat?null:compatibility.get(engine,m.slug());
             int why=scope.issue(m.slug());
             issues[row]=why;
-            if(scope.chat&&why!=0||why==R.string.dsh_model||why==R.string.dsh_plan||why==R.string.engine_codex_account||why==R.string.engine_codex_claude||
+            if(scope.chat&&why!=0||why==R.string.dsh_model||why==R.string.dsh_plan||why==R.string.dsh_other_account||why==R.string.engine_codex_account||why==R.string.engine_codex_claude||
                     why==R.string.runtime_missing||why==R.string.engine_codex_flash_catalog)
                 labels[row]=m.slug()+" · "+a.getString(why);
             else if(why!=0)labels[row]=m.slug()+" · "+a.getString(R.string.model_agent_unsupported)+"\n"+a.getString(why);

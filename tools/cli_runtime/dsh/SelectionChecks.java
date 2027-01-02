@@ -13,7 +13,7 @@ public final class SelectionChecks {
         DEEPSEEK.configure(KEY);
         try{
             check(AgentCompatibility.engines().contains(DSH));
-            check(AiMenus.engineNote(DSH,0)==R.string.dsh_entry);
+            check(AiMenus.engineNote(DSH,0)==(BuildConfig.DSH_STANDALONE?R.string.dsh_standalone_entry:R.string.dsh_entry));
             check(CodexDriver.unavailable(DSH,null,PRO)==R.string.dsh_plan);
             for(var account:ApiVendor.values())if(account!=DEEPSEEK){
                 account.configure(KEY);
@@ -22,6 +22,10 @@ public final class SelectionChecks {
                     var pick=new ModelProvider.Selection(id,"");
                     check(DSH.supports(account.name()));
                     check(CodexDriver.resolveDefault(null,DSH,account,pick).equals(pick));
+                    if(BuildConfig.DSH_STANDALONE){
+                        check(CodexDriver.unavailable(DSH,account,pick)==R.string.dsh_other_account);
+                        continue;
+                    }
                     if(account!=ApiVendor.GLM){
                         check(CodexDriver.unavailable(DSH,account,pick)!=0);
                         String method=switch(account){case OPENAI->"responses";case CLAUDE->"anthropic_messages";default->"generateContent";};

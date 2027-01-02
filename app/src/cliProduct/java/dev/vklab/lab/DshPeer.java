@@ -85,7 +85,12 @@ final class DshPeer implements DshDriver.Link {
         if(closed.get()||uid!=verify(app))throw new IOException();
     }
     public Socket pair()throws Exception{
-        var b=connected.get(12,TimeUnit.SECONDS);
+        IBinder b;
+        try{b=connected.get(12,TimeUnit.SECONDS);}
+        catch(TimeoutException unavailable){
+            reason="未能连接本机 DSH 服务。请在 Agent 菜单点 DeepSeek Harness → 重新打开组件，再核对后发送。";
+            throw unavailable;
+        }
         check();
         remote=b;b.linkToDeath(death,0);
         if(closed.get()){

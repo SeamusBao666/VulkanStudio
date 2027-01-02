@@ -281,7 +281,8 @@ final class ApiProvider implements AgentProvider {
             byte[] buffer=new byte[8192];
             for(int n;(n=input.read(buffer))!=-1;){
                 checkDirectory(directory);
-                if(out.size()+n>Math.min(8*1024*1024,ModelProvider.requestBudget()))throw new IOException();
+                if(out.size()+n>Math.min(8*1024*1024,ModelProvider.requestBudget()))
+                        throw new Failure("DSH 响应超过本机安全接收容量。本批未执行，请分段处理。",Reason.INTERRUPTED);
                 out.write(buffer,0,n);
                 events.received(n);
                 if(marker.found(buffer,n))events.stage(Stage.CHECKING);
