@@ -483,8 +483,17 @@ final class StudioActionSchema {
         return label(canonical);
     }
     static List<AgentDriver.Definition> agentTools(boolean onlyPages,boolean pages,boolean adb,List<String> slots){
+        return agentTools(onlyPages,pages,adb,slots,true);
+    }
+    // Browser navigation and visible control references do not need a model image.
+    // Keep coordinate gestures and all private-device operations vision-only.
+    static boolean textPage(String op,JSONObject command){
+        return op.equals("device_view")||((op.equals("device_tap")||op.equals("device_text"))&&
+            command.optInt("ref")>0&&!command.has("x")&&!command.has("y"));
+    }
+    static List<AgentDriver.Definition> agentTools(boolean onlyPages,boolean pages,boolean adb,List<String> slots,boolean vision){
         var result=new ArrayList<AgentDriver.Definition>();
-        if(!onlyPages)result.addAll(builtIn(adb,slots));
+        if(!onlyPages)result.addAll(builtIn(adb&&vision,slots));
         try{
             var names=new TreeSet<String>();
             ACTIONS.forEach((name,spec)->{if(spec.scope==Scope.BROWSER)names.add(name);});
@@ -495,7 +504,20 @@ final class StudioActionSchema {
                 String op=canonical(name);
                 String help=scopedDescription(op,false,WEB_SLOT).replace("device_view","browser_view");
                 if(name.equals("browser_view"))help="直接续看当前已打开的网页，不另开标签。无页面时先 browser_open。返回截图、可见控件 controls、editableFocused、加载状态与一次性 deviceFrame。用最新帧的 ref 操作控件。";
-                result.add(new AgentDriver.Definition(name,help,scopedSchema(op,false,true,WEB_SLOT).toString(),1));
+                var schema=scopedSchema(op,false,true,WEB_SLOT);
+                if(!vision){
+                    if(op.equals("device_swipe")||op.equals("device_key"))continue;
+                    if(op.equals("device_view"))help="读取本次已授权网页的加载状态和可见控件名称、编号及一次性 deviceFrame。无截图。";
+                    if(op.equals("device_tap")||op.equals("device_text")){
+                        schema.remove("oneOf");
+                        schema.getJSONObject("properties").remove("x");
+                        schema.getJSONObject("properties").remove("y");
+                        schema.getJSONArray("required").put("ref");
+                        help=(op.equals("device_tap")?"点击":"填写公开文字到")+"已授权网页中的控件。必须使用最新 deviceFrame 与 controls 中的 ref。";
+                    }
+                    help=help.replace("返回画面","返回页面状态").replace("返回新画面","返回新页面状态");
+                }
+                result.add(new AgentDriver.Definition(name,help,schema.toString(),1));
             }
         }catch(JSONException invalid){throw new IllegalStateException(invalid);}
         return List.copyOf(result);

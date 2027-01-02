@@ -53,6 +53,8 @@ record ToolSummary(String label,String outcome) {
 
     static String outcome(String op,JSONObject result){
         if(result.has("error"))return "调用失败";
+        if(op.equals("log")&&result.has("eof")&&result.opt("log") instanceof String log)
+            return log.length()+" 字符"+(result.optBoolean("eof")?" · 已读至末尾":" · 可续读");
         if(op.equals("run")||op.equals("play")||op.equals("build")||op.equals("execution_status")||
                 op.equals("log")&&result.has("report"))return execution(op,result);
         if("error".equals(result.opt("status")))return "调用失败";
@@ -91,7 +93,7 @@ record ToolSummary(String label,String outcome) {
     private static String execution(String op,JSONObject result){
         if(result.optBoolean("startedBuild"))return "已开始编译";
         if(result.optBoolean("started"))return "已启动 · 待核对";
-        if(result.has("stoppedAfterSample"))return (result.optBoolean("stoppedAfterSample")?"已请求停止":"已采样")+
+        if(result.has("stoppedAfterSample"))return (result.optBoolean("stoppedAfterSample")?"采样后已请求停止程序":"已采样")+
             (result.optBoolean("imageAttached")?" · 已取得运行画面":" · 无画面");
         var nested=result.optJSONObject("result");
         var report=(nested==null?result:nested).optJSONObject("report");

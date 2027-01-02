@@ -26,7 +26,9 @@ final class AcpWizardChecks {
     }
     private final class Fake extends AcpPanel.Platform {
         TermuxPackage.Status status=new TermuxPackage.Status(State.MISSING,"",0);
-        int reads,copies,stores,opens;
+        int reads,copies,stores,downloads,opens;
+        boolean service;
+        @Override boolean serviceAvailable(StudioActivity a){return service;}
         boolean login;
         @Override TermuxPackage.Status inspect(StudioActivity a){reads++;return status;}
         @Override void copy(StudioActivity a,String text){
@@ -46,8 +48,13 @@ final class AcpWizardChecks {
         }
         @Override void open(StudioActivity a,Intent intent){
             if(Intent.ACTION_VIEW.equals(intent.getAction())){
-                check(intent.hasCategory(Intent.CATEGORY_BROWSABLE)&&TermuxPackage.STORE.equals(intent.getDataString()),"store destination");
-                stores++;
+                check(intent.hasCategory(Intent.CATEGORY_BROWSABLE)&&intent.getExtras()==null&&
+                    status.state()==State.MISSING,"download without explicit browser action");
+                if(TermuxPackage.STORE.equals(intent.getDataString()))stores++;
+                else{
+                    check("https://f-droid.org/repo/com.termux_1002.apk".equals(intent.getDataString()),"official download");
+                    downloads++;
+                }
             }else{
                 check(Intent.ACTION_MAIN.equals(intent.getAction())&&intent.hasCategory(Intent.CATEGORY_LAUNCHER)&&
                     launcher(a).equals(intent.getComponent())&&TermuxPackage.NAME.equals(intent.getPackage())&&intent.getExtras()==null,"terminal destination");
@@ -77,6 +84,10 @@ final class AcpWizardChecks {
             return null;
         });
     }
+    private void reveal(String tag)throws Exception{
+        if(ui(()->button(tag)!=null&&!button(tag).isShown()))click("more");
+        check(ui(()->button(tag)!=null&&button(tag).isShown()),"missing wizard action "+tag);
+    }
     private void refresh(State state,long time)throws Exception{
         ui(()->{
             platform.status=new TermuxPackage.Status(state,time==0?"":"0.118.3",time);
@@ -87,6 +98,7 @@ final class AcpWizardChecks {
     private AcpLink start()throws Exception{
         int count=platform.copies;
         platform.login=false;
+        reveal("connect");
         click("connect");
         var next=ui(this::link);
         check(next!=null&&!next.closed&&platform.copies==count+1&&!next.ready(),"pending pair");
@@ -147,7 +159,8 @@ final class AcpWizardChecks {
             }finally{ui(()->{test.callActivityOnResume(a);return null;});}
         }
         ended(current,"connect");
-        check(ui(()->CodexUiChecks.text(root()).contains("连接已中断（终端回执）")),"stale pairing state");
+        check(ui(()->CodexUiChecks.text(root()).contains("「终端回执」收到数据流结束")&&
+            CodexUiChecks.text(root()).contains("[PROOF/EOF]")),"stale pairing state");
         report.putBoolean("wizardBackgroundLoss",true);
     }
     // Exercise the raw transport used by the optional SDK. No external service
@@ -185,12 +198,19 @@ final class AcpWizardChecks {
     }
     AcpLink run()throws Exception{
         TermuxPackageChecks.run();
+        check(AcpPanel.next(true,false,false,false,false)==AcpPanel.Step.ACCESS&&
+            AcpPanel.next(true,true,false,false,false)==AcpPanel.Step.INSTALL&&
+            AcpPanel.next(true,true,false,true,false)==AcpPanel.Step.LOGIN&&
+            AcpPanel.next(true,true,false,true,true)==AcpPanel.Step.CONNECT&&
+            AcpPanel.next(true,true,false,false,true)==AcpPanel.Step.CONNECT&&
+            AcpPanel.next(true,false,true,false,false)==AcpPanel.Step.MANUAL_LOGIN&&
+            AcpPanel.next(false,false,false,false,true)==AcpPanel.Step.MANUAL_CONNECT,"guided next step");
         directTransport();
         panel=(AcpPanel)field(menus.panel,"acp");
         menus.ui.click("modePicker");menus.option("Agent · Antigravity");
         test.waitForIdleSync();
         ui(()->{
-            check(button("store")!=null&&CodexUiChecks.text(root()).contains("前往 F-Droid")&&link()==null,
+            check(button("store")!=null&&button("download")!=null&&CodexUiChecks.text(root()).contains("前往 F-Droid")&&link()==null,
                 "requires empty Termux fixture");
             var f=AcpPanel.class.getDeclaredField("platform");f.setAccessible(true);f.set(panel,platform);
             return null;
@@ -203,11 +223,23 @@ final class AcpWizardChecks {
         });
         report.putBoolean("wizardRestart",true);
         refresh(State.MISSING,0);
+        check(platform.downloads==0&&platform.stores==0,"automatic download");
+        click("download");
         click("store");
-        check(platform.stores==1&&platform.copies==0,"installer entry");
+        check(platform.downloads==1&&platform.stores==1&&platform.copies==0,"installer entry");
         refresh(State.CONFLICT,1);
-        check(ui(()->root()!=null&&button("login")==null&&button("connect")==null&&link()==null),"mixed signing");
+        check(ui(()->root()!=null&&button("download")==null&&button("store")==null&&
+            button("login")==null&&button("connect")==null&&link()==null),"mixed signing");
         refresh(State.READY,2);
+        check(ui(()->button("access")==null&&button("login")!=null&&button("autoConnect")==null&&
+            CodexUiChecks.text(root()).contains("命令服务不可用")),"service unavailable keeps manual path");
+        platform.service=true;
+        refresh(State.READY,2);
+        check(ui(()->button("more").isShown()&&!button("login").isShown()&&
+            button("connect").isShown()!=button("access").isShown()),"collapsed setup");
+        click("more");
+        check(ui(()->button("login").isShown()&&button("connect").isShown()&&button("access").isShown()
+            &&platform.copies==0&&link()==null&&value("ticket")==null),"more did not dispatch");
         click("access");
         check(ui(()->button("config")!=null&&button("grant")!=null&&button("manual")!=null&&
             CodexUiChecks.text(root()).contains("任意命令")&&link()==null&&platform.copies==0),"explicit external consent");
@@ -215,14 +247,17 @@ final class AcpWizardChecks {
         check(!TermuxRunner.granted(a)&&!TermuxRunner.requested(a)&&ui(()->button("autoConnect")==null),"manual fallback");
         report.putBoolean("wizardExplicitConsent",true);
         platform.login=true;
+        reveal("login");
         click("login");
-        check(ui(()->link()==null&&button("launch")!=null&&button("connect")!=null),"setup without ticket");
+        check(ui(()->link()==null&&button("launch")!=null&&button("connect")!=null&&!button("copy").isShown()),"setup without ticket");
+        reveal("copy");
         click("copy");
         ui(()->{test.callActivityOnPause(a);test.callActivityOnResume(a);return null;});
         check(ui(()->link()==null&&button("connect")!=null&&platform.copies==2),"setup survives return");
         report.putBoolean("wizardOfflineSetup",true);
         var cancelled=start();
         check(platform.opens==0,"unexpected external launch");
+        reveal("copy");
         click("copy");
         check(platform.copies==4&&ui(this::link)==cancelled,"copy replaced pending request");
         click("launch");
@@ -242,10 +277,10 @@ final class AcpWizardChecks {
         peer("连接步骤不匹配","DOWNLOAD");
         pausedPair();
         peer("连接步骤不匹配","BAD");
-        peer("CLI 在","START");
+        peer("先收到 CLI 退出回执","START");
         report.putBoolean("wizardExitReceipt",true);
         report.putBoolean("wizardRecovery",true);
-        check(platform.stores==1&&platform.opens==1,"implicit install or launch");
+        check(platform.stores==1&&platform.downloads==1&&platform.opens==1,"implicit install or launch");
         return start();
     }
 }

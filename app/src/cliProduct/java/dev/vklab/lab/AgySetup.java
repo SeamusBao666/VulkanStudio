@@ -67,6 +67,8 @@ final class AgySetup {
                 *) exit 1;;
               esac
             }
+            @STATUS
+            vf_step CLI
             [[ $(uname -m) == aarch64 ]] || fail ABI
             [[ ! -L $HOME && ! -L $HOME/studio ]] || fail HOME
             mkdir -p "$HOME/studio" && cd "$HOME/studio" || fail HOME
@@ -82,6 +84,7 @@ final class AgySetup {
             }
             find_cli "$1"
             @PREPARE
+            vf_step VERSION
             stage=VERSION
             match "$exe" || fail BINARY
             ver=$("$exe" --version </dev/null) && [[ $ver == @VERSION ]] || fail VERSION
@@ -102,11 +105,13 @@ final class AgySetup {
               [[ ! -e $dest && ! -L $dest ]] || fail CACHE
               tmp=$(mktemp -d "$HOME/.setup.XXXXXXXX") || fail STORAGE
               echo "正在从 Google 下载 agy @VERSION，约 90 MB。"
+              vf_step DOWNLOAD
               curl -q -fS --proto "=https" --connect-timeout 20 --max-time 300 --max-filesize 89879892 --progress-bar -o "$tmp/archive" "@URL" || {
                 code=$?
                 echo "VicoFun [DOWNLOAD] curl $code"
                 case $code in 23) fail STORAGE;; 63) fail ARCHIVE;; *) fail NETWORK;; esac
               }
+              vf_step ARCHIVE
               stage=VERIFY
               echo "下载完成。正在核对归档与可执行文件…"
               [[ $(sha512sum < "$tmp/archive") == @ARCHIVE* ]] || fail ARCHIVE
@@ -140,17 +145,19 @@ final class AgySetup {
             """.replace("@LOGIN",login);
         String require="""
             if [[ -z $exe ]]; then
-              echo "找不到已核验的 agy @VERSION，请回向导选择「安装与登录」。"
+              echo "找不到已核验的 agy @VERSION，请回 VicoFun 点「安装或核验」或「手动安装与登录」。"
               fail VERSION
             fi
             """;
         String tools=lib==null?"":"lib="+lib+"; if [[ -x $lib/libvfrg.so ]] && bin=$(mktemp -d \"$HOME/bin.XXXXXXXX\") && ln -s \"$lib/libvfrg.so\" \"$bin/rg\"; then export PATH=\"$bin:$PATH\" LD_LIBRARY_PATH=\"$lib\"; fi";
         String start=pairing==null?auth:tools+"\n"+pairing+TermuxCommand.run();
         if(mode==TermuxRunner.Mode.LOGIN)start=login;
-        if(mode==TermuxRunner.Mode.INSTALL)start="exit 0";
+        if(mode==TermuxRunner.Mode.INSTALL||mode==TermuxRunner.Mode.CHECK)start="vf_step DONE; exit 0";
+        if(mode==TermuxRunner.Mode.CONNECT)start="vf_step CONNECT\n"+start;
         boolean canInstall=mode==TermuxRunner.Mode.INSTALL||(mode==null&&pairing==null);
-        if(mode==TermuxRunner.Mode.CONNECT||mode==TermuxRunner.Mode.INSTALL)code="exec >/dev/null 2>&1\n"+code;
-        code=code.replace("@PREPARE",canInstall?install:require).replace("@FINISH",start)
+        if(mode!=null&&mode!=TermuxRunner.Mode.LOGIN)code="exec >/dev/null 2>&1\n"+code;
+        code=code.replace("@STATUS",mode!=null&&mode!=TermuxRunner.Mode.LOGIN?
+            TermuxCommand.STATUS:"vf_step(){ :; }").replace("@PREPARE",canInstall?install:require).replace("@FINISH",start)
             .replace("@SHA",SHA).replace("@ARCHIVE",ARCHIVE).replace("@URL",URL)
             .replace("@VERSION",VERSION).strip();
         if(code.indexOf('\'')>=0)throw new IllegalStateException();

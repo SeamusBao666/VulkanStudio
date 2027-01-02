@@ -24,6 +24,9 @@ final class AcpDriver implements AgentDriver,AgentProvider {
     AcpDriver(AcpLink link){this.link=link;chosen=link.chosen;}
     ModelProvider observe(Observer value){observer=value;return this;}
     public Engine engine(){return Engine.ANTIGRAVITY;}
+    // An empty choice explicitly means the CLI's default. A newly disclosed
+    // default is not a user-requested switch. The reader pins its first value.
+    private boolean matches(String actual){return chosen.isEmpty()||chosen.equals(actual);}
     public String modelName(){return chosen.isEmpty()?"CLI 默认（未声明型号）":chosen;}
     String interruption(){
         return link.client!=null&&link.client.failure() instanceof AcpClient.ModelChanged?"Antigravity 的实际模型或配置发生变化，任务已停止。请重新连接核对。":
@@ -57,15 +60,16 @@ final class AcpDriver implements AgentDriver,AgentProvider {
             var session=agent.open(AcpLink.CWD,List.of(),new JSONArray().put(config),previous);
             if(previous==null&&session.sessionId().equals(link.session.sessionId()))
                 throw new Failure("Antigravity 未建立独立会话，未发送任务。请重新连接。",Reason.INTERRUPTED);
-            if(!chosen.equals(session.model())){
+            if(!matches(session.model())){
                 // A new session can start on the original default. Reapply only an
                 // explicit choice and require its acknowledgement before prompting.
                 // For resume, AcpClient has already checked the prior model and effort.
-                if(previous==null&&!session.model().equals(link.initialModel)||
-                    chosen.isEmpty()||!session.models().contains(chosen))throw new AcpClient.ModelChanged();
+                if(previous==null&&!session.model().isEmpty()&&!link.initialModel.isEmpty()&&
+                    !session.model().equals(link.initialModel)||!session.models().contains(chosen))
+                    throw new AcpClient.ModelChanged();
                 session=agent.select(chosen);
             }
-            if(!session.model().equals(chosen)||!sessionActive())throw new AcpClient.ModelChanged();
+            if(!matches(session.model())||!sessionActive())throw new AcpClient.ModelChanged();
             link.session=session;
             String input="The local directory is empty staging. Use only the vf MCP tools for VicoFun. "+
                 (workspace.browserOnly()?"Browser exercise only. No project or file access. ":"Check state before changing targets. ")+
@@ -73,17 +77,29 @@ final class AcpDriver implements AgentDriver,AgentProvider {
             ModelProvider.checkSize(input.getBytes(java.nio.charset.StandardCharsets.UTF_8).length,ModelProvider.requestBudget());
             observer.beforePost();
             if(!sessionActive()||task.update()!=null)throw new InterruptedIOException();
-            if(!chosen.equals(agent.model()))throw new AcpClient.ModelChanged();
+            if(!matches(agent.model()))throw new AcpClient.ModelChanged();
             String result=agent.prompt(input,images,task::text);
             if(!sessionActive()||dispatching.get())throw new InterruptedIOException();
-            if(!chosen.equals(agent.model()))throw new AcpClient.ModelChanged();
+            if(!matches(agent.model()))throw new AcpClient.ModelChanged();
+            link.session=agent.snapshot();
+            if(chosen.isEmpty()&&!link.session.model().isEmpty())
+                link.chosen=link.initialModel=link.session.model();
             link.resumeProject=!workspace.browserOnly();
             finished=true;
             return result;
         }catch(AcpClient.ModelChanged e){
             throw new Failure("Antigravity 的实际模型或配置发生变化，任务已停止。请重新连接核对。",Reason.INTERRUPTED);
         }catch(AcpClient.RpcError e){
-            throw new Failure("Antigravity ACP 请求失败 ("+e.code+")。未改用其他模型。",Reason.OTHER);
+            String why=e.auth?"请在 Termux 完成本人 Google 登录":switch(e.code){
+                case -32601 -> "该 CLI 不支持本次会话操作";
+                case -32602 -> "CLI 拒绝本次会话参数";
+                default -> "原厂拒绝本次请求";
+            };
+            throw new Failure("Antigravity · "+why+" ("+e.code+")。未改用其他模型。",Reason.OTHER);
+        }catch(IOException e){
+            if("ACP_TIMEOUT".equals(e.getMessage()))
+                throw new Failure("Antigravity 会话或型号确认 45 秒未返回，未自动重发。",Reason.INTERRUPTED);
+            throw e;
         }finally{endpoint=null;if(!finished)link.close();}
     }
     private final java.util.concurrent.locks.ReentrantLock framing=new java.util.concurrent.locks.ReentrantLock();
@@ -95,7 +111,7 @@ final class AcpDriver implements AgentDriver,AgentProvider {
         try{return rpc.dispatch(request,menu,this::call);}finally{framing.unlock();}
     }
     private String call(Object seq,JSONObject params)throws Exception{
-        if(!link.client.active()||!chosen.equals(link.client.model())||!sessionActive()||
+        if(!link.client.active()||!matches(link.client.model())||!sessionActive()||
             !ids.add(seq.getClass().getName()+":"+seq)||!menu.equals(host.actions().definitions()))
             return McpServer.error(seq,-32600,"Inactive or repeated request").toString();
         String name=params.getString("name");

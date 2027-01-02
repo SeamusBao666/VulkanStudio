@@ -22,11 +22,16 @@ final class TaskActions implements AgentDriver.Actions,AutoCloseable {
     private ToolMenu menu;
     private final LocalContext.Budget budget;
     private boolean onlyPages,pages,withDevice;
+    private volatile boolean vision=true;
     private volatile java.util.function.BooleanSupplier canResume=()->false;
     synchronized void configureBrowser(boolean onlyPages,boolean pages){
         configureBrowser(onlyPages,pages,()->false);
     }
     synchronized void configureBrowser(boolean onlyPages,boolean pages,java.util.function.BooleanSupplier canResume){
+        configureBrowser(onlyPages,pages,canResume,true);
+    }
+    synchronized void configureBrowser(boolean onlyPages,boolean pages,java.util.function.BooleanSupplier canResume,boolean vision){
+        this.vision=vision;
         this.canResume=canResume;
         this.onlyPages=onlyPages;
         this.pages=pages;
@@ -36,7 +41,7 @@ final class TaskActions implements AgentDriver.Actions,AutoCloseable {
         // A browser session can become active during a task. That never grants ADB tools.
         boolean current=!pages&&hasViewport.getAsBoolean();
         if(menu==null||withDevice!=current){
-            var catalog=StudioActionSchema.agentTools(onlyPages,pages,current,slots);
+            var catalog=StudioActionSchema.agentTools(onlyPages,pages,current,slots,vision);
             menu=new ToolMenu(budget.project(catalog));
             withDevice=current;
         }
@@ -78,6 +83,9 @@ final class TaskActions implements AgentDriver.Actions,AutoCloseable {
 
     JSONObject bind(String name,String arguments)throws Exception{
         var command=menu().bind(name,arguments,slots,hasViewport.getAsBoolean(),canResume.getAsBoolean());
+        String op=command.optString("action");
+        if(!vision&&StudioActionSchema.device(op)&&!StudioActionSchema.textPage(op,command))
+            throw new IOException("纯文本任务只能使用最新网页控件编号");
         if(budget.compact())budget.checkFields(definitions(),name,command);
         return command;
     }

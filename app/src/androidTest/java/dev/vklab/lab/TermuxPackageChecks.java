@@ -31,7 +31,15 @@ final class TermuxPackageChecks {
         expect(State.DISABLED,new Installed(F,"1",1,false,false,true));
         expect(State.DISABLED,new Installed(F,"1",1,true,true,true));
         expect(State.DISABLED,new Installed(F,"1",1,true,false,false));
+        for(var state:State.values()){
+            var sameVersion=new Status(state,"0.118.3",101);
+            if(directVersion(sameVersion)!=(state==State.READY))throw new AssertionError("direct version "+state);
+        }
+        var supported=expect(State.READY,new Installed(F,"0.118.3",101,true,false,true));
+        if(!describe(supported).contains("0.118.3")||!describe(supported).contains("F-Droid")||
+            !describe(expect(State.MISSING,null)).contains("Termux"))throw new AssertionError("Termux origin or diagnosis");
         var first=expect(State.READY,app(F),F,F);
+        if(directVersion(first)||!describe(first).contains(first.version()))throw new AssertionError("unverified direct version");
         if(!first.equals(expect(State.READY,app(F)))||first.updated()!=101||!"0.119.0-beta.3".equals(first.version()))
             throw new AssertionError("unstable snapshot");
         if(first.equals(expect(State.READY,new Installed(F,first.version(),102,true,false,true)))||

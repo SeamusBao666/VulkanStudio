@@ -184,7 +184,7 @@ android {
             versionCode 73
             versionName previewPlay ? '0.19.1-play-preview' : '0.19.1'
         }
-        if (cliProduct) versionCode(cliProof ? 87 : 84)
+        if (cliProduct) versionCode(cliProof ? 88 : 84)
         if (cliProof) {
             applicationIdSuffix '.cliproof'
             manifestPlaceholders.studioLabel = 'VicoFun CLI QA'

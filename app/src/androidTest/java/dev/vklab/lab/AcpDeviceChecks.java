@@ -262,7 +262,14 @@ final class AcpDeviceChecks {
                 "agentCapabilities",obj("promptCapabilities",obj("image",true),"mcpCapabilities",obj("http",true),"sessionCapabilities",obj("resume",obj(),"additionalDirectories",obj()))));
             var discovery=request("session/new");
             check(discovery.getJSONObject("params").getJSONArray("mcpServers").length()==0,"discovery has no grant");
-            answer(discovery,config("default-qa").put("sessionId","discovery-qa"));
+            // Open with no model, then publish the account catalog on its own frame.
+            // No permissions or tools are attached until a real editor task starts.
+            answer(discovery,obj("sessionId","discovery-qa","configOptions",new JSONArray()));
+            test.awaitUi(()->link.ready()&&link.chosen.isEmpty(),"undeclared default");
+            out.println(obj("jsonrpc","2.0","method","session/update","params",obj("sessionId","discovery-qa",
+                "update",obj("sessionUpdate","config_option_update","configOptions",
+                    config("default-qa").getJSONArray("configOptions")))));
+            report.putBoolean("delayedCatalog",true);
             var acp=(AcpPanel)field(panel,"acp");
             test.awaitUi(()->acp.ready()&&"default-qa".equals(acp.label())&&a.hasWindowFocus(),"wizard to model");
             test.waitForIdleSync();

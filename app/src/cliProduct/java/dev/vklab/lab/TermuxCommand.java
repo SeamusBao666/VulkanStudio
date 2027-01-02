@@ -4,6 +4,17 @@ package dev.vklab.lab;
  * No shell text comes from the network. No PIN is part of the clipboard. */
 final class TermuxCommand {
     private TermuxCommand(){}
+    // A separate, one-use status token precedes the connection nonce on stdin.
+    // Only fixed stage names leave the shell. No command is read from this socket.
+    static final String STATUS="""
+            vf_step(){ :; }
+            if [[ ${VF_STATUS_PORT:-} =~ ^[0-9]{1,5}$ ]]; then
+              IFS= read -r -t 5 vf_tag || [[ -n ${vf_tag:-} ]] || fail INPUT
+              [[ $vf_tag =~ ^[0-9a-f]{32}$ ]] || fail INPUT
+              vf_step(){ printf "%s %s" "$vf_tag" "$1" >"/dev/udp/127.0.0.1/$VF_STATUS_PORT" || :; }
+              vf_step START
+            fi
+            """;
     static String pairing(int port,String proof){return pairing(port,proof,false);}
     static String pairing(int port,String proof,boolean direct){
         if(port<1||port>65535||!proof.matches("[0-9a-f]{64}"))throw new IllegalArgumentException();

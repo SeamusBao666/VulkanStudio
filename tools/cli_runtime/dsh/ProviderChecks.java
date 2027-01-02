@@ -41,6 +41,7 @@ public final class ProviderChecks {
     static final class Mock extends HttpsURLConnection {
         final ByteArrayOutputStream sent=new ByteArrayOutputStream();
         byte[] response=SSE.getBytes(UTF_8);
+        InputStream stream;
         String type="text/event-stream; charset=utf-8";
         int status=200;
         boolean closed;
@@ -54,7 +55,7 @@ public final class ProviderChecks {
         public String getContentType(){return type;}
         public int getResponseCode(){return status;}
         public OutputStream getOutputStream(){return sent;}
-        public InputStream getInputStream(){return new ByteArrayInputStream(response);}
+        public InputStream getInputStream(){return stream!=null?stream:new ByteArrayInputStream(response);}
     }
     static final class Fixture implements ApiProvider.Open,ModelProvider.Observer {
         final List<String> replies=new ArrayList<>();
@@ -63,6 +64,7 @@ public final class ProviderChecks {
         Mock last;
         int opened,received,posted;
         boolean cancel,deny;
+        ModelProvider.Observer progress;
         public HttpsURLConnection connection(URL url){
             opened++;
             last=new Mock(url);
@@ -70,7 +72,8 @@ public final class ProviderChecks {
             return last;
         }
         public void beforePost()throws IOException{if(deny)throw new IOException("denied");posted++;}
-        public void received(int n){received+=n;if(cancel)provider.close();}
+        public void stage(ModelProvider.Stage stage){if(progress!=null)progress.stage(stage);}
+        public void received(int n){received+=n;if(progress!=null)progress.received(n);if(cancel)provider.close();}
         void send(Selection choice,String body)throws Exception{provider.streamDsh(choice,body,replies::add,YES);}
         void blocked(Selection choice,String body)throws Exception{
             int before=opened;

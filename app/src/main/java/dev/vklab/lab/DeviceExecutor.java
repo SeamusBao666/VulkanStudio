@@ -7,7 +7,7 @@ import java.io.IOException;
 import static dev.vklab.lab.DeviceControlBackend.*;
 import static dev.vklab.lab.Protocol.obj;
 
-/** One serial task. Each input consumes the reference to the last successfully shared image. */
+/** One serial task. Each input consumes the last approved frame or its web control references. */
 final class DeviceExecutor implements AutoCloseable {
     record Result(JSONObject details,Bitmap image){}
     private final DeviceControlBackend backend;
@@ -82,7 +82,7 @@ final class DeviceExecutor implements AutoCloseable {
         }catch(Exception invalid){throw new IOException("设备操作参数无效");}
     }
 
-    // Called only after the editor's image admission checks (vision, revision, byte budget).
+    // Called only after editor admission for the image or a filtered, text-only browser control list.
     synchronized boolean shared(String reference){
         return shared=active()&&reference.equals(frame)&&pixels!=null;
     }

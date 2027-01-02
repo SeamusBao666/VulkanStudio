@@ -17,6 +17,8 @@ final class DshClient implements AutoCloseable {
     interface Events {
         void call(String id,String name,JSONObject args)throws IOException;
         void result(String id,String text,boolean error)throws IOException;
+        default void settling(){}
+        default void activity(){}
         void failed();
     }
     // Match sdk.mjs streamIdleTimeoutMs. A pending tool may wait for a human decision.
@@ -67,6 +69,7 @@ final class DshClient implements AutoCloseable {
                 "contentBlocks",new JSONArray().put(obj("type","text","text",prompt))),45),"messageId");
             require(userMessage==null||receipt.equals(userMessage));
             require(rpc("session/wait",obj("sessionId",session),0).length()==0&&completed);
+            events.settling();
             require(rpc("shutdown",obj(),8).length()==0);
             active();
             require(stop(false));
@@ -95,7 +98,9 @@ final class DshClient implements AutoCloseable {
                 require("2.0".equals(frame.opt("jsonrpc"))&&!frame.has("error"));
                 if(frame.has("id")){
                     require(!frame.has("method")&&!frame.has("params")&&number(frame.opt("id"))==id);
-                    return frame.getJSONObject("result");
+                    var result=frame.getJSONObject("result");
+                    events.activity();
+                    return result;
                 }
                 require(!frame.has("result")&&(id==2||id==3));
                 var data=frame.getJSONObject("params");
@@ -105,6 +110,7 @@ final class DshClient implements AutoCloseable {
                 }else{
                     require("session.event".equals(frame.opt("method"))&&!completed);
                     event(data.getJSONObject("event"));
+                    events.activity();
                 }
             }
         }finally{timer.complete(null);}

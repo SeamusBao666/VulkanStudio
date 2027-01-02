@@ -213,6 +213,27 @@ final class ApiProvider implements AgentProvider {
     private static final String DSH_URL="https://api.deepseek.com/anthropic/v1/messages";
     // The caller validates the exact SDK prompt, tools, history and complete raw reply.
     // This account boundary pins the directory entry, reasoning choice and destination.
+    // Only recognize the literal SSE header for a progress hint. Framing, provider
+    // identity, tools and trailing bytes are still checked over the entire response.
+    private static final class EndMarker {
+        private static final byte[] NAME="event: message_stop".getBytes(UTF_8);
+        private int at;
+        private boolean seen;
+        boolean found(byte[] part,int length){
+            if(seen)return false;
+            for(int i=0;i<length;i++){
+                byte b=part[i];
+                if(b=='\n'){
+                    if(at==NAME.length){seen=true;return true;}
+                    at=0;
+                }else if(at==NAME.length&&b=='\r')continue;
+                else if(at==6&&b=='m')at=8; // optional space after "event:"
+                else if(at>=0&&at<NAME.length&&b==NAME[at])at++;
+                else at=-1;
+            }
+            return false;
+        }
+    }
     void streamDsh(Selection choice,String body,java.util.function.Consumer<String> sink,
                    Admission admission)throws Exception{
         var directory=vendor.directorySnapshot();
@@ -238,12 +259,14 @@ final class ApiProvider implements AgentProvider {
         String reply=post(DSH_URL,payload,directory,(input,type)->{
             if(type==null||!"text/event-stream".equalsIgnoreCase(type.split(";",2)[0].trim()))throw new IOException();
             var out=new ByteArrayOutputStream();
+            var marker=new EndMarker();
             byte[] buffer=new byte[8192];
             for(int n;(n=input.read(buffer))!=-1;){
                 checkDirectory(directory);
                 if(out.size()+n>Math.min(8*1024*1024,ModelProvider.requestBudget()))throw new IOException();
                 out.write(buffer,0,n);
                 events.received(n);
+                if(marker.found(buffer,n))events.stage(Stage.CHECKING);
             }
             String text=UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(out.toByteArray())).toString();
             if(!(text.endsWith("\n\n")||text.endsWith("\r\n\r\n")))throw new IOException();

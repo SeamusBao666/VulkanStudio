@@ -938,6 +938,7 @@ final class CodexPanel {
     void onResume(){
         AiRequestService.backgroundChanged(a);
         acp.onResume();
+        if(!acp.selected&&engine==AgentDriver.Engine.DSH&&!previewOnly)DshSetup.resume(a);
         if(panel!=null){controls();loginStatus();refreshRequest();panel.post(this::welcome);initialDirectory();}
     }
     void showAccess(boolean mcp){

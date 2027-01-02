@@ -28,6 +28,38 @@ final class TermuxPackage {
     record Status(State state,String version,long updated){}
     record Installed(String digest,String version,long updated,boolean enabled,boolean suspended,boolean launcher){}
 
+    // This is the direct command integration we tested, not a minimum Termux version.
+    static final String DIRECT_VERSION="0.118.3";
+    static boolean directVersion(Status status){
+        return status.state()==State.READY&&DIRECT_VERSION.equals(status.version());
+    }
+    static String describe(Status status){
+        String version=status.version().isEmpty()?"":" "+status.version();
+        String identity="Termux"+version+" · ";
+        return switch(status.state()){
+            case READY -> identity+"F-Droid 签名"+(directVersion(status)?" · 两个 Agent 共用":
+                "。直接调用仅验证过 "+DIRECT_VERSION+"，请保留当前安装。Antigravity 可手动连接，DSH 需要直接调用。");
+            case MISSING -> "未检测到 Termux。两家共用一份 F-Droid 版。直接调用已验证 "+DIRECT_VERSION+"。首次打开后请等初始化完成。";
+            case DISABLED -> identity+"已停用、暂停或没有启动入口，请先检查系统设置。";
+            case GITHUB -> identity+"GitHub 公开测试签名，无法核实发布者。仅接受 F-Droid 签名，请保留数据，不要覆盖安装。";
+            case PLAY -> identity+"Google Play 版。此入口仅核验 F-Droid 签名，不要覆盖现有渠道。";
+            case CONFLICT -> identity+"共享身份的插件签名不一致。请先核对来源并备份数据，不要覆盖。";
+            case UNSUPPORTED -> "本机 Termux 组件需要 Android ARM64。";
+            default -> identity+"无法核实 F-Droid 签名。请核对来源并保留原数据。";
+        };
+    }
+    static boolean enabled(Context a){
+        return TermuxRunner.granted(a)&&a.getSharedPreferences("agent_driver",0).getBoolean("termux_direct",false);
+    }
+    static void enable(android.app.Activity a){
+        a.getSharedPreferences("agent_driver",0).edit().putBoolean("termux_direct",true).apply();
+        if(!TermuxRunner.granted(a))TermuxRunner.request(a);
+    }
+    static String access(Context a){
+        return "Android 命令权限"+(TermuxRunner.granted(a)?"已授予":"未授予")+" · "+
+            (enabled(a)?"直接调用已启用":"直接调用未启用")+"。外部调用配置需在 Termux 中确认。";
+    }
+
     static Status classify(boolean arm64,Installed app,List<String> sharedSigners){
         if(!arm64)return new Status(State.UNSUPPORTED,"",0);
         String expected=app==null?FDROID:app.digest();

@@ -18,7 +18,7 @@ import java.util.function.Consumer;
 /** Optional, user-initiated Termux transport. No caller-supplied programs or arguments. */
 public final class TermuxRunner {
     private TermuxRunner(){}
-    enum Mode { INSTALL, LOGIN, CONNECT }
+    enum Mode { INSTALL, LOGIN, CONNECT, CHECK }
     enum State { EXIT, ERROR, TIMEOUT, LOGIN_SENT, PERMISSION_REQUIRED, UNAVAILABLE }
     record Result(State state,int exitCode){
         Result(State state){this(state,-1);}
@@ -42,7 +42,7 @@ public final class TermuxRunner {
         if(activity instanceof StudioActivity editor&&
             (!editor.foreground()||editor.controls.clicking()||editor.operator.active()))return false;
         var status=TermuxPackage.inspect(activity);
-        if(status.state()!=TermuxPackage.State.READY||!"0.118.3".equals(status.version()))return false;
+        if(!TermuxPackage.directVersion(status))return false;
         try{
             var pm=activity.getPackageManager();
             var service=pm.getServiceInfo(SERVICE,0);
@@ -73,10 +73,10 @@ public final class TermuxRunner {
     private static Ticket launch(Activity activity,Mode mode,AcpLink link,Consumer<Result> done,boolean dsh){
         var ticket=new Ticket(done);
         try{
-            if(mode==null||dsh&&mode==Mode.LOGIN||(mode==Mode.CONNECT)!=(link!=null)||!available(activity))
+            if(mode==null||dsh&&(mode==Mode.LOGIN||mode==Mode.CHECK)||(mode==Mode.CONNECT)!=(link!=null)||!available(activity))
                 return ticket.post(State.UNAVAILABLE);
             if(!granted(activity))return ticket.post(State.PERMISSION_REQUIRED);
-            if(dsh&&!activity.getSharedPreferences("agent_driver",0).getBoolean("termux_direct",false))
+            if(!TermuxPackage.enabled(activity))
                 return ticket.post(State.PERMISSION_REQUIRED);
             var args=dsh?DshSetup.direct(mode,link,activity):AgySetup.direct(mode,link,activity);
             if(args==null||args.length<2||!"-i".equals(args[0]))return ticket.post(State.ERROR);
@@ -89,15 +89,26 @@ public final class TermuxRunner {
             }else{
                 // TermuxTask appends a newline. Even with task logging off the upstream service
                 // may include stdin in verbose diagnostics. Only send a short-lived nonce.
+                String input="";
+                ticket.progress=TermuxProgress.open();
+                if(ticket.progress!=null){
+                    input=ticket.progress.token+"\n";
+                    // env -i, a decimal loopback port, and only the built-in fixed argv.
+                    var env=new String[args.length+1];
+                    env[0]=args[0];env[1]="VF_STATUS_PORT="+ticket.progress.port();
+                    System.arraycopy(args,1,env,2,args.length-1);
+                    intent.putExtra(ACTION+"_ARGUMENTS",env);
+                }
                 if(mode==Mode.CONNECT){
                     String secret=link.autoSecret();
                     if(secret==null||!secret.matches("[0-9a-fA-F]{32}"))return ticket.post(State.ERROR);
-                    intent.putExtra(ACTION+"_STDIN",secret);
+                    input+=secret;
                 }
+                if(!input.isEmpty())intent.putExtra(ACTION+"_STDIN",input.stripTrailing());
                 intent.putExtra(ACTION+"_BACKGROUND_CUSTOM_LOG_LEVEL","0");
                 intent.putExtra(ACTION+"_PENDING_INTENT",ticket.register(activity,mode));
             }
-            if(!SERVICE.equals(activity.startService(intent)))return ticket.post(State.ERROR);
+            if(!SERVICE.equals(activity.startForegroundService(intent)))return ticket.post(State.ERROR);
             if(mode==Mode.LOGIN)return ticket.post(State.LOGIN_SENT);
             return ticket;
         }catch(Exception failed){
@@ -108,6 +119,14 @@ public final class TermuxRunner {
     /** A receipt is valid only for its original in-memory operation. Closing a ticket revokes
      * the callback. The owner closes AcpLink separately to stop an active stdio session. */
     static final class Ticket implements AutoCloseable {
+        private final long began=SystemClock.elapsedRealtime();
+        private TermuxProgress progress;
+        String label(){
+            long seconds=Math.max(0,(SystemClock.elapsedRealtime()-began)/1000);
+            String current=progress==null?null:progress.step;
+            if(current==null)current=seconds<12?"已请求 Termux，等待脚本启动":"尚未收到启动状态，请检查初始化和外部调用设置";
+            return current+" · "+seconds+" 秒";
+        }
         private Consumer<Result> done;
         private String action;
         private PendingIntent receipt;
@@ -125,9 +144,10 @@ public final class TermuxRunner {
                 PendingIntent.FLAG_MUTABLE|PendingIntent.FLAG_ONE_SHOT);
             pending.put(action,this);
             // CONNECT completes only when the CLI exits. AcpLink owns its handshake deadline.
-            if(mode==Mode.INSTALL){
-                expires=SystemClock.elapsedRealtime()+INSTALL_MS;
-                MAIN.postDelayed(timeout,INSTALL_MS);
+            if(mode==Mode.INSTALL||mode==Mode.CHECK){
+                long limit=mode==Mode.CHECK?45_000:INSTALL_MS;
+                expires=SystemClock.elapsedRealtime()+limit;
+                MAIN.postDelayed(timeout,limit);
             }
             return receipt;
         }
@@ -144,6 +164,7 @@ public final class TermuxRunner {
                 receipt.cancel();
                 receipt=null;
             }
+            if(progress!=null)progress.close();
             if(!cancelled&&callback!=null)callback.accept(result);
         }
         @Override public void close(){

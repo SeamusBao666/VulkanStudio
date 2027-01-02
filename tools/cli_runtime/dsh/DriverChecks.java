@@ -16,7 +16,8 @@ public final class DriverChecks implements Host,Workspace,Actions {
     private static final String BEFORE="int main(){return 0;}",AFTER="int main(){return 7;}";
     private static final String READ="VF_READ_"+Protocol.hash(BEFORE),WRITE="VF_EDIT_"+Protocol.hash(AFTER);
     private static final String GUIDE="VF_GUIDE",TASK="VF_DSH_TEST_PROMPT";
-    private static final List<Definition> ACTIONS=new ToolMenu(StudioActionSchema.agentTools(false,false,false,null)).definitions;
+    static final ToolMenu MENU=new ToolMenu(StudioActionSchema.agentTools(false,false,false,null));
+    private static final List<Definition> ACTIONS=MENU.definitions;
     private static final String PATH="main.cpp";
     private static final JSONObject READ_ARGS=Protocol.obj("path",PATH);
     private static final JSONObject EDIT_ARGS=Protocol.obj("path",PATH,"old","return 0","text","return 7");
@@ -34,15 +35,19 @@ public final class DriverChecks implements Host,Workspace,Actions {
     // Loopback capabilities are two UUIDs. They must never reach the model or be persisted.
     private static final java.util.regex.Pattern TOKEN=java.util.regex.Pattern.compile("[0-9a-f-]{72}");
     private final DshDriver driver;
+    private final MultiChecks multi;
+    private final BrowserChecks browser;
     DriverChecks(String mode,Path project,DshDriver.Link link){
         this.mode=mode;this.project=project;driver=new DshDriver(link);
         choice=Set.of("none","low","max").contains(mode);
-        selected=choice?FLASH:MODEL;
+        multi=MultiChecks.MODES.contains(mode)?new MultiChecks(mode,driver):null;
+        browser=mode.equals("browser")?new BrowserChecks():null;
+        selected=choice||multi!=null||browser!=null?FLASH:MODEL;
         effort=choice?mode:"high";
     }
-    private static void require(boolean ok){if(!ok)throw new AssertionError("DSH fixture contract");}
+    static void require(boolean ok){if(!ok)throw new AssertionError("DSH fixture contract");}
     public Workspace workspace(){return this;}
-    public Actions actions(){return this;}
+    public Actions actions(){return browser==null?this:browser.task;}
     public List<Definition> definitions(){return ACTIONS;}
     public Turn update(){return null;}
     public boolean automatic(){return mode.equals("auto");}
@@ -56,6 +61,14 @@ public final class DriverChecks implements Host,Workspace,Actions {
     public boolean confirmPatch(String summary,Set<String> paths){throw new AssertionError();}
     public boolean confirm(String summary){require(!automatic());return !mode.equals("deny");}
     public Prepared prepare(Draft target,String name,String args)throws IOException{
+        if(browser!=null){
+            require(target.equals(snapshot()));
+            return browser.prepare(target,name,args);
+        }
+        if(multi!=null){
+            require(target.equals(snapshot()));
+            return multi.prepare(target,name,args);
+        }
         if(switched){
             require(name.equals("edit")&&target.project().equals("test")&&!target.equals(snapshot()));
             return (actions,draft,n,a)->{denials++;return new Result("refused",true);};
@@ -77,6 +90,7 @@ public final class DriverChecks implements Host,Workspace,Actions {
     }
     public Result call(String name,String args)throws IOException{
         require(BEFORE.equals(Files.readString(project)));
+        if(multi!=null)return multi.call(name,args);
         if(name.equals("read")){reads++;return new Result(READ,false);}
         require(name.equals("edit")&&writes==0&&(mode.equals("ok")||automatic()));
         var edit=new JSONObject(args);
@@ -85,22 +99,33 @@ public final class DriverChecks implements Host,Workspace,Actions {
         return new Result(WRITE,false);
     }
     public void tool(String id,String name,Phase phase){
+        if(browser!=null){browser.tool(id,name,phase);return;}
+        if(multi!=null){multi.tool(id,name,phase);return;}
         require(name.equals(id.equals("call1")?"read":"edit"));
         phases.add(id+" "+phase);
         if(mode.equals("revoke")&&id.equals("call2")&&phase==Phase.FAILED)late.countDown();
     }
-    public void text(String delta){output+=delta;}
-    private static String item(int i,String action,JSONObject args){
+    public void text(String delta){
+        if(multi!=null)multi.text();
+        output+=delta;
+    }
+    static String use(int index,int i,String action,JSONObject args){
         var tool=Protocol.obj("type","tool_use","id","call"+i,"name","mcp__vf__"+action,"input",new JSONObject());
         var delta=Protocol.obj("type","input_json_delta","partial_json",args.toString());
-        return start("msg"+i)+THINK+block(1,tool,delta)+end("tool_use");
+        return block(index,tool,delta);
+    }
+    private static String item(int i,String action,JSONObject args){
+        return start("msg"+i)+THINK+use(1,i,action,args)+end("tool_use");
     }
     public void post(String json,Consumer<String> event)throws Exception{
         if(firstRequest==0)firstRequest=System.nanoTime();
         // Only the HTTPS peer is replaced. Exercise the account-bound transport, including
         // its directory/effort checks and the actual bytes sent to the Messages endpoint.
         String sse=synthetic(json);
-        transport.setup=c->c.response=sse.getBytes(UTF_8);
+        transport.setup=c->{
+            c.response=sse.getBytes(UTF_8);
+            if(multi!=null&&requests==4)multi.finalStream(c);
+        };
         transport.provider.streamDsh(new ModelProvider.Selection(selected,effort),json,reply->{
             if(mode.equals("cancel")&&requests==2)driver.close();
             event.accept(reply);
@@ -114,11 +139,13 @@ public final class DriverChecks implements Host,Workspace,Actions {
         var body=new JSONObject(json);
         var rows=body.getJSONArray("messages");
         int request=++requests;
-        require(request<=3&&selected.equals(body.get("model"))&&SYSTEM.equals(body.get("system")));
-        require(rows.length()==request*2-1&&body.getJSONArray("tools").length()==ACTIONS.size());
+        require(request<=(multi==null?3:4)&&selected.equals(body.get("model"))&&SYSTEM.equals(body.get("system")));
+        require(rows.length()==request*2-1&&body.getJSONArray("tools").length()==actions().definitions().size());
         require(json.contains(TASK)&&json.contains(GUIDE)&&!json.contains("127.0.0.1")&&
             !TOKEN.matcher(json).find()&&!json.contains("VF_MCP_AUTH")&&!json.contains("@deepseek-ai")&&
             !json.contains("session_log")&&!json.contains("plugin_inventory")&&!json.contains("pluginPackages"));
+        if(browser!=null)return browser.response(request,body);
+        if(multi!=null)return multi.response(request,body);
         if(choice){
             require(request==1);
             if(effort.equals("none"))require(!body.has("output_config")&&"disabled".equals(body.getJSONObject("thinking").get("type")));
@@ -168,6 +195,22 @@ public final class DriverChecks implements Host,Workspace,Actions {
                 Protocol.obj("id",FLASH,"supported_reasoning_efforts",levels)).toString().getBytes(UTF_8);
             transport.provider.models(false);
             var model=transport.provider.agentSpec(new ModelProvider.Selection(selected,effort),false);
+            if(browser!=null){
+                try(var task=browser.task){
+                    browser.rejectInputImage(this,model);
+                    String answer=driver.run(this,model,GUIDE,TASK,List.of());
+                    require(requests==3&&answer.equals("done")&&answer.equals(output)&&!driver.revoked());
+                    require(Files.readString(project).equals(BEFORE));
+                    browser.check();
+                }
+                return;
+            }
+            if(multi!=null){
+                transport.progress=multi;
+                multi.exercise(this,model,GUIDE,TASK);
+                require(requests==4&&Files.readString(project).equals(BEFORE)&&output.equals(multi.expected()));
+                return;
+            }
             try{
                 String answer=driver.run(this,model,GUIDE,TASK,List.of());
                 require((ok||deny||choice)&&answer.equals("done")&&answer.equals(output)&&!driver.revoked());
@@ -201,7 +244,7 @@ public final class DriverChecks implements Host,Workspace,Actions {
         env.put("TMPDIR",home.toString());
         long start=System.nanoTime();
         var process=cmd.start();
-        CompletableFuture.delayedExecutor(20,TimeUnit.SECONDS).execute(()->{if(process.isAlive())process.destroyForcibly();});
+        CompletableFuture.delayedExecutor(20+MultiChecks.delaySeconds(mode),TimeUnit.SECONDS).execute(()->{if(process.isAlive())process.destroyForcibly();});
         try{
             var host=new DriverChecks(mode,project,new Link(process));
             host.exercise();
@@ -215,10 +258,12 @@ public final class DriverChecks implements Host,Workspace,Actions {
                     var data=Files.readString(file);
                     require(!TOKEN.matcher(data).find()&&!data.contains(TASK)&&!data.contains(GUIDE)&&
                         !data.contains(READ)&&!data.contains(WRITE)&&!data.contains(ProviderChecks.KEY));
+                    if(host.multi!=null)host.multi.checkFile(data);
+                    if(host.browser!=null)host.browser.checkFile(data);
                 }
             }
-            System.out.println("PASS driver "+mode+" requests="+host.requests+" read="+host.reads+
-                " edit="+host.writes+" denied="+host.denials+" firstRequestMs="+
+            String stats=host.browser!=null?host.browser.stats():host.multi!=null?host.multi.stats(start):"read="+host.reads+" edit="+host.writes+" denied="+host.denials;
+            System.out.println("PASS driver "+mode+" requests="+host.requests+" "+stats+" firstRequestMs="+
                 (host.firstRequest-start)/1_000_000+" elapsedMs="+(System.nanoTime()-start)/1_000_000);
         }catch(Throwable bad){
             System.err.println("FAILED "+mode+" exit="+(process.isAlive()?"running":process.exitValue()));
@@ -231,8 +276,11 @@ public final class DriverChecks implements Host,Workspace,Actions {
     public static void main(String[] args)throws Exception{
         ApiVendor.DEEPSEEK.configure(ProviderChecks.KEY);
         try{
+            if(args.length==5&&args[4].equals("browser")){run(args,"browser");return;}
             for(String mode:List.of("ok","auto","deny","mismatch","cancel","revoke","switch","none","low","max"))
                 run(args,mode);
+            for(String mode:MultiChecks.MODES)run(args,mode);
+            run(args,"browser");
         }finally{ApiVendor.DEEPSEEK.configure(null);}
     }
 }

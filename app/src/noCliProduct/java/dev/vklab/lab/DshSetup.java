@@ -6,6 +6,7 @@ import android.content.Context;
 final class DshSetup {
     private DshSetup(){}
     static boolean ready(StudioActivity a){return false;}
+    static void resume(StudioActivity a){}
     static void show(StudioActivity a){}
     static AgentDriver open(Context context){throw new UnsupportedOperationException();}
 }

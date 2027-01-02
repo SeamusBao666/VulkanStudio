@@ -101,7 +101,7 @@ final class AdkApprovalChecks {
         if(!url.toString().equals("https://"+vendor.host+path))throw new IOException("unexpected QA route");
         boolean gem=vendor==ApiVendor.GEMINI;
         var row=gem?obj("name","models/"+model,"supportedGenerationMethods",new JSONArray().put("generateContent"),"supports_tools",true):
-            obj("id",model,"supports_tools",true);
+            obj("id",model,"supports_tools",true,"input_modalities",vendor==ApiVendor.DEEPSEEK?new JSONArray().put("text"):null);
         return new ProviderContract.Mock(url,obj(gem?"models":"data",new JSONArray().put(row)).toString(),false){
             @Override public int getResponseCode(){
                 check("GET".equals(getRequestMethod()),"not a directory GET");
@@ -152,6 +152,55 @@ final class AdkApprovalChecks {
         check(catalogs.get()==before&&posts.isEmpty()&&!a.operator.active()&&panel.choices().automatic(),"hidden request");
         result.putBoolean("customReselected",true);
     }
+    private void termuxEntry(TermuxPackage.Status status,boolean dsh)throws Exception{
+        test.awaitUi(()->!a.hasWindowFocus()&&android.view.inspector.WindowInspector.getGlobalWindowViews()
+            .stream().anyMatch(View::hasWindowFocus),"Termux setup shown");
+        main(()->{
+            for(var root:android.view.inspector.WindowInspector.getGlobalWindowViews()){
+                if(!root.hasWindowFocus())continue;
+                TextView store=dsh?root.findViewById(android.R.id.button1):root.findViewWithTag("store");
+                boolean offersStore=store!=null&&store.isShown()&&store.getText().toString().contains("F-Droid");
+                var body=CodexUiChecks.text(root);
+                if(status.state()!=TermuxPackage.State.MISSING){
+                    check(!offersStore,"unexpected store");
+                    if(TermuxPackage.directVersion(status)&&!TermuxRunner.granted(a)){
+                        check(body.contains(TermuxPackage.describe(status))&&body.contains(TermuxPackage.access(a)),"shared status");
+                        check(TermuxRunner.available(a)&&!TermuxPackage.enabled(a),"fresh service permission");
+                        if(dsh)check(root.findViewById(android.R.id.button3)!=null&&!DshSetup.ready(a),"DSH configuration");
+                        else{
+                            View more=root.findViewWithTag("more"),access=root.findViewWithTag("access");
+                            View login=root.findViewWithTag("login"),connect=root.findViewWithTag("connect");
+                            check(more!=null&&more.isShown()&&access!=null&&login!=null&&connect!=null&&
+                                (access.isShown()?1:0)+(login.isShown()?1:0)+(connect.isShown()?1:0)==1,"single setup action");
+                            check(more.performClick()&&access.isShown()&&login.isShown()&&connect.isShown()&&
+                                root.findViewWithTag("autoInstall")==null&&root.findViewWithTag("autoLogin")==null&&
+                                root.findViewWithTag("autoConnect")==null,"manual path only");
+                            var acp=field(panel,"acp");
+                            check(field(acp,"link")==null&&field(acp,"ticket")==null&&!TermuxRunner.granted(a),"unexpected dispatch");
+                        }
+                        result.putBoolean(dsh?"dshNoPermission":"agyNoPermission",true);
+                    }
+                    return null;
+                }
+                check(body.contains("Termux")&&body.contains(TermuxPackage.describe(status)),"missing Termux diagnosis");
+                check(offersStore&&store.isEnabled(),"install source");
+                if(dsh){
+                    View neutral=root.findViewById(android.R.id.button3);
+                    check(neutral==null||!neutral.isShown(),"unexpected permission setup");
+                }else{
+                    var acp=field(panel,"acp");
+                    View download=root.findViewWithTag("download");
+                    check(download!=null&&download.isShown()&&download.isEnabled()&&
+                        field(acp,"link")==null&&field(acp,"ticket")==null,"unexpected launch");
+                    for(var tag:List.of("access","grant","autoInstall","autoConnect","connect","login"))
+                        check(root.findViewWithTag(tag)==null,"unexpected "+tag);
+                }
+                result.putBoolean(dsh?"dshMissing":"agyMissing",true);
+                return null;
+            }
+            throw new AssertionError("missing Termux dialog");
+        });
+    }
     private void exercise()throws Exception{
         result.putString("route",plan==null?vendor.name():"SIWC");
         result.putBoolean("awakePreference",awake);
@@ -190,9 +239,14 @@ final class AdkApprovalChecks {
                 // Same signed-out test vendor and synthetic catalog as the ADK case.
                 // Exercise the actual picker, never grant a system permission.
                 result.putString("stage","dsh-user-entry");
+                TermuxPackageChecks.run();
+                var status=main(()->TermuxPackage.inspect(a));
+                boolean missing=status.state()==TermuxPackage.State.MISSING;
+                boolean requested=TermuxRunner.requested(a);
                 int count=posts.size();
                 menus.ui.click("modePicker");menus.option("Agent · DeepSeek Harness");
                 test.awaitUi(()->"DSH".equals(panel.engine().name())&&!a.hasWindowFocus(),"DSH setup shown");
+                termuxEntry(status,true);
                 test.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
                 test.awaitUi(a::hasWindowFocus,"DSH setup dismissed");
                 test.waitForIdleSync();
@@ -200,6 +254,13 @@ final class AdkApprovalChecks {
                 var selected=panel.choices().model();
                 check(model.equals(selected.slug())&&"high".equals(selected.effort())&&
                     posts.size()==count&&!a.operator.active()&&a.approvalMode()==previous,"DSH selection changed");
+                if(missing||TermuxPackage.directVersion(status)&&!TermuxRunner.granted(a)){
+                    menus.ui.click("modePicker");menus.option("Agent · Antigravity");
+                    termuxEntry(status,false);
+                    test.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+                    test.awaitUi(a::hasWindowFocus,"Antigravity setup dismissed");
+                    check(requested==TermuxRunner.requested(a)&&posts.size()==count&&!a.operator.active(),"unexpected request");
+                }
                 result.putString("dshSelected",selected.slug()+"/"+selected.effort());
                 menus.ui.click("modePicker");menus.option("Agent · ADK");
                 test.waitForIdleSync();
@@ -226,6 +287,7 @@ final class AdkApprovalChecks {
                 }
                 unchanged();
                 round(false);
+                if(vendor==ApiVendor.DEEPSEEK)textBrowser();
                 policy(Approval.MANUAL);
                 round(true);
                 if(vendor==ApiVendor.GEMINI){
@@ -375,6 +437,61 @@ final class AdkApprovalChecks {
         main(()->{a.operator.browser.pages.window("close");return null;});
         test.awaitUi(a::hasWindowFocus,"close blank test window");
         test.waitForIdleSync();
+    }
+    private void textBrowser()throws Exception{
+        result.putString("stage","text-browser");
+        var choice=panel.choices().model();
+        check(model.equals(choice.slug())&&Boolean.FALSE.equals(vendor.entry(model).image())
+            &&!vendor.agentSpec(model,choice.effort()).vision(),"expected text-only DeepSeek catalog");
+        int before=posts.size();
+        var browser=a.operator.browser;
+        var dock=(WebDock)browser.pages;
+        script.add(response(obj("action","browser","op","browser_open"),""));
+        script.add(response(null,"QA_LOCAL_BROWSER"));
+        var session=main(()->{
+            check(!a.operator.active()&&panel.engine()==AgentDriver.Engine.ADK&&!panel.manualApproval()
+                &&!browser.open()&&!a.deviceActive()&&dock.window("status").getInt("tabCount")==0,"empty test browser");
+            ((EditText)field(panel,"input")).setText("打开浏览器");
+            var send=(View)field(panel,"send");
+            check(send.isShown()&&send.isEnabled()&&"SEND".equals(String.valueOf(send.getTag()))&&send.performClick()
+                &&a.operator.active(),"browser user send");
+            return field(a.operator,"current");
+        });
+        var task=(StudioOperator.ProviderTask)field(session,"modelTask");
+        for(int i=0;i<2;i++){
+            int index=before+i;
+            test.awaitUi(()->posts.size()>index||!a.operator.active()||a.approvals.pending(session)!=null,"browser request");
+            check(posts.size()==index+1&&posts.get(index).entered.await(5,TimeUnit.SECONDS),"unexpected browser review or stop");
+            var post=posts.get(index);
+            var request=new JSONObject(post.sent.toString("UTF-8"));
+            if(i==0){
+                var tools=request.getJSONArray("tools");
+                String ops="";
+                for(int j=0;j<tools.length();j++){
+                    var fn=tools.getJSONObject(j).getJSONObject("function");
+                    if(fn.getString("name").equals("browser"))ops=fn.getJSONObject("parameters")
+                        .getJSONObject("properties").getJSONObject("op").getJSONArray("enum").toString();
+                }
+                check(ops.contains("browser_open")&&!ops.contains("browser_scroll")&&!ops.contains("browser_key"),"text browser menu");
+            }else{
+                var messages=request.getJSONArray("messages");
+                var reply=messages.getJSONObject(messages.length()-1);
+                var receipt=new JSONObject(reply.getString("content"));
+                check("tool".equals(reply.getString("role"))&&receipt.getBoolean("opened")&&receipt.getBoolean("localStart")
+                    &&!receipt.getBoolean("imageAttached")&&!receipt.has("deviceFrame")&&!receipt.has("controls")
+                    &&!receipt.has("url")&&!messages.toString().contains("image_url"),"unexpected page disclosure");
+                check(main(()->field(dock,"shell") instanceof Dialog dialog&&dialog.isShowing()
+                    &&field(dock,"active") instanceof PersonalWindow tab&&tab.blankTab()&&!browser.open()
+                    &&task.surface()==null&&!a.deviceActive()&&a.approvals.pending(session)==null
+                    &&a.approvalMode()==Approval.AUTO),"blank window or grant changed");
+            }
+            post.gate.countDown();
+        }
+        test.awaitUi(()->!a.operator.active()&&task.closed,"browser finished");
+        check(task.totals().tools()==1&&posts.size()==before+2&&main(()->!dock.window("close").getBoolean("visible")
+            &&field(dock,"shell")==null&&!browser.open()&&!a.deviceActive()),"close text browser");
+        test.awaitUi(a::hasWindowFocus,"browser focus returned");
+        result.putBoolean("textBrowser",true);
     }
     private void round(boolean manual)throws Exception{
         String prefix=manual?"manual":"auto";

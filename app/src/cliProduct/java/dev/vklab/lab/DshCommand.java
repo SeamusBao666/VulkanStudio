@@ -43,7 +43,9 @@ final class DshCommand {
             cd "$fetch" || fail STORAGE
             apt=("$PREFIX/bin/apt-get" -o Acquire::AllowInsecureRepositories=false
                  -o Acquire::AllowDowngradeToInsecureRepositories=false -o APT::Get::AllowUnauthenticated=false)
+            vf_step INDEX
             "${apt[@]}" -o APT::Update::Error-Mode=any update </dev/null || fail NETWORK
+            vf_step PACKAGES
             for pkg in nodejs-lts libc++ openssl c-ares libicu libsqlite zlib; do
               meta=$("$PREFIX/bin/apt-cache" --no-all-versions show "$pkg") || fail NODE
               name="" ver="" sum="" arch=""
@@ -105,6 +107,7 @@ final class DshCommand {
                 VERSION) exit 25;; TOOLS) exit 26;; ABI) exit 27;; NODE) exit 28;; *) exit 1;;
               esac
             }
+            @STATUS
             [[ $(uname -m) == aarch64 ]] || fail ABI
             [[ ! -L $ROOT ]] || fail CACHE
             [[ -d $ROOT ]] || mkdir -- "$ROOT" || fail STORAGE
@@ -141,6 +144,7 @@ final class DshCommand {
                  $(realpath -e -- "$base/lib") == "$base/lib" ]] || return 1
               node=("$PREFIX/bin/env" "LD_LIBRARY_PATH=$base/lib" "$base/bin/node")
             }
+            vf_step NODE
             if ! usable; then
               if [[ ! -e $private && ! -L $private ]]; then
                 @PREPARE
@@ -148,6 +152,7 @@ final class DshCommand {
               [[ ! -L $private && -d $private/.vf-node-v1 && ! -L $private/.vf-node-v1 ]] || fail CACHE
               use_private "$private" && usable || fail NODE
             fi
+            vf_step @STEP
             sdk=$("${node[@]}" --no-addons "$tmp/install.mjs" @ACTION "$ROOT" </dev/null 2>&1) || {
               case "$sdk" in
                 DSH_SDK_DOWNLOAD) fail NETWORK;; DSH_SDK_IO) fail STORAGE;;
@@ -157,10 +162,12 @@ final class DshCommand {
             [[ -n $sdk ]] || fail VERSION
             [[ $sdk == /* && -d $sdk && ! -L $sdk && ${sdk%/*} -ef "$ROOT" &&
                ${sdk##*/} =~ ^sdk-[a-zA-Z0-9.-]+-[0-9a-f]{12}$ ]] || fail CACHE
+            vf_step @READY
             @FINISH
-            """.replace("@PREPARE",install?setup:"fail VERSION").replace("@ACTION",install?"install":"verify")
+            """.replace("@STATUS",TermuxCommand.STATUS).replace("@STEP",install?"SDK":"VERIFY")
+                .replace("@PREPARE",install?setup:"fail VERSION").replace("@ACTION",install?"install":"verify")
                 .replace("@INSTALL",hash(installer)).replace("@LOCK",hash(lock)).replace("@BOOT",hash(boot))
-                .replace("@FINISH",launch).strip();
+                .replace("@READY",install?"DONE":"CONNECT").replace("@FINISH",launch).strip();
         var b64=Base64.getEncoder();
         return new String[]{"-i","ROOT="+ROOT,"HOME="+ROOT,"PREFIX="+PREFIX,"PATH="+PREFIX+"/bin:/system/bin",
             "TMPDIR="+PREFIX+"/tmp","LANG=C.UTF-8","TERM=xterm-256color","ANDROID_DATA=/data","ANDROID_ROOT=/system",

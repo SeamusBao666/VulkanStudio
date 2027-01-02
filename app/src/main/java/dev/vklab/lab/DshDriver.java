@@ -13,6 +13,8 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 final class DshDriver implements AgentDriver,DshClient.Events {
     interface Link extends AutoCloseable {
         Socket pair()throws Exception;
+        default String stage(){return "等待本机连接";}
+        default String failure(){return null;}
         void close();
     }
     private static final class Candidate {
@@ -42,13 +44,103 @@ final class DshDriver implements AgentDriver,DshClient.Events {
     private volatile boolean succeeded;
     ModelProvider.Observer observer;
 
+    // Display only locally generated labels and counters. Never project a raw SDK event,
+    // private reasoning, command, model payload or tool result into a stop receipt.
+    private record Step(String name,long since){}
+    private volatile Step step;
+    private volatile int bytes,verified;
+    private volatile long received,lastFrame;
+    private long leftAt,returnedAt,maxLocalGap;
+    private String resumed="";
+    // Observe existing authenticated SDK events. No heartbeat, keepalive, wake lock or retry.
+    private long quiet(long now){
+        var current=step;
+        if(current==null||current.name()==null||posting.get()||closed.get())return 0;
+        return Math.max(0,now-Math.max(current.since(),lastFrame))/1_000_000_000L;
+    }
+    public synchronized void activity(){
+        long now=System.nanoTime();
+        maxLocalGap=Math.max(maxLocalGap,quiet(now));
+        if(leftAt!=0){
+            resumed=returnedAt==0?"离开编辑器期间收到 SDK 事件":
+                "返回编辑器 "+seconds(returnedAt)+" 秒后收到 SDK 事件";
+            leftAt=returnedAt=0;
+        }
+        lastFrame=now;
+    }
+    synchronized void foreground(boolean here){
+        long now=System.nanoTime(),gap=quiet(now);
+        maxLocalGap=Math.max(maxLocalGap,gap);
+        if(!here&&gap>=8){leftAt=now;returnedAt=0;resumed="";}
+        else if(here&&leftAt!=0&&returnedAt==0)returnedAt=now;
+    }
+    synchronized String delayReceipt(){
+        if(maxLocalGap<8)return "";
+        return "\n本机 SDK 等待至少 "+maxLocalGap+" 秒"+(resumed.isEmpty()?"":" · "+resumed);
+    }
+    synchronized boolean waitingLocally(){
+        long gap=quiet(System.nanoTime());
+        maxLocalGap=Math.max(maxLocalGap,gap);
+        return gap>=8;
+    }
+    private void phase(String text){step=new Step(text,System.nanoTime());}
+    void network(ModelProvider.Stage state){
+        if(!posting.get())return;
+        if(state==ModelProvider.Stage.WAITING)phase("已发送，等待 DeepSeek 响应");
+        if(state==ModelProvider.Stage.HEADERS)phase("接收 DeepSeek 响应");
+        if(state==ModelProvider.Stage.CHECKING)phase("收到结束标记，等待传输结束");
+    }
+    void received(int n){
+        if(n>0){received=System.nanoTime();bytes+=n;}
+    }
+    private static long seconds(long since){return Math.max(0,(System.nanoTime()-since)/1_000_000_000L);}
+    String stage(ModelProvider.Stage transfer){
+        var now=step;
+        if(transfer==ModelProvider.Stage.OFFLINE)return null;
+        if(now==null)return link.stage();
+        String label=now.name();
+        if(label==null)return null; // editor owns the active tool and approval UI
+        if(posting.get()&&transfer!=null){
+            if(transfer==ModelProvider.Stage.CHECKING)label="收到结束标记，等待传输结束 · "+bytes+" B";
+            if(transfer==ModelProvider.Stage.UPLOAD)label="正在上传请求";
+            if(transfer==ModelProvider.Stage.WAITING)label="已发送，等待 DeepSeek 响应";
+            if(transfer==ModelProvider.Stage.HEADERS)label=bytes==0?"已连接，等待响应数据":
+                "接收响应流 "+bytes+" B · 最近收包 "+seconds(received)+" 秒前";
+        }
+        if(waitingLocally())return label+" · "+seconds(now.since())+" 秒 · 请检查 Termux 后台限制";
+        return label+" · 本阶段 "+seconds(now.since())+" 秒";
+    }
+    int verified(){return verified;}
+    // A fully verified final answer has no tool, approval or further model call pending.
+    // Bound only the SDK's local confirmation. Never publish an unconfirmed answer.
+    private void finalReceipt(){
+        phase("已核验最终回复，等待 SDK 确认（上限 45 秒）");
+        Step expected=step;
+        var weak=new java.lang.ref.WeakReference<>(this);
+        CompletableFuture.delayedExecutor(45,TimeUnit.SECONDS).execute(()->{
+            var driver=weak.get();
+            if(driver!=null)driver.expire(expected);
+        });
+    }
+    private void expire(Step expected){
+        if(step!=expected||closed.get()||succeeded)return;
+        problem.compareAndSet(null,"已核验模型回复，但 SDK 未在 45 秒内完成确认。已停止，未重发。");
+        close();
+    }
+
     DshDriver(Link link){this.link=Objects.requireNonNull(link);}
     public Engine engine(){return Engine.DSH;}
     public String chat(Transport transport,Model model,String guide,String text,List<String> images)throws IOException{
         throw new IOException("DSH_AGENT_ONLY");
     }
-    boolean revoked(){return closed.get()&&!succeeded;}
-    String interruption(){return Objects.requireNonNullElse(problem.get(),"DSH 连接已中断，未重放操作。请检查 Termux 和组件版本。");}
+    boolean revoked(){return !succeeded&&(closed.get()||link.failure()!=null);}
+    String interruption(){
+        String why=problem.get();
+        if(why==null)why=link.failure();
+        if(why!=null)return why;
+        var state=step;
+        return "DSH 连接中断，未重发。"+(state==null||state.name()==null?"请检查 Termux 和组件。":"最后阶段 · "+state.name());
+    }
     private static void check(boolean valid)throws IOException{if(!valid)throw new IOException("DSH_PROTOCOL");}
     private void active()throws IOException{
         if(closed.get()||Thread.currentThread().isInterrupted())throw new InterruptedIOException();
@@ -83,6 +175,7 @@ final class DshDriver implements AgentDriver,DshClient.Events {
             api=CliEndpoint.messages(session,this::message);
             active();
             try(var socket=link.pair()){
+                phase("已连接，等待 SDK 启动");
                 socket.setSoTimeout(45000);
                 active();
                 var bootstrap=obj("model",model.id(),"api",api.port(),"apiToken",api.token,
@@ -92,6 +185,7 @@ final class DshDriver implements AgentDriver,DshClient.Events {
                 var in=socket.getInputStream();
                 for(byte b:"VF DSH 0.4.0-rc.2\n".getBytes(UTF_8))check(in.read()==b);
                 current();
+                phase("初始化 SDK 和内存会话");
                 client=new DshClient(socket,session,model.id(),effort,maxTokens,this);
                 active();
                 String result=client.run(prompt);
@@ -117,19 +211,25 @@ final class DshDriver implements AgentDriver,DshClient.Events {
             pending.clear();
             current();
             wire.request(bytes,prompt,effort,maxTokens,receipts);
+            this.bytes=0;received=0;
+            phase("准备发送 DeepSeek 请求");
             var raw=new AtomicReference<String>();
             host.post(new String(bytes,UTF_8),value->{
                 if(value==null||!raw.compareAndSet(null,value))throw new IllegalStateException();
             });
             active();
             var response=Objects.requireNonNull(raw.get());
+            phase("核验完整响应和型号");
             var reply=wire.reply(response.getBytes(UTF_8));
+            verified++;
             if(observer!=null)observer.usage(reply.input(),reply.cache(),reply.output());
             current();
             if(reply.calls().isEmpty())answer=reply.text();
             else for(var action:reply.calls())check(pending.putIfAbsent(action.id(),new Candidate(action))==null);
             active();
             posting.set(false);
+            if(answer!=null)finalReceipt();
+            else phase("已核验模型回复，等待 SDK 分派工具");
             return response;
         }catch(Exception failure){
             problem.compareAndSet(null,failure instanceof ModelProvider.Failure f?f.getMessage():
@@ -159,6 +259,7 @@ final class DshDriver implements AgentDriver,DshClient.Events {
         found.announced.get(5,TimeUnit.SECONDS);
         current();
         String id=found.call.id();
+        phase(null);
         host.tool(id,name,Phase.STARTED);
         boolean ok=false;
         try{
@@ -173,6 +274,7 @@ final class DshDriver implements AgentDriver,DshClient.Events {
             check(receipts.putIfAbsent(id,result)==null);
             var content=new JSONArray().put(obj("type","text","text",result.content()));
             ok=!result.error();
+            phase("工具已执行，等待 SDK 核对回执");
             return obj("jsonrpc","2.0","id",seq,"result",obj("content",content,"isError",!ok)).toString();
         }finally{host.tool(id,name,ok?Phase.COMPLETED:Phase.FAILED);}
     }
@@ -187,7 +289,9 @@ final class DshDriver implements AgentDriver,DshClient.Events {
         var item=pending.get(id);
         var result=receipts.get(id);
         check(item!=null&&result!=null&&error==result.error()&&text.equals((error?"Error: ":"")+result.content())&&item.recorded.complete(null));
+        if(!posting.get())phase("工具回执已确认，等待 SDK 下一步");
     }
+    public void settling(){phase("SDK 已确认总结，正在关闭会话");}
     public void failed(){close();}
     public void close(){
         closed.set(true);

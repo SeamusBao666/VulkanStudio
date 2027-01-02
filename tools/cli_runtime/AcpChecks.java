@@ -318,7 +318,7 @@ public final class AcpChecks {
         try(var p=new Peer()){
             var previous=p.start();
             p.initial=obj("configOptions",new JSONArray());
-            fail(()->p.client.open(CWD,List.of(),NONE,previous),"ACP_MODEL_CHANGED");
+            check("a".equals(p.client.open(CWD,List.of(),NONE,previous).model()));
         }
         try(var p=new Peer()){
             p.initial=obj("sessionId","one","configOptions",new JSONArray());
@@ -331,11 +331,14 @@ public final class AcpChecks {
             p.initial.getJSONArray("configOptions").put(obj("id","thought_level","currentValue","high"));
             var state=p.start();
             p.initial=session("a");
-            fail(()->p.client.open(CWD,List.of(),NONE,state),"ACP_MODEL_CHANGED");
+            check("a".equals(p.client.open(CWD,List.of(),NONE,state).model()));
         }
         try(var p=new Peer()){
             p.start();
             p.beforeReply=()->p.event("one",obj("sessionUpdate","config_option_update","configOptions",new JSONArray()));
+            p.client.prompt("partial",s->{});
+            check(p.client.model().equals("a")&&!p.client.modelChanged());
+            p.beforeReply=()->p.model("b");
             fail(()->p.client.prompt("changed",s->{}),"ACP_MODEL_CHANGED");
         }
         try(var p=new Peer()){
@@ -382,9 +385,214 @@ public final class AcpChecks {
             fail(()->p.client.prompt("cut",s->{}),"ACP_INCOMPLETE");
         }
     }
+    private static JSONArray choices(String key,Object current,String effort,String... names){
+        var options=new JSONArray();
+        for(String name:names)options.put(obj("value",name,"name",name));
+        var list=new JSONArray().put(obj("id",key,"category","model","type","select",
+            "currentValue",current,"options",options));
+        if(effort!=null)list.put(obj("id","thought_level","currentValue",effort));
+        return list;
+    }
+    private static JSONObject legacy(String current){
+        return obj("currentModelId",current,"availableModels",new JSONArray()
+            .put(obj("modelId","a")).put(obj("modelId","b")));
+    }
+    private static JSONObject update(JSONArray options){
+        return obj("sessionUpdate","config_option_update","configOptions",options);
+    }
+    // The reader also consumes events while idle. Wait for a specific published snapshot
+    // without sending a prompt, an options request or another session/new as a barrier.
+    private static void awaitSnapshot(Peer p,String current,String... ids)throws Exception{
+        long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(2);
+        do{
+            var session=p.client.snapshot();
+            if(p.client.failure()!=null)throw p.client.failure();
+            if(session!=null&&current.equals(session.model())&&session.models().size()==ids.length&&
+                    new HashSet<>(session.models()).equals(Set.of(ids))){
+                check(session.sessionId().equals("one")&&session.cwd().equals(CWD));
+                return;
+            }
+            Thread.sleep(2);
+        }while(System.nanoTime()<until);
+        throw new AssertionError("Missing discovery snapshot");
+    }
+    private static void discovery()throws Exception{
+        var meta=obj("modelId","ghost","configOptions",config("ghost"),"models",legacy("ghost"));
+        for(Object current:new Object[]{null,JSONObject.NULL,""}){
+            try(var p=new Peer()){
+                var c=p.client;
+                c.initialize();
+                p.initial=obj("sessionId","one","_meta",meta,"configOptions",choices("choice",current,null));
+                var empty=c.discover(CWD);
+                check(empty.model().isEmpty()&&empty.models().isEmpty());
+                var create=p.params(1,"session/new");
+                check(create.getString("cwd").equals(CWD)&&create.getJSONArray("mcpServers").length()==0);
+                check(!create.has("sessionId")&&!create.has("configOptions")&&!create.has("modelId"));
+                var changed=new CountDownLatch(1);
+                c.catalogChanged=changed::countDown;
+                p.model("a");
+                check(changed.await(2,TimeUnit.SECONDS));
+                awaitSnapshot(p,"a","a","b");
+                fail(()->c.select("ghost"),"ACP_MODEL_UNAVAILABLE");
+                check(empty.model().isEmpty()&&empty.models().isEmpty()&&p.sent.size()==2);
+            }
+        }
+        try(var p=new Peer()){
+            var c=p.client;
+            c.initialize();
+            p.initial=obj("sessionId","one","_meta",meta);
+            p.beforeReply=()->{
+                p.event("one",update(new JSONArray()));
+                p.event("one",update(choices("choice",null,"high","a","b")));
+                p.event("one",update(choices("choice","a",null,"b","a")));
+            };
+            check(c.discover(CWD).model().equals("a"));
+            awaitSnapshot(p,"a","a","b");
+            p.event("one",update(choices("choice","a",null,"c","a")));
+            awaitSnapshot(p,"a","c","a");
+            check(!c.snapshot().models().contains("b"));
+            // The CLI controls effort. Changing effort alone cannot switch models.
+            p.event("one",update(choices("choice","a","low","c","a","d")));
+            awaitSnapshot(p,"a","c","a","d");
+            p.model("b");
+            p.stopped();
+            check(c.modelChanged()&&p.sent.size()==2);
+        }
+        try(var p=new Peer()){
+            var c=p.client;
+            c.initialize();
+            p.initial=obj("sessionId","one","configOptions",choices("choice","a","high","a","c"));
+            p.beforeReply=()->p.model("a");
+            c.discover(CWD);
+            awaitSnapshot(p,"a","a","c");
+            // The result supplies effort, the preceding event did not.
+            p.event("one",update(choices("choice","a","low","a","c","d")));
+            awaitSnapshot(p,"a","a","c","d");
+            p.model("b");
+            p.stopped();
+            check(c.modelChanged());
+        }
+        try(var p=new Peer()){
+            p.client.initialize();
+            p.initial=obj("sessionId","one","configOptions",choices("choice","a",null),"models",legacy("a"));
+            p.client.discover(CWD);
+            awaitSnapshot(p,"a","a","b");
+        }
+        try(var p=new Peer()){
+            p.client.initialize();
+            p.initial=obj("sessionId","one","models",legacy(null));
+            p.beforeReply=()->p.event("one",update(choices("choice","a",null)));
+            p.client.discover(CWD);
+            awaitSnapshot(p,"a","a","b");
+        }
+        try(var p=new Peer()){
+            p.client.initialize();
+            p.initial=obj("sessionId","one");
+            check(p.client.discover(CWD).model().isEmpty());
+            p.client.sealDiscovery();
+            p.model("b");
+            awaitSnapshot(p,"b","a","b");
+            p.model("a");
+            p.stopped();
+            check(p.client.modelChanged()&&p.sent.size()==2);
+        }
+        for(var conflict:List.of(choices("choice","b",null),choices("choice","a","low"),choices("other","a",null))){
+            try(var p=new Peer()){
+                p.client.initialize();
+                p.initial=obj("sessionId","one","configOptions",choices("choice","a","high","a","b"));
+                p.beforeReply=()->p.event("one",update(conflict));
+                if("b".equals(conflict.getJSONObject(0).optString("currentValue")))
+                    fail(()->p.client.discover(CWD),"ACP_MODEL_CHANGED");
+                else check("a".equals(p.client.discover(CWD).model()));
+            }
+        }
+        try(var p=new Peer()){
+            p.client.initialize();
+            p.initial=obj("sessionId","one","configOptions",config("a"),"models",legacy("b"));
+            fail(()->p.client.discover(CWD),"ACP_MODEL_CHANGED");
+        }
+        try(var p=new Peer()){
+            p.client.initialize();
+            p.initial=obj("sessionId","one");
+            p.beforeReply=()->p.event("other",update(config("a")));
+            fail(()->p.client.discover(CWD),"ACP_SESSION");
+        }
+        try(var p=new Peer()){
+            p.client.initialize();
+            p.initial=null;
+            p.beforeReply=()->{p.model("a");p.send.close();};
+            fail(()->p.client.discover(CWD),"ACP_EOF");
+            check(p.client.failure() instanceof EOFException&&p.sent.size()==2);
+        }
+    }
+    private static void selection()throws Exception{
+        for(boolean old:List.of(false,true)){
+            try(var p=new Peer()){
+                if(old)p.initial=obj("sessionId","one","models",legacy("a"));
+                p.start();
+                p.ack=obj();
+                p.beforeReply=()->p.model("b");
+                var chosen=p.client.select("b");
+                check(chosen.model().equals("b")&&p.client.snapshot().equals(chosen));
+                var params=p.params(2,old?"session/set_model":"session/set_config_option");
+                check(params.getString("sessionId").equals("one")&&params.getString(old?"modelId":"value").equals("b"));
+                p.beforeReply=null;
+                fail(()->p.client.select("a"),"ACP_MODEL_CHANGED");
+                check(p.sent.size()==4);
+            }
+        }
+        try(var p=new Peer()){
+            p.start();
+            p.ack=obj("_meta",obj("configOptions",config("b"),"modelId","b"));
+            fail(()->p.client.select("b"),"ACP_MODEL_CHANGED");
+        }
+        try(var p=new Peer()){
+            p.start();
+            p.ack=obj();
+            p.beforeReply=()->p.model("a");
+            fail(()->p.client.select("b"),"ACP_MODEL_CHANGED");
+        }
+        try(var p=new Peer()){
+            p.start();
+            p.ack=session("a");
+            p.beforeReply=()->p.model("b");
+            fail(()->p.client.select("b"),"ACP_MODEL_CHANGED");
+        }
+        try(var p=new Peer()){
+            p.start();
+            p.ack=obj();
+            p.beforeReply=()->p.event("other",update(config("b")));
+            fail(()->p.client.select("b"),"ACP_SESSION");
+        }
+        // Both frames in one pipe write. The same update arriving after {} is too late.
+        var notification=obj("jsonrpc","2.0","method","session/update","params",
+            obj("sessionId","one","update",update(config("b"))))+"\n";
+        try(var p=new Peer()){
+            p.start();
+            p.raw=obj("jsonrpc","2.0","id",3,"result",obj())+"\n"+notification;
+            fail(()->p.client.select("b"),"ACP_MODEL_CHANGED");
+            check(p.sent.size()==3);
+        }
+        for(int code:List.of(-32601,-32602)){
+            try(var p=new Peer()){
+                p.start();
+                p.raw=notification+obj("jsonrpc","2.0","id",3,"error",obj("code",code,"message","sensitive"))+"\n";
+                try{p.client.select("b");throw new AssertionError("selection accepted despite RPC error");}
+                catch(AcpClient.RpcError e){check(e.code==code&&!e.getMessage().contains("sensitive"));}
+                check(!p.client.model().equals("b")&&p.sent.size()==3);
+            }
+        }
+        try(var p=new Peer()){
+            p.start();
+            p.ack=null;
+            p.beforeReply=()->{p.model("b");p.send.close();};
+            fail(()->p.client.select("b"),"ACP_EOF");
+            check(!p.client.model().equals("b")&&p.sent.size()==3);
+        }
+    }
     public static void main(String[] args)throws Exception{
         var checksRun=new FutureTask<Void>(()->{
-            core();boundaries();policy();teardown();downgrade();wire();
+            core();boundaries();policy();teardown();downgrade();wire();discovery();selection();
             System.out.println("ACP v1 synthetic duplex checks: "+checks+" passed");
             return null;
         });

@@ -185,7 +185,10 @@ final class StudioOperator {
         if(chatting())current.modelTask.updateTransfer();
     }
     void resumeForeground(){
-        if(chatting()&&current.valid())current.modelTask.updateTransfer();
+        if(chatting()&&current.valid()){
+            if(current.modelTask.driver instanceof DshDriver dsh)dsh.foreground(true);
+            current.modelTask.updateTransfer();
+        }
     }
     boolean waiting(){return chatting()&&current.question!=null;}
     boolean preserveEditor(){return chatting()&&current.applying;}
@@ -193,6 +196,7 @@ final class StudioOperator {
     void leaveForeground(){
         if(chatting()){
             var task=current.modelTask;
+            if(task.driver instanceof DshDriver dsh)dsh.foreground(false);
             if(current.pagePlan!=null||task.page!=null||task.device!=null)
                 interrupt("页面或设备授权已过期，返回后请核对进度并重新授权。未自动重发。");
             else if(current.confirmation()!=null)current.deferConfirmation();
@@ -570,7 +574,11 @@ final class StudioOperator {
         private final AiHistory history;
         private final Usage usage=new Usage();
         private final ModelProvider.Observer observer=new ModelProvider.Observer(){
-            @Override public void stage(ModelProvider.Stage next){stage=next;}
+            @Override public void stage(ModelProvider.Stage next){
+                stage=next;
+                if(driver instanceof DshDriver dsh)dsh.network(next);
+            }
+            @Override public void received(int n){if(driver instanceof DshDriver dsh)dsh.received(n);}
             @Override public void beforePost()throws IOException{
                 awaitProvider(true);
                 if(closed||device!=null&&!device.active()||!provider.sessionActive())
@@ -647,7 +655,7 @@ final class StudioOperator {
             if(!model.isBlank())title.add(model);
             if(!selection.effort().isBlank())title.add(selection.effort());
             title.add(a.getString(R.string.ai_task_elapsed,AiTransfer.duration(a,elapsed)));
-            return title+"\n"+stats();
+            return title+"\n"+stats()+(driver instanceof DshDriver dsh?dsh.delayReceipt():"");
         }
         Usage.Totals totals(){return usage.totals();}
         void save(String prompt,String answer,JSONArray dialogue,boolean interrupted,JSONArray changes,String stats){
@@ -760,7 +768,7 @@ final class StudioOperator {
         void sendFrame(Bitmap frame,String source,String run){
             if(frame==null||run==null){failed("frame","当前没有可读取的视口画面");return;}
             if(!run.equals(runner.latestRunId())){failed("frame","运行已切换，请重新核对 execution_status");return;}
-            assistant.codex.step("已附上"+source+"  ·  "+frame.getWidth()+" × "+frame.getHeight());
+            assistant.codex.step((modelTask!=null&&modelTask.driver instanceof DshDriver?"仅本机预览":"已附上")+source+"  ·  "+frame.getWidth()+" × "+frame.getHeight());
             deliver("frame",obj("imageAttached",true,"source",source,"run",run.substring(0,8)),frame);
         }
         boolean valid(){
@@ -839,6 +847,11 @@ final class StudioOperator {
         String waitLabel(){
             if(modelTask==null||confirmation()!=null)return null;
             var stage=modelTask.stage;
+            if(modelTask.driver instanceof DshDriver dsh){
+                String detail=dsh.stage(stage);
+                if(detail!=null)return detail;
+                if(stage!=ModelProvider.Stage.OFFLINE)return null;
+            }
             if(stage!=null)return AiTransfer.label(stage);
             return waitingCodex&&modelTask.driver instanceof CodexDriver codex?codex.replyStage():null;
         }
@@ -846,15 +859,22 @@ final class StudioOperator {
             String phase=title;
             String label=waitLabel();
             if(label!=null&&a.foreground()&&a.projectName().equals(expected.name)){
-                phase=sent!=revision?"已收到补充，等待本次回复结束":"第 "+usage.steps()+" 步 · "+label;
+                phase=sent!=revision?"已收到补充，等待本次回复结束":(usage.steps()==0&&modelTask!=null&&
+                        modelTask.driver instanceof DshDriver?"":"第 "+usage.steps()+" 步 · ")+label;
             }
             if(host!=null&&browser.pages.paused())phase="网页操作已暂停 · 点「继续 AI」恢复";
-            String status=phase+" · "+AiTransfer.duration(a,SystemClock.elapsedRealtime()-startTime);
+            String status=phase+(modelTask!=null&&modelTask.driver instanceof DshDriver?" · 总计 ":" · ")+AiTransfer.duration(a,SystemClock.elapsedRealtime()-startTime);
             panel.progress(status);
             if(modelTask!=null)assistant.codex.running(status);
         }
+        boolean termuxHelpShown;
         void tick(){
             if(current!=this)return;
+            if(!termuxHelpShown&&modelTask!=null&&modelTask.driver instanceof DshDriver dsh&&
+                a.foreground()&&confirmation()==null&&question==null&&dsh.waitingLocally()){
+                termuxHelpShown=true;
+                assistant.codex.step("本机 SDK 尚无新回执。可检查 Termux 任务通知和电池后台限制，或尝试分屏。请勿重复发送。");
+            }
             render();
             main.postDelayed(this::tick,this,1000);
         }
@@ -868,6 +888,10 @@ final class StudioOperator {
                 message+="\n"+a.getString(R.string.engine_codex_unconfirmed);
             String stoppedAt=!ok&&modelTask!=null&&modelTask.driver instanceof CodexDriver
                 &&message.equals(a.getString(R.string.ui_task_stopped))?waitLabel():null;
+            if(!ok&&modelTask!=null&&modelTask.driver instanceof DshDriver dsh&&message.equals(a.getString(R.string.ui_task_stopped))){
+                String last=waitLabel();
+                stoppedAt=(last==null?"工具执行或审批":last)+" · 已核验 "+dsh.verified()+" 次回复";
+            }
             String notice=leaveVisit();
             if(!notice.isEmpty())message+="\n"+notice;
             current=null;
@@ -952,13 +976,13 @@ final class StudioOperator {
             DriverHost(ProviderTask agent){
                 this.agent=agent;
                 // A site name is an address hint, not a tool restriction. Only the offline
-                // exercise gets a browser-only menu. Text models can still search and fetch.
+                // exercise gets a browser-only menu. Public navigation is independent of image delivery.
                 pageHint=agent.device==null&&browser.pages.requested(prompt);
                 pageTask=agent.browserOnly;
                 suggestedPage=pageHint?browser.pages.suggested(prompt):"";
                 taskActions=new TaskActions(main,(command,pending)->
                     advance(()->dispatch(command,pending,null),localAction(command)),this::preview,
-                    ()->vision&&agent.hasSurface(),
+                    ()->agent.hasSurface()&&(vision||agent.page!=null&&agent.device==null),
                     agent.device!=null?agent.device.slots():null,agent.budget,(id,summary)->{
                         if(current==Session.this)assistant.codex.describe(id,summary);
                     });
@@ -1006,13 +1030,14 @@ final class StudioOperator {
                             codex.preparingContext();
                         }
                         if(pageTask)agent.rows=new JSONArray();else agent.prepare(packet);
-                        boolean pages=vision&&agent.device==null;
+                        boolean pages=agent.device==null&&(vision||!agent.budget.compact());
                         boolean ready=pages&&(!grant.manual()&&admitted(true,()->a.foreground()&&continuingPage())||
                             browser.pages.currentRequest(prompt));
-                        taskActions.configureBrowser(pageTask,pages,()->(ready||selectedLocalTab)&&agent.device==null);
+                        taskActions.configureBrowser(pageTask,pages,()->(ready||selectedLocalTab)&&agent.device==null,vision);
                         if(ready)packet.put("browserReady",true);
                         String guide=agent.budget.compact()?LocalContext.GUIDE:pageTask?StudioActions.BROWSER_GUIDE:StudioActions.TOOL_GUIDE+
-                            "\n"+StudioActions.TERMINAL_GUIDE+(pages?"\n所有 browser_* 均为 browser 的 op，例如 browser(op=browser_open,url=网址)。\n"+StudioActions.BROWSER_GUIDE:"");
+                            "\n"+StudioActions.TERMINAL_GUIDE+(pages?"\n所有 browser_* 均为 browser 的 op，例如 browser(op=browser_open,url=网址)。\n"+
+                                (vision?StudioActions.BROWSER_GUIDE:StudioActions.TEXT_BROWSER_GUIDE):"");
                         if(agent.driver instanceof AcpDriver acp){
                             if(!admitted(true,()->{
                                 observeChanges();
@@ -1316,7 +1341,7 @@ final class StudioOperator {
                             lastPaint=0;
                             agent.stage=ModelProvider.Stage.PREPARING;
                             progress("第 "+usage.steps()+" 步 · "+(codex?"等待 Codex 处理回复":
-                                agent.onDevice!=null?"准备本地推理":"正在思考"));
+                                agent.onDevice!=null?"准备本地推理":agent.driver instanceof DshDriver?"等待 DeepSeek 响应":"正在思考"));
                             waitingCodex=codex;
                             return true;
                         }))throw new CodexStdio.Changed();
@@ -1400,15 +1425,27 @@ final class StudioOperator {
                 // The card remains useful on the phone even for text-only models.
                 boolean send=admitted(false,()->{
                     boolean include=vision&&sent==revision&&reserve(List.of(image));
-                    if(result.has("deviceFrame"))include=include&&agent.surfaceValid()&&!browser.pages.paused()&&
-                        agent.surface().shared(result.optString("deviceFrame"));
-                    if(include&&result.has("deviceFrame"))sawPage=true;
+                    if(result.has("deviceFrame")){
+                        // Text gets only the existing filtered web metadata, never the PNG.
+                        // The frame is still single-use, must match the live task, and is tainted.
+                        boolean controls=!vision&&agent.device==null&&agent.page!=null&&
+                            StudioActionSchema.browser(agent.page.slots())&&result.optJSONArray("controls")!=null;
+                        boolean valid=(include||controls)&&sent==revision&&agent.surfaceValid()&&!browser.pages.paused()&&
+                            agent.surface().shared(result.optString("deviceFrame"));
+                        if(!valid){
+                            result.remove("controls");
+                            result.remove("deviceFrame");
+                        }else sawPage=true;
+                        include&=valid;
+                    }
                     assistant.codex.image(imageCall,image,include);
                     return include;
                 });
                 if(!send)try{
-                    result.remove("controls");
-                    result.put("imageAttached",false).put("imageUnavailable",!vision?
+                    boolean page=!vision&&result.has("deviceFrame")&&result.has("controls");
+                    if(!page)result.remove("controls");
+                    result.put("imageAttached",false).put("imageUnavailable",page?
+                        "仅提供已授权页面状态和可见控件，不含截图。":!vision?
                         "此模型不支持图片，仅供用户预览，请按日志核对":"图片超出当前请求的内存预算或已收到用户补充，仅供本机预览");
                 }catch(JSONException impossible){throw new IllegalStateException(impossible);}
                 return send;
@@ -1618,7 +1655,7 @@ final class StudioOperator {
             if(StudioActionSchema.browsing(op)&&host==null)throw new IOException("仅限内置 Agent");
             if(host!=null&&host.webReturned)throw new IOException("网页已由用户操作，请先重新查看");
             if(StudioActionSchema.browsing(op)){
-                if(!host.vision||sent!=revision||browser.pages.paused()||
+                if(sent!=revision||browser.pages.paused()||
                     modelTask.device!=null)
                     throw new IOException("当前任务无法操作公开网页");
                 String instruction=request.text();
@@ -1679,11 +1716,12 @@ final class StudioOperator {
             }
             if(op.equals("device_text")&&modelTask!=null&&modelTask.page!=null&&!web.publicTerms(c.optString("text")))
                 throw new IOException("仅限公开词，请先去除本地标识、路径和凭据。");
-            if(StudioActionSchema.device(op)&&(host==null||!host.vision||sent!=revision||!modelTask.surfaceValid()))
+            if(StudioActionSchema.device(op)&&!permittedSurface(c))
                 throw new IOException(modelTask!=null&&modelTask.page!=null?"网页已变化，请重新查看":"本次任务未授权设备操作");
             var policy=ActionPolicy.of(c);
             String warning=policy==ActionPolicy.SURFACE?
-                modelTask.surface().warningForTask(c):actions.confirmation(c);
+                (!host.vision&&op.equals("device_view")?"将已授权网页的状态和可见控件文字发送给当前模型？不发送截图。":
+                    modelTask.surface().warningForTask(c)):actions.confirmation(c);
             boolean source=policy!=ActionPolicy.SURFACE&&(actions.git.needsReview(a,expected,op)||
                 policy==ActionPolicy.WRITE&&actions.git.needsReview(a,expected,"write"));
             if((untrusted()||source)&&warning==null)warning=a.controls.webWarning(c);
@@ -1701,7 +1739,7 @@ final class StudioOperator {
         // ToolMenu maps browser gestures to device_* before dispatch. Mixed tasks also mark
         // every page untrusted. Keep that taint for project actions and other disclosures.
         private boolean coveredByPageGrant(String op){
-            if(grant.manual()||host==null||!host.vision||
+            if(grant.manual()||host==null||modelTask.device!=null||
                sent!=revision||browser.pages.paused())return false;
             if(op.equals("browser_open")||op.equals("browser_navigate")||op.equals("browser_reload"))
                 return pagePlan==null||(modelTask.page==null?!browser.open():browser.owns(pagePlan.backend()));
@@ -2082,8 +2120,14 @@ final class StudioOperator {
                 modelTask.page=null;host.detachedWeb=true;
             }
         }
+        private boolean permittedSurface(JSONObject command){
+            if(host==null||sent!=revision||!modelTask.surfaceValid())return false;
+            if(host.vision)return true;
+            return modelTask.device==null&&modelTask.page!=null&&StudioActionSchema.browser(modelTask.page.slots())&&
+                StudioActionSchema.textPage(command.optString("action"),command);
+        }
         void visualAction(JSONObject command){
-            if(host==null||!host.vision||sent!=revision||!modelTask.surfaceValid()){
+            if(!permittedSurface(command)){
                 finish(modelTask.page!=null?"网页操作已失效":"设备操作已失效",false);return;
             }
             String op=command.optString("action");
@@ -2405,7 +2449,8 @@ final class StudioOperator {
             // A failed review must never disclose the requested object. Dispatched
             // calls already have their local label and receive a failure phase.
             if(command!=null&&!result.has("error"))
-                pending.summary(new ToolSummary(toolLabel(command),ToolSummary.outcome(op,result)));
+                pending.summary(new ToolSummary(toolLabel(command),ToolSummary.outcome(op,result)+
+                    (image!=null&&modelTask!=null&&modelTask.driver instanceof DshDriver?" · 仅本机预览":"")));
             if(file!=null&&host!=null)host.taskActions.reviewed(pending,result,file);
             else if(png!=null)pending.previewPng(result,png);
             else if(image!=null&&host!=null)pending.preview(result,image);

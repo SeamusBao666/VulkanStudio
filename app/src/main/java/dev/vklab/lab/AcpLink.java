@@ -38,6 +38,28 @@ final class AcpLink implements AutoCloseable {
     volatile boolean closed;
     volatile Runnable disconnected=()->{};
     String initialModel="",chosen="";
+    volatile Runnable catalogChanged=()->{};
+    private boolean discovery,explicit;
+    // The editor owns the displayed selection. The reader publishes immutable
+    // snapshots only; delayed callbacks cannot replace an explicit choice.
+    void syncCatalog(){
+        if(!discovery||!ready())return;
+        var now=client.snapshot();
+        if(now==null||!now.sessionId().equals(session.sessionId()))return;
+        session=now;
+        initialModel=now.model();
+        if(!explicit)chosen=initialModel;
+    }
+    void choose(String id){
+        chosen=id;
+        explicit=!id.isEmpty();
+    }
+    void sealCatalog(){
+        if(!discovery)return;
+        client.sealDiscovery();
+        syncCatalog();
+        discovery=false;
+    }
     boolean resumeProject;
 
     AcpLink()throws IOException{this(false);}
@@ -133,9 +155,11 @@ final class AcpLink implements AutoCloseable {
         stage=Phase.DISCOVERY;
         progress.accept(stage);
         // 1.6.7 has no session/options. A new session is the only discovery request, never a prompt.
-        var discovered=client.open(CWD,List.of(),new JSONArray(),null);
+        client.catalogChanged=()->catalogChanged.run();
+        var discovered=client.discover(CWD);
         socket.setSoTimeout(0);
         chosen=initialModel=discovered.model();
+        discovery=true;
         session=discovered;
     }
     boolean ready(){return !closed&&session!=null&&client.failure()==null;}
@@ -147,7 +171,7 @@ final class AcpLink implements AutoCloseable {
         else if(e instanceof SocketTimeoutException||"ACP_TIMEOUT".equals(e.getMessage()))value="TIMEOUT";
         else if(e instanceof EOFException||e instanceof SocketException)value="EOF";
         else if("ACP_CANCELLED".equals(e.getMessage())||"ACP_CLOSED".equals(e.getMessage()))value="HOST";
-        else if(client!=null&&client.modelChanged())value="MODEL";
+        else if(e instanceof AcpClient.ModelChanged||client!=null&&client.modelChanged())value="MODEL";
         end.compareAndSet(null,value);
     }
     private void watch(){
