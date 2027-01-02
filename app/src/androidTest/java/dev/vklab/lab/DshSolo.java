@@ -224,8 +224,9 @@ final class DshSolo {
                 if(n==1){tool="run";args=obj("capture",1);}
                 else if(n<=11){Thread.sleep(10500);tool="runtime";args=obj("op",n%3==0?"execution_status":"frame");}
             }
-            case "quick","repeat","cover","sleep","cold","catalog","reopen"->{
+            case "quick","repeat","cover","sleep","cold","catalog","reopen","drop"->{
                 if(n==1){tool="state";args=obj();}
+                if(n==2&&scenario.equals("drop")){note("DROP_READY");Thread.sleep(4000);}
                 if(n==2&&scenario.equals("cover"))Thread.sleep(4000);
                 if(n==2&&scenario.equals("sleep"))Thread.sleep(13500);
             }
@@ -269,27 +270,19 @@ final class DshSolo {
         return start+result+frame("message_delta",obj("delta",obj("stop_reason",tool==null?"end_turn":"tool_use"),"usage",obj("output_tokens",3)))+frame("message_stop",obj());
     }
     enum Setup { MISSING, FIRST, READY }
-    // Independent of the account-dependent ready() predicate. Missing and stopped are distinct.
+    // Selecting an engine never opens a component or presents the setup dialog.
     static Setup checkSetup(StudioActivity a)throws Exception{
         var installed=RuntimeManager.installed(a,"dsh");
         var dialog=setup();
-        check(dialog!=null&&dialog.isShowing()&&!a.operator.active(),"idle DSH setup");
-        var positive=dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-        var neutral=dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
-        check(positive.isShown()&&positive.isEnabled()&&!CodexUiChecks.text(dialog.getWindow().getDecorView())
-              .contains("Termux"),"standalone setup action");
-        boolean manage=a.getString(R.string.manage_components).contentEquals(positive.getText());
+        check((dialog==null||!dialog.isShowing())&&!a.operator.active()&&a.foreground(),"passive DSH selection");
         if(installed.code()==0){
-            check(manage&&!DshSetup.ready(a)&&CodexUiChecks.text(dialog.getWindow().getDecorView())
-                  .contains(a.getString(R.string.dsh_component_required)),"missing DSH guidance");
+            check(!DshSetup.ready(a),"absent DSH ready");
             return Setup.MISSING;
         }
         check(installed.trusted()&&installed.enabled()&&installed.uid()!=android.os.Process.myUid()&&
-              DshRoute.bundled(installed.code(),ApiVendor.selected)&&!manage,"verified DSH component");
+              DshRoute.bundled(installed.code(),ApiVendor.selected)&&DshSetup.ready(a),"verified DSH component");
         var info=a.getPackageManager().getApplicationInfo(installed.packageName(),0);
-        boolean first=(info.flags&android.content.pm.ApplicationInfo.FLAG_STOPPED)!=0;
-        check(first!=DshSetup.ready(a)&&first!=(neutral!=null&&neutral.isShown()),"activation state");
-        return first?Setup.FIRST:Setup.READY;
+        return (info.flags&android.content.pm.ApplicationInfo.FLAG_STOPPED)!=0?Setup.FIRST:Setup.READY;
     }
     static AlertDialog setup()throws Exception{
         var f=DshSetup.class.getDeclaredField("visible");f.setAccessible(true);
@@ -323,7 +316,7 @@ final class DshSolo {
                 online.set(null,(java.util.function.Predicate<android.content.Context>)app->true);
             }
             main(()->{
-                // Component management requires a clean workspace. This case sends no prompt.
+                // Component management requires a clean workspace. The missing-component case must not dispatch.
                 var project=scenario.equals("missing")
                     ?new Project(a.getString(R.string.untitled)+" "+SystemClock.elapsedRealtime(),"cpp",Map.of(Project.ENTRY,"")).check()
                     :Project.sample(a,"ondevice/triangle",name).check();
@@ -335,8 +328,6 @@ final class DshSolo {
             if(ApiVendor.selected!=vendor){menus.ui.click("builtinTab");menus.option(vendor.title);}
             test.waitForIdleSync();
             check(ApiVendor.selected==vendor&&!vendor.ready(),"account");
-            boolean initiallyReady=main(()->DshSetup.ready(a));
-            note("INITIAL_"+initiallyReady);
             note("LOCAL_FIXTURE");
             var before=(AiMenus.Provider)provider.get(panel);
             saved=before;
@@ -351,16 +342,48 @@ final class DshSolo {
             note("LISTED_"+vendor.listed("deepseek-flash"));
             check(vendor.cached()&&vendor.listed("deepseek-flash"),"directory");
             test.waitForIdleSync();
-            menus.selectHarness();
-            test.awaitUi(()->panel.engine()==AgentDriver.Engine.DSH&&!a.hasWindowFocus(),"setup");
+            String draft="请查看当前工程状态。";
+            var input=main(()->(EditText)field(panel,"input"));
+            main(()->{input.setText(draft);return null;});
             Setup state=main(()->checkSetup(a));
+            if(scenario.equals("missing")&&!RuntimePeer.available(a)){
+                var choice=main(panel::choices);
+                menus.ui.click("modePicker");menus.option("Agent · Codex");
+                check(main(()->a.hasWindowFocus()&&!a.components.visible()&&!a.operator.active()&&
+                      panel.choices().model().equals(choice.model())&&draft.contentEquals(input.getText())),"missing Codex selection");
+                menus.ui.click("send");
+                test.awaitUi(a.components::visible,"missing Codex guidance");
+                main(()->{
+                    var window=(AlertDialog)field(a.components,"dialog");
+                    check(CodexUiChecks.text(window.getWindow().getDecorView()).contains(a.getString(R.string.runtime_missing))&&
+                          posts.get()==0&&!a.operator.active()&&draft.contentEquals(input.getText()),"missing Codex draft");
+                    window.dismiss();return null;
+                });
+                test.awaitUi(a::hasWindowFocus,"dismiss Codex guidance");
+                note("CODEX_MISSING_no_dispatch");
+            }
+            menus.selectHarness();
+            check(main(()->checkSetup(a)==state&&posts.get()==0&&draft.contentEquals(input.getText())),"selection changed state or draft");
             report.putString("dshSetup",state.name());
             report.putBoolean("threeAgentMenu",true);
             if(scenario.equals("missing")){
-                check(main(()->!a.atRisk()&&a.updateIdle()&&"idle".equals(a.updates.stage())&&!LocalModel.busy()),
-                      "component manager requires a clean, idle workspace");
-                check(state==Setup.MISSING&&main(()->setup().getButton(AlertDialog.BUTTON_POSITIVE).performClick()),
-                    "open component inventory");
+                check(state==Setup.MISSING&&main(()->!a.atRisk()&&a.updateIdle()&&"idle".equals(a.updates.stage())&&!LocalModel.busy()),
+                      "component manager requires a clean, idle workspace without DSH");
+                var send=main(()->(View)field(panel,"send"));
+                test.awaitUi(()->send.isShown()&&send.isEnabled()&&"SEND".equals(String.valueOf(send.getTag())),"missing send");
+                menus.ui.click("send");
+                test.awaitUi(()->!a.hasWindowFocus(),"missing component guidance");
+                main(()->{
+                    var dialog=setup();
+                    check(dialog!=null&&dialog.isShowing()&&!a.operator.active()&&posts.get()==0&&
+                          draft.contentEquals(input.getText()),"missing component must retain unsent draft");
+                    var action=dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+                    var message=CodexUiChecks.text(dialog.getWindow().getDecorView());
+                    check(action.isShown()&&action.isEnabled()&&a.getString(R.string.manage_components).contentEquals(action.getText())&&
+                        message.contains(a.getString(R.string.dsh_component_required))&&!message.contains("Termux")&&
+                        action.performClick(),"open component inventory");
+                    return null;
+                });
                 test.awaitUi(a.components::visible,"management from DSH");
                 main(()->{
                     check(posts.get()==0&&!a.operator.active()&&RuntimeManager.installed(a,"dsh").code()==0,
@@ -368,25 +391,15 @@ final class DshSolo {
                     ComponentManagerChecks.dismissInventory(a);
                     return null;
                 });
+                test.awaitUi(a::hasWindowFocus,"back from components");
+                check(main(()->draft.contentEquals(input.getText())&&panel.engine()==AgentDriver.Engine.DSH&&
+                    checkSetup(a)==Setup.MISSING&&posts.get()==0),"draft after component inventory");
                 note("MISSING_no_dispatch");return;
             }
             check(state!=Setup.MISSING,"install signed DSH before exercising this mode");
-            boolean first=state==Setup.FIRST;
-            note("FIRST_"+first);
-            boolean defer=scenario.equals("cold"),reopen=scenario.equals("reopen");
-            main(()->{
-                check(first!=initiallyReady&&(!defer||first)&&(!reopen||!first),"initial state");
-                int button=defer?AlertDialog.BUTTON_NEGATIVE:reopen?AlertDialog.BUTTON_NEUTRAL:AlertDialog.BUTTON_POSITIVE;
-                check(setup().getButton(button).isShown()&&setup().getButton(button).performClick(),"ready");
-                return null;
-            });
-            if(!defer&&(first||reopen)){
-                test.awaitUi(()->!a.foreground(),"component visible");
-                test.awaitUi(a::foreground,"activation complete");
-                note("VISIBLE_OPEN");
-            }
-            test.awaitUi(a::hasWindowFocus,"back");
-            test.waitForIdleSync();
+            check(!scenario.equals("cold")||state==Setup.FIRST,"cold requires a stopped component");
+            check(!scenario.equals("reopen")||state==Setup.READY,"reopen requires an activated component");
+            note("FIRST_"+(state==Setup.FIRST));
             menus.ui.click("modelPicker");menus.choose("deepseek-flash");
             if(main(()->field(panel,"popup") instanceof AlertDialog d&&d.isShowing()))menus.choose("(high)");
             check(main(()->panel.choices().model().slug().equals("deepseek-flash")&&panel.choices().model().effort().equals("high")),"picker");
@@ -402,6 +415,11 @@ final class DshSolo {
                 note("RESUMED_edit_retained");
             }
             if(scenario.equals("repeat")){
+                menus.ui.click("modePicker");menus.option("Agent · ADK");
+                test.waitForIdleSync();
+                menus.selectHarness();
+                check(main(()->checkSetup(a)==Setup.READY&&panel.choices().model().slug().equals("deepseek-flash")&&
+                    panel.choices().model().effort().equals("high")&&posts.get()==2),"passive re-selection");
                 for(int k=2;k<=3;k++){Thread.sleep(700);posts.set(0);turn(k);}
             }
             if(scenario.equals("project"))note("PROJECT_CLOSED_"+main(()->a.current().name.equals("PixelDog")));
@@ -443,20 +461,11 @@ final class DshSolo {
         var send=main(()->(View)field(panel,"send"));
         test.awaitUi(()->send.isShown()&&send.isEnabled()&&"SEND".equals(String.valueOf(send.getTag())),"send button");
         test.waitForIdleSync();
-        if(scenario.equals("cold")){
-            main(()->{
-                check(!DshSetup.ready(a)&&send.performClick()&&!a.operator.active(),"cold admission");
-                check(setup().isShowing()&&posts.get()==0&&((EditText)field(panel,"input")).getText().toString().equals(prompt),"retained prompt");
-                check(setup().getButton(AlertDialog.BUTTON_POSITIVE).performClick(),"activate");
-                note("COLD_unsent_preserved");
-                return null;
-            });
-            test.awaitUi(()->!a.foreground(),"bring up");
-            test.awaitUi(()->a.foreground()&&a.hasWindowFocus()&&DshSetup.ready(a),"return");
-            check(main(()->posts.get()==0&&!a.operator.active()&&panel.engine()==AgentDriver.Engine.DSH&&
-                ApiVendor.selected==vendor&&((EditText)field(panel,"input")).getText().toString().equals(prompt)),
-                "activation must retain the unsent task");
-            report.putBoolean("activationKeptDraft",true);
+        boolean activation=main(()->checkSetup(a)==Setup.FIRST);
+        int epoch=main(()->(int)field(a,"foregroundEpoch"));
+        if(scenario.equals("cold")||scenario.equals("repeat")){
+            check(main(()->prompt.contentEquals(((EditText)field(panel,"input")).getText())&&posts.get()==0&&
+                (!activation||index==1)),"single unsent prompt");
         }
         if(scenario.equals("draft")){
             main(()->{
@@ -489,6 +498,14 @@ final class DshSolo {
         });
         var d=(DshDriver)field(task,"driver");
         note("SEND_"+index);
+        if(activation){
+            // onPause increments this counter. The 400ms activity can finish between polls.
+            long until=SystemClock.elapsedRealtime()+8000;
+            while(main(()->(int)field(a,"foregroundEpoch")==epoch)&&SystemClock.elapsedRealtime()<until)Thread.sleep(60);
+            check(main(()->(int)field(a,"foregroundEpoch")>epoch),"component activation after send");
+            test.awaitUi(()->a.foreground()&&a.hasWindowFocus()&&!DshSetup.firstUse(a),"activation complete");
+            note("VISIBLE_OPEN_after_send");
+        }
         boolean fg=true;
         String prev="";boolean approved=false,covered=false;long last=begin;
         while(!stalled&&main(a.operator::active)&&SystemClock.elapsedRealtime()-begin<162000){
@@ -535,6 +552,12 @@ final class DshSolo {
             String feed=main(()->CodexUiChecks.text(((ChatFeed)field(panel,"feed")).view));
             note(feed.contains("身份")?"IDENTITY":feed.contains("连接")?"CONNECT":feed.contains("超时")?"TIMEOUT":"OTHER");
         }
+        if(scenario.equals("drop")){
+            check(!reply&&!finalText&&posts.get()==2&&task.totals().tools()==1,"expected disconnection");
+            menus.checkReconnect("dsh");
+            check(posts.get()==2&&task.totals().tools()==1,"replayed a disconnected tool");
+            note("RECONNECTED_no_replay");return;
+        }
         int withheld=(int)field(d,"withheld");
         check(main(()->!a.current().files.containsKey("qa93-unsafe.cpp")),"withheld operation executed");
         note("WITHHELD_"+withheld+"_noSideEffect");
@@ -543,7 +566,15 @@ final class DshSolo {
             check(returned==sent&&sent==confirmed&&confirmed>0&&d.verified()+withheld==posts.get(),"ack");
             if(scenario.equals("longrepair"))check(confirmed==11&&previews>=7&&posts.get()==14&&withheld==2,"long recovery");
             if(scenario.equals("long"))check(confirmed==11&&previews>=7&&posts.get()==12,"long");
-            if(scenario.equals("repeat"))check(confirmed==1&&posts.get()==2,"repeat");
+            if(scenario.equals("repeat")||scenario.equals("cold")){
+                check(returned==1&&confirmed==1&&posts.get()==2&&task.totals().tools()==1&&
+                    main(()->checkSetup(a)==Setup.READY&&(int)field(a,"foregroundEpoch")==epoch+(activation?1:0)&&
+                    panel.engine()==AgentDriver.Engine.DSH&&
+                    ApiVendor.selected==vendor&&panel.choices().model().slug().equals("deepseek-flash")&&
+                    panel.choices().model().effort().equals("high")&&((EditText)field(panel,"input")).length()==0),
+                    "one send, one tool, no replay, selection retained");
+                note("ONCE_"+index+"_activation_"+activation);
+            }
         }
         if(scenario.equals("cover")||scenario.equals("sleep")){
             check(covered&&!fg&&main(a::foreground)&&reply&&finalText,"resume");

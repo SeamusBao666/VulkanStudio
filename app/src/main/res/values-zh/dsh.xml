@@ -13,7 +13,7 @@
     <string name="dsh_size">从 npm 安装或核验 151 个固定版本包，约下载 11 MB，占用约 68 MB。优先复用兼容的 Node。若不可用，再从已签名的 Termux 软件源下载约 24 MB，在 ~/.vf-dsh 内单独解包 Node 和依赖，约占 108 MB。保留原有终端环境，索引和临时文件另需空间。</string>
     <string name="dsh_plan">DSH 尚未接入 ChatGPT 订阅登录，请选择 API 账号。</string>
     <string name="dsh_other_account">已安装的 DSH 组件仅包含 DeepSeek。请更新组件后再使用其他 API 账号。</string>
-    <string name="dsh_standalone_entry">API 账号 · 打开或重新连接本机组件</string>
+    <string name="dsh_standalone_entry">API Key</string>
     <string name="dsh_pi_size">OpenAI、Claude、Gemini 和智谱共用此可选扩展。安装或核验 238 个固定版本 npm 包，首次约下载 25 MB，已有核验通过的 DeepSeek 小组件时约下载 14 MB。独立目录约占 180 MB。优先复用兼容的 Node，缺少时从已签名的 Termux 软件源另下载约 24 MB，占用约 108 MB。索引和临时文件另需空间。</string>
     <string name="dsh_install">安装或核验</string>
     <string name="dsh_installing">正在 Termux 中核验组件…</string>

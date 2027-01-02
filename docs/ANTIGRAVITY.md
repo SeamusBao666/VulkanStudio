@@ -1,6 +1,6 @@
 # Agent · Antigravity
 
-仅[个人 ARM64 CLI 版](AGENT-DRIVERS.md#个人-arm64-候选包)提供这个向导。它连接同一设备上由本人启动的 Google 原厂 Android CLI。编辑器、工程终端、ADK、Codex 和本地模型仍可独立使用。Antigravity 无需安装 Codex 组件或共享搜索工具。
+> 此文记录已暂停的历史实验。当前个人版不提供此向导，不需要安装 Termux 或授予外部命令权限。可用的驱动见[个人版说明](AGENT-DRIVERS.md#个人-arm64-候选包)。
 
 ## 第一次连接
 

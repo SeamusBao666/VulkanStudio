@@ -4,7 +4,24 @@
 
 [完整 APK 构建](docs/BUILD-THREE-DRIVERS.md) · [Agent 驱动与供应商](docs/AGENT-DRIVERS.md) · [许可](LICENSE) · [第三方声明](NOTICE)
 
-`main` 为常规开发分支，`GP` 使用相同的 APK 构建方式，并提供 Android 产物核验工具。内置 Agent 默认使用 ADK。普通直装 APK 保留内置 Codex，个人 ARM64 候选版可另装 [Codex CLI 运行组件](tools/cli_runtime/README.md)。手机无需安装 Termux 或虚拟机。使用云模型需自行配置有权使用的连接。
+VicoFun 是 Android 上的原生 C++ 开发环境。可从空工程或示例开始，在设备上编辑、编译和运行。内置 Agent 默认使用 ADK。手机无需安装 Termux 或虚拟机。使用云模型需自行配置有权使用的账号。
+
+## 选择安装版本
+
+| 渠道 | 内置 Agent 与更新方式 |
+| --- | --- |
+| 个人 ARM64 候选版 0.19.4（97） | 主包自带 ADK。按需安装 Codex CLI 或 DeepSeek Harness。**本版尚未发布到 GitHub Releases**，目前用配套的本地 APK。 |
+| 常规直装 0.19.1（72） | ADK 和内置的 Codex JNI。无个人运行组件。 |
+| Google Play | 单独维护，[商店构建](distribution/play/README.md)不包含个人运行组件、套餐登录或 GitHub 更新。`GP` 分支的 Play 构建只提供 ADK 驱动。 |
+
+## 个人版安装与移除
+
+1. 在 Android 14 及以上的 ARM64 手机上安装主包，打开示例即可编译运行。使用 ADK 无需再装组件。首次使用云模型时，在「AI → 内置 AI」选择厂商，点齿轮配置账号，再选择模型和模式。
+2. 使用 Codex 或 DSH 前先保存工程并结束当前任务。在「更多选项 → 管理组件」选择相应的本地 APK，按 Android 提示确认安装，回来核对状态。使用 Codex 时装 Runtime 15，使用 DSH 时装 DSH 2。已有匹配版本可继续用。旧版升级先覆盖主包，再按需更新组件。包名、签名或版本不符时先核对来源，勿卸载主包。
+3. 选模式只改变本次使用的驱动。首次发送任务时才连接所选组件，必要时 Android 会短暂显示组件窗口。连接失败后，下一次发送会自动重连。也可在任务区或「管理组件」的对应组件中点「重新连接」。重连不重发任务，请核对当前草稿和上次任务结果后再发送。
+4. 「管理组件」可清理安装缓存、查看许可或进入系统应用信息卸载组件。缓存清理保留本人选择的 APK。卸载组件会删除它的私有数据，编辑器中的工程、账号和已保存对话仍在。检索工具随 Codex 安装，更新至 Runtime 15 后可自行卸载旧 Tools。删除本地模型请用模型设置。若要全部移除，先导出工程并逐项卸载组件，单独卸载主包会留下组件。
+
+组件与主包使用同一发行签名，各有独立的 Android UID。安装校验和升级步骤见[个人版组件管理](tools/cli_runtime/PERSONAL.md)。旧测试包的签名和数据独立，工程请通过 ZIP 迁移。
 
 个人手机直装版在前台空闲时检查本仓库的公开 GitHub Releases，成功后一天内不重复自动检查。也可从右上角「检查更新」手动查询。检查只请求公开版本信息，GitHub 会收到网络地址，应用不附带账号凭据、工程或历史。下载和安装分别由本人选择，Android 负责最终安装授权。只接受同包名、同一签名、版本号递增且架构和摘要匹配的安装包。签名不同的版本请先导出工程和运行文件。Play 构建不包含此更新客户端。
 
@@ -12,13 +29,13 @@ VicoFun 的自有代码和文档在 Seamus Bao 有权授权的范围内采用 [A
 
 VicoFun（原 Vulkan Studio）沿用原应用 ID 和工程格式。更新时请保留原安装和数据，已有工程名、桌面工程快捷方式和 MCP 配置无需改名。
 
-Google Play 的[构建说明](distribution/play/README.md)单独维护。商店版保留包名和离线工具链，提供 33 个示例。以下常规版说明和构建命令仍适用原有分发渠道。
+Google Play 的商店版保留包名和离线工具链，提供 33 个示例。下文的常规构建命令对应直装版。
 
 在 Android 14 及以上设备上编辑、编译和运行 C++17、Vulkan、OpenXR 与 AAudio 工程。**0.19.1** 默认提供 34 个示例，含 3 个使用[公开版 PICO Spatial Pack Native SDK](docs/PICO-SPATIAL.md) 的可编辑空间工程。首次运行会解压 SDK。安装完成后，编译和运行可以离线进行。
 
 VicoFun 提供编译器、SDK、Android 窗口和运行控制。开发者和 AI 都可以从空工程写原生代码，自行管理 Vulkan、OpenXR 和 PICO Spatial 的初始化、渲染循环、输入与资源回收。每个内置示例都提供可编辑的完整工程。
 
-[AI 架构与边界](docs/AI-ARCHITECTURE.md)记录业务能力与授权入口的分工。[内置 Agent 驱动](docs/AGENT-DRIVERS.md)说明如何切换 ADK 与 Codex。个人版 CLI 的授权与测试范围见[能力矩阵](docs/AI-COVERAGE.md#本轮改动的权限与结果核对)。[Web 62 资料与图形示例](docs/WEB-MEDIA.md)说明 PDF、图片、字幕和短片的本地预览、模型支持与离线 Vulkan 验收。
+[AI 架构与边界](docs/AI-ARCHITECTURE.md)记录业务能力与授权入口的分工。[内置 Agent 驱动](docs/AGENT-DRIVERS.md)说明三种驱动的账号、工具和会话差异。授权与验证范围见[能力矩阵](docs/AI-COVERAGE.md#本轮改动的权限与结果核对)。[Web 62 资料与图形示例](docs/WEB-MEDIA.md)说明 PDF、图片、字幕和短片的本地预览、模型支持与离线 Vulkan 验收。
 
 [VicoFun 联网与依赖指南](docs/WEB-RESEARCH.md) 介绍内置 Agent 读取公共网页、检索技术资料以及「工程 → 第三方库」。源码、清单和许可随普通工程 ZIP 保存，可离线编译。常规版和 Play 版均提供这些能力，也可用独立的 `-PwebPreview` 包并装测试。
 
@@ -55,7 +72,7 @@ VicoFun 提供编译器、SDK、Android 窗口和运行控制。开发者和 AI 
 
 ## 升级与 AI 对话
 
-**VicoFun 0.19.1** 沿用常规包名 `dev.vklab.lab`，常规构建版本码 72，Play 构建版本码 73。覆盖安装前核对包名、签名和版本码。请勿先卸载或清除应用数据。若签名不一致，请保留原应用，先导出工程。
+各渠道沿用包名 `dev.vklab.lab`。个人候选版、常规版和 Play 版的版本码分别为 97、72 和 73。版本码较低或签名不同的 APK 不能直接覆盖安装。请保留原应用和数据，换渠道前先导出工程及运行文件。
 
 独立实验版 `dev.vklab.lab.operator` 仍可并排使用。要带回实验版工程，请在实验版「工程 → 分享」导出 ZIP，再用常规版打开，核对后另存。两个应用的登录和对话记录各自独立。
 
@@ -270,11 +287,19 @@ Gradle 从 Maven Central 获取 Khronos `org.khronos.openxr:openxr_loader_for_an
 
 点「内置 AI ▾」选择提供方。Agent 默认使用 ADK。Koog 驱动已移除，旧版选择 Koog 的用户升级后改用 ADK，保留对话历史和审批选择。ADK 和普通对话均支持 OpenAI API、DeepSeek、Claude、Gemini 和 [GLM 标准 API](docs/AI-OPERATOR.md#glm-标准-api)。普通对话没有工具执行权。具体工具与图片能力取决于模型，参见[供应商兼容性](docs/PROVIDER-COMPATIBILITY.md)。使用 API 可能产生费用。
 
-普通直装版的 Codex 支持兼容的 OpenAI API 和 DeepSeek 连接。ChatGPT 套餐和 API 独立授权与计费。普通版与 Play 版均关闭套餐登录，只有具备相应资格的个人本地实验构建可单独启用。通过「更多选项 → 关于 VicoFun → 许可与源码」离线查看原生组件的许可和源码获取方式。
+**个人 ARM64 候选版**的模式菜单中，ADK 标为「默认」，Codex 标为「OpenAI / DeepSeek / GLM」，DSH 标为「API Key」。下表列出实际接入范围，具体型号还需满足账号权限和运行时能力。
 
-个人 ARM64 候选版可直接使用 ADK，也可从「内置 AI」选择[本地 4B 模型](tools/local-llama/README.md)，下载或导入权重后离线推理。两者都无需安装 CLI。要使用「Agent · Codex」，请先通过 Android 安装与编辑器同签名的运行组件，再从前台发起任务。组件可独立升级或卸载。卸载会清除组件内的 CLI 会话，编辑器保留工程和已保存的对话历史。
+| 模式 | API Key | 其他接入 |
+| --- | --- | --- |
+| Agent · ADK（默认） | OpenAI、Claude、Gemini、DeepSeek、GLM | 支持已配置的[本地 4B 模型](tools/local-llama/README.md)和获授权的 ChatGPT 套餐 |
+| Agent · Codex | OpenAI、DeepSeek、GLM 的 Responses 接口 | 支持获授权的 ChatGPT 套餐 |
+| Agent · DeepSeek Harness（DSH） | OpenAI、Claude、Gemini、DeepSeek、GLM | 目前使用文字和工具，尚未接入 ChatGPT 套餐 |
 
-该候选版在 ARM64 真机上运行 Codex CLI 0.180.0，已用 DeepSeek V4 Pro 官方 Responses 验证文字回复和原生 Shell 修改示例工程，编辑器实际编译运行。OpenAI 仅用回放测试协议。尚未验证 ChatGPT 订阅、云端识图或第三方套餐权益。DeepSeek Flash 和 GLM 暂未开放 CLI 接入，仍可在 ADK 中按模型能力使用。
+GLM 指国内标准 API，Coding Plan 是独立的接入方式。ChatGPT 套餐和 OpenAI API 分别授权、计费。普通直装版的 Codex 使用兼容的 OpenAI 或 DeepSeek 连接，普通版和 Play 版均关闭套餐登录。
+
+个人版的本地模型需下载或导入权重，之后可离线推理。三个 Agent 共用编辑器的工程工具、审批、撤销与结果检查。切换模式不会自动换账号或模型。DSH 每次发送新建 SDK 会话，可沿用编辑器已保存的对话。
+
+已用真实 DeepSeek 账号验证过手机上的编程任务。DSH 五种 API 的协议和工具回执用原厂 SDK 与模拟响应核对，尚未逐家验证线上账号、型号、图片或套餐权益。详见[厂商与协议](docs/AGENT-DRIVERS.md#供应商和接入方式)。可在「更多选项 → 关于 VicoFun → 许可与源码」查看许可。个人候选版对外分发前还须核实实际打包的第三方依赖和授权。
 
 点齿轮只查看当前厂商的设置。每家可保存一把 API Key。支持 ChatGPT 登录的个人构建中，OpenAI 还可同时保留一个订阅账号。由你在「内置 AI → OpenAI」选择接入方式，两边独立授权、计费和保存历史。
 
@@ -469,7 +494,7 @@ for (const auto& p : fingers) {
 
 安装[主机依赖](docs/BUILD-THREE-DRIVERS.md)后，从仓库根目录构建完整包。普通直装配置保留 Codex JNI 作为回退构建。首次编译这个原生库需要 Linux x86_64 或 Windows 的 WSL2 Ubuntu 24.04。后续构建自动校验并复用本地产物。只给 ARM64 手机使用时，可按[手机构建说明](docs/BUILD-THREE-DRIVERS.md#arm64-手机包)加 `-PphoneArm64`，另行校验单 ABI 产物。macOS 可使用相同版本、经哈希检查的本地构建缓存，或选择明确不包含 Codex 的 `-PstudioLite`。
 
-个人 ARM64 候选版一起使用 `-PphoneArm64 -Plocal4b -PlocalCodex -PcliProduct`。此配置不打包 Codex JNI，组件不可用时会提示原因。单独构建和核验组件见[运行组件说明](tools/cli_runtime/README.md)。该配置不适用于 Play。
+个人 ARM64 候选版使用 `-PphoneArm64 -Plocal4b -PlocalCodex -PcliProduct` 及已签组件生成的清单，见[构建和验收](tools/cli_runtime/PERSONAL.md#构建和验收)。此配置不打包 Codex JNI，不适用于 Play。
 
 ```powershell
 .\gradlew.bat :app:assembleDebug

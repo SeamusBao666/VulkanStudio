@@ -188,8 +188,8 @@ android {
             versionName previewPlay ? '0.19.1-play-preview' : '0.19.1'
         }
         if (cliProduct) {
-            versionCode 96
-            versionName '0.19.3'
+            versionCode 97
+            versionName '0.19.4'
         }
         if (cliProof) {
             applicationIdSuffix '.cliproof'

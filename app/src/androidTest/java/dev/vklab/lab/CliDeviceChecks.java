@@ -362,6 +362,10 @@ final class CliDeviceChecks {
         steered|=input.contains("VF_STEER_61");
         names.clear();inspect(body.optJSONArray("tools"),"");
         status.putString("catalog",String.valueOf(names.stream().filter(v->v.contains("read")||v.contains("spawn")||v.contains("wait")||v.contains("exec_command")||v.contains("shell_command")||v.contains("apply_patch")).limit(8).toList()));
+        if(n==1&&mode.equals("drop")){
+            var notice=new Bundle();notice.putString("event","DROP_READY");test.sendStatus(1,notice);
+            release.await(5,TimeUnit.SECONDS);
+        }
         if(n==1&&(mode.equals("steer")||mode.equals("cancel")||mode.equals("screen")||mode.startsWith("pause"))){blocked.countDown();release.await(20,TimeUnit.SECONDS);}
         JSONObject item;
         if(dispatch){
@@ -532,6 +536,11 @@ final class CliDeviceChecks {
             a.ai();return null;
         });test.waitForIdleSync();
         status.putString("stage","account");
+        // The blank test profile may have retained DSH. Select ADK before the deliberately
+        // unauthenticated model fixture, then test the actual Codex choice after sign-in.
+        if(BuildConfig.DSH_STANDALONE&&panel.engine()==AgentDriver.Engine.DSH){
+            menus.ui.click("modePicker");menus.option("Agent · ADK");
+        }
         menus.ui.click("builtinTab");menus.option(vendor.title);
         if(vendor==ApiVendor.OPENAI)menus.option("API Key");
         if(vendor==ApiVendor.GLM){
@@ -722,6 +731,11 @@ final class CliDeviceChecks {
                 }
                 test.awaitUi(()->!a.operator.active(),"turn");
                 status.putInt("gate"+(turn+1),gates.getHits());
+                if(mode.equals("drop")){
+                    menus.checkReconnect("runtime");
+                    check(posts==1&&ui(()->a.current().sameContents(project)),"replayed or changed project");
+                    status.putString("stage","reconnected-no-replay");return;
+                }
                 var driver=(CodexDriver)field(task,"driver");
                 String feed=ui(()->CodexUiChecks.text(((ChatFeed)field(panel,"feed")).view));
                 status.putInt("posts",posts);status.putInt("tools",task.totals().tools());

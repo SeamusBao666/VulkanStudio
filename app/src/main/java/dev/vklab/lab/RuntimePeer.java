@@ -20,7 +20,11 @@ final class RuntimePeer implements AutoCloseable {
     private final IBinder owner=new Binder();
     private final int uid;
     private final AtomicBoolean started=new AtomicBoolean(),closed=new AtomicBoolean();
-    private final IBinder.DeathRecipient death=this::close;
+    private final IBinder.DeathRecipient death=this::lost;
+    private void lost(){
+        if(endpoint!=null&&!closed.get())RuntimeGate.lost(app,"runtime");
+        close();
+    }
     private final CompletableFuture<IBinder> connected=new CompletableFuture<>();
     private final ServiceConnection lease=new ServiceConnection(){
         @Override public void onServiceConnected(ComponentName component,IBinder token){
@@ -30,7 +34,7 @@ final class RuntimePeer implements AutoCloseable {
         @Override public void onBindingDied(ComponentName component){onServiceDisconnected(component);}
         @Override public void onServiceDisconnected(ComponentName component){
             connected.complete(null);
-            close();
+            lost();
         }
     };
     private static Intent leaseIntent(Context app){

@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 final class DshSetup {
     private DshSetup(){}
     static boolean firstUse(StudioActivity a){return false;}
-    static void activate(StudioActivity a){}
+    static AutoCloseable probe(StudioActivity a){throw new IllegalStateException();}
     private static final String GRANT="dsh_sdk_040_rc2";
     private static final String PI_GRANT="dsh_pi_040_rc2_47a3ceb09639";
     private static String grant(){return ApiVendor.selected==ApiVendor.DEEPSEEK?GRANT:PI_GRANT;}

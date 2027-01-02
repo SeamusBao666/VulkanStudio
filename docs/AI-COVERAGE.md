@@ -11,16 +11,16 @@
 | 操作 | 授权和范围 | 结果与失败处理 | 回归入口 |
 |---|---|---|---|
 | Android 16 App Functions 写入 | 保留 Android 调用资格及调用方授权。对同一工程版本再检查写入风险，已选 README、Skill 或不可信 Git 内容需要本次确认 | 未选文档拒绝。确认期间切换目标、撤权或取消不写入。单次批准不增加持久授权 | `LinkChecks.functions`、`ActionPolicyChecks` |
-| 独立网页自测 | 仅单独输入“网页自测”或“browser demo”等本地练习指令时使用 12 项浏览器及提问工具。任务不发送工程快照、历史、日志或 Skill | Codex 使用只读空目录及临时线程。ACP 双向切换时新建会话，先验证本人的选型，禁止旧会话绑定。普通浏览和混合请求继续用完整授权菜单 | `cli-proof-browser-only`、`cli-proof-acp`、`cli-proof-dispatch-browser-openai`、`cli-proof-adk-gemini` |
+| 独立网页自测 | 仅单独输入“网页自测”或“browser demo”等本地练习指令时使用 12 项浏览器及提问工具。任务不发送工程快照、历史、日志或 Skill | Codex 使用只读空目录及临时线程。普通浏览和混合请求继续用完整授权菜单 | `cli-proof-browser-only`、`cli-proof-dispatch-browser-openai`、`cli-proof-adk-gemini` |
 | 资源预算与媒体 | `LocalContext.Budget` 限制已授权工具及其字段，在同一任务固定。文件输入由协议支持、模型声明、视觉能力和用户授权共同限制 | 缺少证据时禁用对应附件。发送前复核，能力变化中止。默认模型明确不支持工具时等待本人改选 | `LocalAtomicChecks`、`ProviderContract`、`ChatGptDriverChecks` |
-| Termux 连接与下载 | 用户点击安装或在原厂终端确认。下载与配对独立。只从官方地址获取，校验压缩包、二进制和版本 | 握手或校验失败即停止，重连先核对已有文件。未完成 Google 授权不发起推理 | `AcpWizardChecks`、`AcpDeviceChecks`，另用真实终端验证 |
+| 可选组件安装与移除 | 本人选择 APK 或已发布的配套下载，由 Android 确认。核对清单、签名、版本、ABI、协议、独立 UID 与受保护入口 | 安装后重查系统状态。失败可重试，清缓存保留用户原件。卸载组件保留工程和账号，卸载主包前提示独立组件仍在 | [安装与回收](../tools/cli_runtime/PERSONAL.md)、`ComponentCatalogTest`、`ComponentManagerChecks` |
 | 平面预览的 60 FPS 档位 | 复用已有运行、帧率、暂停、恢复、截帧和导出操作 | 不支持 VR 的预览按累计截止时间等待，暂停恢复或交换链重建后重新计时。支持 VR 的会话、空间面板和其他档位沿用原节奏。编辑器与导出 APK 分别核对实际呈现间隔 | `frames`、`viewport`、`glb`、`vr-rate`、`vr-switch`、`apk-xr`，另安装导出的 GLB 示例核对旋转和恢复 |
 | 本地 4B 模型（含个人 ARM64 候选版） | 用户从内置 AI 菜单选用，无需 CLI 组件。在前台手动下载或导入指定 GGUF、调整窗口和删除。Agent 复用 ADK、审批及原子执行器。4K 提供 list、read、edit、build、log、run。首个请求附当前工程的文本源码路径首页，list、read 支持 offset 续读。8K 增加 state、find、write、execution_status。Chat 无工具。外部 MCP、分享和 App Functions 未增权 | 显式下载权重需要网络，推理无需云服务。完整验收包保留 INTERNET 并单独采集测试 UID 流量。拒绝图像、未就绪、超窗、重复 ID、截断和异常终态。停止取消本机推理，任务结束释放模型 | [安装、隔离与复验](../tools/local-llama/README.md)。主机合成测试、真实推理和未验组合分列 |
 | 个人 ARM64 版安装和选用 Codex CLI | 使用 `-PphoneArm64 -Plocal4b -PlocalCodex -PcliProduct` 构建宿主。本人通过 Android 安装、升级或卸载独立组件，从前台启动任务。核对包名、签名级权限、同一签名、不同 UID 和协议版本 | 宿主不含 Codex JNI。组件缺失或校验失败时提示不可用，ADK 和本地 4B 仍可选。卸载清除组件会话，保留编辑器工程与已保存的对话 | [构建与协议](../tools/cli_runtime/README.md)、[设备脚本](../tools/cli_runtime/device.py)的 `absent`、`pair`、`remove` |
 | CLI 工程读写与恢复 | 同账号可见会话支持多工程。原生镜像每批锁定具体工程和修订。只同步获准的工程文本，私有文档、二进制资产和用户 Skill 留在编辑器 | Agent 打开或新建工程后同步。本人切换工程须先读 `state`，拒绝旧回执、越界和冲突。核对新增、删除、改名、撤销重做、编译和运行。恢复时另核对工作目录与 MCP 注册 | `CliDraftChecks`、`CliDeviceChecks`、`CliCancelChecks`。设备场景含 `projects`、`visit`、`draft`、`native`、`resume`、`cancel`、`reap` |
-| CLI 连接与模型 | 登录后按本人账号目录选择型号。切换 Agent 或刷新目录不自动换型号。个人版 Codex CLI 支持 OpenAI API、ChatGPT 订阅、DeepSeek 和 GLM 标准 API 的 Responses。GLM 配置并解锁 Key 后提供两个免费预设及手填型号，不探测推理 | ARM64 真机已单独验证 V4 Pro 文本与工程工具、Flash 原厂 Code Mode 和最终答复。Flash 需同签 v12 以上组件。模型缺视觉时保留文本编程能力，不静默移除附件 | `openai`、`deepseek`、`flash`、`image`、`child`、`shell` 为模拟响应入口。云端识图及订阅权益另验。[运行时与验证边界](../tools/cli_runtime/README.md#厂商与数据范围)包括系统 Shell 和 Code Mode 辅助程序，Git 复用工程事务，运行组件 14 可选[共享搜索包](../tools/cli_runtime/TOOLS.md) |
-| [Antigravity](ANTIGRAVITY.md) | 本人授权的原厂 Android CLI。使用固定工作目录和每任务独立的 vf MCP 授权。模型变化停止，不回落到其他账号 | 原厂 1.6.7 已验证初始化和未授权返回。合成会话核对选型、自动和手动审批、修改编译运行、撤销、切换工程与过期请求 | `AcpChecks`、`AcpDeviceChecks`，不分发 Google 二进制，真实登录后另验 |
-| 个人版手动更新 | 沿用宿主检查更新入口，宿主、运行组件及工具包按已装版本、签名、协议和依赖检查下一步 | 只展示兼容组合，取消重新读取。无授权不下载，系统确认安装。QA 默认隔离 | `GithubReleaseTest`、`RuntimeUpdateTest`、`cli-proof-update-menu` |
+| CLI 连接与模型 | 登录后按本人账号目录选择型号。切换 Agent 或刷新目录不自动换型号。个人版 Codex CLI 支持 OpenAI API、ChatGPT 订阅、DeepSeek 和 GLM 标准 API 的 Responses。GLM 配置并解锁 Key 后提供两个免费预设及手填型号，不探测推理 | ARM64 真机已单独验证 V4 Pro 文本与工程工具、Flash 原厂 Code Mode 和最终答复。模型缺视觉时保留文本编程能力，不静默移除附件 | `openai`、`deepseek`、`flash`、`image`、`child`、`shell` 为模拟响应入口。云端识图及订阅权益另验。[运行时与验证边界](../tools/cli_runtime/README.md#厂商与数据范围)包括系统 Shell 和 Code Mode 辅助程序，Git 复用工程事务，运行组件 15 已内含[检索工具](../tools/cli_runtime/TOOLS.md) |
+| [DeepSeek Harness](../tools/cli_runtime/dsh/README.md) | 个人版独立组件。本人选择五家 API 中的账号和型号，密钥留在主包。SDK 每次发送新建内存会话，工具遵守同一审批 | 核对原厂请求、工具身份、实际执行与回执。文本任务不上传图片。未知工具和未完整收到的调用不派发。有限次纠正失败后保留已确认进度 | `DshSolo`、[协议和真实验证边界](AGENT-DRIVERS.md#供应商和接入方式) |
+| 个人版手动更新 | 沿用宿主检查更新入口，主包、Codex Runtime 和 DSH按已装版本、签名、协议和依赖检查下一步 | 只展示兼容组合，取消重新读取。无授权不下载，系统确认安装。QA 默认隔离 | `GithubReleaseTest`、`RuntimeUpdateTest`、`cli-proof-update-menu` |
 | ChatGPT 登录、动态注册、重新授权与退出 | 仅限启用套餐的非 Play 个人版。本人阅读说明后直接进入官方授权。应用只使用一个订阅账号，不列出其他注册 | 账号显示经验证的遮罩邮箱，无法取得时显示「已登录」。旧版其他注册和历史保留。登录不发草稿，未授予套餐不推理。退出仅清当前账号的凭据和历史，远端撤销未确认时到 ChatGPT 设置断开 | [离线身份测试](AI-UPGRADE.md#升级短测)、`login-stop`、`driver-account-read` 及[本人核对路径](AI-OPERATOR.md#本机-chatgpt-接入范围) |
 | 套餐请求与后台同意 | 仅当前会话和本人选择的内容。本人在「后台继续任务」同一个开关中确认当前账号可后台传输，自动审批不会代为同意。计费不自动切到 API | 未授权时离开前台停止请求。在通用设置中明确授权当前账号后，可延续已启动任务的模型请求、工程读写和编译。网页、交互和审批仍限前台。关闭后释放后台服务，前台任务离开时停止传输，返回不自动重发。当前授权的选择在应用重启后保留，新的授权须重新同意 | `preview-foreground`、`driver-ui-plan-background`、`test_chatgpt_auth.py`、`test_chatgpt_responses.py` |
 | [问题反馈](FEEDBACK.md) | 内置 Agent、MCP、AppFunctions 可按原有界面授权发现更多菜单并导航到空白表单。表单内容、提交、导出和系统确认只供本人操作。Chat 和分享不提交 | 只须描述，附件默认未选。预览并确认发送才检查服务。只有校验成功的回执显示编号。拒绝过期预览、占位响应和重复提交，取消不自动重发 | `feedback`、`feedback-frame`、`tools/test_feedback.py`、Worker 合成协议 |
@@ -30,7 +30,7 @@
 | 启用套餐的非 Play 个人版中 Codex 使用本人 ChatGPT 套餐 | 只在用户选择的套餐会话、模型目录、工具和前台授权内执行。与对话、ADK 复用连接，其他账号与外部入口不继承权限 | 模型按钮单行显示已解析的实际型号和本人选定的思考强度，展开菜单显示套餐及管理用量入口。明确授权后可在后台继续请求及已授权的非界面操作。HTTP 200 按正文识别事件流，完整结束并核对回执后才允许调用。拒绝网页、单段 JSON、错误流、截断、停止和过期请求，不自动重发。错误只显示本地分类 | `driver-ui-plan`、`driver-ui-plan-background`、`driver-auto-codex`（合成身份与响应）、`CodexTransportChecks`、[隔离构建](CODEX-ISOLATED-BUILD.md) |
 | 运行中补充要求 | 本人在当前任务发送。图片须在模型能力和授权范围内，补充不扩大工具权限 | 编译运行期间保留原任务并核对后续请求。Codex 在原转次接收文字和图片，逐请求核对补充的顺序和次数，拒绝过期写入。原转次结束后未接收的补充留在输入框，等待主动发送。显式停止、撤权或手动换工程时拒绝旧调用 | [驱动设备测试](DRIVER-DEVICE-TESTS.md)中的 `driver-adk`、`driver-codex`。个人 CLI 另用 `cli-proof-steer` 检查文字补充 |
 | Claude、Gemini API | ADK 使用本人所选的连接。纯对话无工具 | 双图按序返回，签名与调用 ID 配对。缺少必需签名、参数不完整或断流时禁止执行 | [供应商协议验证](PROVIDER-COMPATIBILITY.md)、`ProviderContinuationChecks` |
-| 内置 Agent 驱动选择 | 默认 ADK。Koog 驱动和依赖已移除，旧 Koog 选择迁移到 ADK，保留审批选择与对话历史。内置 AI 菜单列出对话、Agent · Codex、Agent · ADK。在菜单查看当前选择及不可用原因。只在前台空闲时切换，不授予账号、工程或审批权限。MCP、AppFunctions 不继承驱动的会话 | 保留已选历史、附件和草稿。默认型号解析后显示原标识。两边兼容时沿用所选型号，改用其他型号须先确认。手选试用不触发额外推理。运行中先停止，加载或能力检查失败时明确拒绝。纯对话无动作接口 | `driver-picker`、`cli-proof-model-switch`、`cli-proof-astra-model-label`、`DriverChecks`、`AdkChecks`、[驱动与供应商](AGENT-DRIVERS.md) |
+| 内置 Agent 驱动选择 | 默认 ADK。Koog 驱动和依赖已移除，旧 Koog 选择迁移到 ADK，保留审批选择与对话历史。个人版提供对话、ADK、Codex 与 DeepSeek Harness。菜单副标题分别标明 ADK 默认、Codex 的三个厂商和 DSH 的 API Key 接入。选择模式不启动组件，首次发送才连接，连接失败可单独重连。只在前台空闲时切换，不授予账号、工程或审批权限。MCP、AppFunctions 不继承驱动的会话 | 保留已选历史、附件和草稿。默认型号解析后显示原标识。两边兼容时沿用所选型号，改用其他型号须先确认。手选试用不触发额外推理。运行中先停止，加载或能力检查失败时明确拒绝。纯对话无动作接口 | `driver-picker`、`cli-proof-model-switch`、`cli-proof-astra-model-label`、`DriverChecks`、`AdkChecks`、[驱动与供应商](AGENT-DRIVERS.md) |
 | 全局工程及标签管理 | 内置任务、MCP 执行、AppFunctions 界面授权涵盖全部本地工程。只读 MCP、对话和分享无管理权 | 免单独勾选。手动切换后 Agent 和 MCP 先查 `state`，AppFunctions 重新 `ui_list`。阻断旧操作，延续用量统计，后台或撤权后拒绝执行 | `ComposerFlow.mcpGlobalWorkspaceAndStaleCommands`、`PlatformFlow.uiWorkspaceScopeAndTargetRefresh`、`test_agent.py` |
 | 示例源码与可编辑副本 | 共用 samples 只读示例，Agent 与 MCP 另用 sample 建立副本。AppFunctions 的 samples 单独授权。Chat 不调用工具 | 只接受当前包的目录 ID 和实际文本路径。拒绝私有稿、文档、越界与二进制。分页不会解除工程手改保护。未变示例副本可直接返回，暂存期间保护同名目标与唯一恢复副本 | StudioContractChecks、ActionPolicyChecks、FunctionContractChecks、LocalAtomicChecks、cli-proof-samples、mcp-scope、functions |
 | 工具操作与回执摘要 | ToolSummary 只在编辑器内显示，按已有调用 ID 或回执关联，MCP 和 AppFunctions 各有独立记录 | 仅展示受限对象名、数量、位置和结构化结果。省略源码、替换原文、搜索词、命令正文、URL 和错误原文。摘要不写入模型消息 | TaskActionChecks、DocumentChecks、并行 SDK 与合成任务 |
@@ -88,7 +88,7 @@
 | 输入副本、运行产物、另存（RunFilePanel、RunFiles、RunOutput） | `output_list output_image output_stat` | 同名动作 | 可按授权读诊断，无输出目录授权 | 用户主动交换 | 必须本人同意分享本任务最近一次成功运行的名称与缩略图。不能读取手动运行、输入目录、临时文件、链接或其他实例。可读回字节数与 SHA-256，未开放任意文件正文。 |
 | APK 配置、签名和安装（ApkManifestPanel、ApkExportPanel、ApkInstaller） | 工程文本编辑、`apk_status` | 同名动作 | 普通工程文本读取及局部替换 | 交换工程 | 可检查清单语法、声明权限及是否正在构建。可核对导出阶段，最终签名预览由本人检查。密钥、签名身份、替换应用、平台许可和实际安装需本人。 |
 | 应用语言、运行确认、账户、语音、隐私、问题上报（StudioActivity、AiMenus、PlayPrivacy） | settings、conversation 和普通控件 | settings 和普通控件 | 同左，按调用方范围 | 无控制指令 | 切语言后重新检查 activeLocale 与 applied。审批、信任、登录、账号、系统授权、发出报告和隐私设置始终需要本人。不得用自动审批改变这些边界。 |
-| 内置 Agent 驱动和模型选择 | 本人选择。默认 ADK。普通直装版保留 Codex JNI 回退构建，个人 `-PcliProduct` 版仅通过可选组件运行 Codex。Lite 与 Play 均不含 Codex | 外部客户端自行选择 | 调用方自行选择 | Chat 沿用原连接。手动分享不启动驱动 | 工具不能替本人更改账号或代理。运行中锁定，拒绝不支持的连接、过期调用和断流。回执含驱动、模型和用量。见 [驱动说明](AGENT-DRIVERS.md) |
+| 内置 Agent 驱动和模型选择 | 本人选择。默认 ADK。普通直装版保留 Codex JNI 回退构建，个人 `-PcliProduct` 版通过各自的可选组件运行 Codex CLI 和 DSH。Lite 与 Play 均不含这两个组件 | 外部客户端自行选择 | 调用方自行选择 | Chat 沿用原连接。手动分享不启动驱动 | 工具不能替本人更改账号或代理。运行中锁定，拒绝不支持的连接、过期调用和断流。回执含驱动、模型和用量。见 [驱动说明](AGENT-DRIVERS.md) |
 | AI 输入、附件、历史、语音和停止（CodexPanel、ChatFeed、OperatorPanel） | 本人启动或补充，`ask_user recall conversation` 仅限本次任务和授权会话 | 客户端管理自己的对话 | 调用方管理自己的对话 | Chat 允许未应用草稿追问，分享用文件或文字交接 | 不允许工具操作自身或其他 AI 的账号、登录、同意、输入或发送。厂商 API 图片不适用时，可取消保留原图或本人明确移除并在同型号下继续，告知模型未发送图片。可恢复工具错误交回驱动，已提交的请求不隐式重发。见 `cli-proof-partial`。统计用量，不提供任务上限设置。 |
 
 ## 接口约定
@@ -141,23 +141,17 @@
 | --- | --- | --- |
 | Gemini 等 ADK 客户端 | 厂商解析 → AdkDriver → StudioAgent → TaskActions.call → ToolMenu.bind → Session.decide → ActionPolicy.review | 当前 StudioOperator.Session |
 | Codex 原厂表单 | WorkingCopy.prepare 先绑定工具和目标，使用相同的 decide。分派时 recheck 已核对版本，无匹配的原厂请求不得套用工程授权 | 同一 Session |
-| Antigravity 的 vf 工具 | AcpDriver → WorkingCopy.invoke → TaskActions.call → 同一决策。原厂 ACP 权限请求在客户端返回取消 | 同一 Session |
+| DeepSeek Harness | DshDriver 校验调用和任务身份，workspace.prepare 绑定工程，prepared.invoke 通过当前调用的 TaskActions 进入同一决策 | 同一 Session |
 | 外部 MCP | Assistant.control → StudioOperator.external → Session.command。外部动作同样规范化、检查项目版本和范围 | 同一 Session |
 | Android AppFunctions | 平台调用方、作用域、一次风险审核和既有授权由 ActionPolicy.function 判定，执行前再次核验 | StudioFunctions.class |
 | 旧本地桥接导入、模拟点击运行 | 超出普通任务授权。ActionPolicy.required(false) 固定要求本人授权，不接受自动点击 | incomingProject、uiRunConsent 分开撤销 |
 
 每个活动由一个 AiApprovals 管理请求号、所有者、显示、应答、取消和关闭。ALLOW 不创建窗口。Session 仍负责页面、来源、附件、输出及工程版本检查。重复点击、切换工程或离开前台均不能续用旧确认。可恢复的本地请求回到前台后重新核对相同工程、版本、输入、标签页、帧率和风险说明，产生新请求，仍须用户再次确认。普通编辑器对话框、连接配对、账户登录及 Android 权限不走此操作审批窗口。
 
-运行 python -B tools/cli_runtime/check_approvals.py 核对上述代码路径，再运行 tools/test_agent.py 的 JVMTests.test_action_policy 检查映射、独立断言、同一组合指令的两个操作和越界反例。静态检查只覆盖已知结构。真机的 adk-gemini 用合成 FunctionCall 驱动实际输入框、工程、浏览器和暂停恢复，dispatch-browser 与 dispatch-browser-boundary-openai 核对授权和否定输入。acp 使用合成协议端和实际工程。空白 Android 16 模拟器另验 mcp、mcp-scope、adk-mcp 和 functions。
+运行 python -B tools/cli_runtime/check_approvals.py 核对上述代码路径，再运行 tools/test_agent.py 的 JVMTests.test_action_policy 检查映射、独立断言、同一组合指令的两个操作和越界反例。静态检查只覆盖已知结构。真机的 adk-gemini 用合成 FunctionCall 驱动实际输入框、工程、浏览器和暂停恢复，dispatch-browser 与 dispatch-browser-boundary-openai 核对授权和否定输入。空白 Android 16 模拟器另验 mcp、mcp-scope、adk-mcp 和 functions。
 
-## Antigravity 安装和配对
+## 个人版组件连接验收
 
-仅独立 ARM64 CLI 渠道提供[安装和连接向导](ANTIGRAVITY.md)。安装 Termux、核验来源、在终端确认下载、配对、原厂账号和工作区授权由本人操作。内置 Agent、MCP、App Functions 和分享导入均没有代办入口。编辑器向导由 StudioControls 保护，配对码不写入命令或用户偏好。终端内的文件由已确认的固定命令核验。VicoFun 工程动作继续经 vf 和同一审批决策，未增加原子工具。
+从编辑器打开已登录的账号，先切换模式、模型和工程，确认不会启动无关服务或改变所选账号。未安装时检查引导。已安装时分别覆盖首次发送、连续发送、回到前台、组件被停止和连接失败。检查「管理组件」中的重连入口不会重发任务，系统要求本人操作时保留真实确认。切换工程、取消和撤权后，旧回执不能再次触发编辑或运行。
 
-设备测试 acp 从模式菜单进入向导。AcpWizardChecks 与 TermuxPackageChecks 覆盖缺包、签名与插件冲突、停用、无票据准备、分开复制、错误配对码、取消、安装变化、旧回执拒绝、后台丢失连接和恢复。状态变化使用替身包信息和本机协议对端。AcpDeviceChecks 仅以合成 ACP 会话验证真实工程操作，原厂账号登录和授权后推理须另行核对。
-
-[DeepSeek Harness](../tools/cli_runtime/dsh/README.md) 在个人 CLI 构建中复用已授权的 Termux，按需核验独立 SDK。只使用 VicoFun 的官方 DeepSeek 账号、目录型号及原有工具审批。未启用通用 Shell。
-
-QA87 的可选直接操作限定本人发起、F-Droid 签名 0.118.3 和 RUN_COMMAND 服务。需本人设置并授权，安装与连接不收集输出，登录不挂回执。手动方式无须授权。配对码及自动握手一次性值均不写入偏好或命令行。ACP 结束时单独核对退出回执。非 CLI 和 Play 构建没有该权限和接收器。
-
-QA86 的「安装与登录」仅复制本人可检查的命令。下载、双摘要校验和原厂登录全程在 Termux 内进行，回到编辑器后另行点击「连接」发起限时握手。取消、重建及超时都使旧票据失效。准备进度以终端为准，编辑器不声称读取私有文件。见[真实与合成验收范围](ANTIGRAVITY.md)。OpenCode 2.7.0 的错型合成响应可在原厂 ACP 报告前触发工具调用。限定供应商的原厂响应插件在 Windows 合成试验中过滤了错型流，但未经验证其在设备上和插件失效时仍能阻止操作。这条路线未启用。
+普通动作分别核对自动与手动审批。开启空白浏览器与访问已有标签分开验收。合成账号、模拟回复、真实设备行为和真实厂商请求分别记录，不能用协议回放证明订阅权益。

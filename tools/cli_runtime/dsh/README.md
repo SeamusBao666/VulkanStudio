@@ -1,10 +1,16 @@
 # DeepSeek Harness
 
-## 个人版 95
+## 当前个人版
 
-当前个人版在一个签名独立的 [DSH 组件](standalone/PACKAGING.md) 中提供 DeepSeek SDK 和四家 API 扩展。安装、更新和回收见[个人版交付与回收](../PERSONAL.md)。不依赖 Termux。ChatGPT 订阅仍需单独适配，详见[协议验证边界](siwc/README.md)。
+当前个人版在与主包同签名、独立 UID 的 [DSH 组件](standalone/PACKAGING.md) 中提供 DeepSeek SDK 和四家 API 扩展。安装、更新和回收见[个人版交付与回收](../PERSONAL.md)。不依赖 Termux。ChatGPT 订阅仍需单独适配，详见[协议验证边界](siwc/README.md)。
 
-## 历史 QA88 可选多账号扩展
+账号和协议见[驱动表](../../../docs/AGENT-DRIVERS.md#供应商和接入方式)。选择模式时不启动组件，首次发送时才连接。失败后可在「管理组件」中重新连接，之前的任务不会自动重发。
+
+> 以下内容记录历史实验，不适用于当前个人版。请勿按下面的步骤安装终端或配置外部命令。
+
+## 历史实验
+
+### 历史 QA88 可选多账号扩展
 
 在个人 CLI 版的账号页绑定 API Key，选择账号和型号后点 Agent · DeepSeek Harness。首次使用以下四家时按提示安装或核验同一份官方 pi-ai 组件。DeepSeek 仍使用原有小组件。两套安装回执独立绑定 Termux 更新版本，停用时一起撤销，组件文件仍保留。选择模型、工具审批、停止及查看结果都在 VicoFun 内完成。模型目录缺少工具或协议声明时显示试用状态。收到明确否定时仅拦截相关型号或选项。
 
@@ -22,7 +28,7 @@ OpenAI、Claude 和 Gemini 沿用现有账号的动态目录。智谱沿用本�
 
 在下方离线命令增加 `--pi-root "$piRoot"` 可同时验证扩展。该目录包含经 install-pi 安装的独立 SDK 目录。Windows 桌面使用打包启动脚本和原厂 SDK，模拟 HTTPS、授权宿主及 Termux 管道。四家均覆盖读取、修改、回执、最终正文、错型零工具、取消后不写入及拒绝修改。另覆盖 OpenAI 的 none 及 Claude、Gemini 的 high。测试不代表真实账号权限、手机可用性或服务返回精确型号。合并后需在个人 CLI 版复验授权与安装、目录和实际服务响应。
 
-## QA87 原有 DeepSeek 小组件
+### QA87 原有 DeepSeek 小组件
 
 仅面向个人 CLI 构建。QA87 已合并基于 QA86 的共享 Termux 和 DSH 改动。共享侧已提供以下接口，无需另改启动器或粘贴命令。
 
@@ -30,13 +36,13 @@ OpenAI、Claude 和 Gemini 沿用现有账号的动态目录。智谱沿用本�
 * AcpLink(true).pairing() 返回通过一次性随机值、双向挑战和 OK START 的原始套接字。TermuxCommand.pairing(port, proof, true) 和 TermuxCommand.run(fixed) 负责终端一侧的配对与退出通知。
 * 认证后的第一行是本轮回环端口、两个随机令牌和目录型号的 JSON。启动器确认 VF DSH 0.4.0-rc.2 后，DshClient 使用官方 SDK JSON-RPC 的 initialize、session/prompt、session/wait 和 shutdown。不要调用 ACP initialize、启动 CLI 登录或恢复前次 SDK 进程。
 
-## 用户入口
+### 用户入口
 
 在 VicoFun 绑定 DeepSeek API 账号，刷新官方目录，选择可用型号。在模式菜单点 Agent · DeepSeek Harness，按提示初始化可信的 F-Droid Termux 0.118.3 并授权直接调用。授权只打开系统权限。再次点该模式才可安装或核验。已有共享授权时直接提供安装或核验。安装回执只对当前 Termux 安装版本生效，发送时仍离线核对完整依赖树。停用 DSH 不卸载组件或撤销其他引擎的共享权限。
 
 选择模型和思考强度后发送文本任务。新任务新建内存会话；停止、换账号、进程退出都不自动重放。仅支持 ask_user 文本回答，不支持在途追加、图片、SDK 持久化恢复、原厂 CLI 的本地 Shell、文件系统、PTY、第三方插件或任意联网。编辑器仍按用户的历史设置准备和保存对话。Termux 能看到随附的上下文和授权结果，不能把同 UID 内的恶意进程视为已隔离。请关闭 Termux 详细日志，避免暴露短期配对信息。
 
-## 安全边界
+### 安全边界
 
 - 模型及额度归现有 ApiVendor.DEEPSEEK。UI 与发起调用都要求 /models 目录中存在精确 ID，拒绝仅手填的 ID、明确禁止工具或 Messages 的记录。目录只列 ID 时可尝试，不能据此宣称模型已可用。明确的目录默认思考强度会在发送前固定；没有声明且用户未选强度时用 high。none 映射到 SDK off。未适配的强度直接停止。
 - 账号密钥仅供编辑器的固定 HTTPS 连接使用，禁止重定向。DSH 只收到本轮 127.0.0.1 Messages 与 MCP 能力。DshWire 检查整个请求的系统说明、初始提示、历史、思考签名、工具定义和回执，再经 ApiProvider 发往 https://api.deepseek.com/anthropic/v1/messages。无 SDK 遥测、插件清单、会话日志或本地请求头转发。SDK 仅加载固定官方模块，不修改上游、文件锁、fsync 或 V8 私有接口。
@@ -45,7 +51,7 @@ OpenAI、Claude 和 Gemini 沿用现有账号的动态目录。智谱沿用本�
 - 详见 [组件锁与许可](package_README.md)。QA87 的 APK 个人版增加三份启动和安装资产共 33,503 字节，另有 Java 和文案。用户确认后才安装官方包。已有兼容 Node 时约 11 MB 下载、68 MB 占用。PICO 上 Node 与 6 个依赖额外下载 24,175,956 字节，私有目录占 105,558 KiB。SDK 目录 65,876 KiB。两者合计约 167.4 MiB，不含 Termux、索引和临时缓存。安装先尝试已有可执行的兼容 Node。若不可用，使用签名仓库索引和 apt-get download 取 nodejs-lts、libc++、openssl、c-ares、libicu、libsqlite、zlib，逐包核对架构、版本和 SHA-256，再由 dpkg-deb -x 在临时目录完整解包。验证 Node 后原子发布到 ~/.vf-dsh/node-aarch64，仅 Node 进程使用独立的动态库路径。未替换用户原有安装或执行系统升级。不对其他 CLI 设置动态库路径。不依赖 npm、pnpm、原生插件或 VM。Node 权限和 TCP 限制是纵深校验，不能抵御已攻陷的 Termux。
 - 上游提供适用的 Android 官方宿主、可强制限定工具与持久化的配置，以及工具执行前可核验的响应型号时，可逐项撤掉启动器、依赖安装器和双重校验。版本升级要重审锁文件、许可证、默认插件和实际载荷，不能仅更新版本字符串。
 
-## 离线复验
+### 离线复验
 
 Python 3.13、JDK 17+、Android 36 SDK、build-tools 36.0.0、Bash、Windows Node 24.24.0。使用项目 JVM 测试的 org.json 与 Gson，已编译的个人 CLI classes 和按组件锁安装的 SDK 父目录。合并后可省略 --bridge，拆分时指定共享 Termux 源码根目录。TMP 为已存在的临时父目录。示例使用 PowerShell。
 
@@ -59,7 +65,7 @@ python tools/cli_runtime/dsh/android_check.py --bridge "$bridge" --classes "$cla
 
 QA87 实际 PICO 菜单在合成 DeepSeek 目录选中 deepseek-flash/high。独立 Termux 手动夹具完成 ARM64 Node、官方 SDK 下载、初始化和关闭。Windows 生产 ApiProvider 与 DshDriver 加原厂 SDK 经官方 /models 和 Messages 完成一次只读工具真实闭环，两次响应均声明 deepseek-flash，结束后清除测试凭据。两项验证分开进行。未验证真实 Android RUN_COMMAND 授权后全链路、手机端真实模型或长期稳定性。遇到不返回精确型号的情况保持拒绝。
 
-## QA88 状态和时序
+### QA88 状态和时序
 
 安装的阶段消息仅供显示。由固定 Bash 启动器将枚举值发送到本机临时 UDP 端口，独立随机值只经标准输入传递。状态丢失不影响安装，无权确认安装成功、发送命令或接受账号。正式结果继续由一次性系统 PendingIntent 和经过配对的双通道返回。
 

@@ -37,8 +37,11 @@
     <string name="component_disabled">已在系统中停用</string>
     <string name="component_upgrade_available">可升级 · %1$d → %2$d</string>
     <string name="component_newer">已装较新版本 %1$d · 请更新 VicoFun 核对兼容性</string>
-    <string name="component_inactive">已安装 · 首次使用请打开</string>
-    <string name="component_open">打开 DSH 组件</string>
+    <string name="component_inactive">已安装 · 发送任务时启动</string>
+    <string name="component_reconnect">重新连接</string>
+    <string name="component_disconnected">连接中断，下次发送时将重新连接。未重发任务。</string>
+    <string name="component_connecting">正在重新连接…</string>
+    <string name="component_connected">已连接。未发送任务。</string>
     <string name="component_details">应用信息与卸载</string>
     <string name="component_download">检查可用下载</string>
     <string name="component_local">选择本地 APK · %1$s</string>

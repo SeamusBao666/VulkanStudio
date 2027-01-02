@@ -243,17 +243,17 @@ final class AdkApprovalChecks {
                 boolean requested=status!=null&&TermuxRunner.requested(a);
                 int count=posts.size();
                 menus.selectHarness();
-                test.awaitUi(()->panel.engine()==AgentDriver.Engine.DSH&&!a.hasWindowFocus(),"DSH setup shown");
                 if(BuildConfig.DSH_STANDALONE){
                     result.putString("dshSetup",main(()->DshSolo.checkSetup(a).name()));
                     result.putBoolean("threeAgentMenu",true);
                 }else{
+                    test.awaitUi(()->panel.engine()==AgentDriver.Engine.DSH&&!a.hasWindowFocus(),"DSH setup shown");
                     TermuxPackageChecks.run();
                     termuxEntry(status,true);
+                    test.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+                    test.awaitUi(a::hasWindowFocus,"DSH setup dismissed");
+                    test.waitForIdleSync();
                 }
-                test.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
-                test.awaitUi(a::hasWindowFocus,"DSH setup dismissed");
-                test.waitForIdleSync();
                 menus.ui.click("modelPicker");menus.choose(model);menus.choose("(high)");
                 var selected=panel.choices().model();
                 check(model.equals(selected.slug())&&"high".equals(selected.effort())&&

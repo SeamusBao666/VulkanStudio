@@ -10,7 +10,7 @@
 
 | 位置 | 只处理这些职责 |
 |---|---|
-| `app/src/main/java/dev/vklab/lab/AgentDriver.java` | Java 接口。应用类加载器的 `ServiceLoader` 对所选接口必须恰好找到一个实现。纯对话与 ADK 使用 `AgentDriver.Adk`，默认直装基准的 Codex 使用隔离服务，个人 CLI 候选使用独立签名组件。Agent 使用限本任务的 Host。Chat 只取得 Transport，没有 Actions。对外不可指定加载类或服务地址。 |
+| `app/src/main/java/dev/vklab/lab/AgentDriver.java` | Java 接口。加载 ADK 时，`ServiceLoader` 必须恰好找到一个实现。纯对话与 ADK 使用 `AgentDriver.Adk`，默认直装基准的 Codex 使用隔离服务，个人版 Codex CLI 和 DSH 使用与主包同签名的独立 UID 组件。Agent 使用限本任务的 Host。Chat 只取得 Transport，没有 Actions。对外不可指定加载类或服务地址。 |
 | `StudioOperator.Session`、`TaskActions`、`StudioActions`、`EditGuard`、`TaskUsage` | 授权、范围、前台、取消、修改保护、用量统计和执行。工具调用直到落地仍复核。Java 业务层不依赖上游框架类型。 |
 | `studio-agent/src/main/kotlin/dev/vklab/lab/agent/` | `StudioProvider.kt` 共用已授权连接的消息编解码。`AdkDriver.kt` 接入原生 Runner 和工具，工具来自同一份声明。 |
 | `ApiProvider`、`ChatGptProvider`、`ChatGptResponses`、`StudioAi` | 模型目录和能力、原有认证及固定端点、传输生命周期、用量、Chat 的输入和回复。仅个人非 Play 本地构建可启用的 ChatGPT 套餐连接与 OpenAI API 分离。没有密钥转交、自动改用付费 API 或旧 Agent 回退。 |
@@ -18,7 +18,9 @@
 
 ## 升级依赖
 
-先核对 [ADK 版本、变体与依赖排除](ADK-DRIVER.md) 和 [Codex 隔离构建与验收](CODEX-ISOLATED-BUILD.md)。编辑器使用 compileSdk 37，targetSdk 保持 36。核验未选时默认 ADK、旧 Koog 值迁移、继续沿用明确的 Codex 选择、历史及账号。
+先核对 [ADK 版本、变体与依赖排除](ADK-DRIVER.md) 和 [Codex 隔离构建与验收](CODEX-ISOLATED-BUILD.md)。编辑器使用 compileSdk 37，targetSdk 保持 36。核验未选时默认 ADK、旧 Koog 值迁移、保留用户明确选择的驱动、历史及账号。
+
+个人版按[组件清单](../tools/cli_runtime/PERSONAL.md)逐一核对签名、协议、ABI、哈希、实际依赖和许可。Codex 检索依赖随 Runtime 更新。DSH 一并核对 Node、原厂 SDK 和 pi-ai 插件。分别验证无组件、覆盖升级、首次发送、失败重连、取消、缓存清理和单独卸载。按[驱动表](AGENT-DRIVERS.md)区分协议已接入、模型能力待核实与实际账号权限。
 
 1. 在独立分支记录当前提交、已签 APK 的包名、版本和公开证书指纹。先用现有基线跑下面短测，可将结果与候选版本对照。
 2. 复核 [ADK 上游版本](https://github.com/google/adk-kotlin/releases)、Android 变体、Kotlin 序列化与协程、Jackson BOM 2.21.3 和传递依赖。按固定版本更新，禁止静默引入预览模块。

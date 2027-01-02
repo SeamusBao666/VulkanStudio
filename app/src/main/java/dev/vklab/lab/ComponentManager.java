@@ -16,6 +16,36 @@ final class ComponentManager {
     private final StudioActivity a;
     private AlertDialog dialog;
     private boolean returning;
+    private boolean reconnecting;
+    AlertDialog required(String kind,int text){
+        if(!enabled()||!a.foreground()||a.controls.clicking()||a.operator.active())return null;
+        present(new AlertDialog.Builder(a).setTitle(title(kind)).setMessage(text)
+            .setNegativeButton(android.R.string.cancel,null)
+            .setPositiveButton(R.string.manage_components,(d,w)->show()));
+        return dialog;
+    }
+    boolean probing(){return reconnecting;}
+    // A manual retry verifies only the service. It never opens a project, model or API request.
+    void reconnect(String kind){
+        if(reconnecting||!enabled()||!a.foreground()||a.controls.clicking()||a.operator.active()||
+            !RuntimeGate.failed(a,kind))return;
+        reconnecting=true;
+        a.feedbackPanel().refreshConnection();
+        a.hint(a.getString(R.string.component_connecting));
+        new Thread(()->{
+            boolean success=false;
+            try(var lease="runtime".equals(kind)?RuntimeGate.open(a):DshSetup.probe(a)){success=true;}
+            catch(Exception failure){RuntimeGate.lost(a,kind);}
+            boolean connected=success;
+            a.runOnUiThread(()->{
+                reconnecting=false;
+                if(a.isFinishing()||a.isDestroyed())return;
+                a.feedbackPanel().refreshConnection();
+                if(a.foreground())a.hint(a.getString(!connected||RuntimeGate.failed(a,kind)?
+                    R.string.component_disconnected:R.string.component_connected));
+            });
+        },"Runtime connection").start();
+    }
     private String picking;
     private Uri pending;
     private record Action(String label,Runnable run){}
@@ -102,7 +132,9 @@ final class ComponentManager {
         if(!state.enabled())return a.getString(R.string.component_disabled);
         if(entry!=null&&state.code()<entry.versionCode())return a.getString(R.string.component_upgrade_available,state.code(),entry.versionCode());
         if(entry!=null&&state.code()>entry.versionCode())return a.getString(R.string.component_newer,state.code());
-        if("dsh".equals(kind)&&DshSetup.firstUse(a))return a.getString(R.string.component_inactive);
+        if(RuntimeGate.failed(a,kind))return a.getString(R.string.component_disconnected);
+        if("dsh".equals(kind)&&DshSetup.firstUse(a)||"runtime".equals(kind)&&!RuntimePeer.canBind(a))
+            return a.getString(R.string.component_inactive);
         return a.getString(R.string.manage_installed,state.code());
     }
     void show(){
@@ -153,8 +185,8 @@ final class ComponentManager {
             info+="\n"+a.getString(R.string.component_source);
         }
         if(state.trusted()){
-            if("dsh".equals(kind)&&state.enabled()&&DshSetup.firstUse(a))
-                actions.add(new Action(a.getString(R.string.component_open),()->DshSetup.activate(a)));
+            if(!legacy&&state.enabled()&&RuntimeGate.failed(a,kind))
+                actions.add(new Action(a.getString(R.string.component_reconnect),()->reconnect(kind)));
             actions.add(new Action(a.getString(R.string.component_details),()->settings(kind,state)));
             actions.add(new Action(a.getString(R.string.component_notice_export),()->a.componentNotices.export(a,kind)));
             try{

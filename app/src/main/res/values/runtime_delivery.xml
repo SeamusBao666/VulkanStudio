@@ -37,8 +37,11 @@
     <string name="component_disabled">Disabled in Android settings</string>
     <string name="component_upgrade_available">Update available · %1$d → %2$d</string>
     <string name="component_newer">Newer version %1$d · update VicoFun to check compatibility</string>
-    <string name="component_inactive">Installed · open once to activate</string>
-    <string name="component_open">Open DSH component</string>
+    <string name="component_inactive">Installed · starts on send</string>
+    <string name="component_reconnect">Reconnect</string>
+    <string name="component_disconnected">Connection interrupted. The next send will reconnect. No task was replayed.</string>
+    <string name="component_connecting">Reconnecting…</string>
+    <string name="component_connected">Connected. No task was sent.</string>
     <string name="component_details">App info and uninstall</string>
     <string name="component_download">Check for a download</string>
     <string name="component_local">Choose a local APK · %1$s</string>

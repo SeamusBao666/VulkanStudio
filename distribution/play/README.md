@@ -2,7 +2,7 @@
 
 [中文商店页](listing/zh-CN) · [英文商店页](listing/en-US)
 
-[普通直装版](../../docs/BUILD-THREE-DRIVERS.md)包含 ADK、Codex 和 Koog。Play 构建包含 ADK 和 Koog，不包含原生 Codex。两种渠道均关闭 ChatGPT 套餐登录。常规版和离线预览包不适用于商店上传。
+本分支的[普通直装版](../../docs/BUILD-THREE-DRIVERS.md)包含 ADK 和 Codex JNI，Play 构建只含 ADK。`GP` 分支另保留 Android 产物核验脚本。Play 构建不含 Codex、DeepSeek Harness、ChatGPT 套餐登录或 GitHub 更新客户端。个人 ARM64 候选版、常规直装版和离线预览包不适用于商店上传。
 
 | 构建选择 | 产物目录 | 用途 |
 | --- | --- | --- |

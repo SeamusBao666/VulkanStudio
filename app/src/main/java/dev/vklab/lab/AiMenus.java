@@ -165,9 +165,14 @@ final class AiMenus {
         modeOption(box,a.getString(R.string.ui_chat_mode),a.getString(R.string.ui_apply_manually),chat,chooseChat);
         for(var engine:AgentCompatibility.engines()){
             int why=issue.applyAsInt(engine);
-            String status=a.getString(engineNote(engine,why));
+            String status=a.getString(engineNote(engine,BuildConfig.DSH_STANDALONE?0:why));
             modeOption(box,"Agent · "+engine.title,status,!chat&&engine==current,why==0?()->choose.accept(engine):
                 why==R.string.runtime_missing&&ComponentManager.enabled()?a.components::show:null);
+            if(why!=0&&BuildConfig.DSH_STANDALONE){
+                var row=box.getChildAt(box.getChildCount()-1);
+                row.setTooltipText(a.getString(why));
+                row.setStateDescription(a.getString(why));
+            }
         }
         if(BuildConfig.CLI_RUNTIME&&!BuildConfig.DSH_STANDALONE)modeOption(box,"Agent · Antigravity",a.getString(R.string.agy_entry),
             current==AgentDriver.Engine.ANTIGRAVITY,()->choose.accept(AgentDriver.Engine.ANTIGRAVITY));

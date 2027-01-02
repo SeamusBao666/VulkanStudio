@@ -6,7 +6,7 @@ import android.content.Context;
 final class DshSetup {
     private DshSetup(){}
     static boolean firstUse(StudioActivity a){return false;}
-    static void activate(StudioActivity a){}
+    static AutoCloseable probe(StudioActivity a){throw new IllegalStateException();}
     static boolean ready(StudioActivity a){return false;}
     static void resume(StudioActivity a){}
     static void show(StudioActivity a){}

@@ -50,12 +50,50 @@ final class DshPeer implements DshDriver.Link {
         try{return (app.getPackageManager().getApplicationInfo(PKG,0).flags & ApplicationInfo.FLAG_STOPPED)!=0;}
         catch(PackageManager.NameNotFoundException missing){return false;}
     }
-    static void open(StudioActivity a){
-        var peer=inspect(a);
-        if(peer==null||!a.foreground()||a.controls.clicking()||a.operator.active())return;
-        var entry=new ComponentName(PKG,PKG+".DshService$Open");
-        try{a.startActivityForResult(new Intent().setComponent(entry),0x5292);}
-        catch(RuntimeException blocked){a.hint("系统未能打开独立组件");}
+    private final StudioActivity editor;
+    private static Intent entry(Context a,Binding expected){
+        if(!expected.equals(inspect(a)))return null;
+        var name=new ComponentName(PKG,PKG+".DshService$Open");
+        try{
+            var info=a.getPackageManager().getActivityInfo(name,0);
+            if(!info.enabled||!info.exported||!PERMISSION.equals(info.permission)||
+                info.applicationInfo.uid!=expected.uid())return null;
+            return new Intent().setComponent(name);
+        }catch(PackageManager.NameNotFoundException missing){return null;}
+    }
+    // The lease cannot send a task. A late callback belongs only to its original bind.
+    static final class Lease implements AutoCloseable,ServiceConnection{
+        final Context app;
+        final CompletableFuture<IBinder> reply=new CompletableFuture<>();
+        IBinder binder;
+        Lease(Context app,Binding expected,boolean direct)throws Exception{
+            this.app=app;
+            if(!expected.equals(inspect(app)))throw new IOException();
+            try{
+                if(firstUse(app)||!app.bindService(new Intent().setComponent(SERVICE),this,Context.BIND_AUTO_CREATE)){
+                    if(direct)throw new RuntimePeer.NeedsForeground();
+                    throw new IOException();
+                }
+                try{binder=reply.get(direct?3:12,TimeUnit.SECONDS);}
+                catch(TimeoutException timeout){
+                    if(direct)throw new RuntimePeer.NeedsForeground();
+                    throw timeout;
+                }
+                if(binder==null||!binder.isBinderAlive()||!expected.equals(inspect(app)))throw new IOException();
+            }catch(Exception e){close();throw e;}
+        }
+        public void onServiceConnected(ComponentName name,IBinder b){reply.complete(SERVICE.equals(name)?b:null);}
+        public void onServiceDisconnected(ComponentName name){reply.complete(null);}
+        public void onBindingDied(ComponentName name){reply.complete(null);}
+        public void onNullBinding(ComponentName name){reply.complete(null);}
+        public void close(){
+            try{app.unbindService(this);}catch(RuntimeException ignored){}
+        }
+    }
+    static Lease connect(StudioActivity a,Binding expected,java.util.function.BooleanSupplier active)throws Exception{
+        if(expected==null)throw new IOException();
+        return RuntimeGate.open(a,"dsh",active,()->!firstUse(a),()->entry(a,expected),
+            (ignored,direct)->new Lease(a.getApplicationContext(),expected,direct));
     }
     private final Context app;
     private final Binding peer;
@@ -68,35 +106,24 @@ final class DshPeer implements DshDriver.Link {
         return route.name().equals(account.name())&&peer.supports(account)&&current();
     }
     private final Binder owner=new Binder();
-    private final CompletableFuture<IBinder> connected=new CompletableFuture<>();
+    private Lease lease;
     private final AtomicBoolean closed=new AtomicBoolean();
     private volatile Channel channel;
     private volatile String reason;
     private volatile IBinder remote;
     private final IBinder.DeathRecipient death=this::lost;
-    private final ServiceConnection lease=new ServiceConnection(){
-        public void onServiceConnected(ComponentName name,IBinder b){
-            if(!SERVICE.equals(name)||b==null||!current()){lost();return;}
-            connected.complete(b);
-        }
-        public void onServiceDisconnected(ComponentName name){lost();}
-        public void onBindingDied(ComponentName name){lost();}
-        public void onNullBinding(ComponentName name){lost();}
-    };
     DshPeer(StudioActivity a){
+        editor=a;
         app=a.getApplicationContext();
         account=ApiVendor.selected;
         peer=inspect(app);
         if(peer==null||!peer.supports(account)||!account.ready()||!a.foreground()||a.controls.clicking()||a.operator.active())
             throw new IllegalStateException();
         generation=account.generation();
-        if(!app.bindService(new Intent().setComponent(SERVICE),lease,Context.BIND_AUTO_CREATE)){
-            try{app.unbindService(lease);}catch(RuntimeException ignored){}
-            throw new IllegalStateException();
-        }
     }
     private void lost(){
         if(closed.get())return;
+        RuntimeGate.lost(app,"dsh");
         reason="独立 DSH 服务连接中断，未重发。";
         close();
     }
@@ -107,13 +134,23 @@ final class DshPeer implements DshDriver.Link {
     }
     public Socket pair()throws Exception{
         IBinder b;
-        try{b=connected.get(12,TimeUnit.SECONDS);}
-        catch(TimeoutException unavailable){
-            reason="未能连接本机 DSH 服务。请在 Agent 菜单点 DeepSeek Harness → 重新打开组件，再核对后发送。";
+        try{
+            var bound=connect(editor,peer,()->!closed.get()&&current());
+            synchronized(this){
+                if(closed.get()){bound.close();throw new IOException();}
+                lease=bound;
+            }
+            check();
+            b=bound.binder;
+            remote=b;
+            b.linkToDeath(death,0);
+        }catch(Exception unavailable){
+            if(!closed.get()&&current()){
+                reason=app.getString(R.string.component_disconnected);
+                RuntimeGate.lost(app,"dsh");
+            }
             throw unavailable;
         }
-        check();
-        remote=b;b.linkToDeath(death,0);
         if(closed.get()){
             try{b.unlinkToDeath(death,0);}catch(RuntimeException ignored){}
             throw new IOException();
@@ -139,12 +176,12 @@ final class DshPeer implements DshDriver.Link {
     }
     public void close(){
         if(!closed.compareAndSet(false,true))return;
-        connected.cancel(false);
+
         var c=channel;
         if(c!=null)c.close();
         var b=remote;
         if(b!=null)try{b.unlinkToDeath(death,0);}catch(RuntimeException ignored){}
-        try{app.unbindService(lease);}catch(RuntimeException ignored){}
+        synchronized(this){if(lease!=null)try{lease.close();}catch(Exception ignored){}}
     }
     // Preserve the SDK's byte stream and finite read deadlines over a private AF_UNIX pair.
     private static final class Channel extends Socket{

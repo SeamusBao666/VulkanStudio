@@ -51,7 +51,7 @@ final class CodexPanel {
     Object feedbackMessage(){return feedbackCurrent()?feed.feedbackMessage():null;}
     String feedbackText(){return feedbackCurrent()?feed.feedbackText():"";}
     String feedbackCode(){return feedbackCurrent()?feed.feedbackCode:"";}
-    private TextView modePicker,approval,externalTab,exchangeTab,policy,quickCopy,voice,attach,attachmentSummary;
+    private TextView reconnect,modePicker,approval,externalTab,exchangeTab,policy,quickCopy,voice,attach,attachmentSummary;
     private final AiMenus menus;
     private AiMenus.Provider builtin;
     private final java.util.Map<Boolean,List<Model>> chatCatalog=new java.util.HashMap<>();
@@ -673,8 +673,12 @@ final class CodexPanel {
         var vendor=ApiVendor.selected;
         long login=vendor==null?displayedSession:vendor.generation();
         var row=compatibility.matches(vendor,login)?compatibility.get(target,selection.slug()):null;
-        if(row!=null&&(row.issue()!=0||selection.effort().isEmpty()))return row.issue();
-        return CodexDriver.unavailable(a,target,ApiVendor.selected,selection);
+        int why=row!=null&&(row.issue()!=0||selection.effort().isEmpty())?row.issue():
+            CodexDriver.unavailable(a,target,ApiVendor.selected,selection);
+        // The picker selects an engine. Component installation belongs to the first send.
+        if(BuildConfig.DSH_STANDALONE&&why==R.string.runtime_missing)
+            return CodexDriver.unavailable(target,vendor,selection);
+        return why;
     }
     private void modes(View anchor){
         if(modeLocked())return;
@@ -718,7 +722,7 @@ final class CodexPanel {
             var choice=a.getSharedPreferences("agent_driver",0).edit().putBoolean("chat",toChat);
             if(!toChat)choice.putString("engine",next.name());
             choice.apply();
-            if(next==AgentDriver.Engine.DSH)DshSetup.show(a);
+            if(next==AgentDriver.Engine.DSH&&!BuildConfig.DSH_STANDALONE)DshSetup.show(a);
             if(same)return;
             if(!toChat)engine=next;
             automaticScope=null;
@@ -849,6 +853,12 @@ final class CodexPanel {
             // Keep navigation and model controls available. A project grant must never
             // expose account UI, connection permissions, private prompts or chat history.
             for(View privateView:List.of(access,account,modelPicker,builtinTab,scroll,dock))a.controls.protect(privateView);
+            reconnect=ui.action(a.getString(R.string.component_reconnect),MINT,a.getString(R.string.component_reconnect),
+                v->{String kind=failedComponent();if(kind!=null)a.components.reconnect(kind);});
+            reconnect.setVisibility(View.GONE);
+            reconnect.setFilterTouchesWhenObscured(true);
+            a.controls.protect(reconnect);
+            panel.addView(reconnect,ui.params(ui.match,ui.wrap));
             panel.addView(head,ui.params(ui.match,42));
             entry=ui.box(true,0);
             a.controls.protect(entry);
@@ -1034,6 +1044,13 @@ final class CodexPanel {
         return a.getString(listingAccount!=null?R.string.model_fetching:directoryFailed?
             R.string.ui_cannot_refresh_model_list:R.string.ui_choose_model);
     }
+    private String failedComponent(){
+        if(!BuildConfig.DSH_STANDALONE||previewOnly||external||acp.selected||
+            engine!=AgentDriver.Engine.CODEX&&engine!=AgentDriver.Engine.DSH)return null;
+        String kind=engine==AgentDriver.Engine.DSH?"dsh":"runtime";
+        return RuntimeGate.failed(a,kind)?kind:null;
+    }
+    void refreshConnection(){if(send!=null)controls();}
     private void updateShortcuts(){
         boolean locked=busy()||a.operator.active();
         int why=previewOnly||acp.selected?0:modeIssue(engine);
@@ -1044,7 +1061,8 @@ final class CodexPanel {
         modePicker.setTextColor(why==0?MINT:RED);
         modePicker.setContentDescription(previewOnly?a.getString(R.string.ui_chat_mode):agent+" · "+note);
         modePicker.setTooltipText(modePicker.getContentDescription());
-        modePicker.setEnabled(!locked&&!assistant.preparing());
+        reconnect.setVisibility(!locked&&!a.components.probing()&&failedComponent()!=null?View.VISIBLE:View.GONE);
+        modePicker.setEnabled(!locked&&!a.components.probing()&&!assistant.preparing());
         modePicker.setAlpha(modePicker.isEnabled()?1:.65f);
         account.setEnabled(!locked||canRevokeBackground());account.setAlpha(account.isEnabled()?1:.65f);
         // The result viewer has no active request composer or cancellation control.
@@ -2262,6 +2280,7 @@ final class CodexPanel {
 
     private void submit(){
         if(a.controls.clicking()||!a.foreground())return;
+        if(a.components.probing()){a.hint(a.getString(R.string.component_connecting));return;}
         if(external){
             var selection=externalSelection();
             if(selection!=null)share(selection,"");
@@ -2297,6 +2316,7 @@ final class CodexPanel {
             var scope=new ModelScope();
             int why=scope.issue(id);
             if(why!=0){
+                if(why==R.string.runtime_missing&&ComponentManager.enabled()){a.components.required("runtime",why);return;}
                 a.hint(a.getString(why));
                 if(why!=R.string.runtime_missing)chooseModel(scope.models(),scope.image,a.getString(why));
                 return;
@@ -2311,7 +2331,7 @@ final class CodexPanel {
             var scope=new ModelScope();
             int why=codexIssue(resolved,scope.image,false);
             if(why!=0){
-                if(why==R.string.runtime_missing){a.hint(a.getString(why));return;}
+                if(why==R.string.runtime_missing){a.components.required("runtime",why);return;}
                 chooseModel(scope.models(),scope.image,a.getString(why));
                 return;
             }
@@ -2731,7 +2751,7 @@ final class CodexPanel {
         accessPage=null;
         showingMcp=showingFunctions=false;
         access=null;routes=null;builtinTab=speaker=null;
-        policy=modePicker=approval=externalTab=exchangeTab=quickCopy=voice=attach=attachmentSummary=skillShare=null;
+        policy=reconnect=modePicker=approval=externalTab=exchangeTab=quickCopy=voice=attach=attachmentSummary=skillShare=null;
         historyButton=newButton=null;
         account=progress=send=cancel=null;
         body=head=dock=entry=activity=footer=options=null;

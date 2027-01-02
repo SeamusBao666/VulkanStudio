@@ -55,6 +55,9 @@ final class CodexUiChecks {
     }
     /** The API route is selected through the actual mode popup. Test the user-visible rows, not the enum. */
     void selectHarness()throws Exception{
+        var selection=main(()->panel.choices().model());
+        int epoch=BuildConfig.DSH_STANDALONE?main(()->(int)field(a,"foregroundEpoch")):0;
+        boolean stopped=BuildConfig.DSH_STANDALONE&&main(()->DshSetup.firstUse(a));
         ui.click("modePicker");
         if(BuildConfig.DSH_STANDALONE)main(()->{
             var popup=(PopupWindow)field(field(panel,"menus"),"popup");
@@ -67,6 +70,12 @@ final class CodexUiChecks {
                 String title=name.getText().toString();
                 if(!Objects.toString(row.getContentDescription(),"").startsWith(title+" · "))continue;
                 check(!text(row).contains("Termux"),"external terminal in standalone menu");
+                String note=((TextView)group.getChildAt(1)).getText().toString();
+                if(title.equals("Agent · DeepSeek Harness"))
+                    check(row.isEnabled()&&note.equals(a.getString(R.string.dsh_standalone_entry))&&note.equals("API Key"),"DSH API Key label");
+                if(title.equals("Agent · ADK"))check(note.equals(a.getString(R.string.engine_default)),"ADK default label");
+                if(title.equals("Agent · Codex")&&row.isEnabled()&&RuntimePeer.available(a))
+                    check(note.equals("OpenAI / DeepSeek / GLM"),"Codex provider label");
                 titles.add(title);
             }
             check(titles.size()==4&&new HashSet<>(titles).equals(Set.of(a.getString(R.string.ui_chat_mode),
@@ -74,6 +83,13 @@ final class CodexUiChecks {
             return null;
         });
         option("Agent · DeepSeek Harness");
+        if(BuildConfig.DSH_STANDALONE){
+            test.awaitUi(()->panel.engine()==AgentDriver.Engine.DSH&&a.hasWindowFocus(),"DSH picker only");
+            test.waitForIdleSync();
+            check(main(()->a.foreground()&&(int)field(a,"foregroundEpoch")==epoch&&
+                !a.operator.active()&&DshSetup.firstUse(a)==stopped&&
+                selection.equals(panel.choices().model())),"mode switch launched a component or replaced the model");
+        }
     }
     void option(String label)throws Exception{
         main(()->{
@@ -330,6 +346,17 @@ final class CodexUiChecks {
         }
         check(urls.equals(image==null?List.of():List.of(image.dataUrl())),"GLM missing, duplicate or unselected image");
     }
+    void checkReconnect(String kind)throws Exception{
+        test.awaitUi(()->a.foreground()&&!a.operator.active()&&RuntimeGate.failed(a,kind),"connection loss");
+        var button=main(()->(TextView)field(panel,"reconnect"));
+        test.awaitUi(()->button.isShown()&&button.isEnabled(),"connection recovery button");
+        var choice=main(panel::choices);
+        check(main(()->a.getString(R.string.component_reconnect).contentEquals(button.getText())&&
+            button.performClick()&&a.components.probing()),"reconnect action");
+        test.awaitUi(()->a.foreground()&&!a.components.probing()&&!button.isShown()&&!RuntimeGate.failed(a,kind),
+            "binder-only reconnect");
+        check(main(()->!a.operator.active()&&choice.model().equals(panel.choices().model())),"model changed or replay");
+    }
     void codexUnavailable(int reason)throws Exception{
         ui.click("modePicker");
         var rows=main(()->(ViewGroup)((ViewGroup)((PopupWindow)field(field(panel,"menus"),"popup"))
@@ -338,7 +365,9 @@ final class CodexUiChecks {
             for(int i=0;i<rows.getChildCount();i++){
                 var row=rows.getChildAt(i);
                 if(Objects.toString(row.getContentDescription(),"").startsWith("Agent · Codex · "))
-                    return !row.isEnabled()&&text(row).contains(a.getString(reason));
+                    return !row.isEnabled()&&(BuildConfig.DSH_STANDALONE?
+                        text(row).contains(a.getString(R.string.engine_codex_providers))&&
+                        a.getString(reason).equals(row.getStateDescription()):text(row).contains(a.getString(reason)));
             }
             return false;
         }),"unsupported Codex was offered");

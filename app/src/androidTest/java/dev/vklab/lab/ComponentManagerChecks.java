@@ -72,9 +72,7 @@ final class ComponentManagerChecks {
             if(BuildConfig.CHECK_UPDATES)required.add(a.getString(R.string.component_download));
         }
         if(installed.trusted()){
-            if("dsh".equals(kind)&&installed.enabled()&&
-                (a.getPackageManager().getApplicationInfo(installed.packageName(),0).flags&
-                 android.content.pm.ApplicationInfo.FLAG_STOPPED)!=0)required.add(a.getString(R.string.component_open));
+            if(!legacy&&installed.enabled()&&RuntimeGate.failed(a,kind))required.add(a.getString(R.string.component_reconnect));
             required.add(a.getString(R.string.component_details));
             required.add(a.getString(R.string.component_notice_export));
         }else if(installed.code()<0)check(body.contains(a.getString(R.string.component_mismatch)),kind+" untrusted");
