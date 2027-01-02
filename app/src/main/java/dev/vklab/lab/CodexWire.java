@@ -14,6 +14,15 @@ final class CodexWire {
     private static void only(JSONObject item,Set<String> keys)throws ModelProvider.Failure{
         for(var it=item.keys();it.hasNext();)require(keys.contains(it.next()));
     }
+    // The transport must check this before removing private metadata.
+    static boolean compact(JSONObject body)throws Exception{
+        var metadata=body.optJSONObject("client_metadata");
+        String key="x-codex-turn-metadata";
+        if(metadata==null||!metadata.has(key))return false;
+        require(metadata.opt(key) instanceof String);
+        var kind=ApiReply.strict(metadata.getString(key)).opt("request_kind");
+        return "compaction".equals(kind);
+    }
     static String standard(String provider,JSONObject payload,String raw,boolean summaryAllowed)throws Exception{
         var input=payload.getJSONArray("input");
         JSONObject declaration=null;

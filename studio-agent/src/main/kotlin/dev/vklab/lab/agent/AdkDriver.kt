@@ -1,9 +1,5 @@
 package dev.vklab.lab.agent
 
-import ai.koog.prompt.dsl.prompt
-import ai.koog.prompt.executor.model.PromptExecutor
-import ai.koog.prompt.llm.LLModel
-import ai.koog.prompt.message.*
 import com.google.adk.kt.agents.LlmAgent
 import com.google.adk.kt.agents.RunConfig
 import com.google.adk.kt.apps.App
@@ -30,37 +26,49 @@ class AdkDriver : AgentDriver.Adk {
     override fun close() = lifetime.cancel()
 
     override fun chat(transport: AgentDriver.Transport, model: AgentDriver.Model, guide: String,
-                      task: String, images: List<String>): Nothing = error("Agent only")
+                      task: String, images: List<String>): String {
+        check(started.compareAndSet(false, true))
+        require(images.isEmpty() || model.vision())
+        return runBlocking(Dispatchers.IO + lifetime) {
+            val prompt = listOf(Instruction(guide), User(listOf(Text(task)) + images.map {
+                val blob = checkNotNull(inlinePng(it).inlineData)
+                media(blob.mimeType, blob.data)
+            }))
+            val answer = provider(transport, model, chat = true).execute(prompt, emptyList())
+            currentCoroutineContext().ensureActive()
+            check(answer.calls.isEmpty() && answer.text.isNotBlank())
+            answer.text
+        }
+    }
 
     override fun run(host: AgentDriver.Host, model: AgentDriver.Model, guide: String, task: String, images: List<String>): String {
         check(started.compareAndSet(false, true))
         return runBlocking(Dispatchers.IO + lifetime) {
-            withProvider(host, host, model) { codec, llm, actions, events ->
-                val binding = StudioModel(codec, llm, actions, events)
-                val agent = LlmAgent(
-                    name = "VicoFun", model = binding, tools = actions.values.map { AdkTool(it, binding) },
-                    staticInstruction = Content.fromText(Role.SYSTEM, guide),
-                )
-                val threshold = model.contextTokens() - model.outputTokens()
-                val compaction = if (threshold in 1..Int.MAX_VALUE && model.outputTokens() > 0)
-                    EventsCompactionConfig(tokenThreshold = threshold.toInt(), eventRetentionSize = 4,
-                        summarizer = LlmEventSummarizer(binding))
-                else null
-                val app = App("Studio", agent, eventsCompactionConfig = compaction)
-                InMemoryRunner(app, artifactService = null, memoryService = null).use { runner ->
-                    val config = RunConfig(maxLlmCalls = 0)
-                    var input = AgentDriver.Turn(task, images)
-                    // Each invocation processes one real user turn. Only a new human message
-                    // may interrupt it. Network failures and partial calls are never retried.
-                    flow {
-                        require(input.images().isEmpty() || model.vision())
-                        val parts = listOf(Part(text = input.text())) + input.images().map(::inlinePng)
-                        emitAll(runner.runAsync("local", "task", newMessage = Content(Role.USER, parts), runConfig = config))
-                    }.retryWhen { reason, _ ->
-                        if (reason !is UserUpdate) false else { input = reason.turn; true }
-                    }.onEach { check(it.errorCode == null && !it.interrupted) }
-                        .filter { it.isFinalResponse && it.author == agent.name }.last().contentText().also { check(it.isNotBlank()) }
-                }
+            val actions = studioActions(host.actions(), model)
+            val binding = StudioModel(provider(host, model, chat = false), model.id(), actions, host)
+            val agent = LlmAgent(
+                name = "VicoFun", model = binding, tools = actions.values.map { AdkTool(it, binding) },
+                staticInstruction = Content.fromText(Role.SYSTEM, guide),
+            )
+            val threshold = model.contextTokens() - model.outputTokens()
+            val compaction = if (threshold in 1..Int.MAX_VALUE && model.outputTokens() > 0)
+                EventsCompactionConfig(tokenThreshold = threshold.toInt(), eventRetentionSize = 4,
+                    summarizer = LlmEventSummarizer(binding))
+            else null
+            val app = App("Studio", agent, eventsCompactionConfig = compaction)
+            InMemoryRunner(app, artifactService = null, memoryService = null).use { runner ->
+                val config = RunConfig(maxLlmCalls = 0)
+                var input = AgentDriver.Turn(task, images)
+                // Each invocation processes one real user turn. Only a new human message
+                // may interrupt it. Network failures and partial calls are never retried.
+                flow {
+                    require(input.images().isEmpty() || model.vision())
+                    val parts = listOf(Part(text = input.text())) + input.images().map(::inlinePng)
+                    emitAll(runner.runAsync("local", "task", newMessage = Content(Role.USER, parts), runConfig = config))
+                }.retryWhen { reason, _ ->
+                    if (reason !is UserUpdate) false else { input = reason.turn; true }
+                }.onEach { check(it.errorCode == null && !it.interrupted) }
+                    .filter { it.isFinalResponse && it.author == agent.name }.last().contentText().also { check(it.isNotBlank()) }
             }
         }
     }
@@ -73,14 +81,9 @@ private fun inlinePng(url: String): Part {
     return Part(inlineData = Blob("image/png", data = Base64.getDecoder().decode(url.substringAfter(','))))
 }
 
-private fun media(mime: String?, data: ByteArray?): MessagePart.Attachment {
-    val bytes = AttachmentContent.Binary.Bytes(checkNotNull(data))
-    return MessagePart.Attachment(when (mime) {
-        "image/png" -> AttachmentSource.Image(bytes, "png")
-        "video/mp4" -> AttachmentSource.Video(bytes, "mp4")
-        "application/pdf" -> AttachmentSource.File(bytes, "pdf", mime, "page.pdf")
-        else -> error("Unexpected tool attachment")
-    })
+private fun media(mime: String?, data: ByteArray?): Media {
+    require(mime == "image/png" || mime == "video/mp4" || mime == "application/pdf")
+    return Media(checkNotNull(mime), Base64.getEncoder().encodeToString(checkNotNull(data)))
 }
 
 /** ADK can strip its reserved client IDs during history rewriting. Always scope local
@@ -93,14 +96,12 @@ private fun String.remoteId(): String {
 /** Single-request model projection. Keep provider-only state (including opaque Responses
  * items, Gemini signatures and DeepSeek reasoning) out of ADK logs and Studio history. */
 private class StudioModel(
-    private val codec: PromptExecutor,
-    private val llm: LLModel,
+    private val codec: Provider,
+    override val name: String,
     private val actions: Map<String, StudioAction>,
-    val events: AgentEvents,
+    val host: AgentDriver.Host,
 ) : Model {
-    override val name = llm.id
-    private val descriptors = actions.mapValues { StudioTool.descriptor(it.value) }
-    private val continuations = mutableMapOf<String, Message.Assistant>()
+    private val continuations = mutableMapOf<String, Reply>()
     private val seen = hashSetOf<String>()
 
     // ADK launches and joins the tools. Preserve model order for a mixed batch and
@@ -110,13 +111,13 @@ private class StudioModel(
         private set
 
     override fun generateContent(request: LlmRequest, stream: Boolean): Flow<LlmResponse> = flow {
-        val tools = request.tools.keys.map { descriptors.getValue(it) }
+        val tools = request.tools.keys.map { actions.getValue(it) }
         val summarizing = tools.isEmpty()
         if (!summarizing && request.contents.lastOrNull()?.parts?.any { it.functionResponse != null } == true)
-            events.update()?.let { throw UserUpdate(it) }
+            runInterruptible(Dispatchers.IO) { host.update() }?.let { throw UserUpdate(it) }
         val retained = hashSetOf<String>()
-        val prompt = prompt("studio-adk") {
-            request.config.systemInstruction?.let { system(it.text()) }
+        val prompt = buildList<Line> {
+            request.config.systemInstruction?.let { add(Instruction(it.text())) }
             for (content in request.contents) {
                 val calls = content.parts.mapNotNull { it.functionCall }
                 val replies = content.parts.mapNotNull { it.functionResponse }
@@ -125,51 +126,51 @@ private class StudioModel(
                         val key = checkNotNull(calls.first().id)
                         val original = continuations.getValue(key)
                         retained.add(key)
-                        val ids = original.parts.filterIsInstance<MessagePart.Tool.Call>().map { "vf:" + it.id }
+                        val ids = original.calls.map { "vf:" + it.id }
                         check(ids == calls.map { it.id })
-                        message(original)
+                        add(original)
                     }
                     replies.isNotEmpty() -> {
-                        user(replies.map { result ->
-                            MessagePart.Tool.Result(id = checkNotNull(result.id).remoteId(), tool = result.name,
-                                parts = listOf(MessagePart.Text(result.response.getValue("output") as String)))
-                        })
+                        add(User(replies.map { result ->
+                            ToolOutput(checkNotNull(result.id).remoteId(), result.name,
+                                result.response.getValue("output") as String, result.response["failed"] == true)
+                        }))
                         val illustrated = replies.filter { it.parts.isNotEmpty() }
-                        if (illustrated.isNotEmpty()) user {
+                        if (illustrated.isNotEmpty()) add(User(buildList {
                             for (result in illustrated) {
-                                text("VicoFun 工具结果 " + result.name + " · " + checkNotNull(result.id).remoteId())
+                                add(Text("VicoFun 工具结果 " + result.name + " · " + checkNotNull(result.id).remoteId()))
                                 for (part in result.parts) {
                                     val file = checkNotNull(part.inlineData)
-                                    attachment(media(file.mimeType, file.data).source)
+                                    add(media(file.mimeType, file.data))
                                 }
                             }
-                        }
+                        }))
                     }
-                    content.role == Role.MODEL -> assistant(content.text())
-                    else -> user(content.parts.map { part ->
-                        part.inlineData?.let { media(it.mimeType, it.data) } ?: MessagePart.Text(checkNotNull(part.text))
-                    })
+                    content.role == Role.MODEL -> add(Reply(content.text()))
+                    else -> add(User(content.parts.map { part ->
+                        part.inlineData?.let { media(it.mimeType, it.data) } ?: Text(checkNotNull(part.text))
+                    }))
                 }
             }
         }
         // A summary request has only one user message. Prune provider-only data
         // when ADK presents the actual compacted history, never during summarization.
         if (!summarizing) continuations.keys.retainAll(retained)
-        val answer = codec.execute(prompt, llm, tools)
+        val answer = codec.execute(prompt, tools)
         currentCoroutineContext().ensureActive()
-        if (!summarizing) events.update()?.let { throw UserUpdate(it) }
-        val calls = answer.parts.filterIsInstance<MessagePart.Tool.Call>()
+        if (!summarizing) runInterruptible(Dispatchers.IO) { host.update() }?.let { throw UserUpdate(it) }
+        val calls = answer.calls
         val parts = buildList {
-            answer.textContent().takeIf { it.isNotBlank() }?.let { add(Part(text = it)) }
+            answer.text.takeIf { it.isNotBlank() }?.let { add(Part(text = it)) }
             if (calls.isNotEmpty()) {
                 val independent = calls.all { actions.getValue(it.tool).maxParallel >= calls.size }
                 var previous: Deferred<Unit>? = null
                 admissions = calls.associate { call ->
-                    val id = checkNotNull(call.id)
+                    val id = call.id
                     check(id.isNotBlank() && seen.add(id))
                     // ADK accepts JsonElement values. Preserve the provider's types for
                     // TaskActions so one bad field gets a normal, recoverable tool error.
-                    add(Part(functionCall = FunctionCall(call.tool, call.argsJson, "vf:$id")))
+                    add(Part(functionCall = FunctionCall(call.tool, call.args, "vf:$id")))
                     val admission = Admission(previous)
                     if (!independent) previous = admission.done
                     id to admission
@@ -178,9 +179,9 @@ private class StudioModel(
             }
         }
         check(parts.isNotEmpty())
-        val usage = answer.metaInfo
+        val usage = answer.usage
         emit(LlmResponse(content = Content(Role.MODEL, parts), finishReason = FinishReason.STOP,
-            usageMetadata = UsageMetadata(usage.inputTokensCount, usage.outputTokensCount, usage.totalTokensCount)))
+            usageMetadata = UsageMetadata(usage.input, usage.output, usage.total)))
     }
 }
 
@@ -213,23 +214,23 @@ private class AdkTool(private val action: StudioAction, private val binding: Stu
                 else -> error("Unsupported Studio argument")
             }
         })
-        binding.events.tool(id, name, "started")
+        binding.host.tool(id, name, AgentDriver.Phase.STARTED)
         try {
-            val result = action.call(arguments)
+            val result = action.call(id, arguments)
             currentCoroutineContext().ensureActive()
             val parts = buildList {
                 if (!result.error()) result.images().forEach { add(inlinePng(it)) }
                 result.attachment()?.let { add(Part(inlineData = Blob(it.mime(), data = it.bytes()))) }
             }
-            val response = mapOf("output" to result.toolText(), "media" to parts)
+            val response = mapOf("output" to result.toolText(), "media" to parts, "failed" to result.error())
             currentCoroutineContext().ensureActive()
-            binding.events.tool(id, name, if (result.error()) "failed" else "completed")
+            binding.host.tool(id, name, if (result.error()) AgentDriver.Phase.FAILED else AgentDriver.Phase.COMPLETED)
             admission.done.complete(Unit)
             return response
         } catch (failure: Exception) {
             admission.done.cancel()
             if (failure !is CancellationException && currentCoroutineContext().isActive)
-                binding.events.tool(id, name, "failed")
+                binding.host.tool(id, name, AgentDriver.Phase.FAILED)
             throw failure
         }
     }

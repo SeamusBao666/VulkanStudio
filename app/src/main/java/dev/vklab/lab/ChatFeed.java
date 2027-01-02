@@ -18,7 +18,7 @@ final class ChatFeed {
     private TextView partial,undo,resume,hint,inspect,run,create;
     private final EditText composer;
     private LinearLayout options;
-    private record ToolRow(TextView view,String label){}
+    private record ToolRow(TextView view,String label,String outcome){}
     private final java.util.Map<String,ToolRow> tools=new java.util.HashMap<>();
     private boolean follow=true;
     // Only the already displayed user bubble. Never inspect tools, replies or page contents.
@@ -209,11 +209,18 @@ final class ChatFeed {
         retained+=image.cost();
         bottom();
     }
+    void describe(String id,ToolSummary summary){
+        var row=tools.get(id);
+        if(row==null)return;
+        tools.put(id,new ToolRow(row.view(),summary.label(),summary.outcome()));
+        if(summary.outcome().isEmpty())row.view().setText(a.getString(R.string.ai_tool_status,
+            summary.label(),a.getString(R.string.ui_running_status)));
+    }
     void tool(String id,String label,AgentDriver.Phase phase){
         if(id==null)return;
         if(phase==AgentDriver.Phase.STARTED){
             TextView line=text(a.getString(R.string.ai_tool_status,label,a.getString(R.string.ui_running_status)),13,MUTED);
-            tools.put(id,new ToolRow(line,label));
+            tools.put(id,new ToolRow(line,label,""));
             ui.pad(line,3,4,3,4);
             live.addView(line,ui.params(ui.match,ui.wrap));
             bottom();
@@ -221,8 +228,9 @@ final class ChatFeed {
             ToolRow row=tools.remove(id);
             if(row==null)return;
             boolean failed=phase==AgentDriver.Phase.FAILED;
-            row.view().setText(a.getString(R.string.ai_tool_status,row.label(),
-                a.getString(failed?R.string.ai_tool_failed:R.string.ui_completed)));
+            String outcome=failed?a.getString(R.string.ai_tool_failed):
+                row.outcome().isEmpty()?a.getString(R.string.ui_completed):row.outcome();
+            row.view().setText(a.getString(R.string.ai_tool_status,row.label(),outcome));
             if(failed)row.view().setTextColor(RED);
         }
     }
@@ -262,6 +270,20 @@ final class ChatFeed {
     }
     private void clearOptions(){
         if(options!=null){live.removeView(options);options=null;}
+    }
+    // Live error card only. Take a snapshot so no task, SDK or conversation is retained.
+    void dshStatus(DshDriver driver){
+        String counts="VicoFun DSH · Android API "+android.os.Build.VERSION.SDK_INT+driver.delayReceipt();
+        var copy=ui.action("复制脱敏状态",MINT,"",v->{
+            if(!a.foreground()||a.controls.clicking())return;
+            try{
+                var clipboard=a.getSystemService(android.content.ClipboardManager.class);
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("VicoFun DSH",counts));
+                ((TextView)v).setText("状态已复制");
+            }catch(RuntimeException denied){((TextView)v).setText("复制失败，点此重试");}
+        });
+        live.addView(copy,ui.params(ui.match,44));
+        bottom();
     }
     void receipt(String stats,boolean quota,boolean interrupted,TaskChanges changes){
         receipt(live,stats,quota,interrupted,changes);

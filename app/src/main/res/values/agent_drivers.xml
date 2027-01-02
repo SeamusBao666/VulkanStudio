@@ -1,17 +1,22 @@
 <resources>
-    <string name="engine_deprecated">Deprecated</string>
     <string name="engine_unavailable">Unavailable</string>
     <string name="engine_default">Default</string>
-    <string name="engine_codex_providers">OpenAI / DeepSeek</string>
+    <string name="engine_codex_providers">OpenAI / DeepSeek / GLM</string>
     <string name="engine_no_play">This Play build does not include the native Codex runtime.</string>
     <string name="plan_not_available">ChatGPT plan access is unavailable in this build. Choose an API Key provider under Built-in AI.</string>
     <string name="engine_no_server">This build has no verified Android Codex App Server.</string>
     <string name="engine_unsupported_account">This driver does not support the selected provider. Choose another driver or provider.</string>
-    <string name="engine_codex_account">Codex requires a supported OpenAI or DeepSeek connection.</string>
+    <string name="engine_codex_account">VicoFun has not integrated this provider with Codex. Use ADK for this connection.</string>
+    <string name="engine_codex_claude">Claude does not support the Responses API required by Codex. Use ADK.</string>
+    <string name="engine_model_protocol">The model catalog excludes this protocol or the required input or output.</string>
     <string name="engine_codex_model">This model or reasoning effort is unavailable with Codex.</string>
     <string name="engine_isolation_failed">Unable to start the isolated Codex process. No model request was sent.</string>
     <string name="engine_codex_changed">The task or project changed. Codex stopped. Review your draft and send a new request.</string>
     <string name="engine_codex_not_ready">Codex cannot accept more input right now. Your draft is still here.</string>
     <string name="engine_codex_text_answer">Answer this question with text. Send images as a follow-up.</string>
     <string name="engine_codex_unconfirmed">Delivery of the last addition is unconfirmed. Review the message and reselect any images before retrying.</string>
+    <string name="runtime_missing">Install the signed VicoFun Runtime for Codex on ARM64.</string>
+    <string name="runtime_unfinished">Could not verify that the previous task stopped. In Android app settings, force stop VicoFun Runtime and try again. Keep app data. [CX-BIND-009]</string>
+    <string name="runtime_failed">Could not open VicoFun Runtime. Check the component and try again.</string>
+    <string name="engine_codex_conflict">The editor and CLI have different drafts. Earlier changes were kept. Review the active project before retrying.</string>
 </resources>

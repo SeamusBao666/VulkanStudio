@@ -306,9 +306,9 @@ final class ConversationChecks {
             click("modePicker");screen("mode");
             test.press(a.getString(R.string.ui_chat_mode));
             check((boolean)field("previewOnly")&&((TextView)field("approval")).isShown(),"preview controls");
-            click("modePicker");test.press("Agent · Koog");
-            check(panel.engine()==AgentDriver.Engine.KOOG&&("Agent · Koog · "+a.getString(R.string.engine_deprecated))
-                .contentEquals(((TextView)field("modePicker")).getContentDescription()),"explicit deprecated Koog selection");
+            click("modePicker");test.press("Agent · ADK");
+            check(panel.engine()==AgentDriver.Engine.ADK&&("Agent · ADK · "+a.getString(R.string.engine_default))
+                .contentEquals(((TextView)field("modePicker")).getContentDescription()),"explicit default driver selection");
             check(panel.manualApproval(),"manual approval before first Send");
             send("在控制台打印一行文字，运行并检查结果");
             await("draft before run",()->posts.size()>=2);

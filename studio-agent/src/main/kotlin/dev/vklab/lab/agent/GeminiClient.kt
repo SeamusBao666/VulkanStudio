@@ -1,74 +1,57 @@
 package dev.vklab.lab.agent
 
-import ai.koog.agents.core.tools.ToolDescriptor
-import ai.koog.prompt.Prompt
-import ai.koog.prompt.executor.clients.LLMClient
-import ai.koog.prompt.llm.LLMProvider
-import ai.koog.prompt.llm.LLModel
-import ai.koog.prompt.message.*
 import dev.vklab.lab.AgentDriver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import kotlinx.serialization.json.*
-import kotlin.time.Clock
 
-/**
- * Koog 1.5.0 publishes Google only as a beta. Its streaming function-call
- * decoder drops thoughtSignature. Remove this wire adapter when a stable
- * client passes ProviderContract with real signatures, including ID-less calls.
- * Only the active provider history carries opaque continuation fields.
- */
+/** Keep provider continuation fields in ADK's active task binding only. */
 internal class GeminiClient(
     private val transport: AgentDriver.Transport,
-    private val schemas: Map<String, JsonObject>,
-    private val effort: String,
+    private val model: AgentDriver.Model,
     private val chat: Boolean,
-) : LLMClient() {
-    override fun llmProvider() = LLMProvider.Google
-    override fun close() {}
-    override suspend fun moderate(prompt: Prompt, model: LLModel): Nothing = error("GenerateContent only")
+) : Provider {
+    private val effort = model.effort()
     private val seen = hashSetOf<String>()
 
     private fun JsonElement.string() = jsonPrimitive.also { check(it.isString) }.content
 
-    private fun request(prompt: Prompt, tools: List<ToolDescriptor>) = buildJsonObject {
-        val instructions = prompt.messages.filterIsInstance<Message.System>()
+    private fun request(prompt: List<Line>, tools: List<StudioAction>) = buildJsonObject {
+        val instructions = prompt.filterIsInstance<Instruction>()
         if (instructions.isNotEmpty()) putJsonObject("systemInstruction") {
             putJsonArray("parts") {
                 instructions.forEach { msg ->
-                    msg.parts.forEach { part -> addJsonObject { put("text", part.text) } }
+                    addJsonObject { put("text", msg.text) }
                 }
             }
         }
         putJsonArray("contents") {
             val remoteIds = mutableSetOf<String>()
-            for (msg in prompt.messages) when (msg) {
-                is Message.System -> Unit
-                is Message.Assistant -> {
-                    val parts = msg.rawResponse?.get("parts")?.jsonArray ?: buildJsonArray {
-                        check(msg.parts.all { it is MessagePart.Text })
-                        addJsonObject { put("text", msg.textContent()) }
+            for (msg in prompt) when (msg) {
+                is Instruction -> Unit
+                is Reply -> {
+                    val parts = msg.continuation?.get("parts")?.jsonArray ?: buildJsonArray {
+                        addJsonObject { put("text", msg.text) }
                     }
                     parts.forEach { part ->
                         part.jsonObject["functionCall"]?.jsonObject?.get("id")?.jsonPrimitive?.contentOrNull?.let(remoteIds::add)
                     }
                     addJsonObject { put("role", "model"); put("parts", parts) }
                 }
-                is Message.User -> addJsonObject {
+                is User -> addJsonObject {
                     put("role", "user")
                     putJsonArray("parts") {
                         msg.parts.forEach { part -> addJsonObject {
                             when (part) {
-                                is MessagePart.Text -> put("text", part.text)
-                                is MessagePart.Attachment -> putJsonObject("inlineData") {
-                                    val source = part.source
-                                    put("mimeType", source.mimeType)
-                                    put("data", (source.content as AttachmentContent.Binary).asBase64())
+                                is Text -> put("text", part.text)
+                                is Media -> putJsonObject("inlineData") {
+                                    put("mimeType", part.mime)
+                                    put("data", part.data)
                                 }
-                                is MessagePart.Tool.Result -> putJsonObject("functionResponse") {
+                                is ToolOutput -> putJsonObject("functionResponse") {
                                     put("name", part.tool)
-                                    part.id?.takeIf { it in remoteIds }?.let { put("id", it) }
-                                    val text = (part.parts.single() as MessagePart.Text).text
+                                    part.id.takeIf { it in remoteIds }?.let { put("id", it) }
+                                    val text = part.text
                                     put("response", runCatching { Json.parseToJsonElement(text).jsonObject }
                                         .getOrElse { buildJsonObject { put("output", text) } })
                                 }
@@ -84,7 +67,7 @@ internal class GeminiClient(
                     put("name", tool.name); put("description", tool.description)
                     // Advertise Gemini's supported JSON Schema subset. Studio still
                     // checks dependencies and every other constraint before dispatch.
-                    val spec = schemas.getValue(tool.name)
+                    val spec = tool.schema
                     put("parametersJsonSchema", JsonObject(spec.filterKeys {
                         it in setOf("type", "properties", "required", "additionalProperties")
                     }))
@@ -97,8 +80,8 @@ internal class GeminiClient(
         }
     }
 
-    override suspend fun execute(prompt: Prompt, model: LLModel, tools: List<ToolDescriptor>): Message.Assistant {
-        val parts = mutableListOf<MessagePart.ResponsePart>()
+    override suspend fun execute(prompt: List<Line>, tools: List<StudioAction>): Reply {
+        val calls = mutableListOf<Call>()
         val replay = mutableListOf<JsonElement>()
         val ids = mutableSetOf<String>()
         val text = StringBuilder()
@@ -124,7 +107,7 @@ internal class GeminiClient(
                         // Gemini 3 and 4 require the original signature on the first
                         // call, including parallel batches. Do not execute an action
                         // whose result could not be returned to this model.
-                        if (ids.isEmpty() && (model.id.startsWith("gemini-3") || model.id.startsWith("gemini-4")))
+                        if (ids.isEmpty() && (model.id().startsWith("gemini-3") || model.id().startsWith("gemini-4")))
                             check(!signature.isNullOrBlank()) { "Missing Gemini tool signature" }
                         // We request complete arguments. A fragment is never an empty object.
                         check("text" !in part && "partialArgs" !in call && "partial_args" !in call)
@@ -133,7 +116,7 @@ internal class GeminiClient(
                         val id = call["id"]?.string() ?: java.util.UUID.randomUUID().toString()
                         check(id.isNotBlank() && ids.add(id) && seen.add(id) && tools.any { it.name == name })
                         val args = call["args"]?.jsonObject ?: JsonObject(emptyMap())
-                        parts += MessagePart.Tool.Call(id = id, tool = name, args = args.toString())
+                        calls += Call(id, name, args)
                     } else {
                         val delta = part["text"]?.string() ?: run {
                             check(!signature.isNullOrBlank() && part.size == 1)
@@ -147,16 +130,9 @@ internal class GeminiClient(
                 candidate["finishReason"]?.let { check(it == JsonPrimitive("STOP")); ended = true }
             }
         }
-        if (text.isNotBlank()) parts.add(0, MessagePart.Text(text.toString()))
-        check(ended && parts.isNotEmpty())
+        check(ended && (text.isNotBlank() || calls.isNotEmpty()))
         fun tokens(key: String) = usage?.get(key)?.jsonPrimitive?.intOrNull
-        return Message.Assistant(
-            parts = parts, finishReason = if (ids.isEmpty()) "stop" else "tool_calls",
-            rawResponse = buildJsonObject { put("parts", JsonArray(replay)) },
-            metaInfo = ResponseMetaInfo(
-                timestamp = Clock.System.now(), totalTokensCount = tokens("totalTokenCount"),
-                inputTokensCount = tokens("promptTokenCount"), outputTokensCount = tokens("candidatesTokenCount"),
-            ),
-        )
+        return Reply(text.toString(), calls, buildJsonObject { put("parts", JsonArray(replay)) },
+            Usage(tokens("promptTokenCount"), tokens("candidatesTokenCount"), tokens("totalTokenCount")))
     }
 }

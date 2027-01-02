@@ -181,6 +181,7 @@ public final class ChatGptDriverChecks implements AgentDriver.Host,AutoCloseable
     }
     private String run()throws Exception{
         new Fake("models",200,CATALOG);
+        provider.models(false);
         var model=provider.agentSpec(CHOICE,true);
         check(model.provider().equals("CHATGPT")&&model.id().equals("trial")&&model.vision());
         return driver.run(this,model,"Use Studio.","Original task",List.of(PNG,PNG));
@@ -199,6 +200,7 @@ public final class ChatGptDriverChecks implements AgentDriver.Host,AutoCloseable
         })){
             new Fake("models",200,CATALOG);
             try{
+                stale.models(false);
                 stale.complete(new ModelProvider.Request("guide","private",List.of(),CHOICE));
                 throw new AssertionError();
             }catch(ModelProvider.Failure expected){}
@@ -206,11 +208,15 @@ public final class ChatGptDriverChecks implements AgentDriver.Host,AutoCloseable
         }
         try(var account=new ChatGptProvider(auth,new ModelProvider.Observer(){})){
             new Fake("models",200,CATALOG);
+            account.models(false);
             try{account.agentSpec(new ModelProvider.Selection("no-tools",""),false);throw new AssertionError();}
             catch(ModelProvider.Failure expected){}
-            // A rejected catalog lookup cannot seed the account cache.
-            new Fake("models",200,CATALOG);
-            check(account.agentSpec(ModelProvider.Selection.AUTO,false).id().equals("trial")&&requests.isEmpty());
+            // A rejected model never triggers a second directory lookup within this login.
+            // The default explicitly lacks tools. Never fall through to the next
+            // account model, even when its capabilities are sufficient.
+            try{account.agentSpec(ModelProvider.Selection.AUTO,false);throw new AssertionError();}
+            catch(ModelProvider.Failure expected){check(requests.isEmpty());}
+            check(account.agentSpec(new ModelProvider.Selection("trial",""),false).id().equals("trial")&&requests.isEmpty());
             var content=new JSONArray().put(obj("type","input_text","text","probe"));
             var valid=obj("model","trial","stream",true,"store",false,"input",new JSONArray()
                 .put(obj("type","message","role","user","content",content)));
@@ -234,12 +240,12 @@ public final class ChatGptDriverChecks implements AgentDriver.Host,AutoCloseable
         try{
             intercept();
             gates();
-            var engine=args.length==0?AgentDriver.Engine.KOOG:AgentDriver.Engine.valueOf(args[0]);
+            var engine=args.length==0?AgentDriver.Engine.ADK:AgentDriver.Engine.valueOf(args[0]);
             try(var ok=new ChatGptDriverChecks("",engine)){
                 check(ok.run().equals("Checked.")&&ok.display.toString().equals("Checked."));
                 check(ok.actions.equals(List.of("ask_user","read","edit","read")));
                 check(ok.finished.equals(List.of("question","inspect","replace","verify")));
-                check(ok.posts==5&&ok.reported==5&&ok.admissions==5&&ok.auth.calls==6);
+                check(ok.posts==5&&ok.reported==5&&ok.admissions==5&&ok.auth.calls==7);
                 check(ok.code.equals("int main(){return 17;}")&&requests.isEmpty());
             }
             for(String fault:List.of("disconnect","incomplete","quota","duplicate","namespace","revoked","budget","changed","late",
@@ -248,7 +254,7 @@ public final class ChatGptDriverChecks implements AgentDriver.Host,AutoCloseable
                     try{bad.run();throw new AssertionError();}catch(Exception expected){}
                     check(bad.posts==(Set.of("revoked","budget","changed").contains(fault)?0:1));
                     if(fault.equals("quota"))check(bad.error==ModelProvider.Reason.QUOTA);
-                    if(fault.equals("revoked"))check(bad.auth.calls==1);
+                    if(fault.equals("revoked"))check(bad.auth.calls==2);
                     if(Set.of("changed","late","revoked").contains(fault))check(!bad.provider.sessionActive());
                     check(bad.actions.isEmpty()&&bad.updates==0&&bad.display.isEmpty()&&requests.isEmpty());
                 }

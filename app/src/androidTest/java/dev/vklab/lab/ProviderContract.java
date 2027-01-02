@@ -106,7 +106,7 @@ class ProviderContract {
             "text/event-stream",()->{},ignored->{});
         check(events.usage==0,"incomplete usage reported as complete: "+v);
     }
-    static void contract(ApiVendor v)throws Exception{contract(v,AgentDriver.Engine.KOOG);}
+    static void contract(ApiVendor v)throws Exception{contract(v,AgentDriver.Engine.ADK);}
     private static void contract(ApiVendor v,AgentDriver.Engine engine)throws Exception{
         v.configure(KEY+v.name());
         String first="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aZkAAAAASUVORK5CYII=";
@@ -220,13 +220,50 @@ class ProviderContract {
         check(stopped.get(8,TimeUnit.SECONDS),"late response");
         System.out.println("PASS "+engine+" "+v+" tools + chat + errors + stop");
     }
+    private static void mediaProjection(ApiVendor v)throws Exception{
+        boolean nativeFiles=v==ApiVendor.GEMINI;
+        var claimed=v.media(true,true);
+        check(claimed.video()==nativeFiles&&claimed.pdf()==nativeFiles,"unverified file codec "+v);
+        var bare=new AgentDriver.Model(v.name(),"unknown","",0,0,true);
+        check(!bare.accepts("video/mp4")&&!bare.accepts("application/pdf"),"vision implied file support");
+        if(v==ApiVendor.GLM)return; // No directory on this account type.
+        var before=v.directorySnapshot();
+        try{
+            var models=new JSONArray();
+            for(String id:List.of("missing","pdf-only","video-only","no-vision","both")){
+                var row=v==ApiVendor.GEMINI?obj("name","models/"+id):obj("id",id);
+                if(!id.equals("missing"))row.put("input_modalities",new JSONArray(List.of("text","image","video/mp4","application/pdf")))
+                    .put("capabilities",obj("image_input",!id.equals("no-vision"),
+                        "video_input",!id.equals("pdf-only"),"pdf_input",!id.equals("video-only")));
+                models.put(row);
+            }
+            var catalog=ApiCatalog.fetch(v,path->obj(v==ApiVendor.GEMINI?"models":"data",models));
+            v.install(v.profile(),catalog);
+            for(String id:List.of("missing","pdf-only","video-only","no-vision","both")){
+                var spec=v.agentSpec(id,"");
+                check(spec.accepts("application/pdf")== (nativeFiles&&Set.of("both","pdf-only").contains(id))&&
+                    spec.accepts("video/mp4")== (nativeFiles&&Set.of("both","video-only").contains(id)),
+                    "directory escaped model/codec intersection "+v+" "+id);
+            }
+        }finally{v.install(v.profile(),before);}
+    }
     // Wire-only sentinels. Real document parsing and frame extraction use separate media fixtures.
     private static void attachmentContracts(ApiVendor v,AgentDriver.Engine engine)throws Exception{
+        mediaProjection(v);
         var selection=new Selection(v.ids.get(0),"");
         var model=v.agentSpec(selection.slug(),"");
         for(String mime:List.of("video/mp4","application/pdf")){
             check(model.accepts(mime)==(v==ApiVendor.GEMINI),"unexpected native file support "+v);
-            if(v!=ApiVendor.GEMINI)continue;
+            if(v!=ApiVendor.GEMINI){
+                var part=obj("inlineData",obj("mimeType",mime,"data","AA=="));
+                var messages=new JSONArray().put(obj("role","user","content",new JSONArray().put(part)));
+                var forged=obj("messages",messages,"model",selection.slug(),"stream",true,"store",false);
+                try(var blocked=new ApiProvider(v,new Events(),target->{throw new AssertionError("foreign media sent");})){
+                    try{blocked.stream(selection,forged.toString(),ignored->{});throw new AssertionError("foreign codec accepted media");}
+                    catch(Failure expected){check(expected.reason==Reason.OTHER&&expected.getMessage().contains("未发送"),"attachment warning");}
+                }
+                continue;
+            }
             String marker="SYNTHETIC-ATTACHMENT-"+mime;
             byte[] data=marker.getBytes(UTF_8);
             String encoded=Base64.getEncoder().encodeToString(data);
@@ -277,6 +314,13 @@ class ProviderContract {
                     try{blocked.stream(selection,invalid,ignored->{});throw new AssertionError("accepted unsupported media");}
                     catch(Failure expected){check(expected.reason==Reason.OTHER,"bad failure");}
                 }
+                var before=v.directorySnapshot();
+                var reduced=ApiCatalog.fetch(v,path->modelPage(v,selection.slug(),false));
+                try{
+                    blocked.stream(selection,body,ignored->{},(n,image)->v.install(v.profile(),reduced));
+                    throw new AssertionError("attachment accepted after downgrade");
+                }catch(Failure expected){check(expected.reason==Reason.OTHER&&expected.getMessage().contains("未发送"),"stale media");}
+                finally{v.install(v.profile(),before);}
             }
         }
         check(!model.accepts("video/webm")&&!model.accepts("text/html"),"overbroad formats");
@@ -294,7 +338,7 @@ class ProviderContract {
         }
     }
     public static void main(String[] args)throws Exception{
-        catalogContracts(args.length==0?AgentDriver.Engine.KOOG:AgentDriver.Engine.valueOf(args[0]));
+        catalogContracts(args.length==0?AgentDriver.Engine.ADK:AgentDriver.Engine.valueOf(args[0]));
     }
     private static JSONObject modelPage(ApiVendor v,String id,boolean more)throws Exception{
         var text=new JSONArray().put("text");
@@ -340,14 +384,16 @@ class ProviderContract {
         check(v.rememberCustom(id)&&v.rememberCustom(id)&&v.models(false,true).stream().filter(m->id.equals(m.slug())).count()==1,
             "custom ID missing or duplicated");
         var unknown=v.custom(id);
-        check(unknown.image()==null&&unknown.tools()==null&&unknown.model().efforts().isEmpty()&&!v.codexSupported(id,"")
-            &&v.resolve(Selection.AUTO).equals(v.ids.get(0)),"model inferred capability or changed default");
+        check(unknown.image()==null&&unknown.tools()==null&&unknown.model().efforts().isEmpty()&&v.codexSupported(id,"")==(BuildConfig.CLI_RUNTIME&&AgentDriver.Engine.CODEX.supports(v.name()))
+            &&v.initial(false).equals(v==ApiVendor.GLM?v.ids.get(0):""),"model inferred capability or changed default");
+        if(v!=ApiVendor.GLM)try{v.resolve(Selection.AUTO);throw new AssertionError("invented a default before discovery");}
+            catch(IOException expected){}
         try(var p=new ApiProvider(v,events,u->{throw new AssertionError("unexpected request");})){
             try{p.agentSpec(choice,true);throw new AssertionError("custom image");}
             catch(Failure e){check(e.reason==Reason.NO_VISION,"unknown vision");}
             try{p.agentSpec(new Selection(id,"high"),false);throw new AssertionError("guessed effort");}catch(IOException expected){}
             try{p.streamCodex(choice,"{}",s->{},(n,i)->{});throw new AssertionError("custom Codex");}
-            catch(Failure e){check(e.reason==Reason.OTHER,"Codex limit");}
+            catch(Failure e){check(e.reason==(v.codexSupported(id,"")?Reason.INTERRUPTED:Reason.OTHER),"Codex invalid body or unavailable");}
         }
         var posts=new ArrayList<Mock>();
         String read=wire(v,obj("action","read","path","main.cpp").toString(),true);
@@ -360,6 +406,7 @@ class ProviderContract {
             check(ANSWER.equals(p.complete(new Request("Return JSON","explain",List.of(),choice))),"custom chat "+v);
             var spec=p.agentSpec(choice,false);
             check(spec.id().equals(id)&&!spec.vision()&&spec.contextTokens()==0&&spec.outputTokens()==0,"guessed window");
+            check(!spec.accepts("video/mp4")&&!spec.accepts("application/pdf"),"custom ID inferred native files");
             var host=new AgentDriver.Host(){
                 public AgentDriver.Actions actions(){return new AgentDriver.Actions(){
                     public List<AgentDriver.Definition> definitions(){return StudioActionSchema.builtIn();}
@@ -425,8 +472,8 @@ class ProviderContract {
         check(v.keyPage().equals("https://bigmodel.cn/usercenter/proj-mgmt/apikeys")&&
             v.usagePage().equals("https://open.bigmodel.cn/finance/expensebill/list?active=detail"),"GLM official links");
         for(String id:v.ids)check(v.url(id).equals("https://open.bigmodel.cn/api/paas/v4/chat/completions")&&
-            !v.codexSupported(id,"")&&v.preset(id).model().efforts().isEmpty(),"GLM standard API only");
-        check(!AgentDriver.Engine.CODEX.supports(v.name()),"unsupported Responses");
+            v.codexSupported(id,"")==BuildConfig.CLI_RUNTIME&&v.codexTrial(id)&&v.preset(id).model().efforts().isEmpty(),"GLM standard API");
+        check(AgentDriver.Engine.CODEX.supports(v.name())&&v.codexUrl().equals("https://open.bigmodel.cn/api/v1/responses"),"GLM Responses");
         try(var p=new ApiProvider(v,events,url->{throw new AssertionError("unexpected model request");})){
             check(p.models(false).stream().map(Model::slug).toList().equals(v.ids)&&
                 p.models(true).stream().map(Model::slug).toList().equals(List.of(vision)),"GLM offline catalog");
@@ -439,7 +486,7 @@ class ProviderContract {
                 catch(IOException expected){}
             }
             try{p.streamCodex(Selection.AUTO,"{}",ignored->{},(n,pic)->{});throw new AssertionError("GLM Codex");}
-            catch(Failure expected){check(expected.reason==Reason.OTHER,"Codex denial");}
+            catch(Failure expected){check(expected.reason==(BuildConfig.CLI_RUNTIME?Reason.INTERRUPTED:Reason.OTHER),"GLM malformed Codex body");}
             var request=obj("model","glm-4.7","stream",true,"messages",new JSONArray());
             try{p.stream(Selection.AUTO,request.toString(),ignored->{});throw new AssertionError("GLM model changed");}
             catch(Failure expected){check(expected.reason==Reason.OTHER,"model pin");}
@@ -471,24 +518,27 @@ class ProviderContract {
             }
         }
         check(events.posts==9&&events.usage==1,"GLM replay or estimated usage");
+        var visualChoice=new Selection(vision,"");
         var imageChat=new Mock(new URL(v.url(vision)),wire(v,ANSWER,false).replace(text,vision),false);
         try(var p=new ApiProvider(v,events,u->imageChat)){
-            check(p.contextTokens(Selection.AUTO,true)==128000&&p.contextTokens(Selection.AUTO,false)==200000,"auto history");
+            check(v.resolve(Selection.AUTO,true).equals(text)&&p.contextTokens(Selection.AUTO,false)==200000,"pinned first preset");
+            try{p.agentSpec(Selection.AUTO,true);throw new AssertionError("silently switched to vision");}
+            catch(Failure expected){check(expected.reason==Reason.NO_VISION&&imageChat.sent.size()==0,"unsupported auto image");}
             var image="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aZkAAAAASUVORK5CYII=";
-            check(ANSWER.equals(p.complete(new Request("Return JSON","compare",List.of(image),Selection.AUTO)))&&
-                vision.equals(new JSONObject(imageChat.sent.toString("UTF-8")).getString("model")),"GLM auto image chat");
+            check(ANSWER.equals(p.complete(new Request("Return JSON","compare",List.of(image),visualChoice)))&&
+                vision.equals(new JSONObject(imageChat.sent.toString("UTF-8")).getString("model")),"GLM selected image chat");
         }
         var summary=new Mock(new URL(v.url(vision)),wire(v,"ok",false).replace(text,vision),false);
         try(var p=new ApiProvider(v,events,u->summary)){
-            check(vision.equals(p.agentSpec(Selection.AUTO,true).id()),"GLM auto image agent");
+            check(vision.equals(p.agentSpec(visualChoice,true).id()),"GLM selected image agent");
             var request=obj("model",vision,"stream",true,"messages",new JSONArray().put(obj("role","user","content","summary")));
-            p.stream(Selection.AUTO,request.toString(),ignored->{});
+            p.stream(visualChoice,request.toString(),ignored->{});
             check(summary.sent.size()>0,"summary lost original model");
-            try{p.stream(Selection.AUTO,request.put("model",text).toString(),ignored->{});throw new AssertionError("model changed");}
-            catch(Failure expected){check(expected.reason==Reason.OTHER,"automatic task model pin");}
+            try{p.stream(visualChoice,request.put("model",text).toString(),ignored->{});throw new AssertionError("model changed");}
+            catch(Failure expected){check(expected.reason==Reason.OTHER,"selected task model pin");}
         }
     }
-    static void catalogContracts()throws Exception{catalogContracts(AgentDriver.Engine.KOOG);}
+    static void catalogContracts()throws Exception{catalogContracts(AgentDriver.Engine.ADK);}
     private static void catalogContracts(AgentDriver.Engine engine)throws Exception{
         for(ApiVendor v:ApiVendor.values()){
             check(!v.ready(),"requires a fresh test process");

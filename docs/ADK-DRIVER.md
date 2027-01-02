@@ -1,6 +1,6 @@
 # 在 Android 接入 Google ADK Kotlin
 
-0.19.1 未保存驱动时默认使用 ADK，已有选择保持不变。Koog 已弃用，仍可手动选用。两者均支持 OpenAI API、DeepSeek、[Claude、Gemini 与 GLM](PROVIDER-COMPATIBILITY.md)。ChatGPT 套餐连接仅开放给符合条件并从源码启用套餐的非 Play 个人版。详见[驱动与渠道](AGENT-DRIVERS.md)。
+未保存驱动时默认使用 ADK。旧 Koog 选择迁移到 ADK，保留共享历史、账号、模式和其他驱动选择。ADK 支持 OpenAI API、DeepSeek、[Claude、Gemini 与 GLM](PROVIDER-COMPATIBILITY.md)。ChatGPT 套餐连接仅开放给符合条件并从源码启用套餐的非 Play 个人版。详见[驱动与渠道](AGENT-DRIVERS.md)。
 
 ## 版本与依赖
 
@@ -16,7 +16,7 @@ Android AAR 要求 compileSdk 37。targetSdk 仍为 36。JVM JAR 仅用于宿主
 ## 请求与工具
 
 - 每次 Agent 任务创建一个内存 `InMemoryRunner` 和 `LlmAgent`。ADK 生成后续请求、分派与等待原生 `BaseTool`、维护事件并压缩上下文。只在用户真的补充消息时开启同一会话的新一轮，丢弃尚未执行的旧回复。传输失败、审批拒绝和停止均不触发切换驱动。普通 Chat 继续由原工具关闭的入口处理。
-- [2.2.0 的 OpenAI 集成](https://github.com/google/adk-kotlin/tree/v2.2.0/integrations/openai/src/commonJvmAndroidMain/kotlin/com/google/adk/kt/models/openai) 提供 Chat Completions。为保留 ChatGPT 授权下的 Responses、账号准入、停止和原有供应商协议，`StudioModel` 实现 ADK 的 `Model`，通过 `StudioProvider.kt` 共用原单请求编解码。应用中的 Koog 1.5.0 类型仍用于这层转换。ADK 不调用 Koog Agent。等稳定 ADK 客户端可完整支持现有授权、工具 schema、流完成校验、用量和下表各项时，逐家删除转换。
+- [2.2.0 的 OpenAI 集成](https://github.com/google/adk-kotlin/tree/v2.2.0/integrations/openai/src/commonJvmAndroidMain/kotlin/com/google/adk/kt/models/openai) 提供 Chat Completions。为保留 ChatGPT 授权下的 Responses、账号准入、停止和原有供应商协议，`StudioModel` 实现 ADK 的 `Model`，通过 `StudioProvider.kt` 共用单请求编解码。工具链由 ADK 调度，Chat 直接调用相同连接完成一次无工具请求。等稳定 ADK 客户端可完整支持现有授权、工具 schema、流完成校验、用量和下表各项时，逐家删除转换。
 - `TaskActions` 给出同一组工具定义和最大并发度。ADK 启动工具调用。只有整批允许重叠时才并发，否则按声明顺序等待前一个操作完成。执行前后检查协程取消，设备操作仍经过宿主的权限、工程归属、冲突和前台校验。只在整条回复验证通过后发出 ADK 函数调用。不会注册 shell、文件、远程工具、改审批模式或代签授权入口。若上游支持按批次选择执行顺序，移除前序等待并重跑取消和次序测试。
 - ADK 本地调用 ID 加前缀以避开其保留格式。向供应商和界面还原原 ID。未压缩的调用按 ID 关联原供应商响应，保留 Responses 的命名空间和加密续接项、Gemini 签名及 DeepSeek 的 `reasoning_content`。不把这些内容复制到用户历史、摘要或日志。已压缩的原始续接信息在 ADK 下次提交正式历史时清理，任务内记住已用 ID 以拒绝重放。
 - 附件经宿主和所选模型核准后才转成 ADK 内联媒体。按 `FunctionResponse.parts` 还原到全部工具结果之后，保留工具 ID、顺序和原字节。仅获准的 Gemini `web_fetch` 可附带 PDF 或 MP4。模型看不到路径或持久文件句柄。
@@ -30,8 +30,7 @@ Android AAR 要求 compileSdk 37。targetSdk 仍为 36。JVM JAR 仅用于宿主
 .\gradlew.bat :app:assembleDebug :app:assembleDebugAndroidTest :studio-agent:clientClasspath
 .\gradlew.bat :app:dependencyInsight --configuration debugRuntimeClasspath --dependency google-adk-kotlin-core
 $env:STUDIO_TEST_ADK='1'
-$env:STUDIO_TEST_KOOG='1'
-python -B tools/test_agent.py -v JVMTests.test_task_adk JVMTests.test_driver_adk JVMTests.test_chatgpt_adk JVMTests.test_provider_adk JVMTests.test_task_koog JVMTests.test_chatgpt_koog JVMTests.test_provider_contract
+python -B tools/test_agent.py -v JVMTests.test_task_adk JVMTests.test_driver_adk JVMTests.test_chatgpt_adk JVMTests.test_provider_adk JVMTests.test_kotlin_mcp
 ```
 
 下表均为真实的本地驱动和合成的供应商回复。没有发起真实模型请求。模型、套餐和账号的实际可用范围以用户连接为准。

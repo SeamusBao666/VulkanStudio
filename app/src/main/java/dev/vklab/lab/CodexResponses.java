@@ -9,19 +9,107 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 /**
  * Task-local wire adapter. Upstream still owns the conversation, planning and tools.
- * Only the account-bound transport sees bearer credentials and DeepSeek thinking text.
+ * Only the account-bound transport sees bearer credentials and provider thinking text.
  */
 final class CodexResponses {
     record Payload(String body,long characters,boolean image){}
     private static final Set<String> TOP=Set.of("model","input","instructions","stream","store","tools","tool_choice",
         "parallel_tool_calls","reasoning","include","prompt_cache_key","client_metadata","text");
-    private final Map<String,JSONArray> thinking=new HashMap<>();
+    private final Map<String,Object> thinking=new HashMap<>();
     private final Set<String> opaque=new HashSet<>();
     private final Map<String,String> calls=new HashMap<>();
     private final Set<String> receipts=new HashSet<>();
     private final Set<String> menu=new HashSet<>();
     private AgentDriver.Model pinned;
-    private boolean summaryOnly;
+    private final boolean nativeTools;
+    CodexResponses(){this(false);}
+    private final boolean codeMode;
+    CodexResponses(boolean nativeTools){this(nativeTools,false);}
+    private final Set<String> resumed;
+    CodexResponses(boolean nativeTools,boolean mode){this(nativeTools,mode,Set.of());}
+    CodexResponses(boolean nativeTools,boolean mode,Set<String> messages){
+        this.nativeTools=nativeTools;codeMode=mode&&nativeTools;resumed=Set.copyOf(messages);
+    }
+    private boolean summaryOnly,established,collaboration;
+    private final Map<String,String> envelopes=new HashMap<>();
+    // Only the default "functions" namespace has flat and grouped spellings.
+    // An explicit non-default namespace can never authorize a flat name or another group.
+    private record Tool(String namespace,String name){}
+    private final Map<Tool,String> nativeKinds=new HashMap<>();
+    // Only a completed search in this task can admit a deferred Studio definition.
+    // History from a resumed thread is context, never proof of tool discovery.
+    private final Map<String,String> searches=new HashMap<>();
+    private static String domain(String name){return "functions".equals(name)?"":name;}
+    private static String namespace(JSONObject item)throws IOException{
+        if(item.isNull("namespace"))return "";
+        if(!(item.opt("namespace") instanceof String ns)||!ns.matches("[a-zA-Z0-9_.-]{0,128}"))throw new IOException();
+        return domain(ns);
+    }
+    private void nativeMenu(JSONArray list,String group)throws Exception{
+        for(int i=0;i<list.length();i++){
+            var def=list.getJSONObject(i);
+            String kind=string(def,"type");
+            switch(kind){
+                case "namespace" -> {
+                    String name=string(def,"name");
+                    require(group.isEmpty()&&name.matches("[a-zA-Z0-9_.-]{1,128}"));
+                    nativeMenu(def.getJSONArray("tools"),name);
+                }
+                case "function","custom" -> {
+                    String name=string(def,"name");
+                    require(name.matches("[a-zA-Z0-9_.-]{1,128}"));
+                    require(def.isNull("namespace")||def.opt("namespace") instanceof String);
+                    String ns=namespace(def);
+                    if(!group.isEmpty()){
+                        require(def.isNull("namespace")||ns.equals(domain(group)));
+                        ns=domain(group);
+                    }
+                    require(nativeKinds.putIfAbsent(new Tool(ns,name),kind)==null);
+                }
+                case "tool_search" -> {
+                    require(domain(group).isEmpty()&&namespace(def).isEmpty());
+                    require(nativeKinds.putIfAbsent(new Tool("","tool_search"),kind)==null);
+                }
+                default -> throw Issue.MENU.failure();
+            }
+        }
+    }
+    private void discovered(JSONObject receipt,String id)throws Exception{
+        if(!plan()||summaryOnly||!searches.containsKey(id))return;
+        require("client".equals(receipt.opt("execution"))&&"completed".equals(receipt.opt("status")));
+        var tools=receipt.getJSONArray("tools");
+        String digest=Protocol.hash(tools.toString());
+        String prior=searches.get(id);
+        require(prior.isEmpty()||prior.equals(digest));
+        searches.put(id,digest);
+        if(!"tool_search".equals(nativeKinds.get(new Tool("","tool_search"))))return;
+        for(int i=0;i<tools.length();i++){
+            var group=tools.getJSONObject(i);
+            if(!"namespace".equals(group.opt("type"))||!"mcp__vf".equals(group.opt("name")))continue;
+            var functions=group.getJSONArray("tools");
+            for(int n=0;n<functions.length();n++){
+                var fn=functions.getJSONObject(n);
+                String name=string(fn,"name");
+                require("function".equals(fn.opt("type"))&&name.matches("[a-zA-Z0-9_.-]{1,128}")&&
+                    (fn.isNull("namespace")||"mcp__vf".equals(fn.opt("namespace"))));
+                String kind=nativeKinds.putIfAbsent(new Tool("mcp__vf",name),"function");
+                require(kind==null||"function".equals(kind));
+            }
+        }
+    }
+    private boolean nativeDeclared(JSONObject item,String kind)throws IOException{
+        var key=new Tool(namespace(item),string(item,"name"));
+        return !summaryOnly&&kind.equals(nativeKinds.get(key));
+    }
+    private boolean nativeExec(JSONObject item){
+        return codeMode&&(plan()||flash())&&"exec".equals(item.opt("name"))&&item.opt("input") instanceof String s&&!s.isBlank();
+    }
+    private boolean supportedCustom(JSONObject item)throws IOException{
+        if(!namespace(item).isEmpty()||!(item.opt("input") instanceof String))return false;
+        String name=string(item,"name");
+        // These are native Codex operations, never dynamic editor/MCP capabilities.
+        return "apply_patch".equals(name)||nativeExec(item);
+    }
     private long imageChars;
     private int imageCount;
     // Only fixed, local diagnostics may reach the task history. Never copy
@@ -56,7 +144,8 @@ final class CodexResponses {
         TOOL("工具调用重复、未经允许或不属于本轮目录 [CX-SSE-112]"),
         ARGUMENTS("工具参数不是有效的单个 JSON 对象 [CX-SSE-113]"),
         TEXT("模型的文本或总结格式无效 [CX-SSE-114]"),
-        OUTPUT("模型返回了不支持的输出类型 [CX-SSE-115]");
+        OUTPUT("模型返回了不支持的输出类型 [CX-SSE-115]"),
+        CODE_MODE("此模型需要当前组件无法启动的 Code Mode。可改用 ADK 或其他可用模型 [CX-SSE-116]");
 
         final String message;
         Issue(String message){this.message=message;}
@@ -77,10 +166,38 @@ final class CodexResponses {
             return n.longValueExact();
         throw new IOException();
     }
-    private boolean deep(){return pinned.provider().equals("DEEPSEEK");}
+    // Only this API-key profile in the current signed runtime offers native exec.
+    static boolean codeModeProfile(String provider,String id){
+        return "DEEPSEEK".equals(provider)&&"deepseek-flash".equals(id);
+    }
+    private boolean flash(){return codeModeProfile(pinned.provider(),pinned.id());}
+    private boolean plainReasoning(){return "DEEPSEEK".equals(pinned.provider())||"GLM".equals(pinned.provider());}
+    private Object reasoningContent(JSONObject item)throws Exception{
+        // Standard GLM Responses uses a single ReasoningTextPart. DeepSeek uses a list.
+        Object content=item.get("content");
+        JSONArray parts=content instanceof JSONObject&&"GLM".equals(pinned.provider())?
+            new JSONArray().put(content):item.getJSONArray("content");
+        for(int n=0;n<parts.length();n++){
+            var part=parts.getJSONObject(n);
+            only(part,Set.of("type","text"));
+            require("reasoning_text".equals(part.opt("type"))&&part.opt("text") instanceof String);
+        }
+        return content;
+    }
     private boolean plan(){return pinned.provider().equals("CHATGPT");}
-    private static String invocation(JSONObject item)throws IOException{
-        return Protocol.hash(string(item,"name")+"\n"+string(item,"arguments"));
+    // The CLI can omit display fields (id/status) in its continuation. Bind everything
+    // that identifies the operation, including the tool surface and the exact native input.
+    private static String invocation(JSONObject item)throws IOException,JSONException{
+        String type=string(item,"type");
+        String name="tool_search_call".equals(type)?"tool_search":string(item,"name");
+        if(!name.matches("[a-zA-Z0-9_.-]{1,128}"))throw new IOException();
+        String payload=switch(type){
+            case "function_call" -> string(item,"arguments");
+            case "custom_tool_call" -> string(item,"input");
+            case "tool_search_call" -> string(item,"execution")+"\n"+item.getJSONObject("arguments");
+            default -> throw new IOException();
+        };
+        return Protocol.hash(type+"\n"+namespace(item)+"\n"+name+"\n"+payload);
     }
 
     Payload prepare(AgentDriver.Model model,String raw,int limit)throws Failure{
@@ -98,6 +215,10 @@ final class CodexResponses {
             issue=Issue.PRIVACY;
             require(Boolean.TRUE.equals(body.opt("stream"))&&Boolean.FALSE.equals(body.opt("store"))&&
                 (!body.has("tool_choice")||"auto".equals(body.opt("tool_choice"))));
+            issue=Issue.MENU;
+            boolean compact=nativeTools&&CodexWire.compact(body);
+            if(compact)require(established&&Boolean.FALSE.equals(body.opt("parallel_tool_calls"))&&
+                (!body.has("tools")||body.getJSONArray("tools").length()==0));
             // Strip runtime identifiers, routing hints and optional summaries.
             for(String name:List.of("prompt_cache_key","client_metadata","text"))body.remove(name);
             if(body.has("instructions"))require(body.opt("instructions") instanceof String);
@@ -106,7 +227,7 @@ final class CodexResponses {
                 var values=body.getJSONArray("include");
                 for(int i=0;i<values.length();i++)require("reasoning.encrypted_content".equals(values.get(i)));
             }
-            if(deep())body.remove("include");
+            if(plainReasoning())body.remove("include");
             else body.put("include",new JSONArray().put("reasoning.encrypted_content"));
             issue=Issue.MODEL;
             if(model.effort().isEmpty())body.remove("reasoning"); // SIWC catalog default
@@ -116,7 +237,22 @@ final class CodexResponses {
             }
             issue=Issue.MENU;
             var names=new HashSet<String>();
+            if(nativeTools&&!body.has("tools")&&plan()){
+                var in=body.getJSONArray("input");
+                if(in.length()>0&&"additional_tools".equals(in.getJSONObject(0).opt("type"))){
+                    var declaration=in.getJSONObject(0);
+                    require("developer".equals(declaration.opt("role")));
+                    body.put("tools",compact?new JSONArray():declaration.getJSONArray("tools"));
+                    in.remove(0);
+                }else body.put("tools",new JSONArray());
+            }
             var tools=body.getJSONArray("tools");
+            if(nativeTools){
+                nativeKinds.clear();
+                nativeMenu(tools,"");
+                summaryOnly=tools.length()==0;
+                if(summaryOnly)require(Boolean.FALSE.equals(body.opt("parallel_tool_calls")));
+            }else{
             for(int i=0;i<tools.length();i++){
                 var tool=tools.getJSONObject(i);
                 if(tool.isNull("namespace"))tool.remove("namespace");
@@ -141,6 +277,7 @@ final class CodexResponses {
                     .put("description","VicoFun operations for the current authorized task")
                     .put("tools",tools)));
             }
+            }
             issue=Issue.INPUT;
             var input=body.getJSONArray("input");
             require(input.length()>0);
@@ -159,11 +296,36 @@ final class CodexResponses {
     private JSONArray validateInput(JSONArray input)throws Exception{
         var rebuilt=new JSONArray();
         var ids=new HashSet<String>();
-        var pending=new HashSet<String>();
+        var pending=new HashMap<String,String>();
         for(int i=0;i<input.length();i++){
             issue=Issue.INPUT;
             var item=input.getJSONObject(i);
             switch(item.getString("type")){
+                // A resumed handoff must exactly match a previously confirmed envelope.
+                // This does not enable collaboration, grant tools or replace receipts.
+                case "agent_message" -> {
+                    require(nativeTools&&plan());
+                    only(item,Set.of("type","id","author","recipient","content"));
+                    String envelopeId=string(item,"id");
+                    string(item,"author");string(item,"recipient");
+                    var content=item.getJSONArray("content");
+                    require(content.length()>0);
+                    for(int n=0;n<content.length();n++){
+                        var part=content.getJSONObject(n);
+                        if("input_text".equals(part.opt("type"))){
+                            only(part,Set.of("type","text"));
+                            require(part.opt("text") instanceof String);
+                        }else{
+                            only(part,Set.of("type","encrypted_content"));
+                            require("encrypted_content".equals(part.opt("type")));
+                            string(part,"encrypted_content");
+                        }
+                    }
+                    String fingerprint=Protocol.hash(item.toString());
+                    require(collaboration||resumed.contains(fingerprint));
+                    String old=envelopes.putIfAbsent(envelopeId,fingerprint);
+                    require(old==null||old.equals(fingerprint));
+                }
                 case "message" -> {
                     only(item,Set.of("type","role","id","content","phase","status"));
                     String role=item.getString("role");
@@ -174,22 +336,53 @@ final class CodexResponses {
                 case "function_call" -> {
                     issue=Issue.CALL;
                     normalizeNamespace(item);
+                    if(nativeTools){
+                        only(item,Set.of("type","name","call_id","arguments","id","status","namespace"));
+                        String key=string(item,"call_id");
+                        require(ids.add(key)&&pending.putIfAbsent(key,"function_call_output")==null);
+                        ApiReply.strict(string(item,"arguments"));
+                        var identity=invocation(item);
+                        var prior=calls.putIfAbsent(key,identity);
+                        require(prior==null||prior.equals(identity));
+                        if(thinking.containsKey(key))rebuilt.put(new JSONObject().put("type","reasoning").put("content",thinking.get(key)));
+                        break;
+                    }
                     only(item,Set.of("type","name","call_id","arguments","id","status"));
                     String id=string(item,"call_id");
                     require(menu.contains(item.opt("name"))&&invocation(item).equals(calls.get(id))&&ids.add(id));
                     // Restore the HTTP namespace only after matching the worker's
                     // canonical call against the previously verified response.
                     if(plan())item.put("namespace","functions");
-                    pending.add(id);
-                    // DeepSeek uses plaintext thinking instead of OpenAI encrypted items.
+                    pending.put(id,"function_call_output");
+                    // Some endpoints return plaintext thinking instead of encrypted items.
                     // Restore it only for its own prior call within the same task/account.
                     if(thinking.containsKey(id))
                         rebuilt.put(new JSONObject().put("type","reasoning").put("content",thinking.get(id)));
                 }
+                case "custom_tool_call","tool_search_call" -> {
+                    issue=Issue.CALL;
+                    require(nativeTools);
+                    String key=string(item,"call_id");
+                    boolean custom="custom_tool_call".equals(item.opt("type"));
+                    if(custom)require(supportedCustom(item));
+                    else require(namespace(item).isEmpty());
+                    var identity=invocation(item);
+                    var prior=calls.putIfAbsent(key,identity);
+                    require(prior==null||prior.equals(identity));
+                    require(ids.add(key)&&pending.putIfAbsent(key,custom?"custom_tool_call_output":"tool_search_output")==null);
+                    if(custom&&plainReasoning()&&thinking.containsKey(key))
+                        rebuilt.put(new JSONObject().put("type","reasoning").put("content",thinking.get(key)));
+                }
+                case "custom_tool_call_output","tool_search_output" -> {
+                    issue=Issue.RECEIPT;
+                    String key=string(item,"call_id");
+                    require(nativeTools&&item.getString("type").equals(pending.remove(key)));
+                    if("tool_search_output".equals(item.opt("type")))discovered(item,key);
+                }
                 case "function_call_output" -> {
                     issue=Issue.RECEIPT;
                     only(item,Set.of("type","call_id","id","output","status"));
-                    require(pending.remove(string(item,"call_id")));
+                    require("function_call_output".equals(pending.remove(string(item,"call_id"))));
                     if(!(item.opt("output") instanceof String))parts(item.getJSONArray("output"),true,false);
                 }
                 case "reasoning" -> {
@@ -197,9 +390,9 @@ final class CodexResponses {
                     only(item,Set.of("type","id","summary","encrypted_content","status","content"));
                     require(item.isNull("content")); // 0.180.0 explicitly serializes null here.
                     item.remove("content");
-                    if(deep())continue;
+                    if(plainReasoning())continue;
                     if(!item.isNull("encrypted_content"))
-                        require(opaque.contains(Protocol.hash(string(item,"encrypted_content"))));
+                        require(nativeTools||opaque.contains(Protocol.hash(string(item,"encrypted_content"))));
                     item.put("summary",new JSONArray());
                 }
                 default -> throw new IOException();
@@ -207,7 +400,7 @@ final class CodexResponses {
             rebuilt.put(item);
         }
         issue=Issue.RECEIPT;
-        require(pending.isEmpty()&&ids.containsAll(receipts)&&rebuilt.length()>0);
+        require(pending.isEmpty()&&(nativeTools||ids.containsAll(receipts))&&rebuilt.length()>0);
         thinking.keySet().retainAll(ids);
         return rebuilt;
     }
@@ -218,7 +411,7 @@ final class CodexResponses {
                 var prior=issue;
                 issue=Issue.IMAGE;
                 only(part,Set.of("type","image_url","detail"));
-                if(!pinned.vision()||pinned.id().equals("deepseek-v4-pro"))
+                if(!pinned.vision())
                     throw new Failure("所选模型不支持图片，未发送 [CX-REQ-111]",Reason.NO_VISION);
                 String url=string(part,"image_url");
                 ChatGptResponses.validatePng(url);
@@ -245,9 +438,12 @@ final class CodexResponses {
         try{
             issue=Issue.MIME;
             receive(source,type,events,check,sink,plan);
+            established=true;
         }catch(Failure safe){
             if(!plan||safe.getMessage()==null||!safe.getMessage().contains("[CX-"))throw safe;
             throw new Failure(prefix+safe.getMessage(),safe.reason);
+        }catch(java.net.SocketTimeoutException timeout){
+            throw new Failure(prefix+"等待模型回复数据超时，请检查网络 [CX-SSE-117]",Reason.INTERRUPTED);
         }catch(Exception invalid){throw new Failure(prefix+issue.message,Reason.INTERRUPTED);}
     }
     private static String mediaType(String type){
@@ -391,13 +587,21 @@ final class CodexResponses {
             if(name.equals("response.created")){
                 require(id==null);
                 id=string(frame.getJSONObject("response"),"id");
-                events.stage(Stage.CREATED);
+                events.stage("queued".equals(frame.getJSONObject("response").opt("status"))?Stage.QUEUED:Stage.CREATED);
                 sink.accept(new JSONObject().put("type",name).put("response",new JSONObject().put("id",id)).toString());
                 continue;
             }
             require(id!=null);
             switch(name){
                 case "response.failed","response.incomplete","response.cancelled" -> throw Issue.FAILED.failure();
+                // Progress is advisory. Never forward reasoning fragments or partial tool inputs.
+                case "response.queued" -> events.stage(Stage.QUEUED);
+                case "response.in_progress" -> events.stage(Stage.WORKING);
+                case "response.output_item.added" -> {
+                    var added=frame.optJSONObject("item");
+                    if(added!=null&&"reasoning".equals(added.opt("type")))events.stage(Stage.THINKING);
+                }
+                case "response.reasoning_summary_text.delta","response.reasoning_text.delta" -> events.stage(Stage.THINKING);
                 case "response.output_item.done" -> {
                     issue=Issue.ITEM;
                     if((retained+=value.length())>FRAME_LIMIT)throw Issue.CAPACITY.failure();
@@ -405,6 +609,7 @@ final class CodexResponses {
                     var completed=frame.getJSONObject("item");
                     normalizeOptionalFields(completed);
                     require(index>=0&&done.put(index,completed)==null);
+                    if("reasoning".equals(completed.opt("type")))events.stage(Stage.WORKING);
                 }
                 case "response.completed" -> {
                     issue=Issue.END;
@@ -413,6 +618,7 @@ final class CodexResponses {
                     if(plan)require(terminal.isNull("end_turn")||terminal.opt("end_turn") instanceof Boolean);
                     issue=Issue.ORDER;
                     require(id.equals(terminal.opt("id")));
+                    events.stage(Stage.CHECKING);
                 }
                 case "response.output_text.delta" -> {
                     issue=Issue.TEXT;
@@ -420,7 +626,7 @@ final class CodexResponses {
                     String delta=frame.getString("delta");
                     String event=new JSONObject().put("type",name).put("delta",delta).toString();
                     if((retained+=event.length())>FRAME_LIMIT)throw Issue.CAPACITY.failure();
-                    events.output(delta.length());
+                    if(!delta.isEmpty())events.output(delta.length());
                     sink.accept(event);
                 }
                 default -> { /* non-authoritative progress, never execute or expose */ }
@@ -432,7 +638,7 @@ final class CodexResponses {
         issue=Issue.SERVED;
         if(!terminal.isNull("store"))require(Boolean.FALSE.equals(terminal.opt("store")));
         String served=terminal.isNull("model")?null:string(terminal,"model");
-        if(served!=null)require(deep()?pinned.id().equals(served):ChatGptResponses.matchesModel(pinned.id(),served));
+        if(served!=null)require(plainReasoning()?pinned.id().equals(served):ChatGptResponses.matchesModel(pinned.id(),served));
         issue=Issue.ITEM;
         var output=terminal.getJSONArray("output");
         require(output.length()>0&&output.length()==done.size());
@@ -444,14 +650,16 @@ final class CodexResponses {
             if(plan)usage=nativeUsage(usage,in,cached,out);
         }
         var ids=new HashSet<String>();
+        var confirmedSearches=new HashSet<String>();
+        boolean spawned=false;
         receipts.clear();
-        JSONArray previous=null;
+        Object previous=null;
         boolean reply=false;
         for(int i=0;i<output.length();i++){
             issue=Issue.CONFLICT;
             var item=output.getJSONObject(i);
             normalizeOptionalFields(item);
-            require(same(item,done.get(i)));
+            require(Protocol.same(item,done.get(i)));
             issue=Issue.ITEM;
             if(!item.isNull("id"))require(ids.add(string(item,"id")));
             if(!item.isNull("status"))require("completed".equals(item.opt("status")));
@@ -459,29 +667,45 @@ final class CodexResponses {
             switch(item.getString("type")){
                 case "reasoning" -> {
                     issue=Issue.REASONING;
-                    if(deep()&&!item.isNull("content")){
-                        previous=item.getJSONArray("content");
-                        for(int n=0;n<previous.length();n++){
-                            var part=previous.getJSONObject(n);
-                            only(part,Set.of("type","text"));
-                            require("reasoning_text".equals(part.opt("type"))&&part.opt("text") instanceof String);
-                        }
-                    }
+                    if(plainReasoning()&&!item.isNull("content"))previous=reasoningContent(item);
                     item.remove("content");
                     item.put("summary",new JSONArray());
-                    if(deep())item.remove("encrypted_content");
+                    if(plainReasoning())item.remove("encrypted_content");
                     else if(!item.isNull("encrypted_content"))
                         opaque.add(Protocol.hash(string(item,"encrypted_content")));
                 }
                 case "function_call" -> {
                     issue=Issue.TOOL;
                     String call=string(item,"call_id");
-                    require(!summaryOnly&&!calls.containsKey(call)&&menu.contains(item.opt("name"))&&item.isNull("namespace"));
+                    require(!summaryOnly&&!calls.containsKey(call)&&(nativeTools?nativeDeclared(item,"function"):menu.contains(item.opt("name"))&&item.isNull("namespace")));
                     issue=Issue.ARGUMENTS;
                     ApiReply.strict(string(item,"arguments"));
                     calls.put(call,invocation(item));
                     receipts.add(call);
+                    if(nativeTools&&"collaboration".equals(item.opt("namespace"))&&"spawn_agent".equals(item.opt("name")))spawned=true;
                     if(previous!=null){thinking.put(call,previous);previous=null;}
+                    reply=true;
+                }
+                case "custom_tool_call","tool_search_call" -> {
+                    issue=Issue.TOOL;
+                    require(nativeTools&&!summaryOnly);
+                    String key=string(item,"call_id");
+                    if("custom_tool_call".equals(item.opt("type"))){
+                        require(nativeDeclared(item,"custom")&&item.opt("input") instanceof String raw&&!raw.isBlank()&&!calls.containsKey(key));
+                        if((plan()||flash())&&namespace(item).isEmpty()&&"exec".equals(item.opt("name"))){
+                            if(!nativeExec(item))throw Issue.CODE_MODE.failure();
+                            string(item,"id");
+                        }
+                        require(supportedCustom(item));
+                    }else{
+                        require(namespace(item).isEmpty()&&"tool_search".equals(nativeKinds.get(new Tool("","tool_search"))));
+                        require("client".equals(item.opt("execution"))&&item.optJSONObject("arguments")!=null);
+                        confirmedSearches.add(key);
+                    }
+                    require(calls.putIfAbsent(key,invocation(item))==null);
+                    // Restore private reasoning only to the matching provider and tool call.
+                    // Never forward this field to the CLI or editor.
+                    if(previous!=null&&plainReasoning()&&"custom_tool_call".equals(item.opt("type"))){thinking.put(key,previous);previous=null;}
                     reply=true;
                 }
                 case "message" -> {
@@ -489,13 +713,11 @@ final class CodexResponses {
                     require("assistant".equals(item.opt("role")));
                     var content=item.getJSONArray("content");
                     parts(content,false,true);
-                    if(summaryOnly){
-                        boolean text=false;
-                        for(int n=0;n<content.length();n++)
-                            text|=!content.getJSONObject(n).getString("text").isBlank();
-                        require(text);
-                    }
-                    reply=true;
+                    boolean text=false;
+                    for(int n=0;n<content.length();n++)
+                        text|=!content.getJSONObject(n).getString("text").isBlank();
+                    if(summaryOnly||output.length()==1)require(text);
+                    reply|=text;
                 }
                 default -> throw new IOException();
             }
@@ -513,6 +735,8 @@ final class CodexResponses {
             .put("usage",usage).put("model",served);
         if(plan&&!terminal.isNull("end_turn"))response.put("end_turn",terminal.getBoolean("end_turn"));
         sink.accept(new JSONObject().put("type","response.completed").put("response",response).toString());
+        for(String key:confirmedSearches)searches.put(key,"");
+        collaboration|=spawned;
     }
 
     private static long count(JSONObject item,String key){
@@ -542,8 +766,8 @@ final class CodexResponses {
     // still match the task menu and receipt.
     private void normalizeNamespace(JSONObject item){
         var ns=item.opt("namespace");
-        if(item.isNull("namespace")||"CHATGPT".equals(pinned.provider())&&
-            "function_call".equals(item.opt("type"))&&("".equals(ns)||"functions".equals(ns)))
+        if(item.isNull("namespace")||(nativeTools||plan())&&
+            ("function_call".equals(item.opt("type"))||nativeTools&&"custom_tool_call".equals(item.opt("type")))&&("".equals(ns)||"functions".equals(ns)))
             item.remove("namespace");
     }
 
@@ -563,22 +787,5 @@ final class CodexResponses {
                 if(part.isNull(key)||xs!=null&&xs.length()==0)part.remove(key);
             }
         }
-    }
-
-    private static boolean same(Object a,Object b)throws JSONException{
-        if(a instanceof JSONObject x&&b instanceof JSONObject y){
-            if(x.length()!=y.length())return false;
-            for(var it=x.keys();it.hasNext();){
-                String key=it.next();
-                if(!y.has(key)||!same(x.get(key),y.get(key)))return false;
-            }
-            return true;
-        }
-        if(a instanceof JSONArray x&&b instanceof JSONArray y){
-            if(x.length()!=y.length())return false;
-            for(int i=0;i<x.length();i++)if(!same(x.get(i),y.get(i)))return false;
-            return true;
-        }
-        return Objects.equals(a,b);
     }
 }

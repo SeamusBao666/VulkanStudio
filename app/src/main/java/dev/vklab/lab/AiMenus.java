@@ -153,20 +153,29 @@ final class AiMenus {
     static int engineNote(AgentDriver.Engine engine,int why){
         if(why!=0)return why;
         return switch(engine){
-            case KOOG -> R.string.engine_deprecated;
             case ADK -> R.string.engine_default;
+            case DSH -> BuildConfig.DSH_STANDALONE?R.string.dsh_standalone_entry:R.string.dsh_entry;
+            case ANTIGRAVITY -> R.string.agy_entry;
             case CODEX -> R.string.engine_codex_providers;
         };
     }
-    void modes(View anchor,boolean chat,AgentDriver.Engine current,ApiVendor vendor,
-               ModelProvider.Selection model,Runnable chooseChat,Consumer<AgentDriver.Engine> choose){
+    void modes(View anchor,boolean chat,AgentDriver.Engine current,
+               java.util.function.ToIntFunction<AgentDriver.Engine> issue,Runnable chooseChat,Consumer<AgentDriver.Engine> choose){
         var box=start(a.getString(R.string.ui_mode));
         modeOption(box,a.getString(R.string.ui_chat_mode),a.getString(R.string.ui_apply_manually),chat,chooseChat);
-        for(var engine:AgentDriver.Engine.values()){
-            int why=CodexDriver.unavailable(engine,vendor,model);
-            String status=a.getString(engineNote(engine,why));
-            modeOption(box,"Agent · "+engine.title,status,!chat&&engine==current,why==0?()->choose.accept(engine):null);
+        for(var engine:AgentCompatibility.engines()){
+            int why=issue.applyAsInt(engine);
+            String status=a.getString(engineNote(engine,BuildConfig.DSH_STANDALONE?0:why));
+            modeOption(box,"Agent · "+engine.title,status,!chat&&engine==current,why==0?()->choose.accept(engine):
+                why==R.string.runtime_missing&&ComponentManager.enabled()?a.components::show:null);
+            if(why!=0&&BuildConfig.DSH_STANDALONE){
+                var row=box.getChildAt(box.getChildCount()-1);
+                row.setTooltipText(a.getString(why));
+                row.setStateDescription(a.getString(why));
+            }
         }
+        if(BuildConfig.CLI_RUNTIME&&!BuildConfig.DSH_STANDALONE)modeOption(box,"Agent · Antigravity",a.getString(R.string.agy_entry),
+            current==AgentDriver.Engine.ANTIGRAVITY,()->choose.accept(AgentDriver.Engine.ANTIGRAVITY));
         display(anchor,box,true,true);
     }
     private LinearLayout sheet(String title){

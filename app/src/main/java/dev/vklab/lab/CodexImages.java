@@ -19,6 +19,33 @@ final class CodexImages {
     private final Map<String,List<String>> results=new HashMap<>();
     private final Set<String> fresh=new HashSet<>();
     private boolean first=true;
+    private final Set<String> admitted=new HashSet<>();
+    // Native child requests may omit the parent's images. Never grant a new URL from a rollout.
+    synchronized boolean hasMedia(){return !admitted.isEmpty()||!selected.isEmpty()||!results.isEmpty();}
+    synchronized void nativeInput(JSONArray input,boolean summary,boolean resumed)throws Exception{
+        admitted.addAll(selected);
+        for(var entry:additions)admitted.addAll(entry.images());
+        for(var values:results.values())admitted.addAll(values);
+        var pending=additions.peek();
+        for(int i=0;i<input.length();i++){
+            var item=input.getJSONObject(i);
+            for(String field:List.of("content","output")){
+                var parts=item.optJSONArray(field);
+                if(parts==null)continue;
+                var listed=images(parts);
+                require(admitted.containsAll(listed));
+                if(!summary&&pending!=null&&"user".equals(item.opt("role"))){
+                    for(int n=0;n<parts.length();n++){
+                        var p=parts.getJSONObject(n);
+                        if("input_text".equals(p.opt("type"))&&pending!=null&&
+                          Protocol.hash(p.getString("text")).equals(pending.text())&&listed.equals(pending.images())){
+                            delivered=additions.remove().revision();pending=additions.peek();
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     CodexImages(List<String> images){selected.addAll(fingerprints(images));}
     private static List<String> fingerprints(List<String> images){

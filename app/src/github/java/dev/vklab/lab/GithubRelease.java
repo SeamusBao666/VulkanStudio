@@ -25,6 +25,8 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.EnumMap;
+import java.util.List;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -50,10 +52,12 @@ final class GithubRelease {
                 String notes, String url, long size, String sha256) {}
     interface Progress { void update(long done, long total); }
     interface Transport { InputStream open(String url) throws IOException; }
+    interface Picked { InputStream open() throws IOException; }
 
     private final Transport transport;
     private volatile boolean cancelled;
     private volatile Call active;
+    private volatile InputStream reading;
 
     GithubRelease() { transport = this::open; }
     GithubRelease(Transport transport) { this.transport = transport; }
@@ -64,6 +68,8 @@ final class GithubRelease {
         cancelled = true;
         Call call = active;
         if (call != null) call.cancel();
+        var input=reading;
+        if(input!=null)try{input.close();}catch(IOException ignored){}
     }
 
     private void checkCancelled() throws InterruptedIOException {
@@ -117,6 +123,155 @@ final class GithubRelease {
 
     Info check(String packageName, long installedCode, String signerSha256, String[] deviceAbis)
             throws IOException {
+        Info host = inspect(packageName, signerSha256, deviceAbis).host();
+        return host.code() > installedCode ? host : null;
+    }
+
+    // Keep the validated host and the exact asset table from one stable Release together.
+    // A broken optional asset must not prevent the old host-only updater from working.
+    final class Release {
+        private final Info host;
+        private final Map<Long, JsonObject> assets;
+        private final Set<Long> used;
+        private Release(Info info, Map<Long, JsonObject> rows, Set<Long> hostIds) {
+            host=info; assets=rows; used=hostIds;
+        }
+        Info host() { return host; }
+        private JsonObject unique(String filename) throws IOException {
+            JsonObject found=null;
+            for (var row:assets.entrySet()) {
+                String name=string(row.getValue(),"name");
+                if (!filename.equalsIgnoreCase(name)) continue;
+                require(filename.equals(name) && found==null && !used.contains(row.getKey()));
+                found=row.getValue();
+            }
+            return found;
+        }
+
+        private boolean matches(long installed, String version, String[] abis) {
+            return host.code()==installed && host.version().equals(version)
+                    && java.util.Arrays.asList(abis).contains("arm64-v8a");
+        }
+
+        // Check the *installed* pair before either upgrade. Return only the next safe step.
+        // The v1 editor descriptor is unchanged so previous versions can still update.
+        Plan plan(long installedHost, String installedVersion, String[] abis, int protocol,
+                  InstalledRuntime installed) throws IOException {
+            boolean upgrade=host.code()>installedHost;
+            if (upgrade && installed.code()==0) return new Plan(Step.HOST,List.of());
+            if (!upgrade && !matches(installedHost,installedVersion,abis)) return new Plan(Step.COMPONENTS,List.of());
+            if (!java.util.Arrays.asList(abis).contains("arm64-v8a")) return new Plan(Step.BLOCKED,List.of());
+            var index=unique("vicofun-components.json");
+            if (index==null) {
+                // A filename alone cannot attest the wire protocol or bundled search tools.
+                return new Plan(upgrade?Step.BLOCKED:Step.COMPONENTS,List.of());
+            }
+            var data=readJson(assetUrl(index),positive(index,"size",MAX_DESCRIPTOR),digest(index));
+            require(data.size()==4 && positive(data,"schema",1)==1 && host.sha256().equals(string(data,"hostSha256")));
+            var target=object(data.get("runtimeSupport"));
+            int low=code(target,"min"), high=code(target,"max"), wireTarget=code(target,"protocol");
+            require(target.size()==3 && low<=high);
+            boolean compatible=installed.code()>=low && installed.code()<=high && installed.protocol()==wireTarget;
+            if (upgrade && compatible) return new Plan(Step.HOST,List.of());
+            var rows=array(data,"components");
+            require(rows.size()<=Component.values().length);
+            var seen=new HashSet<Component>();
+            var hashes=new HashSet<String>();
+            var offers=new EnumMap<Component,RuntimeOffer>(Component.class);
+            for (var element:rows) {
+                var row=object(element);
+                var kind=switch(string(row,"id")) {
+                    case "runtime" -> Component.RUNTIME;
+                    case "tools" -> Component.LEGACY_TOOLS;
+                    case "dsh" -> Component.DSH;
+                    default -> throw invalid();
+                };
+                var asset=unique(kind.filename);
+                require(row.size()==14 && seen.add(kind) && asset!=null
+                        && asset==assets.get(positive(row,"assetId",Long.MAX_VALUE))
+                        && (host.packageName()+kind.suffix).equals(string(row,"packageName"))
+                        && host.signerSha256().equals(string(row,"signerSha256"))
+                        && "vicofun-signed".equals(string(row,"distribution"))
+                        && positive(row,"size",MAX_APK)==positive(asset,"size",MAX_APK)
+                        && digest(asset).equals(string(row,"sha256")) && hashes.add(digest(asset)));
+                int code=code(row,"versionCode"), min=code(row,"minHost"), max=code(row,"maxHost");
+                int wire=code(row,"protocol");
+                String version=string(row,"versionName");
+                var deps=object(row.get("requires"));
+                boolean tools=kind==Component.LEGACY_TOOLS,dsh=kind==Component.DSH;
+                int runtime=tools && deps.size()>0 ? code(deps,"runtime") : 0;
+                require(min<=max && version.matches("[0-9A-Za-z][0-9A-Za-z._+-]{0,63}")
+                        && (tools ? deps.size()==0 || deps.size()==1 && runtime>=14 : deps.size()==0 && code>=(dsh?2:11)));
+                if (installedHost<min || installedHost>max || host.code()<min || host.code()>max
+                        || !"arm64-v8a".equals(string(row,"abi"))) continue;
+                // Older indices contained a separately installable Tools APK. Validate the
+                // descriptor above but never offer it, regardless of the installed packages.
+                if (tools) continue;
+                if (dsh) {
+                    if (upgrade || wire!=DSH_PROTOCOL || code!=2) continue;
+                } else if (code<BUNDLED_RUNTIME || code<low || code>high || wire!=wireTarget || wire!=protocol || code<=installed.code())
+                    continue;
+                offers.put(kind,new RuntimeOffer(host,asset,kind,code,version,wire,installedHost,installedVersion));
+            }
+            if (upgrade) return new Plan(offers.isEmpty()?Step.BLOCKED:Step.RUNTIME_FIRST,List.copyOf(offers.values()));
+            return new Plan(Step.COMPONENTS,List.copyOf(offers.values()));
+        }
+    }
+
+    private static int code(JsonObject row,String key)throws IOException {
+        return (int)positive(row,key,2_100_000_000L);
+    }
+    record InstalledRuntime(long code,int protocol) {}
+    enum Step { HOST, COMPONENTS, RUNTIME_FIRST, BLOCKED }
+    record Plan(Step step,List<RuntimeOffer> offers) {}
+    static final int BUNDLED_RUNTIME=15,DSH_PROTOCOL=1;
+    enum Component {
+        RUNTIME(".runtime","VicoFun-Runtime-ARM64.apk"),
+        LEGACY_TOOLS(".tools","VicoFun-Tools-ARM64.apk"),
+        DSH(".dsh","VicoFun-DSH-ARM64.apk");
+        final String suffix,filename;
+        Component(String suffix,String filename){this.suffix=suffix;this.filename=filename;}
+    }
+    final class RuntimeOffer {
+        final Info host;
+        final Component kind;
+        final String packageName, url, sha, version, abi;
+        private final Picked picked;
+        final int code, protocol;
+        final long size, localCode;
+        final String localVersion;
+        private RuntimeOffer(Info origin, JsonObject asset, Component type, int code, String version,
+                             int protocol, long localCode, String localVersion) throws IOException {
+            require(type!=Component.LEGACY_TOOLS);
+            this.localCode=localCode; this.localVersion=localVersion;
+            host=origin; kind=type; packageName=origin.packageName()+type.suffix;
+            url=assetUrl(asset); size=positive(asset,"size",MAX_APK); sha=digest(asset);
+            abi="arm64-v8a";picked=null;
+            require(!sha.equals(host.sha256()));
+            this.code=code; this.version=version; this.protocol=protocol;
+        }
+        // Only a host-bundled digest can authorize a user-selected stream. No URL fallback.
+        RuntimeOffer(Info local,Component type,int code,String version,int protocol,long bytes,
+                     String digest,Picked input)throws IOException{
+            require((type==Component.RUNTIME?code>=BUNDLED_RUNTIME:type==Component.DSH&&code==2)
+                    &&input!=null&&protocol>0&&bytes>0&&bytes<=MAX_APK&&local.code()>0
+                    &&("arm64-v8a".equals(local.abi())||type==Component.DSH&&"x86_64".equals(local.abi())));
+            host=local;kind=type;packageName=local.packageName()+type.suffix;
+            localCode=local.code();localVersion=local.version();
+            url=null;size=bytes;sha=sha256(digest);abi=local.abi();picked=input;
+            this.code=code;this.version=version;this.protocol=protocol;
+        }
+        boolean local(){return picked!=null;}
+        boolean offered(long installed) {
+            return installed>=0 && code>installed;
+        }
+        // This method is called only after an explicit user action.
+        File download(File cache, Progress progress) throws IOException {
+            return local()?transfer(picked,size,sha,cache,progress):transfer(url,size,sha,cache,progress);
+        }
+    }
+
+    Release inspect(String packageName, String signerSha256, String[] deviceAbis) throws IOException {
         JsonObject release = readJson(LATEST, 512 * 1024, null);
         require(new JsonPrimitive(false).equals(release.get("draft"))
                 && new JsonPrimitive(false).equals(release.get("prerelease")));
@@ -170,7 +325,7 @@ final class GithubRelease {
         }
         require(selected != null);
         checkCancelled();
-        return code > installedCode ? selected : null;
+        return new Release(selected,assets,used);
     }
 
     private static String assetUrl(JsonObject asset) throws IOException {
@@ -192,10 +347,15 @@ final class GithubRelease {
 
     /** Use a dedicated app-private cache directory. Caller owns a successful file until installation. */
     File download(Info info, File directory, Progress progress) throws IOException {
-        require(info.url().startsWith(ASSETS)
-                && info.url().substring(ASSETS.length()).matches("[1-9][0-9]{0,18}")
-                && info.size() > 0 && info.size() <= MAX_APK);
-        sha256(info.sha256());
+        return transfer(info.url(),info.size(),info.sha256(),directory,progress);
+    }
+    private File transfer(String url,long size,String sha,File directory,Progress progress) throws IOException {
+        require(url.startsWith(ASSETS) && url.substring(ASSETS.length()).matches("[1-9][0-9]{0,18}")
+                && size>0 && size<=MAX_APK);
+        return transfer(()->transport.open(url),size,sha,directory,progress);
+    }
+    private File transfer(Picked input,long size,String sha,File directory,Progress progress) throws IOException {
+        sha256(sha);
         checkCancelled();
         Path cache = Files.createDirectories(directory.toPath());
         require(!Files.isSymbolicLink(cache));
@@ -203,7 +363,7 @@ final class GithubRelease {
         boolean success = false;
         try {
             try (OutputStream out = Files.newOutputStream(temp, LinkOption.NOFOLLOW_LINKS)) {
-                copy(info.url(), out, info.size(), info.sha256(), progress);
+                copy(input, out, size, sha, progress);
             }
             checkCancelled();
             success = true;
@@ -214,7 +374,7 @@ final class GithubRelease {
     }
 
     // Enforce the actual byte count regardless of Content-Length, even for chunked responses.
-    private void copy(String url, OutputStream out, long limit, String expected, Progress progress)
+    private void copy(Picked source, OutputStream out, long limit, String expected, Progress progress)
             throws IOException {
         MessageDigest digest;
         try {
@@ -225,7 +385,9 @@ final class GithubRelease {
         checkCancelled();
         long count = 0;
         long tick = System.nanoTime();
-        try (InputStream in = transport.open(url)) {
+        try (InputStream in = source.open()) {
+            require(in!=null);
+            if(active==null)reading=in; // A network Call owns cancellation of its socket.
             byte[] buffer = new byte[65536];
             while (true) {
                 checkCancelled();
@@ -242,6 +404,7 @@ final class GithubRelease {
                 }
             }
         } finally {
+            reading=null;
             active = null;
         }
         checkCancelled();
@@ -256,7 +419,7 @@ final class GithubRelease {
 
     private JsonObject readJson(String url, long limit, String expected) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        copy(url, bytes, limit, expected, null);
+        copy(()->transport.open(url), bytes, limit, expected, null);
         String json = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes.toByteArray())).toString();
         try (JsonReader reader = new JsonReader(new StringReader(json))) {
             reader.setStrictness(Strictness.STRICT);

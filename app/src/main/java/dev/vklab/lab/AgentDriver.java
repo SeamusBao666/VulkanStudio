@@ -11,29 +11,35 @@ import java.util.function.Consumer;
  */
 public interface AgentDriver extends AutoCloseable {
     enum Engine {
-        CODEX("Codex"), ADK("ADK"), KOOG("Koog");
+        CODEX("Codex"), ADK("ADK"), DSH("DeepSeek Harness"), ANTIGRAVITY("Antigravity");
+        // The official ACP runtime owns its account. Never bind it to an editor API credential.
+        public static List<Engine> editorAccounts(){return List.of(CODEX,ADK);}
         public final String title;
         Engine(String title){this.title=title;}
 
         public boolean supports(String provider){
             return switch(this){
-                case CODEX -> "CHATGPT".equals(provider)||"OPENAI".equals(provider)||"DEEPSEEK".equals(provider);
-                case ADK, KOOG -> this==ADK&&"LOCAL".equals(provider)||"CHATGPT".equals(provider)||"OPENAI".equals(provider)||"DEEPSEEK".equals(provider)
+                case DSH -> "DEEPSEEK".equals(provider)||"OPENAI".equals(provider)||"CLAUDE".equals(provider)
+                    ||"GEMINI".equals(provider)||"GLM".equals(provider);
+                case ANTIGRAVITY -> "ANTIGRAVITY".equals(provider);
+                case CODEX -> "CHATGPT".equals(provider)||"OPENAI".equals(provider)||"DEEPSEEK".equals(provider)||"GLM".equals(provider);
+                case ADK -> "LOCAL".equals(provider)||"CHATGPT".equals(provider)||"OPENAI".equals(provider)||"DEEPSEEK".equals(provider)
                     ||"GEMINI".equals(provider)||"CLAUDE".equals(provider)||"GLM".equals(provider);
             };
         }
     }
-    default Engine engine(){return Engine.KOOG;}
+    default Engine engine(){return Engine.ADK;}
     interface Adk extends AgentDriver {
         @Override default Engine engine(){return Engine.ADK;}
     }
-    /** Chat and existing callers keep their original provider. Load only the requested service. */
-    static AgentDriver open(){return open(Engine.KOOG);}
+    /** Chat uses the same provider codec, with no actions or task runner. */
+    static AgentDriver open(){return open(Engine.ADK);}
     static AgentDriver open(Engine engine){
         Class<? extends AgentDriver> type=switch(engine){
-            case KOOG -> AgentDriver.class;
             case ADK -> Adk.class;
-            case CODEX -> throw new UnsupportedOperationException("Codex requires the Android isolated service");
+            case DSH -> throw new UnsupportedOperationException("Pair the optional DeepSeek SDK first");
+            case ANTIGRAVITY -> throw new UnsupportedOperationException("Connect the official ACP client first");
+            case CODEX -> throw new UnsupportedOperationException("Codex requires the signed Android runtime");
         };
         var drivers=java.util.ServiceLoader.load(type,AgentDriver.class.getClassLoader()).iterator();
         var driver=drivers.next();
@@ -75,12 +81,41 @@ public interface AgentDriver extends AutoCloseable {
     interface Actions {
         List<Definition> definitions();
         Result call(String name,String arguments)throws IOException;
+        /** Bind a local UI row only. The ID is never added to the command or its result. */
+        default Actions forCall(String id){return this;}
     }
     interface Transport {
         void post(String json,Consumer<String> event)throws Exception;
         void text(String delta);
     }
+    /** Current user-authorized code only. The editor owns private documents and history. */
+    record Draft(String project,String revision,java.util.Map<String,String> files){
+        public Draft{files=java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(files));}
+    }
+    interface Workspace {
+        /** Bound to one authenticated native item. Execution still validates the current grant and target. */
+        interface Prepared {
+            Result invoke(Actions actions,Draft target,String name,String arguments)throws IOException;
+        }
+        default Prepared prepare(Draft target,String name,String arguments)throws IOException{return null;}
+        Draft snapshot() throws IOException;
+        default boolean awaitingState(){return false;}
+        default Result invoke(Actions actions,Draft target,String name,String arguments)throws IOException{
+            return actions.call(name,arguments);
+        }
+        Draft commit(Draft base,java.util.Map<String,String> files,String receipt) throws IOException;
+        String scope();
+        /** An isolated browser task has no project, filesystem grant or resumable thread. */
+        default boolean browserOnly(){return false;}
+        default boolean remember(){return false;}
+        boolean automatic();
+        boolean confirm(String summary) throws IOException;
+        boolean confirmPatch(String summary,java.util.Set<String> paths) throws IOException;
+    }
     interface Host extends Transport {
+        /** Previously validated history only. Never restores a permission or an action. */
+        default void resumeMessages(java.util.Set<String> digests){}
+        default Workspace workspace() throws IOException {throw new IOException("Workspace unavailable");}
         Actions actions();
         void tool(String id,String name,Phase phase);
         /** Drain user additions before acting on a reply or submitting a batch of results. */
@@ -88,14 +123,16 @@ public interface AgentDriver extends AutoCloseable {
     }
 
     record Model(String provider,String id,String effort,long contextTokens,long outputTokens,boolean vision,
-                 boolean video,boolean pdf){
-        public Model(String provider,String id,String effort,long contextTokens,long outputTokens,boolean vision){
-            this(provider,id,effort,contextTokens,outputTokens,vision,false,false);
+                 Media media){
+        /** Effective input types after the adapter intersects model and wire capabilities. */
+        record Media(boolean video,boolean pdf){
+            static final Media NONE=new Media(false,false);
         }
-        /** Both the selected model and this connection must implement the input type. */
+        public Model(String provider,String id,String effort,long contextTokens,long outputTokens,boolean vision){
+            this(provider,id,effort,contextTokens,outputTokens,vision,Media.NONE);
+        }
         public boolean accepts(String mime){
-            return vision&&"GEMINI".equals(provider)&&
-                (video&&"video/mp4".equals(mime)||pdf&&"application/pdf".equals(mime));
+            return vision&&(media.video()&&"video/mp4".equals(mime)||media.pdf()&&"application/pdf".equals(mime));
         }
     }
     /** One tool-free Chat prompt. Has no access to Host or Actions. */

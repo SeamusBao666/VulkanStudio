@@ -23,7 +23,6 @@ import java.nio.charset.CharacterCodingException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Base64;
-import java.util.Locale;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -75,13 +74,15 @@ final class ChatGptResponses {
     private static final Observer NONE=new Observer(){};
     private final Observer observer;
     private final BooleanSupplier sessionActive;
-    // One task owns one connection. Never reuse a catalog across tokens or sessions.
+    // Connections are per task. Only the authenticated provider can attach its current login directory.
     private JSONObject catalog;
     private String catalogOwner;
     void reuseCatalogFor(String tokenFingerprint){
         if(!tokenFingerprint.equals(catalogOwner))catalog=null;
         catalogOwner=tokenFingerprint;
     }
+    JSONObject directory(){return catalog;}
+    void attachDirectory(JSONObject value){catalog=value;}
     ChatGptResponses(){this(NONE,()->true);}
     ChatGptResponses(Observer observer,BooleanSupplier sessionActive){
         this.observer=observer;
@@ -138,6 +139,50 @@ final class ChatGptResponses {
     /** Blocking, for use on an I/O executor only. No retry or billing fallback. */
     String generate(String accessToken, String instructions, String userText) throws Exception {
         return generate(accessToken,instructions,userText,List.of(),Selection.AUTO);
+    }
+
+    // Reuse the exact provider selector, without an extra catalog request or a guessed first row.
+    String catalogDefault(boolean image,boolean agent){
+        if(catalog==null||catalogOwner==null)return "";
+        Turn turn=new Turn();
+        turn.image=image;
+        turn.agent=agent;
+        try{return select(turn,catalog);}
+        catch(Failure unavailable){return "";}
+    }
+
+    List<Model> imageModels(){
+        var turn=new Turn();
+        turn.image=true;
+        turn.listing=true;
+        try{select(turn,catalog);}
+        catch(Failure unavailable){return List.of();}
+        return List.copyOf(turn.choices);
+    }
+    String initialModel(){return initialModel(catalog);}
+    private static String initialModel(JSONObject catalog){
+        var all=catalog==null?null:catalog.optJSONArray("models");
+        var first=new ModelProvider.Recommendation();
+        if(catalog!=null)first.page(catalog);
+        for(int i=0;all!=null&&i<all.length();i++){
+            var row=all.optJSONObject(i);
+            // SIWC permits only visibility=list rows in the account picker.
+            if(row!=null&&"list".equals(row.opt("visibility")))first.accept(row,identifier(row.opt("slug")));
+        }
+        return first.id();
+    }
+    static Boolean tools(JSONObject raw,String slug){
+        var all=raw==null?null:raw.optJSONArray("models");
+        for(int i=0;all!=null&&i<all.length();i++){
+            var row=all.optJSONObject(i);
+            if(row!=null&&"list".equals(row.opt("visibility"))&&slug.equals(row.opt("slug")))return tools(row);
+        }
+        return null;
+    }
+    private static Boolean tools(JSONObject row){
+        Object tools=row.opt("supports_tools"),functions=row.opt("supports_function_calling");
+        if(Boolean.FALSE.equals(tools)||Boolean.FALSE.equals(functions))return false;
+        return Boolean.TRUE.equals(tools)||Boolean.TRUE.equals(functions)?Boolean.TRUE:null;
     }
 
     List<Model> models(String token,boolean image) throws Exception {
@@ -247,7 +292,7 @@ final class ChatGptResponses {
             turn.check();
             observer.stage(Stage.MODELS);
             String model;
-            if(!turn.listing&&catalog!=null&&catalogOwner!=null)model=select(turn,catalog);
+            if((!turn.listing||turn.agent)&&catalog!=null&&catalogOwner!=null)model=select(turn,catalog);
             else{
                 model=request(turn,accessToken,null);
                 if(catalogOwner!=null)catalog=turn.catalog;
@@ -402,13 +447,13 @@ final class ChatGptResponses {
         return result.toString("UTF-8");
     }
 
-    // Prefer a listed coding model if offered. Otherwise use the first eligible
-    // text model in service order, and show its actual name on the result.
+    // Listing and sending use the same account directory. An unsupported default
+    // must prompt for a choice, even if another model could satisfy the request.
     static String select(Turn turn, JSONObject catalog) throws Failure {
         JSONArray models = catalog.optJSONArray("models");
         turn.choices.clear();
         Model chosen = null;
-        int best = -1;
+        String requested=turn.selection.slug().isEmpty()?initialModel(catalog):turn.selection.slug();
         for (int i=0; models != null && i<models.length(); i++) {
             JSONObject m = models.optJSONObject(i);
             if (m == null || !"list".equals(m.opt("visibility"))) continue;
@@ -417,33 +462,26 @@ final class ChatGptResponses {
             if (slug.isEmpty() || !accepts(inputs,"text") ||
                     !accepts(m.optJSONArray("output_modalities"),"text") ||
                     (turn.image && (inputs==null||!accepts(inputs,"image")))) continue;
-            if(turn.agent&&(Boolean.FALSE.equals(m.opt("supports_tools"))||
-                    Boolean.FALSE.equals(m.opt("supports_function_calling"))))continue;
-            String name = slug.toLowerCase(Locale.ROOT);
-            if (name.matches(".*(audio|realtime|image|embedding|moderation|transcri|whisper|tts|sora).*")) continue;
-            int score = (turn.image && inputs != null ? 2 : 0) + (name.contains("codex") ? 1 : 0);
+            Boolean support=tools(m);
+            if(turn.agent&&Boolean.FALSE.equals(support))continue;
             String title=m.optString("display_name","").strip();
             if(title.isBlank()||title.length()>80||title.chars().anyMatch(Character::isISOControl))title=slug;
-            Boolean support=Boolean.FALSE.equals(m.opt("supports_tools"))||Boolean.FALSE.equals(m.opt("supports_function_calling"))
-                    ?Boolean.FALSE:Boolean.TRUE.equals(m.opt("supports_tools"))||Boolean.TRUE.equals(m.opt("supports_function_calling"))
-                    ?Boolean.TRUE:null;
             Model choice=new Model(slug,ModelProvider.toolTitle(title,support),efforts(m),identifier(m.opt("default_reasoning_level")));
             turn.choices.add(choice);
-            if (!turn.selection.slug().isEmpty() && !slug.equals(turn.selection.slug())) continue;
-            if (score > best) {
-                chosen=choice;best=score;
-                if(turn.agent)turn.spec=new AgentDriver.Model("CHATGPT",slug,turn.selection.effort(),
-                    m.optLong("context_window",0),m.optLong("max_output_tokens",0),
-                    inputs!=null&&accepts(inputs,"image"));
-            }
+            if(chosen!=null||!requested.equals(slug))continue;
+            chosen=choice;
+            if(turn.agent)turn.spec=new AgentDriver.Model("CHATGPT",slug,turn.selection.effort(),
+                m.optLong("context_window",0),m.optLong("max_output_tokens",0),
+                inputs!=null&&accepts(inputs,"image"));
         }
+        if(turn.listing&&!turn.agent)return "";
         if (chosen != null) {
             if(!turn.selection.effort().isEmpty() && !chosen.efforts().contains(turn.selection.effort()))
                 throw new Failure("思考强度已不可用，请重新选择模型和强度");
             turn.modelName=chosen.title();
             return chosen.slug();
         }
-        if(!turn.selection.slug().isEmpty())
+        if(!requested.isEmpty())
             throw new Failure(turn.image?"所选模型不可用或不支持截图，请重选或取消附图":"所选模型已不可用，请重新选择",0,turn.image?"no_vision":"","", "","");
         if (turn.image) throw new Failure("当前没有可接收截图的文本模型，请取消附图后再试",0,"no_vision","","","");
         throw new Failure("当前 ChatGPT 账户没有可用的文本模型，请检查账户和授权");

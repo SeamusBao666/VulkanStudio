@@ -1,31 +1,15 @@
 package dev.vklab.lab.agent
 
-import ai.koog.http.client.ktor.KtorKoogHttpClient
-import ai.koog.prompt.executor.clients.openai.OpenAIClientSettings
-import ai.koog.prompt.executor.llms.MultiLLMPromptExecutor
-import ai.koog.prompt.executor.model.PromptExecutor
-import ai.koog.prompt.llm.LLMCapability
-import ai.koog.prompt.llm.LLModel
-import ai.koog.prompt.llm.LLMProvider
-import io.github.oshai.kotlinlogging.KotlinLogging
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.*
-import io.ktor.client.plugins.sse.SSE
-import io.ktor.client.plugins.sse.SSECapability
-import io.ktor.client.request.HttpResponseData
-import io.ktor.client.request.ResponseAdapterAttributeKey
-import io.ktor.utils.io.ByteReadChannel
-import io.ktor.http.*
+import dev.vklab.lab.AgentDriver
+import java.util.function.Consumer
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 
-/** In-memory HTTP boundary shared by the signed-out compatibility and task fixtures. */
+/** In-memory transport for the current ADK service. No connections or credentials. */
 internal object FixtureApi {
-    fun model(deepSeek: Boolean, id: String = if (deepSeek) "deepseek-v4-pro" else "gpt-5.4-mini"): LLModel {
-        val provider = if (deepSeek) LLMProvider.DeepSeek else LLMProvider.OpenAI
-        return LLModel(provider, id,
-            listOf(LLMCapability.Completion, LLMCapability.OpenAIEndpoint.Completions, LLMCapability.Tools, LLMCapability.Thinking))
-    }
+    fun model(deepSeek: Boolean) = AgentDriver.Model(
+        if (deepSeek) "DEEPSEEK" else "OPENAI",
+        if (deepSeek) "deepseek-v4-pro" else "gpt-5.4-mini", "high", 400000, 128000, false)
 
     fun call(id: String, name: String, args: JsonObject) = buildJsonObject {
         put("id", id)
@@ -144,40 +128,44 @@ internal object FixtureApi {
         }
     }
 
-    suspend fun <T> withProvider(
-        model: LLModel, schemas: Map<String, JsonObject>, events: AgentEvents,
-        effort: String = "high", streaming: Boolean = true, fault: Fault = Fault.NONE,
-        respondTo: suspend (JsonObject) -> JsonObject, run: suspend (PromptExecutor) -> T,
-    ): T {
+    suspend fun drive(
+        model: AgentDriver.Model,
+        tools: Collection<StudioAction>,
+        instructions: String,
+        task: String,
+        events: (String, String, AgentDriver.Phase) -> Unit,
+        onDelta: (String) -> Unit = {},
+        fault: Fault = Fault.NONE,
+        respondTo: suspend (JsonObject) -> JsonObject,
+    ): String = runInterruptible(Dispatchers.IO) {
+        val offered = tools.associateBy { it.name }
         var attempt = 0
-        val handler: MockRequestHandler = { request ->
-            val body = Json.parseToJsonElement(request.body.toByteArray().decodeToString()).jsonObject
-            attempt++
-            val answer = respondTo(body)
-            val cut = if (fault != Fault.AFTER_TOOLS) fault else if (attempt == 1) Fault.NONE else Fault.NO_TERMINAL
-            if (streaming) {
+        class FixtureActions(private val id: String) : AgentDriver.Actions {
+            override fun forCall(id: String) = FixtureActions(id)
+            override fun definitions() = tools.map {
+                AgentDriver.Definition(it.name, it.description, it.schema.toString(), it.maxParallel)
+            }
+            override fun call(name: String, arguments: String) = runBlocking {
+                offered.getValue(name).call(id, Json.parseToJsonElement(arguments).jsonObject)
+            }
+        }
+        val actions = FixtureActions("fixture")
+        val host = object : AgentDriver.Host {
+            override fun actions() = actions
+            override fun post(payload: String, event: Consumer<String>) {
+                val body = Json.parseToJsonElement(payload).jsonObject
                 check(body.getValue("stream").jsonPrimitive.boolean)
                 check(body.getValue("stream_options").jsonObject.getValue("include_usage").jsonPrimitive.boolean)
-                val response = respond(stream(answer, model.provider == LLMProvider.DeepSeek, cut), HttpStatusCode.OK,
-                    headersOf(HttpHeaders.ContentType, "text/event-stream"))
-                @OptIn(io.ktor.utils.io.InternalAPI::class)
-                val decoded = request.attributes[ResponseAdapterAttributeKey].adapt(request, response.statusCode,
-                    response.headers, response.body as ByteReadChannel, request.body, response.callContext)
-                HttpResponseData(response.statusCode, response.requestTime, response.headers, response.version,
-                    checkNotNull(decoded), response.callContext)
-            } else respond(answer.toString(), HttpStatusCode.OK,
-                headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()))
+                attempt++
+                val answer = runBlocking { respondTo(body) }
+                val cut = if (fault != Fault.AFTER_TOOLS) fault else if (attempt == 1) Fault.NONE else Fault.NO_TERMINAL
+                stream(answer, model.provider() == "DEEPSEEK", cut).lineSequence()
+                    .filter { it.startsWith("data: ") }.forEach { event.accept(it.removePrefix("data: ")) }
+            }
+            override fun text(delta: String) = onDelta(delta)
+            override fun tool(id: String, name: String, phase: AgentDriver.Phase) = events(id, name, phase)
+            override fun update(): AgentDriver.Turn? = null
         }
-        // Use Ktor's own SSE response adapter with a deterministic in-memory body.
-        val engine = object : MockEngine(MockEngineConfig().apply { addHandler(handler) }) {
-            override val supportedCapabilities = super.supportedCapabilities + SSECapability
-        }
-        HttpClient(engine) { install(SSE) }.use { http ->
-            val transport = KtorKoogHttpClient("studio-fixture", KotlinLogging.logger("fixture"), http) {}
-            val llm = StudioChatClient(transport, OpenAIClientSettings(baseUrl = "https://fixture.invalid/"), schemas, effort)
-            val executor = if (streaming) StreamingExecutor(model.provider, llm, events)
-                else MultiLLMPromptExecutor(mapOf(model.provider to llm))
-            return executor.use { run(it) }
-        }
+        AgentDriver.open(AgentDriver.Engine.ADK).use { it.run(host, model, instructions, task, emptyList()) }
     }
 }

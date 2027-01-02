@@ -48,7 +48,7 @@ final class ApiReply {
             }
         }
     }
-    // Transport framing and usage only. Koog owns all content and call assembly.
+    // Transport framing and usage only. The provider codec assembles complete calls.
     private void event(String value,java.util.function.Consumer<String> sink)throws Exception{
         require(!ended);
         if((vendor==ApiVendor.OPENAI||vendor==ApiVendor.DEEPSEEK||vendor==ApiVendor.GLM)&&value.equals("[DONE]")){

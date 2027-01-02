@@ -235,6 +235,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('apk', nargs='?', type=Path)
     parser.add_argument('--results', type=Path, help='UTF-8 am instrument output for -e exercise true')
-    parser.add_argument("--lite", action="store_true", help="Require the ADK/Koog-only APK")
+    parser.add_argument("--lite", action="store_true", help="Require the ADK-only APK")
     args = parser.parse_args()
     check(args.apk, args.results, lite=args.lite)

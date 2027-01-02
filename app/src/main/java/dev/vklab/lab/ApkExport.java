@@ -22,6 +22,7 @@ final class ApkExport {
     record Options(String id,String label,String version,int code,String icon,String key,List<String> abis) {
         static boolean validId(String id){
             return id!=null&&id.length()<=127&&id.matches("[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+")
+                    &&!id.equals("dev.vklab.lab.runtime")&&!id.equals(BuildConfig.APPLICATION_ID+".runtime")
                     &&!id.equals("dev.vklab.lab")&&!id.equals("dev.vklab.lab.spatial")&&!id.equals("dev.vklab.lab.koog")
                     &&!id.equals("dev.vklab.lab.koog.protest")&&!id.equals("dev.vklab.lab.agent.preview")
                     &&!id.equals("dev.vklab.lab.web.preview")&&!id.equals("dev.vklab.lab.web.media")

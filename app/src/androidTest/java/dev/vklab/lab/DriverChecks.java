@@ -768,10 +768,10 @@ final class DriverChecks {
             var popup=(PopupWindow)field(field(panel,"menus"),"popup");
             var rows=(ViewGroup)((ViewGroup)popup.getContentView()).getChildAt(0);
             View choice=null;
-            boolean deprecated=false,unavailable=false;
+            boolean unavailable=false;
             int selected=0;
-            var order=List.of(a.getString(R.string.ui_chat_mode),"Agent · Codex","Agent · ADK","Agent · Koog");
-            check(rows.getChildCount()==5,"expected caption and four flat choices");
+            var order=List.of(a.getString(R.string.ui_chat_mode),"Agent · Codex","Agent · ADK");
+            check(rows.getChildCount()==4,"expected caption and three flat choices");
             for(int i=0;i<rows.getChildCount();i++){
                 var item=rows.getChildAt(i);
                 String label=Objects.toString(item.getContentDescription(),"");
@@ -782,11 +782,10 @@ final class DriverChecks {
                     for(int j=0;j<group.getChildCount();j++)fits((android.widget.TextView)group.getChildAt(j));
                     if(item.isSelected())selected++;
                 }
-                if(label.startsWith("Agent · Koog · "))deprecated=label.contains(a.getString(R.string.engine_deprecated));
                 if(label.startsWith("Agent · Codex · "))unavailable=BuildConfig.CODEX_ISOLATED?item.isEnabled():
                     !item.isEnabled()&&label.contains(a.getString(R.string.engine_no_server));
             }
-            check(selected==1&&deprecated&&unavailable,"missing driver status or reason");
+            check(selected==1&&unavailable,"missing driver status or reason");
             check(choice!=null&&choice.isEnabled()&&choice.performClick(),"choice missing");
             return null;
         });
@@ -897,7 +896,7 @@ final class DriverChecks {
             check(main(()->a.unsaved()&&CODE.equals(Project.load(a,key).source())),"manual draft overwritten");
             test.checkpoint("Manual prefix edit, undo/redo, unsaved draft retained");
             relayEdit(panel,AgentDriver.Engine.CODEX,key,typed,17,42,"HUMAN-42");
-            relayEdit(panel,AgentDriver.Engine.KOOG,key,typed.replace("value=17","value=42"),42,73,"HUMAN-73");
+            relayEdit(panel,AgentDriver.Engine.ADK,key,typed.replace("value=17","value=42"),42,73,"HUMAN-73");
         }finally{
             if(main(()->!a.operator.active()&&panel.engine()!=saved)){
                 test.runOnMainSync(a::ai);
@@ -907,7 +906,7 @@ final class DriverChecks {
             check(a.getSharedPreferences("agent_driver",0).edit().commit(),"relay preference flush");
         }
         check(panel.engine()==saved,"relay driver restore");
-        out.putString("driver-relay","PASS · ADK → manual → Codex → Koog, one project, undo/redo and three real runs");
+        out.putString("driver-relay","PASS · ADK → manual → Codex → ADK, one project, undo/redo and three real runs");
     }
     private void picker(Bundle out)throws Exception{
         test.runOnMainSync(a::ai);
@@ -915,7 +914,7 @@ final class DriverChecks {
         var panel=(CodexPanel)field(field(a,"assistant"),"codex");
         if(!BuildConfig.CHATGPT_PLAN)test.verifyProviderChoice(a,panel);
         var old=panel.engine();
-        var other=old==AgentDriver.Engine.KOOG?AgentDriver.Engine.ADK:AgentDriver.Engine.KOOG;
+        var other=AgentDriver.Engine.ADK;
         var input=(EditText)field(panel,"input");
         var history=(AiHistory)field(panel,"history");
         String scope=main(()->a.current().key()),thread=history.selected(scope);
@@ -950,12 +949,12 @@ final class DriverChecks {
         }
         check(panel.engine()==old,"original driver not restored");
         check(a.getSharedPreferences("agent_driver",0).edit().commit(),"flush restored driver");
-        out.putString("picker","PASS · flat menu, Codex availability, Koog deprecated, ADK switch, tool-free Chat, history, draft and two attachments");
+        out.putString("picker","PASS · flat menu, Codex availability, ADK switch, tool-free Chat, history, draft and two attachments");
     }
 
     void run(String mode,Bundle out)throws Exception{
         var ctx=test.getTargetContext();
-        check(mode.matches("driver-(licenses|picker|relay|system-stop-(arm|read)|background-(openai|deepseek|claude|gemini|glm|seed|read)|account-(seed|read|glm|models)|upgrade-(save|read|stored|pick|persisted|mode)|auto-codex|tls|compact(-plan)?-codex|ui-(openai|deepseek|flash|plan(-picker|-background)?|claude|gemini|glm)|(render-|runtime-)?(koog|adk|codex))")&&preview(ctx)
+        check(mode.matches("driver-(licenses|picker|relay|system-stop-(arm|read)|background-(openai|deepseek|claude|gemini|glm|seed|read)|account-(seed|read|glm|models)|upgrade-(save|read|stored|pick|persisted|mode)|auto-codex|tls|compact(-plan)?-codex|ui-(openai|deepseek|flash|plan(-picker|-background)?|claude|gemini|glm)|(render-|runtime-)?(adk|codex))")&&preview(ctx)
             &&!new ChatGptAuth(ctx).signedIn(),"disposable preview AVD only");
         check(ApiVendor.selected==null&&Arrays.stream(ApiVendor.values()).noneMatch(ApiVendor::ready),"connected account");
         if(mode.equals("driver-licenses")){
@@ -998,7 +997,7 @@ final class DriverChecks {
             out.putString("tls","PASS · Android local trust, untrusted CA, hostname mismatch");
             return;
         }
-        engine=mode.endsWith("-codex")?AgentDriver.Engine.CODEX:mode.endsWith("-adk")?AgentDriver.Engine.ADK:AgentDriver.Engine.KOOG;
+        engine=mode.endsWith("-codex")?AgentDriver.Engine.CODEX:AgentDriver.Engine.ADK;
         a=(StudioActivity)test.startActivitySync(new Intent(ctx,StudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         test.awaitUi(a::foreground,"foreground");
         ui=a.deviceUi();

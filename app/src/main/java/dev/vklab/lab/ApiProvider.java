@@ -15,7 +15,7 @@ final class ApiProvider implements AgentProvider {
     private final long generation;
     private final Observer events;
     private final Open open;
-    private final CodexResponses codex=new CodexResponses();
+    private final CodexResponses codex=new CodexResponses(BuildConfig.CLI_RUNTIME,BuildConfig.CLI_RUNTIME);
     private volatile boolean closed;
     private volatile HttpsURLConnection active;
     private volatile String name="";
@@ -43,6 +43,7 @@ final class ApiProvider implements AgentProvider {
             check();
             key=vendor.credential();
             if(vendor==ApiVendor.GLM)return vendor.models(image,false);
+            vendor.markAttempt(generation);
         }
         try{
             check();
@@ -146,18 +147,29 @@ final class ApiProvider implements AgentProvider {
             return model;
         }
     }
+    // The driver-independent model lookup is shared with Codex. Only enforce Chat
+    // protocol flags on the Chat/ADK wire. Responses has its own independent checks.
+    private String resolveChat(Selection choice,boolean image,boolean tools)throws IOException{
+        synchronized(vendor){
+            String id=resolve(choice,image,tools);
+            if(vendor.rejectsChat(id,tools))
+                throw new Failure(vendor.title+" 目录未开放所需的对话或工具接口",Reason.OTHER);
+            return id;
+        }
+    }
     @Override public long contextTokens(Selection choice,boolean image)throws IOException{
         return vendor.agentSpec(resolve(choice,image,false),choice.effort()).contextTokens();
     }
     public String complete(Request request)throws Exception{
         var choice=request.choice();
         var images=request.images();
-        var model=vendor.agentSpec(resolve(choice,!images.isEmpty(),false),choice.effort());
+        var model=vendor.agentSpec(resolveChat(choice,!images.isEmpty(),false),choice.effort());
+        var selected=new Selection(model.id(),choice.effort());
         final Failure[] error={null};
         try(var driver=AgentDriver.open()){
             return driver.chat(new AgentDriver.Transport(){
                 public void post(String body,java.util.function.Consumer<String> sink)throws Exception{
-                    try{send(choice,body,sink,(n,i)->{},false);}
+                    try{send(selected,body,sink,(n,i)->{},false);}
                     catch(Failure failure){error[0]=failure;throw failure;}
                 }
                 public void text(String delta){events.output(delta.length());events.delta(delta);}
@@ -183,20 +195,106 @@ final class ApiProvider implements AgentProvider {
     }
     @Override public void streamCodex(Selection choice,String body,java.util.function.Consumer<String> sink,
                                       Admission admission)throws Exception{
+        var directory=vendor.directorySnapshot();
+        if(choice.slug().isEmpty()&&automatic!=null)choice=automatic;
         String model=resolve(choice,false,true);
         if(!vendor.codexSupported(model,choice.effort()))
             throw new Failure("该模型或思考强度不支持 Codex Responses，请重新选择",Reason.OTHER);
-        var spec=vendor.agentSpec(model,vendor.codexEffort(choice.effort()));
+        var spec=vendor.agentSpec(model,vendor.codexEffort(model,choice.effort()));
         var request=codex.prepare(spec,body,vendor.imageLimit(model));
         byte[] payload=ModelProvider.utf8(request.body(),vendor.bodyLimit());
         admission.before(request.characters(),request.image());
-        resolve(choice,request.image(),true);
-        post(vendor.codexUrl(),payload,(input,type)->{
+        resolve(new Selection(model,choice.effort()),request.image(),true);
+        post(vendor.codexUrl(),payload,directory,(input,type)->{
             codex.forward(input,type,events,this::check,sink);
             return null;
         });
     }
-    // Koog serializes messages. Only the selected app account decides the model,
+    private static final String DSH_URL="https://api.deepseek.com/anthropic/v1/messages";
+    // The caller validates the exact SDK prompt, tools, history and complete raw reply.
+    // This account boundary pins the directory entry, reasoning choice and destination.
+    // Only recognize the literal SSE header for a progress hint. Framing, provider
+    // identity, tools and trailing bytes are still checked over the entire response.
+    private static final class EndMarker {
+        private static final byte[] NAME="event: message_stop".getBytes(UTF_8);
+        private int at;
+        private boolean seen;
+        boolean found(byte[] part,int length){
+            if(seen)return false;
+            for(int i=0;i<length;i++){
+                byte b=part[i];
+                if(b=='\n'){
+                    if(at==NAME.length){seen=true;return true;}
+                    at=0;
+                }else if(at==NAME.length&&b=='\r')continue;
+                else if(at==6&&b=='m')at=8; // optional space after "event:"
+                else if(at>=0&&at<NAME.length&&b==NAME[at])at++;
+                else at=-1;
+            }
+            return false;
+        }
+    }
+    void streamDsh(Selection choice,String body,java.util.function.Consumer<String> sink,
+                   Admission admission)throws Exception{
+        var directory=vendor.directorySnapshot();
+        String id=choice.slug();
+        if(vendor!=ApiVendor.DEEPSEEK){
+            if(!DshRoute.allows(vendor,choice,false)||!id.equals(resolve(choice,false,true)))
+                throw new Failure("DSH 需要重新核对当前目录、型号和工具能力",Reason.OTHER);
+            // The driver already checked the exact path (including Gemini ID), history,
+            // tool schemas, limits and effort. Only this provider chooses the remote endpoint.
+            var request=ApiReply.strict(body);
+            if(vendor==ApiVendor.GEMINI?request.has("model")||request.has("stream"):
+                !id.equals(request.opt("model"))||!Boolean.TRUE.equals(request.opt("stream"))||
+                vendor==ApiVendor.OPENAI&&!Boolean.FALSE.equals(request.opt("store")))
+                throw new Failure("DSH 请求与所选协议或型号不匹配",Reason.OTHER);
+            deliverDsh(vendor==ApiVendor.OPENAI?vendor.codexUrl():vendor.url(id),
+                ModelProvider.utf8(body,vendor.bodyLimit()),body.length(),directory,sink,admission);
+            return;
+        }
+        if(directory==null||!directory.allowsDsh(id)||!vendor.listed(id))
+            throw new Failure("DSH 需要从当前 DeepSeek 目录选择支持 Messages 和工具的模型",Reason.OTHER);
+        String level=switch(choice.effort()){case "off"->"none";case ""->"high";default->choice.effort();};
+        boolean off=level.equals("none");
+        var efforts=directory.advertised(id).model().efforts();
+        if(!Set.of("none","low","high","max").contains(level)||!efforts.isEmpty()&&!efforts.contains(level)||
+                !id.equals(resolve(new Selection(id,choice.effort().isEmpty()?"":level),false,true)))
+            throw new Failure("DSH 不支持当前思考强度",Reason.OTHER);
+        byte[] payload=ModelProvider.utf8(body,vendor.bodyLimit());
+        try{
+            var request=ApiReply.strict(body);
+            if(!id.equals(request.opt("model"))||!Boolean.TRUE.equals(request.opt("stream"))||
+                    !Protocol.same(Protocol.obj("type",off?"disabled":"enabled"),request.opt("thinking"))||
+                    (off?request.has("output_config"):!Protocol.same(Protocol.obj("effort",level),request.opt("output_config"))))
+                throw new IOException();
+        }catch(Exception bad){throw new Failure("DSH 请求与所选模型或思考强度不匹配",Reason.OTHER);}
+        deliverDsh(DSH_URL,payload,body.length(),directory,sink,admission);
+    }
+    private void deliverDsh(String endpoint,byte[] payload,int characters,ApiCatalog directory,
+                            java.util.function.Consumer<String> sink,Admission admission)throws Exception{
+        checkDirectory(directory);
+        admission.before(characters,false);
+        String reply=post(endpoint,payload,directory,(input,type)->{
+            if(type==null||!"text/event-stream".equalsIgnoreCase(type.split(";",2)[0].trim()))throw new IOException();
+            var out=new ByteArrayOutputStream();
+            var marker=new EndMarker();
+            byte[] buffer=new byte[8192];
+            for(int n;(n=input.read(buffer))!=-1;){
+                checkDirectory(directory);
+                if(out.size()+n>Math.min(8*1024*1024,ModelProvider.requestBudget()))
+                        throw new Failure("DSH 响应超过本机安全接收容量。本批未执行，请分段处理。",Reason.INTERRUPTED);
+                out.write(buffer,0,n);
+                events.received(n);
+                if(marker.found(buffer,n))events.stage(Stage.CHECKING);
+            }
+            String text=UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(out.toByteArray())).toString();
+            if(!(text.endsWith("\n\n")||text.endsWith("\r\n\r\n")))throw new IOException();
+            return text;
+        });
+        checkDirectory(directory);
+        sink.accept(reply);
+    }
+    // The provider codec serializes messages. Only the selected app account decides the model,
     // destination and credentials. Never follow a remote attachment or redirect.
     private void send(Selection choice,String body,java.util.function.Consumer<String> sink,
                       Admission admission,boolean agent)throws Exception{
@@ -242,7 +340,8 @@ final class ApiProvider implements AgentProvider {
             }
         }
         if(agent&&choice.slug().isEmpty()&&automatic!=null)choice=automatic;
-        String model=resolve(choice,images>0,agent);
+        var directory=vendor.directorySnapshot();
+        String model=resolveChat(choice,images>0,agent);
         if(attachment!=null&&!vendor.agentSpec(model,choice.effort()).accepts(attachment))throw invalidImage();
         if(!google&&(!model.equals(request.opt("model"))||!Boolean.TRUE.equals(request.opt("stream")))||
                 vendor==ApiVendor.OPENAI&&!Boolean.FALSE.equals(request.opt("store")))
@@ -251,19 +350,26 @@ final class ApiProvider implements AgentProvider {
             throw new Failure("图片数量超过 "+model+" 的单次请求上限，未发送",Reason.OTHER);
         byte[] bytes=ModelProvider.utf8(body,vendor.bodyLimit());
         admission.before(body.length()-images,images>0);
-        post(vendor.url(model),bytes,(input,type)->{
+        post(vendor.url(model),bytes,directory,(input,type)->{
             new ApiReply(vendor,events).forward(input,type,this::check,sink);
             return null;
         });
     }
     private Failure invalidImage(){return new Failure("所选连接不支持此附件，未发送",Reason.OTHER);}
     private interface Decoder {String read(InputStream input,String type)throws Exception;}
-    private String post(String endpoint,byte[] payload,Decoder decoder)throws Exception{
+    // Approval and foreground waits can suspend. The payload was built for one immutable
+    // directory snapshot, including protocol, effort, tool and attachment capabilities.
+    private void checkDirectory(ApiCatalog directory)throws IOException{
+        check();
+        if(directory!=vendor.directorySnapshot())
+            throw new Failure("模型目录已更新，请核对所选模型后重试，未发送",Reason.OTHER);
+    }
+    private String post(String endpoint,byte[] payload,ApiCatalog directory,Decoder decoder)throws Exception{
         final String key;
-        synchronized(vendor){check();key=vendor.credential();}
+        synchronized(vendor){checkDirectory(directory);key=vendor.credential();}
         HttpsURLConnection connection=null;
         try{
-            events.beforePost();check();
+            events.beforePost();checkDirectory(directory);
             active=connection=open.connection(new URL(endpoint));
             check();
             connection.setConnectTimeout(30000);connection.setReadTimeout(900000);
@@ -272,9 +378,15 @@ final class ApiProvider implements AgentProvider {
             connection.setFixedLengthStreamingMode(payload.length);
             connection.setRequestProperty("Content-Type","application/json");
             connection.setRequestProperty("Cache-Control","no-store");
-            connection.setRequestProperty("Accept","text/event-stream, application/json");
-            authenticate(connection,key);
-            events.stage(Stage.UPLOAD);check();
+            if(vendor==ApiVendor.DEEPSEEK&&DSH_URL.equals(endpoint)){
+                connection.setRequestProperty("Accept","text/event-stream");
+                connection.setRequestProperty("x-api-key",key);
+                connection.setRequestProperty("anthropic-version","2023-06-01");
+            }else{
+                connection.setRequestProperty("Accept","text/event-stream, application/json");
+                authenticate(connection,key);
+            }
+            events.stage(Stage.UPLOAD);checkDirectory(directory);
             try(OutputStream out=connection.getOutputStream()){
                 for(int at=0;at<payload.length;){
                     check();int length=Math.min(16384,payload.length-at);
@@ -283,7 +395,13 @@ final class ApiProvider implements AgentProvider {
             }
             events.stage(Stage.WAITING);
             int status=connection.getResponseCode();
-            if(status!=200)throw http(status,connection);
+            if(status!=200){
+                if((status==400||status==404||status==422)&&endpoint.endsWith("/responses"))
+                    throw new Failure(vendor.title+" Responses HTTP "+status+(status==404?
+                        " · 模型或接口不可用，请核对型号和账号权限":
+                        " · 请求被拒绝，请核对所选模型的工具、图片、推理强度和上下文限制"),Reason.OTHER);
+                throw http(status,connection);
+            }
             check();events.stage(Stage.HEADERS);
             try(InputStream in=connection.getInputStream()){
                 String result=decoder.read(in,connection.getContentType());

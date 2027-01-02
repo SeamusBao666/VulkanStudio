@@ -226,7 +226,34 @@ public class PlatformFlow {
         ProjectShortcuts.forget(a,key);
         assertNull(ProjectShortcuts.resolve(a,intent));
     }
-    private AlertDialog pending(){return ReflectionHelpers.getStaticField(StudioFunctions.class,"pending");}
+    private AlertDialog pending(){return a.approvals.pending(StudioFunctions.class);}
+    @Test public void consentOwnerAndOldCallbacks(){
+        Object owner=new Object(),other=new Object();
+        var decisions=new ArrayList<String>();
+        Runnable approved=()->{assertNull(a.approvals.pending(owner));decisions.add("yes");};
+        Runnable refused=()->{assertNull(a.approvals.pending(owner));decisions.add("no");};
+        var old=a.approvals.show(owner,ActionPolicy.Check.REVIEW,new AlertDialog.Builder(a),
+            true,"Yes","No",approved,refused);
+        assertNull(a.approvals.pending(other));
+        a.approvals.cancel(other);
+        assertSame(old,a.approvals.pending(owner));
+        a.approvals.dismiss(owner);
+        var fresh=a.approvals.show(owner,ActionPolicy.Check.CONSENT,new AlertDialog.Builder(a),
+            true,"Yes","No",approved,refused);
+        old.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        idle();
+        assertSame(fresh,a.approvals.pending(owner));
+        assertTrue(decisions.isEmpty());
+        fresh.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        a.approvals.cancel(owner);
+        idle();
+        assertEquals(List.of("yes"),decisions);
+        a.approvals.show(owner,ActionPolicy.Check.CONSENT,new AlertDialog.Builder(a),
+            true,"Yes","No",approved,refused);
+        a.approvals.cancelAll();
+        idle();
+        assertEquals(List.of("yes","no"),decisions);
+    }
     private void consent(boolean yes){
         AlertDialog d=pending();assertNotNull(d);assertTrue(d.isShowing());
         var button=d.getButton(yes?AlertDialog.BUTTON_POSITIVE:AlertDialog.BUTTON_NEGATIVE);

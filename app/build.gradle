@@ -14,6 +14,20 @@ def phone = project.hasProperty('phoneArm64')
 def local4b = project.hasProperty('local4b')
 def localOffline = project.hasProperty('localOfflineTest')
 def localPersonal = local4b && phone && localCodex
+// Independent runtime candidate. Keep the baseline build reproducible until device and account acceptance.
+def cliProduct = project.hasProperty('cliProduct')
+def cliProof = project.hasProperty('cliProof')
+// Personal direct installs never expose the retired terminal-based experiments.
+def dshStandalone = (cliProduct && !cliProof) || project.hasProperty('dshStandalone')
+if (dshStandalone && !cliProduct) throw new GradleException('Standalone DSH requires the personal CLI host')
+// Keeps the optional QA build in its own output tree. Capabilities come from the signed runtime.
+def flashProof = project.hasProperty('cliFlashProof')
+if (flashProof && !cliProof) throw new GradleException('Flash verification requires disposable QA')
+def cliUpdateFixture = project.hasProperty('cliUpdateFixture')
+if (cliUpdateFixture && !cliProof) throw new GradleException('Offline update check requires QA')
+if (project.hasProperty('cliStudioProbe')) throw new GradleException('Retired isolated CLI probe')
+if (cliProduct && (!localPersonal || play || hasProperty('localLab') || localOffline) || cliProof && !cliProduct)
+    throw new GradleException('Use the personal ARM64 runtime profile')
 def localEmulator = project.hasProperty('localEmulator')
 def localLab = project.hasProperty('localLab')
 def localControl = project.hasProperty('localWithoutEngine')
@@ -57,6 +71,7 @@ if (driverTest || localCodex) layout.buildDirectory.set(file(driverTest ? 'build
 if (phone) layout.buildDirectory.set(file(localCodex ? 'build/phoneCodex' : 'build/phone'))
 if (localPersonal || localEmulator)
     layout.buildDirectory.set(file(localEmulator ? 'build/localSim' : localLab ? 'build/localDevice' : 'build/localPersonal'))
+if (cliProduct) layout.buildDirectory.set(file(flashProof ? 'build/cliFlashProof' : cliProof ? 'build/cliProof' : 'build/cliProduct'))
 def controlLab = project.hasProperty('controlLab')
 def controlProbe = project.hasProperty('controlProbe')
 if ((controlLab || controlProbe) && (play || agentPreview || webPreview || localCodex || project.hasProperty('spatialPreview')))
@@ -90,12 +105,23 @@ if (spatialEnabled) {
 
 // Use the very same Loader AAR for the installed libraries and the on-device C API.
 configurations { openxrSdk }
+// On JVM targets these compatibility artifacts are part of the unified Kotlin standard library.
+configurations.configureEach {
+    if (name.contains('AndroidTest')) {
+        ['kotlin-stdlib-jdk7','kotlin-stdlib-jdk8','kotlin-stdlib-common'].each { legacy ->
+            exclude group: 'org.jetbrains.kotlin', module: legacy
+        }
+    }
+}
 def xrLoader = project.hasProperty("openxrAar") ? files(project.property("openxrAar")) :
     'org.khronos.openxr:openxr_loader_for_android:1.1.65@aar'
 dependencies {
     // Studio depends on the Java port at compile time. All distributions use
     // the same implementation. Test probes never enter the main APK.
     runtimeOnly project(':studio-agent')
+    implementation 'com.squareup.okio:okio:3.18.2'
+    implementation platform('org.jetbrains.kotlin:kotlin-bom:2.4.21')
+    implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.4.21'
     implementation project(':studio-web')
     implementation "com.squareup.okhttp3:okhttp:$okhttpVersion"
     if (github) implementation 'com.google.code.gson:gson:2.14.0'
@@ -161,8 +187,19 @@ android {
             versionCode 73
             versionName previewPlay ? '0.19.1-play-preview' : '0.19.1'
         }
-        manifestPlaceholders.codexEnabled = withCodex.toString()
-        buildConfigField 'boolean', 'CODEX_ISOLATED', withCodex.toString()
+        if (cliProduct) {
+            versionCode 97
+            versionName '0.19.4'
+        }
+        if (cliProof) {
+            applicationIdSuffix '.cliproof'
+            manifestPlaceholders.studioLabel = 'VicoFun CLI QA'
+        }
+        manifestPlaceholders.codexEnabled = (withCodex && !cliProduct).toString()
+        buildConfigField 'boolean', 'CLI_CODE_MODE_PROOF', cliProof.toString()
+        buildConfigField 'boolean', 'CLI_RUNTIME', cliProduct.toString()
+        buildConfigField 'boolean', 'DSH_STANDALONE', dshStandalone.toString()
+        buildConfigField 'boolean', 'CODEX_ISOLATED', (withCodex && !cliProduct).toString()
         buildConfigField 'boolean', 'CHATGPT_PLAN', localCodex.toString()
         buildConfigField 'boolean', 'PLAY', play.toString()
         buildConfigField 'boolean', 'CONTROL_LAB', 'false'
@@ -181,6 +218,48 @@ android {
     }
     externalNativeBuild {
         cmake { path file('src/main/cpp/CMakeLists.txt'); version '3.22.1' }
+    }
+    // Installer text and official binary URL must never ship in other channels.
+    if (!cliProduct || dshStandalone) sourceSets.main.java.srcDir('src/noExternalTerminal/java')
+    sourceSets.main.java.srcDir(dshStandalone ? 'src/dshStandalone/java' :
+        cliProduct ? 'src/cliProduct/java' : 'src/noCliProduct/java')
+    if (cliProduct) {
+        if (cliProof) {
+            sourceSets.main.java.srcDir("src/cliProof/java")
+            sourceSets.androidTest.manifest.srcFile("src/cliProofTest/AndroidManifest.xml")
+            sourceSets.androidTest.java.srcDir("src/cliProofTest/java")
+        }
+        // No native app-server, service or notices in this profile.
+        sourceSets.main.manifest.srcFile(layout.buildDirectory.file('generated/cli/AndroidManifest.xml').get().asFile)
+        def manifest = tasks.register('cliHostManifest') {
+            def inputXml = file('src/main/AndroidManifest.xml')
+            def outputXml = layout.buildDirectory.file('generated/cli/AndroidManifest.xml').get().asFile
+            inputs.file(inputXml)
+            inputs.property('proof', cliProof)
+            inputs.property('standalone', dshStandalone)
+            outputs.file(outputXml)
+            doLast {
+                def base = inputXml.getText('UTF-8')
+                def full = base.replaceFirst(/(?s)<service android:name="\.CodexIsolation".*?\/>/,
+                    '<activity android:name=".RuntimeGate" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>')
+                    .replace('<queries>', '<uses-permission android:name="' + '$' + '{applicationId}.runtime.BIND"/><queries><package android:name="' + '$' + '{applicationId}.runtime"/><package android:name="' + '$' + '{applicationId}.tools"/>')
+                if (dshStandalone) {
+                    full = full.replace('<queries>', '<uses-permission android:name="' + '$' + '{applicationId}.dsh.BIND"/><queries><package android:name="' + '$' + '{applicationId}.dsh"/>')
+                } else {
+                    // Only the independent CLI profile can offer the Termux wizard.
+                    def termuxNames = ['', '.api', '.boot', '.float', '.styling', '.tasker', '.widget']
+                    full = full.replace('</application>', '<receiver android:name=".TermuxRunner$Receiver" android:exported="false"/></application>')
+                    full = full.replace('<queries>', '<uses-permission android:name="com.termux.permission.RUN_COMMAND"/><queries>' + termuxNames.collect { suffix ->
+                        '<package android:name="com.termux' + suffix + '"/>'
+                    }.join(''))
+                }
+                if (cliProof) full = full.replace('</application>', '<activity android:name=".CliCurtain" android:exported="false"/></application>')
+                if (!full.contains('.RuntimeGate') || full.contains('.CodexIsolation')) throw new GradleException('Runtime entry mismatch')
+                outputXml.parentFile.mkdirs()
+                outputXml.setText(full,'UTF-8')
+            }
+        }
+        tasks.named('preBuild').configure { dependsOn manifest }
     }
     if (feedbackTest) {
         buildTypes.debug {
@@ -235,9 +314,9 @@ android {
     sourceSets.main.java.srcDir(github ? 'src/github/java' : 'src/noGithub/java')
     defaultConfig.buildConfigField 'boolean', 'CHECK_UPDATES', 'false'
     if (github) {
-        sourceSets.main.java.srcDir('src/githubLive/java')
+        sourceSets.main.java.srcDir(cliUpdateFixture ? 'src/cliUpdateFixture/java' : 'src/githubLive/java')
         buildTypes.release.buildConfigField 'boolean', 'CHECK_UPDATES', 'true'
-        if (localCodex && phone) buildTypes.debug.buildConfigField 'boolean', 'CHECK_UPDATES', 'true'
+        if (localCodex && phone && (!cliProof || cliUpdateFixture)) buildTypes.debug.buildConfigField 'boolean', 'CHECK_UPDATES', 'true'
     }
     // The Play variants keep document export without the package installation permission.
     if (!play) {
@@ -262,13 +341,34 @@ android {
     }
     sourceSets.main.assets.setSrcDirs([layout.buildDirectory.dir('generated/device'), layout.buildDirectory.dir('generated/courses')])
     sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/lessons'))
+    if (cliProduct && !dshStandalone) sourceSets.main.assets.srcDir('src/cliProduct/assets')
+    if (dshStandalone && project.hasProperty('componentCatalog')) {
+        def catalog = file(project.property('componentCatalog'))
+        def copyCatalog = tasks.register('personalComponentCatalog', Sync) {
+            inputs.file(catalog)
+            inputs.property('qa', cliProof)
+            doFirst {
+                def index = new groovy.json.JsonSlurper().parse(catalog)
+                if (index.schema != 1 || index.hostPackage != (cliProof ? 'dev.vklab.lab.cliproof' : 'dev.vklab.lab') ||
+                        (!cliProof && index.components*.id.sort() != ['dsh','runtime']))
+                    throw new GradleException('Component inventory does not match this host')
+            }
+            from(catalog)
+            rename { 'vicofun-components.json' }
+            into layout.buildDirectory.dir('generated/components')
+        }
+        sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/components'))
+        tasks.named('preBuild').configure { dependsOn copyCatalog }
+    } else if (dshStandalone && !cliProof) {
+        throw new GradleException('Supply the signed components catalogue with -PcomponentCatalog=<file>')
+    }
     if (local4b && !localControl && !localEmulator)
         sourceSets.main.assets.srcDir(rootProject.file('tools/local-llama/notices'))
     sourceSets.androidTest.assets.srcDir(rootProject.file('samples/spatial'))
     sourceSets.androidTest.assets.srcDir(rootProject.file('samples/runtime'))
     // The editor never executes an ELF from
     // writable storage. Only the isolated service loads these signed JNI libraries.
-    if (withCodex) {
+    if (withCodex && !cliProduct) {
         def abis = ['x86_64','arm64-v8a']
         def lock = rootProject.file('tools/codex_android/distribution-lock.json')
         def pinned = new groovy.json.JsonSlurper().parse(lock)

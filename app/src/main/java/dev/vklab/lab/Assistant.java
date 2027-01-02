@@ -115,7 +115,8 @@ final class Assistant {
         ui.indicator.setText(a.getString(R.string.ui_verify));codex.refreshAccess();
         if(a.foreground())pair();
     }
-    private AlertDialog pairing,permission,requestEditor,inviteTargets;
+    private AlertDialog pairing,requestEditor,inviteTargets;
+    private final Object incomingProject=new Object();
     Assistant(StudioActivity a,StudioUi ui){
         this.a=a;this.ui=ui;
         session=McpSession.attach(a,this);
@@ -474,10 +475,11 @@ final class Assistant {
         codex.onPause();epoch++;
         if(!connected()&&pairing!=null){pairing.dismiss();pairing=null;}
         a.operator.revokeWeb();
-        if(permission!=null){permission.dismiss();permission=null;}
+        a.approvals.dismiss(incomingProject);
         if(a.operator.remote())a.operator.interrupt(session.waitMessage());
     }
     void destroy(){
+        codex.disconnectAcp();
         resetPage();
         if(a.isFinishing()||!connected()||pendingMcp!=null){close();return;}
         // Only the transport survives an Android UI recreation, never a View or a write grant.
@@ -487,7 +489,7 @@ final class Assistant {
     private void dismissLinkDialogs(){
         dismissTargets();
         if(pairing!=null){pairing.dismiss();pairing=null;}
-        if(permission!=null){permission.dismiss();permission=null;}
+        a.approvals.dismiss(incomingProject);
         if(requestEditor!=null){requestEditor.dismiss();requestEditor=null;}
     }
     void close(){
@@ -527,11 +529,15 @@ final class Assistant {
                 try{
                     JSONObject query=StudioActions.parse(body.getString("command"));
                     int offset=query.optInt("offset");
-                    switch(query.getString("action")){
-                        case "skill_list" -> reply.json(a.skills.catalog(a.current(),true,offset));
-                        case "skill_read" -> reply.json(a.skills.read(a.current(),true,query.getString("name"),query.optString("path"),offset));
-                        default -> reply.error("只允许读取 Skill");
-                    }
+                    String action=query.getString("action");
+                    JSONObject result=switch(action){
+                        case "skill_list" -> a.skills.catalog(a.current(),true,offset);
+                        case "skill_read" -> a.skills.read(a.current(),true,query.getString("name"),query.optString("path"),offset);
+                        default -> null;
+                    };
+                    if(result==null){reply.error("只允许读取 Skill");return;}
+                    reply.summary(new ToolSummary(ToolSummary.label(query),ToolSummary.outcome(action,result)));
+                    reply.json(result);
                 }catch(Exception denied){reply.error("请在工程 Skills 中选择允许外置 AI 读取的内容，并核对参数");}
             }
             case "screenshot" -> {
@@ -545,7 +551,7 @@ final class Assistant {
             }
             case "stop" -> {
                 a.operator.cancelSdkReads("已停止 SDK 查询");
-                if(permission!=null&&permission.isShowing())permission.cancel();
+                a.approvals.cancel(incomingProject);
                 a.stopButton();reply.json(a.status());
             }
             case "import" -> {
@@ -553,12 +559,18 @@ final class Assistant {
                 try{
                     Project incoming=Project.from(body);
                     if(!incoming.onDevice()){reply.error(a.getString(R.string.ui_c_projects_only));return;}
-                    if(permission!=null&&permission.isShowing()){reply.error(a.getString(R.string.ui_resolve_the_previous_import_first));return;}
+                    if(a.approvals.pending(incomingProject)!=null){reply.error(a.getString(R.string.ui_resolve_the_previous_import_first));return;}
                     Project approved=a.current().copy();
-                    permission=new AlertDialog.Builder(a).setTitle(a.getString(R.string.ui_load)+incoming.name+"？")
-                        .setMessage(String.join(" · ",incoming.files.keySet())+"\n\n"+(a.atRisk()?a.draftNotice()+"\n":"")+a.getString(R.string.ui_review_source_before_running_manually))
-                        .setNegativeButton(a.getString(R.string.ui_cancel),null)
-                        .setPositiveButton(a.getString(R.string.ui_load_only),(d,i)->{if(!a.controls.clicking()&&permission==d&&canRead()&&a.unchanged(approved))a.open(incoming);else a.hint(a.getString(R.string.ui_project_changed_not_loaded));}).show();
+                    int issued=epoch;
+                    var builder=new AlertDialog.Builder(a).setTitle(a.getString(R.string.ui_load)+incoming.name+"？")
+                        .setMessage(String.join(" · ",incoming.files.keySet())+"\n\n"+(a.atRisk()?a.draftNotice()+"\n":"")+a.getString(R.string.ui_review_source_before_running_manually));
+                    // The local bridge's initial import is outside an operate grant.
+                    // Always require the person, never run the imported code.
+                    a.approvals.show(incomingProject,ActionPolicy.required(false),builder,true,
+                        a.getString(R.string.ui_load_only),a.getString(R.string.ui_cancel),()->{
+                            if(!a.controls.clicking()&&issued==epoch&&!a.operator.active()&&canRead()&&a.unchanged(approved))a.open(incoming);
+                            else a.hint(a.getString(R.string.ui_project_changed_not_loaded));
+                        },()->{});
                     reply.json(obj("status","pending","message",a.getString(R.string.ui_waiting_for_manual_import_and_run)));
                 }catch(IOException e){reply.error(e.getMessage());}
             }

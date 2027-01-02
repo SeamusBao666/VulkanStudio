@@ -656,7 +656,7 @@ final class AgentBackgroundChecks {
             boolean enabled=history.enabled();
             history.enabled(false);
             try{
-                enter(vendor==ApiVendor.GEMINI||vendor==ApiVendor.DEEPSEEK?AgentDriver.Engine.KOOG:AgentDriver.Engine.ADK);
+                enter(AgentDriver.Engine.ADK);
                 ui.chooseApproval(Approval.AUTO);
                 try{
                     compile(vendor==ApiVendor.CLAUDE||vendor==ApiVendor.DEEPSEEK);

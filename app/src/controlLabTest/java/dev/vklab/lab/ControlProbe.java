@@ -8,7 +8,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import static dev.vklab.lab.Protocol.obj;
 import static dev.vklab.lab.StudioAiChecks.check;
-/** Disposable AVD only. Synthetic provider replies, real Studio and Koog. */
+/** Disposable AVD only. Synthetic provider replies, real Studio and ADK. */
 public final class ControlProbe extends Instrumentation {
     String mode;
     Bundle out=new Bundle();

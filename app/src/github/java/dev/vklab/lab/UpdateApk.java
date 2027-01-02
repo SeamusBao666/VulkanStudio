@@ -35,32 +35,37 @@ final class UpdateApk {
                 default -> throw new IOException("APK ABI");
             };
             require(!Collections.disjoint(expected, Arrays.asList(supportedAbis)), "ABI");
-            require(Files.isRegularFile(apk.toPath(), LinkOption.NOFOLLOW_LINKS)
-                    && info.size() > 0 && info.size() == apk.length(), "size");
-            require(digest(apk).equals(info.sha256()), "digest");
-
+            verifyFile(apk,info.size(),info.sha256());
             try (var zip = new ZipFile(apk)) {
-                // Prove the manifest is unique and bounded before apksig may read it internally.
-                byte[] xml = readManifest(zip);
-
-                // Verify the full archive under this device's platform rules, before trusting its contents.
-                var result = new ApkVerifier.Builder(apk).setMinCheckedPlatformVersion(sdk)
-                        .setMaxCheckedPlatformVersion(sdk).build().verify();
-                require(result.isVerified() && (result.isVerifiedUsingV2Scheme()
-                        || result.isVerifiedUsingV3Scheme() || result.isVerifiedUsingV31Scheme()), "signature");
-                var certs = result.getSignerCertificates();
-                var lineage = result.getSigningCertificateLineage();
-                require(certs.size() == 1 && (lineage == null || lineage.size() == 1)
-                        && installedSignerSha256.equals(sha256(certs.get(0).getEncoded())), "signer");
-
+                byte[] xml=verifiedXml(apk,zip,installedSignerSha256,sdk);
                 verifyManifest(ByteBuffer.wrap(xml), info, sdk);
-                verifyLibraries(zip, expected);
+                verifyLibraries(zip, expected, "libnative_runner.so");
             }
         } catch (IOException error) {
             throw error;
         } catch (Exception malformed) {
             throw new IOException("Invalid APK", malformed);
         }
+    }
+
+    static void verifyFile(File apk,long size,String sha) throws IOException {
+        require(Files.isRegularFile(apk.toPath(),LinkOption.NOFOLLOW_LINKS)
+                && size>0 && size==apk.length(),"size");
+        require(digest(apk).equals(sha),"digest");
+    }
+    static byte[] verifiedXml(File apk,ZipFile zip,String installedSignerSha256,int sdk) throws Exception {
+        byte[] xml=readManifest(zip);
+        // Verify the full archive under this device's platform rules, before trusting its contents.
+        var result = new ApkVerifier.Builder(apk).setMinCheckedPlatformVersion(sdk)
+                .setMaxCheckedPlatformVersion(sdk).build().verify();
+        require(result.isVerified() && (result.isVerifiedUsingV2Scheme()
+                || result.isVerifiedUsingV3Scheme() || result.isVerifiedUsingV31Scheme()), "signature");
+        var certs = result.getSignerCertificates();
+        var lineage = result.getSigningCertificateLineage();
+        require(certs.size() == 1 && (lineage == null || lineage.size() == 1)
+                && installedSignerSha256.equals(sha256(certs.get(0).getEncoded())), "signer");
+
+        return xml;
     }
 
     private static byte[] readManifest(ZipFile zip) throws IOException {
@@ -108,13 +113,15 @@ final class UpdateApk {
         require(named, "versionName");
     }
 
-    private static void verifyLibraries(ZipFile zip, Set<String> expected) throws IOException {
+    static void verifyLibraries(ZipFile zip, Set<String> expected, String runner) throws IOException {
         var runners = new HashSet<String>();
+        var paths = new HashSet<String>();
         var entries = zip.entries();
         while (entries.hasMoreElements()) {
             var entry = entries.nextElement();
             String path = entry.getName();
-            if (!path.startsWith("lib/") || !path.endsWith(".so")) continue;
+            if (!path.startsWith("lib/") || entry.isDirectory() || ("libnative_runner.so".equals(runner) && !path.endsWith(".so"))) continue;
+            require(paths.add(path), "duplicate ELF");
             String[] parts = path.split("/");
             require(parts.length == 3 && expected.contains(parts[1]), "ABI");
             String abi = parts[1];
@@ -125,7 +132,7 @@ final class UpdateApk {
                         && elf.get(4) == 2 && elf.get(5) == 1
                         && elf.getShort(18) == ("arm64-v8a".equals(abi) ? 183 : 62), "ELF");
             }
-            if (parts[2].equals("libnative_runner.so")) require(runners.add(abi), "ABI");
+            if (parts[2].equals(runner)) require(runners.add(abi), "ABI");
         }
         require(runners.equals(expected), "ABI");
     }

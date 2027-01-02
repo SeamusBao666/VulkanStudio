@@ -35,6 +35,9 @@ public final class LocalBridge implements AutoCloseable {
     public interface Reply {
         boolean active();
         default void observe(java.util.function.Consumer<Boolean> done){}
+        // Only the editor supplies these sanitized UI labels, on the main thread.
+        default void onSummary(java.util.function.Consumer<ToolSummary> observer){}
+        default void summary(ToolSummary summary){}
         /** Independent of the traffic observer. A timed-out request must release its own work only. */
         default void onCancel(Runnable cancel){}
         void json(JSONObject result);
@@ -705,6 +708,11 @@ public final class LocalBridge implements AutoCloseable {
                 try{action.accept(this);}
                 catch(RuntimeException e){error("操作失败");}
             },owner,SystemClock.uptimeMillis());
+        }
+        private java.util.function.Consumer<ToolSummary> summaries;
+        @Override public void onSummary(java.util.function.Consumer<ToolSummary> observer){summaries=observer;}
+        @Override public void summary(ToolSummary summary){
+            if(summaries!=null&&active())summaries.accept(summary);
         }
         volatile java.util.function.Consumer<Boolean> observer;
         @Override public void observe(java.util.function.Consumer<Boolean> done){observer=done;}

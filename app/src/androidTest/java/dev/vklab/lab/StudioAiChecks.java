@@ -35,7 +35,7 @@ public final class StudioAiChecks extends Instrumentation {
     private boolean chat,preview,foregroundPreview,slowChat,speechOnly,editorOnly,capabilitiesOnly,confirmationOnly,operatorOnly;
     private boolean settingsOnly,viewportOnly,exercise,glbOnly,largeOnly,treeOnly,windowOnly,framesOnly,layoutOnly,audioOnly;
     private int largeMiB,wifiPort;
-    private boolean providers,functions,localMcp,idleMcp,taskMcp,scopeMcp,sdkMcp,koogMcp,nativeWifi,adbPair,autoAdb,phoneWifi,sdkHeaders,gltfSdk;
+    private boolean providers,functions,localMcp,idleMcp,taskMcp,scopeMcp,sdkMcp,adkMcp,nativeWifi,adbPair,autoAdb,phoneWifi,sdkHeaders,gltfSdk;
     private String xrExercise,spatialExercise,upgrade;
     private String apkCheck;
     boolean offlineClipboard;
@@ -81,8 +81,8 @@ public final class StudioAiChecks extends Instrumentation {
         taskMcp="mcp-tasks".equals(mode);
         scopeMcp="mcp-scope".equals(mode);
         sdkMcp="mcp-sdk".equals(mode);
-        koogMcp="koog-mcp".equals(mode);
-        localMcp=idleMcp||taskMcp||scopeMcp||sdkMcp||koogMcp||"mcp".equals(mode);nativeWifi="mcp-wifi".equals(mode);
+        adkMcp="adk-mcp".equals(mode);
+        localMcp=idleMcp||taskMcp||scopeMcp||sdkMcp||adkMcp||"mcp".equals(mode);nativeWifi="mcp-wifi".equals(mode);
         autoAdb="mcp-usb".equals(mode);phoneWifi="mcp-phone".equals(mode);
         adbPair=autoAdb||"mcp-adb".equals(mode);
         nativeWifi|=phoneWifi;
@@ -317,6 +317,20 @@ public final class StudioAiChecks extends Instrumentation {
         Bundle status=new Bundle();
         try{
             Context ctx=getTargetContext();
+            if(browserMode!=null&&browserMode.startsWith("vf-upgrade-")){
+                UpgradeFixture.run(this,status,browserMode);
+                finish(Activity.RESULT_OK,status);return;
+            }
+            if(browserMode!=null&&browserMode.startsWith("cli-proof-")){
+                check(BuildConfig.CLI_RUNTIME&&"dev.vklab.lab.cliproof".equals(ctx.getPackageName()),"test identity");
+                if("cli-proof-components".equals(browserMode))ComponentManagerChecks.run(this,status);
+                else if("cli-proof-rg-before".equals(browserMode)||"cli-proof-rg-after".equals(browserMode))
+                    SearchCostChecks.retention(this,status,browserMode.endsWith("-before"));
+                else if("cli-proof-rg-snapshot".equals(browserMode))SearchCostChecks.run(this,status);
+                else if("cli-proof-draft".equals(browserMode))CliDraftChecks.run(this,status);
+                else CliDeviceChecks.run(this,status,browserMode);
+                finish(Activity.RESULT_OK,status);return;
+            }
             if("project-tags".equals(browserMode)||"project-tags-read".equals(browserMode)){
                 ProjectTagChecks.run(this,status,"project-tags-read".equals(browserMode));
                 finish(Activity.RESULT_OK,status);return;
@@ -437,7 +451,7 @@ public final class StudioAiChecks extends Instrumentation {
             }
             if(boundaries){
                 new LinkChecks(this).boundaries();
-                status.putString("boundaries","PASS · 39 AppFunctions bindings, import revalidation, edit parity, protected inputs and authority actions");
+                status.putString("boundaries","PASS · 40 AppFunctions bindings, import revalidation, edit parity, protected inputs and authority actions");
                 finish(Activity.RESULT_OK,status);return;
             }
             if(settingsOnly){
@@ -480,7 +494,7 @@ public final class StudioAiChecks extends Instrumentation {
             if(deviceTrial!=null){
                 if("device-tools".equals(deviceTrial)){
                     DeviceChecks.run(this);
-                    status.putString(deviceTrial,"PASS · Koog synthetic vision, mock input, scope and cancellation");
+                    status.putString(deviceTrial,"PASS · ADK synthetic vision, mock input, scope and cancellation");
                 }else{
                     String fixture=switch(deviceTrial){
                         case "device-input" -> "DeviceInputChecks";
@@ -525,7 +539,7 @@ public final class StudioAiChecks extends Instrumentation {
             }
             if(functions||wifiPort!=0||localMcp){
                 var links=new LinkChecks(this);
-                if(koogMcp){
+                if(adkMcp){
                     status.putString("links",links.kotlinClient());
                     finish(Activity.RESULT_OK,status);return;
                 }
@@ -697,7 +711,7 @@ public final class StudioAiChecks extends Instrumentation {
             if(exercise)exerciseCatalog(ctx,treeOnly?new String[0]:rows,tree);
             finish(Activity.RESULT_OK,status);
         }catch(Throwable e){
-            if(browserLab||gitOnly||terminalOnly||captureOnly||"awake".equals(browserMode)||agentTrial!=null||koogMcp||loginOnly||
+            if(browserMode!=null&&browserMode.startsWith("cli-proof-")||browserLab||gitOnly||terminalOnly||captureOnly||"awake".equals(browserMode)||agentTrial!=null||adkMcp||loginOnly||
                 "feedback-ime".equals(browserMode)||"feedback".equals(browserMode)||"feedback-frame".equals(browserMode)){
                 // Class and line numbers only, including failures inside Android transport adapters.
                 StringBuilder trace=new StringBuilder();
@@ -923,6 +937,9 @@ public final class StudioAiChecks extends Instrumentation {
     }
 
     static Object field(Object owner,String name)throws Exception{
+        if("confirmation".equals(name)){
+            var getter=owner.getClass().getDeclaredMethod(name);getter.setAccessible(true);return getter.invoke(owner);
+        }
         var f=owner.getClass().getDeclaredField(name);
         f.setAccessible(true);
         return f.get(owner);

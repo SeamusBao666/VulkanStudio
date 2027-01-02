@@ -269,10 +269,10 @@ final class AccountChecks {
         var model=provider.agentSpec(choice,false);
         check(ApiVendor.selected==vendor&&provider.sessionActive()&&vendor.name().equals(model.provider())
             &&vendor.ids.contains(model.id()),"wrong driver account");
-        for(var engine:AgentDriver.Engine.values()){
-            boolean blocked=engine==AgentDriver.Engine.CODEX&&vendor==ApiVendor.GLM;
-            check(engine.supports(model.provider())!=blocked&&CodexDriver.unavailable(engine,vendor,choice)==
-                (blocked?R.string.engine_codex_account:0),"driver binding");
+        for(var engine:AgentDriver.Engine.editorAccounts()){
+            boolean needsCli=engine==AgentDriver.Engine.CODEX&&vendor==ApiVendor.GLM&&!BuildConfig.CLI_RUNTIME;
+            check(engine.supports(model.provider())&&CodexDriver.unavailable(engine,vendor,choice)==
+                (needsCli?R.string.engine_codex_model:0),"driver binding");
         }
         return provider;
     }
@@ -292,7 +292,11 @@ final class AccountChecks {
     private AlertDialog modelMenu(AlertDialog refresh)throws Exception{
         if(refresh==null)ui.click("modelPicker");
         else test.runOnMainSync(()->refresh.getButton(AlertDialog.BUTTON_NEUTRAL).performClick());
-        test.awaitUi(()->!ui.panel.busy(),"model picker");
+        test.awaitUi(()->{
+            try{return field(ui.panel,"popup") instanceof AlertDialog d&&d!=refresh&&d.isShowing()
+                &&d.getListView()!=null&&field(ui.panel,"listingAccount")==null;}
+            catch(Exception e){throw new AssertionError(e);}
+        },"model picker");
         test.waitForIdleSync();
         var dialog=(AlertDialog)field(ui.panel,"popup");
         check(dialog!=refresh&&dialog.isShowing()&&dialog.getListView()!=null&&dialog.getListView().getCount()>0,
@@ -300,7 +304,7 @@ final class AccountChecks {
         var rows=dialog.getListView();
         for(int i=0;i<rows.getCount();i++){
             boolean custom=a.getString(R.string.ui_custom_model).equals(rows.getItemAtPosition(i));
-            check(custom==(ApiVendor.selected!=null&&i==rows.getCount()-1),"custom model placement");
+            check(custom==(ApiVendor.selected!=null&&ApiVendor.selected.ready()&&i==rows.getCount()-1),"custom model placement");
         }
         return dialog;
     }
@@ -375,17 +379,23 @@ final class AccountChecks {
             check(ApiVendor.selected==vendor&&ui.panel.choices().model().equals(ModelProvider.Selection.AUTO),
                 "another account selected a model");
             int before=gets.get();
-            custom(picker,"https://example.invalid/m",R.string.ui_custom_model_invalid,id);
+            check(!((View)field(ui.panel,"modelPicker")).isEnabled(),"signed-out model picker");
+            // loginFixture seeds the authenticated directory in memory. This test counts explicit
+            // refresh GETs through its URL handler. The CLI login test counts automatic discovery.
             customLogin(key);
+            check(vendor.ready()&&ui.panel.choices().automatic()&&vendor.ids.get(0).equals(ui.panel.choices().model().slug())
+                &&vendor.cached()==(vendor!=ApiVendor.GLM),"login directory");
+            custom(picker,"https://example.invalid/m",R.string.ui_custom_model_invalid,id);
             var selected=ui.panel.choices().model();
-            check(selected.equals(new ModelProvider.Selection(id,""))&&gets.get()==before,"login changed custom model");
+            check(selected.equals(new ModelProvider.Selection(id,""))&&!ui.panel.choices().automatic()
+                &&gets.get()==before,"picker issued a request or changed custom model");
             var catalog=modelMenu(null);
             if(vendor!=ApiVendor.GLM)catalog=modelMenu(catalog);
             var rows=catalog.getListView();
             int checked=rows.getCheckedItemPosition(),matches=0;
             for(int i=0;i<rows.getCount();i++)if(rows.getItemAtPosition(i).toString().contains(id))matches++;
             check(matches==1&&checked>=0&&rows.getItemAtPosition(checked).toString().startsWith(id)
-                &&gets.get()==before+(vendor==ApiVendor.GLM?0:2)&&ui.panel.choices().model().equals(selected),
+                &&gets.get()==before+(vendor==ApiVendor.GLM?0:1)&&ui.panel.choices().model().equals(selected),
                 "lost custom model after refresh "+vendor);
             test.runOnMainSync(catalog::dismiss);
             var entry=(AiMenus.Provider)field(ui.panel,"builtin");
@@ -396,9 +406,14 @@ final class AccountChecks {
                 try{provider.agentSpec(selected,true);throw new AssertionError("unknown model accepted images");}
                 catch(ModelProvider.Failure blocked){check(blocked.reason==ModelProvider.Reason.NO_VISION,"wrong image error");}
             }
-            picker.codexUnavailable(vendor==ApiVendor.OPENAI||vendor==ApiVendor.DEEPSEEK?
-                R.string.engine_codex_model:R.string.engine_codex_account);
-            test.runOnMainSync(menus::dismiss);
+            if(AgentDriver.Engine.CODEX.supports(vendor.name())){
+                // An explicit ID stays on the chosen provider.
+                check(CodexDriver.unavailable(AgentDriver.Engine.CODEX,vendor,selected)==
+                    (BuildConfig.CLI_RUNTIME?0:R.string.engine_codex_model),"custom Codex route");
+            }else{
+                picker.codexUnavailable(vendor==ApiVendor.CLAUDE?R.string.engine_codex_claude:R.string.engine_codex_account);
+                test.runOnMainSync(menus::dismiss);
+            }
             test.checkpoint("PASS "+vendor.title+" custom ID, invalid URL, catalog, default effort, image and Codex boundaries");
         }
         ui.switchTo("OpenAI");
@@ -413,7 +428,7 @@ final class AccountChecks {
         check(id.equals(ui.panel.choices().model().slug()),"provider switch lost custom ID");
         custom(picker,"bad:route",R.string.ui_custom_model_invalid,"");
         key(key,true);customLogin(key+"-new");
-        check(ModelProvider.Selection.AUTO.equals(ui.panel.choices().model())&&ApiVendor.GLM.models(false,false)
+        check(ui.panel.choices().automatic()&&"glm-4.7-flash".equals(ui.panel.choices().model().slug())&&ApiVendor.GLM.models(false,false)
             .stream().noneMatch(m->m.slug().equals(id)),"new key inherited custom ID");
         key(key+"-new",true);customLogin(key);
         check(id.equals(ui.panel.choices().model().slug())&&ApiVendor.GLM.models(false,true)
@@ -424,25 +439,25 @@ final class AccountChecks {
             if(image)test.runOnMainSync(()->glmRefs.restoreSelection(List.of(photo)));
             String preset=image?"glm-4.6v-flash":"glm-4.7-flash";
             modelMenu(null);
-            picker.choose(a.getString(R.string.ui_auto_prefix)+preset);
+            picker.choose(image?preset:a.getString(R.string.ui_auto_prefix)+preset);
             var choice=ui.panel.choices().model();
             try(var provider=(AgentProvider)glm.factory().open(new ModelProvider.Observer(){})){
-                check(choice.equals(ModelProvider.Selection.AUTO)&&preset.equals(provider.agentSpec(choice,image).id()),
+                check(ui.panel.choices().automatic()!=image&&choice.slug().equals(preset)&&preset.equals(provider.agentSpec(choice,image).id()),
                     "GLM custom ID replaced automatic preset");
             }
         }
         test.runOnMainSync(glmRefs::clear);
-        test.checkpoint("PASS Gemini models/ normalized once, GLM custom to automatic text and image presets");
+        test.checkpoint("PASS Gemini models/ normalized once, GLM default text and explicitly selected image preset");
         account("models-"+UUID.randomUUID());
         ui.switchTo("ChatGPT");
         var plan=modelMenu(null);
-        check(ApiVendor.selected==null&&plan.getListView().getCount()==2&&a.getString(R.string.ui_auto_select)
+        check(ApiVendor.selected==null&&plan.getListView().getCount()==2&&(a.getString(R.string.ui_auto_prefix)+"gpt-plan-fixture")
             .equals(plan.getListView().getItemAtPosition(0))&&"gpt-plan-fixture".equals(plan.getListView().getItemAtPosition(1)),
             "subscription menu changed");
         test.runOnMainSync(plan::dismiss);
-        check(gets.get()==10&&unexpected.get()==0&&!a.operator.active()&&!AiRequestService.available(),
+        check(gets.get()==5&&unexpected.get()==0&&!a.operator.active()&&!AiRequestService.available(),
             "custom selection issued inference or unexpected discovery");
-        test.checkpoint("PASS 10 offline catalog GETs, no inference, declared image, key isolation and plan exclusion");
+        test.checkpoint("PASS 4 offline API refreshes and one subscription directory GET, no inference, declared image, key isolation");
     }
     private void glm()throws Exception{
         String value=KEY+"-"+UUID.randomUUID(),scope=a.current().key();
@@ -477,7 +492,7 @@ final class AccountChecks {
                 providerStates(false,false,true);
                 check(!first.sessionActive()&&other.sessionActive()&&history().list().isEmpty(),"removed key binding");
                 key(second,false);
-                if(primary==ApiVendor.GLM)check(ModelProvider.Selection.AUTO.equals(ui.panel.choices().model()),
+                if(primary==ApiVendor.GLM)check(ui.panel.choices().automatic()&&primary.ids.get(0).equals(ui.panel.choices().model().slug()),
                     "new GLM key inherited model");
                 var changed=history();
                 String changedId=writeSeparate(changed,scope,"fixture-second");

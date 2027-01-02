@@ -27,8 +27,39 @@ final class TaskRequest {
         String key="(?-i:"+Pattern.quote(name)+")";
         return "(?:"+key+"|「"+key+"」|“"+key+"”|‘"+key+"’|\""+key+"\"|'"+key+"')";
     }
+    private static final String BROWSER="(?:这个|那个)?(?:VicoFun\\s*(?:的\\s*)?)?"+
+        "(?:内置的?|內[建置]的?)?\\s*(?:浏览器|瀏覽器)(?:窗口)?";
+    private static final String OPEN="(?:打开|打開|启动|啟動|调出|呼出|展开|开个)\\s*(?:一下)?\\s*";
+    private static final String LOCAL_BROWSER="(?:我想|继续|帮忙|给我)?\\s*"+
+        "(?:在\\s*(?:VicoFun|应用|应用程序|编辑器)\\s*(?:里|中|内)?\\s*)?"+
+        "(?:"+OPEN+BROWSER+"|(?:把|将)?\\s*"+BROWSER+"\\s*"+OPEN+")(?:吧|一下)?"+
+        "|(?:open|launch|show)\\s+(?:the\\s+)?(?:built[- ]in\\s+|VicoFun\\s+)?browser";
+    // Reversible tasks can be joined without punctuation. Match a complete clause,
+    // including its exact target when given. Never use this grammar for deletion,
+    // external disclosures, running code or authorizing a different workspace.
+    private boolean localInstruction(String action){
+        String join="(?:并且?|然后|接着|同时|再|之后|随后|顺便|\\band\\b|\\bthen\\b)";
+        return matches("(?:"+START+"|"+join+"\\s*|(?:新建|创建)(?:一个|个)?(?:工程|项目)\\s*)"+
+            "(?:"+action+")(?:"+END+"|(?=\\s*"+join+"))");
+    }
+    boolean openBrowser(){
+        return localInstruction(LOCAL_BROWSER);
+    }
+    boolean windowOnly(){
+        return openBrowser()&&user.matches("(?i)"+START+"(?:"+LOCAL_BROWSER+")\\s*[。.!！]*\\s*");
+    }
+    boolean declinesBrowser(){
+        return user.matches("(?is).*(?:不要|别|禁止|无需|不用|不能|勿|不许|不想)\\s*(?:再|帮我)?\\s*"+
+            "(?:(?:打开|开启|启动|使用|调用|用)\\s*"+BROWSER+"|访问(?:网站|网页|链接)).*"+
+            "|.*\\b(?:do not|don['’]t|never)\\s+(?:open|launch|use)\\s+(?:the\\s+)?(?:built[- ]in\\s+)?browser\\b.*");
+    }
     boolean nativeImport(){
         return matches("导入|集成|引入|接入|添加.{0,32}(库|SDK)|使用.{0,32}(库|SDK|[.]so)|\\b(import|integrate|link|add)\\b");
+    }
+    // Explicit, standalone test instruction only. Never infer execution from an edit,
+    // ordinary follow-up, a file name, a question, a negation or a quoted example.
+    boolean testDraft(){
+        return instruction("(?:继续|重新|再)?测试(?:一下)?(?:当前工程|本工程|当前程序)?");
     }
     boolean build(String op){
         if(!op.equals("run")&&!op.equals("play")&&!op.equals("build"))return false;
@@ -55,8 +86,14 @@ final class TaskRequest {
         String kind="(?:工程|项目|存档|project\\b)";
         String from="(?:"+kind+"\\s*)?"+exact(old);
         if(active)from="(?:"+from+"|(?:当前|这个|current\\s+)"+kind+")";
-        return instruction("(?:(?:将|把)?\\s*"+from+"\\s*(?:重命名|改名|改)(?:为|成)|"+
-            "(?:重命名|改名|rename\\s+)\\s*(?:the\\s+)?"+from+"\\s*(?:为|成|to\\b))\\s*"+exact(next));
+        String named="(?:(?:将|把)?\\s*"+from+"\\s*(?:重命名|改名|改)(?:为|成)|"+
+            "(?:重命名|改名|rename\\s+)\\s*(?:the\\s+)?"+from+"\\s*(?:为|成|to\\b))\\s*"+exact(next);
+        if(!active)return instruction(named);
+        // Omitted source means only the current, revision-checked project.
+        String subject="(?:(?:当前|这个|本|该)?(?:的)?(?:工程|项目)(?:名称|名字|名)?)";
+        String here="(?:(?:把|将|给)?\\s*"+subject+"\\s*(?:重命名|改名|修改|改|更名)|"+
+            "(?:重命名|改名|更名)\\s*(?:"+subject+")?)\\s*(?:为|成|叫|到|[:：])\\s*"+exact(next);
+        return localInstruction(named+"|"+here);
     }
     boolean namedRemoval(String op,String name){
         if(name.isBlank()||name.length()>120)return false;

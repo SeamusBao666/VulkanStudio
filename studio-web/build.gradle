@@ -1,7 +1,7 @@
 apply plugin: 'org.jetbrains.kotlin.jvm'
 kotlin { jvmToolchain(17) }
 
-// Public network reads are independent of Koog, the model provider and the phone MCP server.
+// Public network reads are independent of ADK, the model provider and the phone MCP server.
 dependencies {
     implementation 'org.jsoup:jsoup:1.24.1'
     implementation "com.squareup.okhttp3:okhttp:$okhttpVersion"

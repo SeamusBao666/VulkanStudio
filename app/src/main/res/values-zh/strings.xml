@@ -592,8 +592,9 @@
     <string name="glm_busy">模型暂时过载。请稍后核对进度，再手动继续。</string>
     <string name="glm_usage_limit">已达用量上限，请在平台查看重置时间。</string>
     <string name="glm_balance">账号余额不足，请在平台核对账单。</string>
-    <string name="ui_glm_key_notice">请使用自己的标准 API Key。两款 Flash 预设目前输入和输出免费，缓存存储限时免费。费率和限额以 bigmodel.cn 为准。选择「默认」时，首次发送附图会使用 %1$s。\n</string>
-    <string name="ui_glm_models">预设免费 · 以官网为准</string>
+    <string name="ui_glm_key_notice">使用智谱普通 API Key。两款 Flash 预设的对话输入和输出目前免费。附图请手选 %1$s。Codex 通过普通 API 调用 Responses，未验证这两款预设。付费模型按普通 API 计费，不使用 Coding Plan 权益。费率和限额以 bigmodel.cn 为准。\n</string>
+    <string name="ui_glm_models">GLM · 预设与自定义模型</string>
+    <string name="ui_custom_needs_key">自定义模型 ID · 先配置 API Key</string>
     <string name="ui_personal_key_notice">Key 在本机加密保存，登录及重启后解锁需要系统验证。只运行可信代码。</string>
     <string name="ui_history_encryption_notice">\n对话按厂商和 Key 分开保存。移除 Key 后保留历史，用原 Key 登录可恢复。</string>
 
@@ -713,7 +714,7 @@
     <string name="ui_auto_select">默认</string>
     <string name="ui_auto_prefix">"默认 · "</string>
     <string name="ui_choose_model">选择模型</string>
-    <string name="ui_custom_model">自定义模型</string>
+    <string name="ui_custom_model">自定义模型 ID</string>
     <string name="ui_model_id">模型 ID</string>
     <string name="ui_custom_model_notice">请输入 %1$s 的模型 ID。能否使用及支持哪些功能取决于账号和驱动，调用可能产生费用。</string>
     <string name="ui_custom_model_invalid">请填写当前厂商的有效模型 ID，不要输入网址、密钥或空格。</string>

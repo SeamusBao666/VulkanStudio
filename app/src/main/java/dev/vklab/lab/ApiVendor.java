@@ -14,12 +14,18 @@ import dev.vklab.lab.ModelProvider.Selection;
 enum ApiVendor {
     OPENAI("OpenAI","api.openai.com","gpt-5.4-mini","gpt-5.4"),
     CLAUDE("Claude","api.anthropic.com","claude-sonnet-5-6","claude-haiku-5-5"),
-    GEMINI("Gemini","generativelanguage.googleapis.com","gemini-3.1-flash-lite","gemini-3.5-flash-lite"),
+    GEMINI("Gemini","generativelanguage.googleapis.com",new AgentDriver.Model.Media(true,true),
+        "gemini-3.1-flash-lite","gemini-3.5-flash-lite"),
     DEEPSEEK("DeepSeek","api.deepseek.com","deepseek-flash","deepseek-v4-pro"),
     GLM("GLM","open.bigmodel.cn","glm-4.7-flash","glm-4.6v-flash");
 
     final String title,host;
     final List<String> ids;
+    // Only formats implemented by the selected API codec. A catalog cannot extend this set.
+    private final AgentDriver.Model.Media inline;
+    AgentDriver.Model.Media media(boolean video,boolean pdf){
+        return new AgentDriver.Model.Media(inline.video()&&video,inline.pdf()&&pdf);
+    }
     private volatile String key;
     private volatile String profile="";
     private volatile long generation;
@@ -29,7 +35,10 @@ enum ApiVendor {
     // Only the UI thread can select an account. Null preserves the original ChatGPT path.
     static volatile ApiVendor selected;
     ApiVendor(String title,String host,String... ids){
-        this.title=title;this.host=host;this.ids=List.of(ids);
+        this(title,host,AgentDriver.Model.Media.NONE,ids);
+    }
+    ApiVendor(String title,String host,AgentDriver.Model.Media inline,String... ids){
+        this.title=title;this.host=host;this.inline=inline;this.ids=List.of(ids);
     }
     String usagePage(){
         return switch(this){
@@ -64,7 +73,8 @@ enum ApiVendor {
             ++generation;key=null;profile="";catalog=null;return;
         }
         validate(value);
-        if(!value.equals(key)){++generation;catalog=null;}
+        // Each successful add or unlock starts a new directory session, even for the same account.
+        ++generation;catalog=null;
         profile=Protocol.hash(name()+"\n"+value);
         var pending=manual.remove("");
         if(pending!=null)manual.computeIfAbsent(profile,k->new LinkedHashSet<>()).addAll(pending);
@@ -80,22 +90,73 @@ enum ApiVendor {
         if(this==GLM)throw new IOException("GLM 无在线模型目录");
         catalog=next;
     }
-    boolean cached(){return catalog!=null;}
-    String codexEffort(String effort){return effort.isEmpty()?(this==DEEPSEEK?"high":"none"):effort;}
-    boolean codexSupported(String id,String effort){
-        if(this!=OPENAI&&this!=DEEPSEEK)return false;
-        if(id.isEmpty())id=ids.get(0);
-        // Manual model names cannot grant access to native Responses or override a live catalog.
-        var live=catalog;
-        var entry=live==null?preset(id):live.get(id);
-        String level=codexEffort(effort);
-        return ids.contains(id)&&entry!=null&&entry.usable(false,true)
-            &&preset(id).model().efforts().contains(level)&&entry.model().efforts().contains(level);
+    ApiCatalog directorySnapshot(){return catalog;}
+    private long queriedGeneration=-1;
+    synchronized boolean attempted(){return generation==queriedGeneration;}
+    synchronized void markAttempt(long token){if(token==generation)queriedGeneration=token;}
+    synchronized List<Model> directory(){
+        if(this==GLM)return models(false,false);
+        if(!ready())return List.of();
+        var items=new LinkedHashMap<String,Model>();
+        if(catalog!=null)for(var item:catalog.advertised()){
+            var model=item.model();
+            if(!model.slug().equals(key))items.put(model.slug(),model);
+        }
+        for(String id:manual.getOrDefault(profile,Set.of())){
+            var item=custom(id);
+            if(item!=null)items.putIfAbsent(id,item.model());
+        }
+        return List.copyOf(items.values());
     }
+    boolean cached(){return catalog!=null;}
+    synchronized String initial(boolean image){
+        if(this==GLM)return ready()?ids.get(0):"";
+        return !ready()||catalog==null||catalog.initial().equals(key)?"":catalog.initial();
+    }
+    synchronized boolean listed(String id){
+        return ready()&&!id.equals(key)&&(this==GLM?ids.contains(id):catalog!=null&&catalog.advertised(id)!=null);
+    }
+    synchronized boolean manualOnly(String id){
+        return ready()&&!listed(id)&&manual.getOrDefault(profile,Set.of()).contains(id);
+    }
+    synchronized String codexEffort(String id,String effort){
+        if(!effort.isEmpty())return effort;
+        var descriptor=entry(id);
+        if(descriptor==null)return "";
+        var model=descriptor.model();
+        return model.efforts().contains(model.defaultEffort())?model.defaultEffort():"";
+    }
+    boolean codexSupported(String id,String effort){return codexAllowed(id,effort,false);}
+    synchronized boolean codexTrial(String id){
+        // Preset metadata covers the two published Responses routes. GLM presets describe Chat only.
+        return (this==GLM||preset(id)==null)&&(catalog==null||!catalog.confirmsResponses(id));
+    }
+    synchronized boolean codexAllowed(String id,String effort,boolean custom){
+        if(!AgentDriver.Engine.CODEX.supports(name()))return false;
+        if(id.isEmpty())id=initial(false);
+        if(!ApiCatalog.validId(this,id)||id.equals(key))return false;
+        if(catalog!=null){
+            if(catalog.rejectsResponses(id))return false;
+            boolean codeMode=BuildConfig.CLI_RUNTIME&&CodexResponses.codeModeProfile(name(),id);
+            if(codeMode?catalog.rejectsCodeMode(id):catalog.requiresCodeMode(id))return false;
+        }
+        var descriptor=custom?custom(id):entry(id);
+        if(descriptor==null||!descriptor.usable(false,true))return false;
+        // The isolated legacy server has no generic third-party catalog profile.
+        if(!BuildConfig.CLI_RUNTIME&&codexTrial(id))return false;
+        return effort.isEmpty()||descriptor.model().efforts().contains(effort);
+    }
+    synchronized boolean rejectsChat(String id,boolean tools){
+        return catalog!=null&&(tools?catalog.rejectsChatTools(id):catalog.rejectsChat(id));
+    }
+    // Keep the original order and explicit negative rows visible in every picker.
+    List<Model> codexCandidates(){return directory();}
     String codexUrl()throws IOException{
         return switch(this){
             case OPENAI -> "https://api.openai.com/v1/responses";
             case DEEPSEEK -> "https://api.deepseek.com/responses";
+            // Standard API Key only. Never infer or switch to a subscription.
+            case GLM -> "https://open.bigmodel.cn/api/v1/responses";
             default -> throw new IOException("该连接不支持 Codex Responses");
         };
     }
@@ -116,11 +177,10 @@ enum ApiVendor {
         boolean files=this==GEMINI&&(id.equals("gemini-3.1-flash-lite")||id.equals("gemini-3.5-flash-lite"));
         return new ApiCatalog.Entry(model,!id.equals("deepseek-v4-pro"),true,0,0,files,files);
     }
-    String defaultId(boolean image){return ids.get(this==GLM&&image?1:0);}
     synchronized ApiCatalog.Entry custom(String id){
         // Only the Gemini resource form may have a prefix. Validate the remaining single segment.
         if(this==GEMINI&&id!=null&&id.startsWith("models/"))id=id.substring("models/".length());
-        if(!ApiCatalog.validId(this,id)||id.equals(key)||id.startsWith("sk-")||id.startsWith("AIza"))return null;
+        if(!ApiCatalog.validId(this,id)||id.equals(key))return null;
         var live=catalog;
         if(live!=null){
             if(live.excludes(id))return null;
@@ -129,7 +189,7 @@ enum ApiVendor {
         }
         var known=preset(id);
         if(known!=null)return known;
-        var model=new Model(id,ModelProvider.toolTitle(id,null),List.of(),"");
+        var model=new Model(id,this==GLM?id:ModelProvider.toolTitle(id,null),List.of(),"");
         return new ApiCatalog.Entry(model,null,null,0,0,false,false);
     }
     synchronized boolean rememberCustom(String id){
@@ -143,22 +203,24 @@ enum ApiVendor {
         return catalog==null?preset(id):catalog.get(id);
     }
     synchronized List<Model> models(boolean image,boolean agent){
+        if(!ready())return List.of();
         var available=new LinkedHashMap<String,Model>();
         if(catalog!=null){
-            for(var model:catalog.list(image,agent))available.put(model.slug(),model);
-        }else for(var id:ids){
+            for(var model:catalog.list(image,agent))if(!model.slug().equals(key))available.put(model.slug(),model);
+        }else if(this==GLM)for(var id:ids){
             var e=preset(id);
             if(e.usable(image,agent))available.put(id,e.model());
         }
         for(var id:manual.getOrDefault(profile,Set.of())){
             var e=custom(id);
-            if(e!=null&&e.usable(image,agent))available.putIfAbsent(id,e.model());
+            if(e!=null&&!rejectsChat(id,agent)&&e.usable(image,agent))available.putIfAbsent(id,e.model());
         }
         return List.copyOf(available.values());
     }
     String resolve(Selection selection)throws IOException{return resolve(selection,false);}
     synchronized String resolve(Selection selection,boolean image)throws IOException{
-        String id=selection.slug().isEmpty()?defaultId(image):selection.slug();
+        String id=selection.slug().isEmpty()?initial(image):selection.slug();
+        if(id.isEmpty())throw new IOException("请等待目录更新或手动选择 "+title+" 模型");
         var entry=entry(id);
         if(entry==null)throw new IOException("当前目录没有该模型，请重新选择 "+title+" 模型");
         if(!selection.effort().isEmpty()&&!entry.model().efforts().contains(selection.effort()))
@@ -187,8 +249,9 @@ enum ApiVendor {
             if(descriptor.context()>0)context=descriptor.context();
             if(descriptor.output()>0)output=descriptor.output();
         }
-        return new AgentDriver.Model(name(),id,effort,context,output,descriptor!=null&&Boolean.TRUE.equals(descriptor.image()),
-            descriptor!=null&&descriptor.video(),descriptor!=null&&descriptor.pdf());
+        boolean vision=descriptor!=null&&Boolean.TRUE.equals(descriptor.image());
+        return new AgentDriver.Model(name(),id,effort,context,output,vision,
+            vision?media(descriptor.video(),descriptor.pdf()):AgentDriver.Model.Media.NONE);
     }
     // Inline limits on our actual first-party API endpoints. Never upload large
     // files separately or forward them to a different provider as a workaround.

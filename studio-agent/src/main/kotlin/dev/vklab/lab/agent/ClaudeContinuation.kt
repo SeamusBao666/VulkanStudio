@@ -1,118 +1,168 @@
 package dev.vklab.lab.agent
 
+import dev.vklab.lab.AgentDriver
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
 import kotlinx.serialization.json.*
-import java.util.concurrent.ConcurrentHashMap
 
-/**
- * Koog 1.5 drops signature_delta and cannot replay redacted_thinking. Keep these
- * signed blocks in the current provider binding only. Koog still decodes all
- * public text, tool calls and arguments. Remove once it round-trips both blocks.
- */
-internal class ClaudeContinuation(private val encode: (String) -> JsonObject) {
-    private class Turn {
-        val ids = mutableListOf<String>()
-        val blocks = mutableListOf<IndexedValue<JsonObject>>()
-    }
-    private val history = mutableMapOf<String, Turn>()
-    private val seen = hashSetOf<String>()
-    private val errors = ConcurrentHashMap.newKeySet<String>()
-    private var turn = Turn()
-    private var hidden: JsonObject? = null
-    private val thinking = StringBuilder()
-    private val signature = StringBuilder()
-
-    fun failed(id: String) { errors.add(id) }
-
-    fun request(raw: String): String {
-        val body = encode(raw)
-        if (history.isEmpty() && errors.isEmpty()) return body.toString()
-        val retained = hashSetOf<String>()
-        val messages = body.getValue("messages").jsonArray.map { message ->
-            val item = message.jsonObject
-            val parts = (item["content"] as? JsonArray)?.toMutableList() ?: return@map item
-            if (item["role"] == JsonPrimitive("user")) {
-                // Only the tool lifecycle can mark a failure. Never infer it from
-                // arbitrary project text inside a result.
-                if (errors.isEmpty()) return@map item
-                val tagged = parts.map { part ->
-                    val result = part.jsonObject
-                    if (result["type"] == JsonPrimitive("tool_result") && result.string("tool_use_id") in errors)
-                        JsonObject(result + ("is_error" to JsonPrimitive(true))) else part
+/** Messages streams have signed provider-only blocks interleaved with public text and tools.
+ * Preserve block order for the current ADK turn. Only text deltas reach the conversation. */
+internal class ClaudeClient(
+    private val host: AgentDriver.Transport,
+    private val model: AgentDriver.Model,
+    private val chat: Boolean,
+) : Provider {
+    private fun request(prompt: List<Line>, tools: List<StudioAction>) = buildJsonObject {
+        put("model", model.id())
+        put("stream", true)
+        put("max_tokens", model.outputTokens().takeIf { it > 0 } ?: 16384L)
+        if (model.effort().isNotEmpty()) putJsonObject("output_config") { put("effort", model.effort()) }
+        val guide = prompt.filterIsInstance<Instruction>().joinToString("\n") { it.text }
+        if (guide.isNotEmpty()) put("system", guide)
+        putJsonArray("messages") {
+            for (line in prompt) when (line) {
+                is Instruction -> Unit
+                is Reply -> addJsonObject {
+                    put("role", "assistant")
+                    put("content", line.continuation?.get("content") ?: JsonPrimitive(line.text))
                 }
-                return@map JsonObject(item + ("content" to JsonArray(tagged)))
+                is User -> addJsonObject {
+                    put("role", "user")
+                    putJsonArray("content") {
+                        for (part in line.parts) addJsonObject {
+                            when (part) {
+                                is Text -> { put("type", "text"); put("text", part.text) }
+                                is Media -> {
+                                    check(part.mime == "image/png")
+                                    put("type", "image")
+                                    putJsonObject("source") {
+                                        put("type", "base64"); put("media_type", part.mime); put("data", part.data)
+                                    }
+                                }
+                                is ToolOutput -> {
+                                    put("type", "tool_result")
+                                    put("tool_use_id", part.id)
+                                    put("content", part.text)
+                                    if (part.failed) put("is_error", true)
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            if (item["role"] != JsonPrimitive("assistant")) return@map item
-            val calls = parts.mapNotNull { part ->
-                if (part.jsonObject["type"] == JsonPrimitive("tool_use")) part.jsonObject.string("id") else null
-            }
-            val key = calls.firstOrNull() ?: return@map item
-            val previous = history[key] ?: return@map item
-            check(calls == previous.ids && retained.add(key))
-            previous.blocks.forEach { (index, block) -> parts.add(index, block) }
-            JsonObject(item + ("content" to JsonArray(parts)))
         }
-        // A tool-free summarization request does not replace the active history.
-        if ("tools" in body) history.keys.retainAll(retained)
-        return JsonObject(body + ("messages" to JsonArray(messages))).toString()
+        if (tools.isNotEmpty()) putJsonArray("tools") {
+            check(!chat)
+            tools.forEach { tool -> addJsonObject {
+                put("name", tool.name); put("description", tool.description); put("input_schema", tool.schema)
+            } }
+        }
     }
 
-    fun visible(data: String): Boolean {
-        val row = Json.parseToJsonElement(data).jsonObject
-        when (row.string("type")) {
-            "content_block_start" -> {
-                val block = row.getValue("content_block").jsonObject
-                when (block.string("type")) {
-                    "thinking", "redacted_thinking" -> {
-                        hidden = block
-                        thinking.clear()
+    override suspend fun execute(prompt: List<Line>, tools: List<StudioAction>): Reply {
+        val blocks = mutableListOf<JsonObject>()
+        val calls = mutableListOf<Call>()
+        val text = StringBuilder()
+        val ids = hashSetOf<String>()
+        var block: JsonObject? = null
+        var started = false
+        var finished = false
+        var ended = false
+        var input: Int? = null
+        var output: Int? = null
+        val contents = StringBuilder()
+        val signature = StringBuilder()
+        fun visible(delta: String) {
+            text.append(delta)
+            if (delta.isNotEmpty() && (chat || tools.isNotEmpty())) host.text(delta)
+        }
+        runInterruptible(Dispatchers.IO) {
+            host.post(request(prompt, tools).toString()) { data ->
+                check(!ended)
+                val row = Json.parseToJsonElement(data).jsonObject
+                val type = row.getValue("type").stringValue()
+                if (type.startsWith("content_block_"))
+                    check(started && !finished && row.getValue("index").jsonPrimitive.int == blocks.size)
+                when (type) {
+                    "message_start" -> {
+                        check(!started)
+                        started = true
+                        val usage = row.getValue("message").jsonObject["usage"]?.jsonObject
+                        input = usage?.get("input_tokens")?.jsonPrimitive?.intOrNull?.let {
+                            it + (usage["cache_creation_input_tokens"]?.jsonPrimitive?.intOrNull ?: 0) +
+                                (usage["cache_read_input_tokens"]?.jsonPrimitive?.intOrNull ?: 0)
+                        }
+                    }
+                    "content_block_start" -> {
+                        check(block == null)
+                        val current = row.getValue("content_block").jsonObject
+                        block = current
+                        contents.clear()
                         signature.clear()
-                        if ("thinking" in block) thinking.append(block.string("thinking"))
-                        if ("signature" in block) signature.append(block.string("signature"))
-                        return false
+                        when (current.getValue("type").stringValue()) {
+                            "text" -> current["text"]?.let { contents.append(it.stringValue()); visible(it.stringValue()) }
+                            "thinking" -> {
+                                current["thinking"]?.let { contents.append(it.stringValue()) }
+                                current["signature"]?.let { signature.append(it.stringValue()) }
+                            }
+                            "redacted_thinking", "tool_use" -> Unit
+                            else -> error("Unsupported message block")
+                        }
                     }
-                    "tool_use" -> {
-                        val id = block.string("id")
-                        check(id.isNotBlank() && seen.add(id))
-                        turn.ids.add(id)
+                    "content_block_delta" -> {
+                        val kind = checkNotNull(block).getValue("type").stringValue()
+                        val delta = row.getValue("delta").jsonObject
+                        when (kind to delta.getValue("type").stringValue()) {
+                            "text" to "text_delta" -> {
+                                val chunk = delta.getValue("text").stringValue()
+                                contents.append(chunk); visible(chunk)
+                            }
+                            "tool_use" to "input_json_delta" -> contents.append(delta.getValue("partial_json").stringValue())
+                            "thinking" to "thinking_delta" -> contents.append(delta.getValue("thinking").stringValue())
+                            "thinking" to "signature_delta" -> signature.append(delta.getValue("signature").stringValue())
+                            else -> error("Unexpected message delta")
+                        }
                     }
-                    "text" -> Unit
-                    else -> error("Unsupported Claude response block")
-                }
-            }
-            "content_block_delta" -> if (hidden != null) {
-                check(hidden?.get("type") == JsonPrimitive("thinking"))
-                val delta = row.getValue("delta").jsonObject
-                when (delta.string("type")) {
-                    "thinking_delta" -> thinking.append(delta.string("thinking"))
-                    "signature_delta" -> signature.append(delta.string("signature"))
-                    else -> error("Unsupported Claude thinking delta")
-                }
-                return false
-            }
-            "content_block_stop" -> hidden?.let { block ->
-                val signed = if (block.string("type") == "thinking") {
-                    check(signature.isNotBlank())
-                    buildJsonObject {
-                        put("type", "thinking")
-                        put("thinking", thinking.toString())
-                        put("signature", signature.toString())
+                    "content_block_stop" -> {
+                        val current = checkNotNull(block)
+                        blocks += buildJsonObject {
+                            val kind = current.getValue("type").stringValue()
+                            put("type", kind)
+                            when (kind) {
+                                "text" -> put("text", contents.toString())
+                                "thinking" -> {
+                                    check(signature.isNotBlank())
+                                    put("signature", signature.toString()); put("thinking", contents.toString())
+                                }
+                                "redacted_thinking" -> put("data", current.getValue("data").stringValue().also { check(it.isNotBlank()) })
+                                "tool_use" -> {
+                                    val name = current.getValue("name").stringValue()
+                                    val id = current.getValue("id").stringValue()
+                                    check(id.isNotBlank() && ids.add(id) && tools.any { it.name == name })
+                                    val initial = current.getValue("input").jsonObject
+                                    check(initial.isEmpty() || contents.isEmpty())
+                                    val args = if (contents.isEmpty()) initial else arguments(contents.toString())
+                                    calls += Call(id, name, args)
+                                    put("name", name); put("id", id); put("input", args)
+                                }
+                            }
+                        }
+                        block = null
                     }
-                } else {
-                    check(block.string("data").isNotBlank())
-                    JsonObject(block.filterKeys { it == "type" || it == "data" })
+                    "message_delta" -> {
+                        check(started && !finished && block == null)
+                        val stop = row.getValue("delta").jsonObject.getValue("stop_reason").stringValue()
+                        check(stop == if (calls.isEmpty()) "end_turn" else "tool_use")
+                        finished = true
+                        output = row["usage"]?.jsonObject?.get("output_tokens")?.jsonPrimitive?.intOrNull
+                    }
+                    "message_stop" -> { check(finished); ended = true }
+                    else -> error("Unsupported message event")
                 }
-                turn.blocks.add(IndexedValue(row.getValue("index").jsonPrimitive.int, signed))
-                hidden = null
-                return false
-            }
-            "message_stop" -> {
-                check(hidden == null)
-                if (turn.ids.isNotEmpty() && turn.blocks.isNotEmpty()) history[turn.ids.first()] = turn
-                turn = Turn()
             }
         }
-        return true
+        check(ended && (text.isNotBlank() || calls.isNotEmpty()))
+        return Reply(text.toString(), calls, buildJsonObject { put("content", JsonArray(blocks)) },
+            Usage(input, output, input?.let { n -> output?.plus(n) }))
     }
-
-    private fun JsonObject.string(field: String) = getValue(field).jsonPrimitive.also { check(it.isString) }.content
 }

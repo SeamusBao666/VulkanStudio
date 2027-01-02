@@ -330,7 +330,7 @@ final class BrowserLaunchChecks {
         });
         for(int i=0;i<160&&ui(test,a.operator::active);i++)Thread.sleep(100);
         check(removed.get()==2&&ui(test,()->dock.bookmarks("list",0,0).getInt("total")==0),"remove by exact id");
-        out.putString("bookmarks","PASS Koog add/list/open in new tab, dedup, close and release, keep, remove by requested id and verify empty");
+        out.putString("bookmarks","PASS ADK add/list/open in new tab, dedup, close and release, keep, remove by requested id and verify empty");
     }
     static void clearReview(Instrumentation test,StudioActivity a,Bundle out)throws Exception{
         var dock=(WebDock)a.operator.browser.pages;
@@ -691,7 +691,7 @@ final class BrowserLaunchChecks {
             check(!a.operator.devices.open()&&field(dock,"active")==tab,"decline retains tab");
             return null;
         });
-        out.putString("current","PASS browser_open current via Koog, exact origin and recipient, cancel kept original tab");
+        out.putString("current","PASS browser_open current via ADK, exact origin and recipient, cancel kept original tab");
     }
     private static void controlsPaging(Instrumentation test,StudioActivity a,Bundle out)throws Exception{
         var clicked=new AtomicInteger();
@@ -814,7 +814,7 @@ final class BrowserLaunchChecks {
             });
             for(int i=0;i<240&&ui(test,a.operator::active);i++)Thread.sleep(100);
             check(script.step==7&&attempted.get()==2&&!ui(test,a.operator::active),"research script "+script.step);
-            out.putString("research","PASS Koog tools(network) + projects + Exa + direct fetch without dialogs, blocked private path and unrelated URL (offline)");
+            out.putString("research","PASS ADK tools(network) + projects + Exa + direct fetch without dialogs, blocked private path and unrelated URL (offline)");
         }finally{ui(test,()->{a.webClient=client;return null;});}
     }
     static void run(Instrumentation test,Bundle out)throws Exception{
@@ -889,7 +889,7 @@ final class BrowserLaunchChecks {
                 a.operator.browser.pages.beforeTask();
                 return null;
             });
-            out.putString("blank","PASS simulated deepseek-flash -> Koog -> browser_open, actual visible window, no image");
+            out.putString("blank","PASS simulated deepseek-flash -> ADK -> browser_open, actual visible window, no image");
             var mixed=new Script(true){
                 @Override public String respond(org.json.JSONObject result,android.graphics.Bitmap image){
                     if(step==0){step++;return obj("action","browser","op","browser_open").toString();}
@@ -904,7 +904,7 @@ final class BrowserLaunchChecks {
                 a.operator.browser.pages.beforeTask();
                 return null;
             });
-            out.putString("mixed","PASS general Koog task -> browser(op=browser_open) -> visible window");
+            out.putString("mixed","PASS general ADK task -> browser(op=browser_open) -> visible window");
             var video=new Script(false);
             ui(test,()->{ProviderChecks.begin(a,"打开随便一个视频网站",new StudioOperator.Grant(true),video,null);return null;});
             AlertDialog question=null;

@@ -23,7 +23,7 @@ final class PlanBackgroundChecks {
         check(StudioActivity.backgroundTasks(a)&&!a.getSystemService(android.app.KeyguardManager.class).isDeviceSecure(),
             "requires disposable emulator with default background option and no screen credential");
         var checks=new PlanBackgroundChecks(test,a,plan);
-        for(var engine:AgentDriver.Engine.values()){
+        for(var engine:AgentDriver.Engine.editorAccounts()){
             if(plan.panel.engine()!=engine){
                 plan.ui.click("modePicker");
                 plan.option("Agent · "+engine.title);
@@ -31,20 +31,20 @@ final class PlanBackgroundChecks {
             test.waitForIdleSync();
             var model=(android.widget.TextView)field(plan.panel,"modelPicker");
             var mode=(android.widget.TextView)field(plan.panel,"modePicker");
-            String auto=a.getString(R.string.ai_model,a.getString(R.string.ai_model_auto));
+            String auto=a.getString(R.string.ai_model,"gpt-6.3-astra");
             check(auto.contentEquals(model.getText())&&model.getLineCount()==1
                 &&model.getLayout().getEllipsisCount(0)==0&&mode.getLayout().getEllipsisCount(0)==0
                 &&mode.getText().toString().contains(engine.title),"model or engine clipped");
             test.checkpoint("Shortcuts "+mode.getText()+" | "+model.getText()+" "+model.getWidth()+"x"+model.getHeight());
             checks.setting(false,false);
             checks.exercise(engine,Scenario.DEFAULT_OFF);
-            if(engine==AgentDriver.Engine.values()[0])checks.optIn();
+            if(engine==AgentDriver.Engine.CODEX)checks.optIn();
             else checks.setting(false,true);
             checks.setting(true,false);
             if(engine==AgentDriver.Engine.CODEX){
                 CommonSettingsChecks.background(test,a,false);
                 try{
-                    check(plan.panel.planBackground()&&!StudioActivity.backgroundTasks(a),"global switch changed login consent");
+                    check(!plan.panel.planBackground()&&!StudioActivity.backgroundTasks(a),"single switch did not revoke");
                     checks.exercise(engine,Scenario.GLOBAL_OFF);
                 }finally{CommonSettingsChecks.background(test,a,true);}
                 checks.setting(true,false);
@@ -56,6 +56,7 @@ final class PlanBackgroundChecks {
             checks.exercise(engine,Scenario.REVOKE);
             checks.setting(false,false);
         }
+        CommonSettingsChecks.background(test,a,true);
     }
     private void optIn()throws Exception{
         var prefs=a.getSharedPreferences("studio_settings",0);
@@ -99,22 +100,79 @@ final class PlanBackgroundChecks {
         setting(test,a,plan.panel,expected,change);
     }
     static void setting(StudioAiChecks test,StudioActivity a,CodexPanel panel,boolean expected,boolean change)throws Exception{
-        var auth=(ChatGptAuth)field(panel,"auth");
-        var before=auth.backgroundChoice();
-        boolean global=StudioActivity.backgroundTasks(a),awake=StudioActivity.keepAwake(a);
-        var dialog=CommonSettingsChecks.general(test,a);
-        var action=(android.widget.TextView)dialog.getWindow().getDecorView().findViewWithTag(R.string.plan_background);
-        check(action!=null&&action.isShown()&&action.isEnabled()&&action.getFilterTouchesWhenObscured()
-            &&action.isSelected()==expected&&panel.planBackground()==expected
-            &&a.getString(expected?R.string.plan_background_revoke:R.string.plan_background).contentEquals(action.getText()),
-            "unexpected account authorization");
-        test.runOnMainSync(()->action.requestRectangleOnScreen(new android.graphics.Rect(0,0,action.getWidth(),action.getHeight()),true));
-        test.waitForUiFrame();
-        test.tapView(change?action:dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE));
-        test.awaitUi(()->!dialog.isShowing()&&a.hasWindowFocus()&&panel.planBackground()==(change!=expected),"background choice");
-        check(java.util.Objects.equals(auth.backgroundChoice(),change?Boolean.valueOf(!expected):before)
-            &&global==StudioActivity.backgroundTasks(a)&&awake==StudioActivity.keepAwake(a),"independent choices");
-        test.waitForUiFrame();
+        boolean target=change?!expected:expected;
+        check(panel.planBackground()==expected,"unexpected login state");
+        CommonSettingsChecks.background(test,a,target);
+        check(panel.planBackground()==target&&(!target||StudioActivity.backgroundTasks(a)),"single plan control");
+    }
+    static void cli(StudioAiChecks test,StudioActivity a,CodexPlanUiChecks plan,android.os.Bundle result)throws Exception{
+        check(BuildConfig.CLI_RUNTIME&&BuildConfig.CLI_CODE_MODE_PROOF&&"dev.vklab.lab.cliproof".equals(a.getPackageName())
+            &&((ChatGptAuth)field(plan.panel,"auth")).temporary(),"offline signed-out fixture required");
+        var prefs=a.getSharedPreferences("studio_settings",0);
+        boolean had=prefs.contains("background_tasks"),initial=StudioActivity.backgroundTasks(a);
+        long login=plan.panel.backgroundSession();
+        check(login>=0&&!plan.panel.planBackground(),"unexpected initial plan consent");
+        result.putBoolean("newLoginUnchanged",true);
+        try{
+            for(boolean allow:new boolean[]{true,false}){
+                var routes=(android.widget.LinearLayout)field(a.feedbackPanel(),"routes");
+                var entry=routes.getChildAt(3);
+                test.awaitUi(()->entry.hasWindowFocus()&&entry.isShown()&&a.foreground(),"General entry");
+                test.runOnMainSync(()->check(entry.getFilterTouchesWhenObscured()&&entry.performClick(),"General"));
+                var dialog=(android.app.AlertDialog)field(a,"general");
+                var toggle=(android.widget.CheckBox)dialog.getWindow().getDecorView().findViewWithTag(R.string.settings_background_tasks);
+                test.awaitUi(()->toggle.isShown()&&toggle.hasWindowFocus(),"protected settings");
+                test.runOnMainSync(()->{
+                    var body=(android.widget.LinearLayout)toggle.getParent();
+                    var approval=body.findViewWithTag(R.string.ui_approval_mode);
+                    var awake=body.findViewWithTag(R.string.settings_keep_awake);
+                    check(body.getChildCount()==4&&approval==null&&
+                        awake instanceof android.widget.CheckBox&&awake.getFilterTouchesWhenObscured()&&
+                        toggle.getFilterTouchesWhenObscured()&&toggle.isChecked()!=allow
+                        &&a.getString(R.string.plan_background_notice).contentEquals(((android.widget.TextView)body.getChildAt(1)).getText()),
+                        "one switch plus disclosure");
+                    check(toggle.performClick()&&toggle.isChecked()==allow&&StudioActivity.backgroundTasks(a)==allow&&
+                        plan.panel.planBackground()==allow&&plan.panel.backgroundSession()==login,"effective plan choice");
+                    dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+                });
+                test.awaitUi(()->!dialog.isShowing()&&a.hasWindowFocus(),"General closed");
+                String answer="PLAN_"+UUID.randomUUID();
+                int count=plan.posts.size();
+                var task=plan.sendHeld("Offline background continuation "+count,answer);
+                test.awaitUi(()->plan.posts.size()>count||!a.operator.active(),"plan request");
+                check(plan.posts.size()==count+1,"plan POST");
+                var post=plan.posts.get(count);
+                check(post.entered.await(10,TimeUnit.SECONDS),"stream");
+                if(allow)test.awaitUi(a.operator::backgroundTransfer,"active data-sync service");
+                check(task.canTransfer()==allow,"service state");
+                try{
+                    test.runOnMainSync(()->a.startActivity(new android.content.Intent().setClassName(a,"dev.vklab.lab.CliCurtain")));
+                    test.awaitUi(()->!a.foreground(),"covered");
+                    if(allow){
+                        check(!task.closed&&task.canTransfer(),"cancelled authorized transfer");
+                        post.gate.countDown();
+                    }else check(post.gate.await(5,TimeUnit.SECONDS),"foreground-only transfer not cancelled");
+                    test.awaitUi(()->!a.operator.active()&&task.closed,"completion");
+                }finally{post.gate.countDown();}
+                test.awaitUi(a::foreground,"return to Studio");
+                check(plan.feed().contains(answer)==allow&&plan.posts.size()==count+1&&plan.unexpected.get()==0
+                    &&!task.canTransfer()&&plan.panel.backgroundSession()==login&&plan.panel.planBackground()==allow,
+                    "reply, account or transfer changed");
+                if(allow){
+                    var history=new AiHistory(a);
+                    var scope=a.current().key();
+                    check(AiRequestService.DISK.submit(()->history.turns(history.selected(scope)).toString().contains(answer))
+                        .get(10,TimeUnit.SECONDS),"restored account history");
+                    result.putBoolean("historyReadback",true);
+                }
+                result.putBoolean(allow?"planContinued":"planStopped",true);
+            }
+            result.putInt("posts",plan.posts.size());
+            result.putBoolean("singleToggle",true);
+        }finally{
+            if(had)prefs.edit().putBoolean("background_tasks",initial).commit();
+            else prefs.edit().remove("background_tasks").commit();
+        }
     }
     static void shell(StudioAiChecks test,String command)throws Exception{
         try(var stream=new ParcelFileDescriptor.AutoCloseInputStream(test.getUiAutomation().executeShellCommand(command))){
@@ -221,7 +279,17 @@ final class PlanBackgroundChecks {
             var send=(View)field(plan.panel,"send");
             check(send.isShown()&&send.isEnabled()&&"STOP".equals(String.valueOf(send.getTag())),label+" Stop");
             plan.ui.click("send");
-        }else if(scenario==Scenario.REVOKE)setting(true,true);
+        }else if(scenario==Scenario.REVOKE){
+            setting(true,true);
+            check(!task.canTransfer(),"revoked service stayed active");
+            try{
+                shell(test,"input keyevent KEYCODE_HOME");
+                test.awaitUi(()->!a.foreground()&&task.closed,"off after in-flight revoke");
+            }finally{
+                shell(test,"am start -W -n "+a.getPackageName()+"/"+StudioActivity.class.getName());
+                test.awaitUi(a::foreground,"return after revoke");
+            }
+        }
         check(post.gate.await(5,TimeUnit.SECONDS),label+" transfer not closed");
         test.awaitUi(()->task.closed&&!a.operator.active(),label+" cleanup");
         test.waitForIdleSync();

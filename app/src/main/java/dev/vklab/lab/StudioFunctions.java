@@ -19,7 +19,7 @@ public final class StudioFunctions extends AppFunctionService {
     static final String PREFIX="dev.vklab.lab.StudioFunctions#",STATE=PREFIX+"state";
     static String guide(String packageName){
         return SharePrompt.INTRO+"Android AppFunctions · "+packageName+"\n标识前缀 "+PREFIX+
-            "\nstate() · listFiles([offset]) · readFile(path,[offset]) · listSkills([offset]) · readSkill(name,[path],[offset]) 仅用户开放的文档或 Skill · diagnostics([offset]) · edit(path,old,text)"+
+            "\nstate() · listFiles([offset]) · samples([sample],[path],[offset],[limit]) 独立授权只读示例，依次查 ID、源码路径、正文，按 next 续读 · readFile(path,[offset]) · listSkills([offset]) · readSkill(name,[path],[offset]) 仅用户开放的文档或 Skill · diagnostics([offset]) · edit(path,old,text)"+
             "\nterminalTree、terminalGrep、terminalHead、terminalTail、terminalWc、terminalSort、terminalUniq、terminalDiff 和 terminalPipe 只读工程文字，不执行系统命令。"+
             "\nterminalPwd()、terminalCd([path])、terminalLs([path],[offset])、terminalSave()。仅本次前台调用方的工程目录。gitChanges(target,[path],[offset]) 查询 staged 或 unstaged。"+
             "\ngitStatus([offset]) 返回 revision，gitBranches([offset])、gitLog([offset])、gitDiff(path,[offset])。gitInit()、gitAdd(revision,path)、gitUnstage(revision,path)、gitCommit(revision,subject)、gitCreateBranch(revision,name)、gitSwitch(revision,name)、gitRestoreFile(revision,path)、gitRestore(revision,commit)。openGit() 交还本人配置身份、同步。"+
@@ -93,6 +93,11 @@ public final class StudioFunctions extends AppFunctionService {
                 detail=(command.optInt("rebuild")==1?"本次强制重编。":"")+"编译前保存整个工程，可能更新同名存档。"+
                     (execute?"只运行可信代码。将使用当前标准输入，不开放输入文件。图形、VR 和 Spatial 程序可访问应用数据和网络。":"只编译，不启动程序。");
             }
+            case "samples" -> {
+                command=obj("action","samples");
+                inputs(args,names,command);
+                title="允许查阅内置示例？";detail="仅限随应用提供的示例和源码，不读取工程副本，不切换工程。";
+            }
             case "listSkills" -> {
                 command=obj("action","skill_list");title="允许查询 Skill？";detail="仅已选为外置 AI 可读的文档和 Skill 简介。";
             }
@@ -149,7 +154,6 @@ public final class StudioFunctions extends AppFunctionService {
         return new Call(StudioActions.parse(command.toString()),title,detail);
     }
     private static StudioActivity visible;
-    private static AlertDialog pending;
     private static boolean dispatchPending;
     private static GitActions pendingGit;
     // The platform supplies caller. Never accept an identity or approval mode from parameters.
@@ -210,7 +214,9 @@ public final class StudioFunctions extends AppFunctionService {
     static void modified(String path){
         for(var task:tasks.values())task.edits.modified(path);
     }
-    static boolean dispatching(){return dispatchPending||pending!=null;}
+    static boolean dispatching(){
+        return dispatchPending||visible!=null&&visible.approvals.pending(StudioFunctions.class)!=null;
+    }
     // Reject work queued before an editor undo/redo, preserving the caller's
     // normal foreground grants, edit conflicts and task-local return point.
     static void historyChanged(){generation=new Object();}
@@ -240,8 +246,11 @@ public final class StudioFunctions extends AppFunctionService {
         visit=null;
         if(pendingGit!=null)pendingGit.cancel();
         generation=new Object();
-        if(visible!=null)visible.controls.clear();
-        if(pending!=null)pending.cancel();
+        if(visible!=null){
+            if(visible.operator!=null)visible.operator.functionReceipt(null);
+            visible.controls.clear();
+            visible.approvals.cancel(StudioFunctions.class);
+        }
     }
     static void enter(StudioActivity a){
         if(a!=visible)revoke();
@@ -249,8 +258,8 @@ public final class StudioFunctions extends AppFunctionService {
     }
     static void leave(StudioActivity a){
         if(visible==a){
-            visible=null;
             revoke();
+            visible=null;
         }
     }
     @Override public void onExecuteFunction(ExecuteAppFunctionRequest request,String caller,SigningInfo signing,
@@ -267,7 +276,7 @@ public final class StudioFunctions extends AppFunctionService {
             catch(java.util.NoSuchElementException unknown){reply.onError(new AppFunctionException(ERROR_FUNCTION_NOT_FOUND,"未知操作"));return;}
             catch(Exception invalid){reply.onError(new AppFunctionException(ERROR_INVALID_ARGUMENT,"参数无效"));return;}
             StudioActivity a=visible;
-            if(a==null||pending!=null||dispatchPending||!a.acceptsFunction()){
+            if(a==null||dispatching()||!a.acceptsFunction()){
                 reply.onError(new AppFunctionException(ERROR_DENIED,a==null?
                     "STUDIO_BACKGROUND · 等待用户回到 VicoFun，重新申请本次前台访问，请勿自动重放操作":"VicoFun 正忙或有其他控制会话"));return;
             }
@@ -291,14 +300,24 @@ public final class StudioFunctions extends AppFunctionService {
                     (!allowed.contains(scope)||!a.controls.owns(call.action(),scope))){
                 reply.onError(new AppFunctionException(ERROR_DENIED,"请重新获取目标"));return;
             }
+            boolean write=ActionPolicy.of(call.action())==ActionPolicy.WRITE;
+            if(write){
+                // A one-shot review cannot opt a document in. StudioActions also
+                // checks the live selection again when the approved edit executes.
+                try{StudioActions.requireEditableDocument(a,approved,call.action().optString("path"));}
+                catch(java.io.IOException denied){
+                    reply.onError(new AppFunctionException(ERROR_DENIED,"文档未选中"));return;
+                }
+            }
             String warning=operation.equals("terminal_save")?TerminalActions.saveWarning(a):
                 operation.startsWith("git_")?StudioActionSchema.gitWarning(call.action()):ui?a.controls.warning(call.action()):
-                "edit".equals(call.action().optString("action"))&&StudioActions.clearsFile(approved,call.action())?"清空文件？":null;
+                write&&StudioActions.clearsFile(approved,call.action())?"清空文件？":null;
             var mode=a.approvalMode();
             var current=prior==null?new Task(new TaskUsage(),new EditGuard(),new GitActions(),new TerminalActions()):prior;
             boolean externalSource=current.git.needsReview(a,approved,operation);
             if(externalSource&&ui&&warning==null)warning=a.controls.webWarning(call.action());
-            boolean once=(mode==Approval.MANUAL||externalSource)&&(launch||warning!=null);
+            var decision=ActionPolicy.function(call.action(),mode==Approval.MANUAL,externalSource,launch,warning!=null,allowed.contains(scope));
+            boolean once=decision==ActionPolicy.Check.REVIEW;
             var reads=new CheckBox(a);
             reads.setText("同时允许读取本工程状态、文件列表、源码和日志");
             reads.setFilterTouchesWhenObscured(true);
@@ -312,6 +331,10 @@ public final class StudioFunctions extends AppFunctionService {
                 var task=current.usage;
                 task.step();
                 if(once&&externalSource)current.git.reviewed(a,approved,operation);
+                java.util.function.Consumer<String> receipt=outcome->{
+                    if(epoch==generation&&visible==a&&!cancel.isCanceled())
+                        a.operator.functionReceipt(new ToolSummary(ToolSummary.label(call.action()),outcome));
+                };
                 java.util.function.Consumer<JSONObject> complete=data->{
                     // AppFunctions has no initialize exchange. Any function can be the caller's first.
                     try{
@@ -319,17 +342,18 @@ public final class StudioFunctions extends AppFunctionService {
                         data.put("environment",SharePrompt.INTRO);
                         if(ui){
                             if(epoch!=generation&&valid(task))data.put("projectChanged",true);
-                            if(visit!=null&&visit.owner==task)data.put("returnProject",visit.point.saved().name);
+                            if(visit!=null&&visit.owner==task)data.put("returnProject",visit.point.name());
                         }
                     }catch(org.json.JSONException impossible){throw new IllegalStateException(impossible);}
                     var result=new GenericDocument.Builder<>("","","studioState")
                         .setPropertyString(ExecuteAppFunctionResponse.PROPERTY_RETURN_VALUE,data.toString()).build();
                     // One-shot consent grants no reusable scope.
                     if(epoch==generation)tasks.put(caller,current);
-                    if(!once&&epoch==generation){
+                    if(decision==ActionPolicy.Check.CONSENT&&epoch==generation){
                         allowed.add(scope);
                         if(reads.isChecked())for(String id:READS)allowed.add(new Scope(caller,id));
                     }
+                    receipt.accept(ToolSummary.outcome(operation,data));
                     reply.onResult(new ExecuteAppFunctionResponse(result));
                 };
                 if(operation.startsWith("git_")){
@@ -343,6 +367,7 @@ public final class StudioFunctions extends AppFunctionService {
                         dispatchPending=false;
                         if(error==null)complete.accept(data);
                         else{
+                            receipt.accept("未完成");
                             reply.onError(new AppFunctionException(cancel.isCanceled()?ERROR_CANCELLED:ERROR_DENIED,error));
                         }
                     });
@@ -367,10 +392,11 @@ public final class StudioFunctions extends AppFunctionService {
                     else complete.accept(a.functionCall(call.action(),approved,scope,ui,current.edits,task));
                 }catch(Exception denied){
                     String reason=denied instanceof EditGuard.Conflict?"文件已被修改，请先用 readFile 读取最新内容":"当前不可用，请重新获取目标";
+                    receipt.accept("未完成");
                     reply.onError(new AppFunctionException(ERROR_DENIED,reason));
                 }
             };
-            if(!once&&allowed.contains(scope)){
+            if(decision==ActionPolicy.Check.ALLOW){
                 if(ui&&operation.equals("ui_list")){
                     dispatchPending=true;
                     a.controls.afterWindowChange(()->{dispatchPending=false;perform.run();});
@@ -403,36 +429,41 @@ public final class StudioFunctions extends AppFunctionService {
                 case "state","list","log","tap","ui_list","build","run" -> false;
                 default -> true;
             };
-            AlertDialog dialog=StudioUi.safeDialog(builder.setNegativeButton("拒绝",(d,i)->d.cancel())
-                .setPositiveButton(once?"允许一次":"允许本次前台",(d,i)->{
-                    if(pending!=d)return;
-                    if(a.controls.clicking()){d.cancel();return;}
-                    d.dismiss();
-                    long end=SystemClock.uptimeMillis()+2000;
-                    main.post(new Runnable(){
-                        public void run(){
-                            if(pending!=d)return;
-                            View target=previous.get();
-                            if(target!=null&&target.isAttachedToWindow()&&!target.hasWindowFocus()&&
-                                    !cancel.isCanceled()&&epoch==generation&&a==visible&&SystemClock.uptimeMillis()<end){
-                                main.postDelayed(this,32);
-                                return;
-                            }
-                            pending=null;
-                            perform.run();
+            Object timer=new Object();
+            Runnable cleanup=()->{
+                main.removeCallbacksAndMessages(timer);
+                cancel.setOnCancelListener(null);
+            };
+            Runnable accept=()->{
+                cleanup.run();
+                // The prompt is already gone. Block another dispatch while the
+                // original window regains focus, then recheck caller and revision.
+                dispatchPending=true;
+                long end=SystemClock.uptimeMillis()+2000;
+                main.post(new Runnable(){
+                    public void run(){
+                        View target=previous.get();
+                        if(target!=null&&target.isAttachedToWindow()&&!target.hasWindowFocus()&&
+                                !cancel.isCanceled()&&epoch==generation&&a==visible&&SystemClock.uptimeMillis()<end){
+                            main.postDelayed(this,32);
+                            return;
                         }
-                    });
-                }).setOnCancelListener(d->{
-                    if(pending!=d)return;
-                    pending=null;
-                    reply.onError(new AppFunctionException(cancel.isCanceled()?ERROR_CANCELLED:ERROR_DENIED,"已取消"));
-                }),sensitive);
-            pending=dialog;
-            Runnable timeout=dialog::cancel;
-            dialog.setOnDismissListener(d->{main.removeCallbacks(timeout);cancel.setOnCancelListener(null);});
-            dialog.show();
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
-            main.postDelayed(timeout,20_000);
+                        dispatchPending=false;
+                        perform.run();
+                    }
+                });
+            };
+            Runnable reject=()->{
+                cleanup.run();
+                reply.onError(new AppFunctionException(cancel.isCanceled()?ERROR_CANCELLED:ERROR_DENIED,"已取消"));
+            };
+            var dialog=a.approvals.show(StudioFunctions.class,decision,builder,sensitive,
+                once?"允许一次":"允许本次前台","拒绝",accept,reject);
+            // A delayed timeout or cancellation cannot dismiss a later request.
+            Runnable timeout=()->{
+                if(a.approvals.pending(StudioFunctions.class)==dialog)a.approvals.cancel(StudioFunctions.class);
+            };
+            main.postAtTime(timeout,timer,SystemClock.uptimeMillis()+20_000);
             cancel.setOnCancelListener(()->main.post(timeout));
         });
     }

@@ -2,12 +2,15 @@
 
 在根目录执行 `python -B tools/check_control_coverage.py --inventory ui.csv`。检查器按文件枚举直装版、Play 和 Review 共用的主程序源码中的监听器、菜单、工具栏、对话框和控件保护点。CSV 的每行给出源码位置和所属**类**的操作路径。控件工厂、回调和设置监听器都可能重复计数，动态菜单可能只有一处注册。这里的数目不能当作按钮总数或自动化通过率。源码候选变化、类未归类或动作名消失时检查失败。审查改动后再更新下列指纹。
 
-`inventory=0f0e0df31711e8e2fae9817f0e2b39fa841a116aa0cfeb7876882cb13291cefe`
+`inventory=4e5e4598f54f7e343dcb8a31ad614250677746aa7895119782c97ced4a20157b`
 
 普通任务从 `tools()` 发现分类，用 `tools(name=动作名)` 核对字段。界面兜底先 `ui_list`，取新的一次性目标，按返回的动作操作。翻页、窗口变化或手动操作后重查。只派发过点击、开始加载或出现面板都不证明业务完成。跨入口授权见[统一动作](AI-ACTIONS.md)和[四入口矩阵](AI-COVERAGE.md)。
 
 | 类名 | 等价业务动作 | 怎么核对 | 本人、系统或仍有缺口 | 相关场景 |
 |---|---|---|---|---|
+| AiApprovals | - | 仅需审核或额外同意时显示，按请求号与所有者核对回应。自动放行不弹窗。取消、关闭和旧回调不能批准新操作 | 仅本人前台确认，拒绝受控点击。执行前仍复核授权和目标 | approval-manual approval-auto dispatch-browser |
+| ComponentManager | - | 个人版在「更多选项」查看组件、安装后状态和许可。失败后可重连，不重发任务。清缓存后核对原件和已安装组件仍在 | 入口和弹窗受保护。安装、重连、清理和进入系统卸载均由本人操作，系统确认不可代办 | cli-proof-components ComponentManagerChecks |
+| AcpPanel | - | 历史实验向导。个人独立组件、常规版和 Play 均不开放此入口 | 实验界面限本人选择和授权，禁止受控点击或代配对 | AcpWizardChecks（历史实验） |
 | CodexLicenses | ui_list ui_click ui_input ui_scroll | 在关于页按标题或正文检索，逐页核对打包的许可、修改和同版源码说明。只读当前页的 licensePage | 缺失归档时显示错误，不读搜索框，不自动打开网址。复制由本人操作 | driver-licenses |
 | FeedbackPanel | ui_list ui_click | 更多菜单可发现并打开空表单。表单打开后仅返回需要本人操作，不提供控件和正文 | 仅描述必填。选择附件、预览、提交、停止、导出和回执都在受保护窗口。不得代理外发 | feedback feedback-frame |
 | StudioActivity StudioUi StudioControls | state view ui_list ui_click ui_long ui_input ui_scroll settings window fps help handoff | 从标题栏、底栏、更多、菜单、长按和对话框操作后复查页、窗口、勾选状态、实际语言与帧率 | 未注册窗口不派发。通用设置、运行信任和直装更新由本人操作。更新检查、下载、安装均不允许控制通道代点 | settings local flow entry more-menu awake |
@@ -31,7 +34,7 @@
 | AiExchangeDialog AiImage AiScreenshot | export_check handoff image | 本地生成并读回 ZIP、JSON 或 vkstudio，对比代码与资源。外发需另验 | 系统选取、收件人、附件、导入预览和应用由本人决定。未测跨应用往返 | flow |
 | AgentAccess Assistant OperatorPanel StudioFunctions | state | 各渠道分别校验会话、权限、范围和撤销 | 审批、配对、登录和授权禁止代办。平台索引验证不代表系统调用方认证 | JVM manual pending |
 | DeviceAccess PrivateScreen | - | 旧会话测试用类，正式入口和无线 ADB 传输已下架。浏览器的网页帧另列 | 不允许操控外部设备，不提供配对。排除未编译的驱动源码 | settings 和 APK 扫描 |
-| StudioOperator TaskActions | tools ask_user done | 实际 Koog 串联，检查过期指令、补充、审批取消、跨页继续。本地模型经 ADK 使用 4K 或 8K 对应的既有工具子集，不增加操作或授权，Chat 不调用工具 | 未覆盖正在运行的原生调用、全部取消竞态与真实供应商推理 | round managed pending switch deny |
+| StudioOperator TaskActions | tools ask_user done | 历史 Koog 用例检查过期指令、补充、审批取消、跨页继续。本地模型经 ADK 使用 4K 或 8K 对应的既有工具子集，不增加操作或授权，Chat 不调用工具 | 未覆盖正在运行的原生调用、全部取消竞态与真实供应商推理 | round managed pending switch deny |
 | PlayPrivacy | - | Play 专有隐私和问题报告 | 涉及同意与外发，须本人。只编译 Play 变体 | 编译 |
 
 ## 复跑

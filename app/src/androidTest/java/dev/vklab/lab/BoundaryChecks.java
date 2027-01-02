@@ -110,7 +110,7 @@ final class BoundaryChecks {
         }
         var fixture=new java.util.HashMap<>(java.util.Map.of("state","state","listFiles","list","readFile","read","listSkills","skill_list",
             "readSkill","skill_read","diagnostics","log","edit","edit","ui","ui_scroll","tap","tap"));
-        fixture.putAll(java.util.Map.of("build","build","run","run","status","execution_status","openGit","open_git"));
+        fixture.putAll(java.util.Map.of("build","build","run","run","status","execution_status","openGit","open_git","samples","samples"));
         for(String op:java.util.List.of("terminalPwd","terminalCd","terminalLs","terminalSave",
                 "terminalTree","terminalGrep","terminalHead","terminalTail","terminalWc","terminalDiff",
                 "terminalSort","terminalUniq","terminalPipe","gitChanges",
@@ -118,7 +118,7 @@ final class BoundaryChecks {
                 "gitCommit","gitCreateBranch","gitSwitch","gitRestoreFile","gitRestore")){
             fixture.put(op,op.replaceAll("([A-Z])","_$1").toLowerCase(java.util.Locale.ROOT));
         }
-        check(fixture.size()==39,"platform binding count");
+        check(fixture.size()==40,"platform binding count");
         for(var item:fixture.entrySet()){
             String name=item.getKey(),id=StudioFunctions.PREFIX+name;
             check(ids.remove(id),"missing platform binding "+name);

@@ -1,0 +1,13 @@
+diff --git a/codex-rs/install-context/src/lib.rs b/codex-rs/install-context/src/lib.rs
+--- a/codex-rs/install-context/src/lib.rs
++++ b/codex-rs/install-context/src/lib.rs
+@@ -10,6 +10,9 @@
+ const BIN_DIRNAME: &str = "bin";
+ const CODE_MODE_HOST_EXECUTABLE_NAME: &str = if cfg!(windows) {
+     "codex-code-mode-host.exe"
++} else if cfg!(target_os = "android") {
++    // VicoFun APK: Android extracts the signed helper into nativeLibraryDir.
++    "libcodexmodehost0.so"
+ } else {
+     "codex-code-mode-host"
+ };

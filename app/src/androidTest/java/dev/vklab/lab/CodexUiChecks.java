@@ -53,6 +53,44 @@ final class CodexUiChecks {
         test.runOnMainSync(task);
         return task.get();
     }
+    /** The API route is selected through the actual mode popup. Test the user-visible rows, not the enum. */
+    void selectHarness()throws Exception{
+        var selection=main(()->panel.choices().model());
+        int epoch=BuildConfig.DSH_STANDALONE?main(()->(int)field(a,"foregroundEpoch")):0;
+        boolean stopped=BuildConfig.DSH_STANDALONE&&main(()->DshSetup.firstUse(a));
+        ui.click("modePicker");
+        if(BuildConfig.DSH_STANDALONE)main(()->{
+            var popup=(PopupWindow)field(field(panel,"menus"),"popup");
+            var rows=(ViewGroup)((ViewGroup)popup.getContentView()).getChildAt(0);
+            var titles=new ArrayList<String>();
+            for(int i=0;i<rows.getChildCount();i++){
+                View row=rows.getChildAt(i);
+                if(!(row instanceof ViewGroup group)||group.getChildCount()!=2||
+                    !(group.getChildAt(0) instanceof TextView name))continue;
+                String title=name.getText().toString();
+                if(!Objects.toString(row.getContentDescription(),"").startsWith(title+" · "))continue;
+                check(!text(row).contains("Termux"),"external terminal in standalone menu");
+                String note=((TextView)group.getChildAt(1)).getText().toString();
+                if(title.equals("Agent · DeepSeek Harness"))
+                    check(row.isEnabled()&&note.equals(a.getString(R.string.dsh_standalone_entry))&&note.equals("API Key"),"DSH API Key label");
+                if(title.equals("Agent · ADK"))check(note.equals(a.getString(R.string.engine_default)),"ADK default label");
+                if(title.equals("Agent · Codex")&&row.isEnabled()&&RuntimePeer.available(a))
+                    check(note.equals("OpenAI / DeepSeek / GLM"),"Codex provider label");
+                titles.add(title);
+            }
+            check(titles.size()==4&&new HashSet<>(titles).equals(Set.of(a.getString(R.string.ui_chat_mode),
+                "Agent · ADK","Agent · Codex","Agent · DeepSeek Harness")),"expected Chat and three agents");
+            return null;
+        });
+        option("Agent · DeepSeek Harness");
+        if(BuildConfig.DSH_STANDALONE){
+            test.awaitUi(()->panel.engine()==AgentDriver.Engine.DSH&&a.hasWindowFocus(),"DSH picker only");
+            test.waitForIdleSync();
+            check(main(()->a.foreground()&&(int)field(a,"foregroundEpoch")==epoch&&
+                !a.operator.active()&&DshSetup.firstUse(a)==stopped&&
+                selection.equals(panel.choices().model())),"mode switch launched a component or replaced the model");
+        }
+    }
     void option(String label)throws Exception{
         main(()->{
             var popup=(PopupWindow)field(field(panel,"menus"),"popup");
@@ -215,7 +253,7 @@ final class CodexUiChecks {
                         unexpected.incrementAndGet();throw new IOException("unexpected request");
                     }
                     String body=index%2==0?lookup:result;
-                    if(glm&&index>=4)body=body.replace(model,vendor.ids.get(1));
+                    if(glm&&index>=2)body=body.replace(model,vendor.ids.get(1));
                     var mock=new ProviderContract.Mock(url,body,false);
                     posts.add(mock);return mock;
                 }
@@ -228,14 +266,14 @@ final class CodexUiChecks {
         test.waitForIdleSync();
         try{
             ui.click("builtinTab");option(vendor.title);
+            ui.enterKey();
             if(!glm){
                 ui.click("modelPicker");choose(model);
                 if(vendor==ApiVendor.GEMINI)choose(a.getString(R.string.ui_provider_default));
             }
-            ui.enterKey();
             var selection=panel.choices().model();
             check(ApiVendor.selected==vendor&&vendor.ready()&&posts.isEmpty()&&!ApiKeyStorage.saved(a,vendor)&&
-                (glm?ModelProvider.Selection.AUTO.equals(selection):model.equals(selection.slug())),"account setup");
+                model.equals(selection.slug()),"account setup");
             var history=(AiHistory)field(panel,"history");
             boolean remember=history.enabled();
             history.enabled(false);
@@ -269,25 +307,26 @@ final class CodexUiChecks {
     }
     private void glmMenu(boolean image,boolean manual)throws Exception{
         int count=posts.size();
-        String automatic=a.getString(R.string.ui_auto_prefix)+vendor.ids.get(image?1:0);
-        String custom=a.getString(R.string.ui_custom_model);
-        String title=a.getString(R.string.ai_model,a.getString(R.string.ai_model_auto));
-        check(ModelProvider.Selection.AUTO.equals(panel.choices().model())
-            &&main(()->title.equals(text((View)field(panel,"modelPicker")))),"GLM default changed");
+        String automatic=a.getString(R.string.ui_auto_prefix)+vendor.ids.get(0);
+        var frozen=panel.choices().model();
+        var title=a.getString(R.string.ai_model,frozen.slug());
+        check(frozen.slug().equals(vendor.ids.get(manual?1:0))&&panel.choices().automatic()!=manual
+            &&main(()->title.equals(text((View)field(panel,"modelPicker")))),"GLM auto changed on attachment");
         ui.click("modelPicker");
         main(()->{
             var dialog=(AlertDialog)field(panel,"popup");
             var rows=dialog.getListView();
-            var expected=image?List.of(automatic,vendor.ids.get(1),custom):List.of(automatic,model,vendor.ids.get(1),custom);
-            check(rows.getCount()==expected.size()&&rows.getCheckedItemPosition()==0
-                &&!ApiChecks.visible(dialog.getButton(AlertDialog.BUTTON_NEUTRAL)),"GLM presets or refresh");
-            for(int i=0;i<rows.getCount();i++)check(expected.get(i).equals(rows.getItemAtPosition(i)),"GLM model order");
+            check(rows.getCount()==4&&rows.getCheckedItemPosition()==(manual?2:0)
+                &&a.getString(R.string.ui_custom_model).equals(rows.getItemAtPosition(3))
+                &&!ApiChecks.visible(dialog.getButton(AlertDialog.BUTTON_NEUTRAL)),"GLM presets, manual ID or refresh");
+            check(automatic.equals(rows.getItemAtPosition(0)),"GLM default option");
+            for(int i=1;i<3;i++)check(rows.getItemAtPosition(i).toString().startsWith(vendor.ids.get(i-1)),"GLM model order");
             return null;
         });
-        choose(manual?vendor.ids.get(1):automatic);
+        choose(image?vendor.ids.get(1):automatic);
         var choice=panel.choices().model();
-        check(posts.size()==count&&choice.effort().isEmpty()&&choice.slug().equals(manual?vendor.ids.get(1):""),
-            "GLM model, discovery or reasoning level");
+        check(posts.size()==count&&choice.effort().isEmpty()&&choice.slug().equals(vendor.ids.get(image?1:0))
+            &&panel.choices().automatic()!=image,"GLM model, discovery or reasoning level");
     }
     private void glmPost(ProviderContract.Mock post,AiImage image)throws Exception{
         var body=new JSONObject(post.sent.toString("UTF-8"));
@@ -307,6 +346,17 @@ final class CodexUiChecks {
         }
         check(urls.equals(image==null?List.of():List.of(image.dataUrl())),"GLM missing, duplicate or unselected image");
     }
+    void checkReconnect(String kind)throws Exception{
+        test.awaitUi(()->a.foreground()&&!a.operator.active()&&RuntimeGate.failed(a,kind),"connection loss");
+        var button=main(()->(TextView)field(panel,"reconnect"));
+        test.awaitUi(()->button.isShown()&&button.isEnabled(),"connection recovery button");
+        var choice=main(panel::choices);
+        check(main(()->a.getString(R.string.component_reconnect).contentEquals(button.getText())&&
+            button.performClick()&&a.components.probing()),"reconnect action");
+        test.awaitUi(()->a.foreground()&&!a.components.probing()&&!button.isShown()&&!RuntimeGate.failed(a,kind),
+            "binder-only reconnect");
+        check(main(()->!a.operator.active()&&choice.model().equals(panel.choices().model())),"model changed or replay");
+    }
     void codexUnavailable(int reason)throws Exception{
         ui.click("modePicker");
         var rows=main(()->(ViewGroup)((ViewGroup)((PopupWindow)field(field(panel,"menus"),"popup"))
@@ -315,16 +365,19 @@ final class CodexUiChecks {
             for(int i=0;i<rows.getChildCount();i++){
                 var row=rows.getChildAt(i);
                 if(Objects.toString(row.getContentDescription(),"").startsWith("Agent · Codex · "))
-                    return !row.isEnabled()&&text(row).contains(a.getString(reason));
+                    return !row.isEnabled()&&(BuildConfig.DSH_STANDALONE?
+                        text(row).contains(a.getString(R.string.engine_codex_providers))&&
+                        a.getString(reason).equals(row.getStateDescription()):text(row).contains(a.getString(reason)));
             }
             return false;
         }),"unsupported Codex was offered");
     }
     private void agents(Project source,AiImage image)throws Exception{
-        for(var engine:List.of(AgentDriver.Engine.ADK,AgentDriver.Engine.KOOG)){
-            if(image!=null&&engine==AgentDriver.Engine.KOOG)
+        for(var engine:List.of(AgentDriver.Engine.ADK)){
+            if(image!=null)
                 main(()->{((AiScreenshot)field(panel,"screenshot")).restoreSelection(List.of(image));return null;});
-            codexUnavailable(R.string.engine_codex_account);
+            if(vendor==ApiVendor.GLM)ui.click("modePicker");
+            else codexUnavailable(vendor==ApiVendor.CLAUDE?R.string.engine_codex_claude:R.string.engine_codex_account);
             option("Agent · "+engine.title);
             int count=posts.size();
             var task=main(()->{
@@ -366,14 +419,20 @@ final class CodexUiChecks {
         check(vendor==ApiVendor.selected&&!vendor.ready(),"unexpected account");
         if(!BuildConfig.CHATGPT_PLAN)check(main(()->"offline draft".contentEquals(((EditText)field(panel,"input")).getText())
             &&!AiRequestService.busy()&&!ChatGptAuth.authorizing()&&!a.operator.active()),"first provider changed draft or sent a request");
-        // Select a bundled preset while signed out so that no catalogue request is possible.
+        // Signed-out accounts have no model list. Seed a test-only authenticated directory.
         check(main(()->{
             var picker=(TextView)field(panel,"modelPicker");
             var label=picker.getText().toString();
-            return label.equals(a.getString(R.string.ai_model,a.getString(R.string.ai_model_auto)))
+            return !picker.isEnabled()&&label.equals(a.getString(R.string.ai_model,a.getString(R.string.model_login)))
                 &&label.contentEquals(picker.getContentDescription())&&label.contentEquals(picker.getTooltipText())
                 &&picker.getLineCount()==1&&picker.getLayout().getEllipsisCount(0)==0;
         }),"API selection mislabeled as plan");
+        main(()->{
+            vendor.configure("offline-test-"+UUID.randomUUID());
+            DirectoryFixture.ready(vendor,model);
+            var change=CodexPanel.class.getDeclaredMethod("keyChanged",ApiVendor.class,String.class);
+            change.setAccessible(true);change.invoke(panel,vendor,"");return null;
+        });
         ui.click("modelPicker");choose(model);choose("("+effort+")");
         var expected=new ModelProvider.Selection(model,effort);
         check(expected.equals(field(panel,"selection")),"model not selected");
@@ -413,7 +472,6 @@ final class CodexUiChecks {
             var input=(EditText)field(panel,"input");
             main(()->{
                 factory.set(panel,offline);
-                vendor.configure("offline-test-"+UUID.randomUUID());
                 var synthetic=new AiHistory(a,vendor);
                 synthetic.enabled(false);history.set(panel,synthetic);
                 // Mirror the normal account setup callback after the in-memory binding.

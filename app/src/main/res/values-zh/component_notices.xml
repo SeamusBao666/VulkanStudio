@@ -1,0 +1,8 @@
+<resources>
+    <string name="component_notice_export">导出第三方许可</string>
+    <string name="component_notice_manual">请本人选择许可文件的保存位置。</string>
+    <string name="component_notice_busy">正在导出第三方许可，请稍候。</string>
+    <string name="component_notice_missing">组件已变更或没有可核验的许可文件，请检查已安装版本。</string>
+    <string name="component_notice_failed">未能导出第三方许可，请检查组件和保存位置。</string>
+    <string name="component_notice_saved">第三方许可已保存</string>
+</resources>

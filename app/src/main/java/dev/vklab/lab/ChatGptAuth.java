@@ -174,6 +174,7 @@ final class ChatGptAuth {
                 flags=granted(data)?3:1;
                 sessionLock=lock;
                 rememberOwner(data);
+                ++generation; // Only an actual unlock starts another directory session.
             }finally{Arrays.fill(clear,(byte)0);}
         }else{
             JSONObject account=read();

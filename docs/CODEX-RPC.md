@@ -1,6 +1,8 @@
 # Codex App Server 协议与回归
 
-VicoFun 固定使用 [Codex 0.180.0 的实验性动态工具模式](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/README.md#isolated-dynamic-tools-experimental)。每个新任务启动一个临时线程和一个转次，运行中的补充沿用该转次。模型请求、工具选择、工具结果回传、上下文和最终回复由上游管理，一个转次可以包含多次模型请求。每次新任务重新取得编辑器选中的账号、模型、历史和附件。没有按次数、用量或时长结束任务的本地策略。
+以下运行边界对应 JNI 基准。独立签名的 CLI 配置保留原厂 Code Mode 和项目 MCP，详见[工作区、审批与回归](../tools/cli_runtime/README.md)。
+
+JNI 基准固定使用[Codex 0.180.0 的实验性动态工具模式](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/README.md#isolated-dynamic-tools-experimental)。每个新任务启动一个临时线程和一个转次，运行中的补充沿用该转次。模型请求、工具选择、工具结果回传、上下文和最终回复由上游管理，一个转次可以包含多次模型请求。每次新任务重新取得编辑器选中的账号、模型、历史和附件。没有按次数、用量或时长结束任务的本地策略。
 
 ## 运行边界
 

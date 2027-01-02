@@ -80,6 +80,14 @@ public final class FunctionContractChecks {
                         reject(id,fields(key,1));
                 }
                 case "listFiles","listSkills","diagnostics" -> probe(id,"offset",1);
+                case "samples" -> {
+                    parse(id,fields());
+                    parse(id,fields("sample","openxr"));
+                    probe(id,"sample","spatial_xr","path","main.cpp","offset",0,"limit",123);
+                    reject(id,fields("path","main.cpp"));
+                    reject(id,fields("sample","hello","path","../main.cpp"));
+                    reject(id,fields("sample","hello","name","private"));
+                }
                 case "readFile" -> probe(id,"path","main.cpp","offset",0);
                 case "readSkill" -> probe(id,"name","fixture","path","ref.md","offset",10);
                 case "edit" -> probe(id,"path","main.cpp","old","return 0","text","return 7");

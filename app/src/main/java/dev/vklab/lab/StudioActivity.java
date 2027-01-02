@@ -27,6 +27,7 @@ public final class StudioActivity extends Activity {
     private AlertDialog general;
     private GitPanel git;
     StudioControls controls;
+    final AiApprovals approvals=new AiApprovals(this);
     WebPreview.Decoder webDecoder=WebPreviewService::open;
     java.util.function.Supplier<dev.vklab.lab.web.PublicWeb> webClient=dev.vklab.lab.web.PublicWeb::new;
     final LibraryPanel libraries=new LibraryPanel(this);
@@ -37,7 +38,11 @@ public final class StudioActivity extends Activity {
     private RunReview confirmedRun;
     private boolean checkingInput;
     private int runReviewVersion;
-    void resetRunConfirmation(){confirmedRun=null;runReviewVersion++;}
+    private final Object uiRunConsent=new Object();
+    void resetRunConfirmation(){
+        confirmedRun=null;runReviewVersion++;
+        approvals.dismiss(uiRunConsent);
+    }
     private int foregroundEpoch,gitEpoch;
     private Assistant assistant;
     StudioOperator operator;
@@ -376,6 +381,7 @@ public final class StudioActivity extends Activity {
     }
     // Do not call open()/backup(): the discarded contents must not become the recovery copy.
     boolean discardDraft(){
+        if(reservedBackup())return false;
         if(!dirty)return false;
         Project discarded=current();
         Project saved=Project.load(this,discarded.key());
@@ -635,11 +641,15 @@ public final class StudioActivity extends Activity {
     void newProject(){
         named("ondevice/hello");
     }
+    private boolean reservedBackup(){
+        if(!controls.clicking())return false;
+        boolean reserved=operator.keepTaskBackup()||Build.VERSION.SDK_INT>=36&&StudioFunctions.keepTaskBackup(this);
+        if(!reserved)return false;
+        controls.reject("请通过工程列表或 open 返回暂存工程");
+        return true;
+    }
     void restoreWorkspace(){
-        if(controls.clicking()&&(operator.keepTaskBackup()||
-                Build.VERSION.SDK_INT>=36&&StudioFunctions.keepTaskBackup(this))){
-            controls.reject("请通过工程列表或 open 返回暂存工程");return;
-        }
+        if(reservedBackup())return;
         Project previous=Project.load(this,"before.json");
         if(previous==null){hint(getString(R.string.ui_no_project_to_restore));return;}
         String label=previous.name.equals(project.name)?getString(R.string.restore_previous_version,previous.name):getString(R.string.ui_restore_previous_project,previous.name);
@@ -815,13 +825,23 @@ public final class StudioActivity extends Activity {
         }
     }
     boolean modify(Project p,String name){return modify(p,name,null);}
-    boolean modify(Project p,String name,EditGuard author){
+    boolean modify(Project p,String name,EditGuard author){return modify(p,name,author,false);}
+    boolean publishDraft(Project p,EditGuard author){
+        return modify(p,p.files.containsKey(tab)?tab:Project.ENTRY,author,true);
+    }
+    private boolean modify(Project p,String name,EditGuard author,boolean durable){
         if(controls.clicking()){
             Project before=current();
             if(before.files.entrySet().stream().anyMatch(e->Project.document(e.getKey())&&!e.getValue().equals(p.files.get(e.getKey()))))return false;
             if(!operator.prepareUiEdit(p))return false;
         }
         try{p.check();}catch(IOException e){hint(e.getMessage());return false;}
+        // One atomic work.json publication. A failed write must not advance
+        // the editor, its undo cursor, or the task's visible change summary.
+        if(durable){
+            if(!store(p,"work.json"))return false;
+            main.removeCallbacks(autosave);
+        }
         var before=replaying?null:editorState();
         boolean keepEditing=operator.preserveEditor()&&p.files.containsKey(tab);
         boolean keepDiff=keepEditing&&ui.diff.active(),stacked=ui.diff.split;
@@ -851,13 +871,15 @@ public final class StudioActivity extends Activity {
         assistant.codex.refreshSkills(p);
         if(keepDiff)showFileDiff(stacked);
         if(before!=null)recordEdit(before);
-        persist();
+        if(!durable)persist();
         if(metadataOnly)return true;
         ui.device.setText(getString(R.string.ui_idle));
         ui.report(getResources().getQuantityString(R.plurals.file_count,p.files.size(),p.files.size()),getString(R.string.ui_rebuild_on_next_run),LILAC);
         return true;
     }
     final AppUpdates updates=new AppUpdates(this);
+    final ComponentManager components=new ComponentManager(this);
+    final ComponentNotices componentNotices=new ComponentNotices();
     boolean updateIdle(){
         return foreground()&&!isFinishing()&&!isDestroyed()&&!controls.clicking()
             &&!deviceActive()&&!deviceRunner.inXr()&&!operator.active()&&!assistant.busy()&&!AiRequestService.available()
@@ -878,6 +900,7 @@ public final class StudioActivity extends Activity {
             new Option(R.string.browser_personal,getString(R.string.browser_personal),"world",0xff86c4ff),
             new Option(R.string.feedback_title,getString(R.string.feedback_title),"feedback",0xffcdabff)));
         if(BuildConfig.CHECK_UPDATES)items.add(new Option(R.string.update_check,getString(R.string.update_check),"update",0xff93daf2));
+        if(ComponentManager.enabled())items.add(new Option(R.string.manage_components,getString(R.string.manage_components),"model",0xff8dddc3));
         var grid=ui.box(true,PANEL);
         ui.pad(grid,12,10,12,12);
         var scroll=new ScrollView(this);
@@ -902,7 +925,7 @@ public final class StudioActivity extends Activity {
                 card.setSingleLine(false);card.setEllipsize(null);
                 card.setMinHeight(ui.dp(52));card.setFocusable(true);
                 card.setContentDescription(getString(item.label()));
-                if(item.label()==R.string.update_check){
+                if(item.label()==R.string.update_check||item.label()==R.string.manage_components){
                     controls.protect(card);
                     card.setFilterTouchesWhenObscured(true);
                 }
@@ -916,7 +939,9 @@ public final class StudioActivity extends Activity {
                 card.setOnClickListener(v->{
                     if(!foreground()||!dialog.isShowing())return;
                     dialog.dismiss();
-                    openOption(index);
+                    if(item.label()==R.string.manage_components){
+                        if(!controls.clicking())components.show();
+                    }else openOption(index);
                 });
                 var slot=ui.weight(true,1);
                 if(i!=first)slot.setMarginStart(ui.dp(8));
@@ -1160,6 +1185,7 @@ public final class StudioActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(componentNotices.result(this,request,result,data)||components.result(request,result,data))return;
         if(BuildConfig.LOCAL_4B&&request==LocalModel.PICK){
             Uri selected=result==RESULT_OK&&data!=null?data.getData():null;
             getWindow().getDecorView().post(()->assistant.codex.localPicked(selected));
@@ -1417,13 +1443,16 @@ public final class StudioActivity extends Activity {
         general.setOnDismissListener(d->{if(d==general)general=null;});
         setting(body,R.string.settings_background_tasks,R.string.settings_background_hint,"background_tasks",
             enabled->operator.backgroundChanged());
-        assistant.codex.planPermission(body,general);
         setting(body,R.string.settings_keep_awake,R.string.settings_awake_hint,"keep_awake",deviceRunner::keepAwake);
         general.show();
     }
     private void setting(LinearLayout body,int title,int hint,String key,Consumer<Boolean> change){
         var dialog=general;
         var prefs=settings(this);
+        boolean background=title==R.string.settings_background_tasks;
+        var panel=assistant.codex;
+        long login=background?panel.backgroundSession():-1;
+        java.util.function.BooleanSupplier effective=()->prefs.getBoolean(key,true)&&(login<0||panel.planBackground());
         var toggle=new CheckBox(this);
         toggle.setText(title);
         toggle.setTag(title);
@@ -1431,21 +1460,29 @@ public final class StudioActivity extends Activity {
         toggle.setTextSize(15);
         toggle.setMinHeight(ui.dp(48));
         toggle.setButtonTintList(android.content.res.ColorStateList.valueOf(MINT));
-        toggle.setChecked(prefs.getBoolean(key,true));
+        toggle.setChecked(effective.getAsBoolean());
         toggle.setSaveEnabled(false);
         toggle.setFilterTouchesWhenObscured(true);
         controls.protect(toggle);
         toggle.setOnClickListener(v->{
-            if(controls.clicking()||!foreground()||dialog!=general||!v.hasWindowFocus()){
-                toggle.setChecked(prefs.getBoolean(key,true));
+            boolean enabled=toggle.isChecked();
+            if(controls.clicking()||!foreground()||dialog!=general||!dialog.isShowing()||!v.hasWindowFocus()
+                ||background&&login!=panel.backgroundSession()||enabled==effective.getAsBoolean()){
+                toggle.setChecked(effective.getAsBoolean());
                 return;
             }
-            boolean enabled=toggle.isChecked();
+            // Only a deliberate touch on this protected control may change the current plan grant.
+            if(login>=0&&!panel.changePlanBackground(login,enabled)){
+                toggle.setChecked(effective.getAsBoolean());
+                operator.backgroundChanged();
+                hint(getString(R.string.plan_background_save_failed));
+                return;
+            }
             prefs.edit().putBoolean(key,enabled).apply();
             change.accept(enabled);
         });
         body.addView(toggle,ui.params(ui.match,ui.wrap));
-        var help=ui.label(getString(hint),13,MUTED,false);
+        var help=ui.label(getString(login>=0?R.string.plan_background_notice:hint),13,MUTED,false);
         help.setSingleLine(false);
         help.setEllipsize(null);
         ui.pad(help,4,0,4,8);
@@ -1521,9 +1558,11 @@ public final class StudioActivity extends Activity {
         operator.resumeForeground();
         libraries.picker.resume();
         if(feedback!=null)feedback.resume();
+        components.resume();
         updates.resume();
     }
     @Override protected void onPause(){
+        components.pause();
         updates.pause();
         if(feedback!=null)feedback.pause();
         git.close();
@@ -1535,6 +1574,7 @@ public final class StudioActivity extends Activity {
         deviceRunner.refreshViewport();
         controls.clear();
         if(Build.VERSION.SDK_INT>=36)StudioFunctions.leave(this);
+        approvals.cancelAll();
         if(!deviceRunner.running()&&!deviceRunner.inXr()&&!operator.ownsBuild())deviceRunner.stop();
         assistant.onPause();
         persist();
@@ -1676,13 +1716,23 @@ public final class StudioActivity extends Activity {
                 snapshot.vr()?getString(R.string.ui_graphics_apps_can_access_app_files):
                 snapshot.graphics()?getString(R.string.ui_graphics_code_runs_in_a_separate):
                 getString(R.string.ui_the_program_runs_in_an_isolated);
-            var dialog=new AlertDialog.Builder(StudioActivity.this).setTitle(title)
+            var builder=new AlertDialog.Builder(StudioActivity.this).setTitle(title)
                 .setMessage(snapshot.name+" · "+snapshot.files.size()+getString(R.string.ui_files_n_n)+
                     (incoming?getString(R.string.ui_manual_source_review)+"\n":"")+
                     getString(requester!=null&&operator.active()?R.string.agent_draft_build:R.string.build_save_notice)+"\n"+
                     risk+"\n"+(copies||snapshot.graphics()||snapshot.spatial()||snapshot.vr()?getString(R.string.permission_scope)+"\n":"")+
-                    getString(R.string.ui_only_run_code_you_have_reviewed)+getString(R.string.ui_changes_or_leaving_the_app_will))
-                .setNegativeButton(R.string.ui_cancel,null)
+                    getString(R.string.ui_only_run_code_you_have_reviewed)+getString(R.string.ui_changes_or_leaving_the_app_will));
+            if(requester!=null){
+                // UI automation is never a grant for native execution. Even in AUTO
+                // this requires a real foreground user and cannot access input copies.
+                approvals.show(uiRunConsent,ActionPolicy.required(false),builder,true,
+                    getString(R.string.ui_trust_and_run),getString(R.string.ui_cancel),()->{
+                        if(copies||!valid()){stale();return;}
+                        launch(scope);
+                    },()->{});
+                return;
+            }
+            var dialog=builder.setNegativeButton(R.string.ui_cancel,null)
                 .setPositiveButton(copies?R.string.ui_trust_and_read:R.string.ui_trust_and_run,(d,i)->{
                     if(!valid()){stale();return;}
                     if(copies)inspect(scope);

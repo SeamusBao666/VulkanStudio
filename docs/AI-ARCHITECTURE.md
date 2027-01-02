@@ -5,12 +5,12 @@
 ## 一项操作如何接入
 
 1. 在工程、运行、文件或设备业务层实现最小操作。提供有界输入、结构化结果、失败与取消。先用编辑器入口验证，再决定 AI 需要哪些原子操作。不要给特定示例、模型或工程开快捷通道。
-2. 现有工具由 `StudioActionSchema` 描述参数、范围、副作用和并发。复用 `StudioActions`、工程校验、`EditGuard` 和相应业务执行器。审批由用户完成。执行前再次核对任务、前台、工程版本和权限。撤权时取消连接和待执行工作，丢弃过时结果。
+2. 每个原子操作在 StudioActionSchema 同时声明归属、参数、范围、调度和 ActionPolicy 规则。ToolMenu 仅呈现和解组，Effect 只用于调度。TaskActions、CLI 及外部 MCP 共用 Session 对规范化动作、参数、任务和目标的判定。新增动作或别名时补齐 ActionPolicyChecks 中独立的合法样例、拒绝和执行次数检查。复用 `StudioActions`、工程校验、`EditGuard` 和相应业务执行器。审批由用户完成。执行前再次核对任务、前台、工程版本和权限。撤权时取消连接和待执行工作，丢弃过时结果。
 3. 逐入口决定是否公开。共用能力不等于继承其他渠道的身份。用测试锁定允许与拒绝的范围，更新由合约生成的操作表。
 
 | 入口 | 适配与权限 |
 |---|---|
-| 内置 Agent | `StudioOperator.Session` 管理授权与用量统计。`TaskActions` 通过 `ToolMenu` 将本任务允许的动作投影成常用工具和分类工具，再交给 `AgentDriver`。ADK 或 Koog（已弃用）直接调度原生工具，直装版中的 Codex 通过受控动态工具访问同一执行器，经当前会话执行。内部无需开启本机 MCP 服务。 |
+| 内置 Agent | `StudioOperator.Session` 管理授权与用量统计。`TaskActions` 通过 `ToolMenu` 将本任务允许的动作投影成常用工具和分类工具，再交给 `AgentDriver`。ADK 直接调度原生工具，默认直装基准的 Codex 通过受控动态工具访问同一执行器。个人版 Codex CLI 和 DeepSeek Harness 通过任务内 MCP 接入，不能沿用外部配对凭据。 |
 | 手机和桌面 MCP | 外部客户端拥有自己的 Agent。使用现有标准协议、会话鉴权和配对范围。手机从外部动作生成 `ToolMenu`，桌面端转发工具定义。分类调用先核对 `op` 的归属，再进入原动作校验和执行路径。不默认向客户端提供 VicoFun 的联网读取、搜索、密钥或任意代理。 |
 | Android App Functions | `StudioFunctions` 独立处理平台发现、调用者权限、输入输出和撤权。按业务接口复用校验，不借用 Agent 或已配对 MCP 的授权。 |
 | 对话 | 只传用户选择的上下文和附件。`AgentDriver.chat` 只接收 Transport，没有 Actions。回复中的工程改动由用户预览、应用或丢弃。 |
@@ -24,14 +24,18 @@ Git 历史、差异和应用截图进入任务后，`GitActions.observe` 消费�
 
 ## 内置驱动的职责
 
-[0.19.1 的内置 Agent](AGENT-DRIVERS.md)在未保存驱动时默认使用 ADK，保留已有选择。每个任务按选择只启动一个上游循环。ADK 使用原生 `LlmAgent`、`Model` 和 `BaseTool`，通过同一供应商客户端保留调用 ID、附件、授权和续接语义。[直装版中的 Codex](CODEX-ISOLATED-BUILD.md)通过 Android 隔离服务和四条匿名管道运行上游 App Server。编辑器核验动态工具、模型终态、调用 ID 和入参，保留账号、网络与执行权。普通直装版包含此服务的原生组件，Lite 和 Play 不包含。
+[内置 Agent](AGENT-DRIVERS.md) 未保存驱动时默认 ADK。仅将旧 Koog 选择迁移到 ADK，保留对话模式与用户数据。每个任务按选择只启动一个上游循环。ADK 使用原生 `LlmAgent`、`Model` 和 `BaseTool`，通过同一供应商客户端保留调用 ID、附件、授权和续接语义。[直装版中的 Codex](CODEX-ISOLATED-BUILD.md)通过 Android 隔离服务和四条匿名管道运行上游 App Server。编辑器核验动态工具、模型终态、调用 ID 和入参，保留账号、网络与执行权。普通直装版包含此服务的原生组件，Lite 和 Play 不包含。
 
-ChatGPT 套餐登录仅在个人本地非 Play 构建启用，使用 `-PlocalCodex` 开启。普通直装版的 Codex 通过用户选择的 API 连接工作。ADK、Koog 和纯对话共用 OpenAI API、DeepSeek、Claude、Gemini 和 GLM 标准 API 的授权连接。参见[续接及流式错误检查](PROVIDER-COMPATIBILITY.md)。
+[个人 ARM64 候选版](../tools/cli_runtime/PERSONAL.md)按需交付 Codex Runtime 和 DeepSeek Harness。组件分别使用独立 UID，与主包同签名。主包不打包 Codex JNI。切换模式不启动组件，首次发送时只连接所选运行时，失败后可单独重连。编辑器核对组件和调用身份，账号、授权与模型传输留在主包。组件缺失时仍可选 ADK 和本地 4B。不能回退到 JNI 或借用其他账号。
 
-- 生产代码只在 `:studio-agent` 引用 ADK 和 Koog。应用通过 Java 接口 `AgentDriver` 加载所选驱动的唯一实现。模型只规划业务工具调用，工具只取得当前操作所需输入。Activity、账号密钥、可写目录和审批开关不进入驱动。
-- 优先使用上游供应商客户端、[参数](https://docs.koog.ai/llm-parameters/)、[能力](https://docs.koog.ai/model-capabilities/)、[标准附件](https://docs.koog.ai/prompts/prompt-creation/multimodal-content/)、工具注册、事件和会话节点。规划、工具循环、状态、历史压缩、并行调度交给所选上游框架。VicoFun 只声明可并行的只读操作、实施互斥、验证工具 ID、接收用户补充并在业务边界复核。
-- 实际账号、固定端点、可承受费用、模型目录、传输中断、用量、界面和 OS 资源归 VicoFun。模型支持一种输入不代表当前端点和认证也支持。未知能力按不可用处理，提供文本或本地预览并说明缺失。禁止静默切换账号、上传原件、重复搜索或改走付费接口。
-- 上游有缺口时保留有针对性的协议转换。写下重现场景、测试和可移除条件。不 fork Koog、不维护第二套规划器、历史管理器、工具循环或通用 Harness。
+Codex 每批原生操作锁定一个工程和修订，只接收用户授权的代码快照。DSH 每次发送新建内存会话，使用同一任务工具和文字结果。同一账号的编辑器历史可跨本地工程延续。切换目标后核对新状态。回写时复核账号、工程、修订、前台和授权，按回执去重。连接中断后先核对已执行的操作，禁止自动重放。
+
+ChatGPT 套餐登录仅在个人本地非 Play 构建启用，使用 `-PlocalCodex` 开启。普通直装版的 Codex 通过用户选择的 API 连接工作。ADK 和纯对话共用 OpenAI API、DeepSeek、Claude、Gemini 和 GLM 标准 API 的授权连接。参见[续接及流式错误检查](PROVIDER-COMPATIBILITY.md)。
+
+- 生产代码只在 `:studio-agent` 引用 ADK。应用通过 Java 接口 `AgentDriver` 加载所选驱动的唯一实现。模型只规划业务工具调用，工具只取得当前操作所需输入。Activity、账号密钥、可写目录和审批开关不进入驱动。
+- 优先使用上游供应商客户端、标准附件、工具注册、事件和会话节点。规划、工具循环、状态、历史压缩、并行调度交给所选上游框架。VicoFun 只声明可并行的只读操作、实施互斥、验证工具 ID、接收用户补充并在业务边界复核。
+- 实际账号、固定端点、可承受费用、模型目录、传输中断、用量、界面和 OS 资源归 VicoFun。模型支持一种输入不代表当前端点和认证也支持。未证实的附件能力须保留待发送内容，说明限制。已接入的协议若缺少型号能力声明，标为待验证，用户可以显式试用。目录查询不发推理，未接入和厂商明确不支持分别说明。禁止静默切换账号、上传原件、重复搜索或改走付费接口。
+- 上游有缺口时保留有针对性的协议转换。写下重现场景、测试和可移除条件。不 fork 上游框架、不维护第二套规划器、历史管理器、工具循环或通用 Harness。
 
 ## 网络读取和设备控制
 

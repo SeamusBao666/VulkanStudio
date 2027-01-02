@@ -1,14 +1,16 @@
 # Claude、Gemini 与 GLM 兼容性复核
 
-0.19.1 默认使用 ADK，Koog（已弃用）仍可选。覆盖 ADK 与 Koog 的共用供应商适配，普通 Chat 仍走无工具入口。两个驱动均使用原有账号、模型选择、附件检查和用量统计。[直装版中的 Codex](BUILD-THREE-DRIVERS.md) 不支持 Claude、Gemini 或 GLM。驱动和渠道见[内置 Agent 驱动](AGENT-DRIVERS.md)。
+目录只在选定的登录范围内使用。标准 API 刷新失败时提示并保留同一登录的上一次完整结果，重登清空。跨页重复声明以明确限制为准。指定的默认或推荐型号不可用时由本人选择，等待期间目录替换会中止旧请求。五家标准 API 可手填型号，未知的工具支持允许手动试用，附件仍须有明确能力。GLM 登录后才提供两项预设与自定义入口。ChatGPT 套餐只按本人目录可见项选择。
+
+默认使用 ADK，普通 Chat 走同一编解码的无工具入口。两者沿用原有账号、模型选择、附件检查和用量统计。[Claude 官方兼容层](https://platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk)明确不支持 Codex 所需的 Responses。[Gemini 的兼容示例](https://aistudio.google.com/docs/openai)使用 Chat Completions，VicoFun 尚未接入 Gemini 的 Codex 路径。驱动和渠道见[内置 Agent 驱动](AGENT-DRIVERS.md)。
 
 ## Claude Messages
 
 保留直连 `api.anthropic.com/v1/messages` 的 [2026-10-21 请求版本](https://platform.claude.com/docs/en/api/versioning)。[流式响应](https://platform.claude.com/docs/en/build-with-claude/streaming)中，思考块起始时的签名可以为空，完整值由后续 `signature_delta` 提供。返回工具结果时，原有的空思考块、含签名的思考块和加密的 `redacted_thinking` 需要按原序回传。[Claude 工具续接规则](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/tool-use)
 
-用上述流格式复现了 Koog 1.5.0 单次请求编解码器的签名丢失。第一次工具调用可以成功，第二次构造请求时缺少签名。ADK 复用了同一个编解码器，也会受影响。
+旧客户端曾在第二次发送时丢失签名。升级后继续验证整段续接。
 
-`ClaudeContinuation.kt` 在当前任务的供应商连接内保存这些块，按原调用 ID 和位置复原。工具参数与可见文本仍由原客户端解码。签名和思考内容不作为文本输出到界面，也不写入用户历史或提供给摘要模型。若已开始的思考块缺少完整签名，拒绝这次回复。没有思考块时继续按普通消息处理。失败的工具由已有执行状态标记 `is_error`，结果紧随对应的调用。[Claude 工具结果和错误格式](https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls)
+`ClaudeContinuation.kt` 在当前任务的供应商连接内保存这些块，按原调用 ID 和位置复原。同一编解码器核对工具参数与完成事件。签名和思考内容不作为文本输出到界面，也不写入用户历史或提供给摘要模型。若已开始的思考块缺少完整签名，拒绝这次回复。没有思考块时继续按普通消息处理。失败的工具由已有执行状态标记 `is_error`，结果紧随对应的调用。[Claude 工具结果和错误格式](https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls)
 
 将来当稳定客户端能重放签名、密文和空块并正确标记工具错误时，先移除这层适配，再重跑以下用例。
 
@@ -24,9 +26,15 @@ Gemini 3 和 4 的首个函数调用需要带原始签名，多个调用依次�
 
 Gemini 官方文件输入指南给出的内联请求预算为 100 MB，PDF 为 50 MB。VicoFun 沿用更小的 20 MB 请求预算和设备内存检查，不通过文件托管绕过预算。已有工具附件仍需用户核准，且每个二进制文件最多 1 MiB。[Google 文件输入说明](https://aistudio.google.com/docs/file-input-methods?generate-content=true)
 
-## GLM 标准 Chat Completions
+## GLM 标准 API
 
-只向 `https://open.bigmodel.cn/api/paas/v4/chat/completions` 提交[所选模型](AI-OPERATOR.md#glm-标准-api)的请求。应用控制密钥、模型、图片和请求预算。Koog 共用客户端组装消息，ADK 与 Koog 使用相同的本地函数定义。普通 Chat 不传工具。不发送 OpenAI 专用参数或平台托管工具。两款免费 Flash 预设关闭思考，省略推理内容。自定义型号使用服务默认设置，避免向[不支持关闭思考的型号](https://docs.bigmodel.cn/cn/guide/start/migrate-to-glm-new)发送禁用参数。按[交错思考要求](https://docs.bigmodel.cn/cn/guide/capabilities/thinking-mode)保留同一任务的工具续轮推理字段，界面和持久历史不显示这些字段。
+个人 CLI 的 Codex 通过[智谱 Responses](https://docs.bigmodel.cn/cn/guide/develop/responses/introduction)向 `https://open.bigmodel.cn/api/v1/responses` 发送用户选定的型号。使用标准 API Key，按该账号与模型计费。[Coding Plan 的密钥和适用范围](https://docs.bigmodel.cn/cn/coding-plan/tool/codex)另行管理，应用不代切套餐。公开文档未列出通用账号模型查询接口，保留两款免费预设和自定义 ID。预设的 Chat 免费信息不保证可通过 Codex 调用。只读目录和合成测试都无法确认账号权益。
+
+Responses 使用 `store=false`，核对 `response.completed` 和完整输出。工具续轮只在同一任务中按调用 ID 复原[智谱推理字段](https://docs.bigmodel.cn/openapi/openapi-responses.json)，不把原文交给 CLI 或写入历史。
+
+### 对话与 ADK 的 Chat Completions
+
+只向 `https://open.bigmodel.cn/api/paas/v4/chat/completions` 提交[所选模型](AI-OPERATOR.md#glm-标准-api)的请求。应用控制密钥、模型、图片和请求预算。`StudioChatClient` 只组装一次模型交换，ADK 使用现有本地函数定义。普通 Chat 不传工具。不发送 OpenAI 专用参数或平台托管工具。两款免费 Flash 预设关闭思考，省略推理内容。自定义型号使用服务默认设置，避免向[不支持关闭思考的型号](https://docs.bigmodel.cn/cn/guide/start/migrate-to-glm-new)发送禁用参数。按[交错思考要求](https://docs.bigmodel.cn/cn/guide/capabilities/thinking-mode)保留同一任务的工具续轮推理字段，界面和持久历史不显示这些字段。
 
 [流式回复](https://docs.bigmodel.cn/cn/guide/capabilities/streaming)可能没有 `object`。仅在解码前补上事件类型，不推断完成状态。工具调用须有完整 ID、参数、匹配的结束原因和 `[DONE]`。用量按 `prompt_tokens`、`prompt_tokens_details.cached_tokens`、`completion_tokens` 统计，缓存命中已包含在输入中。缺少完整用量时不补估，断流、配额错误不会自动重发。[官方费用说明](https://docs.bigmodel.cn/cn/faq/fee-issues)
 
@@ -38,11 +46,10 @@ Gemini 官方文件输入指南给出的内联请求预算为 100 MB，PDF 为 5
 
 ```powershell
 $env:STUDIO_TEST_ADK='1'
-$env:STUDIO_TEST_KOOG='1'
-python -B tools/test_agent.py -v JVMTests.test_provider_adk JVMTests.test_provider_contract
+python -B tools/test_agent.py -v JVMTests.test_provider_adk
 ```
 
-两个测试均已通过。每个驱动分别运行以下套件。
+ADK 合成协议回归包含以下两个套件。
 
 | 套件 | 覆盖与结果 |
 | --- | --- |

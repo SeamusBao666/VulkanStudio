@@ -59,10 +59,11 @@ final class LinkChecks {
                 });
                 test.awaitUi(()->!a.hasWindowFocus()||result.isDone(),"function confirmation");
                 check(!result.isDone()&&!a.gitVisible(),"Git function before consent");
-                var field=StudioFunctions.class.getDeclaredField("pending");
-                field.setAccessible(true);
-                var consent=(android.app.AlertDialog)field.get(null);
-                check(CaptureChecks.protectedWindow(consent.getWindow())&&!CaptureChecks.protectedWindow(a.getWindow()),"scoped platform grant");
+                test.runOnMainSync(()->{
+                    var consent=a.approvals.pending(StudioFunctions.class);
+                    check(consent!=null,"missing AppFunctions consent");
+                    check(CaptureChecks.protectedWindow(consent.getWindow())&&!CaptureChecks.protectedWindow(a.getWindow()),"scoped platform grant");
+                });
                 signal.cancel();
                 test.awaitUi(a::hasWindowFocus,"function dismissed on cancel");
                 check(!a.gitVisible()&&a.approvalMode()==Approval.MANUAL&&result.getNow(-1)!=0,"canceled Git function");
@@ -71,7 +72,14 @@ final class LinkChecks {
         }finally{test.runOnMainSync(a::finish);}
     }
     void functions()throws Exception{
-        check(a.approvalMode()==Approval.MANUAL,"AppFunctions default approval");
+        // Use the same top bar as the external MCP client. The stored mode
+        // may be AUTO on a fresh image or after an earlier caller.
+        test.runOnMainSync(a::ai);
+        test.waitForIdleSync();
+        choose(Approval.MANUAL);
+        test.runOnMainSync(a::codePage);
+        test.waitForIdleSync();
+        check(a.approvalMode()==Approval.MANUAL,"AppFunctions manual baseline");
         check(StudioFunctions.guide(a.getPackageName()).startsWith(SharePrompt.INTRO),"AppFunctions guide");
         var manager=a.getSystemService(AppFunctionManager.class);
         check(manager!=null,"no AppFunctionManager");
@@ -129,6 +137,20 @@ final class LinkChecks {
             check(Project.ENTRY.equals(a.activePath()),"unexpected edit target");
             editor.getText().append("\n// user revision B");
         });
+        // Group consent for project reads cannot grant sample access. Reading an
+        // example's main.cpp must never acknowledge this project's manual edit.
+        var catalog=invoke("samples",null,true);
+        check(catalog.has("openxr")&&catalog.has("hello"),"missing packaged examples");
+        var example=new android.app.appsearch.GenericDocument.Builder<>("","","params")
+            .setPropertyString("sample","hello").setPropertyString("path","main.cpp").setPropertyLong("limit",37).build();
+        var reference=invoke("samples",example,false);
+        check(reference.getString("text").equals(Project.sample(a,"ondevice/hello","Hello").source().substring(0,37)),
+            "wrong sample source");
+        test.runOnMainSync(()->{
+            String summary=a.operator.functionTraffic.summary();
+            check(summary.contains("hello")&&summary.contains("main.cpp")&&summary.contains("37 字符")&&
+                !summary.contains("#include")&&!summary.contains("function edit"),"unsafe or missing sample summary");
+        });
         check(invoke("edit",edit,false).optInt("error")==AppFunctionException.ERROR_DENIED,"stale edit accepted");
         check(invoke("readFile",file,false).getString("text").startsWith("// function edit"),"reread after manual edit");
         check(invoke("edit",edit,false).getBoolean("ok"),"unique replacement after reread");
@@ -139,8 +161,10 @@ final class LinkChecks {
         test.checkpoint("AppFunctionManager denied stale edit, allowed reread and preserved the manual change");
         check(invoke("diagnostics",null,false).has("log"),"diagnostics");
         check(invoke("state",file,false).optInt("error")==AppFunctionException.ERROR_INVALID_ARGUMENT,"wrong parameter");
-        test.press("权限 · ");test.press("自动审批");test.press("完成");
+        choose(Approval.AUTO);
         check(invoke("state",null,true).getString("approval").equals("自动审批"),"global auto");
+        test.runOnMainSync(()->check(!a.operator.functionTraffic.summary().contains("hello"),"stale platform summary"));
+        check(invoke("samples",null,true).has("hello"),"new sample consent");
         check(invoke("state",null,false).has("active"),"reuse state grant");
         var invalid=new android.app.appsearch.GenericDocument.Builder<>("","","params").setPropertyString("action","run").build();
         check(invoke("ui",invalid,false).optInt("error")==AppFunctionException.ERROR_INVALID_ARGUMENT,"ui allowlist");
@@ -162,13 +186,64 @@ final class LinkChecks {
         functionUi(target(functionUi(null,false),"关闭"),false);
         functionUi(target(functionUi(null,false),"AI"),false);
         check(!functionUi(null,false).toString().contains("任务上限")&&a.approvalMode()==Approval.AUTO,"AppFunctions scope");
-        test.press("权限 · ");test.press("手动审批");test.press("完成");
+        functionWriteReviews();
+        test.runOnMainSync(a::ai);
+        test.waitForIdleSync();
+        choose(Approval.MANUAL);
         check(invoke("state",null,true).getString("approval").equals("手动审批"),"manual restored");
         functionExecution();
         test.runOnMainSync(a::finish);
     }
     // Android's real manager, called by Studio's own instrumentation UID. This does
     // not claim authorization for a second installed assistant or for Gemini.
+    private static android.app.appsearch.GenericDocument change(String path,String old,String text){
+        return new android.app.appsearch.GenericDocument.Builder<>("","","params")
+            .setPropertyString("path",path).setPropertyString("old",old).setPropertyString("text",text).build();
+    }
+    private void functionWriteReviews()throws Exception{
+        String name="Review-"+java.util.UUID.randomUUID().toString().substring(0,8);
+        String doc="README.md",skill=ProjectSkills.path("qa");
+        var draft=new Project(name,"cpp",java.util.Map.of(Project.ENTRY,"int main(){return 17;}",
+            doc,"release notes",skill,ProjectSkills.template("qa","example")+"QA-MARK")).check();
+        check(!a.getFileStreamPath(draft.key()).exists()&&!GitStore.directory(a,draft.key()).exists(),"fresh fixture only");
+        test.runOnMainSync(()->{a.loadDraft(draft);a.codePage();});
+        test.waitForIdleSync();
+        try{
+            check(a.approvalMode()==Approval.AUTO,"auto review baseline");
+            check(invoke("gitInit",null,true).getBoolean("initialized"),"local fixture Git");
+            var notes=change(doc,"notes","details");
+            check(invoke("edit",notes,false).optInt("error")==AppFunctionException.ERROR_DENIED,"private document");
+            // Synthetic document choices for this disposable project only.
+            var select=new FutureTask<Void>(()->{
+                var p=a.current();
+                for(String id:java.util.List.of(doc,"qa"))
+                    a.skills.select(p,ProjectSkills.item(p,id),ProjectSkills.Use.EXTERNAL,true);
+                return null;
+            });
+            test.runOnMainSync(select);select.get();
+            check(invoke("edit",notes,"允许一次",false,null).getBoolean("ok"),"one-shot document");
+            // The document review must not have issued a reusable foreground edit grant.
+            check(invoke("edit",change(Project.ENTRY,"17","18"),true).getBoolean("ok"),"first ordinary consent");
+            check(invoke("edit",change(Project.ENTRY,"18","19"),false).getBoolean("ok"),"reuse foreground edit");
+            var reference=change(skill,"QA-MARK","REWRITTEN");
+            check(invoke("edit",reference,"允许一次",false,()->a.skills.revoke(ProjectSkills.Use.EXTERNAL))
+                .optInt("error")==AppFunctionException.ERROR_DENIED,"revoked pending Skill edit");
+            check(invoke("gitLog",null,true).getBoolean("untrusted"),"external history");
+            var risky=change(Project.ENTRY,"19","20");
+            check(invoke("edit",risky,"拒绝",false,null).optInt("error")==AppFunctionException.ERROR_DENIED,
+                "Git exposure must override an existing edit grant");
+            check(invoke("edit",risky,"允许一次",false,null).getBoolean("ok"),"reviewed Git edit");
+            test.runOnMainSync(()->{
+                var p=a.current();
+                check(p.source().contains("return 20;")&&p.files.get(doc).equals("release details")&&
+                    p.files.get(skill).endsWith("QA-MARK"),"wrong document, stale or duplicate edit");
+            });
+            test.checkpoint("AppFunctionManager one-shot README, reusable edit, revoked Skill and untrusted Git review");
+        }finally{
+            a.deleteFile(draft.key());
+            GitStore.remove(GitStore.directory(a,draft.key()));
+        }
+    }
     private void functionExecution()throws Exception{
         String name="Function-"+java.util.UUID.randomUUID().toString().substring(0,8);
         String source="#include <cstdio>\nint main(){puts(\"PLATFORM-17\");return 0;}";
@@ -221,6 +296,12 @@ final class LinkChecks {
         return invoke(name,args,approve,false);
     }
     private JSONObject invoke(String name,android.app.appsearch.GenericDocument args,boolean approve,boolean group)throws Exception{
+        String button=(name.equals("build")||name.equals("run"))&&a.approvalMode()==Approval.MANUAL?
+            "允许一次":"允许本次前台";
+        return invoke(name,args,approve?button:null,group,null);
+    }
+    private JSONObject invoke(String name,android.app.appsearch.GenericDocument args,String answer,
+                              boolean group,Runnable whilePending)throws Exception{
         var request=new ExecuteAppFunctionRequest.Builder(a.getPackageName(),StudioFunctions.PREFIX+name);
         if(args!=null)request.setParameters(args);
         var future=new CompletableFuture<String>();
@@ -232,8 +313,12 @@ final class LinkChecks {
                 public void onError(AppFunctionException e){future.complete(Protocol.obj("error",e.getErrorCode()).toString());}
             });
         if(group)test.press("同时允许读取本工程状态、文件列表、源码和日志");
-        if(approve)test.press((name.equals("build")||name.equals("run"))&&a.approvalMode()==Approval.MANUAL?
-            "允许一次":"允许本次前台");
+        if(whilePending!=null){
+            test.awaitUi(()->a.approvals.pending(StudioFunctions.class)!=null||future.isDone(),"pending platform edit");
+            check(!future.isDone(),"review was skipped");
+            test.runOnMainSync(whilePending);
+        }
+        if(answer!=null)test.press(answer);
         var response=new JSONObject(future.get(6,TimeUnit.SECONDS));
         check(response.has("error")||SharePrompt.INTRO.equals(response.optString("environment")),"no AppFunctions intro for "+name);
         return response;
@@ -915,7 +1000,45 @@ final class LinkChecks {
     private void noProjectGrant()throws Exception{
         test.awaitUi(()->!assistant.connected()&&!a.operator.remote()&&!assistant.canRead(),"read-only session closed on workspace change");
     }
+    private void packagedReferences()throws Exception{
+        // Compare every page with the editable copy. Include shared headers, shaders,
+        // the export manifest and the Gradle-assembled renderer combinations.
+        var actions=new StudioActions(a,(StudioUi)field(a,"ui"),null,false);
+        int checked=0;
+        var compared=new java.util.TreeSet<String>();
+        for(var item:Examples.catalog(a)){
+            String id=item.stem().substring("ondevice/".length());
+            if(!java.util.Set.of("openxr","spatial","spatial_ui","spatial_xr","glb").contains(id))continue;
+            check(compared.add(id),"duplicate example");
+            var copy=Project.sample(a,item.stem(),"Reference");
+            var query=Protocol.obj("action","samples","sample",id);
+            var paths=actions.sampleSources(query).getJSONArray("paths");
+            var expected=new java.util.LinkedHashSet<String>();
+            for(String file:copy.files.keySet())if(!Project.document(file)&&!Project.binaryFile(file))expected.add(file);
+            check(paths.length()==expected.size(),id+" source list");
+            for(int n=0;n<paths.length();n++){
+                String path=paths.getString(n);
+                check(expected.remove(path),id+" unexpected path");
+                String source=copy.files.get(path);
+                for(int start=0;;){
+                    var page=actions.sampleSources(query.put("path",path).put("offset",start).put("limit",8000));
+                    int end=page.getInt("next");
+                    check(page.getInt("offset")==start&&page.getString("text").equals(source.substring(start,end))&&
+                        page.getBoolean("eof")== (end==source.length()),id+" page mismatch");
+                    if(page.getBoolean("eof"))break;
+                    check(end>start,id+" stalled page");
+                    start=end;
+                }
+                checked++;
+            }
+        }
+        check(compared.containsAll(java.util.Set.of("openxr","glb")),"missing XR samples");
+        if(java.util.Arrays.asList(a.getAssets().list("ondevice")).contains("spatial"))
+            check(compared.containsAll(java.util.Set.of("spatial","spatial_ui","spatial_xr")),"missing Spatial samples");
+        test.checkpoint("Compared "+checked+" packaged sources against editable copies "+compared);
+    }
     void workspaceGrant()throws Exception{
+        packagedReferences();
         Project[] saved={null};
         try{
             test.runOnMainSync(()->{
@@ -935,6 +1058,33 @@ final class LinkChecks {
             lifecycle("ready",true,true);
             check(name.equals(call("operate",Protocol.obj("action","state"),false).getString("name")),"authorized switch lost");
             test.checkpoint("Authorized project switch kept MCP grant");
+            // Start without a named save. A reference must not consume the only
+            // backup, expose a private draft or acknowledge a manual revision.
+            var editor=((StudioUi)field(a,"ui")).editor;
+            test.runOnMainSync(()->{editor.getText().append("// private unsaved");a.setInput("original input");});
+            var query=Protocol.obj("action","samples","sample","openxr","path","main.cpp","limit",17);
+            var page=call("operate",query,false);
+            check(page.getInt("next")==17&&!page.toString().contains("private unsaved"),"MCP reference");
+            test.runOnMainSync(()->{
+                String summary=assistant.traffic();
+                check(summary.contains("openxr")&&summary.contains("main.cpp")&&summary.contains("17 字符")&&
+                    !summary.contains("private unsaved")&&!summary.contains("#include"),"MCP tool summary");
+            });
+            call("operate",Protocol.obj("action","samples","sample",name,"path","main.cpp"),true);
+            call("operate",Protocol.obj("action","write","path","main.cpp","text","bad"),true);
+            call("operate",Protocol.obj("action","new","name",name),true);
+            call("operate",Protocol.obj("action","sample","sample","input","name",name),true);
+            var copy=call("operate",Protocol.obj("action","sample","sample","input","name",name+"Ref"),false);
+            check(name.equals(copy.getJSONObject("state").getString("returnProject")),"missing draft return");
+            check(call("operate",Protocol.obj("action","read","path","main.cpp"),false).getString("text").contains("scanf"),
+                "MCP wrong example");
+            var back=call("operate",Protocol.obj("action","open","name",name),false);
+            check(back.getBoolean("draftRestored")&&!a.getFileStreamPath(Project.key(name)).exists()&&
+                !a.getFileStreamPath(Project.key(name+"Ref")).exists(),"MCP implicitly saved");
+            test.runOnMainSync(()->check(a.current().source().equals("// private unsaved")&&
+                a.standardInput().equals("original input"),"MCP lost draft"));
+            call("operate",Protocol.obj("action","write","path","main.cpp","text","bad"),true);
+            test.checkpoint("MCP read packaged source and returned from named input copy with original unsaved draft, stdin and guard");
             // A manually imported project can have exactly the same name as the previous draft.
             test.runOnMainSync(()->a.loadDraft(new Project(name,"cpp",java.util.Map.of("main.cpp","// scope-private"))));
             recheckWorkspace(name);
@@ -947,6 +1097,7 @@ final class LinkChecks {
             lifecycle("read_only",true,false);
             call("operate",Protocol.obj("action","state"),true);
             call("operate",Protocol.obj("action","projects"),true);
+            call("operate",query,true);
             call("operate",Protocol.obj("action","tag","target","list","sample","triangle"),true);
             test.runOnMainSync(()->a.loadDraft(new Project(name+"C","cpp",java.util.Map.of("main.cpp","// scope-private C"))));
             noProjectGrant();

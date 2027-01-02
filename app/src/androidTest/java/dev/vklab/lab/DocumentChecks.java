@@ -59,6 +59,9 @@ final class DocumentChecks {
     }
     private static final class Probe implements LocalBridge.Reply {
         Consumer<Boolean> done;
+        Consumer<ToolSummary> display;
+        public void onSummary(Consumer<ToolSummary> observer){display=observer;}
+        public void summary(ToolSummary summary){display.accept(summary);}
         public void observe(Consumer<Boolean> changed){done=changed;}
         public boolean active(){return true;}
         public void json(JSONObject result){}
@@ -68,18 +71,23 @@ final class DocumentChecks {
     private static void traffic(){
         var log=new McpTraffic();
         var write=new Probe();
-        log.track("operate",obj("command",obj("action","write","path","data.txt","text","private-input").toString()),write,()->{});
-        check(log.active().contains("write")&&log.summary().contains("执行中"),"pending tool");
+        log.track("operate",write,()->{});
+        // The traffic monitor has no access to a raw request or its path before dispatch.
+        check(!log.summary().contains("data.txt")&&log.summary().contains("执行中"),"unreviewed tool");
+        var command=obj("action","write","path","main.cpp","text","private-input");
+        write.summary(new ToolSummary(ToolSummary.label(command),""));
+        check(log.active().contains("写入")&&log.summary().contains("main.cpp"),"authorized file label");
         for(int i=0;i<32;i++){
             var status=new Probe();
-            log.track("status",obj(),status,()->{});
+            log.track("status",status,()->{});
             status.done.accept(true);
         }
-        check(log.active().contains("write")&&!log.summary().contains("private")&&!log.summary().contains("data.txt")
+        check(log.active().contains("写入")&&!log.summary().contains("private")&&!log.summary().contains("data.txt")
             &&log.summary().split("\n").length==4,"bounded, redacted MCP status");
         write.done.accept(true);
         var bad=new Probe();
-        log.track("operate",obj("command","{\"action\":\"private-input\"}"),bad,()->{});
+        log.track("operate",bad,()->{});
+        bad.summary(new ToolSummary(ToolSummary.label(obj("action","private-input")),""));
         bad.done.accept(false);
         check(!log.summary().contains("private")&&log.summary().contains("未完成"),"failed command");
         log.clear();
