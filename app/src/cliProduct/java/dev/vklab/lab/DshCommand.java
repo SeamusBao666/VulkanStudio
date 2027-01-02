@@ -36,28 +36,54 @@ final class DshCommand {
 
     private static String[] build(boolean install,int port,String proof,byte[] installer,byte[] lock,byte[] boot){
         String setup="""
-            if [[ ! -e $node && ! -L $node ]]; then
-              [[ -x $PREFIX/bin/apt-get ]] || fail TOOLS
-              export DEBIAN_FRONTEND=noninteractive
-              "$PREFIX/bin/apt-get" update </dev/null || fail NETWORK
-              "$PREFIX/bin/apt-get" -y --no-remove --no-upgrade --no-install-recommends install nodejs-lts </dev/null || fail NODE
-              unset DEBIAN_FRONTEND
-            fi
+            for tool in apt-get apt-cache dpkg-deb; do [[ -x $PREFIX/bin/$tool ]] || fail TOOLS; done
+            fetch=$(mktemp -d "$tmp/fetch.XXXXXXXXXX") || fail STORAGE
+            stage="$fetch/tree"
+            mkdir -- "$stage" || fail STORAGE
+            cd "$fetch" || fail STORAGE
+            apt=("$PREFIX/bin/apt-get" -o Acquire::AllowInsecureRepositories=false
+                 -o Acquire::AllowDowngradeToInsecureRepositories=false -o APT::Get::AllowUnauthenticated=false)
+            "${apt[@]}" -o APT::Update::Error-Mode=any update </dev/null || fail NETWORK
+            for pkg in nodejs-lts libc++ openssl c-ares libicu libsqlite zlib; do
+              meta=$("$PREFIX/bin/apt-cache" --no-all-versions show "$pkg") || fail NODE
+              name="" ver="" sum="" arch=""
+              while IFS= read -r row; do
+                case "$row" in
+                  "") break;;
+                  "Package: "*) name=${row#*: };;
+                  "Version: "*) ver=${row#*: };;
+                  "Architecture: "*) arch=${row#*: };;
+                  "SHA256: "*) sum=${row#*: };;
+                esac
+              done <<< "$meta"
+              [[ $name == "$pkg" && $arch == aarch64 && $ver =~ ^[a-zA-Z0-9.+:~-]+$ && $sum =~ ^[0-9a-f]{64}$ ]] || fail CACHE
+              "${apt[@]}" download "$pkg=$ver" </dev/null || fail NETWORK
+              deb=("$fetch"/*.deb)
+              [[ ${#deb[@]} == 1 && -f ${deb[0]} && ! -L ${deb[0]} && $(sha256sum < "${deb[0]}") == "$sum"* ]] || fail CACHE
+              "$PREFIX/bin/dpkg-deb" -x "${deb[0]}" "$stage" || fail NODE
+              rm -- "${deb[0]}" || fail STORAGE
+            done
+            cd "$tmp" || fail STORAGE
+            chmod 700 "$stage" || fail STORAGE
+            use_private "$stage" && usable || fail NODE
+            mkdir "$stage/.vf-node-v1" || fail CACHE
+            mv -nT -- "$stage" "$private" && [[ ! -e $stage ]] || fail CACHE
             """;
         String launch=install?"exit 0":TermuxCommand.pairing(port,proof,true)+TermuxCommand.run(
-            "\"$node\" --no-addons --permission \"--allow-fs-read=$tmp\" \"--allow-fs-read=$sdk\" "+
+            "\"${node[@]}\" --no-addons --permission \"--allow-fs-read=$tmp\" \"--allow-fs-read=$sdk\" "+
             "\"--allow-fs-write=$tmp/home\" \"$tmp/sdk.mjs\" \"$sdk\"");
         String script="""
             exec >/dev/null 2>&1
             set -euo pipefail
             umask 077
-            tmp=""
+            tmp="" fetch=""
             finish(){
               code=$?
               trap - EXIT
               set +eu
               if [[ -n $tmp && $tmp == "$ROOT"/task.* && -d $tmp && ! -L $tmp && -O $tmp ]]; then
                 cd "$ROOT" || exit "$code"
+                if [[ $fetch == "$tmp"/fetch.* && -d $fetch && ! -L $fetch && -O $fetch ]]; then rm -rf -- "$fetch"; fi
                 rm -f -- "$tmp/install.mjs" "$tmp/lock.json" "$tmp/sdk.mjs"
                 if [[ -d $tmp/home && ! -L $tmp/home ]]; then
                   rm -f -- "$tmp/home/package.json" "$tmp/home/sdk.yml" "$tmp/home/.anonymous-user-id"
@@ -97,10 +123,32 @@ final class DshCommand {
             unpack "$2" lock.json @LOCK
             unpack "$3" sdk.mjs @BOOT
             set --
-            node="$PREFIX/bin/node"
-            @PREPARE
-            [[ -f $node && ! -L $node && -x $node ]] || fail VERSION
-            sdk=$("$node" --no-addons "$tmp/install.mjs" @ACTION "$ROOT" </dev/null 2>&1) || {
+            # Keep the private dynamic linker path out of the shell, apt and all editor tools.
+            private="$ROOT/node-aarch64"
+            node=("$PREFIX/bin/node")
+            usable(){
+              [[ -f ${node[-1]} && -x ${node[-1]} && ! -L ${node[-1]} ]] &&
+                "${node[@]}" --no-addons --permission -e '
+                  const [major,minor]=process.versions.node.split(".").map(Number)
+                  if (major<24 || (major===24 && minor<24)) process.exit(1)
+                  require("node:crypto"); require("node:zlib")
+                ' </dev/null
+            }
+            use_private(){
+              local base="$1$PREFIX"
+              [[ -d $1 && ! -L $1 && -O $1 && $(stat -c %a -- "$1") == 700 &&
+                 $(realpath -e -- "$base/bin/node") == "$base/bin/node" &&
+                 $(realpath -e -- "$base/lib") == "$base/lib" ]] || return 1
+              node=("$PREFIX/bin/env" "LD_LIBRARY_PATH=$base/lib" "$base/bin/node")
+            }
+            if ! usable; then
+              if [[ ! -e $private && ! -L $private ]]; then
+                @PREPARE
+              fi
+              [[ ! -L $private && -d $private/.vf-node-v1 && ! -L $private/.vf-node-v1 ]] || fail CACHE
+              use_private "$private" && usable || fail NODE
+            fi
+            sdk=$("${node[@]}" --no-addons "$tmp/install.mjs" @ACTION "$ROOT" </dev/null 2>&1) || {
               case "$sdk" in
                 DSH_SDK_DOWNLOAD) fail NETWORK;; DSH_SDK_IO) fail STORAGE;;
                 DSH_SDK_INVALID) fail CACHE;; DSH_SDK_CANCELLED) exit 1;; *) fail VERSION;;
@@ -110,7 +158,7 @@ final class DshCommand {
             [[ $sdk == /* && -d $sdk && ! -L $sdk && ${sdk%/*} -ef "$ROOT" &&
                ${sdk##*/} =~ ^sdk-[a-zA-Z0-9.-]+-[0-9a-f]{12}$ ]] || fail CACHE
             @FINISH
-            """.replace("@PREPARE",install?setup:"").replace("@ACTION",install?"install":"verify")
+            """.replace("@PREPARE",install?setup:"fail VERSION").replace("@ACTION",install?"install":"verify")
                 .replace("@INSTALL",hash(installer)).replace("@LOCK",hash(lock)).replace("@BOOT",hash(boot))
                 .replace("@FINISH",launch).strip();
         var b64=Base64.getEncoder();

@@ -1,9 +1,9 @@
 # QA87 · DeepSeek Harness
 
-仅面向个人 CLI 构建。合并时取同一 QA86 基线上的 QA87 共享 Termux 改动和本分支的两个提交，在两者都就位后构建。共享侧已提供以下接口，无需另改启动器或粘贴命令。
+仅面向个人 CLI 构建。QA87 已合并基于 QA86 的共享 Termux 和 DSH 改动。共享侧已提供以下接口，无需另改启动器或粘贴命令。
 
 * TermuxRunner.startDsh(Activity, Mode, AcpLink, Consumer<Result>) 复用安装签名、前台、系统授权、直接操作偏好、PendingIntent 和退出回执。只接受 INSTALL 或 CONNECT。DshSetup.direct 提供固定参数；没有第三方账号登录入口。
-* AcpLink(true).pairing() 返回通过 PIN、双向挑战和 OK START 的原始套接字。TermuxCommand.pairing(port, proof, true) 和 TermuxCommand.run(fixed) 负责终端一侧的配对与退出通知。
+* AcpLink(true).pairing() 返回通过一次性随机值、双向挑战和 OK START 的原始套接字。TermuxCommand.pairing(port, proof, true) 和 TermuxCommand.run(fixed) 负责终端一侧的配对与退出通知。
 * 认证后的第一行是本轮回环端口、两个随机令牌和目录型号的 JSON。启动器确认 VF DSH 0.4.0-rc.2 后，DshClient 使用官方 SDK JSON-RPC 的 initialize、session/prompt、session/wait 和 shutdown。不要调用 ACP initialize、启动 CLI 登录或恢复前次 SDK 进程。
 
 ## 用户入口
@@ -18,7 +18,7 @@
 - 账号密钥仅供编辑器的固定 HTTPS 连接使用，禁止重定向。DSH 只收到本轮 127.0.0.1 Messages 与 MCP 能力。DshWire 检查整个请求的系统说明、初始提示、历史、思考签名、工具定义和回执，再经 ApiProvider 发往 https://api.deepseek.com/anthropic/v1/messages。无 SDK 遥测、插件清单、会话日志或本地请求头转发。SDK 仅加载固定官方模块，不修改上游、文件锁、fsync 或 V8 私有接口。
 - 每轮最多请求 8192 个输出 token，并服从模型声明的更低上限。先完整核验原始 UTF-8 SSE，最大 8 MiB 且服从现有内存预算。要求 message_start 的真实响应模型字段与选择一致，输出截断、错型、身份缺失或未知事件都停止。字段证明仅限服务端声明。为在工具前完成核验，当前不流式展示正文。
 - 原始 tool_use、SDK 事件、MCP 调用须匹配并只能消费一次。执行走 StudioOperator 的同一 Workspace.prepare、草稿版本、审批和 TaskActions 路径。新批次要核对上一批回执。撤权或断线会关闭端点及配对，迟到的批准无效。工具的原始媒体不发往文本会话。
-- 详见 [组件锁与许可](package_README.md)。APK 个人版只增加三份启动和安装资产共 33,503 字节，另有 Java 和文案。用户确认后才安装官方包。已装合格 Node 时约 11 MB 下载、65 MB 占用。含 Node LTS 及估计依赖约 38 MB 下载、182 MB 占用，不含 Termux、索引和临时缓存。安装端使用 Termux 的 Bash 和 coreutils，缺少 Node 时申请 nodejs-lts，不替换已有不兼容 Node。不依赖 npm、pnpm、原生插件或 VM。Node 权限和 TCP 限制是纵深校验，不能抵御已攻陷的 Termux。
+- 详见 [组件锁与许可](package_README.md)。APK 个人版只增加三份启动和安装资产共 33,503 字节，另有 Java 和文案。用户确认后才安装官方包。已有兼容 Node 时约 11 MB 下载、68 MB 占用。PICO 上 Node 与 6 个依赖额外下载 24,175,956 字节，私有目录占 105,558 KiB。SDK 目录 65,876 KiB。两者合计约 167.4 MiB，不含 Termux、索引和临时缓存。安装先尝试已有可执行的兼容 Node。若不可用，使用签名仓库索引和 apt-get download 取 nodejs-lts、libc++、openssl、c-ares、libicu、libsqlite、zlib，逐包核对架构、版本和 SHA-256，再由 dpkg-deb -x 在临时目录完整解包。验证 Node 后原子发布到 ~/.vf-dsh/node-aarch64，仅 Node 进程使用独立的动态库路径。未替换用户原有安装或执行系统升级。不对其他 CLI 设置动态库路径。不依赖 npm、pnpm、原生插件或 VM。Node 权限和 TCP 限制是纵深校验，不能抵御已攻陷的 Termux。
 - 上游提供适用的 Android 官方宿主、可强制限定工具与持久化的配置，以及工具执行前可核验的响应型号时，可逐项撤掉启动器、依赖安装器和双重校验。版本升级要重审锁文件、许可证、默认插件和实际载荷，不能仅更新版本字符串。
 
 ## 离线复验
@@ -31,6 +31,6 @@ python tools/cli_runtime/dsh/android_check.py --bridge "$bridge" --classes "$cla
 
 脚本编译资源及受影响的个人 CLI 和非 CLI 源文件，用原有 classes 补齐其他类型。它不生成应用 APK，也没有验证完整 Gradle 变体。仅测试 SDK 时可用 check.py 并去掉 --bridge、--bash。测试使用本地 HTTPS 替身和临时工作区，不使用真实密钥、网络或 Android 设备。
 
-2027-01-02 的实测包括共享 Bash 命令 9 组、JSON-RPC 23 组、线协议 93 项、账号及目录 96 项、菜单与分发条件 17 项。正式 DshDriver.run 调用实际 sdk.mjs 和原厂 SDK，复用真实文本 Agent 工具目录及 ApiProvider，10 个合成场景通过。手工和自动允许后读改成功并核对两个回执。拒绝、跨工程、取消、批准迟到均无写入。Pro 请求返回 Flash 时零工具。另覆盖 off、low、max。桌面启动到首请求 303–377 ms，手工允许读改到总结 446 ms，不含安装、验树和配对。检查每次新目录只产生配置、Cordis 辅助文件及匿名 ID，无提示、回执或能力令牌留存。
+2027-01-02 的实测包括共享 Bash 命令 22 组、JSON-RPC 23 组、线协议 93 项、账号及目录 96 项、菜单与分发条件 17 项。正式 DshDriver.run 调用实际 sdk.mjs 和原厂 SDK，复用真实文本 Agent 工具目录及 ApiProvider，10 个合成场景通过。手工和自动允许后读改成功并核对两个回执。拒绝、跨工程、取消、批准迟到均无写入。Pro 请求返回 Flash 时零工具。另覆盖 off、low、max。桌面启动到首请求 303–377 ms，手工允许读改到总结 446 ms，不含安装、验树和配对。检查每次新目录只产生配置、Cordis 辅助文件及匿名 ID，无提示、回执或能力令牌留存。
 
-仍需在统一 QA87 中走实际用户点击、F-Droid 签名与权限、Termux 安装和 HTTPS、ARM64 Node 权限、进程终止与回到前台。再用安全交付的少量真实官方 API 核对目录、响应格式、实际型号和调用量。未经这些步骤不能宣称已在手机上可用或已验证真实模型。遇到服务端不返回精确型号的情况保持拒绝。
+QA87 实际 PICO 菜单在合成 DeepSeek 目录选中 deepseek-flash/high。独立 Termux 手动夹具完成 ARM64 Node、官方 SDK 下载、初始化和关闭。Windows 生产 ApiProvider 与 DshDriver 加原厂 SDK 经官方 /models 和 Messages 完成一次只读工具真实闭环，两次响应均声明 deepseek-flash，结束后清除测试凭据。两项验证分开进行。未验证真实 Android RUN_COMMAND 授权后全链路、手机端真实模型或长期稳定性。遇到不返回精确型号的情况保持拒绝。
