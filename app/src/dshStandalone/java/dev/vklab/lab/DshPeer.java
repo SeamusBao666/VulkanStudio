@@ -65,6 +65,7 @@ final class DshPeer implements DshDriver.Link {
     static final class Lease implements AutoCloseable,ServiceConnection{
         final Context app;
         final CompletableFuture<IBinder> reply=new CompletableFuture<>();
+        final CompletableFuture<Void> disconnected=new CompletableFuture<>();
         IBinder binder;
         Lease(Context app,Binding expected,boolean direct)throws Exception{
             this.app=app;
@@ -83,9 +84,15 @@ final class DshPeer implements DshDriver.Link {
             }catch(Exception e){close();throw e;}
         }
         public void onServiceConnected(ComponentName name,IBinder b){reply.complete(SERVICE.equals(name)?b:null);}
-        public void onServiceDisconnected(ComponentName name){reply.complete(null);}
-        public void onBindingDied(ComponentName name){reply.complete(null);}
-        public void onNullBinding(ComponentName name){reply.complete(null);}
+        private void detach(){
+            // A package replacement invalidates even a previously delivered binder.
+            // Never let a later onServiceConnected callback inherit an in-flight task.
+            reply.complete(null);
+            disconnected.complete(null);
+        }
+        public void onServiceDisconnected(ComponentName name){detach();}
+        public void onBindingDied(ComponentName name){detach();}
+        public void onNullBinding(ComponentName name){detach();}
         public void close(){
             try{app.unbindService(this);}catch(RuntimeException ignored){}
         }
@@ -140,6 +147,7 @@ final class DshPeer implements DshDriver.Link {
                 if(closed.get()){bound.close();throw new IOException();}
                 lease=bound;
             }
+            bound.disconnected.thenRun(this::lost);
             check();
             b=bound.binder;
             remote=b;
