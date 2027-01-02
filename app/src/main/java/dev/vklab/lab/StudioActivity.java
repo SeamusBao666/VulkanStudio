@@ -878,6 +878,7 @@ public final class StudioActivity extends Activity {
         return true;
     }
     final AppUpdates updates=new AppUpdates(this);
+    final ComponentManager components=new ComponentManager(this);
     boolean updateIdle(){
         return foreground()&&!isFinishing()&&!isDestroyed()&&!controls.clicking()
             &&!deviceActive()&&!deviceRunner.inXr()&&!operator.active()&&!assistant.busy()&&!AiRequestService.available()
@@ -898,6 +899,7 @@ public final class StudioActivity extends Activity {
             new Option(R.string.browser_personal,getString(R.string.browser_personal),"world",0xff86c4ff),
             new Option(R.string.feedback_title,getString(R.string.feedback_title),"feedback",0xffcdabff)));
         if(BuildConfig.CHECK_UPDATES)items.add(new Option(R.string.update_check,getString(R.string.update_check),"update",0xff93daf2));
+        if(ComponentManager.enabled())items.add(new Option(R.string.manage_components,getString(R.string.manage_components),"model",0xff8dddc3));
         var grid=ui.box(true,PANEL);
         ui.pad(grid,12,10,12,12);
         var scroll=new ScrollView(this);
@@ -922,7 +924,7 @@ public final class StudioActivity extends Activity {
                 card.setSingleLine(false);card.setEllipsize(null);
                 card.setMinHeight(ui.dp(52));card.setFocusable(true);
                 card.setContentDescription(getString(item.label()));
-                if(item.label()==R.string.update_check){
+                if(item.label()==R.string.update_check||item.label()==R.string.manage_components){
                     controls.protect(card);
                     card.setFilterTouchesWhenObscured(true);
                 }
@@ -936,7 +938,9 @@ public final class StudioActivity extends Activity {
                 card.setOnClickListener(v->{
                     if(!foreground()||!dialog.isShowing())return;
                     dialog.dismiss();
-                    openOption(index);
+                    if(item.label()==R.string.manage_components){
+                        if(!controls.clicking())components.show();
+                    }else openOption(index);
                 });
                 var slot=ui.weight(true,1);
                 if(i!=first)slot.setMarginStart(ui.dp(8));
@@ -1552,9 +1556,11 @@ public final class StudioActivity extends Activity {
         operator.resumeForeground();
         libraries.picker.resume();
         if(feedback!=null)feedback.resume();
+        components.resume();
         updates.resume();
     }
     @Override protected void onPause(){
+        components.pause();
         updates.pause();
         if(feedback!=null)feedback.pause();
         git.close();

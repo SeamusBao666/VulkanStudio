@@ -381,7 +381,10 @@ final class CliDeviceChecks {
                 case "browser" -> flash?obj("type","custom_tool_call","name","exec","call_id","qa_flash","id","ct_flash",
                     "input","text(await tools.mcp__vf__browser({op:'browser_open'}));","status","completed"):
                     requestTool(n,"browser",obj("op","browser_open"));
-                case "browser-direct","browser-boundary" -> requestTool(n,"browser",obj("op","browser_open"));
+                case "browser-url" -> requestTool(n,"browser",obj("op","browser_open","url",BrowserWindow.DEMO));
+                case "browser-navigate" -> requestTool(n,"browser",obj("op","browser_navigate","url",BrowserWindow.DEMO));
+                case "browser-current" -> requestTool(n,"browser",obj("op","browser_open","target","current"));
+                case "browser-manual","browser-direct","browser-boundary" -> requestTool(n,"browser",obj("op","browser_open"));
                 case "runtime" -> requestTool(n,"runtime",obj("op","execution_status"));
                 case "editor" -> requestTool(n,"editor",obj("op","help"));
                 case "terminal" -> requestTool(n,"terminal",obj("op","terminal_command","text","ls"));
@@ -397,7 +400,11 @@ final class CliDeviceChecks {
                         (input.contains("计数 +1")||input.contains("Next page")),"demo frame missing");
                     status.putBoolean("browserShown",true);
                 }else if(op.startsWith("browser")){
-                    check(n==2&&input.contains("localStart")&&input.contains("imageAttached")&&!input.contains("data:image/"),"browser receipt");
+                    if(n!=2||!input.contains("localStart")||!input.contains("imageAttached")||input.contains("data:image/")||
+                        input.contains("deviceFrame\\\"")||input.contains("input_image")){
+                        status.putBoolean("unexpectedReceipt",true);
+                        throw new IOException("browser receipt");
+                    }
                     status.putBoolean("browserShown",true);
                 }else if(op.equals("queries"))check(n==7,"query count");
                 else check(n==2&&input.contains("qa_step_1")&&input.contains("function_call_output"),"no receipt");
@@ -572,7 +579,7 @@ final class CliDeviceChecks {
                 history.set(panel,store);
                 var controls=CodexPanel.class.getDeclaredMethod("controls");controls.setAccessible(true);controls.invoke(panel);
                 // A successful key change replaces the composer. Type into the current view.
-                ((EditText)field(panel,"input")).setText(browserOnly?"网页自测":mode.contains("browser-boundary")?"仅解释浏览器，不要打开浏览器":mode.startsWith("dispatch-browser")?"打开浏览器":mode.startsWith("dispatch-")?"继续测试":projects()?"在全部本地工程中读取、修改、编译运行 "+startProject.name+" 和 "+other.name+
+                ((EditText)field(panel,"input")).setText(browserOnly?"网页自测":mode.contains("browser-boundary")?"仅解释浏览器，不要打开浏览器":mode.endsWith("-openai")&&mode.startsWith("dispatch-browser")?"打开内置浏览器":mode.startsWith("dispatch-browser")?"打开浏览器":mode.startsWith("dispatch-")?"继续测试":projects()?"在全部本地工程中读取、修改、编译运行 "+startProject.name+" 和 "+other.name+
                     (mode.equals("samples")?"，打开纹理立方体示例副本":"")+"，仅保存新建的 "+other.name+"，切回原工程核验。":flash?"空白 C++ 测试，只授权当前 main.cpp。请仅使用一次 Code Mode exec，依次用 tools.mcp__vf__read 读取 main.cpp，确认含 VF_SOURCE_4801 后用 tools.mcp__vf__edit 唯一替换整个文件，改为以下两行。只可读写此文件，不调用网络、Shell 或子 Agent，不运行程序，我会用编辑器验证。若失败请直接说明，不重试。最后仅用一句话答复。\n#include <stdio.h>\nint main(){puts(\"VF-63\");return 0;}\n":
                     live?"独立空白 C++ 练习，已授权仅编辑 main.cpp。请执行一个工具调用：用原生 exec_command 在当前工程把 main.cpp 写成下面两行，随即用 cat main.cpp 核验写入。可用 /system/bin/sh 和 printf。只限本工程，不访问网络，不委派，不修改其他文件，禁止重复。无需构建，我会用编辑器验证。\n"+
                     "#include <stdio.h>\nint main(){puts(\"VF-63\");return 0;}\n完成后仅用一句话说明是否写入。":
@@ -612,6 +619,9 @@ final class CliDeviceChecks {
                     }
                 }
             }
+            boolean manualWindow=mode.equals("dispatch-browser-manual-openai");
+            if(dispatch&&a.approvalMode()!=(manualWindow?Approval.MANUAL:Approval.AUTO))
+                menus.ui.chooseApproval(manualWindow?Approval.MANUAL:Approval.AUTO);
             String previous=null;
             for(int turn=0;turn<(mode.equals("resume")?2:1);turn++){
                 if(turn>0)ui(()->{input.setText("Continue in this project.");return null;});
@@ -670,10 +680,25 @@ final class CliDeviceChecks {
                         if(dispatch)ui(()->{
                             var dialog=(android.app.AlertDialog)field(grant,"confirmation");
                             String msg=String.valueOf(((android.widget.TextView)dialog.findViewById(android.R.id.message)).getText());
-                            status.putString("popupSource",msg.startsWith("打开内置浏览器窗口")?"local-browser":msg.startsWith("Codex · 需要本人核对原厂请求")?"vf-elicitation":
+                            status.putString("popupSource",msg.contains("本次仅要求打开窗口")||msg.contains("打开网页 ")?"unexpected-navigation":
+                                msg.contains("本标签")||msg.contains("Visible tab")?"tab-consent":msg.startsWith("打开内置浏览器窗口")?"local-browser":msg.startsWith("Codex · 需要本人核对原厂请求")?"vf-elicitation":
                                 msg.startsWith("核对后写入工程文件")?"host-edit":msg.startsWith("Codex · Shell")?"shell":"other");
                             return null;
                         });
+                        if(manualWindow){
+                            // A signed-out fixture approving only its own blank local window.
+                            ui(()->{
+                                var dialog=(android.app.AlertDialog)field(grant,"confirmation");
+                                check(!status.getBoolean("manualLocalConfirmed")&&a.foreground()&&
+                                    a.approvalMode()==Approval.MANUAL&&dialog.isShowing()&&
+                                    "local-browser".equals(status.getString("popupSource"))&&
+                                    !a.operator.browser.open()&&!a.deviceActive(),"one local confirmation");
+                                check(dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick(),"confirm local window");
+                                status.putBoolean("manualLocalConfirmed",true);
+                                return null;
+                            });
+                            continue;
+                        }
                         ui(()->{a.operator.interrupt("人在环审批未代答");return null;});
                         break;
                     }
@@ -709,8 +734,14 @@ final class CliDeviceChecks {
                             "browser altered project");
                         status.putBoolean("browserIsolated",true);
                     }
-                    check(a.approvalMode()==Approval.AUTO,"approval mode");
-                    if(popup){
+                    check(a.approvalMode()==(manualWindow?Approval.MANUAL:Approval.AUTO),"approval mode");
+                    if(manualWindow)check(popup&&status.getBoolean("manualLocalConfirmed"),"manual local window");
+                    if(manualWindow||mode.matches("dispatch-browser(-current|-url|-navigate)?-openai")&&!popup){
+                        check(status.getBoolean("browserShown")&&ui(()->!a.operator.browser.open()&&!a.deviceActive()&&
+                            a.operator.browser.pages.window("status").getBoolean("visible")),"local window only");
+                        status.putBoolean("noPageGrant",true);
+                    }
+                    if(popup&&!manualWindow){
                         check(mode.contains("browser-boundary")||BuildConfig.VERSION_CODE==79&&mode.startsWith("dispatch-browser")||
                             BuildConfig.VERSION_CODE==78,"unexpected review");
                         status.putString("stage","reproduced");

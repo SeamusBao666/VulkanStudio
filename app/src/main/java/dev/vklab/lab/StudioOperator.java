@@ -1036,7 +1036,7 @@ final class StudioOperator {
                         taskActions.configureBrowser(pageTask,pages,()->(ready||selectedLocalTab)&&agent.device==null,vision);
                         if(ready)packet.put("browserReady",true);
                         String guide=agent.budget.compact()?LocalContext.GUIDE:pageTask?StudioActions.BROWSER_GUIDE:StudioActions.TOOL_GUIDE+
-                            "\n"+StudioActions.TERMINAL_GUIDE+(pages?"\n所有 browser_* 均为 browser 的 op，例如 browser(op=browser_open,url=网址)。\n"+
+                            "\n"+StudioActions.TERMINAL_GUIDE+(pages?"\n所有 browser_* 均为 browser 的 op。只打开内置浏览器用 browser(op=browser_open)，仅用户要求访问网站时加 url。\n"+
                                 (vision?StudioActions.BROWSER_GUIDE:StudioActions.TEXT_BROWSER_GUIDE):"");
                         if(agent.driver instanceof AcpDriver acp){
                             if(!admitted(true,()->{
@@ -1548,7 +1548,15 @@ final class StudioOperator {
         private boolean continuingPage(){
             return !BrowserIntent.declinesCurrent(request.text())&&browser.pages.continuing(pageReceiver());
         }
+        private boolean localWindowOnly(){
+            return host!=null&&modelTask.device==null&&request.windowOnly();
+        }
         private JSONObject normalize(JSONObject raw)throws Exception{
+            // Both the bound MCP review and the actual dispatch take this path.
+            // A request to show the window does not grant navigation, a target
+            // tab, or its image. Return the local opening receipt in all cases.
+            if(("browser_open".equals(raw.opt("action"))||"browser_navigate".equals(raw.opt("action")))&&localWindowOnly())
+                return obj("action","browser_open");
             return ActionPolicy.normalize(raw,terminal,a.current(),host!=null&&a.getFileStreamPath(a.current().key()).isFile());
         }
         void command(JSONObject raw){
@@ -1688,11 +1696,12 @@ final class StudioOperator {
                     boolean stay=!host.detachedWeb&&browser.pages.currentRequest(instruction)&&
                         !instruction.matches("(?is).*(?:新建标签|另开|新开|新标签|new tab).*")&&
                         instruction.matches("(?is).*(?:点击|点到|点开|按下|基于|滚动|滑动|滑到|下拉|上滑|下滑|刷新|click|scroll|reload).*");
-                    boolean existing=resumeReload||stay||op.equals("browser_open")&&("current".equals(c.optString("target"))||
-                        !c.has("url")&&modelTask.page==null&&browser.pages.currentRequest(instruction));
+                    boolean local=op.equals("browser_open")&&localWindowOnly();
+                    boolean existing=!local&&(resumeReload||stay||op.equals("browser_open")&&("current".equals(c.optString("target"))||
+                        !c.has("url")&&modelTask.page==null&&browser.pages.currentRequest(instruction)));
                     viewOnly=existing&&modelTask.page!=null;
-                    String link=existing?"":c.optString("url",host.suggestedPage).strip();
-                    if(!existing&&link.isEmpty()&&(!op.equals("browser_open")||c.has("url")||
+                    String link=local||existing?"":c.optString("url",host.suggestedPage).strip();
+                    if(!local&&!existing&&link.isEmpty()&&(!op.equals("browser_open")||c.has("url")||
                         host.pageHint&&prompt.matches("(?is).*(?:网站|网页|官网|主页|首页|网址|website|homepage).*")))
                         throw new IOException("请自行选择符合用户要求的公开 HTTPS 地址并用 url 传入 browser_open");
                     if(!viewOnly&&(existing||!link.isEmpty())){
@@ -1729,7 +1738,7 @@ final class StudioOperator {
                 (a.foreground()||modelTask!=null&&modelTask.canTransfer())&&
                 (host==null||op.equals("state")||!needsState&&expected.key().equals(modelTask.scope));
             var scope=new ActionPolicy.Scope(host!=null,grant.manual(),current,untrusted(),source,inheritedSource);
-            var page=new ActionPolicy.Page(pagePlan!=null||viewOnly||host!=null&&!host.suggestedPage.isEmpty(),
+            var page=new ActionPolicy.Page(pagePlan!=null||viewOnly||host!=null&&!host.suggestedPage.isEmpty()&&!localWindowOnly(),
                 coveredByPageGrant(op),host!=null&&modelTask.page!=null&&browser.granted(modelTask.page)&&
                     !browser.pages.paused()&&host.sawPage,
                 op.equals("browser_tabs")&&"close".equals(c.opt("target"))&&browser.pages.localTab(c.optInt("tab")));

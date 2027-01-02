@@ -14,7 +14,7 @@ final class ToolMenu {
         "workspace","工程、排序、文件、示例、资源、Skill、源码库、SDK 和导出核验",
         "editor","编辑器、选区、撤销、语言、任务限额和窗口。ui_list 查可操作控件，ui_click 点击、ui_long 长按、ui_input 输入、ui_scroll 滚动",
         "runtime","运行状态、程序输入、画面、产物和停止运行",
-        "browser","内置浏览器。browser_open 用 url 新建，layout=desktop 看电脑版、mobile 看手机版，browser_reload 刷新当前网页，browser_view 只查看已打开的标签，browser_window 管工具栏、全屏小窗、收起移动、历史、声音、清数据，browser_tabs 管标签，browser_bookmarks 管书签。优先按 controls 的 ref 点击或填写输入框",
+        "browser","内置浏览器。只显示窗口用 browser_open，不传 url 或 target，不读取页面。访问网址时用 url 新建，layout=desktop 看电脑版、mobile 看手机版，browser_reload 刷新当前网页，browser_view 只查看已打开的标签，browser_window 管工具栏、全屏小窗、收起移动、历史、声音、清数据，browser_tabs 管标签，browser_bookmarks 管书签。优先按 controls 的 ref 点击或填写输入框",
         "device","已授权应用的私有屏。先 device_view 查看，操作后重新查看");
     private final Map<String,AgentDriver.Definition> actions=new TreeMap<>();
     private final Map<String,String> routes=new TreeMap<>();

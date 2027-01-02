@@ -526,6 +526,29 @@ public final class AcpChecks {
         }
     }
     private static void priority()throws Exception{
+        // A modern menu without currentValue is valid. It must not erase
+        // the known binding during a prompt, or pin a default during discovery.
+        try(var p=new Peer()){
+            p.initial=obj("sessionId","one","models",legacy("a"));
+            p.start();
+            p.beforeReply=()->{p.model(null);p.model("b");};
+            fail(()->p.client.prompt("changed",s->{}),"ACP_MODEL_CHANGED");
+        }
+        try(var p=new Peer()){
+            p.initial=obj("sessionId","one","models",legacy("a"));
+            p.start();
+            p.beforeReply=()->p.model(null);
+            p.client.prompt("partial",s->{});
+            check(p.client.model().equals("a")&&!p.client.modelChanged());
+        }
+        try(var p=new Peer()){
+            p.initial=obj("sessionId","one","models",legacy("a"));
+            p.start();
+            p.model(null);
+            awaitSnapshot(p,"","a","b");
+            p.model("b");
+            awaitSnapshot(p,"b","a","b");
+        }
         // Real failure shape: two independent model ID spaces, in the same frame.
         try(var p=new Peer()){
             p.client.initialize();

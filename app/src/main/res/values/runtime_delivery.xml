@@ -9,4 +9,23 @@
     <string name="runtime_install_confirm">Verified. Android will ask you to confirm installation of this optional component.</string>
     <string name="components_incompatible">No verified update order for this editor and Runtime. Both installed versions are unchanged.</string>
     <string name="components_first">Update Runtime first to keep it compatible with this editor and the next one. Then check for updates again.</string>
+    <string name="manage_components">Manage components</string>
+    <string name="manage_busy">Save your work and finish tasks, downloads and connections before managing components.</string>
+    <string name="manage_installed">Installed · version code %1$d</string>
+    <string name="manage_ready">Verified</string>
+    <string name="manage_missing">Not detected</string>
+    <string name="manage_untrusted">Unverified source · settings link disabled</string>
+    <string name="manage_runtime">Uninstalling Runtime disables Codex CLI. Projects and Tools stay on this device.</string>
+    <string name="manage_tools">Uninstalling Tools removes ripgrep search for Codex and Antigravity. The project terminal and Android sh remain available.</string>
+    <string name="manage_termux">Antigravity and DeepSeek Harness share Termux. Uninstalling it erases its environment, files and account data and may affect other apps. Finish installations and tasks and back up first. For just one component, go back to its instructions.</string>
+    <string name="manage_system">Check storage usage in Android App info. Choose Uninstall and confirm there. The list refreshes when you return.</string>
+    <string name="manage_details">Open Android App info</string>
+    <string name="manage_no_settings">Cannot open App info. Check the package name in Android Settings.</string>
+    <string name="manage_back">Back to components</string>
+    <string name="manage_agy">Finish tasks and disconnect first. VicoFun cannot inspect Termux files.\n\nCurrent version 1.6.7. Only manually remove ~/.vf-acp/agy-1.6.7 if you know VicoFun downloaded this executable. Keep ~/.vf-acp, the workspace, sign-in and account data, manually installed agy and any files of uncertain origin.</string>
+    <string name="manage_dsh">Finish installations and tasks, then disable DSH in its settings. Disabling keeps the files. VicoFun cannot inspect Termux files.\n\nSDK 0.4.0-rc.2 uses two independent components under ~/.vf-dsh\nDeepSeek · sdk-0.4.0-rc.2-78204550d14c\nMulti-provider extension · sdk-0.4.0-rc.2-47a3ceb09639\n\nOnly manually remove confirmed, unused components. Keep ~/.vf-dsh, shared Node, account data and manually installed software.</string>
+    <string name="manage_model">Select the local model in the AI panel, open model settings and choose Delete model. This removes the private model and partial transfers. The original file, projects and chat history stay intact.</string>
+    <string name="manage_private">This private APK must match the signing certificate of this VicoFun build. You can reinstall a compatible version from the original source.</string>
+    <string name="manage_bytes_apk">APK size · %1$s excluding extracted files and cache</string>
+    <string name="manage_bytes_model">Model and partial downloads on this device · %1$s</string>
 </resources>

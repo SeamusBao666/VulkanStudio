@@ -147,7 +147,7 @@ final class AppUpdates {
     }
 
     void startCheck(boolean requested){
-        if(!BuildConfig.CHECK_UPDATES||!visible())return;
+        if(!BuildConfig.CHECK_UPDATES||!visible()||host.components.visible())return;
         if(!host.updateIdle()){
             if(requested)host.hint(host.getString(R.string.update_busy));
             return;

@@ -323,7 +323,8 @@ public final class StudioAiChecks extends Instrumentation {
             }
             if(browserMode!=null&&browserMode.startsWith("cli-proof-")){
                 check(BuildConfig.CLI_RUNTIME&&"dev.vklab.lab.cliproof".equals(ctx.getPackageName()),"test identity");
-                if("cli-proof-draft".equals(browserMode))CliDraftChecks.run(this,status);
+                if("cli-proof-components".equals(browserMode))ComponentManagerChecks.run(this,status);
+                else if("cli-proof-draft".equals(browserMode))CliDraftChecks.run(this,status);
                 else CliDeviceChecks.run(this,status,browserMode);
                 finish(Activity.RESULT_OK,status);return;
             }

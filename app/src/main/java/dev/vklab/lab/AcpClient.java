@@ -183,7 +183,7 @@ final class AcpClient implements AutoCloseable {
             require(!result.has("sessionId")||id.equals(result.opt("sessionId")),"SESSION");
             var list=catalog(result);
             require(announced==null||announced.equals(id),"SESSION");
-            if(announcedModels!=null)list=metadata(announcedModels,list,followDefault);
+            if(announcedModels!=null)list=sessionMetadata(announcedModels,list,followDefault);
             announced=null;
             announcedModels=null;
             install(id,cwd,list);
@@ -213,6 +213,14 @@ final class AcpClient implements AutoCloseable {
                     id.chars().noneMatch(Character::isISOControl))ids.add(id);
             }
         }
+    }
+    private static Models sessionMetadata(Models before,Models after,boolean follow)throws ModelChanged{
+        var merged=metadata(before,after,follow);
+        // A menu without a current value cannot unbind a running turn.
+        // Preserve only the comparison ID, never the old menu or a selection ACK.
+        if(!follow&&before!=null&&!before.current().isEmpty()&&merged.current().isEmpty())
+            return new Models(merged.key(),before.current(),merged.values(),merged.listed());
+        return merged;
     }
     // Never combine two selectors' ID spaces. A modern selector supersedes a
     // legacy snapshot, including a legacy reply following an early modern update.
@@ -314,7 +322,7 @@ final class AcpClient implements AutoCloseable {
         var turn=new Turn(Objects.requireNonNull(chunks),new StringBuilder());
         request("session/prompt",obj("sessionId",session.sessionId(),"prompt",blocks),result->{
             if(result.has("modelId")||result.has("models")||result.has("configOptions")){
-                var next=metadata(models,catalog(result),false);
+                var next=sessionMetadata(models,catalog(result),false);
                 String declared=optional(result,"modelId");
                 if(!declared.isEmpty()){
                     if(!next.current().isEmpty()&&!next.current().equals(declared))throw new ModelChanged();
@@ -456,7 +464,7 @@ final class AcpClient implements AutoCloseable {
             announced=id;
             if("config_option_update".equals(type)){
                 var next=catalog(update);
-                announcedModels=metadata(announcedModels,next,discovering);
+                announcedModels=sessionMetadata(announcedModels,next,discovering);
             }else require(Set.of("available_commands_update","session_info_update","current_mode_update",
                 "usage_update").contains(type),"SESSION");
             return;
@@ -464,7 +472,7 @@ final class AcpClient implements AutoCloseable {
         var previous=loading;
         if(session==null&&previous!=null&&id.equals(previous.sessionId())){
             if("config_option_update".equals(type)){
-                announcedModels=metadata(announcedModels,catalog(update),discovering);
+                announcedModels=sessionMetadata(announcedModels,catalog(update),discovering);
             }
             return;
         }
@@ -482,7 +490,7 @@ final class AcpClient implements AutoCloseable {
                     if(next.excludes(call.selecting()))throw new ModelChanged(ModelChanged.Field.REMOVED);
                     selectionUpdate=metadata(selectionUpdate,next,false);
                 }else{
-                    var combined=metadata(models,next,false);
+                    var combined=sessionMetadata(models,next,false);
                     if(selected!=null&&combined.excludes(selected))throw new ModelChanged(ModelChanged.Field.REMOVED);
                     install(id,session.cwd(),combined);
                 }
