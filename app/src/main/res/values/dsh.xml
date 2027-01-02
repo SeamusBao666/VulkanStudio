@@ -1,4 +1,5 @@
 <resources>
+    <string name="dsh_copy_setup">Copy setup and open Termux</string>
     <string name="dsh_entry">Choose a DeepSeek API model here. Tap to set up Termux.</string>
     <string name="dsh_model">Refresh the DeepSeek catalog and select a model with Messages and tool support.</string>
     <string name="dsh_text">DeepSeek Harness currently accepts text and editor tools only.</string>

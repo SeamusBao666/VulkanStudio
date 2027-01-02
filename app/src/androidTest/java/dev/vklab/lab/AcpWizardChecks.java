@@ -150,8 +150,42 @@ final class AcpWizardChecks {
         check(ui(()->CodexUiChecks.text(root()).contains("连接已中断（终端回执）")),"stale pairing state");
         report.putBoolean("wizardBackgroundLoss",true);
     }
+    // Exercise the raw transport used by the optional SDK. No external service
+    // or permission is involved. A final reply must survive a faster EXIT frame.
+    private void directTransport()throws Exception{
+        try(var active=new AcpLink(true)){
+            int port=active.port();
+            String nonce=active.autoSecret();
+            check(nonce.matches("[0-9a-f]{32}"),"direct nonce");
+            var open=new FutureTask<>(active::pairing);
+            new Thread(open,"QA-Transport").start();
+            try(var data=new Socket("127.0.0.1",port);var ctl=new Socket("127.0.0.1",port)){
+                data.setSoTimeout(4000);ctl.setSoTimeout(4000);
+                var in=new BufferedReader(new InputStreamReader(data.getInputStream(),US_ASCII));
+                var out=new PrintWriter(new OutputStreamWriter(data.getOutputStream(),US_ASCII),true);
+                var send=new PrintWriter(new OutputStreamWriter(ctl.getOutputStream(),US_ASCII),true);
+                out.println("VF87 "+nonce);
+                var challenge=in.readLine();
+                check(challenge!=null&&TermuxPackage.digest(challenge.getBytes(US_ASCII)).equals(active.proof()),"direct challenge");
+                send.println("REPORT "+challenge);
+                out.println("START");
+                check("OK START".equals(in.readLine()),"direct start");
+                var paired=open.get(4,java.util.concurrent.TimeUnit.SECONDS);
+                paired.setSoTimeout(4000);
+                check(active.listener.isClosed()&&active.client==null,"no implicit ACP");
+                out.println("last-reply");
+                send.println("EXIT 0");
+                check("END CLI".equals(new BufferedReader(new InputStreamReader(ctl.getInputStream(),US_ASCII)).readLine()),
+                    "direct exit");
+                check("last-reply".equals(new BufferedReader(new InputStreamReader(paired.getInputStream(),US_ASCII)).readLine())
+                    &&active.exitCode==0,"preserve final data");
+            }
+        }
+        report.putBoolean("verifiedRawTransport",true);
+    }
     AcpLink run()throws Exception{
         TermuxPackageChecks.run();
+        directTransport();
         panel=(AcpPanel)field(menus.panel,"acp");
         menus.ui.click("modePicker");menus.option("Agent · Antigravity");
         test.waitForIdleSync();

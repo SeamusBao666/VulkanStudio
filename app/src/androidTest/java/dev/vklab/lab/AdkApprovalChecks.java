@@ -186,6 +186,24 @@ final class AdkApprovalChecks {
             check(model.equals(panel.choices().model().slug())&&panel.engine()==AgentDriver.Engine.ADK&&a.approvalMode()==previous,
                 "initial model, policy or engine");
             checkCustom();
+            if(vendor==ApiVendor.DEEPSEEK&&BuildConfig.CLI_RUNTIME){
+                // Same signed-out test vendor and synthetic catalog as the ADK case.
+                // Exercise the actual picker, never grant a system permission.
+                result.putString("stage","dsh-user-entry");
+                int count=posts.size();
+                menus.ui.click("modePicker");menus.option("Agent · DeepSeek Harness");
+                test.awaitUi(()->"DSH".equals(panel.engine().name())&&!a.hasWindowFocus(),"DSH setup shown");
+                test.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+                test.awaitUi(a::hasWindowFocus,"DSH setup dismissed");
+                test.waitForIdleSync();
+                menus.ui.click("modelPicker");menus.choose(model);menus.choose("(high)");
+                var selected=panel.choices().model();
+                check(model.equals(selected.slug())&&"high".equals(selected.effort())&&
+                    posts.size()==count&&!a.operator.active()&&a.approvalMode()==previous,"DSH selection changed");
+                result.putString("dshSelected",selected.slug()+"/"+selected.effort());
+                menus.ui.click("modePicker");menus.option("Agent · ADK");
+                test.waitForIdleSync();
+            }
             if(vendor==ApiVendor.GEMINI)approvalLifecycle();
             if(vendor==ApiVendor.GLM){
                 var general=CommonSettingsChecks.general(test,a);

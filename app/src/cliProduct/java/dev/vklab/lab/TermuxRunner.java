@@ -61,12 +61,24 @@ public final class TermuxRunner {
 
     /** Call on the UI thread from an explicit user action. Even local failures arrive asynchronously. */
     static Ticket start(Activity activity,Mode mode,AcpLink link,Consumer<Result> done){
+        return launch(activity,mode,link,done,false);
+    }
+
+    static Ticket startDsh(Activity activity,Mode mode,AcpLink link,Consumer<Result> done){
+        return launch(activity,mode,link,done,true);
+    }
+
+    // Only fixed product adapters may construct a command. No raw shell, env,
+    // script path, vendor endpoint or command builder comes from an agent.
+    private static Ticket launch(Activity activity,Mode mode,AcpLink link,Consumer<Result> done,boolean dsh){
         var ticket=new Ticket(done);
         try{
-            if(mode==null||(mode==Mode.CONNECT)!=(link!=null)||!available(activity))
+            if(mode==null||dsh&&mode==Mode.LOGIN||(mode==Mode.CONNECT)!=(link!=null)||!available(activity))
                 return ticket.post(State.UNAVAILABLE);
             if(!granted(activity))return ticket.post(State.PERMISSION_REQUIRED);
-            var args=AgySetup.direct(mode,link,activity);
+            if(dsh&&!activity.getSharedPreferences("agent_driver",0).getBoolean("termux_direct",false))
+                return ticket.post(State.PERMISSION_REQUIRED);
+            var args=dsh?DshSetup.direct(mode,link,activity):AgySetup.direct(mode,link,activity);
             if(args==null||args.length<2||!"-i".equals(args[0]))return ticket.post(State.ERROR);
             var intent=new Intent(ACTION).setComponent(SERVICE)
                 .putExtra(ACTION+"_PATH",ENV).putExtra(ACTION+"_ARGUMENTS",args)

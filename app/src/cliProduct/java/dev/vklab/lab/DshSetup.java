@@ -53,8 +53,11 @@ final class DshSetup {
                 .setPositiveButton("F-Droid",(d,w)->visit(a,new Intent(Intent.ACTION_VIEW,Uri.parse(TermuxPackage.STORE))));
         }else if(!enabled(a)){
             dialog.setMessage(intro+a.getString(R.string.dsh_grant))
-                .setNeutralButton(R.string.dsh_permissions,(d,w)->visit(a,new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                    Uri.parse("package:"+a.getPackageName()))));
+                .setNeutralButton(R.string.dsh_copy_setup,(d,w)->{
+                    if(!idle(a)||!status.equals(TermuxPackage.inspect(a)))return;
+                    try{new AcpPanel.Platform().configure(a,status);}
+                    catch(RuntimeException failure){a.hint(a.getString(R.string.dsh_failed));}
+                });
             if(TermuxRunner.granted(a)||!TermuxRunner.requested(a))
                 dialog.setPositiveButton(R.string.dsh_consent,(d,w)->{
                     if(!idle(a)||!status.equals(TermuxPackage.inspect(a)))return;
@@ -63,6 +66,8 @@ final class DshSetup {
                     try{TermuxRunner.request(a);}
                     catch(RuntimeException problem){a.hint(a.getString(R.string.dsh_failed));}
                 });
+            else dialog.setPositiveButton(R.string.dsh_permissions,(d,w)->visit(a,new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:"+a.getPackageName()))));
         }else{
             dialog.setMessage(intro+a.getString(R.string.dsh_size))
                 .setPositiveButton(R.string.dsh_install,(d,w)->{

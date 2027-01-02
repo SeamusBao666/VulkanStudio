@@ -29,6 +29,13 @@ final class AcpPanel implements AutoCloseable {
             return launch==null?null:launch.getComponent();
         }
         void open(StudioActivity a,Intent intent){a.startActivity(intent);}
+        void configure(StudioActivity a,TermuxPackage.Status expected){
+            var entry=launcher(a);
+            if(entry==null||!TermuxPackage.NAME.equals(entry.getPackageName())||expected.state()!=READY||
+                !expected.equals(inspect(a))||!TermuxRunner.available(a))throw new IllegalStateException();
+            copy(a,CONFIG);
+            open(a,Intent.makeMainActivity(entry).setPackage(TermuxPackage.NAME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        }
     }
     private final Platform platform=new Platform();
     private final StudioActivity a;
@@ -249,7 +256,7 @@ final class AcpPanel implements AutoCloseable {
         line(box,CONFIG,12,MUTED,false);
         action(box,"config","复制配置并打开 Termux",false,()->{
             if(!status.equals(platform.inspect(a))){invalidate();show();return;}
-            try{platform.copy(a,CONFIG);launch(status);}
+            try{platform.configure(a,status);}
             catch(RuntimeException e){notice="未能复制。请手动核对 Termux 配置。";show();}
         });
         line(box,"2. 在 Android 授予 VicoFun 运行 Termux 命令的权限。可随时在系统应用权限中撤销，并在 Termux 把 allow-external-apps 改回 false 后重新加载设置。",14,INK,false);

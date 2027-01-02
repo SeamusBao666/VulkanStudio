@@ -12,6 +12,7 @@ final class TermuxRunner {
     enum Mode { INSTALL, LOGIN, CONNECT }
     enum State { EXIT, ERROR, TIMEOUT, LOGIN_SENT, PERMISSION_REQUIRED, UNAVAILABLE }
     record Result(State state,int exitCode){}
+    static boolean available(Activity activity){return false;}
     static boolean granted(Context context){return false;}
     static boolean requested(Context context){return false;}
     static void request(Activity activity){}

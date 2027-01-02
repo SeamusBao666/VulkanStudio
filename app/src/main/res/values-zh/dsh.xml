@@ -1,4 +1,5 @@
 <resources>
+    <string name="dsh_copy_setup">复制配置并打开 Termux</string>
     <string name="dsh_entry">在此选择 DeepSeek API 模型，点击配置 Termux</string>
     <string name="dsh_model">请刷新 DeepSeek 官方目录，选择支持 Messages 和工具的型号。</string>
     <string name="dsh_text">DeepSeek Harness 当前仅支持文本和编辑器工具。</string>

@@ -29,6 +29,7 @@ includes(adk / "AdkDriver.kt", "studioActions(host.actions(),model)", "action.ca
 includes(adk / "StudioAgent.kt", "actions.forCall(id).call(name,arguments.toString())")
 includes(app / "CliSession.java", "workspace.prepare(", "workspace.invoke(host.actions().forCall(key),",
          "ticket.invoke(host.actions().forCall(key),")
+includes(app / "DshDriver.java", "workspace.prepare(target,name,json)", "prepared.invoke(host.actions().forCall(id),")
 includes(app / "AcpDriver.java", "workspace.invoke(host.actions().forCall(id),")
 includes(app / "CodexStdio.java", "current(host).forCall(key).call(name,call.arguments())")
 includes(app / "TaskActions.java", "menu().bind(", "command=bind(", "dispatch.accept(command,p)")
